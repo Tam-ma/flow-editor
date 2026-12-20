@@ -29,7 +29,7 @@ import { JsonView } from "./components/JsonView.tsx";
 import { type FlowListItem, type PartAt, Sidebar } from "./components/Sidebar.tsx";
 import { AddStepMenu, TopBar, type VersionChoice } from "./components/TopBar.tsx";
 import { VersionNotes } from "./components/VersionNotes.tsx";
-import { leaveField, useFocusBack } from "./focus.ts";
+import { leaveField, useFocusBack, writeField } from "./focus.ts";
 import type { View } from "./geometry.ts";
 import {
   type CheckoutOf,
@@ -206,7 +206,7 @@ const isEditable = (t: EventTarget | null) => {
 
 /** Whether an event is in a field whose text is its own, not the flow's. */
 const ownText = (t: EventTarget | null) =>
-  isEditable(t) && !!(t as HTMLElement).closest(".run-panel");
+  isEditable(t) && !!(t as HTMLElement).closest(".run-panel, .sidebar");
 
 const NO_FLOWS: FlowEntry[] = [];
 const BOTH_OPEN: Panels = { sidebar: true, inspector: true };
@@ -1046,6 +1046,7 @@ export function App(props: {
       while (there()) {
         await s.saving;
         const raised = await nextVersionOf(s);
+        leaveField();
         const { doc, stale, text } = s.store.getState();
         if (doc === null || stale) {
           error("No new version: the JSON does not parse");
@@ -1054,7 +1055,10 @@ export function App(props: {
         const why = await addNew(s.store.serialize(raised(doc).doc), "New version:", {
           part: s.part,
           since,
-          still: () => there() && !s.writing && s.store.getState().text === text,
+          still: () => {
+            leaveField();
+            return there() && !s.writing && s.store.getState().text === text;
+          },
         });
         if (why === CHANGED) continue;
         if (why) error(why);
@@ -1114,6 +1118,7 @@ export function App(props: {
       // A save under way belongs to this checkout: it ends first, and may leave nothing unsaved.
       // Another product checkout concerns its own source; the flows checkout, every one.
       await Promise.all([...sessions.current.values()].map((s) => s.saving));
+      leaveField();
       const concerned = [...sessions.current.values()].filter(
         (s) => what === "flows" || s.source === what,
       );
@@ -1249,6 +1254,7 @@ export function App(props: {
         store.redo();
       } else if (mod && key === "s") {
         e.preventDefault();
+        writeField();
         void save();
       } else if ((e.key === "Delete" || e.key === "Backspace") && !isEditable(e.target)) {
         const inJson = (e.target as HTMLElement | null)?.closest?.(".cm-editor");
@@ -1430,7 +1436,11 @@ export function App(props: {
           saveLabel={saveLabel}
           onImport={() => void doImport()}
           onExport={() => void doExport()}
-          onDuplicate={() => setDupOpen(true)}
+          onDuplicate={() => {
+            // The copy is of this flow, so one still being opened does not take its place.
+            openSeq.current++;
+            setDupOpen(true);
+          }}
           canImport={!!checkout && !switching}
           engines={engines}
           engine={engine}

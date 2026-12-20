@@ -241,11 +241,14 @@ export function IdInput(props: { id: string; value: string; onCommit: (v: string
       id={props.id}
       type="text"
       className="mono"
+      data-until-left
       value={draft}
       spellCheck={false}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={commit}
       onKeyDown={(e) => {
+        // These keys may also only end the composing of a character.
+        if (e.nativeEvent.isComposing) return;
         if (e.key === "Enter") commit();
         if (e.key === "Escape") setDraft(props.value);
       }}
@@ -297,6 +300,7 @@ export function ListInput(props: {
       }}
       onBlur={commit}
       onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing) return;
         if (e.key === "Enter") commit();
         if (e.key === "Escape") {
           setDraft(shown);
