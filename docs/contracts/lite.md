@@ -24,10 +24,10 @@ examples use `sample-pack`, which was written for the tests.
 - **Definitions:** one file per published version,
   `crates/tamma-brain-core/packs/<pack_id>/pack-<version>.json` (a pack's first version may be
   `pack.json`). A published file is never edited or removed.
-- **Signed bundles:** `deploy/lite/r2/packs/<pack_id>/<version>/bundle.json`. Where the base
-  branch has a bundle, the bundle is the record of what shipped: the source pack must match it
-  (`validate` reports `bundle-source`), and the bundle never changes or goes (`versions`
-  reports `bundle-mutated` and `bundle-removed`).
+- **Bundles:** `deploy/lite/r2/packs/<pack_id>/<version>/bundle.json`, the record of what shipped
+  from this repository. `validate` reports `bundle-source` for a source pack that differs from
+  its bundle, and `versions` reports `bundle-mutated` and `bundle-removed`. Both go away with the
+  move to the flows repository (see [Publish](#callers-and-publish)).
 - **Release manifests:** `deploy/lite/releases/<gateway version>.json`, one for each gateway
   version. See [Requirements and releases](#requirements-and-releases-p3-merged).
 
@@ -99,8 +99,8 @@ examples use `sample-pack`, which was written for the tests.
     `workflow`. A bundle finding's `pack` is the bundle's path, and a
     `release-*` finding's is the manifest's path.
 - **Rollback:** `tamma-brain-flows rollback --pack <id> --to <version> --note <text> [--write]`
-  publishes the old content again under a new version, because the registry refuses to activate
-  an older version. It does five things:
+  publishes the old content again under a new version, because the newest version is always the
+  active one. It does five things:
   - moves each changed workflow from its newest version in history by the bump it needs;
   - pins every spawn to `^<child version>`;
   - picks the smallest pack bump that `versions` accepts;
@@ -138,7 +138,8 @@ A playbook version declares the oldest engine and gateway that can run it:
 ```
 
 - `requires` is as declared. For versions from before the field, it is worked out.
-- `packs` is what the build holds. What Lite serves of them is its signed channel.
+- `packs` is what the build holds.
+- The gateway a build has is the version of its workspace, whether or not its manifest is there.
 - A manifest on `main` never changes or goes (`release-mutated`, `release-removed`). A change can
   add only this build's, newer than every released one and with no older engine
   (`release-unexpected`).
@@ -157,13 +158,16 @@ A playbook version declares the oldest engine and gateway that can run it:
 
 ## Runner (P4: open, may change)
 
-From `docs/FLOW-RUNNER.md` on tamma-brain's branch `flows/runner` at `3f0568e`. It is not merged,
-so read it again before building on it. The editor has no Lite runner client yet.
+From `docs/FLOW-RUNNER.md` on tamma-brain's branch `flows/runner` at `3f3e988`. It is not merged,
+so read it again before building on it. This package has no runner client.
 
 **What it is.** `tamma-brain-flows run` runs a playbook from start to finish on the real Lite
 Worker in local workerd. It needs no app, account or network, and it never deploys. It carries
 out no action: it answers each request with a stub, a scripted receipt or a recorded one. macOS
-and Linux only; it needs Node, for wrangler.
+and Linux only; it needs Node, for wrangler. The Worker must be built first: a missing one, one of
+another version, or one older than its source is refused (exit code 2). wrangler gets an empty home
+folder and only the variables it needs, so no Cloudflare login reaches it; `--wrangler` names a
+program that is trusted.
 
 ```sh
 tamma-brain-flows run dry-run --definition sample-pack@1.1.1 --workflow paper-plane
@@ -177,21 +181,21 @@ tamma-brain-flows run replay  --events recorded.jsonl --definition my-pack.json
   - `--definition`: a pack file, or `pack_id@version`. For `replay` the default is the version the
     recording was pinned to.
   - `--workflow`: needed when the pack has more than one that can start.
-  - `--engine N`: a pack that needs more is refused. It does not bring back how an older engine
-    behaved.
+  - `--engine N`: a pack that declares or uses more is refused, with `WORKFLOW.NEEDS_GATEWAY` and
+    `needs_engine` and `needs_gateway`. It does not bring back how an older engine behaved.
   - `--break <stage>` (or `playbook/stage`, repeatable), `--step`, `--control`.
-  - `--issue <file>`, `--max-steps N` (500), `--worker <dir>`, `--wrangler <command>`,
+  - `--issue <file>`, `--max-steps N` (the run is cancelled after N stages, 500), `--worker <dir>`, `--wrangler <command>`,
     `--root <dir>`.
 - **Exit codes:** 0 the run ended, whatever its outcome, or a replay found no difference; 1 the
   replay differs; 2 it could not run, and the last line is `error`; 3 aborted.
 - **Output:** one JSON object per line. Each has `schema` (`tamma.flow-runner.v1`), `engine`,
   `type` and, except `error`, `flow_id` and `flow_version`. Lines about a run have `run_id`, and a
-  child's have `parent_run_id`. Skip fields and types you do not know.
+  child's have `parent_run_id`. Skip fields and types you do not know. Run tokens are never written.
 
 | `type`               | Fields                                                                                                      |
 | -------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `run.started`        | `mode`, `title`, `pack_version`, `gateway`, `requires`                                                      |
-| `stage.started`      | `stage_id`, `title`, `kind`, `visit`, `inputs`                                                              |
+| `stage.started`      | `stage_id`, `title`, `kind`, `visit`, `inputs` (for a fan-out, `await_all` and `children`)                                                              |
 | `stage.paused`       | `stage_id`, `reason` (`breakpoint` or `step`)                                                               |
 | `stage.finished`     | `stage_id`, `visit`, `outcome`, `source`, `receipt` or `children`, `decision`, `next_stage`                 |
 | `wait.started`       | `stage_id`, `wait` (the gateway's question, with its `options`)                                             |
@@ -200,19 +204,32 @@ tamma-brain-flows run replay  --events recorded.jsonl --definition my-pack.json
 | `control.rejected`   | `line`: a control line it did not understand                                                                |
 | `run.finished`       | `outcome`, `reason_code`, `steps`, and for the root run `unused_receipts`                                   |
 | `replay.difference`  | `only_in` (`recorded` or `replayed`), `seq`, `event`, `run` (0 is the root)                                 |
-| `replay.finished`    | `differences`, `recorded` and `replayed` (`pack_version`, `outcome`)                                        |
-| `error`              | `code`, `message`                                                                                           |
+| `replay.finished`    | `differences`, `recorded` and `replayed`, below                                        |
+| `error`              | `code`, `message`, and `needs_engine` and `needs_gateway` when the pack is too new                          |
 
-- **`source`:** `stub`, `scripted`, `recorded` or `children`. **`decision`:** `execute`,
-  `spawn_sub_workflows`, `await_human`, `complete`, `escalate` or `halt`.
+- **`source`:** `stub`, `scripted`, `recorded`, `children`, `control` (an order) or `limit`
+  (`--max-steps`). **`decision`:** `execute`, `spawn_sub_workflows`, `await_human`, `complete`,
+  `escalate` or `halt`.
+- **`outcome` of a stage:** `pass`, `fail`, `revise`, `blocked`, `review_approval_unknown`,
+  `needs_approval`, `denied`, `checks_failed`, `exhausted`, `cancel` (this run) or `abort` (the
+  whole run).
 - **Error codes:** the gateway's own (such as `WORKFLOW.NEEDS_GATEWAY`), or `RUNNER.USAGE`,
   `RUNNER.INVALID_DEFINITION`, `RUNNER.GATEWAY`, `RUNNER.MAX_STEPS` and `RUNNER.OUTPUT`.
 - **Control (stdin), one order per line:** `resume`, `step`, `breakpoints a,b` (none clears them,
-  and the run stays paused) and `abort`. If stdin closes during a pause, the run is aborted. A
-  pause longer than the playbook's `step_ttl_ms` lets the step expire.
+  and the run stays paused), `pause` (before the next stage) and `abort`. Orders are kept and
+  carried out in order, each `resume` or `step` ending one pause, also one that has not begun yet;
+  only `abort` goes ahead, at the next stage. If stdin closes during a pause, the run is aborted.
+  A pause longer than the playbook's `step_ttl_ms` lets the step expire.
 - **Receipts file (`tamma.flow-receipts.v1`):** `stages` maps a stage id, or `playbook/stage`, to
   a list with one entry for each visit: `{"outcome": …}` or a whole `{"receipt": …}`. `waits` maps
-  a stage to the answers to its questions, `{"choice": …, "answer": …}`.
+  a stage to the answers to its questions, `{"choice": …, "answer": …}`. A stage, outcome or field
+  that cannot apply is an error. `exhausted` is only for a stage that retries and has an
+  `on_exhausted` to go to; a fan-out takes only `cancel` and `abort`.
+- **Replay** takes this runner's output, which holds the receipts, or the gateway's run events for
+  one whole run, from `run.started` on. From events alone the answers are worked out, and a step
+  that could have gone more than one way is in `recorded.unsure`. `recorded` and `replayed` have
+  `pack_version` and `outcome`; `recorded` also `complete`, `receipts` and `unsure`. Stage outcomes
+  are compared too when the recording has them, as `{"kind": "stage.outcome", …}`.
 
 **Different from what was planned:** `flow.resolved` and `replay.diff` are gone
 (`replay.difference` and `replay.finished` instead), the `wait.*`, `control.rejected` and `error`
@@ -226,8 +243,11 @@ types are new, and `pack_version` is on `run.started`, not on every line.
   1. `cargo run -p tamma-brain-flows -- validate`;
   2. `… -- versions --base origin/main`;
   3. `cargo test -p tamma-brain-flows`.
-- **Publish** writes a new `pack-<version>.json`, source only. Signing the bundle and the
-  channel is a separate owner step; the key is not in the repo.
+- **Publish** is a pull request in Tamma's internal flows repository with the new version of the
+  pack. Merging it ships the pack; there is no other step. The newest version is always the active
+  one, and a rollback is a new version with the old content.
+- tamma-brain will run `validate` and `versions` on a plain folder of packs, so that they can check
+  that repository. The editor runs them in one place, `packages/cli/src/tamma.ts`.
 
 ## What the Lite adapter maps (`packages/source-lite`)
 
@@ -258,7 +278,8 @@ types are new, and `pack_version` is on `run.started`, not on every line.
   a workflow.
 - **Requirements:**
   - `requires-missing` and `requires-too-low`, with tamma-brain's wording, as `engine-too-low`
-    issues. A version is held to `requires-missing` only when what was published is known.
+    issues. When the checkout's own gateway version cannot be read, the minimum cannot be worked
+    out, and that is an error too (`requires-unverified`, the editor's own). A version is held to `requires-missing` only when what was published is known.
   - The editor capability reads both values next to their computed minimums
     (`SourceEditor.requirements`) and sets them with `setField`. Setting the first value fills in
     the other at its minimum, because the format needs both.
@@ -271,9 +292,10 @@ types are new, and `pack_version` is on `run.started`, not on every line.
   versions. It compares documents as the Rust does (1 is not 1.0, and whole numbers keep 64 bits).
   Without published packs, it checks each version against the earlier ones it was given.
 - **Authority:** `flow-editor validate --source lite --checkout <tamma-brain>` also runs
-  `validate` and `versions --base` from that checkout and reports their findings next to the
-  editor's own. tamma-brain is the authority for bundles, removed packs (`removed`), changed
+  `validate`, `versions --base` and `release --check` from that checkout and reports their findings
+  next to the editor's own. A manifest that is not this build's is `release-stale`, the editor's
+  code for a failed `release --check`. tamma-brain is the authority for bundles, removed packs (`removed`), changed
   release manifests (`release-*`) and rollback; the editor does not check them.
-- **Which releases count:** with `--checkout`, the manifests at the base revision, and the newest
-  in the working tree when it is newer than them all. tamma-brain takes its own build in place of
-  that last one; they are the same when `release --check` passes.
+- **Which releases count:** with `--checkout`, the manifests at the base revision and the build
+  itself, as in tamma-brain: the workspace's version (from the Cargo manifests) with the catalog's
+  current engine. A manifest in the working tree counts for nothing.

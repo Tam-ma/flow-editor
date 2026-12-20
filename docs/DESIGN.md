@@ -292,9 +292,9 @@ pack. Three more flags are Lite-only:
     git.
 - `--checkout <tamma-brain>`: reads the schema, the catalog and the release manifests from that
   checkout, and takes its packs at `--base` (or `origin/main`) as the published ones. It also
-  runs tamma-brain's own `tamma-brain-flows validate` and `versions --base <rev>` (`cargo run`),
-  and puts their findings in the report next to the editor's own.
-  - `validate` runs over the whole checkout, because only then does it check the signed bundles.
+  runs tamma-brain's own `tamma-brain-flows validate`, `versions --base <rev>` and, where there
+  are release manifests, `release --check` (`cargo run`), and puts their findings in the report next to the editor's own.
+  - `validate` runs over the whole checkout, because only then does it check the bundles.
     Files outside the checkout's packs are checked by name as well.
   - A run counts only with exit code 0, or exit code 1 and at least one finding. Any other exit
     code, and a report that is missing, malformed or leaves out a file, is an error
@@ -345,7 +345,7 @@ report. Review and merge-when-green happen there as usual; the editor never merg
 5. **Publish:** branch, tests, PR with diff and report; caller range updates; installers for
    macOS and Windows built in CI.
 6. **Across sources:** workspace index, cross-source search, where-used, tier view.
-7. **Lite source:** pack adapter, catalog, offline workerd runner, publish to `tamma-brain`.
+7. **Lite source:** pack adapter, catalog, offline workerd runner, publish to the flows repository.
 8. **Brain source:** Elsa adapter, local Elsa runner (in-memory or SQLite, no Docker), publish to `tamma` (needs the
    JSON definitions and headless runner on the Tamma side).
 
