@@ -307,6 +307,13 @@ Desktop confirmed the names, and what the catalog holds: `source`, `version`, `a
 has `id`, `title`, `level`, `mutating`, `inputs`, `outcomes`, `roles` and
 `floors: [{param, max|min}]`; the editor does without `roles`, which the stub lacks.
 
+The catalog may list every action Desktop has. One with `callable: false` has no `inputs`,
+`outcomes` or `floors`, and may say why in `not_callable_reason`; no step is offered it, and a step
+that names it is refused (`unknown-action`). No `callable` means true. The editor also reads, when
+they are there, each action's `description`, `group: {id, title}`, `matrix_action` (the action whose
+approval level it uses) and `outcome_descriptions`, and the file's
+`levels: [{level, title, description}]`.
+
 - A file the checkout does not have is replaced by the bundled copy, and the stub banner names
   exactly those.
 - A file that is there but cannot be read, parsed or used (a broken schema, a catalog without what

@@ -98,6 +98,50 @@ describe("a catalog from a checkout", () => {
     expect(floorOf(a, "one")).toEqual({ param: "one", maxItems: 2, path: "x.one" });
   });
 
+  it("keeps the actions no flow can call apart from those a step can run", () => {
+    const other = {
+      id: "b",
+      title: "B",
+      level: 101,
+      mutating: true,
+      callable: false,
+      description: "Does b.",
+      group: { id: "g", title: "G" },
+    };
+    const c = {
+      ...catalog(),
+      actions: [other, { ...action(), callable: true, matrix_action: "m" }],
+    };
+    const r = readCatalog(JSON.stringify(c), "desktop");
+    if ("error" in r) throw new Error(r.error);
+    expect(r.catalog.actions.map((a) => a.id)).toEqual(["a"]);
+    expect(r.catalog.notCallable).toEqual([other]);
+  });
+
+  it("needs inputs, outcomes and floors of an action a step can run, and says which one", () => {
+    const { inputs: _, ...bare } = action({ id: "b" });
+    for (const callable of [undefined, true]) {
+      const said = error(catalog({ actions: [action(), { ...bare, callable }] }));
+      expect(said).toContain("/actions/1");
+      expect(said).toContain('"inputs"');
+    }
+  });
+
+  it("reads callable as true or false only, and an id once over both kinds", () => {
+    expect(error(catalog({ actions: [{ ...action(), callable: "false" }] }))).toContain("callable");
+    const both = [action(), { id: "a", title: "A", callable: false }];
+    expect(error(catalog({ actions: both }))).toContain("action a is listed twice");
+  });
+
+  it("checks what the list of actions shows of each, when it is there", () => {
+    const shown = (over: object) => error(catalog({ actions: [{ ...action(), ...over }] }));
+    expect(shown({ group: "g" })).toContain("group");
+    expect(shown({ description: 1 })).toContain("description");
+    expect(shown({ outcome_descriptions: { done: "It is done." } })).toBeNull();
+    expect(error(catalog({ levels: [{ level: 101, title: "Always asks" }] }))).toBeNull();
+    expect(error(catalog({ levels: [{ title: "Always asks" }] }))).toContain("level");
+  });
+
   it("never throws", () => {
     for (const text of ["", "[]", "null", "{", `${"[".repeat(20000)}`]) {
       expect(readCatalog(text, "desktop")).toEqual({ error: expect.any(String) });

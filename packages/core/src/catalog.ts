@@ -1,5 +1,5 @@
 import { floorProblems } from "./floors.ts";
-import type { ActionCatalog, SourceId } from "./model.ts";
+import type { ActionCatalog, CatalogAction, OtherAction, SourceId } from "./model.ts";
 import { checkSchema, listed, schemaProblems } from "./schema.ts";
 import { parseJson } from "./validate.ts";
 
@@ -19,6 +19,23 @@ const FLOORS = {
   },
 };
 
+const NAME = { type: "string", minLength: 1 };
+const TEXT = { type: "string" };
+
+/** What a step needs of the action it runs. An action no flow can call has none of it. */
+const CALLABLE_SCHEMA = {
+  type: "object",
+  required: ["level", "mutating", "inputs", "outcomes", "floors"],
+  properties: {
+    inputs: { type: "object" },
+    outcomes: NAMES,
+    outcome_descriptions: { type: "object", additionalProperties: TEXT },
+    floors: FLOORS,
+    roles: NAMES,
+    matrix_action: NAME,
+  },
+};
+
 /** What the editor needs of a catalog. A source may publish more. */
 const CATALOG_SCHEMA = {
   type: "object",
@@ -31,17 +48,29 @@ const CATALOG_SCHEMA = {
       type: "array",
       items: {
         type: "object",
-        required: ["id", "title", "level", "mutating", "inputs", "outcomes", "floors"],
+        required: ["id", "title"],
         properties: {
-          id: { type: "string", minLength: 1 },
-          title: { type: "string" },
+          id: NAME,
+          title: TEXT,
           level: { type: "integer", minimum: 0 },
           mutating: { type: "boolean" },
-          inputs: { type: "object" },
-          outcomes: NAMES,
-          floors: FLOORS,
-          roles: NAMES,
+          description: TEXT,
+          group: {
+            type: "object",
+            required: ["id", "title"],
+            properties: { id: NAME, title: TEXT },
+          },
+          callable: { type: "boolean" },
+          not_callable_reason: TEXT,
         },
+      },
+    },
+    levels: {
+      type: "array",
+      items: {
+        type: "object",
+        required: ["level", "title"],
+        properties: { level: { type: "integer", minimum: 0 }, title: TEXT, description: TEXT },
       },
     },
     engine: {
@@ -71,28 +100,46 @@ export function readSchema(text: string): { schema: object } | { error: string }
   return problems.length ? { error: listed(problems) } : { schema: read.value };
 }
 
-/** An action catalog a source's repository publishes, or why it cannot be used. */
+/**
+ * An action catalog a source's repository publishes, or why it cannot be used. The file lists all
+ * the actions together; here those with `callable: false` are apart, so no step is offered one.
+ */
 export function readCatalog(
   text: string,
   source: SourceId,
 ): { catalog: ActionCatalog } | { error: string } {
   const read = readJson(text);
   if ("error" in read) return read;
-  const wrong = checkSchema(CATALOG_SCHEMA, read.value).map(
-    (i) => `${i.pointer ? `${i.pointer}: ` : ""}${i.message}`,
-  );
+  const problems = (schema: object, value: unknown, base = "") =>
+    checkSchema(schema, value, base).map((i) => `${i.pointer ? `${i.pointer}: ` : ""}${i.message}`);
+  const wrong = problems(CATALOG_SCHEMA, read.value);
   if (wrong.length) return { error: listed(wrong) };
-  const catalog = read.value as ActionCatalog;
+  const file = read.value as Omit<ActionCatalog, "actions"> & {
+    actions: (CatalogAction | OtherAction)[];
+  };
+  const actions: CatalogAction[] = [];
+  const notCallable: OtherAction[] = [];
+  for (const [i, a] of file.actions.entries()) {
+    if ("callable" in a && a.callable === false) notCallable.push(a);
+    else {
+      wrong.push(...problems(CALLABLE_SCHEMA, a, `/actions/${i}`));
+      actions.push(a as CatalogAction);
+    }
+  }
+  if (wrong.length) return { error: listed(wrong) };
+  const catalog: ActionCatalog = { ...file, actions, notCallable, origin: "exported" };
   if (catalog.source !== source) wrong.push(`/source: must be "${source}"`);
   const { baseline, current } = catalog.engine!;
   if (current < baseline) wrong.push("/engine: current is below baseline");
   wrong.push(...floorProblems(catalog.flowFloors, (p) => `the flow floor on ${p}`));
   const ids = new Set<string>();
-  for (const a of catalog.actions) {
+  for (const a of file.actions) {
     if (ids.has(a.id)) wrong.push(`action ${a.id} is listed twice`);
     ids.add(a.id);
+  }
+  for (const a of actions) {
     wrong.push(...floorProblems(a.floors, (p) => `the floor on ${p} of action ${a.id}`));
     for (const p of schemaProblems(a.inputs)) wrong.push(`the inputs of ${a.id}: ${p}`);
   }
-  return wrong.length ? { error: listed(wrong) } : { catalog: { ...catalog, origin: "exported" } };
+  return wrong.length ? { error: listed(wrong) } : { catalog };
 }
