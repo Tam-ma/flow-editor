@@ -12,7 +12,9 @@ import {
   type FlowGraph,
   type FlowNode,
   type FlowParam,
+  fieldTitle,
   type Issue,
+  inFieldWords,
   joinPointer,
   type NodeKind,
   nextVersion,
@@ -352,7 +354,9 @@ function validateSource(
     });
   } else {
     // What is wrong with the id is said in plain words already.
-    const found = checkSchema(schema, doc).filter((i) => !wrongId.length || i.pointer !== "/id");
+    const found = checkSchema(schema, doc)
+      .filter((i) => !wrongId.length || i.pointer !== "/id")
+      .map(inFieldWords);
     issues.push(...found, ...numberIssues(doc, schema, ctx.catalog));
   }
   issues.push(...fieldIssues(doc, offers), ...engineIssues(doc, ctx.catalog));
@@ -364,7 +368,9 @@ function validateSource(
       if (!s || !needsFormat2(s)) return;
       const what =
         s.kind === "action"
-          ? V2_FIELDS.filter((f) => f in s).join(", ")
+          ? `the fields ${V2_FIELDS.filter((f) => f in s)
+              .map(fieldTitle)
+              .join(", ")}`
           : `a ${str(s.kind) ?? "non-action"} step`;
       issues.push({
         code: "format",

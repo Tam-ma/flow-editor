@@ -23,6 +23,8 @@ export const ISSUE_WORDS: Record<IssueCode, string> = {
   "bad-params": "A setting of a step is wrong",
   "role-not-allowed": "This role may not do that",
   "unknown-flow": "The called flow is not known",
+  "unknown-trigger": "Nothing starts the flow this way",
+  "requires-flows": "The flows it starts are not the ones it lists",
   "version-bump": "The version number does not fit the change",
   "unknown-param": "Unknown value",
   "unsatisfied-range": "No version fits the one asked for",
@@ -30,6 +32,7 @@ export const ISSUE_WORDS: Record<IssueCode, string> = {
   "unsupported-kind": "This kind of step cannot be used here",
   "needs-newer-engine": "Needs a newer engine",
   "path-mismatch": "The file has the wrong name or folder",
+  "built-in-id": "The id belongs to Tamma",
   contract: "The rules could not be read",
   format: "Not a format the editor knows",
 };

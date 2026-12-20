@@ -36,24 +36,24 @@ function OwnCopies(props: {
   return (
     <div className="own-copies" role="note" data-testid="own-copies">
       <p>
-        {props.lost
-          ? `The ${name} folder cannot be opened, so the open flow is checked by the editor's own copy of:`
-          : props.noFolder
-            ? `No ${name} folder is chosen, so the open flow is checked by the editor's own copy of:`
-            : lacks.length
-              ? (
-                  <>
-                    The {name} folder does not have{" "}
-                    {lacks.map((f, i) => (
-                      <span key={f}>
-                        {i ? " or " : null}
-                        <code>{f}</code>
-                      </span>
-                    ))}
-                    , so the open flow is checked by the editor's own copy of:
-                  </>
-                )
-              : `The ${name} folder lacks a file these go with, so the open flow is checked by the editor's own copy of:`}
+        {props.lost ? (
+          `The ${name} folder cannot be opened, so the open flow is checked by the editor's own copy of:`
+        ) : props.noFolder ? (
+          `No ${name} folder is chosen, so the open flow is checked by the editor's own copy of:`
+        ) : lacks.length ? (
+          <>
+            The {name} folder does not have{" "}
+            {lacks.map((f, i) => (
+              <span key={f}>
+                {i ? " or " : null}
+                <code>{f}</code>
+              </span>
+            ))}
+            , so the open flow is checked by the editor's own copy of:
+          </>
+        ) : (
+          `The ${name} folder lacks a file these go with, so the open flow is checked by the editor's own copy of:`
+        )}
       </p>
       <ul>
         {copies.map((c) => (

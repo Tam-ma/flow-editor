@@ -119,8 +119,8 @@ describe("checkParams with a run-time parameter", () => {
     expect(checkParams(graph({ depth: at, roots: [] }), catalog)).toEqual([]);
     const found = checkParams(graph({ depth: at, roots: 7, more: 1 }), catalog);
     expect(found.map((i) => `${i.severity} ${i.pointer} ${i.message}`).sort()).toEqual([
-      'error /stages/0/params step s: unknown field "more"',
-      "error /stages/0/params/roots step s: must be array",
+      "error /stages/0/params step s: More is not a field here",
+      "error /stages/0/params/roots step s: must be a list",
     ]);
   });
 });

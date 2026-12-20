@@ -6,6 +6,7 @@ import {
   fieldTitle,
   fieldValue,
   type Issue,
+  inFieldWords,
   joinPointer,
   parseJson,
   pointerSegments,
@@ -91,7 +92,9 @@ function inValue(pointer: string): boolean {
  * say that it has none; so each is checked against the form it was meant to have.
  */
 function checkShape(doc: unknown, schema: object): { issues: Issue[]; bad: Set<string> } {
-  const issues = checkSchema(schema, doc).filter((i) => !inValue(i.pointer ?? ""));
+  const issues = checkSchema(schema, doc)
+    .filter((i) => !inValue(i.pointer ?? ""))
+    .map(inFieldWords);
   const bad = new Set<string>();
   for (const { a, index } of activitiesOf(doc)) {
     for (const [name, v] of Object.entries(a)) {
@@ -105,11 +108,11 @@ function checkShape(doc: unknown, schema: object): { issues: Issue[]; bad: Set<s
             ? "output"
             : undefined);
       const found = form
-        ? checkSchema(part(schema, form), v, at)
+        ? checkSchema(part(schema, form), v, at).map(inFieldWords)
         : [
             issue(
               "schema",
-              `${name} must be an input (typeName and expression), an output (typeName and memoryReference) or null`,
+              `${fieldTitle(name)} must be an input (a type and an expression), an output (a type and where it is kept) or nothing`,
               at,
             ),
           ];
@@ -231,8 +234,8 @@ function checkStrays(w: World): Issue[] {
 /** The options Elsa reads into a type of its own; it cannot load a file with another there. */
 const OPTIONS: Record<string, [test: (v: unknown) => boolean, what: string]> = {
   autoUpdateConsumingWorkflows: [(v) => typeof v === "boolean", "true or false"],
-  usableAsActivity: [(v) => v === null || typeof v === "boolean", "true, false or null"],
-  activityCategory: [(v) => v === null || typeof v === "string", "text or null"],
+  usableAsActivity: [(v) => v === null || typeof v === "boolean", "true, false or nothing"],
+  activityCategory: [(v) => v === null || typeof v === "string", "text or nothing"],
 };
 
 function checkOptions(doc: unknown): Issue[] {
@@ -243,7 +246,7 @@ function checkOptions(doc: unknown): Issue[] {
       : [
           issue(
             "schema",
-            `option ${name} must be ${option[1]}: Brain cannot load the flow otherwise`,
+            `${fieldTitle(name)} must be ${option[1]}: Brain cannot load the flow otherwise`,
             joinPointer("/options", name),
           ),
         ];
@@ -558,7 +561,7 @@ function checkVariable(
   const what = `${fieldTitle(input.name)} of step ${id}`;
   const there = `${at}/expression/value`;
   if (variable === undefined) {
-    const message = `${what} takes a variable and does not say which (value.id)`;
+    const message = `${what} takes a variable and does not say which`;
     return [issue("unknown-param", message, `${at}/expression`, id)];
   }
   const all = declared.get(variable);
@@ -606,8 +609,8 @@ function checkValues(
         issue(
           "bad-params",
           other
-            ? `${name} of ${entry.type} is ${other}, so it ${input ? "takes an expression" : "goes to a variable (memoryReference)"}`
-            : `${entry.type} has no input or output ${name}`,
+            ? `${fieldTitle(name)} of ${entry.type} is ${other}, so it ${input ? "takes an expression" : "goes to a variable"}`
+            : `${entry.type} has no input or output ${fieldTitle(name)}`,
           at,
           id,
         ),
@@ -647,7 +650,7 @@ function checkValues(
     const need =
       held.kind === "literal" && !blank(held.value) ? wrongType(input.type, held.value) : undefined;
     if (need) {
-      const message = `step ${id}'s ${name} must be ${need}`;
+      const message = `${fieldTitle(name)} of step ${id} must be ${need}`;
       issues.push(issue("bad-params", message, `${at}/expression/value`, id));
     }
   }
@@ -678,16 +681,14 @@ function checkSubflows(w: World, reported: ReadonlySet<string | undefined>): Iss
         ),
       );
     } else if (callee.id === undefined) {
-      issues.push(
-        issue("unknown-flow", `step ${id} does not say which flow it starts (${CALLEE})`, at, id),
-      );
+      issues.push(issue("unknown-flow", `step ${id} does not say which flow it starts`, at, id));
     } else {
       named.add(callee.id);
       if (requires && !Object.hasOwn(pins, callee.id)) {
         issues.push(
           issue(
             "unsatisfied-range",
-            `step ${id} starts ${callee.id}, and requires.flows does not say which versions of it fit`,
+            `step ${id} starts ${callee.id}, and its sub-flows do not say which versions of it fit`,
             joinPointer(at, CALLEE),
             id,
           ),

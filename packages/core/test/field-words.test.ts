@@ -100,7 +100,10 @@ describe("the names a problem shows", () => {
     action: "repos.find",
     limits: { wait_ttl_ms: 1000 },
   };
-  const schema = { properties: { stage_id: {}, template_file: {}, format: {} }, required: ["kind"] };
+  const schema = {
+    properties: { stage_id: {}, template_file: {}, format: {} },
+    required: ["kind"],
+  };
 
   it("are the file's own names, with dots or in capitals, and a field's name in quotes", () => {
     expect(namesShown("step look_around has both template and template_file", doc, schema)).toEqual(
@@ -118,9 +121,9 @@ describe("the names a problem shows", () => {
   it("leave out what the file holds as a value, what is quoted as one, and template words", () => {
     expect(namesShown("step look_around runs repos.find", doc, schema)).toEqual([]);
     expect(namesShown('write it as ">=2", or one of "desktop", "saas"', doc, schema)).toEqual([]);
-    expect(namesShown("{{issue.body}} is filled by nothing: use {{prior.status_line}}", doc)).toEqual(
-      [],
-    );
+    expect(
+      namesShown("{{issue.body}} is filled by nothing: use {{prior.status_line}}", doc),
+    ).toEqual([]);
   });
 });
 
@@ -146,7 +149,7 @@ describe("a problem the schema finds, in the field's words", () => {
     expect(worded("must be < 10", "/limits/max_steps")).toBe("must be less than 10");
     expect(worded("must be integer")).toBe("must be a whole number");
     expect(worded("must be string,null")).toBe("must be text or nothing");
-    expect(worded("must be one of \"a\", \"b\"")).toBe('must be one of "a", "b"');
+    expect(worded('must be one of "a", "b"')).toBe('must be one of "a", "b"');
   });
 
   it("leaves every other problem as it is", () => {

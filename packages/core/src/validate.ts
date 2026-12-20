@@ -6,6 +6,7 @@ import {
   printParseErrorCode,
 } from "jsonc-parser";
 import { TOO_DEEP, tooDeepAt } from "./depth.ts";
+import { fieldTitle } from "./field-words.ts";
 import { checkFloors, checkParams } from "./floors.ts";
 import { checkGraph } from "./graph.ts";
 import { locate, type Position, positionAt } from "./locate.ts";
@@ -154,7 +155,7 @@ function duplicateKeys(body: string, shift: number): Issue[] {
             issues.push({
               code: "parse",
               severity: "error",
-              message: `"${key.value}" is written twice in one place: only the last one counts`,
+              message: `${fieldTitle(key.value)} is written twice in one place: only the last one counts`,
               offset: key.offset + shift,
             });
           }

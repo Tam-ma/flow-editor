@@ -154,7 +154,7 @@ describe("requires", () => {
         i.pointer,
         i.message,
       ]);
-    const write = '{"engine": ">=3", "gateway": ">=0.2.0"} or higher';
+    const write = 'Engine ">=3" and Gateway ">=0.2.0", or higher';
     const missing = declare("", "", (p) => {
       p.workflows[0]!.title = "Another title";
       delete p.workflows[0]!.requires;

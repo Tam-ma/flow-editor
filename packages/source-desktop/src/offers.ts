@@ -3,7 +3,13 @@
  * format 2 may have only some of it: each kind of step, and each field the engine acts on, is
  * offered by its own feature in the catalog's engine table.
  */
-import { type ActionCatalog, type Issue, joinPointer, type NodeKind } from "@flow-editor/core";
+import {
+  type ActionCatalog,
+  fieldTitle,
+  type Issue,
+  joinPointer,
+  type NodeKind,
+} from "@flow-editor/core";
 import { type DesktopDoc, V2_FIELDS } from "./index.ts";
 
 type Json = Record<string, unknown>;
@@ -113,13 +119,25 @@ function unoffered(doc: DesktopDoc, offers: Offers): Use[] {
     for (const field of V2_FIELDS) {
       const off = field in s ? offers.fieldOff(field) : undefined;
       if (off) {
-        out.push({ what: field, why: off, kind: false, pointer: joinPointer(at, field), step });
+        out.push({
+          what: `the field ${fieldTitle(field)}`,
+          why: off,
+          kind: false,
+          pointer: joinPointer(at, field),
+          step,
+        });
       }
     }
   });
   for (const field of V2_FLOW_FIELDS) {
     const off = field in doc ? offers.fieldOff(field) : undefined;
-    if (off) out.push({ what: field, why: off, kind: false, pointer: joinPointer("", field) });
+    if (off)
+      out.push({
+        what: `the field ${fieldTitle(field)}`,
+        why: off,
+        kind: false,
+        pointer: joinPointer("", field),
+      });
   }
   return out;
 }

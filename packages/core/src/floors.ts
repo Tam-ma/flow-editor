@@ -1,4 +1,4 @@
-import { boundText, fieldTitle, fieldValue } from "./field-words.ts";
+import { boundText, fieldTitle, fieldValue, inFieldWords } from "./field-words.ts";
 import { actionOf, reachable } from "./graph.ts";
 import { joinPointer } from "./locate.ts";
 import type { ActionCatalog, Floor, FlowGraph, FlowNode, Issue } from "./model.ts";
@@ -260,7 +260,10 @@ export function checkParams(g: FlowGraph, catalog: ActionCatalog): Issue[] {
     if (!schema || p.default === undefined) continue;
     const at = joinPointer(p.pointer ?? joinPointer("/params", name), "default");
     for (const issue of checkSchema(schema, p.default, at, "bad-params")) {
-      issues.push({ ...issue, message: `parameter ${name}'s default ${issue.message}` });
+      issues.push({
+        ...issue,
+        message: `parameter ${name}'s default ${inFieldWords(issue).message}`,
+      });
     }
   }
   const live = reachable(g, catalog);
@@ -277,7 +280,11 @@ export function checkParams(g: FlowGraph, catalog: ActionCatalog): Issue[] {
       "bad-params",
       resolved.runtime,
     )) {
-      issues.push({ ...issue, nodeId: n.id, message: `step ${n.id}: ${issue.message}` });
+      issues.push({
+        ...issue,
+        nodeId: n.id,
+        message: `step ${n.id}: ${inFieldWords(issue).message}`,
+      });
     }
   }
   return issues;

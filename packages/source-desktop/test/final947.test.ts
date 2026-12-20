@@ -50,7 +50,7 @@ describe("the running engine", () => {
     const issues = validateText(desktopAdapter, JSON.stringify(doc, null, 2), {
       catalog: desktopCatalog,
     }).issues;
-    expect(issues.map((i) => i.message).join(" ")).toContain("requires");
+    expect(issues.map((i) => i.message).join(" ")).toContain("Requires");
   });
 });
 

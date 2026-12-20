@@ -80,7 +80,7 @@ describe("a checkout with contract files", () => {
     schema.required.push("owner");
     const c = desktopContract(files({ [V1]: `\ufeff${JSON.stringify(schema)}` }));
     expect(c.errors).toEqual([]);
-    expect(issues(c).map((i) => i.message)).toEqual(['missing field "owner"']);
+    expect(issues(c).map((i) => i.message)).toEqual(["Owner is missing"]);
   });
 
   it("uses each format's own schema", () => {
@@ -91,7 +91,7 @@ describe("a checkout with contract files", () => {
     const doc = JSON.parse(listing);
     const text = JSON.stringify({ ...doc, format: 2, requires: { engine: ">=2" } });
     const found = validateText(c.adapter, text, { catalog: c.catalog, engine: 2 }).issues;
-    expect(found.map((i) => i.message)).toContain('missing field "owner"');
+    expect(found.map((i) => i.message)).toContain("Owner is missing");
   });
 
   it("uses the checkout's catalog", () => {
@@ -199,8 +199,8 @@ describe("a run-time parameter", () => {
     step.params.nonsense = true;
     expect(check().map((i) => i.message)).toEqual(
       expect.arrayContaining([
-        `step ${step.stage_id}: must be array`,
-        `step ${step.stage_id}: unknown field "nonsense"`,
+        `step ${step.stage_id}: must be a list`,
+        `step ${step.stage_id}: Nonsense is not a field here`,
       ]),
     );
   });

@@ -14,7 +14,7 @@ describe("flow-editor validate --source lite", () => {
     };
     const r = go(read("pack-1.1.1.json"));
     expect(r.out).toContain(
-      'must say which engine and gateway it needs: {"engine": ">=3", "gateway": ">=0.2.0"} or higher (requires-missing)',
+      'must say which engine and gateway it needs: Engine ">=3" and Gateway ">=0.2.0", or higher (requires-missing)',
     );
     expect(r.code).toBe(1);
     const declared = go(

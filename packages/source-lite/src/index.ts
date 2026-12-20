@@ -4,6 +4,7 @@ import {
   applyStyle,
   type Bump,
   cloneTracked,
+  fieldTitle,
   type Issue,
   joinPointer,
   type LocatedIssue,
@@ -74,12 +75,35 @@ const CODES: Partial<Record<VersionFinding["code"], Issue["code"]>> = {
   "requires-unverified": "engine-too-low",
 };
 
-/** tamma-brain's reasons, with the words the editor has for the parts of a playbook. */
+/** tamma-brain's reasons, with the words the editor has for the parts of a playbook, its fields and outcomes. */
 const inWords = (reasons = "") =>
-  reasons.replace(/\bstage '/g, "step '").replace(/\bworkflow '/g, "playbook '");
+  reasons
+    .replace(/\bstage '/g, "step '")
+    .replace(/\bworkflow '/g, "playbook '")
+    .split(/('[^']*')/)
+    .map((part) =>
+      // A step's or a playbook's id, quoted, is as the file has it; a field or an outcome is words.
+      part.startsWith("'")
+        ? part
+        : part.replace(/\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/g, (name) =>
+            fieldTitle(name).toLowerCase(),
+          ),
+    )
+    .join("");
 
-/** The `requires` a finding asks for, which it ends with. */
-const toWrite = (f: VersionFinding) => f.message.slice(f.message.indexOf("{"));
+/**
+ * The `requires` a finding asks for, which it ends with (`{"engine": ">=3", "gateway": ">=0.2.0"}
+ * or higher`), with each field by its title: Engine ">=3" and Gateway ">=0.2.0", or higher.
+ */
+const toWrite = (f: VersionFinding) => {
+  const json = f.message.slice(f.message.indexOf("{"));
+  const end = json.indexOf("}");
+  const fields = [...json.slice(0, end).matchAll(/"([^"]+)":\s*("[^"]*"|[^,}\s]+)/g)].map(
+    ([, name = "", value]) => `${fieldTitle(name)} ${value}`,
+  );
+  const rest = json.slice(end + 1).trim();
+  return fields.length ? `${fields.join(" and ")}${rest ? `, ${rest}` : ""}` : json;
+};
 
 /** What each finding says to the person; the rest, word for word, is its `detail`. */
 const SAYS: Record<VersionFinding["code"], (f: VersionFinding, of: string) => string> = {

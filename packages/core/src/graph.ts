@@ -1,3 +1,4 @@
+import { outcomeWords } from "./field-words.ts";
 import { joinPointer } from "./locate.ts";
 import {
   type ActionCatalog,
@@ -268,7 +269,7 @@ export function checkGraph(
             issues.push({
               code: "unknown-outcome",
               severity: "error",
-              message: `step ${n.id} routes outcome ${o}, which ${action.id} never gives (it gives ${action.outcomes.join(", ")})`,
+              message: `step ${n.id} routes outcome ${outcomeWords(o)}, which ${action.id} never gives (it gives ${action.outcomes.map(outcomeWords).join(", ")})`,
               ...at(n),
             });
           }

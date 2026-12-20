@@ -37,6 +37,10 @@ export function amountText(value: number, unit?: StoredUnit): string {
   return `${number(Number(s))} ${s === "1" ? "second" : "seconds"}`;
 }
 
+/** An outcome as words: `depth_limit` is "depth limit"; an outcome the file names is not changed otherwise. */
+export const outcomeWords = (name: string): string =>
+  name.length > NAME_MAX ? name : name.replace(/_+/g, " ").trim() || name;
+
 /** A value of a field, by its name: a time when the name says it is one. */
 export const fieldValue = (name: string, value: number): string => amountText(value, timeIn(name));
 
@@ -110,7 +114,7 @@ export function namesShown(message: string, doc: unknown, schema?: unknown): str
     if (names.has(w) && !held(w)) out.push(m[0]);
   }
   const plain = message.replace(quoted, " ").replace(/\{\{[^}]*\}\}/g, " ");
-  const named = /\b[a-z][A-Za-z0-9_]*(?:\.[a-z][A-Za-z0-9_]*)+\b|\([A-Z][A-Z0-9_]+\)/g;
+  const named = /(?<![\w./-])[a-z][A-Za-z0-9_]*(?:\.[a-z][A-Za-z0-9_]*)+\b|\([A-Z][A-Z0-9_]+\)/g;
   for (const w of [...rawWords(plain), ...[...plain.matchAll(named)].map((m) => m[0])]) {
     if (!held(w.replace(/^\(|\)$/g, "")) && !out.includes(w)) out.push(w);
   }
@@ -146,7 +150,9 @@ export function inFieldWords(issue: Issue): Issue {
     message = `${found[1]}${fieldTitle(found[2] ?? "")} is missing`;
   else if ((found = m.match(/^(.*)unknown field "([^"]+)"$/s)))
     message = `${found[1]}${fieldTitle(found[2] ?? "")} is not a field here`;
-  else if ((found = m.match(/^(.*)must have propert(?:y|ies) (.+) when property (.+) is present$/s)))
+  else if (
+    (found = m.match(/^(.*)must have propert(?:y|ies) (.+) when property (.+) is present$/s))
+  )
     message = `${found[1]}${listed((found[2] ?? "").split(", ").map(fieldTitle))} must be given with ${fieldTitle(found[3] ?? "")}`;
   else if ((found = m.match(/^(.*)must be (>=|<=|>|<) (\S+)$/s))) {
     const how = { ">=": "at least", "<=": "at most", ">": "more than", "<": "less than" }[
@@ -155,7 +161,8 @@ export function inFieldWords(issue: Issue): Issue {
     message = `${found[1]}must be ${how} ${said(found[3] ?? "")}`;
   } else if ((found = m.match(/^(.*)must be ([a-z]+(?:,[a-z]+)*)$/s))) {
     const kinds = (found[2] ?? "").split(",");
-    if (kinds.every((k) => KINDS[k])) message = `${found[1]}must be ${kinds.map((k) => KINDS[k]).join(" or ")}`;
+    if (kinds.every((k) => KINDS[k]))
+      message = `${found[1]}must be ${kinds.map((k) => KINDS[k]).join(" or ")}`;
   }
   return message === undefined || message === m ? issue : { ...issue, message };
 }

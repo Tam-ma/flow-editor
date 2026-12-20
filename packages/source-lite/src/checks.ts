@@ -6,7 +6,9 @@ import {
   fieldTitle,
   fieldValue,
   type Issue,
+  inFieldWords,
   joinPointer,
+  outcomeWords,
   type ValidationContext,
 } from "@flow-editor/core";
 import { liteInfo, stageFloors } from "./contract.ts";
@@ -43,7 +45,7 @@ function checkPlace(doc: unknown, file: string): Issue[] {
 export function checkPack(doc: unknown, ctx: ValidationContext): Issue[] {
   const info = liteInfo(ctx.catalog);
   const issues: Issue[] = [
-    ...checkSchema(info.contract.schema, doc),
+    ...checkSchema(info.contract.schema, doc).map(inFieldWords),
     ...(ctx.file === undefined ? [] : checkPlace(doc, ctx.file)),
   ];
   const floor = (path: string): Floor | undefined => info.floors.find((f) => f.path === path);
@@ -243,13 +245,13 @@ function checkWorkflow(
     if (template !== null && file !== null) {
       issue(
         "bad-params",
-        `step ${sid} has both template and template_file: give only template`,
+        `step ${sid} has both a template and a template file: give only the template`,
         at("template_file"),
       );
     } else if (file !== null) {
       issue(
         "bad-params",
-        `step ${sid} names a template_file, which a pack here cannot have: write the text in template`,
+        `step ${sid} names a template file, which a pack here cannot have: write the text in its template`,
         at("template_file"),
       );
     } else if (template === null && file === null && !fanout) {
@@ -267,7 +269,7 @@ function checkWorkflow(
           if (!info.templateVars.includes(v)) {
             issue(
               "bad-params",
-              `step ${sid}'s template uses {{${v}}}, which nothing fills in (these can be used: ${info.templateVars.join(", ")})`,
+              `step ${sid}'s template uses {{${v}}}, which nothing fills in (these can be used: ${info.templateVars.map((t) => `{{${t}}}`).join(", ")})`,
               at("template"),
             );
           }
@@ -312,14 +314,16 @@ function checkWorkflow(
       if (t === "retry" && (!retryAllowed || (fanout && field === "on_fail"))) {
         issue(
           "unknown-target",
-          fanout ? `step ${sid} is a fan-out, which cannot retry` : `${field} cannot be retry`,
+          fanout
+            ? `step ${sid} is a fan-out, which cannot retry`
+            : `${fieldTitle(field)} of step ${sid} cannot be retry`,
           at(field),
         );
       }
       if (kindInfo && !kindInfo.outcomes.some((o) => o.outcome === outcome) && !heldToKind(field)) {
         issue(
           "unknown-outcome",
-          `step ${sid} has a route for ${field}, but a ${kindInfo.id} step never ends with ${outcome}: the route is never taken`,
+          `step ${sid} has a route for ${outcomeWords(outcome)}, but a ${kindInfo.id} step never ends with ${outcomeWords(outcome)}: the route is never taken`,
           at(field),
           "warning",
         );
@@ -410,7 +414,7 @@ function checkWorkflow(
       if (keys.length !== 1) {
         issue(
           "bad-params",
-          `step ${sid} has ${keys.length} ways to deliver, and must have exactly one (${info.deliveryActions.map((d) => d.id).join(", ")})`,
+          `step ${sid} has ${keys.length} ways to deliver, and must have exactly one (${info.deliveryActions.map((d) => `"${d.id}"`).join(", ")})`,
           at("exact_calls"),
         );
       } else {
@@ -571,7 +575,7 @@ function checkSpawns(doc: unknown, catalog: ActionCatalog): Issue[] {
         if (cyclic && s.on_depth_limit == null) {
           issue(
             "unbounded-loop",
-            `step ${sid} starts ${child}, which leads back to ${id}: set on_depth_limit to say where that ends`,
+            `step ${sid} starts ${child}, which leads back to ${id}: give it a route for depth limit to say where that ends`,
             joinPointer("/workflows", wi, "stages", index),
           );
         }
