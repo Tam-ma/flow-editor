@@ -250,7 +250,9 @@ export const liteNotAvailable: RunnerStatus = {
   from: "editor",
   needs: [
     {
-      what: "The Lite runner that came with the editor is not whole: /Applications/Tamma Flow Editor.app/Contents/Resources/lite-runner/node/node is missing. Install the editor again.",
+      what: "Part of the editor is missing. Install the editor again.",
+      details:
+        "/Applications/Tamma Flow Editor.app/Contents/Resources/lite-runner/node/node is missing.",
     },
   ],
 };

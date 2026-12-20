@@ -17,6 +17,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   archiveOf,
   archivesFor,
+  bundleParts,
   fetchRunner,
   hostTarget,
   nodeArchiveOf,
@@ -273,6 +274,36 @@ describe("the pin", () => {
   });
 });
 
+describe("the parts of the bundle", () => {
+  it("are one list, which the fetch, the installers and the editor all check", () => {
+    const manifest = JSON.parse(readFileSync(app("lite-bundle.json"), "utf8"));
+    expect(manifest.program).toBe("tamma-brain-flows");
+    expect(bundleParts("x86_64-pc-windows-msvc")).toEqual(
+      expect.arrayContaining(["lite-worker/worker/shim.mjs", "node/node.exe", "node/npx.cmd"]),
+    );
+    expect(bundleParts("aarch64-apple-darwin")).toEqual(
+      expect.arrayContaining(["COMMIT", "lite-worker/index.js", "node/node", "node/npx"]),
+    );
+    const installers = readFileSync(repo(".github/workflows/installers.yml"), "utf8");
+    expect(installers).toContain("lite-bundle.json");
+    expect(installers).not.toContain("shim.mjs");
+    const host = readFileSync(app("src-tauri/src/runner/lite.rs"), "utf8");
+    expect(host).toContain('include_str!("../../../lite-bundle.json")');
+  });
+});
+
+describe("the job that runs the real runner", () => {
+  it("takes each action at a commit of its own, and has a time limit", () => {
+    const ci = readFileSync(repo(".github/workflows/ci.yml"), "utf8");
+    const job = /\n {2}lite-runner:\n([\s\S]*?)(?=\n {2}[\w-]+:\n|$)/.exec(ci)?.[1] ?? "";
+    expect(job).toContain("runs-on:");
+    const uses = [...job.matchAll(/uses: (\S+)/g)].map((m) => m[1]);
+    expect(uses.length).toBeGreaterThan(0);
+    for (const u of uses) expect(u).toMatch(/^[\w.-]+\/[\w.-]+@[0-9a-f]{40}$/);
+    expect(job).toMatch(/timeout-minutes: \d+/);
+  });
+});
+
 describe("fetching the runner", () => {
   it("names the systems a build is for", () => {
     expect(archivesFor("universal-apple-darwin")).toEqual([
@@ -307,6 +338,30 @@ describe("fetching the runner", () => {
     expect(readFileSync(join(node, "node_modules/npm/bin/npx-cli.js"), "utf8")).toBe("npx");
     expect(readFileSync(join(node, "LICENSE"), "utf8")).toBe("Node's licence");
     expect(existsSync(join(node, "npm.cmd"))).toBe(false);
+    for (const part of bundleParts(triple))
+      expect(existsSync(join(resources, part)), part).toBe(true);
+  });
+
+  it("refuses a release that lacks a part the editor needs, and puts nothing in place", async () => {
+    const triple = "x86_64-unknown-linux-gnu";
+    const dir = scratch();
+    const top = join(dir, `tamma-flow-runner-${triple}`);
+    mkdirSync(join(top, "lite-worker"), { recursive: true });
+    writeFileSync(join(top, "tamma-brain-flows"), "program");
+    writeFileSync(join(top, "COMMIT"), `${COMMIT}\n`);
+    writeFileSync(join(top, "lite-worker", "index.js"), "");
+    writeFileSync(join(top, "lite-worker", "package.json"), "{}");
+    const made = spawnSync("tar", ["-czf", "a.tar.gz", `tamma-flow-runner-${triple}`], {
+      cwd: dir,
+    });
+    expect(made.status).toBe(0);
+    const archives = { [triple]: new Uint8Array(readFileSync(join(dir, "a.tar.gz"))) };
+    const nodes = { [triple]: nodeArchive(triple) };
+    const out = scratch();
+    await expect(
+      fetchRunner(pinOf(archives, nodes), triple, out, from(archives, nodes)),
+    ).rejects.toThrow(/shim\.mjs/);
+    expect(existsSync(join(out, "lite-runner"))).toBe(false);
   });
 
   it("gives a Mac or Linux build Node with an npx beside it that runs npm's with that Node", async () => {

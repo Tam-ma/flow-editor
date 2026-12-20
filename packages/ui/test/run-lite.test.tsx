@@ -85,13 +85,22 @@ describe("running a Lite flow", () => {
       from: "editor",
       needs: [
         {
-          what: "The Lite runner that came with the editor is not whole: /app/lite-runner/node/node is missing. Install the editor again.",
+          what: "Part of the editor is missing. Install the editor again.",
+          details: "/app/lite-runner/node/node is missing.",
         },
       ],
     });
     const note = await screen.findByTestId("no-runner");
     expect(note.textContent).toContain("This version's runner isn't available.");
     expect(screen.getAllByTestId("runner-need")).toHaveLength(1);
+    // The reason is plain; where it is, is under Details, closed.
+    const details = note.querySelector("details");
+    expect(details?.open).toBe(false);
+    expect(details?.querySelector("summary")?.textContent).toBe("Details");
+    expect(details?.textContent).toContain("/app/lite-runner/node/node is missing.");
+    const shown = screen.getByTestId("runner-need").cloneNode(true) as HTMLElement;
+    shown.querySelector("details")?.remove();
+    expect(shown.textContent).toBe("Part of the editor is missing. Install the editor again.");
     // Nothing to build or install, and no program to pick in its place.
     expect(note.querySelector("pre")).toBeNull();
     expect(note.textContent).not.toContain("Build it in");

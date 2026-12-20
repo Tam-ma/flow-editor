@@ -1114,12 +1114,13 @@ mod tests {
     fn put_bundle(dir: &Path, commit: &str) -> (PathBuf, PathBuf) {
         let (programs, resources) = (dir.join("MacOS"), dir.join("Resources/lite-runner"));
         put_program(&programs.join(PROGRAM), "exit 0");
-        put_worker(&resources.join("lite-worker"));
+        for part in resource_parts() {
+            let file = resources.join(part);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, "").unwrap();
+        }
         fs::write(resources.join("COMMIT"), format!("{commit}\n")).unwrap();
-        let node = put_node(&resources.join("node"), &pin().node.version);
-        let npm = node.join(NPX_CLI);
-        fs::create_dir_all(npm.parent().unwrap()).unwrap();
-        fs::write(npm, "").unwrap();
+        put_node(&resources.join("node"), &pin().node.version);
         (programs, resources)
     }
 
@@ -1142,8 +1143,9 @@ mod tests {
         }
     }
 
-    /// What the page says when the editor's own runner cannot be used: only that, why, and that it
-    /// can be tried again. Nothing to build or install.
+    /// What the page says when the editor's own runner cannot be used: only that, a plain reason,
+    /// and that it can be tried again. Nothing to build or install, and paths only in the details.
+    /// The reasons, each with its details.
     #[cfg_attr(not(unix), allow(dead_code))]
     fn not_available(found: Result<Found, Status>) -> Vec<String> {
         assert_eq!(whence(&found), Some(Origin::Editor), "{found:?}");
@@ -1151,8 +1153,11 @@ mod tests {
         assert_eq!(why, "This version's runner isn't available.");
         for n in &needs {
             assert!(n.commands.is_empty() && n.dir.is_none(), "{n:?}");
+            assert!(!n.what.contains('/') && !n.what.contains('\\'), "{n:?}");
+            assert!(n.what.ends_with("Install the editor again."), "{n:?}");
         }
-        needs.into_iter().map(|n| n.what).collect()
+        let said = |n: Need| format!("{} {}", n.what, n.details.unwrap_or_default());
+        needs.into_iter().map(said).collect()
     }
 
     #[cfg(unix)]
@@ -1203,6 +1208,13 @@ mod tests {
         let (_, needs, picked) = missing(find(&runner, no_checkout()));
         assert!(needs[0].what.contains("in no tamma-brain checkout"));
         assert_eq!(picked, Some(text(&alone)));
+        // Nor does it take the Worker of the checkout chosen for the flows: it may be of another
+        // version of the runner.
+        let (_, needs, _) = missing(find(&runner, Ok(co.clone())));
+        assert!(
+            needs[0].what.contains("in no tamma-brain checkout"),
+            "{needs:?}"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1360,6 +1372,23 @@ mod tests {
         runner.bundle_at(dir.join("nowhere"), dir.join("nowhere"));
         let said = not_available(runner.find_lite(no_checkout(), None, "macos", vec![]));
         assert_eq!(said, [] as [String; 0]);
+
+        // Any part of it gone, the program too, is no build for development: the checkout is not
+        // used in its place. The parts are those the installers put in place and check.
+        let mut parts: Vec<String> = resource_parts().iter().map(|p| p.to_string()).collect();
+        parts.push(format!("../../MacOS/{PROGRAM}"));
+        for (i, part) in parts.iter().enumerate() {
+            let (programs, resources) = put_bundle(&dir.join(format!("part-{i}")), &pin().commit);
+            fs::remove_file(resources.join(part)).unwrap();
+            let said = needs(&programs, &resources);
+            let name = Path::new(part).file_name().unwrap().to_string_lossy();
+            assert!(said[0].contains(&*name), "{part}: {said:?}");
+        }
+        // A build for development has neither, and uses the checkout.
+        let runner = Runner::default();
+        runner.bundle_at(dir.join("dev/MacOS"), dir.join("dev/Resources/lite-runner"));
+        let found = runner.find_lite(Ok(co.clone()), None, "macos", vec![system.clone()]);
+        assert_eq!(found.unwrap().real.unwrap().from, Origin::Checkout);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1370,6 +1399,91 @@ mod tests {
             matches!(found, Err(Status::Unavailable { .. })),
             "{found:?}"
         );
+    }
+
+    /// Reads a run until `seen` says what it waits for has come: all that came, or, when the run
+    /// ends or the time is up first, all that came until then.
+    #[cfg_attr(not(any(unix, windows)), allow(dead_code))]
+    fn until(
+        runner: &Runner,
+        run: u32,
+        seen: impl Fn(&Output) -> bool,
+        at_most: Duration,
+    ) -> Result<Vec<Output>, Vec<Output>> {
+        let end = Instant::now() + at_most;
+        let mut all = vec![];
+        while Instant::now() < end {
+            let got = runner.read(run, Duration::from_millis(200)).unwrap();
+            let found = got.iter().any(&seen);
+            let over = got.iter().any(|o| matches!(o, Output::Exit { .. }));
+            all.extend(got);
+            if found {
+                return Ok(all);
+            }
+            if over {
+                return Err(all);
+            }
+        }
+        Err(all)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_run_that_ends_before_what_is_waited_for_is_not_waited_for_any_more() {
+        let dir = fs::canonicalize(scratch("lite-until")).unwrap();
+        put_checkout(&dir.join("co"), "echo '{\"type\":\"run.started\"}'; exit 1");
+        let node = put_node(&dir.join("node"), "22.12.0");
+        let runner = Runner::default();
+        let found = runner.find_lite(Ok(dir.join("co")), None, "macos", vec![node]);
+        let run = runner.reserve().unwrap();
+        let dry = json!({ "source": "lite", "mode": "dry-run", "workflow": "p" });
+        runner.start(run, found.unwrap(), request(dry)).unwrap();
+        let began = Instant::now();
+        let paused = |o: &Output| matches!(o, Output::Line { text } if text.contains("paused"));
+        let all = until(&runner, run, paused, Duration::from_secs(60)).unwrap_err();
+        assert!(began.elapsed() < Duration::from_secs(30));
+        assert!(
+            matches!(all.last(), Some(Output::Exit { code: Some(1) })),
+            "{all:?}"
+        );
+        assert!(all
+            .iter()
+            .any(|o| matches!(o, Output::Line { text } if text.contains("run.started"))));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A folder with the Node of this computer, by a link to it or a copy, and an npx.cmd beside it
+    /// that says `npx` or what it is told to.
+    #[cfg(windows)]
+    fn put_windows_node(dir: &Path, npx: &str) -> Option<PathBuf> {
+        let path = std::env::var_os("PATH")?;
+        let real = std::env::split_paths(&path)
+            .map(|d| d.join(NODE_FILE))
+            .find(|f| f.is_file())?;
+        fs::create_dir_all(dir).unwrap();
+        let node = dir.join(NODE_FILE);
+        if fs::hard_link(&real, &node).is_err() {
+            fs::copy(&real, &node).unwrap();
+        }
+        fs::write(dir.join(NPX_FILE), format!("@echo off\r\n{npx}\r\n")).unwrap();
+        Some(dir.into())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn on_windows_a_node_whose_npx_does_not_work_is_passed_over() {
+        let dir = scratch("lite-windows-npx");
+        let Some(broken) = put_windows_node(&dir.join("broken"), "exit /b 1") else {
+            eprintln!("no Node on the PATH to try with");
+            return;
+        };
+        let good = put_windows_node(&dir.join("good"), "echo 11.0.0").unwrap();
+        let ask = |d: &Path| ask_node(d, Duration::from_secs(30));
+        let found = node(vec![broken.clone(), good.clone()], ask).unwrap();
+        assert_eq!(found, good);
+        let need = node(vec![broken], ask).unwrap_err();
+        assert!(need.what.contains("npx"), "{}", need.what);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     fn marks(runner: &Runner, dir: &Path) -> PathBuf {
@@ -1484,17 +1598,92 @@ exit 3"#,
         text.lines().filter(|l| l.contains(of)).count()
     }
 
-    /// The processes that have the folder in their command line: those of a run, whose files and
-    /// temporary folder are in it.
+    /// The processes of a run on Windows: the runner, whose command line names files in the folder,
+    /// and all it started, by who started whom. What it started has the folder only in its
+    /// environment and its working folder, which Windows does not show another program. Each is
+    /// known by its number and its start, as a number is used again.
     #[cfg(windows)]
-    fn processes(of: &str) -> usize {
+    fn tree(of: &str) -> BTreeSet<(u64, String)> {
+        let all = all_processes();
+        let mut found: BTreeSet<(u64, String)> = all
+            .iter()
+            .filter(|p| p["CommandLine"].as_str().is_some_and(|c| c.contains(of)))
+            .map(key)
+            .collect();
+        loop {
+            let more: Vec<_> = all
+                .iter()
+                .filter(|p| {
+                    let parent = p["ParentProcessId"].as_u64();
+                    found.iter().any(|(pid, _)| Some(*pid) == parent)
+                })
+                .map(key)
+                .filter(|k| !found.contains(k))
+                .collect();
+            if more.is_empty() {
+                return found;
+            }
+            found.extend(more);
+        }
+    }
+
+    #[cfg(windows)]
+    fn key(p: &serde_json::Value) -> (u64, String) {
+        let pid = p["ProcessId"].as_u64().unwrap_or_default();
+        (pid, p["CreationDate"].to_string())
+    }
+
+    #[cfg(windows)]
+    fn all_processes() -> Vec<serde_json::Value> {
         let out = std::process::Command::new("powershell")
             .args(["-NoProfile", "-Command"])
-            .arg("Get-CimInstance Win32_Process | ForEach-Object { $_.CommandLine }")
+            .arg(
+                "Get-CimInstance Win32_Process | \
+                 Select-Object ProcessId,ParentProcessId,CreationDate,CommandLine | \
+                 ConvertTo-Json -Compress",
+            )
             .output()
             .unwrap();
-        let text = String::from_utf8_lossy(&out.stdout).into_owned();
-        text.lines().filter(|l| l.contains(of)).count()
+        serde_json::from_slice(&out.stdout).unwrap()
+    }
+
+    #[cfg(windows)]
+    fn processes(of: &str) -> usize {
+        tree(of).len()
+    }
+
+    /// The processes of a run now, to count later how many of them are still there.
+    #[cfg(windows)]
+    struct Seen(BTreeSet<(u64, String)>);
+
+    #[cfg(windows)]
+    impl Seen {
+        fn of(of: &str) -> Seen {
+            Seen(tree(of))
+        }
+        fn len(&self) -> usize {
+            self.0.len()
+        }
+        fn left(&self) -> usize {
+            let now: BTreeSet<_> = all_processes().iter().map(key).collect();
+            self.0.intersection(&now).count()
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    struct Seen(String, usize);
+
+    #[cfg(target_os = "macos")]
+    impl Seen {
+        fn of(of: &str) -> Seen {
+            Seen(of.into(), processes(of))
+        }
+        fn len(&self) -> usize {
+            self.1
+        }
+        fn left(&self) -> usize {
+            processes(&self.0)
+        }
     }
 
     /// The folders of this process's runs that are still there, a little after their end: a
@@ -1679,16 +1868,14 @@ exit 3"#,
         // Stopped by force at a pause: it is over once its gateway is gone too.
         let (runner, run) = begin(json!({ "mode": "dry-run", "step": true }), None);
         let paused = |o: &Output| matches!(o, Output::Line { text } if text.contains("paused"));
-        while !runner
-            .read(run, Duration::from_secs(1))
-            .unwrap()
-            .iter()
-            .any(paused)
-        {}
-        let there = processes(&mine);
+        if let Err(all) = until(&runner, run, paused, Duration::from_secs(150)) {
+            panic!("it never paused: {all:?}");
+        }
+        let seen = Seen::of(&mine);
+        let there = seen.len();
         let began = Instant::now();
         runner.stop_run(run).unwrap();
-        let left = processes(&mine);
+        let left = seen.left();
         eprintln!(
             "stopped at a pause: {there} processes, then {left}, in {:.1} s",
             began.elapsed().as_secs_f32()

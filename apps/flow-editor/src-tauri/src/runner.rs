@@ -1539,6 +1539,115 @@ pub(super) mod tests {
         }
     }
 
+    /// Keeps the folder from being removed until the result is dropped, as a virus scanner or a
+    /// process that has just ended may on Windows.
+    fn hold(dir: &Path) -> impl Drop {
+        struct Held(PathBuf, #[allow(dead_code)] Option<fs::File>);
+        impl Drop for Held {
+            fn drop(&mut self) {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o700));
+                }
+            }
+        }
+        let file = dir.join("held");
+        fs::write(&file, "").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o500)).unwrap();
+            Held(dir.into(), None)
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            // Shared for reading only: it cannot be deleted while it is open.
+            let open = fs::OpenOptions::new()
+                .read(true)
+                .share_mode(1)
+                .open(&file)
+                .unwrap();
+            Held(dir.into(), Some(open))
+        }
+    }
+
+    #[test]
+    fn a_runs_folder_that_cannot_be_removed_yet_is_noted_and_removed_at_the_next_start() {
+        let notes = scratch("left-notes");
+        let mut files = Files::new().unwrap();
+        files.note_in(&notes).unwrap();
+        files.write("definition.json", "{}").unwrap();
+        let dir = files.dir.clone();
+        let held = hold(&dir);
+        drop(files);
+        assert!(dir.exists());
+        assert_eq!(fs::read_dir(&notes).unwrap().count(), 1, "it is noted");
+        // Still held: it stays noted.
+        sweep_left(&notes);
+        assert!(dir.exists());
+        assert_eq!(fs::read_dir(&notes).unwrap().count(), 1);
+        drop(held);
+        sweep_left(&notes);
+        assert!(!dir.exists());
+        assert_eq!(fs::read_dir(&notes).unwrap().count(), 0);
+
+        // An editor that crashed never drops its files: the note was there from the start.
+        let mut files = Files::new().unwrap();
+        files.note_in(&notes).unwrap();
+        let dir = files.dir.clone();
+        std::mem::forget(files);
+        sweep_left(&notes);
+        assert!(!dir.exists());
+        assert_eq!(fs::read_dir(&notes).unwrap().count(), 0);
+
+        // One that went as it should leaves no note.
+        let mut files = Files::new().unwrap();
+        files.note_in(&notes).unwrap();
+        drop(files);
+        assert_eq!(fs::read_dir(&notes).unwrap().count(), 0);
+        let _ = fs::remove_dir_all(&notes);
+    }
+
+    #[test]
+    fn the_folder_of_another_editor_that_is_open_is_left_alone() {
+        let notes = scratch("left-other");
+        let mut other = if cfg!(windows) {
+            std::process::Command::new("cmd")
+                .args(["/c", "ping -n 30 127.0.0.1 >NUL"])
+                .spawn()
+                .unwrap()
+        } else {
+            std::process::Command::new("sleep")
+                .arg("30")
+                .spawn()
+                .unwrap()
+        };
+        let mut files = Files::new().unwrap();
+        files.note_in(&notes).unwrap();
+        let dir = files.dir.clone();
+        std::mem::forget(files);
+        // As that editor noted it.
+        let note = fs::read_dir(&notes)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let mut said: serde_json::Value =
+            serde_json::from_slice(&fs::read(&note).unwrap()).unwrap();
+        said["editor"] = other.id().into();
+        fs::write(&note, said.to_string()).unwrap();
+        sweep_left(&notes);
+        assert!(dir.exists());
+        other.kill().unwrap();
+        other.wait().unwrap();
+        sweep_left(&notes);
+        assert!(!dir.exists());
+        let _ = fs::remove_dir_all(&notes);
+    }
+
     #[test]
     fn the_status_reads_as_the_page_has_it() {
         let program = Program {

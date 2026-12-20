@@ -53,6 +53,11 @@ test("the editor's own runner that is not whole offers only to try again", async
   await openLite(page, { status: liteNotAvailable });
   const note = page.getByTestId("no-runner");
   await expect(note).toContainText("This version's runner isn't available.");
+  await expect(note).toContainText("Part of the editor is missing. Install the editor again.");
+  // The path only under Details, which opens.
+  await expect(note.getByText("node/node is missing.")).toBeHidden();
+  await note.getByText("Details").click();
+  await expect(note.getByText("node/node is missing.")).toBeVisible();
   await expect(note.locator("pre")).toHaveCount(0);
   await expect(page.getByTestId("pick-runner")).toHaveCount(0);
   await expect(page.getByTestId("look-again")).toHaveText("Try again");
