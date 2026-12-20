@@ -50,6 +50,18 @@ describe("the in-memory host", () => {
     expect((await failure(h.listFlows("lite"))).kind).toBe("not-a-checkout");
   });
 
+  it("gives a source's contract files by fixed name, saying which are missing or unreadable", async () => {
+    const h = host();
+    await h.loadSettings();
+    h.unreadable.set(`${FLOWS}/shared-flow.schema.json`, "permission denied");
+    expect(await h.readContract("desktop")).toEqual([
+      { state: "unreadable", name: "shared-flow.schema.json", message: "permission denied" },
+      { state: "missing", name: "flow-definition.v2.schema.json" },
+      { state: "present", name: "flow-catalog.v1.json", text: "{}" },
+    ]);
+    expect((await failure(h.readContract("lite"))).kind).toBe("not-a-checkout");
+  });
+
   it("switches only to a folder that is a checkout", async () => {
     const h = host();
     await h.loadSettings();

@@ -266,3 +266,82 @@ describe("host failures reach the owner", () => {
     await waitFor(() => expect(note()).toMatch(/settings unreadable/));
   });
 });
+
+describe("the checkout's contract", () => {
+  const contract = (name: string) =>
+    readFileSync(join(here, "../../source-desktop/contract", name), "utf8");
+  const CATALOG = `${FLOWS}/flow-catalog.v1.json`;
+  const banner = () => screen.queryByTestId("stub-banner")?.textContent ?? "";
+  const problems = () => screen.queryByTestId("contract-error")?.textContent ?? "";
+  /** The bundled catalog, as a checkout whose engine runs format 2 would publish it. */
+  const engine2 = () => {
+    const c = JSON.parse(contract("action-catalog.stub.json"));
+    c.engine.current = 2;
+    return JSON.stringify(c);
+  };
+
+  it("names exactly what is still a stub", async () => {
+    const host = seeded();
+    host.files.set(CATALOG, engine2());
+    host.files.set(`${FLOWS}/shared-flow.schema.json`, contract("shared-flow.schema.v1.json"));
+    await start(host);
+    await waitFor(() => expect(banner()).toContain("flow-definition.v2.schema.json"));
+    expect(banner()).not.toMatch(/catalog|shared-flow/);
+    expect(problems()).toBe("");
+  });
+
+  it("checks flows with the checkout's catalog and schema, and shows no stub banner", async () => {
+    const host = seeded();
+    const schema = JSON.parse(contract("shared-flow.schema.v1.json"));
+    schema.required.push("owner");
+    host.files.set(CATALOG, engine2());
+    host.files.set(`${FLOWS}/shared-flow.schema.json`, JSON.stringify(schema));
+    host.files.set(
+      `${FLOWS}/flow-definition.v2.schema.json`,
+      contract("flow-definition.v2.stub.schema.json"),
+    );
+    await start(host);
+    expect(screen.queryByTestId("stub-banner")).toBeNull();
+    expect((screen.getByTestId("engine") as HTMLSelectElement).value).toBe("2");
+    await openFlow("project.repos.discover");
+    expect(screen.getByText('missing field "owner"')).toBeTruthy();
+  });
+
+  it("shows a contract file it cannot use, and an error on each flow, until it is fixed", async () => {
+    const host = seeded();
+    host.files.set(CATALOG, "{");
+    await start(host);
+    expect(problems()).toMatch(/flow-catalog\.v1\.json.*not valid JSON/);
+    expect(banner()).not.toContain("flow-catalog");
+    await openFlow("project.repos.discover");
+    expect(screen.getByTestId("issue-counts").textContent).toMatch(/^1 error/);
+    // Fixed on disk and read again: the open flow is checked against it.
+    host.files.set(CATALOG, engine2());
+    fireEvent.click(screen.getByRole("button", { name: "Read again" }));
+    await waitFor(() => expect(problems()).toBe(""));
+    await waitFor(() =>
+      expect(screen.getByTestId("issue-counts").textContent).toMatch(/^0 errors/),
+    );
+  });
+
+  it("shows every contract file as unreadable when the host cannot read them at all", async () => {
+    const host = seeded();
+    host.failNext.readContract = new HostError("io", "disk on fire");
+    await start(host);
+    expect(problems()).toContain("disk on fire");
+    expect(problems()).toContain("shared-flow.schema.json");
+    expect(screen.queryByTestId("stub-banner")).toBeNull();
+  });
+
+  it("follows the checkout: another one brings its own contract", async () => {
+    const host = seeded();
+    host.files.set(CATALOG, "{");
+    await start(host);
+    expect(problems()).toContain("flow-catalog.v1.json");
+    host.next.folder = OTHER;
+    fireEvent.click(screen.getByTestId("change-checkout"));
+    await screen.findByTestId("flow-project.other");
+    expect(problems()).toBe("");
+    expect(banner()).toContain("flow-catalog.v1.json");
+  });
+});
