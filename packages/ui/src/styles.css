@@ -302,6 +302,7 @@ textarea.bad {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  overflow-y: auto;
   border-right: 1px solid var(--side-edge);
 }
 
@@ -487,7 +488,9 @@ textarea.bad {
   font-size: 11px;
 }
 
+/* In a low window the flows give way to the steps; past that, the whole sidebar scrolls. */
 .flows-section {
+  flex: 0 1 auto;
   display: flex;
   flex-direction: column;
   max-height: 38%;
@@ -646,7 +649,7 @@ textarea.bad {
 }
 
 .steps-section {
-  flex: 1;
+  flex: 1 0 140px;
   display: flex;
   flex-direction: column;
   min-height: 0;
