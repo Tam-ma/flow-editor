@@ -1,0 +1,141 @@
+{
+  "$schema": "../../schema/brain-flow.schema.json",
+  "definitionId": "sample-check",
+  "name": "Sample Check",
+  "description": "A made-up flow another one starts",
+  "version": 1,
+  "requires": {
+    "engine": ">=1"
+  },
+  "customProperties": {
+    "tamma:flowVersion": "1.0.0",
+    "tamma:pools": [
+      "desktop",
+      "saas"
+    ]
+  },
+  "variables": [
+    {
+      "id": "answerVariable",
+      "name": "Answer",
+      "typeName": "String",
+      "isArray": false,
+      "value": "",
+      "storageDriverTypeName": "Elsa.Workflows.WorkflowInstanceStorageDriver, Elsa.Workflows.Core"
+    }
+  ],
+  "inputs": [],
+  "outputs": [],
+  "outcomes": [],
+  "options": {
+    "autoUpdateConsumingWorkflows": false
+  },
+  "root": {
+    "id": "CheckChart",
+    "nodeId": "Workflow1:CheckChart",
+    "name": "Sample Check",
+    "type": "Elsa.Flowchart",
+    "version": 1,
+    "customProperties": {},
+    "metadata": {},
+    "activities": [
+      {
+        "question": {
+          "typeName": "String",
+          "expression": {
+            "type": "Literal",
+            "value": "Is the package good?"
+          }
+        },
+        "timeoutSeconds": {
+          "typeName": "Int32",
+          "expression": {
+            "type": "Literal",
+            "value": 600
+          }
+        },
+        "answer": {
+          "typeName": "String",
+          "memoryReference": {
+            "id": "answerVariable"
+          }
+        },
+        "id": "Look",
+        "nodeId": "Workflow1:CheckChart:Look",
+        "name": "Look at it",
+        "type": "Sample.AskActivity",
+        "version": 1,
+        "customProperties": {},
+        "metadata": {}
+      },
+      {
+        "condition": {
+          "typeName": "Boolean",
+          "expression": {
+            "type": "Literal",
+            "value": false
+          }
+        },
+        "id": "Same",
+        "nodeId": "Workflow1:CheckChart:Same",
+        "name": "Was it asked before?",
+        "type": "Elsa.FlowDecision",
+        "version": 1,
+        "customProperties": {},
+        "metadata": {}
+      },
+      {
+        "id": "Over",
+        "nodeId": "Workflow1:CheckChart:Over",
+        "name": "Over",
+        "type": "Elsa.Finish",
+        "version": 1,
+        "customProperties": {},
+        "metadata": {}
+      }
+    ],
+    "variables": [],
+    "connections": [
+      {
+        "source": {
+          "activity": "Look",
+          "port": "Answered"
+        },
+        "target": {
+          "activity": "Same"
+        },
+        "vertices": []
+      },
+      {
+        "source": {
+          "activity": "Look",
+          "port": "Expired"
+        },
+        "target": {
+          "activity": "Over"
+        },
+        "vertices": []
+      },
+      {
+        "source": {
+          "activity": "Same",
+          "port": "True"
+        },
+        "target": {
+          "activity": "Look"
+        },
+        "vertices": []
+      },
+      {
+        "source": {
+          "activity": "Same",
+          "port": "False"
+        },
+        "target": {
+          "activity": "Over"
+        },
+        "vertices": []
+      }
+    ]
+  }
+}

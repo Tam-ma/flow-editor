@@ -95,6 +95,12 @@ importers:
         specifier: 8.20.0
         version: 8.20.0
 
+  packages/source-brain:
+    dependencies:
+      '@flow-editor/core':
+        specifier: workspace:*
+        version: link:../core
+
   packages/source-desktop:
     dependencies:
       '@flow-editor/core':
