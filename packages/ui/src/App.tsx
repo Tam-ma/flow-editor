@@ -26,7 +26,7 @@ import {
 } from "./host.ts";
 import { isShortcut } from "./keys.ts";
 import { RunMarksContext } from "./run/marks.tsx";
-import { RunPanel } from "./run/RunPanel.tsx";
+import { RunPanel, runsAs } from "./run/RunPanel.tsx";
 import { RunSession } from "./run/session.ts";
 import { useRunMarks } from "./run/useRunSession.ts";
 import { SOURCES, type SourceContract, type SourceDef } from "./sources.ts";
@@ -142,6 +142,10 @@ const isEditable = (t: EventTarget | null) => {
   );
 };
 
+/** Whether an event is in a field whose text is its own, not the flow's. */
+const ownText = (t: EventTarget | null) =>
+  isEditable(t) && !!(t as HTMLElement).closest(".run-panel");
+
 const NO_FLOWS: FlowEntry[] = [];
 const BOTH_OPEN: Panels = { sidebar: true, inspector: true };
 
@@ -204,7 +208,18 @@ export function App(props: {
   const open = openPath && !switching?.to ? (sessions.current.get(openPath) ?? null) : null;
   const store = open?.store ?? null;
   const running = panels.inspector && side === "run";
-  const marks = useRunMarks(runs, open?.flowId, running);
+  const marks = useRunMarks(
+    runs,
+    open
+      ? {
+          source: sourceId,
+          checkout: open.checkout,
+          flowId: runsAs(sourceId, open),
+          text: open.store.getState().text,
+        }
+      : null,
+    running,
+  );
   // Whether there is a runner depends on the checkout, and it may have been built meanwhile.
   const product = settings?.checkouts[sourceId];
   // biome-ignore lint/correctness/useExhaustiveDependencies: another checkout may have another
@@ -538,6 +553,13 @@ export function App(props: {
         });
         if (!yes) return;
       }
+      // Its runner and its flow belong to this checkout too.
+      try {
+        await runs.stop();
+      } catch (e) {
+        error(`Not switched: the run that is going did not stop: ${failure(e)}`);
+        return;
+      }
       setSwitching({ to: root });
       let next: Settings;
       try {
@@ -559,7 +581,7 @@ export function App(props: {
       const name = SOURCES.find((x) => x.id === what)?.displayName ?? "Flows";
       setNote({ kind: "ok", text: `${name} checkout: ${root}` });
     },
-    [host, ask, error],
+    [host, runs, ask, error],
   );
 
   const changeCheckout = useCallback(
@@ -626,6 +648,7 @@ export function App(props: {
       if (!store || locked.current || e.defaultPrevented || e.isComposing) return;
       const mod = isShortcut(e);
       const key = e.key.toLowerCase();
+      if (mod && (key === "z" || key === "y") && ownText(e.target)) return;
       if (mod && key === "z") {
         e.preventDefault();
         if (e.shiftKey) store.redo();
@@ -812,13 +835,12 @@ export function App(props: {
             data-testid="inspector-panel"
             hidden={!panels.inspector}
           >
-            <div className="side-tabs" role="tablist" aria-label="Side panel">
+            <fieldset className="side-tabs" aria-label="Side panel">
               {(["inspector", "run"] as const).map((t) => (
                 <button
                   key={t}
                   type="button"
-                  role="tab"
-                  aria-selected={side === t}
+                  aria-pressed={side === t}
                   className={side === t ? "active" : ""}
                   onClick={() => setSide(t)}
                   data-testid={`side-${t}`}
@@ -826,7 +848,7 @@ export function App(props: {
                   {t === "inspector" ? "Inspector" : "Run"}
                 </button>
               ))}
-            </div>
+            </fieldset>
             {side === "run" ? (
               <RunPanel
                 host={host}
@@ -836,6 +858,7 @@ export function App(props: {
                   open
                     ? {
                         store: open.store,
+                        checkout: open.checkout,
                         flowId: open.flowId,
                         version: open.version,
                         versions: entry?.versions.map((v) => v.version) ?? [],

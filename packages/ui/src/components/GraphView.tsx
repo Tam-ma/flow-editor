@@ -46,7 +46,7 @@ import {
   type View,
 } from "../geometry.ts";
 import { type Box, layoutFlow, type Point } from "../layout.ts";
-import { StepRunMarks, useStepMark } from "../run/marks.tsx";
+import { SimulatedBadge, StepRunMarks, useStepMark } from "../run/marks.tsx";
 import type { EditorStore } from "../store.ts";
 import { useEditorState } from "../useStore.ts";
 import { EDGE_COLORS, KIND_INFO } from "./kinds.tsx";
@@ -515,6 +515,7 @@ function Graph(props: GraphViewProps) {
     >
       <Background gap={20} size={1} color="#d9dee7" />
       <RouteLabels routes={routes} live={live} positions={positions} ports={ports} store={store} />
+      <SimulatedBadge />
     </ReactFlow>
   );
 }

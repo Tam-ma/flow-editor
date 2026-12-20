@@ -7,6 +7,7 @@ import type {
   RunnerStatus,
   RunOutput,
   RunRequest,
+  Started,
 } from "@flow-editor/runner";
 import {
   type CheckoutOf,
@@ -51,9 +52,13 @@ const runner: RunnerHost = {
   saveStandIns: (suggestedName: string, text: string) =>
     call<string | null>("save_stand_ins", { suggestedName, text }),
   openStandIns: () => call<{ path: string; text: string } | null>("open_stand_ins"),
-  startRun: (request: RunRequest) => call<number>("run_start", { request }),
+  pickRunner: (source: SourceId) => call<boolean>("pick_runner", { source }),
+  forgetRunner: (source: SourceId) => call<void>("forget_runner", { source }),
+  reserveRun: () => call<number>("run_reserve"),
+  startRun: (run: number, request: RunRequest) => call<Started>("run_start", { run, request }),
   readRun: (run: number) => call<RunOutput[]>("run_read", { run }),
-  sendOrder: (run: number, order: Order) => call<void>("run_order", { run, order }),
+  sendOrder: (run: number, order: Order) => call<string>("run_order", { run, order }),
+  stopRun: (run: number) => call<void>("run_stop", { run }),
 };
 
 /** The host inside the app: every call is a Rust command (src-tauri/src/lib.rs). */

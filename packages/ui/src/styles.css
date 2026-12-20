@@ -1823,7 +1823,20 @@ textarea.condition {
   border-bottom: 1px solid var(--line);
 }
 
+.side-tabs,
+.run-tabs,
+.run-modes {
+  margin: 0;
+  min-width: 0;
+  border-width: 0;
+}
+
+.run-tabs {
+  border-bottom: 1px solid var(--line);
+}
+
 .side-tabs {
+  border-bottom: 1px solid var(--line);
   height: 44px;
   border-left: 1px solid var(--line);
 }
@@ -1914,6 +1927,34 @@ textarea.condition {
   color: #7c3a00;
 }
 
+/* In the graph too, wherever its results are. */
+.graph-simulated {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  max-width: calc(100% - 24px);
+  padding: 3px 12px 3px 4px;
+  border: 1px solid #f0c48a;
+  border-radius: 14px;
+  background: #fff1dc;
+  color: #5b2c00;
+  font-size: 12px;
+  pointer-events: none;
+}
+
+.graph-simulated strong {
+  margin-right: 4px;
+  padding: 1px 8px;
+  border-radius: 10px;
+  background: #b45309;
+  color: #fff;
+  font-size: 11px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
 .no-runner {
   flex: none;
   margin: 16px;
@@ -1968,6 +2009,19 @@ textarea.condition {
 
 .run-path.muted {
   direction: ltr;
+}
+
+.run-change {
+  display: flex;
+  gap: 6px;
+}
+
+.run-aside {
+  color: var(--muted);
+}
+
+.run-bad {
+  color: var(--danger);
 }
 
 .run-pair {
@@ -2076,6 +2130,11 @@ textarea.condition {
   grid-auto-columns: minmax(0, 1fr);
   gap: 8px;
   align-items: center;
+}
+
+.stand-in-outputs {
+  display: grid;
+  gap: 2px;
 }
 
 .tag.undeclared {
@@ -2295,11 +2354,36 @@ textarea.condition {
 }
 
 .run-sum {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #eef1f6;
+}
+
+.run-sum.none {
+  background: var(--ok-soft);
+}
+
+.run-sum.none strong {
   color: #1e6b30;
 }
 
 .run-sum.differs {
+  background: #fff1f0;
+}
+
+.run-sum.differs > p strong {
   color: #a11a1a;
+}
+
+.run-sum.incomplete {
+  background: var(--warn-soft);
+}
+
+.run-sum.incomplete > p strong,
+.run-gaps strong {
+  color: var(--warn);
 }
 
 .run-sum span {
@@ -2342,6 +2426,30 @@ textarea.condition {
   font-weight: 650;
 }
 
+/* Where the runs part: what comes after mostly follows from it. */
+.run-compare tr.first {
+  background: #ffd9d6;
+  box-shadow: inset 4px 0 0 #c92a2a;
+}
+
+.run-compare tr.first th button.link {
+  font-weight: 700;
+}
+
+.tag.first-tag {
+  display: inline-block;
+  margin-left: 6px;
+  background: #c92a2a;
+  color: #fff;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.run-compare tr.absent td,
+.run-compare tr.absent th button.link {
+  color: var(--muted);
+}
+
 .run-compare tr.unknown .run-verdict {
   color: var(--warn);
 }
@@ -2350,8 +2458,10 @@ textarea.condition {
   color: var(--faint);
 }
 
-.run-compare tr.whole th {
-  font-weight: 600;
+.run-compare tr.whole th,
+.run-compare tr.whole td {
+  font-weight: 650;
+  border-bottom-width: 2px;
 }
 
 .run-compare ul {
@@ -2449,6 +2559,12 @@ textarea.condition {
 .run-mark.differs {
   background: #c92a2a;
   color: #fff;
+}
+/* Reached by one run only: it follows from a difference, and is none itself. */
+.run-mark.absent {
+  background: #fff;
+  color: #5a6577;
+  border: 1px dashed #8a94a6;
 }
 
 .step.ran-running,

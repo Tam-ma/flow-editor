@@ -1,20 +1,18 @@
 import type { ActionCatalog, FlowGraph, FlowNode } from "@flow-editor/core";
-import {
-  type StandIn,
-  type StandInSupport,
-  type StepStandIns,
-  standInFor,
-} from "@flow-editor/runner";
-import { useEffect, useState } from "react";
+import type { Answer, PerVisit, Result, StandInSupport, StepStandIns } from "@flow-editor/runner";
+import { type ReactNode, useEffect, useState } from "react";
 import type { RunSession } from "./session.ts";
 import { useRunSession } from "./useRunSession.ts";
 
 const plain = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === "object" && !Array.isArray(v);
 
-/** A stand-in without the fields that say nothing. */
-const tidy = (s: { [K in keyof StandIn]: StandIn[K] | undefined }): StandIn =>
-  Object.fromEntries(Object.entries(s).filter(([, v]) => v !== undefined && v !== "")) as StandIn;
+/** Without the fields that say nothing. */
+const tidy = <T extends object>(s: { [K in keyof T]: T[K] | undefined }): T =>
+  Object.fromEntries(Object.entries(s).filter(([, v]) => v !== undefined && v !== "")) as T;
+
+/** What a person may answer a gate with; also its outcome, where an answer is a result. */
+const CHOICES = ["approved", "rejected"];
 
 /** The steps whose result can be stood in for: those that act, call, or ask a person. */
 const canStandIn = (n: FlowNode) => n.kind === "action" || n.kind === "call" || n.kind === "gate";
@@ -32,15 +30,24 @@ export function StandInsForm(props: {
   const given = s.standIns.get(flowId);
   const steps = graph.nodes.filter(canStandIn);
   const left = steps.filter((n) => !given?.has(n.id));
+  const unreadable = session.standInsProblem(flowId, null);
+  const add = (n: FlowNode) => {
+    const empty = supports.everyVisit ? { every: {} } : { visits: [{}] };
+    const asks = n.kind === "gate" && supports.answers;
+    session.setStandIn(flowId, n.id, asks ? { answers: empty } : { results: empty });
+  };
   return (
     <fieldset className="stand-ins" data-testid="stand-ins">
       <legend>Stand-in results</legend>
       <p className="muted small">
         What a step reports instead of its usual made-up result: to try a failure, or a “no”.
+        {supports.whole ? " It is the whole result, its outputs too." : ""}
       </p>
       {[...(given ?? [])].map(([step, of]) => (
         <StepStandIn
           key={step}
+          session={session}
+          flowId={flowId}
           step={step}
           of={of}
           node={steps.find((n) => n.id === step || `${flowId}/${n.id}` === step)}
@@ -55,12 +62,8 @@ export function StandInsForm(props: {
           value=""
           disabled={!left.length}
           onChange={(e) => {
-            if (!e.target.value) return;
-            session.setStandIn(
-              flowId,
-              e.target.value,
-              supports.everyVisit ? { every: {} } : { visits: [{}] },
-            );
+            const n = left.find((x) => x.id === e.target.value);
+            if (n) add(n);
           }}
           data-testid="add-stand-in"
         >
@@ -81,7 +84,8 @@ export function StandInsForm(props: {
         </button>
         <button
           type="button"
-          disabled={!given?.size}
+          disabled={!given?.size || !!unreadable}
+          title={unreadable ?? undefined}
           onClick={() => void session.saveStandIns(flowId)}
           data-testid="save-stand-ins"
         >
@@ -93,6 +97,8 @@ export function StandInsForm(props: {
 }
 
 function StepStandIn(props: {
+  session: RunSession;
+  flowId: string;
   step: string;
   of: StepStandIns;
   /** Undefined when the flow no longer has the step. */
@@ -101,28 +107,14 @@ function StepStandIn(props: {
   supports: StandInSupport;
   onChange: (v: StepStandIns | null) => void;
 }) {
-  const { step, of, node, catalog, supports, onChange } = props;
-  const every = "every" in of;
-  const visits = every ? [of.every] : of.visits;
-  const outcomes = catalog.actions.find((a) => a.id === node?.action)?.outcomes;
-  const change = (i: number, to: StandIn) =>
-    onChange(every ? { every: to } : { visits: visits.map((v, at) => (at === i ? to : v)) });
+  const { session, flowId, step, of, node, catalog, supports, onChange } = props;
+  const outcomes =
+    node?.kind === "gate" ? CHOICES : catalog.actions.find((a) => a.id === node?.action)?.outcomes;
+  const usual = supports.whole ? "choose the outcome" : "the usual outcome";
   return (
     <div className="stand-in" data-testid={`stand-in-${step}`}>
       <div className="stand-in-head">
         <span className="mono">{step}</span>
-        {supports.everyVisit ? (
-          <select
-            aria-label={`When ${step} gets it`}
-            value={every ? "every" : "visits"}
-            onChange={(e) =>
-              onChange(e.target.value === "every" ? { every: visits[0] ?? {} } : { visits })
-            }
-          >
-            <option value="every">on every visit</option>
-            <option value="visits">visit by visit</option>
-          </select>
-        ) : null}
         <button
           type="button"
           className="link"
@@ -133,71 +125,129 @@ function StepStandIn(props: {
         </button>
       </div>
       {node ? null : <p className="run-warn small">This flow has no such step.</p>}
-      {visits.map((v, i) => {
-        const about = every ? step : `${step}, visit ${i + 1}`;
-        return (
-          // biome-ignore lint/suspicious/noArrayIndexKey: a visit is its place in the list
-          <div className="stand-in-visit" key={i}>
-            {every ? null : <span className="muted small">Visit {i + 1}</span>}
-            {node?.kind === "gate" ? (
-              <>
+      {of.results ? (
+        <Visits<Result>
+          name="result"
+          step={step}
+          of={of.results}
+          supports={supports}
+          onChange={(results) => onChange({ ...of, results })}
+        >
+          {(v, i, about, change) => (
+            <>
+              {outcomes ? (
                 <select
-                  aria-label={`Answer for ${about}`}
-                  value={v.choice ?? ""}
-                  onChange={(e) => change(i, tidy({ ...v, choice: e.target.value }))}
+                  aria-label={`Outcome for ${about}`}
+                  value={v.outcome ?? ""}
+                  onChange={(e) => change(tidy<Result>({ ...v, outcome: e.target.value }))}
                 >
-                  <option value="">the usual answer</option>
-                  <option value="approved">approved</option>
-                  <option value="rejected">rejected</option>
+                  <option value="">{usual}</option>
+                  {outcomes.map((o) => (
+                    <option key={o} value={o}>
+                      {o}
+                    </option>
+                  ))}
                 </select>
+              ) : (
                 <input
                   type="text"
-                  aria-label={`Words with the answer for ${about}`}
-                  placeholder="with the words…"
-                  value={v.answer ?? ""}
-                  onChange={(e) => change(i, tidy({ ...v, answer: e.target.value }))}
+                  aria-label={`Outcome for ${about}`}
+                  placeholder="outcome"
+                  value={v.outcome ?? ""}
+                  onChange={(e) => change(tidy<Result>({ ...v, outcome: e.target.value }))}
                 />
-              </>
-            ) : (
-              <>
-                {outcomes ? (
-                  <select
-                    aria-label={`Outcome for ${about}`}
-                    value={v.outcome ?? ""}
-                    onChange={(e) => change(i, tidy({ ...v, outcome: e.target.value }))}
-                  >
-                    <option value="">the usual outcome</option>
-                    {outcomes.map((o) => (
-                      <option key={o} value={o}>
-                        {o}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <input
-                    type="text"
-                    aria-label={`Outcome for ${about}`}
-                    placeholder="outcome"
-                    value={v.outcome ?? ""}
-                    onChange={(e) => change(i, tidy({ ...v, outcome: e.target.value }))}
-                  />
-                )}
-                <OutputsInput
-                  label={`Outputs for ${about}`}
-                  value={v.outputs}
-                  onChange={(outputs) => change(i, tidy({ ...v, outputs }))}
-                />
-              </>
-            )}
-          </div>
-        );
-      })}
+              )}
+              <OutputsInput
+                label={`Outputs for ${about}`}
+                value={v.outputs}
+                draft={session.draftsOf(flowId).find((d) => d.step === step && d.visit === i)?.text}
+                onDraft={(text) => session.setDraft(flowId, step, i, text)}
+                onChange={(outputs) => change(tidy<Result>({ ...v, outputs }))}
+              />
+            </>
+          )}
+        </Visits>
+      ) : null}
+      {of.answers ? (
+        <Visits<Answer>
+          name="answer"
+          step={step}
+          of={of.answers}
+          supports={supports}
+          onChange={(answers) => onChange({ ...of, answers })}
+        >
+          {(v, _i, about, change) => (
+            <>
+              <select
+                aria-label={`Answer for ${about}`}
+                value={v.choice ?? ""}
+                onChange={(e) => change(tidy<Answer>({ ...v, choice: e.target.value }))}
+              >
+                <option value="">the usual answer</option>
+                {CHOICES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="text"
+                aria-label={`Words with the answer for ${about}`}
+                placeholder="with the words…"
+                value={v.answer ?? ""}
+                onChange={(e) => change(tidy<Answer>({ ...v, answer: e.target.value }))}
+              />
+            </>
+          )}
+        </Visits>
+      ) : null}
+    </div>
+  );
+}
+
+/** A step's results, or its answers: one for every visit or each visit's own. */
+function Visits<T extends object>(props: {
+  name: string;
+  step: string;
+  of: PerVisit<T>;
+  supports: StandInSupport;
+  onChange: (v: PerVisit<T>) => void;
+  children: (v: T, i: number, about: string, change: (v: T) => void) => ReactNode;
+}) {
+  const { name, step, of, supports, onChange, children } = props;
+  const every = "every" in of;
+  const visits = every ? [of.every] : of.visits;
+  const change = (i: number, to: T) =>
+    onChange(every ? { every: to } : { visits: visits.map((v, at) => (at === i ? to : v)) });
+  // A file may hold what this runner does not take: it is shown, to be put right here.
+  const choose = (supports.everyVisit && supports.eachVisit) || every !== supports.everyVisit;
+  return (
+    <>
+      {choose ? (
+        <select
+          aria-label={`When ${step} gets it`}
+          value={every ? "every" : "visits"}
+          onChange={(e) =>
+            onChange(e.target.value === "every" ? { every: visits[0] ?? ({} as T) } : { visits })
+          }
+        >
+          <option value="every">on every visit</option>
+          <option value="visits">visit by visit</option>
+        </select>
+      ) : null}
+      {visits.map((v, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: a visit is its place in the list
+        <div className="stand-in-visit" key={i}>
+          {every ? null : <span className="muted small">Visit {i + 1}</span>}
+          {children(v, i, every ? step : `${step}, visit ${i + 1}`, (to) => change(i, to))}
+        </div>
+      ))}
       {every ? null : (
         <div className="stand-in-more">
           <button
             type="button"
             className="link"
-            onClick={() => onChange({ visits: [...visits, {}] })}
+            onClick={() => onChange({ visits: [...visits, {} as T] })}
           >
             + visit {visits.length + 1}
           </button>
@@ -210,21 +260,28 @@ function StepStandIn(props: {
               − visit {visits.length}
             </button>
           ) : null}
-          {!supports.normalVisit && visits.some((_, i) => !standInFor(of, i + 1)) ? (
-            <span className="run-warn small">This runner needs one for every visit listed.</span>
+          {!supports.normalVisit && visits.some((v) => !Object.keys(v).length) ? (
+            <span className="run-warn small">
+              This runner needs {name === "answer" ? "an answer" : "a result"} for every visit
+              listed.
+            </span>
           ) : null}
         </div>
       )}
-    </div>
+    </>
   );
 }
 
-/** The outputs to change, as a JSON object. Empty for none; kept only when it can be read. */
+/** The outputs, as a JSON object; empty for none. What cannot be read is kept as a draft. */
 function OutputsInput(props: {
   label: string;
   value: Record<string, unknown> | undefined;
+  /** What was written here that cannot be read. */
+  draft: string | undefined;
+  onDraft: (text: string | null) => void;
   onChange: (v: Record<string, unknown> | undefined) => void;
 }) {
+  const { label, value, draft, onDraft, onChange } = props;
   const read = (s: string): { value: Record<string, unknown> | undefined } | null => {
     if (!s.trim()) return { value: undefined };
     try {
@@ -235,30 +292,35 @@ function OutputsInput(props: {
     }
   };
   const show = (v: Record<string, unknown> | undefined) => (v ? JSON.stringify(v) : "");
-  const [draft, setDraft] = useState(() => show(props.value));
-  const now = show(props.value);
+  const now = show(value);
+  /** As it is written here, with its own spaces. */
+  const [written, setWritten] = useState(now);
   // Follows what was loaded from a file, not what is being typed here.
   // biome-ignore lint/correctness/useExhaustiveDependencies: when the value changes elsewhere
   useEffect(() => {
-    const r = read(draft);
-    if (!r || show(r.value) !== now) setDraft(now);
-  }, [now]);
-  const bad = !read(draft);
+    const r = read(written);
+    if (draft === undefined && (!r || show(r.value) !== now)) setWritten(now);
+  }, [now, draft]);
+  const bad = draft !== undefined;
   return (
-    <input
-      type="text"
-      className={bad ? "mono bad" : "mono"}
-      aria-label={props.label}
-      aria-invalid={bad}
-      title={bad ? "Write the outputs as a JSON object" : undefined}
-      placeholder="outputs, as JSON"
-      spellCheck={false}
-      value={draft}
-      onChange={(e) => {
-        setDraft(e.target.value);
-        const r = read(e.target.value);
-        if (r) props.onChange(r.value);
-      }}
-    />
+    <span className="stand-in-outputs">
+      <input
+        type="text"
+        className={bad ? "mono bad" : "mono"}
+        aria-label={label}
+        aria-invalid={bad}
+        placeholder='outputs, {"as": "JSON"}'
+        spellCheck={false}
+        value={draft ?? written}
+        onChange={(e) => {
+          const text = e.target.value;
+          const r = read(text);
+          setWritten(text);
+          onDraft(r ? null : text);
+          if (r) onChange(r.value);
+        }}
+      />
+      {bad ? <span className="run-bad small">Not a JSON object</span> : null}
+    </span>
   );
 }

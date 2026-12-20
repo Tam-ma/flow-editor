@@ -6,13 +6,15 @@ export interface StepMark {
   status: StageStatus;
   /** The passes it made. */
   passes: number;
-  /** It ended otherwise than in the run it is compared with. */
-  differs: boolean;
+  /** In the run it is compared with it ended otherwise, or only one of the two reached it. */
+  differs: "outcome" | "absent" | null;
 }
 
 /** What the graph shows of a run: each step's mark, and where it pauses. */
 export interface RunMarks {
   steps: ReadonlyMap<string, StepMark>;
+  /** The run was only acted out. */
+  simulated: boolean;
   breakpoints: ReadonlySet<string>;
   onBreakpoint: (stage: string) => void;
 }
@@ -29,12 +31,30 @@ const SIGN: Record<StageStatus, { glyph: string; says: string }> = {
   "not-run": { glyph: "–", says: "did not run" },
 };
 
+const DIFFERS = {
+  outcome: { name: "differs", says: "Ended otherwise in the run compared with" },
+  absent: { name: "absent", says: "Only one of the runs compared reached it" },
+} as const;
+
+/** On a graph with the results of a run that was only acted out: that they are made up. */
+export function SimulatedBadge() {
+  const marks = useContext(RunMarksContext);
+  if (!marks?.simulated || !marks.steps.size) return null;
+  return (
+    <div className="graph-simulated" role="note" data-testid="graph-simulated">
+      <strong>Simulated</strong> No step really ran.
+    </div>
+  );
+}
+
 export const signOf = (status: StageStatus) => SIGN[status];
 
 /** A step's class for the run shown, and its place in it. */
 export const useStepMark = (stage: string): { mark: StepMark | undefined; className: string } => {
   const mark = useContext(RunMarksContext)?.steps.get(stage);
-  const className = mark ? `ran-${mark.status}${mark.differs ? " ran-differs" : ""}` : "";
+  const className = mark
+    ? `ran-${mark.status}${mark.differs === "outcome" ? " ran-differs" : ""}`
+    : "";
   return { mark, className };
 };
 
@@ -62,14 +82,14 @@ export function StepRunMarks(props: { stage: string }) {
       </button>
       {mark ? (
         <span
-          className={`run-mark ${mark.status}${mark.differs ? " differs" : ""}`}
+          className={`run-mark ${mark.status}${mark.differs ? ` ${DIFFERS[mark.differs].name}` : ""}`}
           data-testid={`run-mark-${props.stage}`}
           data-status={mark.status}
-          title={`${mark.differs ? "Differs in the comparison · " : ""}${SIGN[mark.status].says}${
+          title={`${mark.differs ? `${DIFFERS[mark.differs].says} · ` : ""}${SIGN[mark.status].says}${
             mark.passes > 1 ? `, ${mark.passes} passes` : ""
           }`}
         >
-          {mark.differs ? "≠" : SIGN[mark.status].glyph}
+          {mark.differs === "outcome" ? "≠" : SIGN[mark.status].glyph}
           {mark.passes > 1 ? ` ${mark.passes}×` : ""}
         </span>
       ) : null}
