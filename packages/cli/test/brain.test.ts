@@ -70,6 +70,25 @@ describe("flow-editor validate --source brain", () => {
     expect(r.code).toBe(0);
   });
 
+  it("takes a flow only where the cell looks: <flows folder>/<id>/<version>.json", () => {
+    const dir = flows();
+    for (const at of ["extra/sample-check", "sample-check/old"]) {
+      cpSync(join(samples, "sample-check", "1.0.0.json"), join(dir, at, "1.0.0.json"));
+    }
+    const r = cli(brain(...dirs(dir)), dir);
+    expect(r.code).toBe(1);
+    for (const at of ["extra/sample-check", "sample-check/old"]) {
+      const lines = r.out.split("\n").filter((l) => l.startsWith(join(at, "1.0.0.json")));
+      expect(lines.filter((l) => l.includes("[path-mismatch]"))).toHaveLength(1);
+    }
+    expect(r.out).toContain("<flows folder>/<id>/<version>.json");
+    expect(r.out).toContain("ok  ".concat(join("sample-check", "1.0.0.json")));
+    // Nor does one in the wrong place count as a version another flow can start.
+    rmSync(join(dir, "sample-check"), { recursive: true });
+    const one = cli(brain(...dirs(dir), join(dir, "sample-build", "1.1.0.json")), dir);
+    expect(one.out).toMatch(/1\.1\.0\.json.*\[unknown-flow\] .*sample-check/);
+  });
+
   it("reports a published version whose file is gone", () => {
     const dir = flows();
     commit(dir);

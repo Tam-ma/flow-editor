@@ -85,6 +85,26 @@ describe("inputs", () => {
     ).toThrow(/nope/);
   });
 
+  it("writes a bounded number again when the cell cannot read it as it is, and else leaves it", () => {
+    const at = ["params", "maxSteps"];
+    for (const written of ["30.0", "3e1"]) {
+      const odd = build.replace('"value": 30', `"value": ${written}`);
+      const doc = open(odd);
+      expect(issuesOf(odd).map((i) => i.code)).toEqual(["bad-params"]);
+      const next = adapter.serialize(editor.setStepField(doc, "Begin", at, 30));
+      expect(next).toBe(build);
+      expect(issuesOf(next)).toEqual([]);
+      // Another field of the step, or all of them at once, is no edit of this one.
+      const other = editor.setStepField(doc, "Begin", ["params", "maxRounds"], 5);
+      expect(adapter.serialize(other)).toContain(`"value": ${written}`);
+    }
+    // One with no bound is read either way, so it stays as it was written.
+    const free = build.replace('"value": 30', '"value": 30.0').replaceAll("maxSteps", "priority");
+    expect(
+      adapter.serialize(editor.setStepField(open(free), "Begin", ["params", "priority"], 30)),
+    ).toBe(free);
+  });
+
   it("adds an input with the catalog's type, and takes one away", () => {
     const added = editor.setStepField(open(), "Begin", ["params", "width"], 2);
     expect(step(added, "Begin").width).toEqual({
