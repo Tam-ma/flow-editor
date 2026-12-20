@@ -422,7 +422,7 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn sha256_of(bytes: &[u8]) -> String {
+pub(crate) fn sha256_of(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
 }
 
@@ -1099,12 +1099,12 @@ pub mod tests {
         }
     }
 
-    fn contents(t: &Tooling, path: &str) -> String {
+    pub fn contents(t: &Tooling, path: &str) -> String {
         format!("repos/{}/contents/{path}?ref={}", t.repository, t.commit)
     }
 
     /// Brain's repository at the commit, made up: its two contract files.
-    fn brain_repo(api: &MemoryApi, t: &Tooling) {
+    pub fn brain_repo(api: &MemoryApi, t: &Tooling) {
         api.has(&format!("repos/{}", t.repository), "{}");
         api.has(
             &contents(
@@ -1297,7 +1297,12 @@ pub mod tests {
     }
 
     fn good_archive() -> Vec<u8> {
-        let top = folder_of(SYSTEM);
+        archive_for(SYSTEM)
+    }
+
+    /// A runner's archive for `system`, as a release has it, made up.
+    pub fn archive_for(system: &str) -> Vec<u8> {
+        let top = folder_of(system);
         targz(&[
             (&format!("{top}/"), tar::EntryType::Directory, b""),
             (
@@ -1318,16 +1323,20 @@ pub mod tests {
         ])
     }
 
-    /// A release of the runner at `t`, with `archive` and `SHA256SUMS` saying `sum`.
     fn published(api: &MemoryApi, t: &Tooling, archive: &[u8], sum: &str) {
-        let name = format!("{}.tar.gz", folder_of(SYSTEM));
+        published_for(api, t, archive, sum, SYSTEM)
+    }
+
+    /// A release of the runner at `t`, with `archive` for `system` and `SHA256SUMS` saying `sum`.
+    pub fn published_for(api: &MemoryApi, t: &Tooling, archive: &[u8], sum: &str, system: &str) {
+        let name = format!("{}.tar.gz", folder_of(system));
         api.has(&format!("repos/{}", t.repository), "{}");
         api.has(
             &format!("repos/{}/releases/tags/{}", t.repository, t.tag()),
             serde_json::json!({"assets": [
                 {"id": 7, "name": "SHA256SUMS", "size": 200},
                 {"id": 8, "name": name, "size": archive.len()},
-                {"id": 9, "name": "tamma-flow-runner-aarch64-apple-darwin.tar.gz", "size": 1}
+                {"id": 9, "name": "tamma-flow-runner-another-system.tar.gz", "size": 1}
             ]})
             .to_string(),
         );
@@ -1685,5 +1694,38 @@ pub mod tests {
         fs::write(&program, "#!/bin/sh\nexit 2\n").unwrap();
         assert_eq!(starts(&program), Err("it ended with 2".into()));
         assert!(starts(&at.join("missing")).is_err());
+    }
+
+    /// Against GitHub itself, read-only, signed in as `gh` is: Brain's rules and runner at the
+    /// commit the flows name. Run by hand only: `FLOW_EDITOR_LIVE=1 cargo test -- --ignored live`.
+    #[test]
+    #[ignore]
+    fn live_brain_tooling() {
+        if std::env::var_os("FLOW_EDITOR_LIVE").is_none() {
+            return;
+        }
+        let api = GhApi(PathBuf::from("gh"));
+        let flows = get_bytes(
+            &api,
+            "repos/Tam-ma/flows/contents/flows.json",
+            RAW,
+            MOST_JSON,
+        )
+        .unwrap()
+        .unwrap();
+        let named = tooling_of(&String::from_utf8(flows).unwrap()).unwrap();
+        let t = named["brain"].clone().unwrap().unwrap();
+        let root = temp("live");
+        let (dir, _) = fetch_rules(&api, &root, "brain", &t).unwrap();
+        assert!(flows::read_contract("brain", &dir)
+            .unwrap()
+            .iter()
+            .all(|f| matches!(f, flows::ContractFile::Present { .. })));
+        let system = system().unwrap();
+        let r = release(&api, &t, system).unwrap();
+        eprintln!("{} is {} bytes", r.archive.name, r.archive.size);
+        let (program, sha) = fetch_runner(&api, &root, "brain", &t, system, &starts).unwrap();
+        eprintln!("kept {} ({sha})", program.display());
+        let _ = fs::remove_dir_all(&root);
     }
 }

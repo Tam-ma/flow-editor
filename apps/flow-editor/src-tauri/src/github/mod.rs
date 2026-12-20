@@ -21,10 +21,12 @@ use crate::settings::{self, SignedIn};
 use copy::{Auth, Copy, Reach};
 use secret::{Keychain, Token};
 use serde::Serialize;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use tools::{Api, Fetched, FetchedState, Tooling};
 
 /// The flows repository. A build may name another, for a fork or a test repository.
 pub fn repository() -> &'static str {
@@ -112,6 +114,9 @@ struct Known {
     problem: Option<String>,
     copying: bool,
     sign_in: Option<SignInState>,
+    /// How the last try at each source's rules or runner went, by source, kind and commit, when
+    /// it left nothing kept.
+    tools: HashMap<(String, &'static str, String), FetchedState>,
 }
 
 /// The sign-in and the copy, for the commands. Tests give it a keychain and a `gh` of their own.
@@ -128,6 +133,10 @@ pub struct GitHub {
     attempt: Mutex<u64>,
     /// The settings and app-data folders, when they are not the app's: the tests'.
     dirs: Option<(PathBuf, PathBuf)>,
+    /// GitHub as the tests make it, in place of the signed-in account's.
+    api: Option<Arc<dyn Api>>,
+    /// How a runner is tried before it is kept.
+    start: fn(&Path) -> Result<(), String>,
 }
 
 impl Default for GitHub {
@@ -207,6 +216,8 @@ impl GitHub {
             gh: Mutex::default(),
             attempt: Mutex::new(0),
             dirs: None,
+            api: None,
+            start: tools::starts,
         }
     }
 
@@ -474,6 +485,163 @@ impl GitHub {
     pub fn update(&self, data: &Path) -> Result<(), String> {
         self.copy(data).update().map(drop).map_err(|f| f.why)
     }
+
+    /// GitHub, as the signed-in account sees it: through `gh`, or with the app's token.
+    fn api(&self, config: &Path) -> Result<Arc<dyn Api>, String> {
+        if let Some(api) = &self.api {
+            return Ok(api.clone());
+        }
+        match settings::sign_in(&settings::load(config).unwrap_or_default()).map(|(v, _)| v) {
+            Some(SignedIn::Gh) => Ok(Arc::new(tools::GhApi(
+                self.gh()
+                    .ok_or("the GitHub command-line tool is not on this computer any more")?,
+            ))),
+            Some(SignedIn::App) => Ok(Arc::new(tools::TokenApi(self.keychain.get()?.ok_or(
+                "the sign-in is not in the keychain any more: sign in again".to_owned(),
+            )?))),
+            None => Err("sign in to GitHub first".into()),
+        }
+    }
+
+    /// Each source's tooling as the copy's `flows.json` names it; none before there is a copy.
+    fn tooling(&self, data: &Path) -> BTreeMap<&'static str, Result<Option<Tooling>, String>> {
+        let Ok(text) = std::fs::read_to_string(copy_dir(data).join("flows.json")) else {
+            return BTreeMap::new();
+        };
+        match tools::tooling_of(&text) {
+            Ok(named) => named,
+            Err(why) => tools::SOURCES
+                .iter()
+                .map(|&s| (s, Err(why.clone())))
+                .collect(),
+        }
+    }
+
+    fn remember(&self, source: &str, what: &'static str, t: &Tooling, state: FetchedState) {
+        let key = (source.to_owned(), what, t.commit.clone());
+        self.known.lock().unwrap().tools.insert(key, state);
+    }
+
+    /// Each source's rules and runner, as the page lists them. It asks GitHub nothing.
+    pub fn tools(&self, data: &Path) -> Vec<Fetched> {
+        let root = tooling_dir(data);
+        let known = self.known.lock().unwrap();
+        let mut list = vec![];
+        for (source, named) in self.tooling(data) {
+            for what in ["rules", "runner"] {
+                let (from, version, state) = match &named {
+                    Err(why) => (
+                        None,
+                        None,
+                        FetchedState::Failed {
+                            why: why.clone(),
+                            detail: None,
+                        },
+                    ),
+                    Ok(None) => (
+                        None,
+                        None,
+                        FetchedState::Unpublished {
+                            why: "the flows do not name it yet".into(),
+                        },
+                    ),
+                    Ok(Some(t)) => {
+                        let kept = match what {
+                            "rules" => tools::kept_rules(&root, source, t),
+                            _ => tools::kept_runner(&root, source, t),
+                        };
+                        let state = match kept {
+                            Some((_, sha256)) => FetchedState::Kept { sha256 },
+                            None if what == "runner" && tools::system().is_none() => {
+                                FetchedState::Unpublished {
+                                    why: "there is none for this computer".into(),
+                                }
+                            }
+                            None => known
+                                .tools
+                                .get(&(source.to_owned(), what, t.commit.clone()))
+                                .cloned()
+                                .unwrap_or(FetchedState::Unknown),
+                        };
+                        (Some(t.repository.clone()), Some(t.commit.clone()), state)
+                    }
+                };
+                list.push(Fetched {
+                    source: source.to_owned(),
+                    what: what.to_owned(),
+                    from,
+                    version,
+                    state,
+                });
+            }
+        }
+        list
+    }
+
+    /// Fetches each source's rules, and finds out whether its runner is published and how big it
+    /// is, without downloading it. What is not published yet is no failure.
+    pub fn check_tools(&self, config: &Path, data: &Path) -> Result<Vec<Fetched>, String> {
+        let api = self.api(config)?;
+        let root = tooling_dir(data);
+        for (source, named) in self.tooling(data) {
+            let Ok(Some(t)) = named else { continue };
+            let rules = match tools::fetch_rules(api.as_ref(), &root, source, &t) {
+                Ok((_, sha256)) => FetchedState::Kept { sha256 },
+                Err(f) => f.into(),
+            };
+            self.remember(source, "rules", &t, rules);
+            if let (None, Some(system)) = (tools::kept_runner(&root, source, &t), tools::system()) {
+                let runner = match tools::release(api.as_ref(), &t, system) {
+                    Ok(r) => FetchedState::Available {
+                        size: r.archive.size,
+                    },
+                    Err(f) => f.into(),
+                };
+                self.remember(source, "runner", &t, runner);
+            }
+        }
+        Ok(self.tools(data))
+    }
+
+    /// Downloads `source`'s runner, when a run needs it.
+    pub fn get_runner(
+        &self,
+        config: &Path,
+        data: &Path,
+        source: &str,
+    ) -> Result<Vec<Fetched>, String> {
+        let Some(Ok(Some(t))) = self.tooling(data).remove(source) else {
+            return Err(format!("the flows name no runner for {source}"));
+        };
+        let system = tools::system().ok_or("there is no runner for this computer")?;
+        let api = self.api(config)?;
+        let start = self.start;
+        match tools::fetch_runner(api.as_ref(), &tooling_dir(data), source, &t, system, &start) {
+            Ok(_) => Ok(self.tools(data)),
+            Err(f) => {
+                let why = f.why().to_owned();
+                self.remember(source, "runner", &t, f.into());
+                Err(why)
+            }
+        }
+    }
+
+    /// The folder `source`'s rules are kept in, for the version the flows name, once checked.
+    pub fn rules_dir(&self, data: &Path, source: &str) -> Option<PathBuf> {
+        let t = self.tooling(data).remove(source)?.ok()??;
+        tools::kept_rules(&tooling_dir(data), source, &t).map(|(dir, _)| dir)
+    }
+
+    /// `source`'s runner program, for the version the flows name, once kept.
+    pub fn runner(&self, data: &Path, source: &str) -> Option<PathBuf> {
+        let t = self.tooling(data).remove(source)?.ok()??;
+        tools::kept_runner(&tooling_dir(data), source, &t).map(|(program, _)| program)
+    }
+}
+
+/// Where each source's rules and runners are kept.
+pub fn tooling_dir(data: &Path) -> PathBuf {
+    data.join("tooling")
 }
 
 /// Runs as git's credential helper for the flows repository (see `copy::HELPER_ARG`).
@@ -924,6 +1092,143 @@ mod tests {
             nobody().check(&config, &data).unwrap_err(),
             "sign in to GitHub first"
         );
+    }
+
+    /// The tests' GitHub, signed in, with `api` as GitHub and a copy whose flows name Brain's
+    /// tooling at the sample commit and Lite's, which has no release; Desktop's is not named.
+    fn with_tools(name: &str, api: Arc<tools::tests::MemoryApi>) -> (GitHub, PathBuf, PathBuf) {
+        let (config, data) = dirs(name);
+        let mut g = nobody();
+        g.api = Some(api);
+        g.start = |_| Ok(());
+        settings::save_sign_in(&config, Some((SignedIn::Gh, "sample-owner"))).unwrap();
+        let copy = copy_dir(&data);
+        std::fs::create_dir_all(&copy).unwrap();
+        let c = tools::tests::COMMIT;
+        std::fs::write(
+            copy.join("flows.json"),
+            format!(
+                r#"{{"sources":{{"desktop":{{"tooling":null}},
+                "brain":{{"tooling":{{"repository":"sample-org/brain","released":"{c}"}}}},
+                "lite":{{"tooling":{{"repository":"sample-org/lite","released":"{c}"}}}}}}}}"#
+            ),
+        )
+        .unwrap();
+        (g, config, data)
+    }
+
+    fn state_of<'a>(list: &'a [Fetched], source: &str, what: &str) -> &'a FetchedState {
+        &list
+            .iter()
+            .find(|f| f.source == source && f.what == what)
+            .unwrap()
+            .state
+    }
+
+    #[test]
+    fn tooling_is_fetched_only_when_signed_in() {
+        let api = Arc::new(tools::tests::MemoryApi::default());
+        let (mut g, config, data) = with_tools("tools-signed-out", api.clone());
+        g.api = None;
+        settings::save_sign_in(&config, None).unwrap();
+        assert_eq!(
+            g.check_tools(&config, &data),
+            Err("sign in to GitHub first".into())
+        );
+        assert!(api.asked().is_empty());
+    }
+
+    #[test]
+    fn rules_come_first_and_the_runner_only_when_asked() {
+        let api = Arc::new(tools::tests::MemoryApi::default());
+        let (g, config, data) = with_tools("tools", api.clone());
+        let brain = tools::tests::tooling("sample-org/brain");
+        let lite = tools::tests::tooling("sample-org/lite");
+        tools::tests::brain_repo(&api, &brain);
+        api.has("repos/sample-org/lite", "{}");
+        api.has(
+            &tools::tests::contents(&lite, "Cargo.toml"),
+            "[workspace]\n",
+        );
+
+        // Before GitHub is asked: nothing known, and Desktop's not named yet.
+        let list = g.tools(&data);
+        assert_eq!(list.len(), 6);
+        assert_eq!(state_of(&list, "brain", "rules"), &FetchedState::Unknown);
+        assert!(matches!(
+            state_of(&list, "desktop", "rules"),
+            FetchedState::Unpublished { .. }
+        ));
+        assert!(api.asked().is_empty());
+
+        let Some(system) = tools::system() else {
+            return;
+        };
+        let archive = tools::tests::archive_for(system);
+        let sum = tools::sha256_of(&archive);
+        tools::tests::published_for(&api, &brain, &archive, &sum, system);
+
+        let list = g.check_tools(&config, &data).unwrap();
+        assert!(matches!(
+            state_of(&list, "brain", "rules"),
+            FetchedState::Kept { .. }
+        ));
+        assert!(matches!(
+            state_of(&list, "lite", "rules"),
+            FetchedState::Kept { .. }
+        ));
+        assert_eq!(
+            state_of(&list, "brain", "runner"),
+            &FetchedState::Available {
+                size: archive.len() as u64
+            }
+        );
+        assert!(matches!(
+            state_of(&list, "lite", "runner"),
+            FetchedState::Unpublished { .. }
+        ));
+        assert!(
+            api.asked().iter().all(|p| !p.contains("/assets/")),
+            "nothing downloaded yet"
+        );
+        assert!(g.rules_dir(&data, "brain").is_some());
+        assert_eq!(g.runner(&data, "brain"), None);
+
+        let list = g.get_runner(&config, &data, "brain").unwrap();
+        assert_eq!(
+            state_of(&list, "brain", "runner"),
+            &FetchedState::Kept { sha256: sum }
+        );
+        assert!(g.runner(&data, "brain").unwrap().is_file());
+        let e = g.get_runner(&config, &data, "lite").unwrap_err();
+        assert_eq!(e, "sample-org/lite has no release flow-runner-0123456 yet");
+        assert!(matches!(
+            state_of(&g.tools(&data), "lite", "runner"),
+            FetchedState::Unpublished { .. }
+        ));
+    }
+
+    #[test]
+    fn a_runner_that_was_not_the_file_expected_is_said_so_with_its_checksum() {
+        let Some(system) = tools::system() else {
+            return;
+        };
+        let api = Arc::new(tools::tests::MemoryApi::default());
+        let (g, config, data) = with_tools("tools-bad", api.clone());
+        let brain = tools::tests::tooling("sample-org/brain");
+        let archive = tools::tests::archive_for(system);
+        tools::tests::published_for(&api, &brain, &archive, &"a".repeat(64), system);
+        assert_eq!(
+            g.get_runner(&config, &data, "brain"),
+            Err("was not the file expected".into())
+        );
+        match state_of(&g.tools(&data), "brain", "runner") {
+            FetchedState::Failed { why, detail } => {
+                assert_eq!(why, "was not the file expected");
+                assert!(detail.as_ref().unwrap().contains(&"a".repeat(64)));
+            }
+            s => panic!("{s:?}"),
+        }
     }
 
     #[test]
