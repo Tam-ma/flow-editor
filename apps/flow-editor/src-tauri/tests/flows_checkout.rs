@@ -352,6 +352,104 @@ fn desktop_has_its_local_and_the_shared_flows_each_once() {
     assert_eq!(e.kind, ErrorKind::Invalid, "{e}");
 }
 
+/// Desktop's schema takes `--` and a `-` at the end of a word; no other source does.
+#[test]
+fn desktop_ids_follow_its_own_pattern() {
+    let t = TempDir::new();
+    let root = flows_checkout(&t, &layout());
+    let p = place::of("desktop", Some(&root), None).unwrap();
+    for id in ["sample.foo--bar", "sample.foo-", "a-.b-"] {
+        p.write(id, "1.0.0", "{}", WriteMode::Create, None).unwrap();
+        assert_eq!(p.read(id, "1.0.0").unwrap(), "{}", "{id}");
+        let e = lite(&root)
+            .write(id, "1.0.0", "{}", WriteMode::Create, None)
+            .unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Invalid, "{id}");
+    }
+    let listed = p.list().unwrap();
+    let ids: Vec<_> = listed.flows.iter().map(|f| f.id.as_str()).collect();
+    assert_eq!(ids, ["a-.b-", "sample.foo-", "sample.foo--bar"]);
+    assert!(listed.problems.is_empty(), "{:?}", listed.problems);
+    for id in [
+        "sample..foo",
+        "-a.b",
+        "a.-b",
+        "a.b.",
+        "A.b",
+        "con.x-",
+        "a/b.c",
+    ] {
+        let e = p
+            .write(id, "1.0.0", "{}", WriteMode::Create, None)
+            .unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Invalid, "{id}");
+    }
+}
+
+#[test]
+fn desktop_names_what_is_out_of_place_in_its_folders() {
+    let t = TempDir::new();
+    let root = flows_checkout(&t, &layout());
+    put(&root.join("local/sample.note/1.0.0.json"), "local");
+    put(&root.join("local/sample.note/1.0.json"), "local");
+    put(&root.join("local/sample.note/notes.txt"), "local");
+    // A folder by a version's way of naming: Desktop reads it as one, and cannot.
+    fs::create_dir_all(root.join("local/sample.note/extra.json")).unwrap();
+    put(&root.join("local/stray.json"), "local");
+    put(&root.join("shared/Not An Id/1.0.0.json"), "shared");
+    put(&root.join("shared/README.md"), "shared");
+    put(&root.join("local/.hidden"), "local");
+    put(&root.join("local/sample.note/.hidden"), "local");
+    let listed = place::of("desktop", Some(&root), None)
+        .unwrap()
+        .list()
+        .unwrap();
+    assert_eq!(listed.flows.len(), 1);
+    let passed = "isn't a flow: Desktop passes over it, but `tamma flow check` refuses it until \
+                  it is removed or moved";
+    assert_eq!(
+        listed.problems,
+        [
+            "local/sample.note/1.0.json isn't a version of sample.note: Desktop turns the flow \
+             sample.note off until it is removed or moved"
+                .to_owned(),
+            "local/sample.note/extra.json isn't a version of sample.note: Desktop turns the flow \
+             sample.note off until it is removed or moved"
+                .to_owned(),
+            format!("local/sample.note/notes.txt {passed}"),
+            format!("local/stray.json {passed}"),
+            "shared/Not An Id isn't a flow id: Desktop loads nothing in it, and `tamma flow check` \
+             refuses it until it is renamed or moved"
+                .to_owned(),
+            format!("shared/README.md {passed}"),
+        ]
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn desktop_reads_a_version_by_a_link_that_the_editor_does_not_follow() {
+    let t = TempDir::new();
+    let root = flows_checkout(&t, &layout());
+    put(&root.join("local/sample.note/1.0.0.json"), "local");
+    std::os::unix::fs::symlink(
+        root.join("local/sample.note/1.0.0.json"),
+        root.join("local/sample.note/1.1.0.json"),
+    )
+    .unwrap();
+    let listed = place::of("desktop", Some(&root), None)
+        .unwrap()
+        .list()
+        .unwrap();
+    assert_eq!(
+        listed.problems,
+        [
+            "local/sample.note/1.1.0.json is a link: Desktop reads it as a version of sample.note, \
+             but the editor follows no link, so it shows none until it is a file"
+        ]
+    );
+}
+
 #[test]
 fn a_shared_id_is_used_in_no_other_folder() {
     let t = TempDir::new();
@@ -446,7 +544,18 @@ fn an_empty_or_missing_folder_is_no_error() {
             .list()
             .unwrap();
         assert!(listed.flows.is_empty(), "{source}");
-        assert!(listed.problems.is_empty(), "{source}");
+        // Desktop's `tamma flow check` refuses any file beside its flows, and says so.
+        let named: Vec<_> = listed
+            .problems
+            .iter()
+            .map(|p| p.split(' ').next())
+            .collect();
+        let expected: &[Option<&str>] = if source == "desktop" {
+            &[Some("shared/README.md")]
+        } else {
+            &[]
+        };
+        assert_eq!(named, expected, "{source}");
         assert!(listed.published.known, "{source}");
     }
     let brain = place::of("brain", Some(&root), None).unwrap();
@@ -753,7 +862,10 @@ fn names_what_should_not_be_in_the_folder_of_lites_packs() {
         // These are nothing to it.
         "lite/README.md",
         "lite/.hidden/x.txt",
-        // Nor is another source's folder held to this.
+        // Nor is another source's folder held to this: Desktop's check passes over a hidden
+        // file, which Lite's refuses.
+        "local/sample.one/.notes",
+        // What Desktop's own check refuses, it names in its own words.
         "local/sample.one/notes.txt",
     ] {
         put(&root.join(name), "{}");
@@ -786,7 +898,11 @@ fn names_what_should_not_be_in_the_folder_of_lites_packs() {
         "{problems:?}"
     );
     let p = place::of("desktop", Some(&root), None).unwrap();
-    assert!(p.list().unwrap().problems.is_empty());
+    assert_eq!(
+        p.list().unwrap().problems,
+        ["local/sample.one/notes.txt isn't a flow: Desktop passes over it, but `tamma flow check` \
+          refuses it until it is removed or moved"]
+    );
 }
 
 /// A stray file is no pack: the old folder is still the one with the packs.

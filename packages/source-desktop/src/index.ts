@@ -1,7 +1,12 @@
 import {
   type ActionCatalog,
+  bumpFindings,
+  bumpsEnough,
   type ContractFile,
+  canonicalSource,
   checkSchema,
+  checkVersion,
+  compareVersions,
   END,
   type FlowEdge,
   type FlowGraph,
@@ -10,13 +15,27 @@ import {
   type Issue,
   joinPointer,
   type NodeKind,
+  nextVersion,
   parseJson,
+  parseVersion,
   type SourceAdapter,
-  stableStringify,
   trackSource,
+  type ValidationContext,
+  type VersionedGraph,
+  validateText,
+  verdictOf,
   writeLike,
   writeTracked,
 } from "@flow-editor/core";
+import {
+  engineIssues,
+  idIssues,
+  jsonIssues,
+  moreBumpFindings,
+  numberIssues,
+  requiredFlowIssues,
+  triggerIssues,
+} from "./checks.ts";
 import {
   type ContractError,
   type DesktopSchemas,
@@ -24,6 +43,7 @@ import {
   readContractFiles,
 } from "./contract.ts";
 import { checkExpressionRefs } from "./expressions.ts";
+import { ALL_OFFERED, fieldIssues, NO_FORMAT_2, type Offers } from "./offers.ts";
 
 export {
   type ContractError,
@@ -35,10 +55,11 @@ export {
 export { desktopEditor } from "./editor.ts";
 export * from "./edits.ts";
 export * from "./expressions.ts";
+export { NO_FORMAT_2 } from "./offers.ts";
 export { desktopVersions } from "./versions.ts";
 
-import { desktopEditor } from "./editor.ts";
-import { desktopVersions } from "./versions.ts";
+import { desktopEditor, editorFor } from "./editor.ts";
+import { versionsFor } from "./versions.ts";
 
 export interface TriggerRule {
   skip_if_completed_within_secs?: number;
@@ -64,7 +85,8 @@ export interface DesktopDoc {
   title: string;
   description: string;
   changelog?: string;
-  requires?: { engine?: string };
+  /** `flows`: every flow a step starts, with the range of its versions. */
+  requires?: { engine?: string; flows?: Record<string, string> };
   triggers: Record<string, TriggerRule>;
   params?: Record<string, { type?: string; default?: unknown; description?: string }>;
   limits?: Record<string, number>;
@@ -75,7 +97,7 @@ export interface DesktopDoc {
 export const END_TARGET = "end";
 
 /** Fields a stage may use only in format 2. */
-const V2_FIELDS = ["title", "role", "retry", "on", "next"] as const;
+export const V2_FIELDS = ["title", "role", "retry", "on", "next"] as const;
 
 const KINDS = new Set<NodeKind>([
   "action",
@@ -112,6 +134,7 @@ export function desktopGraph(doc: DesktopDoc): FlowGraph {
   const calls: FlowGraph["calls"] = [];
   const features = new Set<string>();
   if (doc.format === 2) features.add("format:2");
+  if ("changelog" in doc) features.add("field:changelog");
   stages.forEach(({ s, index }, i) => {
     const id = stageId(s, index);
     const pointer = `/stages/${index}`;
@@ -124,6 +147,7 @@ export function desktopGraph(doc: DesktopDoc): FlowGraph {
     if (str(s.role)) n.role = str(s.role);
     if ("on" in s) features.add("field:on");
     if ("next" in s) features.add("field:next");
+    if ("title" in s) features.add("field:title");
     const add = (to: string | undefined, edge: FlowEdge["kind"], label?: string) => {
       if (to === undefined) return;
       edges.push(
@@ -204,7 +228,7 @@ export function desktopGraph(doc: DesktopDoc): FlowGraph {
   const expectedOutcomes: FlowGraph["expectedOutcomes"] = [];
   // From entries, so that a name such as `__proto__` is a field like any other.
   const triggerRules = Object.fromEntries(
-    Object.entries(triggers).map(([name, rule]) => [name, stableStringify(rule ?? null)]),
+    Object.entries(triggers).map(([name, rule]) => [name, canonicalSource(rule ?? null)]),
   );
   for (const [name, rule] of Object.entries(triggers)) {
     const outcomes = obj(rule)?.outcomes;
@@ -308,10 +332,30 @@ function checkPath(doc: DesktopDoc, file: string | undefined): Issue[] {
   return issues;
 }
 
-function validateSource(doc: DesktopDoc, schemas: DesktopSchemas, file?: string): Issue[] {
-  const issues: Issue[] = [...checkPath(doc, file)];
+function validateSource(
+  doc: DesktopDoc,
+  { schemas, offers }: { schemas: DesktopSchemas; offers: Offers },
+  ctx: ValidationContext,
+): Issue[] {
+  const { format2 } = offers;
+  const wrongId = idIssues(doc, ctx.catalog.built_in ?? []);
+  const issues: Issue[] = [...checkPath(doc, ctx.file), ...wrongId];
   const v2 = doc.format === 2;
-  issues.push(...checkSchema(v2 ? schemas.v2 : schemas.v1, doc));
+  const schema = v2 ? schemas.v2 : schemas.v1;
+  if (v2 && !format2) {
+    issues.push({
+      code: "format",
+      severity: "error",
+      message: `Desktop refuses this flow: ${NO_FORMAT_2}`,
+      pointer: "/format",
+    });
+  } else {
+    // What is wrong with the id is said in plain words already.
+    const found = checkSchema(schema, doc).filter((i) => !wrongId.length || i.pointer !== "/id");
+    issues.push(...found, ...numberIssues(doc, schema, ctx.catalog));
+  }
+  issues.push(...fieldIssues(doc, offers), ...engineIssues(doc, ctx.catalog));
+  issues.push(...triggerIssues(doc, ctx.catalog), ...requiredFlowIssues(doc, ctx.knownFlows));
   const list: unknown[] = Array.isArray(doc.stages) ? doc.stages : [];
   if (!v2) {
     list.forEach((raw, i) => {
@@ -324,7 +368,7 @@ function validateSource(doc: DesktopDoc, schemas: DesktopSchemas, file?: string)
       issues.push({
         code: "format",
         severity: "error",
-        message: `step ${stageId(s, i)} uses a format-2 feature (${what}): set "format": 2, which needs Desktop #962`,
+        message: `step ${stageId(s, i)} uses a format-2 feature (${what}): ${format2 ? 'set "format": 2, which needs Desktop #962' : NO_FORMAT_2}`,
         pointer: `/stages/${i}`,
         nodeId: stageId(s, i),
       });
@@ -352,13 +396,25 @@ function validateSource(doc: DesktopDoc, schemas: DesktopSchemas, file?: string)
 }
 
 /**
+ * Errors that are not about what a version has: its number, its place, the checkout itself, and the
+ * engine that is chosen to check against.
+ */
+const NOT_CONTENT = new Set<Issue["code"]>([
+  "version-bump",
+  "path-mismatch",
+  "contract",
+  "needs-newer-engine",
+]);
+
+/**
  * The adapter checking against a checkout's own schemas. While the checkout has a contract file
  * that cannot be used, every definition carries an error for it: it was not checked against what
- * Desktop would check it against.
+ * Desktop would check it against. `offers` is what of a flow the checkout has.
  */
 export function desktopAdapterFor(
   schemas: DesktopSchemas,
   errors: readonly ContractError[] = [],
+  offers: Offers = ALL_OFFERED,
 ): SourceAdapter<DesktopDoc> {
   const broken = errors.map(
     (e): Issue => ({
@@ -368,9 +424,10 @@ export function desktopAdapterFor(
       pointer: "",
     }),
   );
-  return {
+  const adapter: SourceAdapter<DesktopDoc> = {
     source: "desktop",
     displayName: "Desktop",
+    noByteOrderMark: true,
     parse(text) {
       const { value, issues } = parseJson(text);
       if (value === undefined) return { doc: null, issues };
@@ -388,19 +445,93 @@ export function desktopAdapterFor(
           ],
         };
       }
-      return { doc: trackSource(text, value) as unknown as DesktopDoc, issues };
+      const more = jsonIssues(text, value);
+      const all = [...issues, ...more.issues];
+      if (more.deep) return { doc: null, issues: all };
+      return { doc: trackSource(text, value) as unknown as DesktopDoc, issues: all };
     },
     // The text the document was read from, changed only where the document was.
     serialize: writeTracked,
     toGraph: (doc) => desktopGraph(doc),
-    validateSource: (doc, ctx) => [...broken, ...validateSource(doc, schemas, ctx.file)],
-    canonical(doc) {
-      const { version: _v, changelog: _c, ...rest } = doc;
-      return rest;
+    validateSource: (doc, ctx) => [...broken, ...validateSource(doc, { schemas, offers }, ctx)],
+    checkVersion(doc, shipped, ctx) {
+      const [now, was] = [asVersioned(doc), asVersioned(shipped)];
+      return checkVersion(now, was, ctx.catalog, moreBumpFindings(was, now));
     },
-    editor: desktopEditor,
-    versions: desktopVersions,
+    checkDrafts: (doc, shipped, ctx) => draftIssues(doc, shipped, ctx),
+    canonical,
+    editor: offers === ALL_OFFERED ? desktopEditor : editorFor(offers),
+    versions: versionsFor(offers, (doc, catalog) => {
+      // What it has is checked whatever engine it needs, which is no reason to keep it out.
+      const { issues } = validateText(adapter, adapter.serialize(doc), {
+        catalog,
+        pastEngine: true,
+      });
+      return issues.find((i) => i.severity === "error" && !NOT_CONTENT.has(i.code))?.message;
+    }),
   };
+  return adapter;
+}
+
+const asVersioned = (doc: DesktopDoc): VersionedDoc => ({
+  doc,
+  graph: desktopGraph(doc),
+  canonical: canonicalSource(canonical(doc)),
+});
+
+/** The least version after `was` for what changed since, when `now` is below it, with why. */
+function tooSmall(was: DesktopDoc, now: DesktopDoc, catalog: ActionCatalog) {
+  const [a, b] = [asVersioned(was), asVersioned(now)];
+  const { bump, reasons } = verdictOf([
+    ...bumpFindings(a.graph, a.canonical, b.graph, b.canonical, catalog),
+    ...moreBumpFindings(a, b),
+  ]);
+  if (bumpsEnough(was.version, now.version, bump)) return undefined;
+  const least = nextVersion(was.version, bump, []);
+  return { least: least ?? "a later one", why: reasons.join("; ") };
+}
+
+/** A version against the unpublished ones beside it: the one before it, and the one after. */
+function draftIssues(
+  doc: DesktopDoc,
+  shipped: DesktopDoc | undefined,
+  ctx: ValidationContext,
+): Issue[] {
+  const reads = (d: DesktopDoc | undefined): d is DesktopDoc =>
+    obj(d) !== undefined && parseVersion(d!.version) !== null;
+  if (!reads(doc)) return [];
+  const floor = reads(shipped) ? shipped.version : undefined;
+  const drafts = ((ctx.unpublished ?? []) as DesktopDoc[])
+    .filter((d) => reads(d) && (floor === undefined || compareVersions(d.version, floor) > 0))
+    .sort((a, b) => compareVersions(a.version, b.version));
+  const before = drafts.findLast((d) => compareVersions(d.version, doc.version) < 0);
+  const after = drafts.find((d) => compareVersions(d.version, doc.version) > 0);
+  const messages: string[] = [];
+  const own = before && tooSmall(before, doc, ctx.catalog);
+  if (own) {
+    messages.push(
+      `the version before it is ${before.version}, which is not published, and the change from that needs ${own.least} or later (now ${doc.version}): ${own.why}`,
+    );
+  }
+  const next = after && tooSmall(doc, after, ctx.catalog);
+  if (next) {
+    messages.push(
+      `with this, ${after.version}, the version after it, would have to be ${next.least} or later: ${next.why}`,
+    );
+  }
+  return messages.map((message) => ({
+    code: "version-bump",
+    severity: "error",
+    message,
+    pointer: "/version",
+  }));
+}
+
+type VersionedDoc = VersionedGraph & { doc: DesktopDoc };
+
+function canonical(doc: DesktopDoc): unknown {
+  const { version: _v, changelog: _c, ...rest } = doc;
+  return rest;
 }
 
 /** The adapter on the bundled schemas: for tests and the command line. */
@@ -418,8 +549,8 @@ export interface DesktopContract {
 
 /** The contract of a checkout, from the files the host read ({@link DESKTOP_CONTRACT_FILES}). */
 export function desktopContract(files: readonly ContractFile[]): DesktopContract {
-  const { schemas, ...rest } = readContractFiles(files);
-  return { adapter: desktopAdapterFor(schemas, rest.errors), ...rest };
+  const { schemas, offers, ...rest } = readContractFiles(files);
+  return { adapter: desktopAdapterFor(schemas, rest.errors, offers), ...rest };
 }
 
 /** The text to save for `doc`, read from `original`: unchanged bytes when nothing changed. */

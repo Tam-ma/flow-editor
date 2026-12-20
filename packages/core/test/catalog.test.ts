@@ -66,6 +66,51 @@ describe("a catalog from a checkout", () => {
     ).toContain(apart);
   });
 
+  it("has a version that is text, or a whole number that can be counted", () => {
+    const most = Number.MAX_SAFE_INTEGER;
+    for (const version of ["1.2", 0, 1, most]) expect(error(catalog({ version }))).toBeNull();
+    for (const version of ["", -1, 1.5, most + 1, 1e300, null]) {
+      expect(error(catalog({ version })), String(version)).toContain("/version");
+    }
+  });
+
+  it("has a version that is a whole number as it is written", () => {
+    const text = (v: string) =>
+      JSON.stringify(catalog({ version: 7 })).replace('"version":7', `"version":${v}`);
+    const said = (v: string) => {
+      const r = readCatalog(text(v), "desktop");
+      return "error" in r ? r.error : r.catalog.version;
+    };
+    expect(said("12")).toBe("12");
+    for (const v of ["1.99999999999999999", "1e-500", "1.0", "1e2", "-0"]) {
+      expect(said(v), v).toContain("/version");
+    }
+  });
+
+  it("lists the ids that are built in as text of any shape, or not at all", () => {
+    const ids = ["no-dot", "sample.core", "A b"];
+    const r = readCatalog(JSON.stringify(catalog({ built_in: ids })), "desktop");
+    expect("catalog" in r && r.catalog.built_in).toEqual(ids);
+    expect(error(catalog({ built_in: [] }))).toBeNull();
+    for (const built_in of [{}, "sample.core", null, [1], [""], [{ id: "sample.core" }]]) {
+      expect(error(catalog({ built_in })), JSON.stringify(built_in)).toContain("/built_in");
+    }
+  });
+
+  it("says its definition format and triggers in a way that can be read, or not at all", () => {
+    const ok = { definitionFormat: 2, triggers: [{ id: "asked", title: "Asked" }, { id: "late" }] };
+    expect(error(catalog(ok))).toBeNull();
+    for (const definitionFormat of ["1", 0, 1.5, -1]) {
+      expect(error(catalog({ definitionFormat }))).toContain("/definitionFormat");
+    }
+    for (const triggers of [{}, ["asked"], [{ title: "Asked" }], [{ id: "a", title: 1 }]]) {
+      expect(error(catalog({ triggers }))).toContain("/triggers");
+    }
+    expect(error(catalog({ triggers: [{ id: "a" }, { id: "a" }] }))).toContain(
+      "trigger a is listed twice",
+    );
+  });
+
   it("has an engine table of integers that can be counted", () => {
     const engine = (current: unknown) =>
       catalog({ engine: { baseline: 1, current, features: {} } });

@@ -182,6 +182,8 @@ export interface SourceVersions<Doc = unknown> {
   withRange(doc: Doc, call: FlowCall, range: string): Doc;
   /** The next version after `from` for a bump, above every one in `taken`; null when there is none. */
   nextVersion(from: string, bump: Bump, taken: readonly string[]): string | null;
+  /** Why no new file is made of a document here (an import, a copy, a new version). */
+  refuses?(doc: Doc): string | undefined;
   /**
    * `content` as the next version, above every version there is, with the note where this source
    * keeps it. Null when the newest version has that content already.

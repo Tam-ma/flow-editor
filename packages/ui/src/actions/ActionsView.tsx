@@ -23,7 +23,8 @@ function whyNot(
 ): string | null {
   if (entry.use !== "step") return entry.why ?? null;
   if (!store) return `Open a ${flowWord} first, to add it to`;
-  const { readOnly, stale, doc } = store.getState();
+  const { readOnly, stale, doc, locked } = store.getState();
+  if (locked !== null) return locked.replace(/\.$/, "");
   if (readOnly !== null) {
     return "The version that is open is published, and never changes: make a new version first";
   }
