@@ -7,12 +7,13 @@
 
 #[cfg(unix)]
 mod leftover;
+mod lite;
 pub mod process;
 mod tree;
 
 use crate::flows::{folder_inside, no_link, ErrorKind, HostError};
 use crate::{io, text};
-use process::{Output, Process, Spec, LIMITS};
+use process::{Limits, Output, Process, Spec, LIMITS};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::ffi::OsString;
@@ -30,6 +31,17 @@ pub enum Mode {
     DryRun,
     Sandbox,
     Replay,
+}
+
+impl Mode {
+    /// As every runner's command has it.
+    fn name(self) -> &'static str {
+        match self {
+            Mode::DryRun => "dry-run",
+            Mode::Sandbox => "sandbox",
+            Mode::Replay => "replay",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,6 +95,36 @@ pub struct Program {
     picked: bool,
     /// What it calls itself.
     version: String,
+    /// What else it runs with, and where that was found.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    uses: Vec<Used>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Used {
+    name: &'static str,
+    path: String,
+}
+
+/// Something a runner does not start without.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Need {
+    what: String,
+    /// The commands that bring it, and the folder they are for.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    commands: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dir: Option<String>,
+}
+
+impl Need {
+    fn of(what: String) -> Need {
+        Need {
+            what,
+            commands: vec![],
+            dir: None,
+        }
+    }
 }
 
 /// Whether a source's flows can be run here.
@@ -104,9 +146,11 @@ pub enum Status {
         /// The program the owner picked, when that is what is wrong.
         #[serde(skip_serializing_if = "Option::is_none")]
         picked: Option<String>,
+        /// What is not there, of a runner the editor knows how to start.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        needs: Option<Vec<Need>>,
     },
     /// There is one, and it does not run on this system.
-    #[allow(dead_code)] // Lite's, on Windows: its runner is not built in yet.
     Unavailable { why: String },
 }
 
@@ -121,6 +165,9 @@ struct Found {
     real: Option<Program>,
     supports: Supports,
     line: OrderLine,
+    limits: Limits,
+    /// What Lite's runs with; None for one that takes Desktop's arguments.
+    lite: Option<lite::Place>,
 }
 
 /// An order as the line this runner reads on its stdin.
@@ -128,10 +175,14 @@ type OrderLine = fn(&Order) -> Result<String, HostError>;
 
 const DESKTOP_ISSUE: &str = "Tam-ma/tamma-desktop#963";
 
-/// Desktop's own program: the newest `tamma` built in the checkout, or in `target_dir`, the
+/// A checkout's own program: the newest one of that name built in it, or in `target_dir`, the
 /// `CARGO_TARGET_DIR` cargo builds in when it is set. It is reached through no link and is a
-/// program, or it is not used.
-fn built(checkout: &Path, target_dir: Option<OsString>) -> Result<PathBuf, String> {
+/// program, or it is not used. No reason when it is only not built.
+fn built(
+    checkout: &Path,
+    target_dir: Option<OsString>,
+    name: &str,
+) -> Result<PathBuf, Option<String>> {
     let (root, target) = match target_dir.filter(|d| !d.is_empty()) {
         Some(dir) => {
             let dir = checkout.join(dir);
@@ -144,7 +195,7 @@ fn built(checkout: &Path, target_dir: Option<OsString>) -> Result<PathBuf, Strin
     let mut wrong = None;
     for profile in ["release", "debug"] {
         let found = folder_inside(&root, &target.join(profile), false).and_then(|dir| {
-            let file = dir.join(format!("tamma{}", std::env::consts::EXE_SUFFIX));
+            let file = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
             fs::symlink_metadata(&file).map_err(|e| crate::flows::io_error(e, &file))?;
             let file = no_link(&root, &file)?;
             let built = is_program(&file)?;
@@ -156,13 +207,15 @@ fn built(checkout: &Path, target_dir: Option<OsString>) -> Result<PathBuf, Strin
             Err(e) => wrong = Some(e.message),
         }
     }
-    match (newest, wrong) {
-        (Some((_, file)), _) => Ok(file),
-        (None, Some(why)) => Err(why),
-        (None, None) => Err(
-            "The checkout's `tamma` is not built. Run `cargo build -p tamma-cli` in it, or choose the program.".into(),
-        ),
-    }
+    newest.map(|(_, file)| file).ok_or(wrong)
+}
+
+fn desktop_program(checkout: &Path, target_dir: Option<OsString>) -> Result<PathBuf, String> {
+    built(checkout, target_dir, "tamma").map_err(|why| {
+        why.unwrap_or_else(|| {
+            "The checkout's `tamma` is not built. Run `cargo build -p tamma-cli` in it, or choose the program.".into()
+        })
+    })
 }
 
 /// When a file that can be run was last changed; refused when it is something else.
@@ -183,14 +236,26 @@ fn is_program(file: &Path) -> Result<SystemTime, HostError> {
     ))
 }
 
-/// What the program says its version is, when it has the `flow` command: how a runner is told from
-/// a `tamma` of before there was one. The answer is waited for, but not for ever.
-fn ask_version(program: &Path, at_most: Duration) -> Result<String, String> {
+/// What a program answered: its lines, what it wrote beside them, and its exit code.
+struct Asked {
+    out: Vec<String>,
+    err: Vec<String>,
+    code: Option<i32>,
+}
+
+/// Starts a program that says something about itself and ends. The answer is waited for, but not
+/// for ever.
+fn ask(
+    program: &Path,
+    args: &[&str],
+    env: Vec<(OsString, OsString)>,
+    at_most: Duration,
+) -> Result<Asked, String> {
     let spec = Spec {
         program: program.into(),
-        args: vec!["flow".into(), "--version".into()],
+        args: args.iter().map(Into::into).collect(),
         dir: std::env::temp_dir(),
-        env: vec![],
+        env,
     };
     let limits = process::Limits {
         total: 64 * 1024,
@@ -200,20 +265,29 @@ fn ask_version(program: &Path, at_most: Duration) -> Result<String, String> {
     let p = Process::start(spec, limits, |_| ())
         .map_err(|e| format!("{name} could not be started: {e}"))?;
     let until = Instant::now() + at_most;
-    let mut version = None;
+    let (mut out, mut err) = (vec![], vec![]);
     while Instant::now() < until {
         for o in p.read(Duration::from_millis(100)) {
             match o {
-                Output::Line { text } => {
-                    version.get_or_insert_with(|| text.chars().take(100).collect::<String>());
-                }
-                Output::Exit { code: Some(0) } => return Ok(version.unwrap_or_default()),
-                Output::Exit { .. } => return Err(format!("{name} cannot run flows yet.")),
+                Output::Line { text } => out.push(text),
+                Output::Stderr { text } => err.push(text),
+                Output::Exit { code } => return Ok(Asked { out, err, code }),
                 _ => {}
             }
         }
     }
     Err(format!("{name} does not say its version."))
+}
+
+/// What the program says its version is, when it has the `flow` command: how a runner is told from
+/// a `tamma` of before there was one.
+fn ask_version(program: &Path, at_most: Duration) -> Result<String, String> {
+    let Asked { out, code, .. } = ask(program, &["flow", "--version"], vec![], at_most)?;
+    if code != Some(0) {
+        return Err(format!("{} cannot run flows yet.", program.display()));
+    }
+    let first = out.into_iter().next().unwrap_or_default();
+    Ok(first.chars().take(100).collect())
 }
 
 fn desktop_supports() -> Supports {
@@ -266,10 +340,14 @@ fn desktop_line(order: &Order) -> Result<String, HostError> {
 /// it with `FLOW_EDITOR_SIMULATED_RUNNER=1`. The host of a released app cannot start it.
 #[cfg(debug_assertions)]
 fn simulated(source: &str) -> Option<Found> {
-    if source != "desktop" || std::env::var_os("FLOW_EDITOR_SIMULATED_RUNNER")? != "1" {
-        return None;
-    }
-    Some(simulated_desktop())
+    let asked = std::env::var_os("FLOW_EDITOR_SIMULATED_RUNNER");
+    simulates(source, asked.as_deref()).then(simulated_desktop)
+}
+
+/// Only for a source with no runner of its own here: one that has it never falls back to this.
+#[cfg(debug_assertions)]
+fn simulates(source: &str, asked: Option<&std::ffi::OsStr>) -> bool {
+    source == "desktop" && asked.is_some_and(|v| v == "1")
 }
 
 #[cfg(debug_assertions)]
@@ -289,6 +367,8 @@ fn simulated_desktop() -> Found {
         real: None,
         supports: desktop_supports(),
         line: desktop_line,
+        limits: LIMITS,
+        lite: None,
     }
 }
 
@@ -303,6 +383,8 @@ pub struct Request {
     source: String,
     mode: Mode,
     definition: String,
+    /// Which of the definition's flows, where it holds several: a playbook of Lite's pack.
+    workflow: Option<String>,
     engine: Option<u32>,
     #[serde(default)]
     breakpoints: Vec<String>,
@@ -344,6 +426,10 @@ fn is_run_folder(dir: &Path) -> bool {
 /// The files of one run, removed with it.
 struct Files {
     dir: PathBuf,
+    /// Where Lite's runner keeps what it started, which clears itself away after it.
+    temp: Option<PathBuf>,
+    /// A run's turn, until it is over.
+    turn: Option<lite::Turn>,
 }
 
 impl Files {
@@ -359,7 +445,11 @@ impl Files {
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         make_private(&dir)?;
-        Ok(Files { dir })
+        Ok(Files {
+            dir,
+            temp: None,
+            turn: None,
+        })
     }
 
     fn write(&self, name: &str, text: &str) -> std::io::Result<PathBuf> {
@@ -379,6 +469,9 @@ fn make_private(dir: &Path) -> std::io::Result<()> {
 
 impl Drop for Files {
     fn drop(&mut self) {
+        if let Some(temp) = &self.temp {
+            lite::settle(temp);
+        }
         // Windows may hold a file of a process that has just ended for a moment longer.
         for _ in 0..20 {
             if fs::remove_dir_all(&self.dir).is_ok() || !self.dir.exists() {
@@ -409,6 +502,8 @@ enum Place {
     Going {
         process: Arc<Process>,
         line: OrderLine,
+        /// What to note, and where, once Lite's gateway has started.
+        first: Option<(PathBuf, String)>,
     },
 }
 
@@ -420,11 +515,20 @@ pub struct Runner {
     next: AtomicU32,
     /// The programs the owner picked, by source.
     programs: Mutex<HashMap<String, PathBuf>>,
-    /// What each program said its version is, for as long as the file stays the same.
-    versions: Mutex<HashMap<PathBuf, (SystemTime, String)>>,
+    /// What each program said its version is when asked that way, while its file stays the same.
+    versions: Mutex<HashMap<(Asks, PathBuf), (SystemTime, String)>>,
     /// Where each run is noted for the next editor, once it is known.
     #[cfg_attr(not(unix), allow(dead_code))]
     marks: Mutex<Option<PathBuf>>,
+}
+
+/// How a program is asked for its version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Asks {
+    Desktop,
+    Lite,
+    /// The program of a folder that also needs its `npx`.
+    Node,
 }
 
 /// How long a program has to say its version. The first start of one just built may be checked by
@@ -450,18 +554,21 @@ impl Runner {
         *self.marks.lock().unwrap() = Some(marks);
     }
 
-    /// The version of a program that has the `flow` command, or why it is no runner.
-    fn version(&self, program: &Path) -> Result<String, String> {
+    /// The version of a program that is what it is asked as, or why it is not.
+    fn version(&self, asks: Asks, program: &Path) -> Result<String, String> {
         let changed = is_program(program).map_err(|e| e.message)?;
-        let known = self.versions.lock().unwrap().get(program).cloned();
+        let key = (asks, program.to_owned());
+        let known = self.versions.lock().unwrap().get(&key).cloned();
         if let Some((_, version)) = known.filter(|(at, _)| *at == changed) {
             return Ok(version);
         }
-        let version = ask_version(program, ANSWER)?;
-        self.versions
-            .lock()
-            .unwrap()
-            .insert(program.into(), (changed, version.clone()));
+        let version = match asks {
+            Asks::Desktop => ask_version(program, ANSWER),
+            Asks::Lite => lite::ask_version(program, ANSWER),
+            Asks::Node => lite::ask_node(program.parent().unwrap_or(program), ANSWER),
+        }?;
+        let mut versions = self.versions.lock().unwrap();
+        versions.insert(key, (changed, version.clone()));
         Ok(version)
     }
 
@@ -474,7 +581,14 @@ impl Runner {
             why,
             issue: issue.map(Into::into),
             picked: picked.map(text),
+            needs: None,
         };
+        if source == "lite" {
+            let home = std::env::var_os("HOME").map(PathBuf::from);
+            let places = lite::node_places(std::env::var_os("PATH").as_deref(), home.as_deref());
+            let target = std::env::var_os("CARGO_TARGET_DIR");
+            return self.find_lite(checkout, target, std::env::consts::OS, places);
+        }
         if source != "desktop" {
             let why = format!("The editor cannot run {source} flows yet.");
             return Err(missing(why, None, None));
@@ -484,11 +598,11 @@ impl Runner {
             Some(p) => p.clone(),
             None => checkout
                 .map_err(|e| e.message)
-                .and_then(|root| built(&root, std::env::var_os("CARGO_TARGET_DIR")))
+                .and_then(|root| desktop_program(&root, std::env::var_os("CARGO_TARGET_DIR")))
                 .map_err(|why| missing(why, Some(DESKTOP_ISSUE), None))?,
         };
         let version = self
-            .version(&path)
+            .version(Asks::Desktop, &path)
             .map_err(|why| missing(why, Some(DESKTOP_ISSUE), picked.as_deref()))?;
         Ok(Found {
             first: vec![],
@@ -497,10 +611,81 @@ impl Runner {
                 path: text(&path),
                 picked: picked.is_some(),
                 version,
+                uses: vec![],
             }),
             program: path,
             supports: desktop_supports(),
             line: desktop_line,
+            limits: LIMITS,
+            lite: None,
+        })
+    }
+
+    /// Lite's runner, with all it runs with; or all that is missing, at once.
+    fn find_lite(
+        &self,
+        checkout: Result<PathBuf, HostError>,
+        target_dir: Option<OsString>,
+        os: &str,
+        node_places: Vec<PathBuf>,
+    ) -> Result<Found, Status> {
+        if let Some(why) = lite::unavailable(os) {
+            return Err(Status::Unavailable { why });
+        }
+        let picked = self.programs.lock().unwrap().get("lite").cloned();
+        let missing = |why: &str, needs| Status::Missing {
+            why: why.into(),
+            issue: None,
+            picked: picked.as_deref().map(text),
+            needs: Some(needs),
+        };
+        let checkout = checkout.ok();
+        if picked.is_none() && checkout.is_none() {
+            return Err(missing(
+                "Lite's runner comes with its product, tamma-brain. Choose that checkout, or the program.",
+                vec![],
+            ));
+        }
+        let program = match (&picked, &checkout) {
+            (None, Some(root)) => lite::program(root, target_dir),
+            (picked, _) => Ok(picked.clone().unwrap_or_default()),
+        };
+        let program = program.and_then(|p| match self.version(Asks::Lite, &p) {
+            Ok(version) => Ok((p, version)),
+            Err(why) => Err(Need::of(why)),
+        });
+        // The Worker beside the program it was built with, when that is in a checkout.
+        let beside = picked.as_deref().and_then(lite::checkout_of);
+        let root = beside.or(checkout).ok_or_else(|| {
+            let what = "The program is in no tamma-brain checkout, which also has the Lite Worker it runs. Choose that checkout too.";
+            Need::of(what.into())
+        });
+        let worker = root.and_then(|root| Ok((lite::worker(&root)?, root)));
+        let node = lite::node(node_places, |dir| {
+            self.version(Asks::Node, &dir.join("node"))
+        });
+        let ((path, version), (worker, root), node) = match (program, worker, node) {
+            (Ok(p), Ok(w), Ok(n)) => (p, w, n),
+            (p, w, n) => {
+                let needs = [p.err(), w.err(), n.err()].into_iter().flatten().collect();
+                return Err(missing("Lite's runner cannot start yet:", needs));
+            }
+        };
+        let place = lite::Place { root, worker, node };
+        Ok(Found {
+            first: vec![],
+            env: vec![("PATH".into(), lite::path_with(&place.node))],
+            real: Some(Program {
+                path: text(&path),
+                picked: picked.is_some(),
+                version,
+                uses: place.uses(),
+            }),
+            program: path,
+            supports: lite::supports(),
+            line: lite::line,
+            limits: lite::LITE_LIMITS,
+            lite: Some(place),
         })
     }
 
@@ -559,14 +744,28 @@ impl Runner {
     }
 
     fn start_reserved(&self, run: u32, found: Found, request: Request) -> Result<(), HostError> {
-        let files = Files::new().map_err(io)?;
+        let mut files = Files::new().map_err(io)?;
         let mut args = found.first;
-        args.extend(self.arguments(&found.supports, &request, &files)?);
+        args.extend(self.arguments(&found.supports, found.lite.as_ref(), &request, &files)?);
+        let mut env = found.env;
+        let mut first = None;
+        if let Some(place) = &found.lite {
+            let temp = files.dir.join(lite::TEMP);
+            make_private(&temp).map_err(io)?;
+            env.push(("TMPDIR".into(), (&temp).into()));
+            files.temp = Some(temp);
+            if let Some(marks) = &*self.marks.lock().unwrap() {
+                let lock = marks.with_file_name("lite-runner.lock");
+                let build = place.build(&found.program);
+                files.turn = Some(lite::turn(&lock, &build, lite::PATIENCE)?);
+                first = Some((lock, build));
+            }
+        }
         let spec = Spec {
             program: found.program,
             args,
             dir: files.dir.clone(),
-            env: found.env,
+            env,
         };
         let name = spec.program.display().to_string();
         #[cfg(unix)]
@@ -584,11 +783,12 @@ impl Runner {
             let mark = ();
             (files, mark)
         };
-        let process = Process::start(spec, LIMITS, keep)
+        let process = Process::start(spec, found.limits, keep)
             .map_err(|e| HostError::new(ErrorKind::Io, format!("could not start {name}: {e}")))?;
         let going = Place::Going {
             process: Arc::new(process),
             line: found.line,
+            first,
         };
         *active = Some((run, going));
         Ok(())
@@ -598,6 +798,7 @@ impl Runner {
     fn arguments(
         &self,
         supports: &Supports,
+        lite: Option<&lite::Place>,
         request: &Request,
         files: &Files,
     ) -> Result<Vec<OsString>, HostError> {
@@ -608,18 +809,23 @@ impl Runner {
         if request.against.is_some() && !takes.versions {
             return Err(invalid("this runner takes one version at a time".into()));
         }
-        let mut args: Vec<OsString> = vec!["flow".into()];
+        if request.stand_ins.is_some() && takes.stand_ins.is_none() {
+            return Err(invalid(
+                "this runner takes no stand-in results in that kind of run".into(),
+            ));
+        }
+        let recording = || match self.picked(request.recording.as_deref(), "a recording")? {
+            Pick::Recording(events) => Ok(events),
+            Pick::Project(_) => Err(invalid("that is not a recording".into())),
+        };
+        if let Some(place) = lite {
+            let recording = (request.mode == Mode::Replay).then(recording).transpose()?;
+            return lite::arguments(place, request, recording, files);
+        }
+        let mut args: Vec<OsString> = vec!["flow".into(), request.mode.name().into()];
         let definition = files
             .write("definition.json", &request.definition)
             .map_err(io)?;
-        args.push(
-            match request.mode {
-                Mode::DryRun => "dry-run",
-                Mode::Sandbox => "sandbox",
-                Mode::Replay => "replay",
-            }
-            .into(),
-        );
         args.extend(["--definition".into(), definition.into()]);
         match request.mode {
             Mode::DryRun if takes.project => {
@@ -639,21 +845,11 @@ impl Runner {
                 args.extend(["--project".into(), sandbox.into()]);
             }
             Mode::Replay => {
-                let Pick::Recording(events) =
-                    self.picked(request.recording.as_deref(), "a recording")?
-                else {
-                    return Err(invalid("that is not a recording".into()));
-                };
-                let events = files.write("recorded.jsonl", &events).map_err(io)?;
+                let events = files.write("recorded.jsonl", &recording()?).map_err(io)?;
                 args.extend(["--events".into(), events.into()]);
             }
         }
-        if let Some(results) = &request.stand_ins {
-            let Some(takes) = &takes.stand_ins else {
-                return Err(invalid(
-                    "this runner takes no stand-in results in that kind of run".into(),
-                ));
-            };
+        if let (Some(results), Some(takes)) = (&request.stand_ins, &takes.stand_ins) {
             let file = files.write("stand-ins.json", results).map_err(io)?;
             args.extend([takes.option.into(), file.into()]);
         }
@@ -671,11 +867,26 @@ impl Runner {
 
     fn active(&self, run: u32) -> Result<(Arc<Process>, OrderLine), HostError> {
         match &*self.active.lock().unwrap() {
-            Some((id, Place::Going { process, line })) if *id == run => {
+            Some((id, Place::Going { process, line, .. })) if *id == run => {
                 Ok((process.clone(), *line))
             }
             _ => Err(HostError::new(ErrorKind::Missing, "that run is over")),
         }
+    }
+
+    /// What came from the run, waiting a while for something.
+    fn read(&self, run: u32, wait: Duration) -> Result<Vec<Output>, HostError> {
+        let got = self.active(run)?.0.read(wait);
+        let through = |o: &Output| matches!(o, Output::Line { text } if lite::started(text));
+        if let Some((id, Place::Going { first, .. })) = &mut *self.active.lock().unwrap() {
+            if *id == run && first.is_some() && got.iter().any(through) {
+                if let Some((lock, build)) = first.take() {
+                    // Not noted, the next one is taken for the first again.
+                    let _ = fs::write(lock, build);
+                }
+            }
+        }
+        Ok(got)
     }
 
     /// Gives the runner an order; the line it got.
@@ -785,16 +996,20 @@ pub(crate) async fn pick_runner<R: Runtime>(
     app: AppHandle<R>,
     source: String,
 ) -> Result<bool, HostError> {
-    if source != "desktop" {
-        return Err(HostError::new(
-            ErrorKind::Invalid,
-            format!("the editor cannot run {source} flows yet"),
-        ));
-    }
+    let (asks, name) = match source.as_str() {
+        "desktop" => (Asks::Desktop, "tamma"),
+        "lite" => (Asks::Lite, lite::PROGRAM),
+        _ => {
+            return Err(HostError::new(
+                ErrorKind::Invalid,
+                format!("the editor cannot run {source} flows yet"),
+            ))
+        }
+    };
     let picked = app
         .dialog()
         .file()
-        .set_title("Choose the tamma program that runs the flows")
+        .set_title(format!("Choose the {name} program that runs the flows"))
         .blocking_pick_file();
     let Some(picked) = picked else {
         return Ok(false);
@@ -804,7 +1019,7 @@ pub(crate) async fn pick_runner<R: Runtime>(
     let dir = crate::config_dir(&app)?;
     blocking(app, move |runner, _| {
         runner
-            .version(&program)
+            .version(asks, &program)
             .map_err(|why| HostError::new(ErrorKind::NoRunner, why))?;
         crate::settings::set_runner(&dir, &source, Some(&text(&program))).map_err(io)?;
         runner.programs.lock().unwrap().insert(source, program);
@@ -985,7 +1200,7 @@ pub(crate) async fn run_read<R: Runtime>(
     run: u32,
 ) -> Result<Vec<Output>, HostError> {
     blocking(app, move |runner, _| {
-        Ok(runner.active(run)?.0.read(Duration::from_secs(1)))
+        runner.read(run, Duration::from_secs(1))
     })
     .await
 }
@@ -1007,11 +1222,11 @@ pub(crate) async fn run_stop<R: Runtime>(app: AppHandle<R>, run: u32) -> Result<
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use serde_json::json;
 
-    fn scratch(name: &str) -> PathBuf {
+    pub fn scratch(name: &str) -> PathBuf {
         let p =
             std::env::temp_dir().join(format!("flow-editor-runner-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&p);
@@ -1019,7 +1234,7 @@ mod tests {
         p
     }
 
-    fn request(v: serde_json::Value) -> Request {
+    pub fn request(v: serde_json::Value) -> Request {
         let mut all = json!({ "source": "desktop", "definition": "{}" });
         for (k, x) in v.as_object().unwrap() {
             all[k] = x.clone();
@@ -1029,7 +1244,7 @@ mod tests {
 
     fn arguments(runner: &Runner, files: &Files, v: serde_json::Value) -> Result<String, String> {
         runner
-            .arguments(&desktop_supports(), &request(v), files)
+            .arguments(&desktop_supports(), None, &request(v), files)
             .map(|a| {
                 a.iter()
                     .map(|s| s.to_string_lossy().into_owned())
@@ -1061,23 +1276,28 @@ mod tests {
     #[test]
     fn the_checkouts_own_program_is_the_newest_one_built() {
         let dir = fs::canonicalize(scratch("built")).unwrap();
-        assert!(built(&dir, None).unwrap_err().contains("cargo build"));
+        assert!(desktop_program(&dir, None)
+            .unwrap_err()
+            .contains("cargo build"));
         let release = put_program(&dir.join("target").join("release"));
-        assert_eq!(built(&dir, None).unwrap(), release);
+        assert_eq!(desktop_program(&dir, None).unwrap(), release);
         let later = SystemTime::now() + Duration::from_secs(60);
         let debug = put_program(&dir.join("target").join("debug"));
         let file = fs::File::options().write(true).open(&debug).unwrap();
         file.set_modified(later).unwrap();
         drop(file);
-        assert_eq!(built(&dir, None).unwrap(), debug);
+        assert_eq!(desktop_program(&dir, None).unwrap(), debug);
 
         // Where cargo was told to build, also below the checkout.
         let other = put_program(&dir.join("elsewhere").join("debug"));
-        assert_eq!(built(&dir, Some("elsewhere".into())).unwrap(), other);
+        assert_eq!(
+            desktop_program(&dir, Some("elsewhere".into())).unwrap(),
+            other
+        );
         let whole = dir.join("elsewhere").into_os_string();
-        assert_eq!(built(&dir, Some(whole)).unwrap(), other);
-        assert_eq!(built(&dir, Some("".into())).unwrap(), debug);
-        assert!(built(&dir, Some("nowhere".into())).is_err());
+        assert_eq!(desktop_program(&dir, Some(whole)).unwrap(), other);
+        assert_eq!(desktop_program(&dir, Some("".into())).unwrap(), debug);
+        assert!(desktop_program(&dir, Some("nowhere".into())).is_err());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1086,13 +1306,13 @@ mod tests {
         let dir = fs::canonicalize(scratch("odd")).unwrap();
         let debug = dir.join("target").join("debug");
         fs::create_dir_all(debug.join(TAMMA)).unwrap();
-        let e = built(&dir, None).unwrap_err();
+        let e = desktop_program(&dir, None).unwrap_err();
         assert!(e.contains("is not a program"), "{e}");
         fs::remove_dir(debug.join(TAMMA)).unwrap();
         #[cfg(unix)]
         {
             fs::write(debug.join(TAMMA), "#!/bin/sh\n").unwrap();
-            let e = built(&dir, None).unwrap_err();
+            let e = desktop_program(&dir, None).unwrap_err();
             assert!(e.contains("is not a program"), "{e}");
         }
         let _ = fs::remove_dir_all(&dir);
@@ -1108,13 +1328,13 @@ mod tests {
         // The file, its folder, and the whole target folder.
         fs::create_dir_all(checkout.join("target/debug")).unwrap();
         symlink(&real, checkout.join("target/debug/tamma")).unwrap();
-        assert!(built(&checkout, None).is_err());
+        assert!(desktop_program(&checkout, None).is_err());
         fs::remove_dir_all(checkout.join("target/debug")).unwrap();
         symlink(outside.join("debug"), checkout.join("target/debug")).unwrap();
-        assert!(built(&checkout, None).is_err());
+        assert!(desktop_program(&checkout, None).is_err());
         fs::remove_dir_all(checkout.join("target")).unwrap();
         symlink(&outside, checkout.join("target")).unwrap();
-        let e = built(&checkout, None).unwrap_err();
+        let e = desktop_program(&checkout, None).unwrap_err();
         assert!(e.contains("outside the checkout"), "{e}");
         let _ = fs::remove_dir_all(&dir);
     }
@@ -1140,11 +1360,11 @@ mod tests {
         let dir = fs::canonicalize(scratch("version")).unwrap();
         let runner = Runner::default();
         let old = script(&dir.join("old"), 2);
-        let why = runner.version(&old).unwrap_err();
+        let why = runner.version(Asks::Desktop, &old).unwrap_err();
         assert!(why.contains("cannot run flows yet"), "{why}");
         let new = script(&dir.join("new"), 0);
         for _ in 0..2 {
-            assert_eq!(runner.version(&new).unwrap(), "tamma 1.2.3");
+            assert_eq!(runner.version(Asks::Desktop, &new).unwrap(), "tamma 1.2.3");
         }
         let asked = fs::read_to_string(dir.join("new/asked")).unwrap();
         assert_eq!(asked, "flow --version\n", "it is asked once");
@@ -1172,9 +1392,18 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[cfg(debug_assertions)]
+    #[test]
+    fn lites_runner_is_never_simulated_also_when_that_is_asked_for() {
+        let asked = Some(std::ffi::OsStr::new("1"));
+        assert!(simulates("desktop", asked));
+        assert!(!simulates("desktop", None));
+        assert!(!simulates("lite", asked));
+    }
+
     #[test]
     fn a_source_without_a_runner_says_so() {
-        for source in ["lite", "brain", "../x"] {
+        for source in ["brain", "../x"] {
             let found = Runner::default().find(source, Ok("/".into()));
             assert!(missing(found).0.contains("cannot run"), "{source}");
         }
@@ -1186,6 +1415,7 @@ mod tests {
             path: "/x/tamma".into(),
             picked: false,
             version: "tamma 1".into(),
+            uses: vec![],
         };
         let orders = json!(["resume", "step", "pause", "abort", "breakpoints"]);
         let other = json!({
@@ -1348,6 +1578,8 @@ mod tests {
             real: None,
             supports: desktop_supports(),
             line: desktop_line,
+            limits: LIMITS,
+            lite: None,
         }
     }
 
@@ -1359,7 +1591,15 @@ mod tests {
         let spec = process::tests::spec(what, &dir.join("beat"));
         let process = Arc::new(Process::start(spec, LIMITS, |_| files).unwrap());
         let line = desktop_line;
-        *runner.active.lock().unwrap() = Some((run, Place::Going { process, line }));
+        let first = None;
+        *runner.active.lock().unwrap() = Some((
+            run,
+            Place::Going {
+                process,
+                line,
+                first,
+            },
+        ));
         (run, dir)
     }
 
