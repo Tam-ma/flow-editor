@@ -121,7 +121,11 @@
   "$defs": {
     "stageId": {
       "type": "string",
-      "pattern": "^[a-z][a-z0-9_-]*$"
+      "pattern": "^[a-z][a-z0-9_-]*$",
+      "not": {
+        "const": "end"
+      },
+      "description": "A step id; end is reserved for the route that ends the flow."
     },
     "target": {
       "type": "string",

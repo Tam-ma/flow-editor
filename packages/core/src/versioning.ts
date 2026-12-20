@@ -9,6 +9,8 @@ export interface FlowContract {
   /** Step id → what it is (`action:<id>`, `call:<flow>`, or the kind). */
   steps: Record<string, string>;
   triggers: string[];
+  /** Each trigger's rule, as stable JSON, when the source has rules. */
+  triggerRules: Record<string, string>;
 }
 
 export function contractOf(g: FlowGraph, catalog: ActionCatalog): FlowContract {
@@ -25,7 +27,13 @@ export function contractOf(g: FlowGraph, catalog: ActionCatalog): FlowContract {
           ? `call:${n.callee ?? ""}`
           : n.kind;
   }
-  return { inputs, outcomes: flowOutcomes(g, catalog), steps, triggers: [...g.triggers].sort() };
+  return {
+    inputs,
+    outcomes: flowOutcomes(g, catalog),
+    steps,
+    triggers: [...g.triggers].sort(),
+    triggerRules: { ...(g.triggerRules ?? {}) },
+  };
 }
 
 const RANK: Record<Bump, number> = { none: 0, patch: 1, minor: 2, major: 3 };
@@ -69,6 +77,13 @@ export function requiredBump(
   for (const id of Object.keys(b.steps)) if (!(id in a.steps)) minor.push(`step ${id} was added`);
   for (const t of a.triggers) if (!b.triggers.includes(t)) major.push(`trigger ${t} was removed`);
   for (const t of b.triggers) if (!a.triggers.includes(t)) minor.push(`trigger ${t} was added`);
+  for (const t of a.triggers) {
+    const was = a.triggerRules[t];
+    const now = b.triggerRules[t];
+    if (b.triggers.includes(t) && was !== undefined && now !== undefined && was !== now) {
+      major.push(`trigger ${t}'s rule changed`);
+    }
+  }
   if (major.length) return { bump: "major", reasons: major };
   if (minor.length) return { bump: "minor", reasons: minor };
   if (beforeCanonical !== afterCanonical)
@@ -133,6 +148,16 @@ export function checkVersion(
     return [];
   }
   const needed = bumpVersion(was, bump);
+  if (needed === null) {
+    return [
+      {
+        code: "version-bump",
+        severity: "error",
+        message: `the shipped version ${was} cannot take a ${bump} bump`,
+        pointer,
+      },
+    ];
+  }
   if (compareVersions(version, needed) >= 0) return [];
   return [
     {
@@ -157,6 +182,7 @@ export function featuresOf(g: FlowGraph): Set<string> {
   }
   if (Object.keys(g.params).length) f.add("field:params");
   if (Object.keys(g.limits).length) f.add("field:limits");
+  for (const x of g.features ?? []) f.add(x);
   return f;
 }
 

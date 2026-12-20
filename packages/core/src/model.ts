@@ -77,6 +77,8 @@ export interface FlowParam {
   type?: string;
   default?: unknown;
   description?: string;
+  /** JSON pointer to the parameter's declaration. */
+  pointer?: string;
 }
 
 export interface FlowGraph {
@@ -95,6 +97,12 @@ export interface FlowGraph {
   params: Record<string, FlowParam>;
   /** Names of what may start the flow. */
   triggers: string[];
+  /** Each trigger's rule, as stable JSON, when the source has rules: a changed rule is major. */
+  triggerRules?: Record<string, string>;
+  /** JSON pointer to the list of steps, for issues about the flow's steps as a whole. */
+  stepsPointer?: string;
+  /** Features the source knows the flow uses beyond its steps (such as `format:2`). */
+  features?: string[];
   /**
    * Outcomes the flow's triggers or callers rely on, each with where it is named
    * (a JSON pointer). Each must be an outcome the flow can end with.

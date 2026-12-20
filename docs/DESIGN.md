@@ -76,7 +76,7 @@ Shared checks (`packages/core`), run on every edit:
 | No value loosens a code floor: step parameters (directly or through a parameter's default), flow limits, loop bounds | `loosened-floor`, `unknown-param`                        |
 | A sub-flow call names a known flow and pins a range one of its versions satisfies                                    | `unknown-flow`, `unsatisfied-range`                      |
 | The version bump is at least what the change needs                                                                   | `version-bump`                                           |
-| `requires.engine` is at least what the flow's features need                                                          | `engine-too-low`                                         |
+| `requires.engine` is at least what the flow's features need; every step kind is one the engine runs                  | `engine-too-low`, `unsupported-kind`                     |
 
 Source checks (Desktop): format 1 or format 2 schema, duplicate step ids, format-2 features
 used without `"format": 2`.
@@ -85,7 +85,7 @@ used without `"format": 2`.
 
 Owner model, the same for all three sources:
 
-- **Semver per definition**, `id@major.minor.patch`. Format-1 integer versions read as `N.0.0`.
+- **Semver per definition**, `id@major.minor.patch`.
 - **The editor works out the required bump** from the flow's contract: its inputs (parameters, and
   whether each is required), the outcomes it can end with, its step ids and what each runs, and its
   triggers. Major: removed or changed input, outcome, step id, trigger, or a step that does
@@ -109,30 +109,46 @@ Owner model, the same for all three sources:
 
 ## Contracts and stubs
 
-Until Desktop #962 and #963 land, the Desktop source builds against:
+Until Desktop #962 and #963 land, the Desktop source builds against what the Desktop coordinator
+confirmed on 2026-12-20 (facts from #947, and rulings for #962 and #963):
 
-- `contract/shared-flow.schema.v1.json`: the format-1 schema, vendored from #947 at `9f987ba`.
-- `contract/flow-definition.v2.stub.schema.json`: a **stub** of #962's format, a superset of
-  format 1 marked by `"format": 2`: step kinds `action, branch, parallel, join, call, loop, wait,
-  gate, outcome`; per-step `role`, `retry`, outcome routes `on`, `next` (`"end"` ends); flow
-  `params` with defaults, `limits`, `requires.engine`, `changelog`; semver `version`.
-- `contract/action-catalog.stub.json`: the three primitives of #947 with their levels and floors
-  (`max_depth ≤ 6`, `max_entries ≤ 50000`, `deadline_ms ≤ 10000`), plus **assumed** outcomes,
-  flow floors and engine table, marked as such.
+- **Layout:** `crates/tamma-workflows/flows/<id>/<major.minor.patch>.json`; published files are
+  immutable. New runs use the highest version; a run pins its version; callers pin `^x.y`,
+  resolved at run start.
+- **Versions** are semver strings; no integer version ever ships. **`requires.engine`** is `">=N"`
+  where N is the integer `ENGINE_API_VERSION` (1 for #947).
+- `contract/shared-flow.schema.v1.json`: format 1 from #947 at `9f987ba`, with the owner-ruled
+  semver `version` and `requires.engine` landing before #947 merges.
+- `contract/flow-definition.v2.stub.schema.json`: a **stub** of #962's format 2 (defined in #962
+  W0; each step kind lands in the wave that needs it: `when` W2, loops W3, `call` W5,
+  `wait`/`gate` W6). Marked by `"format": 2`; keeps `stages`, `stage_id` and `params`. Field names
+  are not final: the W0 schema wins. `end` is reserved as the route that ends the flow.
+- `contract/action-catalog.stub.json`: the three primitives of #947 with their levels, floors
+  (`max_depth ≤ 6`, `max_entries ≤ 50000`, `deadline_ms ≤ 10000`) and confirmed outcomes
+  (`repos.find`: found, failed; `repos.record`: recorded, skipped, failed; `repos.report`:
+  changed, unchanged, limited, failed). Flow floors and engine-2 features are assumptions.
+- **The engine table lists every step kind the engine runs.** A kind it does not list is refused
+  (`unsupported-kind`) and the editor does not offer it. Desktop lists no `parallel`/`join`: no
+  local flow needs them.
 
-When Desktop publishes the real schema and catalog, the app reads them from the configured
-checkout (no copy to drift), and the stubs remain only as test fixtures. The app shows a banner
-while a source runs on a stub contract.
+When #962 W0 lands, the app reads `crates/tamma-workflows/flows/flow-catalog.v1.json` and the
+format-2 schema from the configured checkout (no copy to drift; CI there fails a stale one), and
+the stubs remain only as test fixtures. The app shows a banner while a source runs on a stub.
 
-**Runner contract (stub of #963)**, to confirm with the Desktop coordinator: a CLI from the same
-engine as the app, `dry-run | sandbox | replay`, taking a definition file, a project (sandbox: a
-sandbox project, never a real folder), an optional engine version, and breakpoints or
-step-through; it writes versioned JSON-lines events on stdout (`run.started`, `step.started` with
-inputs, `step.paused`, `step.finished` with outputs and outcome, `run.finished`, each with
-`flow_id` and `flow_version`) and reads control lines on stdin (`resume`, `step`, `abort`,
-`breakpoints`). Replay takes a recorded event file and reports where outcomes differ. The
-editor's run/debug UI builds against a fake runner that speaks this protocol, so it works before
-#963 lands.
+**Runner contract (#963, rulings; nothing built yet):** `tamma flow dry-run|sandbox|replay …`, a
+subcommand of the existing CLI built with `cargo build -p tamma-cli` from the checkout. Flags:
+`--definition <file> --project <dir> [--engine N] [--break <stage>…|--step]
+[--events <recorded.jsonl>]`; `--engine N` refuses a definition that needs a higher engine. Stdout
+is JSON lines in a versioned envelope `{schema, flow_id, flow_version, engine, type, …}` with types
+`run.started`, `stage.started` (with inputs), `stage.paused`, `stage.finished` (outputs and
+outcome), `run.finished`; the engine's own events are nested inside. Stdin takes control lines
+`resume`, `step`, `abort`, `breakpoints`. Replay defaults to the recorded run's pinned version and
+reports per stage where outcomes differ. The sandbox can never be a real project folder. The event
+format will be `docs/spec/flow-runner-events.md` in the #963 PR. The editor's run/debug UI builds
+against a fake runner that speaks this protocol, so it works before #963 lands.
+
+**CLI:** `flow-editor validate` checks each `<id>/<version>.json` against the highest earlier
+version in the same folder, and sub-flow calls against the definitions it was given.
 
 ## Publish
 

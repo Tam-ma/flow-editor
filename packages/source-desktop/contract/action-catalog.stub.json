@@ -164,7 +164,10 @@
       "field:retry": 2,
       "field:role": 2,
       "field:params": 2,
-      "field:limits": 2
+      "field:limits": 2,
+      "format:2": 2,
+      "field:on": 2,
+      "field:next": 2
     }
   }
 }
