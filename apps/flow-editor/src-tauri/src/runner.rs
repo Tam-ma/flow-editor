@@ -8,7 +8,7 @@
 #[cfg(unix)]
 pub(crate) mod leftover;
 pub mod process;
-mod tree;
+pub(crate) mod tree;
 
 use crate::flows::{folder_inside, no_link, ErrorKind, HostError};
 use crate::{io, text};

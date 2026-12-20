@@ -216,15 +216,18 @@ fn github_check_tools<R: Runtime>(
     github.check_tools(&config, &data).map_err(io)
 }
 
-/// Downloads `source`'s runner, when a run needs it.
+/// Downloads `source`'s runner, when a run needs it: the one the page showed (`shown`).
 #[tauri::command(async)]
 fn github_get_runner<R: Runtime>(
     app: AppHandle<R>,
     github: State<'_, Arc<github::GitHub>>,
     source: String,
+    shown: github::Shown,
 ) -> Result<Vec<github::tools::Fetched>, HostError> {
     let (config, data) = github_dirs(&app, &github)?;
-    github.get_runner(&config, &data, &source).map_err(io)
+    github
+        .get_runner(&config, &data, &source, &shown)
+        .map_err(io)
 }
 
 /// The page is drawn and its settings are loaded. Writes the file `FLOW_EDITOR_READY_FILE` names,
@@ -749,7 +752,11 @@ mod ipc_tests {
             let e = invoke(
                 &w,
                 cmd,
-                json!({ "login": "sample-owner", "source": "brain" }),
+                json!({
+                "login": "sample-owner",
+                "source": "brain",
+                "shown": { "repository": "sample-org/brain", "commit": "0", "asset": 1, "size": 1 }
+            }),
             )
             .unwrap_err();
             assert!(!e.to_string().contains("not allowed"), "{cmd}: {e}");

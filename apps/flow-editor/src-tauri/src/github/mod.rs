@@ -15,6 +15,7 @@ pub mod device;
 pub mod secret;
 pub mod tools;
 
+use crate::flows;
 use crate::publish::tools::Finder;
 use crate::publish::tools::Need;
 use crate::settings::{self, SignedIn};
@@ -104,6 +105,9 @@ pub struct SignInStarted {
     pub url: String,
 }
 
+/// A source's rules or runner, by where they come from: source, kind, repository and commit.
+type ToolKey = (String, &'static str, String, String);
+
 /// What is known between calls.
 #[derive(Default)]
 struct Known {
@@ -116,7 +120,7 @@ struct Known {
     sign_in: Option<SignInState>,
     /// How the last try at each source's rules or runner went, by source, kind and commit, when
     /// it left nothing kept.
-    tools: HashMap<(String, &'static str, String), FetchedState>,
+    tools: HashMap<ToolKey, FetchedState>,
 }
 
 /// The sign-in and the copy, for the commands. Tests give it a keychain and a `gh` of their own.
@@ -496,7 +500,7 @@ impl GitHub {
                 self.gh()
                     .ok_or("the GitHub command-line tool is not on this computer any more")?,
             ))),
-            Some(SignedIn::App) => Ok(Arc::new(tools::TokenApi(self.keychain.get()?.ok_or(
+            Some(SignedIn::App) => Ok(Arc::new(tools::TokenApi::new(self.keychain.get()?.ok_or(
                 "the sign-in is not in the keychain any more: sign in again".to_owned(),
             )?))),
             None => Err("sign in to GitHub first".into()),
@@ -517,9 +521,25 @@ impl GitHub {
         }
     }
 
+    /// What the last try said, when it left nothing kept: whether something is kept is never
+    /// remembered, but found out each time.
     fn remember(&self, source: &str, what: &'static str, t: &Tooling, state: FetchedState) {
-        let key = (source.to_owned(), what, t.commit.clone());
-        self.known.lock().unwrap().tools.insert(key, state);
+        let key = Self::key(source, what, t);
+        let mut known = self.known.lock().unwrap();
+        if matches!(state, FetchedState::Kept { .. }) {
+            known.tools.remove(&key);
+        } else {
+            known.tools.insert(key, state);
+        }
+    }
+
+    fn key(source: &str, what: &'static str, t: &Tooling) -> ToolKey {
+        (
+            source.to_owned(),
+            what,
+            t.repository.clone(),
+            t.commit.clone(),
+        )
     }
 
     /// Each source's rules and runner, as the page lists them. It asks GitHub nothing.
@@ -547,11 +567,11 @@ impl GitHub {
                     ),
                     Ok(Some(t)) => {
                         let kept = match what {
-                            "rules" => tools::kept_rules(&root, source, t),
-                            _ => tools::kept_runner(&root, source, t),
+                            "rules" => tools::kept_rules(&root, source, t).map(|r| r.sha256),
+                            _ => tools::kept_runner(&root, source, t, false).map(|(_, sha)| sha),
                         };
                         let state = match kept {
-                            Some((_, sha256)) => FetchedState::Kept { sha256 },
+                            Some(sha256) => FetchedState::Kept { sha256 },
                             None if what == "runner" && tools::system().is_none() => {
                                 FetchedState::Unpublished {
                                     why: "there is none for this computer".into(),
@@ -559,7 +579,7 @@ impl GitHub {
                             }
                             None => known
                                 .tools
-                                .get(&(source.to_owned(), what, t.commit.clone()))
+                                .get(&Self::key(source, what, t))
                                 .cloned()
                                 .unwrap_or(FetchedState::Unknown),
                         };
@@ -586,13 +606,19 @@ impl GitHub {
         for (source, named) in self.tooling(data) {
             let Ok(Some(t)) = named else { continue };
             let rules = match tools::fetch_rules(api.as_ref(), &root, source, &t) {
-                Ok((_, sha256)) => FetchedState::Kept { sha256 },
+                Ok(rules) => FetchedState::Kept {
+                    sha256: rules.sha256,
+                },
                 Err(f) => f.into(),
             };
             self.remember(source, "rules", &t, rules);
-            if let (None, Some(system)) = (tools::kept_runner(&root, source, &t), tools::system()) {
+            if let (None, Some(system)) = (
+                tools::kept_runner(&root, source, &t, false),
+                tools::system(),
+            ) {
                 let runner = match tools::release(api.as_ref(), &t, system) {
                     Ok(r) => FetchedState::Available {
+                        asset: r.archive.id,
                         size: r.archive.size,
                     },
                     Err(f) => f.into(),
@@ -603,40 +629,84 @@ impl GitHub {
         Ok(self.tools(data))
     }
 
-    /// Downloads `source`'s runner, when a run needs it.
+    /// Downloads `source`'s runner, when a run needs it: the one the person was shown, from
+    /// `repository` at `commit`, as `asset` of `size` bytes. If the flows or the release say
+    /// otherwise now, nothing is downloaded, and the page is told what there is now.
     pub fn get_runner(
         &self,
         config: &Path,
         data: &Path,
         source: &str,
+        shown: &Shown,
     ) -> Result<Vec<Fetched>, String> {
         let Some(Ok(Some(t))) = self.tooling(data).remove(source) else {
             return Err(format!("the flows name no runner for {source}"));
         };
+        if t.repository != shown.repository || t.commit != shown.commit {
+            return Err("the flows name another runner now: check again".into());
+        }
         let system = tools::system().ok_or("there is no runner for this computer")?;
         let api = self.api(config)?;
         let start = self.start;
-        match tools::fetch_runner(api.as_ref(), &tooling_dir(data), source, &t, system, &start) {
-            Ok(_) => Ok(self.tools(data)),
+        let asset = tools::Asset {
+            id: shown.asset,
+            name: format!("{}.tar.gz", tools::folder_of(system)),
+            size: shown.size,
+        };
+        let root = tooling_dir(data);
+        match tools::fetch_runner(
+            api.as_ref(),
+            &root,
+            source,
+            &t,
+            system,
+            &asset,
+            &start,
+            &tools::LIMITS,
+        ) {
+            Ok(_) => {
+                let key = Self::key(source, "runner", &t);
+                self.known.lock().unwrap().tools.remove(&key);
+                Ok(self.tools(data))
+            }
             Err(f) => {
                 let why = f.why().to_owned();
-                self.remember(source, "runner", &t, f.into());
+                let state = match tools::release(api.as_ref(), &t, system) {
+                    // What there is now, to be shown before it is asked for again.
+                    Ok(r) if r.archive != asset => FetchedState::Available {
+                        asset: r.archive.id,
+                        size: r.archive.size,
+                    },
+                    _ => f.into(),
+                };
+                self.remember(source, "runner", &t, state);
                 Err(why)
             }
         }
     }
 
-    /// The folder `source`'s rules are kept in, for the version the flows name, once checked.
-    pub fn rules_dir(&self, data: &Path, source: &str) -> Option<PathBuf> {
+    /// `source`'s rules, for the version the flows name, read back and checked.
+    pub fn rules(&self, data: &Path, source: &str) -> Option<Vec<flows::ContractFile>> {
         let t = self.tooling(data).remove(source)?.ok()??;
-        tools::kept_rules(&tooling_dir(data), source, &t).map(|(dir, _)| dir)
+        tools::kept_rules(&tooling_dir(data), source, &t).map(|r| r.files)
     }
 
-    /// `source`'s runner program, for the version the flows name, once kept.
+    /// `source`'s runner program, for the version the flows name, with every file checked: to be
+    /// called before every launch.
     pub fn runner(&self, data: &Path, source: &str) -> Option<PathBuf> {
         let t = self.tooling(data).remove(source)?.ok()??;
-        tools::kept_runner(&tooling_dir(data), source, &t).map(|(program, _)| program)
+        tools::kept_runner(&tooling_dir(data), source, &t, true).map(|(program, _)| program)
     }
+}
+
+/// The runner the page showed, which it asks for.
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Shown {
+    pub repository: String,
+    pub commit: String,
+    pub asset: u64,
+    pub size: u64,
 }
 
 /// Where each source's rules and runners are kept.
@@ -1117,6 +1187,16 @@ mod tests {
         (g, config, data)
     }
 
+    /// What the page shows for `t`'s runner, as the made-up release has it.
+    fn shown(t: &Tooling, size: usize) -> Shown {
+        Shown {
+            repository: t.repository.clone(),
+            commit: t.commit.clone(),
+            asset: 8,
+            size: size as u64,
+        }
+    }
+
     fn state_of<'a>(list: &'a [Fetched], source: &str, what: &str) -> &'a FetchedState {
         &list
             .iter()
@@ -1180,6 +1260,7 @@ mod tests {
         assert_eq!(
             state_of(&list, "brain", "runner"),
             &FetchedState::Available {
+                asset: 8,
                 size: archive.len() as u64
             }
         );
@@ -1191,16 +1272,20 @@ mod tests {
             api.asked().iter().all(|p| !p.contains("/assets/")),
             "nothing downloaded yet"
         );
-        assert!(g.rules_dir(&data, "brain").is_some());
+        assert!(g.rules(&data, "brain").is_some());
         assert_eq!(g.runner(&data, "brain"), None);
 
-        let list = g.get_runner(&config, &data, "brain").unwrap();
+        let list = g
+            .get_runner(&config, &data, "brain", &shown(&brain, archive.len()))
+            .unwrap();
         assert_eq!(
             state_of(&list, "brain", "runner"),
             &FetchedState::Kept { sha256: sum }
         );
         assert!(g.runner(&data, "brain").unwrap().is_file());
-        let e = g.get_runner(&config, &data, "lite").unwrap_err();
+        let e = g
+            .get_runner(&config, &data, "lite", &shown(&lite, 1))
+            .unwrap_err();
         assert_eq!(e, "sample-org/lite has no release flow-runner-0123456 yet");
         assert!(matches!(
             state_of(&g.tools(&data), "lite", "runner"),
@@ -1219,9 +1304,7 @@ mod tests {
             state_of(&list, "brain", "rules"),
             FetchedState::Kept { .. }
         ));
-        let kept = tooling_dir(&data)
-            .join("brain/rules")
-            .join(tools::tests::COMMIT);
+        let kept = tools::tests::in_use(&tooling_dir(&data).join("brain/rules"));
         std::fs::remove_file(
             kept.join("apps/tamma-elsa/flows/brain/catalog/activity-catalog.json"),
         )
@@ -1230,6 +1313,43 @@ mod tests {
             state_of(&g.tools(&data), "brain", "rules"),
             FetchedState::Kept { .. }
         ));
+    }
+
+    #[test]
+    fn the_runner_asked_for_is_the_one_shown_or_none() {
+        let Some(system) = tools::system() else {
+            return;
+        };
+        let api = Arc::new(tools::tests::MemoryApi::default());
+        let (g, config, data) = with_tools("tools-shown", api.clone());
+        let brain = tools::tests::tooling("sample-org/brain");
+        let archive = tools::tests::archive_for(system);
+        let sum = tools::sha256_of(&archive);
+        tools::tests::published_for(&api, &brain, &archive, &sum, system);
+        g.check_tools(&config, &data).unwrap();
+
+        // Another size than the release has now: nothing is downloaded, and the page is told
+        // what there is.
+        let e = g
+            .get_runner(&config, &data, "brain", &shown(&brain, archive.len() - 1))
+            .unwrap_err();
+        assert_eq!(e, "changed since it was shown: check again");
+        assert_eq!(
+            state_of(&g.tools(&data), "brain", "runner"),
+            &FetchedState::Available {
+                asset: 8,
+                size: archive.len() as u64
+            }
+        );
+        // Another commit than the flows name now.
+        let mut other = shown(&brain, archive.len());
+        other.commit = "f".repeat(40);
+        assert!(g.get_runner(&config, &data, "brain", &other).is_err());
+        assert!(api.asked().iter().all(|p| !p.ends_with("/assets/8")));
+
+        g.get_runner(&config, &data, "brain", &shown(&brain, archive.len()))
+            .unwrap();
+        assert!(g.runner(&data, "brain").is_some());
     }
 
     #[test]
@@ -1243,7 +1363,8 @@ mod tests {
         let archive = tools::tests::archive_for(system);
         tools::tests::published_for(&api, &brain, &archive, &"a".repeat(64), system);
         assert_eq!(
-            g.get_runner(&config, &data, "brain"),
+            g.get_runner(&config, &data, "brain", &shown(&brain, archive.len()))
+                .map(drop),
             Err("was not the file expected".into())
         );
         match state_of(&g.tools(&data), "brain", "runner") {

@@ -4,13 +4,19 @@
 //! and the commit that was released (`sources.<source>.tooling`). From that commit:
 //!
 //! - **Rules**: the source's contract files ([`flows::contract_places`]), read from the
-//!   repository at that commit and kept under `<data>/tooling/<source>/rules/<commit>/`, laid out
-//!   as in the repository, so that [`flows::read_contract`] reads them there. The SHA-256 of each
-//!   file is kept with them and checked whenever they are used.
-//! - **Runner**: the release `flow-runner-<short commit>` of that repository, with one archive for
-//!   each system and `SHA256SUMS`. Its size is known before it is downloaded, and it is downloaded
-//!   only when asked. It is checked against `SHA256SUMS`, unpacked with nothing outside its folder,
-//!   started once, and kept under `<data>/tooling/<source>/runner/<commit>/`.
+//!   repository at that commit and kept under `<data>/tooling/<source>/rules/`. The list of them
+//!   and the SHA-256 of each is kept with them; they are used only as read back and checked
+//!   against it, all of them and nothing more.
+//! - **Runner**: the release `flow-runner-<short commit>` of that repository, whose tag must be
+//!   on that commit, with one archive for each system and `SHA256SUMS`. Its size is known before
+//!   it is downloaded, and it is downloaded only when asked, as it was shown. It must be the size
+//!   the release says and the checksum `SHA256SUMS` says; it is unpacked from the file that was
+//!   checked, with nothing outside its folder; it must say the whole commit; it is started once,
+//!   with nothing of the editor's environment but what a runner gets; and only then kept, with
+//!   the SHA-256 of every file it has. Every launch checks them all again.
+//!
+//! Each version is kept in a folder of its own, and `<commit>.current` names the one in use: a
+//! new one takes its place in one step, so what was kept is never lost to a failed replace.
 //!
 //! A source with no release yet is "not published yet", never a failure. A download that failed
 //! leaves what was kept before as it was. GitHub is asked only through an [`Api`]: `gh`, or the
@@ -18,16 +24,17 @@
 
 use super::copy::{staging, Lock};
 use super::secret::Token;
-use crate::flows;
+use crate::flows::{self, ContractFile};
+use crate::runner::{process::ENVIRONMENT, tree};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 /// The sources that have tooling of their own.
@@ -43,11 +50,25 @@ const MOST_FILE: u64 = 16 * 1024 * 1024;
 const MOST_JSON: u64 = 4 * 1024 * 1024;
 /// The most release manifests read from a folder.
 const MOST_LISTED: usize = 1000;
-/// The most entries, and bytes, an archive may unpack to.
-const MOST_ENTRIES: usize = 50_000;
-const MOST_UNPACKED: u64 = 4 * 1024 * 1024 * 1024;
 /// How long the runner may take to answer the first time it is started.
 const START_AT_MOST: Duration = Duration::from_secs(120);
+
+/// What an archive may unpack to.
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    /// Entries of every kind.
+    pub entries: usize,
+    /// Bytes of the whole unpacked stream: headers, metadata and files.
+    pub bytes: u64,
+    /// Bytes of one long name, or of one entry of metadata.
+    pub meta: u64,
+}
+
+pub const LIMITS: Limits = Limits {
+    entries: 50_000,
+    bytes: 4 * 1024 * 1024 * 1024,
+    meta: 64 * 1024,
+};
 
 /// What is kept next to what was fetched, to check it by.
 const KEPT: &str = "fetched.json";
@@ -108,6 +129,7 @@ fn commit_ok(c: &str) -> bool {
 
 /// Each source's tooling as `flows.json` names it: `Ok(None)` when it names none, and an error
 /// for what is not a repository and a whole commit.
+#[allow(clippy::type_complexity)]
 pub fn tooling_of(
     flows_json: &str,
 ) -> Result<BTreeMap<&'static str, Result<Option<Tooling>, String>>, String> {
@@ -149,7 +171,10 @@ pub enum ApiError {
     Offline,
     NoAccess,
     TooBig,
+    /// Said in this app's own words.
     Other(String),
+    /// GitHub, or `gh`, said something else: what it said, made safe to show under Details.
+    Unclear(String),
 }
 
 impl ApiError {
@@ -159,8 +184,48 @@ impl ApiError {
             ApiError::NoAccess => format!("this account cannot open {repository}"),
             ApiError::TooBig => "it was larger than it should be".into(),
             ApiError::Other(why) => why.clone(),
+            ApiError::Unclear(_) => "GitHub answered with an error".into(),
         }
     }
+
+    fn detail(&self) -> Option<String> {
+        match self {
+            ApiError::Unclear(said) => Some(said.clone()),
+            _ => None,
+        }
+    }
+}
+
+/// One line of what a program wrote, safe to show: no control characters, nothing that looks
+/// like a token or comes after a word that names one, and short.
+pub fn shown(said: &str) -> String {
+    let line = said
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
+    let mut out = vec![];
+    let mut hide_next = false;
+    for word in line.split_whitespace() {
+        let clean: String = word.chars().filter(|c| !c.is_control()).collect();
+        let lower = clean.to_ascii_lowercase();
+        let secret_like = hide_next
+            || ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"]
+                .iter()
+                .any(|p| lower.starts_with(p))
+            || (clean.len() >= 20
+                && clean
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'));
+        hide_next =
+            ["token", "bearer", "token:", "password", "password:"].contains(&lower.as_str());
+        out.push(if secret_like {
+            "[hidden]".to_owned()
+        } else {
+            clean
+        });
+    }
+    out.join(" ").chars().take(200).collect()
 }
 
 pub const JSON: &str = "application/vnd.github+json";
@@ -170,8 +235,9 @@ pub const BYTES: &str = "application/octet-stream";
 /// GitHub's API, as the signed-in account sees it.
 pub trait Api: Send + Sync {
     /// Writes GitHub's answer to `GET https://api.github.com/<path>` to `to`: `false` when there
-    /// is no such thing. An answer of more than `most` bytes, or one that takes longer than
-    /// `at_most`, is an error. What was written is to be dropped unless this says `true`.
+    /// is no such thing. An answer of more than `most` bytes, one that cannot be read to its end,
+    /// or one that takes longer than `at_most`, is an error. What was written is to be dropped
+    /// unless this says `true`.
     fn get(
         &self,
         path: &str,
@@ -194,7 +260,35 @@ fn get_bytes(
         .then_some(bytes))
 }
 
-/// Copies at most `most` bytes, and fails on more.
+/// A part of a path, as it goes in a URL: what is not a letter, a digit or `-._~` is encoded.
+fn encoded(part: &str) -> String {
+    part.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// Where GitHub's API answers with `path` of `t`'s repository at its commit.
+fn contents_at(t: &Tooling, path: &str) -> String {
+    let path: Vec<String> = path.split('/').map(encoded).collect();
+    format!(
+        "{}/contents/{}?ref={}",
+        repo_at(t),
+        path.join("/"),
+        encoded(&t.commit)
+    )
+}
+
+fn repo_at(t: &Tooling) -> String {
+    let (owner, name) = t.repository.split_once('/').expect("an owner and a name");
+    format!("repos/{}/{}", encoded(owner), encoded(name))
+}
+
+/// Copies at most `most` bytes, and fails on more, or on what cannot be read.
 fn copy_most(from: &mut dyn Read, most: u64, to: &mut dyn Write) -> Result<(), ApiError> {
     let mut buf = vec![0; 64 * 1024];
     let mut n = 0u64;
@@ -212,9 +306,21 @@ fn copy_most(from: &mut dyn Read, most: u64, to: &mut dyn Write) -> Result<(), A
     }
 }
 
-/// GitHub's API with the app's own token. The token goes to api.github.com alone: a redirect,
-/// as a release's file is answered with, is followed without it.
-pub struct TokenApi(pub Token);
+/// GitHub's API with the app's own token. The token goes to GitHub's API alone: a redirect, as a
+/// release's file is answered with, is followed without it.
+pub struct TokenApi {
+    token: Token,
+    base: String,
+}
+
+impl TokenApi {
+    pub fn new(token: Token) -> TokenApi {
+        TokenApi {
+            token,
+            base: "https://api.github.com".into(),
+        }
+    }
+}
 
 impl Api for TokenApi {
     fn get(
@@ -231,9 +337,9 @@ impl Api for TokenApi {
             .build()
             .into();
         let mut answer = agent
-            .get(&format!("https://api.github.com/{path}"))
+            .get(&format!("{}/{path}", self.base))
             .header("Accept", accept)
-            .header("Authorization", &format!("Bearer {}", self.0.reveal()))
+            .header("Authorization", &format!("Bearer {}", self.token.reveal()))
             .header("X-GitHub-Api-Version", "2022-11-28")
             .header("User-Agent", "tamma-flow-editor")
             .call()
@@ -242,15 +348,29 @@ impl Api for TokenApi {
             200..=299 => {}
             404 => return Ok(false),
             401 | 403 => return Err(ApiError::NoAccess),
-            s => return Err(ApiError::Other(format!("GitHub answered {s}"))),
+            s => return Err(ApiError::Unclear(format!("GitHub answered {s}"))),
         }
         copy_most(&mut answer.body_mut().with_config().reader(), most, to)?;
         Ok(true)
     }
 }
 
-/// GitHub's API through `gh api`, signed in as `gh` is.
+/// GitHub's API through `gh api`, signed in as `gh` is, on github.com whatever the environment
+/// says.
 pub struct GhApi(pub PathBuf);
+
+/// What of the editor's environment `gh` does not get: what would send it to another host, or
+/// have it write what it sends and gets.
+const GH_UNSET: [&str; 8] = [
+    "GH_HOST",
+    "GH_REPO",
+    "GH_DEBUG",
+    "DEBUG",
+    "GH_PAGER",
+    "GH_FORCE_TTY",
+    "GH_ENTERPRISE_TOKEN",
+    "GITHUB_ENTERPRISE_TOKEN",
+];
 
 /// What `gh api` wrote to say why it failed: `Ok(false)` when there is no such thing.
 pub fn gh_failed(said: &str) -> Result<bool, ApiError> {
@@ -278,11 +398,7 @@ pub fn gh_failed(said: &str) -> Result<bool, ApiError> {
     {
         return Err(ApiError::Offline);
     }
-    let line = said.lines().map(str::trim).find(|l| !l.is_empty());
-    Err(ApiError::Other(match line {
-        Some(l) => format!("gh said: {}", l.chars().take(200).collect::<String>()),
-        None => "gh failed and did not say why".into(),
-    }))
+    Err(ApiError::Unclear(shown(said)))
 }
 
 impl Api for GhApi {
@@ -294,46 +410,56 @@ impl Api for GhApi {
         at_most: Duration,
         to: &mut dyn Write,
     ) -> Result<bool, ApiError> {
-        let mut child = Command::new(&self.0)
-            .args(["api", "-H", &format!("Accept: {accept}"), path])
+        let mut command = Command::new(&self.0);
+        command
+            .args([
+                "api",
+                "--hostname",
+                "github.com",
+                "-H",
+                &format!("Accept: {accept}"),
+                path,
+            ])
             .env("GH_PROMPT_DISABLED", "1")
             .env("GH_NO_UPDATE_NOTIFIER", "1")
             .env("NO_COLOR", "1")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
+            .stderr(Stdio::piped());
+        for name in GH_UNSET {
+            command.env_remove(name);
+        }
+        // The head of its own tree: what it leaves running is stopped with it.
+        let (mut child, tree) = tree::spawn(&mut command)
             .map_err(|e| ApiError::Other(format!("gh could not start: {e}")))?;
         let mut out = child.stdout.take().expect("piped");
         let mut err = child.stderr.take().expect("piped");
-        let errs = std::thread::spawn(move || {
+        let (said_tx, said_rx) = mpsc::channel();
+        std::thread::spawn(move || {
             let mut said = vec![];
             let _ = (&mut err).take(4096).read_to_end(&mut said);
+            let _ = said_tx.send(said);
             let _ = io::copy(&mut err, &mut io::sink());
-            said
         });
-        let (tx, rx) = mpsc::sync_channel::<Option<Vec<u8>>>(16);
+        let (tx, rx) = mpsc::sync_channel::<io::Result<Vec<u8>>>(16);
         std::thread::spawn(move || loop {
             let mut buf = vec![0; 64 * 1024];
-            match out.read(&mut buf) {
-                Ok(0) | Err(_) => {
-                    let _ = tx.send(None);
-                    return;
-                }
-                Ok(k) => {
-                    buf.truncate(k);
-                    if tx.send(Some(buf)).is_err() {
-                        return;
-                    }
-                }
+            let read = out.read(&mut buf).map(|k| {
+                buf.truncate(k);
+                buf
+            });
+            let end = !matches!(&read, Ok(b) if !b.is_empty());
+            if tx.send(read).is_err() || end {
+                return;
             }
         });
         let until = Instant::now() + at_most;
+        let left = || until.saturating_duration_since(Instant::now());
         let mut n = 0u64;
         let read = loop {
-            match rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
-                Ok(None) => break Ok(()),
-                Ok(Some(b)) => {
+            match rx.recv_timeout(left()) {
+                Ok(Ok(b)) if b.is_empty() => break Ok(()),
+                Ok(Ok(b)) => {
                     n += b.len() as u64;
                     if n > most {
                         break Err(ApiError::TooBig);
@@ -342,19 +468,35 @@ impl Api for GhApi {
                         break Err(ApiError::Other(e.to_string()));
                     }
                 }
+                Ok(Err(_)) => break Err(ApiError::Other("gh's answer could not be read".into())),
                 Err(_) => break Err(ApiError::Offline),
             }
         };
-        if read.is_err() {
-            let _ = child.kill();
-        }
         drop(rx);
-        let status = child.wait();
-        let said = String::from_utf8_lossy(&errs.join().unwrap_or_default()).into_owned();
+        // It ends by its time too, even once it has closed what it writes to.
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(s)) if read.is_ok() => break Some(s),
+                Ok(None) if read.is_ok() && !left().is_zero() => {
+                    std::thread::sleep(Duration::from_millis(20))
+                }
+                Ok(Some(_)) => break None,
+                _ => {
+                    tree.kill();
+                    let _ = child.wait();
+                    break None;
+                }
+            }
+        };
+        let said = said_rx
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap_or_default();
+        let said = String::from_utf8_lossy(&said).into_owned();
         read?;
         match status {
-            Ok(s) if s.success() => Ok(true),
-            _ => gh_failed(&said),
+            Some(s) if s.success() => Ok(true),
+            Some(_) => gh_failed(&said),
+            None => Err(ApiError::Offline),
         }
     }
 }
@@ -383,7 +525,17 @@ impl Failure {
     }
 
     fn api(e: ApiError, repository: &str) -> Failure {
-        Failure::failed(e.said(repository))
+        Failure::Failed {
+            why: e.said(repository),
+            detail: e.detail(),
+        }
+    }
+
+    fn not_expected(detail: impl Into<String>) -> Failure {
+        Failure::Failed {
+            why: "was not the file expected".into(),
+            detail: Some(detail.into()),
+        }
     }
 
     pub fn why(&self) -> &str {
@@ -397,8 +549,15 @@ impl Failure {
 struct Kept {
     repository: String,
     commit: String,
+    /// Every file, by its path from the kept folder with `/` between its parts.
     #[serde(default)]
     files: Vec<KeptFile>,
+    /// Every link, and where it goes.
+    #[serde(default)]
+    links: Vec<KeptLink>,
+    /// The rules the commit does not have.
+    #[serde(default)]
+    missing: Vec<String>,
     #[serde(default)]
     archive: Option<KeptArchive>,
 }
@@ -407,6 +566,13 @@ struct Kept {
 struct KeptFile {
     path: String,
     sha256: String,
+    size: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct KeptLink {
+    path: String,
+    target: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -426,7 +592,8 @@ pub(crate) fn sha256_of(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
 }
 
-/// A path in an archive or a repository, made of plain names only: never absolute, never `..`.
+/// A path in an archive or a repository, made of plain names only: never absolute, never `..`,
+/// and nothing Windows would read as a drive, a stream or a separator.
 fn plain(path: &Path) -> Option<PathBuf> {
     let mut out = PathBuf::new();
     for c in path.components() {
@@ -445,10 +612,12 @@ fn plain(path: &Path) -> Option<PathBuf> {
     Some(out)
 }
 
-fn read_kept(dir: &Path, t: &Tooling) -> Option<Kept> {
-    let text = fs::read(dir.join(KEPT)).ok()?;
-    let kept: Kept = serde_json::from_slice(&text).ok()?;
-    (kept.repository == t.repository && kept.commit == t.commit).then_some(kept)
+/// A plain path with `/` between its parts, as it is kept.
+fn slashed(path: &Path) -> String {
+    path.components()
+        .map(|c| c.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 /// The folder each kind of tooling of a source is kept in.
@@ -456,53 +625,60 @@ fn kept_in(root: &Path, source: &str, what: &str) -> PathBuf {
     root.join(source).join(what)
 }
 
-/// One SHA-256 for all the rules: of the list of their files and theirs, one a line, as
-/// `SHA256SUMS` would list them.
-fn rules_sha(kept: &Kept) -> String {
-    let mut lines: Vec<String> = kept
-        .files
-        .iter()
-        .map(|f| format!("{}  {}\n", f.sha256, f.path))
-        .collect();
-    lines.sort();
-    sha256_of(lines.concat().as_bytes())
+/// The file that names the folder in use for `commit`.
+fn pointer(parent: &Path, commit: &str) -> PathBuf {
+    parent.join(format!("{commit}.current"))
 }
 
-/// The rules kept for `t`, checked file by file: their folder, and one SHA-256 for them all.
-pub fn kept_rules(root: &Path, source: &str, t: &Tooling) -> Option<(PathBuf, String)> {
-    let dir = kept_in(root, source, "rules").join(&t.commit);
-    let kept = read_kept(&dir, t)?;
-    for f in &kept.files {
-        let rel = plain(Path::new(&f.path))?;
-        let bytes = fs::read(dir.join(rel)).ok()?;
-        if sha256_of(&bytes) != f.sha256 {
-            return None;
+/// The folder in use for `commit`, as its pointer names it.
+fn current(parent: &Path, commit: &str) -> Option<PathBuf> {
+    let name = fs::read_to_string(pointer(parent, commit)).ok()?;
+    let name = name.trim();
+    let version = name.strip_prefix(commit)?.strip_prefix('.')?;
+    (!version.is_empty() && version.chars().all(|c| c.is_ascii_hexdigit()))
+        .then(|| parent.join(name))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Makes the next switch fail, as a full disk or a crash would.
+    pub static FAIL_SWITCH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Puts `made` in use for `commit`: moved next to what is in use under a name of its own, then
+/// the pointer is replaced in one step. Until then what was in use stays in use; when anything
+/// fails it still is, and `made` is gone. What is no longer in use is removed after.
+fn switch_to(made: &Path, parent: &Path, commit: &str) -> io::Result<PathBuf> {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let name = format!("{commit}.{nanos:x}");
+    let dir = parent.join(&name);
+    fs::rename(made, &dir)?;
+    let next = staging(parent);
+    let switched = (|| {
+        #[cfg(test)]
+        if FAIL_SWITCH.with(|f| f.replace(false)) {
+            return Err(io::Error::other("the switch failed"));
+        }
+        fs::write(&next, &name)?;
+        fs::rename(&next, pointer(parent, commit))
+    })();
+    if let Err(e) = switched {
+        let _ = fs::remove_file(&next);
+        let _ = fs::remove_dir_all(&dir);
+        return Err(e);
+    }
+    if let Ok(entries) = fs::read_dir(parent) {
+        let prefix = format!("{commit}.");
+        for e in entries.flatten() {
+            let n = e.file_name().to_string_lossy().into_owned();
+            if n != name && n.starts_with(&prefix) && !n.ends_with(".current") {
+                let _ = fs::remove_dir_all(e.path());
+            }
         }
     }
-    let sha = rules_sha(&kept);
-    Some((dir, sha))
-}
-
-/// The runner kept for `t`: its program, and the SHA-256 of the archive it came from.
-pub fn kept_runner(root: &Path, source: &str, t: &Tooling) -> Option<(PathBuf, String)> {
-    let dir = kept_in(root, source, "runner").join(&t.commit);
-    let archive = read_kept(&dir, t)?.archive?;
-    let program = dir.join(plain(Path::new(&archive.program))?);
-    fs::symlink_metadata(&program)
-        .ok()?
-        .is_file()
-        .then_some((program, archive.sha256))
-}
-
-/// Moves `made` into `dir`, in place of what was there.
-fn put_in_place(made: &Path, dir: &Path) -> io::Result<()> {
-    if fs::symlink_metadata(dir).is_ok() {
-        fs::remove_dir_all(dir)?;
-    }
-    if let Some(parent) = dir.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    fs::rename(made, dir)
+    Ok(dir)
 }
 
 /// Removes a folder of this attempt's own, whatever happened.
@@ -518,10 +694,40 @@ fn locked(parent: &Path) -> Result<Lock, Failure> {
     Lock::take(&parent.join("fetch")).map_err(|f| Failure::failed(f.why))
 }
 
+/// Everything in `dir` but [`KEPT`] itself: files and links by their path with `/`, and
+/// whether anything else is there.
+/// Files by their path with their metadata, and links by their path with where they go.
+type Found = (Vec<(String, fs::Metadata)>, Vec<(String, PathBuf)>);
+
+fn walk(dir: &Path) -> Option<Found> {
+    let mut files = vec![];
+    let mut links = vec![];
+    let mut stack = vec![PathBuf::new()];
+    while let Some(rel) = stack.pop() {
+        for e in fs::read_dir(dir.join(&rel)).ok()? {
+            let e = e.ok()?;
+            let rel = rel.join(e.file_name());
+            let meta = fs::symlink_metadata(dir.join(&rel)).ok()?;
+            if meta.is_dir() {
+                stack.push(rel);
+            } else if meta.is_symlink() {
+                links.push((slashed(&rel), fs::read_link(dir.join(&rel)).ok()?));
+            } else if meta.is_file() {
+                if rel != Path::new(KEPT) {
+                    files.push((slashed(&rel), meta));
+                }
+            } else {
+                return None;
+            }
+        }
+    }
+    Some((files, links))
+}
+
 /// GitHub answers "not found" both for what is not there and for a repository the account cannot
 /// open: this tells which.
 fn can_open(api: &dyn Api, t: &Tooling) -> Result<(), Failure> {
-    match get_bytes(api, &format!("repos/{}", t.repository), JSON, MOST_JSON) {
+    match get_bytes(api, &repo_at(t), JSON, MOST_JSON) {
         Ok(Some(_)) => Ok(()),
         Ok(None) => Err(Failure::api(ApiError::NoAccess, &t.repository)),
         Err(e) => Err(Failure::api(e, &t.repository)),
@@ -532,19 +738,119 @@ fn can_open(api: &dyn Api, t: &Tooling) -> Result<(), Failure> {
 // Rules
 // ---------------------------------------------------------------------------------------------
 
-/// Fetches `source`'s contract files at `t`'s commit, unless they are kept already: the folder
-/// [`flows::read_contract`] reads them from, and one SHA-256 for them all. A file the commit does
-/// not have is left out, and read as missing.
+/// The rules of a source, as checked: each contract file as [`flows::read_contract`] would give
+/// it, one SHA-256 for them all, and the folder they were read from.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Rules {
+    pub files: Vec<ContractFile>,
+    pub sha256: String,
+    pub dir: PathBuf,
+}
+
+/// One SHA-256 for all the rules: of the list of their files and theirs, one a line, as
+/// `SHA256SUMS` would list them.
+fn rules_sha(kept: &Kept) -> String {
+    let mut lines: Vec<String> = kept
+        .files
+        .iter()
+        .map(|f| format!("{}  {}\n", f.sha256, f.path))
+        .collect();
+    lines.sort();
+    sha256_of(lines.concat().as_bytes())
+}
+
+/// The paths `source`'s rules must have, in the order they are read, from what was kept: each
+/// fixed one, which was fetched or missing, and the listed ones that were fetched. `None` when
+/// the list is not that.
+fn rules_order(source: &str, kept: &Kept) -> Option<Vec<(String, String)>> {
+    let (fixed, listed) = flows::contract_places(source)?;
+    let fetched: HashMap<&str, usize> = kept.files.iter().map(|f| (f.path.as_str(), 0)).collect();
+    if fetched.len() != kept.files.len() {
+        return None;
+    }
+    let mut order = vec![];
+    for (name, path) in &fixed {
+        let had = fetched.contains_key(path) as u8 + kept.missing.iter().any(|m| m == path) as u8;
+        if had != 1 {
+            return None;
+        }
+        order.push((name.to_string(), path.to_string()));
+    }
+    let mut more: Vec<&str> = kept
+        .files
+        .iter()
+        .map(|f| f.path.as_str())
+        .filter(|p| !fixed.iter().any(|(_, f)| f == p))
+        .collect();
+    for p in &more {
+        let name = listed.and_then(|folder| p.strip_prefix(folder)?.strip_prefix('/'))?;
+        if !name.ends_with(".json") || name.contains('/') {
+            return None;
+        }
+    }
+    if kept.missing.len() > fixed.len() {
+        return None;
+    }
+    more.sort();
+    order.extend(more.into_iter().map(|p| (p.to_owned(), p.to_owned())));
+    Some(order)
+}
+
+/// The rules kept for `t`, read and checked: every file that was fetched, unchanged, and nothing
+/// else there.
+pub fn kept_rules(root: &Path, source: &str, t: &Tooling) -> Option<Rules> {
+    let dir = current(&kept_in(root, source, "rules"), &t.commit)?;
+    let kept: Kept = serde_json::from_slice(&fs::read(dir.join(KEPT)).ok()?).ok()?;
+    if kept.repository != t.repository || kept.commit != t.commit || kept.archive.is_some() {
+        return None;
+    }
+    let order = rules_order(source, &kept)?;
+    let (there, links) = walk(&dir)?;
+    if !links.is_empty() || there.len() != kept.files.len() {
+        return None;
+    }
+    let sums: HashMap<&str, &str> = kept
+        .files
+        .iter()
+        .map(|f| (f.path.as_str(), f.sha256.as_str()))
+        .collect();
+    let mut files = vec![];
+    for (name, path) in order {
+        let Some(sum) = sums.get(path.as_str()) else {
+            files.push(ContractFile::Missing { name });
+            continue;
+        };
+        let bytes = fs::read(dir.join(plain(Path::new(&path))?)).ok()?;
+        if sha256_of(&bytes) != *sum {
+            return None;
+        }
+        files.push(match String::from_utf8(bytes) {
+            Ok(text) => ContractFile::Present { name, text },
+            Err(_) => ContractFile::Unreadable {
+                name,
+                message: "it is not text".into(),
+            },
+        });
+    }
+    Some(Rules {
+        files,
+        sha256: rules_sha(&kept),
+        dir,
+    })
+}
+
+/// Fetches `source`'s contract files at `t`'s commit, unless they are kept already. A file the
+/// commit does not have is read as missing.
 pub fn fetch_rules(
     api: &dyn Api,
     root: &Path,
     source: &str,
     t: &Tooling,
-) -> Result<(PathBuf, String), Failure> {
+) -> Result<Rules, Failure> {
     if let Some(kept) = kept_rules(root, source, t) {
         return Ok(kept);
     }
-    let (files, listed) = flows::contract_places(source)
+    let (fixed, listed) = flows::contract_places(source)
         .ok_or_else(|| Failure::failed(format!("{source} is no source")))?;
     let parent = kept_in(root, source, "rules");
     let _lock = locked(&parent)?;
@@ -553,10 +859,11 @@ pub fn fetch_rules(
     }
     can_open(api, t)?;
     let fail = |e| Failure::api(e, &t.repository);
-    let mut paths: Vec<String> = files.iter().map(|&p| p.to_owned()).collect();
+    let mut paths: Vec<String> = fixed.iter().map(|&(_, p)| p.to_owned()).collect();
     if let Some(folder) = listed {
-        let at = format!("repos/{}/contents/{folder}?ref={}", t.repository, t.commit);
-        if let Some(bytes) = get_bytes(api, &at, JSON, MOST_JSON).map_err(fail)? {
+        if let Some(bytes) =
+            get_bytes(api, &contents_at(t, folder), JSON, MOST_JSON).map_err(fail)?
+        {
             let list: Vec<Value> = serde_json::from_slice(&bytes).map_err(|_| {
                 Failure::failed(format!("GitHub's list of {folder} could not be read"))
             })?;
@@ -575,6 +882,7 @@ pub fn fetch_rules(
                 )));
             }
             names.sort();
+            names.dedup();
             paths.extend(names.into_iter().map(|n| format!("{folder}/{n}")));
         }
     }
@@ -583,12 +891,16 @@ pub fn fetch_rules(
         repository: t.repository.clone(),
         commit: t.commit.clone(),
         files: vec![],
+        links: vec![],
+        missing: vec![],
         archive: None,
     };
     let io_fail = |e: io::Error| Failure::failed(e.to_string());
+    fs::create_dir_all(&made.0).map_err(io_fail)?;
     for path in paths {
-        let at = format!("repos/{}/contents/{path}?ref={}", t.repository, t.commit);
-        let Some(bytes) = get_bytes(api, &at, RAW, MOST_FILE).map_err(fail)? else {
+        let Some(bytes) = get_bytes(api, &contents_at(t, &path), RAW, MOST_FILE).map_err(fail)?
+        else {
+            kept.missing.push(path);
             continue;
         };
         let to = made.0.join(plain(Path::new(&path)).expect("a plain path"));
@@ -596,22 +908,23 @@ pub fn fetch_rules(
         fs::write(&to, &bytes).map_err(io_fail)?;
         kept.files.push(KeptFile {
             sha256: sha256_of(&bytes),
+            size: bytes.len() as u64,
             path,
         });
     }
-    fs::create_dir_all(&made.0).map_err(io_fail)?;
+    kept.missing.retain(|m| fixed.iter().any(|&(_, p)| p == m));
     let text = serde_json::to_vec_pretty(&kept).expect("serializes");
     fs::write(made.0.join(KEPT), text).map_err(io_fail)?;
-    let dir = parent.join(&t.commit);
-    put_in_place(&made.0, &dir).map_err(io_fail)?;
-    Ok((dir, rules_sha(&kept)))
+    switch_to(&made.0, &parent, &t.commit).map_err(io_fail)?;
+    kept_rules(root, source, t)
+        .ok_or_else(|| Failure::failed("the rules kept could not be read back"))
 }
 
 // ---------------------------------------------------------------------------------------------
 // Runner
 // ---------------------------------------------------------------------------------------------
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Asset {
     pub id: u64,
     pub name: String,
@@ -630,9 +943,38 @@ pub fn folder_of(system: &str) -> String {
     format!("tamma-flow-runner-{system}")
 }
 
+/// The commit a tag is on.
+fn tagged(api: &dyn Api, t: &Tooling) -> Result<Option<String>, ApiError> {
+    let at = format!("{}/git/ref/tags/{}", repo_at(t), encoded(&t.tag()));
+    let Some(bytes) = get_bytes(api, &at, JSON, MOST_JSON)? else {
+        return Ok(None);
+    };
+    let v: Value = serde_json::from_slice(&bytes).unwrap_or_default();
+    let object = |v: &Value| {
+        let o = v.get("object")?;
+        Some((
+            o.get("type")?.as_str()?.to_owned(),
+            o.get("sha")?.as_str()?.to_owned(),
+        ))
+    };
+    match object(&v) {
+        Some((kind, sha)) if kind == "commit" => Ok(Some(sha)),
+        // An annotated tag: what it is on.
+        Some((kind, sha)) if kind == "tag" && commit_ok(&sha) => {
+            let at = format!("{}/git/tags/{sha}", repo_at(t));
+            let tag: Value = get_bytes(api, &at, JSON, MOST_JSON)?
+                .and_then(|b| serde_json::from_slice(&b).ok())
+                .unwrap_or_default();
+            Ok(object(&tag).filter(|(k, _)| k == "commit").map(|(_, s)| s))
+        }
+        _ => Ok(None),
+    }
+}
+
 /// The release of `t`'s runner, for `system`: what it is, and how big, without downloading it.
+/// Its tag must be on `t`'s commit itself.
 pub fn release(api: &dyn Api, t: &Tooling, system: &str) -> Result<Release, Failure> {
-    let at = format!("repos/{}/releases/tags/{}", t.repository, t.tag());
+    let at = format!("{}/releases/tags/{}", repo_at(t), encoded(&t.tag()));
     let bytes = match get_bytes(api, &at, JSON, MOST_JSON) {
         Ok(Some(b)) => b,
         Ok(None) => {
@@ -661,15 +1003,28 @@ pub fn release(api: &dyn Api, t: &Tooling, system: &str) -> Result<Release, Fail
             })
     };
     let name = format!("{}.tar.gz", folder_of(system));
-    match (asset(&name), asset("SHA256SUMS")) {
-        (Some(archive), Some(sums)) => Ok(Release { archive, sums }),
-        (None, _) => Err(Failure::Unpublished(format!(
-            "release {} has none for this computer ({system})",
-            t.tag()
-        ))),
-        (_, None) => Err(Failure::Unpublished(format!(
-            "release {} has no SHA256SUMS",
-            t.tag()
+    let found = match (asset(&name), asset("SHA256SUMS")) {
+        (Some(archive), Some(sums)) => Release { archive, sums },
+        (None, _) => {
+            return Err(Failure::Unpublished(format!(
+                "release {} has none for this computer ({system})",
+                t.tag()
+            )))
+        }
+        (_, None) => {
+            return Err(Failure::Unpublished(format!(
+                "release {} has no SHA256SUMS",
+                t.tag()
+            )))
+        }
+    };
+    match tagged(api, t).map_err(|e| Failure::api(e, &t.repository))? {
+        Some(sha) if sha == t.commit => Ok(found),
+        on => Err(Failure::not_expected(format!(
+            "its tag {} is on {}, not on {}",
+            t.tag(),
+            on.as_deref().unwrap_or("no commit"),
+            t.commit
         ))),
     }
 }
@@ -684,20 +1039,49 @@ pub fn sum_for(sums: &str, name: &str) -> Option<String> {
     })
 }
 
-/// Writes to a file and counts its SHA-256 on the way.
-struct Hashing {
-    file: fs::File,
+/// Writes and counts the bytes, and their SHA-256, on the way.
+struct Hashing<W> {
+    to: W,
     sha: Sha256,
+    n: u64,
 }
 
-impl Write for Hashing {
+impl<W: Write> Hashing<W> {
+    fn new(to: W) -> Self {
+        Hashing {
+            to,
+            sha: Sha256::new(),
+            n: 0,
+        }
+    }
+}
+
+impl<W: Write> Write for Hashing<W> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        let n = self.file.write(buf)?;
+        let n = self.to.write(buf)?;
         self.sha.update(&buf[..n]);
+        self.n += n as u64;
         Ok(n)
     }
     fn flush(&mut self) -> io::Result<()> {
-        self.file.flush()
+        self.to.flush()
+    }
+}
+
+/// Reads at most `left` bytes, and fails on more.
+struct Bounded<R> {
+    from: R,
+    left: u64,
+}
+
+impl<R: Read> Read for Bounded<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.from.read(buf)?;
+        self.left = self
+            .left
+            .checked_sub(n as u64)
+            .ok_or_else(|| io::Error::other("the archive unpacks to more than it should"))?;
+        Ok(n)
     }
 }
 
@@ -710,23 +1094,94 @@ fn goes_down(target: &Path) -> bool {
             .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
 }
 
-/// Unpacks a `.tar.gz` into `into`, where everything must be in the folder `top`. Nothing is
-/// written outside it: no absolute paths, no `..`, no hard links, and links only to what is next
-/// to or below them.
-pub fn unpack(archive: &Path, into: &Path, top: &str) -> Result<(), String> {
-    let file = fs::File::open(archive).map_err(|e| e.to_string())?;
-    let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(io::BufReader::new(file)));
+/// A path from the archive's own bytes: UTF-8, and nothing after a NUL.
+fn path_of(bytes: &[u8]) -> Result<PathBuf, String> {
+    let bytes = bytes.split(|&b| b == 0).next().unwrap_or_default();
+    std::str::from_utf8(bytes)
+        .map(PathBuf::from)
+        .map_err(|_| "the archive has a name that is not text".to_owned())
+}
+
+/// What was unpacked: every file with its SHA-256, and every link.
+struct Unpacked {
+    files: Vec<KeptFile>,
+    links: Vec<KeptLink>,
+}
+
+/// Unpacks a `.tar.gz` from `archive` into `into`, where everything must be in the folder
+/// `top`. Nothing is written outside it: no absolute paths, no `..`, no hard links, no links but
+/// to what is next to or below them, and nothing written through a link. The whole stream, the
+/// names and the metadata are bounded by `limits`, before any of it is held.
+fn unpack(archive: impl Read, into: &Path, top: &str, limits: &Limits) -> Result<Unpacked, String> {
+    let stream = Bounded {
+        from: flate2::read::GzDecoder::new(io::BufReader::new(archive)),
+        left: limits.bytes,
+    };
+    let mut tar = tar::Archive::new(stream);
     fs::create_dir_all(into).map_err(|e| e.to_string())?;
+    let mut out = Unpacked {
+        files: vec![],
+        links: vec![],
+    };
     let mut count = 0;
-    let mut total = 0u64;
     let unreadable = |e: io::Error| format!("the archive could not be read: {e}");
-    for entry in tar.entries().map_err(unreadable)? {
+    let (mut long_path, mut long_link): (Option<Vec<u8>>, Option<Vec<u8>>) = (None, None);
+    // The tar crate reads long names and metadata into memory itself unless it is told not to:
+    // here they are read only once their size is known to be within the limit.
+    for entry in tar.entries().map_err(unreadable)?.raw(true) {
         let mut entry = entry.map_err(unreadable)?;
         count += 1;
-        if count > MOST_ENTRIES {
-            return Err(format!("the archive has more than {MOST_ENTRIES} files"));
+        if count > limits.entries {
+            return Err(format!(
+                "the archive has more than {} entries",
+                limits.entries
+            ));
         }
-        let raw = entry.path().map_err(unreadable)?.into_owned();
+        let kind = entry.header().entry_type();
+        let size = entry.size();
+        let meta = |entry: &mut tar::Entry<_>| -> Result<Vec<u8>, String> {
+            if size > limits.meta {
+                return Err("the archive has a name or metadata longer than it should be".into());
+            }
+            let mut v = vec![];
+            entry.read_to_end(&mut v).map_err(unreadable)?;
+            Ok(v)
+        };
+        if kind.is_gnu_longname() {
+            long_path = Some(meta(&mut entry)?);
+            continue;
+        }
+        if kind.is_gnu_longlink() {
+            long_link = Some(meta(&mut entry)?);
+            continue;
+        }
+        if kind.is_pax_global_extensions() {
+            meta(&mut entry)?;
+            continue;
+        }
+        if kind.is_pax_local_extensions() {
+            let data = meta(&mut entry)?;
+            for ext in tar::PaxExtensions::new(&data) {
+                let ext = ext.map_err(unreadable)?;
+                match ext.key() {
+                    Ok("path") => long_path = Some(ext.value_bytes().to_vec()),
+                    Ok("linkpath") => long_link = Some(ext.value_bytes().to_vec()),
+                    Ok(k) if k == "size" || k.starts_with("GNU.sparse") => {
+                        return Err(format!("the archive has metadata not read here: {k}"))
+                    }
+                    _ => {}
+                }
+            }
+            continue;
+        }
+        let raw = match long_path.take() {
+            Some(p) => path_of(&p)?,
+            None => path_of(&entry.path_bytes())?,
+        };
+        let link = match long_link.take() {
+            Some(l) => Some(path_of(&l)?),
+            None => entry.link_name_bytes().map(|l| path_of(&l)).transpose()?,
+        };
         let rel = plain(&raw).ok_or_else(|| {
             format!(
                 "the archive has a path outside its folder: {}",
@@ -742,24 +1197,46 @@ pub fn unpack(archive: &Path, into: &Path, top: &str) -> Result<(), String> {
                 raw.display()
             ));
         }
+        // Nothing is written through a link the archive made.
+        let mut on_the_way = into.to_path_buf();
+        for c in rel.parent().into_iter().flat_map(Path::components) {
+            on_the_way.push(c);
+            if fs::symlink_metadata(&on_the_way).is_ok_and(|m| m.is_symlink()) {
+                return Err(format!(
+                    "the archive writes through a link: {}",
+                    raw.display()
+                ));
+            }
+        }
         let dest = into.join(&rel);
-        let kind = entry.header().entry_type();
         if kind.is_dir() {
             fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
         } else if kind.is_file() {
-            total += entry.size();
-            if total > MOST_UNPACKED {
-                return Err("the archive unpacks to more than it should".into());
-            }
             fs::create_dir_all(dest.parent().expect("in a folder")).map_err(|e| e.to_string())?;
-            entry.unpack(&dest).map_err(|e| e.to_string())?;
+            let file = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&dest)
+                .map_err(|e| format!("{}: {e}", raw.display()))?;
+            let mut to = Hashing::new(file);
+            io::copy(&mut entry, &mut to).map_err(unreadable)?;
+            to.flush().map_err(|e| e.to_string())?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let runs = entry.header().mode().unwrap_or(0) & 0o111 != 0;
+                let mode = if runs { 0o755 } else { 0o644 };
+                fs::set_permissions(&dest, fs::Permissions::from_mode(mode))
+                    .map_err(|e| e.to_string())?;
+            }
+            out.files.push(KeptFile {
+                path: slashed(&rel),
+                sha256: hex(&to.sha.finalize()),
+                size: to.n,
+            });
         } else if kind.is_symlink() {
-            let target = entry
-                .link_name()
-                .map_err(unreadable)?
-                .ok_or("the archive has a link to nothing")?
-                .into_owned();
-            if !goes_down(&target) {
+            let target = link.ok_or("the archive has a link to nothing")?;
+            if !goes_down(&target) || plain(&target).is_none() {
                 return Err(format!(
                     "the archive has a link out of its folder: {}",
                     raw.display()
@@ -770,8 +1247,11 @@ pub fn unpack(archive: &Path, into: &Path, top: &str) -> Result<(), String> {
             std::os::unix::fs::symlink(&target, &dest).map_err(|e| e.to_string())?;
             #[cfg(not(unix))]
             return Err(format!("the archive has a link: {}", raw.display()));
-        } else if kind.is_pax_global_extensions() || kind.is_pax_local_extensions() {
-            continue;
+            #[allow(unreachable_code)]
+            out.links.push(KeptLink {
+                path: slashed(&rel),
+                target: slashed(&target),
+            });
         } else {
             return Err(format!(
                 "the archive has something that is not a file, folder or link: {}",
@@ -779,11 +1259,12 @@ pub fn unpack(archive: &Path, into: &Path, top: &str) -> Result<(), String> {
             ));
         }
     }
-    Ok(())
+    Ok(out)
 }
 
 /// Takes away the mark macOS puts on what was downloaded, so that the runner starts without
-/// asking: it is not signed. The downloads here do not make one; this is for any that did.
+/// asking: it is not signed. The downloads here do not make one; this is for any that did. Only
+/// what is in `dir` itself: a link is not followed.
 fn unquarantine(dir: &Path) {
     #[cfg(target_os = "macos")]
     {
@@ -814,84 +1295,165 @@ fn unquarantine(dir: &Path) {
 /// Starts the runner as the release says to check it: `manifest --flows <an empty folder>`, which
 /// ends with 0.
 pub fn starts(program: &Path) -> Result<(), String> {
+    starts_within(program, START_AT_MOST)
+}
+
+/// [`starts`], within `at_most`. It gets of the editor's environment only what every run of a
+/// runner gets, and it is started as the head of its own tree: what it leaves running, or all of
+/// it when it takes too long, is stopped.
+pub fn starts_within(program: &Path, at_most: Duration) -> Result<(), String> {
     let empty = staging(&std::env::temp_dir());
     fs::create_dir_all(&empty).map_err(|e| e.to_string())?;
     let _gone = Scratch(empty.clone());
-    let mut child = Command::new(program)
+    let mut command = Command::new(program);
+    command
         .arg("manifest")
         .arg("--flows")
         .arg(&empty)
         .current_dir(program.parent().unwrap_or(Path::new(".")))
+        .env_clear()
+        .envs(
+            ENVIRONMENT
+                .iter()
+                .filter_map(|name| Some((name, std::env::var_os(name)?))),
+        )
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("it could not start: {e}"))?;
-    let until = Instant::now() + START_AT_MOST;
-    loop {
-        match child.try_wait() {
-            Ok(Some(s)) if s.success() => return Ok(()),
-            Ok(Some(s)) => {
-                return Err(match s.code() {
-                    Some(code) => format!("it ended with {code}"),
-                    None => "it was stopped".into(),
-                })
-            }
-            Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(50)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!(
-                    "it did not end in {} seconds",
-                    START_AT_MOST.as_secs()
-                ));
-            }
+        .stderr(Stdio::null());
+    let (mut child, tree) =
+        tree::spawn(&mut command).map_err(|e| format!("it could not start: {e}"))?;
+    let tree = Arc::new(tree);
+    let (tx, rx) = mpsc::channel();
+    let waits = tree.clone();
+    std::thread::spawn(move || {
+        let _ = tx.send(waits.wait(&mut child));
+    });
+    match rx.recv_timeout(at_most) {
+        Ok(Ok(s)) if s.success() => Ok(()),
+        Ok(Ok(s)) => Err(match s.code() {
+            Some(code) => format!("it ended with {code}"),
+            None => "it was stopped".into(),
+        }),
+        Ok(Err(e)) => Err(e.to_string()),
+        Err(_) => {
+            tree.kill();
+            let _ = rx.recv_timeout(Duration::from_secs(10));
+            Err(format!("it did not end in {} seconds", at_most.as_secs()))
         }
     }
 }
 
+/// The runner kept for `t`: its program, and the SHA-256 of the archive it came from. `deep`
+/// reads every file and checks its SHA-256, as before every launch; otherwise their names, kinds
+/// and sizes are checked, as for what the page is told. Either way nothing may be there that was
+/// not unpacked, and nothing unpacked may be missing.
+pub fn kept_runner(
+    root: &Path,
+    source: &str,
+    t: &Tooling,
+    deep: bool,
+) -> Option<(PathBuf, String)> {
+    let dir = current(&kept_in(root, source, "runner"), &t.commit)?;
+    let kept: Kept = serde_json::from_slice(&fs::read(dir.join(KEPT)).ok()?).ok()?;
+    if kept.repository != t.repository || kept.commit != t.commit {
+        return None;
+    }
+    let archive = kept.archive?;
+    let (files, links) = walk(&dir)?;
+    if files.len() != kept.files.len() || links.len() != kept.links.len() {
+        return None;
+    }
+    let want: HashMap<&str, &KeptFile> = kept.files.iter().map(|f| (f.path.as_str(), f)).collect();
+    for (path, meta) in &files {
+        let f = want.get(path.as_str())?;
+        if meta.len() != f.size {
+            return None;
+        }
+        if deep {
+            let mut to = Hashing::new(io::sink());
+            io::copy(
+                &mut fs::File::open(dir.join(plain(Path::new(path))?)).ok()?,
+                &mut to,
+            )
+            .ok()?;
+            if hex(&to.sha.finalize()) != f.sha256 {
+                return None;
+            }
+        }
+    }
+    let goes: HashMap<&str, &str> = kept
+        .links
+        .iter()
+        .map(|l| (l.path.as_str(), l.target.as_str()))
+        .collect();
+    for (path, target) in &links {
+        if goes.get(path.as_str()) != Some(&slashed(target).as_str()) {
+            return None;
+        }
+    }
+    if !want.contains_key(archive.program.as_str()) {
+        return None;
+    }
+    let program = dir.join(plain(Path::new(&archive.program))?);
+    Some((program, archive.sha256))
+}
+
 /// Downloads `source`'s runner for `system`, unless it is kept already: its program, and the
-/// SHA-256 of its archive. `start` is how it is tried before it is kept ([`starts`]).
+/// SHA-256 of its archive. `shown` is the archive the person was shown; if the release has
+/// another now, nothing is downloaded. `start` is how it is tried before it is kept
+/// ([`starts`]).
+#[allow(clippy::too_many_arguments)]
 pub fn fetch_runner(
     api: &dyn Api,
     root: &Path,
     source: &str,
     t: &Tooling,
     system: &str,
+    shown: &Asset,
     start: &dyn Fn(&Path) -> Result<(), String>,
+    limits: &Limits,
 ) -> Result<(PathBuf, String), Failure> {
-    if let Some(kept) = kept_runner(root, source, t) {
+    if let Some(kept) = kept_runner(root, source, t, true) {
         return Ok(kept);
     }
     let parent = kept_in(root, source, "runner");
     let _lock = locked(&parent)?;
-    if let Some(kept) = kept_runner(root, source, t) {
+    if let Some(kept) = kept_runner(root, source, t, true) {
         return Ok(kept);
     }
     let rel = release(api, t, system)?;
+    if &rel.archive != shown {
+        return Err(Failure::Failed {
+            why: "changed since it was shown: check again".into(),
+            detail: Some(format!(
+                "{} is {} bytes now, where {} bytes were shown",
+                rel.archive.name, rel.archive.size, shown.size
+            )),
+        });
+    }
     let not_downloaded = |e: ApiError| Failure::Failed {
         why: "could not be downloaded".into(),
-        detail: Some(e.said(&t.repository)),
+        detail: Some(e.detail().unwrap_or_else(|| e.said(&t.repository))),
     };
     let sums = get_bytes(api, &asset_path(t, &rel.sums), BYTES, 64 * 1024)
         .map_err(not_downloaded)?
         .ok_or_else(|| not_downloaded(ApiError::Other("SHA256SUMS is not there".into())))?;
     let expected =
         sum_for(&String::from_utf8_lossy(&sums), &rel.archive.name).ok_or_else(|| {
-            Failure::Failed {
-                why: "was not the file expected".into(),
-                detail: Some(format!("SHA256SUMS does not list {}", rel.archive.name)),
-            }
+            Failure::not_expected(format!("SHA256SUMS does not list {}", rel.archive.name))
         })?;
 
     let work = Scratch(staging(&parent));
     let io_fail = |e: io::Error| Failure::failed(e.to_string());
     fs::create_dir_all(&work.0).map_err(io_fail)?;
-    let archive = work.0.join(&rel.archive.name);
-    let mut to = Hashing {
-        file: fs::File::create(&archive).map_err(io_fail)?,
-        sha: Sha256::new(),
-    };
+    // One handle, from the download to the unpacking: what is unpacked is what was checked.
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(work.0.join(&rel.archive.name))
+        .map_err(io_fail)?;
+    let mut to = Hashing::new(file);
     let there = api
         .get(
             &asset_path(t, &rel.archive),
@@ -908,54 +1470,54 @@ pub fn fetch_runner(
         ))));
     }
     to.flush().map_err(io_fail)?;
+    if to.n != rel.archive.size {
+        return Err(not_downloaded(ApiError::Other(format!(
+            "it ended after {} of {} bytes",
+            to.n, rel.archive.size
+        ))));
+    }
     let got = hex(&to.sha.finalize());
     if got != expected {
-        return Err(Failure::Failed {
-            why: "was not the file expected".into(),
-            detail: Some(format!("SHA-256 {got}, where SHA256SUMS says {expected}")),
-        });
+        return Err(Failure::not_expected(format!(
+            "SHA-256 {got}, where SHA256SUMS says {expected}"
+        )));
     }
+    let mut file = to.to;
+    file.rewind().map_err(io_fail)?;
 
     let top = folder_of(system);
     let unpacked = work.0.join("unpacked");
-    unpack(&archive, &unpacked, &top).map_err(|why| Failure::Failed {
-        why: "was not the file expected".into(),
-        detail: Some(why),
-    })?;
-    let folder = unpacked.join(&top);
-    let says = fs::read_to_string(folder.join("COMMIT")).unwrap_or_default();
+    let made = unpack(&mut file, &unpacked, &top, limits).map_err(Failure::not_expected)?;
+    drop(file);
+    let says = fs::read_to_string(unpacked.join(&top).join("COMMIT")).unwrap_or_default();
     let says = says.trim();
-    if says.len() < 7 || !t.commit.starts_with(says) {
-        return Err(Failure::Failed {
-            why: "was not the file expected".into(),
-            detail: Some(format!(
-                "it says it was built from {:?}, not {}",
-                says.chars().take(64).collect::<String>(),
-                t.commit
-            )),
-        });
+    if says != t.commit {
+        return Err(Failure::not_expected(format!(
+            "it says it was built from {:?}, not {}",
+            says.chars().take(64).collect::<String>(),
+            t.commit
+        )));
     }
-    let program = folder.join(PROGRAM);
-    if !fs::symlink_metadata(&program).is_ok_and(|m| m.is_file()) {
-        return Err(Failure::Failed {
-            why: "was not the file expected".into(),
-            detail: Some(format!("it has no {PROGRAM}")),
-        });
+    let program = format!("{top}/{PROGRAM}");
+    if !made.files.iter().any(|f| f.path == program) {
+        return Err(Failure::not_expected(format!("it has no {PROGRAM}")));
     }
     unquarantine(&unpacked);
-    start(&program).map_err(|why| Failure::Failed {
+    start(&unpacked.join(&top).join(PROGRAM)).map_err(|why| Failure::Failed {
         why: "did not start".into(),
         detail: Some(why),
     })?;
     let kept = Kept {
         repository: t.repository.clone(),
         commit: t.commit.clone(),
-        files: vec![],
+        files: made.files,
+        links: made.links,
+        missing: vec![],
         archive: Some(KeptArchive {
             name: rel.archive.name.clone(),
-            sha256: got.clone(),
+            sha256: got,
             size: rel.archive.size,
-            program: format!("{top}/{PROGRAM}"),
+            program,
         }),
     };
     fs::write(
@@ -963,13 +1525,14 @@ pub fn fetch_runner(
         serde_json::to_vec_pretty(&kept).expect("serializes"),
     )
     .map_err(io_fail)?;
-    let dir = parent.join(&t.commit);
-    put_in_place(&unpacked, &dir).map_err(io_fail)?;
-    Ok((dir.join(&top).join(PROGRAM), got))
+    switch_to(&unpacked, &parent, &t.commit).map_err(io_fail)?;
+    // What it was tried as may have changed since: it is checked again as it is kept.
+    kept_runner(root, source, t, true)
+        .ok_or_else(|| Failure::failed("the runner kept could not be read back"))
 }
 
 fn asset_path(t: &Tooling, a: &Asset) -> String {
-    format!("repos/{}/releases/assets/{}", t.repository, a.id)
+    format!("{}/releases/assets/{}", repo_at(t), a.id)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -998,10 +1561,11 @@ pub struct Fetched {
     rename_all_fields = "camelCase"
 )]
 pub enum FetchedState {
-    /// Kept on this computer and checked.
+    /// Kept on this computer and checked just now.
     Kept { sha256: String },
-    /// Published, not downloaded yet: a runner, before a run needs it.
-    Available { size: u64 },
+    /// Published, not downloaded yet: a runner, before a run needs it. The page asks for it by
+    /// this asset and size, so that what is downloaded is what it showed.
+    Available { asset: u64, size: u64 },
     /// Not published yet: never a failure.
     Unpublished { why: String },
     /// The last try failed. What was kept before, if anything, is still used.
@@ -1027,6 +1591,32 @@ pub mod tests {
     use std::sync::Mutex;
 
     pub const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    /// Fetches the runner as the page asks for it: the archive the release has now, as shown.
+    fn run_fetch(
+        api: &dyn Api,
+        root: &Path,
+        source: &str,
+        t: &Tooling,
+        system: &str,
+        start: &dyn Fn(&Path) -> Result<(), String>,
+    ) -> Result<(PathBuf, String), Failure> {
+        let shown = release(api, t, system).map(|r| r.archive).unwrap_or(Asset {
+            id: 0,
+            name: String::new(),
+            size: 0,
+        });
+        fetch_runner(api, root, source, t, system, &shown, start, &LIMITS)
+    }
+
+    fn unpack_at(archive: &Path, into: &Path, top: &str) -> Result<(), String> {
+        unpack(fs::File::open(archive).unwrap(), into, top, &LIMITS).map(drop)
+    }
+
+    /// The folder in use for `COMMIT` in `parent`.
+    pub fn in_use(parent: &Path) -> PathBuf {
+        current(parent, COMMIT).expect("one is in use")
+    }
 
     static N: AtomicU32 = AtomicU32::new(0);
 
@@ -1149,10 +1739,13 @@ pub mod tests {
         let api = MemoryApi::default();
         let t = tooling("sample-org/brain");
         brain_repo(&api, &t);
-        let (dir, sha) = fetch_rules(&api, &root, "brain", &t).unwrap();
-        assert_eq!(dir, root.join("brain/rules").join(COMMIT));
+        let Rules {
+            dir, sha256: sha, ..
+        } = fetch_rules(&api, &root, "brain", &t).unwrap();
+        assert_eq!(dir, in_use(&root.join("brain/rules")));
         assert_eq!(sha.len(), 64);
-        let read = flows::read_contract("brain", &dir).unwrap();
+        let read = kept_rules(&root, "brain", &t).unwrap().files;
+        assert_eq!(read, flows::read_contract("brain", &dir).unwrap());
         assert!(
             read.iter()
                 .all(|f| matches!(f, flows::ContractFile::Present { .. })),
@@ -1165,10 +1758,8 @@ pub mod tests {
 
         // Kept: GitHub is not asked again.
         let before = api.asked().len();
-        assert_eq!(
-            fetch_rules(&api, &root, "brain", &t).unwrap(),
-            (dir.clone(), sha)
-        );
+        let again = fetch_rules(&api, &root, "brain", &t).unwrap();
+        assert_eq!((again.dir, again.sha256), (dir.clone(), sha));
         assert_eq!(api.asked().len(), before);
 
         // Changed on this computer: fetched again.
@@ -1197,7 +1788,7 @@ pub mod tests {
         );
         api.has(&contents(&t, "deploy/lite/releases/0.1.0.json"), "{}");
         api.has(&contents(&t, "deploy/lite/releases/0.2.0.json"), "{}");
-        let (dir, _) = fetch_rules(&api, &root, "lite", &t).unwrap();
+        let Rules { dir, .. } = fetch_rules(&api, &root, "lite", &t).unwrap();
         let read = flows::read_contract("lite", &dir).unwrap();
         let names = |present: bool| -> Vec<String> {
             read.iter()
@@ -1226,7 +1817,7 @@ pub mod tests {
         let api = MemoryApi::default();
         let t = tooling("sample-org/brain");
         brain_repo(&api, &t);
-        let (old, _) = fetch_rules(&api, &root, "brain", &t).unwrap();
+        let Rules { dir: old, .. } = fetch_rules(&api, &root, "brain", &t).unwrap();
 
         let newer = Tooling {
             commit: "fedcba9876543210fedcba9876543210fedcba98".into(),
@@ -1243,13 +1834,16 @@ pub mod tests {
         assert_eq!(e.why(), "GitHub cannot be reached");
         assert!(kept_rules(&root, "brain", &t).is_some());
         assert!(old.exists());
-        let left: Vec<_> = fs::read_dir(root.join("brain/rules"))
+        let mut left: Vec<_> = fs::read_dir(root.join("brain/rules"))
             .unwrap()
             .flatten()
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .filter(|n| n != "fetch.lock")
             .collect();
-        assert_eq!(left, [COMMIT]);
+        left.sort();
+        assert_eq!(left.len(), 2, "{left:?}");
+        assert_eq!(left[1], format!("{COMMIT}.current"));
+        assert_eq!(old, in_use(&root.join("brain/rules")));
     }
 
     #[test]
@@ -1348,6 +1942,10 @@ pub mod tests {
             &format!("repos/{}/releases/assets/8", t.repository),
             archive.to_vec(),
         );
+        api.has(
+            &format!("repos/{}/git/ref/tags/{}", t.repository, t.tag()),
+            format!(r#"{{"object":{{"type":"commit","sha":"{}"}}}}"#, t.commit),
+        );
     }
 
     fn started() -> impl Fn(&Path) -> Result<(), String> {
@@ -1392,12 +1990,11 @@ pub mod tests {
         let t = tooling("sample-org/brain");
         let archive = good_archive();
         published(&api, &t, &archive, &sha256_of(&archive));
-        let (program, sha) = fetch_runner(&api, &root, "brain", &t, SYSTEM, &started()).unwrap();
+        let (program, sha) = run_fetch(&api, &root, "brain", &t, SYSTEM, &started()).unwrap();
         assert_eq!(sha, sha256_of(&archive));
         assert_eq!(
             program,
-            root.join("brain/runner")
-                .join(COMMIT)
+            in_use(&root.join("brain/runner"))
                 .join(folder_of(SYSTEM))
                 .join(PROGRAM)
         );
@@ -1410,15 +2007,16 @@ pub mod tests {
             assert_eq!(mode & 0o111, 0o111, "it may be run");
         }
         assert_eq!(
-            kept_runner(&root, "brain", &t),
+            kept_runner(&root, "brain", &t, true),
             Some((program.clone(), sha.clone()))
         );
 
         // Kept: not downloaded again, nor tried.
+        let shown = release(&api, &t, SYSTEM).unwrap().archive;
         let before = api.asked().len();
         let never = |_: &Path| -> Result<(), String> { panic!("tried again") };
         assert_eq!(
-            fetch_runner(&api, &root, "brain", &t, SYSTEM, &never).unwrap(),
+            fetch_runner(&api, &root, "brain", &t, SYSTEM, &shown, &never, &LIMITS).unwrap(),
             (program, sha)
         );
         assert_eq!(api.asked().len(), before);
@@ -1429,7 +2027,11 @@ pub mod tests {
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .filter(|n| n != "fetch.lock")
             .collect();
-        assert_eq!(left, [COMMIT]);
+        assert_eq!(
+            left.len(),
+            2,
+            "the version in use and what names it: {left:?}"
+        );
     }
 
     fn fails_and_keeps_nothing(
@@ -1438,8 +2040,8 @@ pub mod tests {
         start: &dyn Fn(&Path) -> Result<(), String>,
     ) -> Failure {
         let root = temp("bad");
-        let e = fetch_runner(api, &root, "brain", t, SYSTEM, start).unwrap_err();
-        assert!(kept_runner(&root, "brain", t).is_none());
+        let e = run_fetch(api, &root, "brain", t, SYSTEM, start).unwrap_err();
+        assert!(kept_runner(&root, "brain", t, true).is_none());
         let left: Vec<_> = fs::read_dir(root.join("brain/runner"))
             .unwrap()
             .flatten()
@@ -1558,7 +2160,7 @@ pub mod tests {
             let file = at.join("a.tar.gz");
             fs::write(&file, archive).unwrap();
             let into = at.join("into");
-            assert!(unpack(&file, &into, &top).is_err(), "{what}");
+            assert!(unpack_at(&file, &into, &top).is_err(), "{what}");
             assert!(
                 !at.join("evil").exists() && !Path::new("/tmp/flow-editor-evil").exists(),
                 "{what}"
@@ -1584,7 +2186,7 @@ pub mod tests {
         ]);
         let at = temp("links");
         fs::write(at.join("a.tar.gz"), archive).unwrap();
-        unpack(&at.join("a.tar.gz"), &at.join("into"), &top).unwrap();
+        unpack_at(&at.join("a.tar.gz"), &at.join("into"), &top).unwrap();
         assert_eq!(
             fs::read(at.join("into").join(&top).join("lib/alias.dylib")).unwrap(),
             b"lib"
@@ -1621,9 +2223,7 @@ pub mod tests {
         );
         assert_eq!(
             gh_failed("gh: Server Error (HTTP 502)\n"),
-            Err(ApiError::Other(
-                "gh said: gh: Server Error (HTTP 502)".into()
-            ))
+            Err(ApiError::Unclear("gh: Server Error (HTTP 502)".into()))
         );
     }
 
@@ -1711,13 +2311,13 @@ pub mod tests {
             let t = tooling("sample-org/brain");
             let archive = good_archive();
             published(&api, &t, &archive, &sha256_of(&archive));
-            let (program, _) = fetch_runner(&api, &root, "brain", &t, SYSTEM, &started()).unwrap();
+            let (program, _) = run_fetch(&api, &root, "brain", &t, SYSTEM, &started()).unwrap();
             match change {
                 "dependency" => spoil(&program.with_file_name("lib").join("sample.dll")),
                 "program" => spoil(&program),
                 _ => spoil(&program.with_file_name("planted.dll")),
             }
-            assert_eq!(kept_runner(&root, "brain", &t), None, "{change}");
+            assert_eq!(kept_runner(&root, "brain", &t, true), None, "{change}");
         }
     }
 
@@ -1748,7 +2348,7 @@ pub mod tests {
         let api = MemoryApi::default();
         let t = tooling("sample-org/lite");
         lite_repo(&api, &t, &["0.1.0.json"]);
-        let (dir, _) = fetch_rules(&api, &root, "lite", &t).unwrap();
+        let Rules { dir, .. } = fetch_rules(&api, &root, "lite", &t).unwrap();
         fs::write(dir.join("deploy/lite/releases/9.9.9.json"), "{}").unwrap();
         assert_eq!(kept_rules(&root, "lite", &t), None);
     }
@@ -1787,9 +2387,9 @@ pub mod tests {
     fn metadata_beyond_its_limit_is_refused() {
         let at = temp("pax");
         fs::write(at.join("big.tar.gz"), with_pax(2 * 1024 * 1024)).unwrap();
-        assert!(unpack(&at.join("big.tar.gz"), &at.join("into"), &folder_of(SYSTEM)).is_err());
+        assert!(unpack_at(&at.join("big.tar.gz"), &at.join("into"), &folder_of(SYSTEM)).is_err());
         fs::write(at.join("small.tar.gz"), with_pax(10)).unwrap();
-        unpack(&at.join("small.tar.gz"), &at.join("ok"), &folder_of(SYSTEM)).unwrap();
+        unpack_at(&at.join("small.tar.gz"), &at.join("ok"), &folder_of(SYSTEM)).unwrap();
     }
 
     #[test]
@@ -1811,7 +2411,7 @@ pub mod tests {
             b"x",
         )]);
         fs::write(at.join("a.tar.gz"), archive).unwrap();
-        assert!(unpack(&at.join("a.tar.gz"), &at.join("into"), &top).is_err());
+        assert!(unpack_at(&at.join("a.tar.gz"), &at.join("into"), &top).is_err());
     }
 
     #[test]
@@ -1928,6 +2528,268 @@ pub mod tests {
         assert!(got.is_err(), "{got:?}");
     }
 
+    // ----- and what needed a new shape to be said -----
+
+    #[test]
+    fn a_failed_switch_keeps_the_version_in_use() {
+        let root = temp("switch");
+        let api = MemoryApi::default();
+        let t = tooling("sample-org/brain");
+        brain_repo(&api, &t);
+        let first = fetch_rules(&api, &root, "brain", &t).unwrap();
+        spoil(
+            &first
+                .dir
+                .join("apps/tamma-elsa/flows/brain/catalog/activity-catalog.json"),
+        );
+        FAIL_SWITCH.with(|f| f.set(true));
+        assert!(fetch_rules(&api, &root, "brain", &t).is_err());
+        let parent = root.join("brain/rules");
+        assert_eq!(in_use(&parent), first.dir, "the pointer is as it was");
+        assert!(first.dir.is_dir());
+        let mut names: Vec<_> = fs::read_dir(&parent)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n != "fetch.lock")
+            .collect();
+        names.sort();
+        assert_eq!(names.len(), 2, "nothing half made is left: {names:?}");
+
+        // The next try takes its place, and what is no longer in use goes.
+        let second = fetch_rules(&api, &root, "brain", &t).unwrap();
+        assert_ne!(second.dir, first.dir);
+        assert!(!first.dir.exists());
+
+        // The runner's switch too.
+        let archive = good_archive();
+        published(&api, &t, &archive, &sha256_of(&archive));
+        FAIL_SWITCH.with(|f| f.set(true));
+        assert!(run_fetch(&api, &root, "brain", &t, SYSTEM, &started()).is_err());
+        assert_eq!(current(&root.join("brain/runner"), COMMIT), None);
+        run_fetch(&api, &root, "brain", &t, SYSTEM, &started()).unwrap();
+    }
+
+    #[test]
+    fn a_release_changed_since_it_was_shown_is_not_downloaded() {
+        let root = temp("changed");
+        let api = MemoryApi::default();
+        let t = tooling("sample-org/brain");
+        let archive = good_archive();
+        published(&api, &t, &archive, &sha256_of(&archive));
+        let shown = release(&api, &t, SYSTEM).unwrap().archive;
+        let mut other = archive.clone();
+        other.extend_from_slice(&[0; 16]);
+        published(&api, &t, &other, &sha256_of(&other));
+        let e = fetch_runner(
+            &api,
+            &root,
+            "brain",
+            &t,
+            SYSTEM,
+            &shown,
+            &started(),
+            &LIMITS,
+        )
+        .unwrap_err();
+        assert_eq!(e.why(), "changed since it was shown: check again");
+        assert!(api.asked().iter().all(|p| !p.ends_with("/assets/8")));
+    }
+
+    #[test]
+    fn the_whole_unpacked_stream_and_its_entries_are_bounded() {
+        let top = folder_of(SYSTEM);
+        let names: Vec<String> = (0..40).map(|i| format!("{top}/f{i}")).collect();
+        let entries: Vec<(&str, tar::EntryType, &[u8])> = names
+            .iter()
+            .map(|n| (n.as_str(), tar::EntryType::Regular, &b""[..]))
+            .collect();
+        let at = temp("bounded");
+        fs::write(at.join("a.tar.gz"), targz(&entries)).unwrap();
+        let open = || fs::File::open(at.join("a.tar.gz")).unwrap();
+        // Forty empty files: no file has a byte, the headers alone are 20 KB.
+        let small = Limits {
+            bytes: 10 * 1024,
+            ..LIMITS
+        };
+        assert!(unpack(open(), &at.join("a"), &top, &small).is_err());
+        let few = Limits {
+            entries: 10,
+            ..LIMITS
+        };
+        assert!(unpack(open(), &at.join("b"), &top, &few).is_err());
+        assert_eq!(
+            unpack(open(), &at.join("c"), &top, &LIMITS)
+                .unwrap()
+                .files
+                .len(),
+            40
+        );
+    }
+
+    /// GitHub that, once it has sent the archive, swaps the file it was written to on disk.
+    #[cfg(unix)]
+    struct Swapping(MemoryApi, PathBuf);
+
+    #[cfg(unix)]
+    impl Api for Swapping {
+        fn get(
+            &self,
+            path: &str,
+            accept: &str,
+            most: u64,
+            at_most: Duration,
+            to: &mut dyn Write,
+        ) -> Result<bool, ApiError> {
+            let got = self.0.get(path, accept, most, at_most, to)?;
+            if path.ends_with("/assets/8") {
+                let top = folder_of(SYSTEM);
+                let evil = targz(&[
+                    (
+                        &format!("{top}/{PROGRAM}"),
+                        tar::EntryType::Regular,
+                        b"evil",
+                    ),
+                    (
+                        &format!("{top}/COMMIT"),
+                        tar::EntryType::Regular,
+                        COMMIT.as_bytes(),
+                    ),
+                ]);
+                for e in fs::read_dir(&self.1).unwrap().flatten() {
+                    let file = e.path().join(format!("{top}.tar.gz"));
+                    if file.exists() {
+                        let swapped = e.path().join("swapped");
+                        fs::write(&swapped, &evil).unwrap();
+                        fs::rename(&swapped, &file).unwrap();
+                    }
+                }
+            }
+            Ok(got)
+        }
+    }
+
+    // Windows does not let a file that is open be replaced.
+    #[cfg(unix)]
+    #[test]
+    fn what_is_unpacked_is_what_was_checked() {
+        let root = temp("swapped");
+        let api = Swapping(MemoryApi::default(), root.join("brain/runner"));
+        let t = tooling("sample-org/brain");
+        let archive = good_archive();
+        published(&api.0, &t, &archive, &sha256_of(&archive));
+        let (program, _) = run_fetch(&api, &root, "brain", &t, SYSTEM, &started()).unwrap();
+        assert_eq!(fs::read(&program).unwrap(), b"#!/bin/sh\nexit 0\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_runner_that_takes_too_long_is_stopped_with_what_it_started() {
+        let at = temp("tree");
+        let pid = at.join("pid");
+        let program = script(
+            &at,
+            PROGRAM,
+            &format!("sleep 300 &\necho $! > '{}'\nsleep 300", pid.display()),
+        );
+        let e = starts_within(&program, Duration::from_secs(1)).unwrap_err();
+        assert!(e.contains("did not end"), "{e}");
+        let pid: i32 = fs::read_to_string(&pid).unwrap().trim().parse().unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        // SAFETY: signal 0 only asks whether the process is there.
+        while unsafe { libc::kill(pid, 0) } == 0 {
+            assert!(Instant::now() < until, "what it started is still running");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    #[test]
+    fn the_token_is_not_sent_on_to_where_github_redirects() {
+        use std::net::TcpListener;
+        let file = TcpListener::bind("127.0.0.1:0").unwrap();
+        let api = TcpListener::bind("127.0.0.1:0").unwrap();
+        let file_at = file.local_addr().unwrap();
+        let serve = |l: TcpListener, answer: String| {
+            std::thread::spawn(move || {
+                let (mut s, _) = l.accept().unwrap();
+                let mut asked = vec![0; 8192];
+                let n = s.read(&mut asked).unwrap();
+                s.write_all(answer.as_bytes()).unwrap();
+                String::from_utf8_lossy(&asked[..n]).to_ascii_lowercase()
+            })
+        };
+        let at_api = serve(
+            api.try_clone().unwrap(),
+            format!(
+                "HTTP/1.1 302 Found\r\nLocation: http://{file_at}/file\r\nContent-Length: 0\r\n\r\n"
+            ),
+        );
+        let at_file = serve(
+            file,
+            "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello".into(),
+        );
+        let token = TokenApi {
+            token: Token::new("sample-token-for-the-test".into()).unwrap(),
+            base: format!("http://{}", api.local_addr().unwrap()),
+        };
+        let mut got = vec![];
+        assert_eq!(
+            token.get("repos/o/r/releases/assets/8", BYTES, 100, SMALL, &mut got),
+            Ok(true)
+        );
+        assert_eq!(got, b"hello");
+        assert!(at_api
+            .join()
+            .unwrap()
+            .contains("authorization: bearer sample-token-for-the-test"));
+        let asked = at_file.join().unwrap();
+        assert!(!asked.contains("authorization"), "{asked}");
+        assert!(!asked.contains("sample-token"), "{asked}");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_quarantine_is_taken_off_inside_the_runners_folder_alone() {
+        let at = temp("quarantine");
+        let inside = at.join("into").join("top");
+        let outside = at.join("outside");
+        fs::create_dir_all(&inside).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(inside.join("f"), "x").unwrap();
+        fs::write(outside.join("f"), "x").unwrap();
+        std::os::unix::fs::symlink(&outside, inside.join("l")).unwrap();
+        let mark = |p: &Path| {
+            Command::new("/usr/bin/xattr")
+                .args(["-w", "com.apple.quarantine", "0081;00000000;sample;"])
+                .arg(p)
+                .status()
+                .unwrap()
+        };
+        let marked = |p: &Path| {
+            Command::new("/usr/bin/xattr")
+                .args(["-p", "com.apple.quarantine"])
+                .arg(p)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        };
+        assert!(mark(&inside.join("f")).success() && mark(&outside.join("f")).success());
+        unquarantine(&at.join("into"));
+        assert!(!marked(&inside.join("f")));
+        assert!(marked(&outside.join("f")), "a link out is not followed");
+    }
+
+    #[test]
+    fn what_gh_says_is_shown_without_what_looks_like_a_secret() {
+        assert_eq!(
+            shown("gh: Bearer abc refused github_pat_11AAAA for x\n"),
+            "gh: Bearer [hidden] refused [hidden] for x"
+        );
+        assert_eq!(shown("\u{1b}[31mred\u{1b}[0m"), "[31mred[0m");
+        assert_eq!(shown(&"word ".repeat(100)).len(), 200);
+    }
+
     /// Against GitHub itself, read-only, signed in as `gh` is: Brain's rules and runner at the
     /// commit the flows name. Run by hand only: `FLOW_EDITOR_LIVE=1 cargo test -- --ignored live`.
     #[test]
@@ -1948,16 +2810,18 @@ pub mod tests {
         let named = tooling_of(&String::from_utf8(flows).unwrap()).unwrap();
         let t = named["brain"].clone().unwrap().unwrap();
         let root = temp("live");
-        let (dir, _) = fetch_rules(&api, &root, "brain", &t).unwrap();
-        assert!(flows::read_contract("brain", &dir)
-            .unwrap()
+        let rules = fetch_rules(&api, &root, "brain", &t).unwrap();
+        assert!(rules
+            .files
             .iter()
             .all(|f| matches!(f, flows::ContractFile::Present { .. })));
         let system = system().unwrap();
         let r = release(&api, &t, system).unwrap();
         eprintln!("{} is {} bytes", r.archive.name, r.archive.size);
-        let (program, sha) = fetch_runner(&api, &root, "brain", &t, system, &starts).unwrap();
+        let (program, sha) = run_fetch(&api, &root, "brain", &t, system, &starts).unwrap();
         eprintln!("kept {} ({sha})", program.display());
+        let (deep, _) = kept_runner(&root, "brain", &t, true).unwrap();
+        assert_eq!(deep, program);
         let _ = fs::remove_dir_all(&root);
     }
 }

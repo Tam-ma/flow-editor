@@ -331,33 +331,50 @@ fn contract_files(source: &str, root: &Path) -> Result<Vec<(String, PathBuf)>, H
     }
 }
 
-/// The contract files of a source by their place in its repository, as [`read_contract`] reads
-/// them from a folder laid out like it: the files, and the folder whose `.json` files are all
-/// contract files too, if the source has one. `None` for what is no source.
-pub fn contract_places(source: &str) -> Option<(Vec<&'static str>, Option<&'static str>)> {
+/// The contract files of a source by their place in its repository: each by the name
+/// [`read_contract`] gives it and its path, in the order it reads them, and the folder whose
+/// `.json` files are all contract files too, named by their paths, if the source has one. `None`
+/// for what is no source.
+#[allow(clippy::type_complexity)]
+pub fn contract_places(
+    source: &str,
+) -> Option<(Vec<(&'static str, &'static str)>, Option<&'static str>)> {
     match source {
         "desktop" => Some((
             vec![
-                "crates/tamma-workflows/flows/shared-flow.schema.json",
-                "crates/tamma-workflows/flows/flow-definition.v2.schema.json",
-                "crates/tamma-workflows/flows/flow-catalog.v1.json",
+                (
+                    "shared-flow.schema.json",
+                    "crates/tamma-workflows/flows/shared-flow.schema.json",
+                ),
+                (
+                    "flow-definition.v2.schema.json",
+                    "crates/tamma-workflows/flows/flow-definition.v2.schema.json",
+                ),
+                (
+                    "flow-catalog.v1.json",
+                    "crates/tamma-workflows/flows/flow-catalog.v1.json",
+                ),
             ],
             None,
         )),
         "lite" => Some((
-            vec![
+            [
                 "schemas/flows/v1/lite-pack.schema.json",
                 "schemas/flows/v1/lite-catalog.json",
                 "crates/tamma-brain-core/Cargo.toml",
                 "Cargo.toml",
-            ],
+            ]
+            .map(|p| (p, p))
+            .into(),
             Some("deploy/lite/releases"),
         )),
         "brain" => Some((
-            vec![
+            [
                 "apps/tamma-elsa/flows/brain/schema/brain-flow.schema.json",
                 "apps/tamma-elsa/flows/brain/catalog/activity-catalog.json",
-            ],
+            ]
+            .map(|p| (p, p))
+            .into(),
             None,
         )),
         _ => None,
