@@ -4,8 +4,10 @@
 //! - `checkouts`: each source's product checkout. Before there was a flows checkout, Desktop's
 //!   was the one its flows were in; it is kept as it is;
 //! - `runners`: the program that runs a source's flows, when the owner picked one;
-//! - `panels`: which side panels are open.
+//! - `panels`: which side panels are open;
+//! - `mode`: light, dark, or as the system.
 
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::fs;
 use std::io;
@@ -64,6 +66,28 @@ pub fn save_panels(dir: &Path, panels: Panels) -> io::Result<()> {
     save(dir, &s)
 }
 
+/// The colours of the window.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    Light,
+    Dark,
+    #[default]
+    System,
+}
+
+/// The mode in the settings; as the system when none was chosen, or it is not one.
+pub fn mode(settings: &Value) -> Mode {
+    Mode::deserialize(&settings["mode"]).unwrap_or_default()
+}
+
+/// Keeps the mode in the settings in `dir`, next to whatever else is there.
+pub fn save_mode(dir: &Path, mode: Mode) -> io::Result<()> {
+    let mut s = load(dir)?;
+    s["mode"] = serde_json::to_value(mode).map_err(io::Error::other)?;
+    save(dir, &s)
+}
+
 /// Keeps the program the owner picked to run a source's flows, or forgets it.
 pub fn set_runner(dir: &Path, source: &str, program: Option<&str>) -> io::Result<()> {
     let mut s = load(dir)?;
@@ -103,6 +127,24 @@ mod tests {
         let s = json!({ "checkouts": { "desktop": "C:\\src\\tamma-desktop" } });
         save(&d, &s).unwrap();
         assert_eq!(load(&d).unwrap(), s);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn keeps_the_mode_and_is_as_the_system_without_one() {
+        let d = dir("mode");
+        assert_eq!(mode(&load(&d).unwrap()), Mode::System);
+        save(&d, &json!({ "checkouts": { "desktop": "/x" } })).unwrap();
+        save_mode(&d, Mode::Dark).unwrap();
+        let s = load(&d).unwrap();
+        assert_eq!(
+            s,
+            json!({ "checkouts": { "desktop": "/x" }, "mode": "dark" })
+        );
+        assert_eq!(mode(&s), Mode::Dark);
+        for wrong in [json!("blue"), json!(7), json!(null)] {
+            assert_eq!(mode(&json!({ "mode": wrong })), Mode::System);
+        }
         let _ = fs::remove_dir_all(&d);
     }
 
