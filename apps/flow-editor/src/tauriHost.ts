@@ -12,6 +12,7 @@ import type {
 import {
   type CheckoutOf,
   type FlowVersionFile,
+  type FolderSeen,
   type Host,
   HostError,
   type HostErrorKind,
@@ -117,8 +118,9 @@ export class TauriHost implements Host {
     text: string,
     mode: WriteMode,
     folder?: string,
+    seen?: FolderSeen,
   ): Promise<FlowVersionFile> {
-    return call("write_flow", { source, opened, id, version, text, mode, folder });
+    return call("write_flow", { source, opened, id, version, text, mode, folder, seen });
   }
 
   pickFolder(): Promise<string | null> {

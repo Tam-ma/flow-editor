@@ -126,6 +126,13 @@ export interface SourceEditor<Doc> {
    * values on by variable. The step then has `{ "$variable": id }` as the input's value.
    */
   variablesFor?(doc: Doc, id: string, name: string): { id: string; name: string }[];
+  /** What a variable the flow declares is called; undefined when it declares none of that id. */
+  variableName?(doc: Doc, id: string): string | undefined;
+  /**
+   * A number that input `name` of step `id` holds, as the file writes it, such as `30.0`; for a
+   * source that keeps its inputs somewhere else than in the step's `params`.
+   */
+  writtenInput?(doc: Doc, id: string, name: string): string | undefined;
   /** The outcomes step `id` can have, for a source where the catalog alone does not tell. */
   outcomes?(doc: Doc, id: string): string[];
   /** Where routes can leave a step from. */

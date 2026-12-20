@@ -13,9 +13,9 @@ It is not part of Tamma: it is not shipped in any Tamma product and users never 
 The definitions are moving to one repository, the flows checkout. Until a source's have moved, the
 editor opens them where they were, in the product's own repository (the **Lives in** column).
 
-One window shows the three sources as sections. Each source gets the full set of tools: a graph view
-and a JSON view kept in sync, live validation, dry, sandbox and replay runs with step-through,
-versions and diffs, and publish as a pull request.
+One window shows the three sources as sections. Each source gets a graph view and a JSON view kept in
+sync, live validation, and versions and diffs. Runs (dry, sandbox and replay, with step-through) and
+publishing as a pull request come to one source at a time, and Brain has neither yet.
 Across sources: a tier view (a job's Local, Lite and Full versions side by side), search, and
 where-used.
 

@@ -1,4 +1,10 @@
-import type { ActionCatalog, ContractFile, SourceAdapter, SourceId } from "@flow-editor/core";
+import {
+  type ActionCatalog,
+  type ContractFile,
+  readValue,
+  type SourceAdapter,
+  type SourceId,
+} from "@flow-editor/core";
 import {
   BRAIN_CONTRACT_FILES,
   brainCheckoutContract,
@@ -133,7 +139,7 @@ export function headOf(source: SourceDef, text: string): FileHead {
 /** The value of a file's text, or undefined. */
 export function parsed(text: string): unknown {
   try {
-    return JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+    return readValue(text);
   } catch {
     return undefined;
   }

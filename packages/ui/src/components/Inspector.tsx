@@ -197,6 +197,9 @@ function StepInspector(
   );
 }
 
+/** No step has such an id. */
+const SEVERAL = " ";
+
 function TargetSelect(props: {
   id: string;
   value: string | undefined;
@@ -205,15 +208,21 @@ function TargetSelect(props: {
   empty: string | null;
   onChange: (v: string | undefined) => void;
   label?: string;
+  /** The step the route is of, which it may lead back to. */
+  self?: string;
+  /** What it leads to when that is more than one step. */
+  several?: string | undefined;
 }) {
   const known = props.value === undefined || props.value === "" || props.ids.includes(props.value);
+  const self = props.value === props.self;
   return (
     <select
       id={props.id}
       aria-label={props.label}
-      value={props.value ?? ""}
+      value={props.several ? SEVERAL : (props.value ?? "")}
       onChange={(e) => props.onChange(e.target.value === "" ? undefined : e.target.value)}
     >
+      {props.several ? <option value={SEVERAL}>{props.several}</option> : null}
       {props.empty !== null || props.value === undefined || props.value === "" ? (
         <option value="">{props.empty ?? "(choose a step)"}</option>
       ) : null}
@@ -224,11 +233,25 @@ function TargetSelect(props: {
       ))}
       {props.end ? <option value="end">end (finish the flow)</option> : null}
       {!known && props.value !== "end" ? (
-        <option value={props.value}>{props.value} (missing)</option>
+        <option value={props.value}>
+          {props.value} ({self ? "this step" : "missing"})
+        </option>
       ) : null}
     </select>
   );
 }
+
+/** What the controls of one value can show. */
+const HOLDS: Partial<Record<StepField["control"]["type"], string>> = {
+  text: "string",
+  condition: "string",
+  enum: "string",
+  target: "string",
+  role: "string",
+  flow: "string",
+  integer: "number",
+  boolean: "boolean",
+};
 
 function StepFieldEditor(
   props: InspectorProps & {
@@ -253,6 +276,15 @@ function StepFieldEditor(
   const merge = `${id}:${field.path.join(".")}`;
   const set = (v: unknown, path = field.path) => put([...path], v, `${id}:${path.join(".")}`);
   const c = field.control;
+  const holds = HOLDS[c.type];
+  if (holds && value !== undefined && value !== null && typeof value !== holds) {
+    // Its own control would show nothing: what the file says is there as JSON.
+    return (
+      <Field id={fid} label={field.label} hint={field.hint}>
+        <JsonInput id={fid} value={value} onChange={(v) => set(v)} />
+      </Field>
+    );
+  }
   switch (c.type) {
     case "text":
       return (
@@ -350,6 +382,7 @@ function StepFieldEditor(
         <Field id={fid} label={field.label} hint={field.hint}>
           <TargetSelect
             id={fid}
+            self={id}
             value={str(value)}
             ids={props.ids}
             end={c.end}
@@ -424,6 +457,7 @@ function StepFieldEditor(
                 <TargetSelect
                   id={`${fid}-${i}-goto`}
                   label={`case ${i + 1} goto`}
+                  self={id}
                   value={str(cs.goto)}
                   ids={props.ids}
                   end
@@ -468,10 +502,12 @@ function StepFieldEditor(
                 <TargetSelect
                   id={`${fid}-${o}`}
                   label={`on ${o}`}
+                  self={id}
+                  several={several ? `${listed(several)}, side by side` : undefined}
                   value={str(on[o])}
                   ids={props.ids}
                   end={c.end ?? true}
-                  empty={several ? `${listed(several)}, side by side` : (c.unset ?? "(next)")}
+                  empty={c.unset ?? "(next)"}
                   onChange={(v) => set(v, [...field.path, o])}
                 />
               </div>
@@ -579,6 +615,8 @@ function StepFieldEditor(
             params={params}
             graph={props.graph}
             variables={(name) => props.editor.variablesFor?.(store.getState().doc, id, name) ?? []}
+            variableName={(v) => props.editor.variableName?.(store.getState().doc, v)}
+            written={(name) => props.editor.writtenInput?.(store.getState().doc, id, name)}
             issues={props.issues}
             onChange={(name, v) => set(v, [...field.path, name])}
           />
@@ -594,38 +632,26 @@ function StepFieldEditor(
           label={field.label}
           hint={roles.length ? `allowed: ${roles.join(", ")}` : "any role may run it"}
         >
-          <input
+          <TextInput
             id={fid}
-            type="text"
-            list={`${fid}-roles`}
-            value={str(value) ?? ""}
-            onChange={(e) => set(e.target.value, field.path)}
-            onBlur={(e) => e.target.value === "" && set(undefined)}
+            value={str(value)}
+            suggest={roles}
+            optional
+            onChange={(v) => set(v)}
           />
-          <datalist id={`${fid}-roles`}>
-            {roles.map((r) => (
-              <option key={r} value={r} />
-            ))}
-          </datalist>
         </Field>
       );
     }
     case "flow":
       return (
         <Field id={fid} label={field.label} hint={field.hint}>
-          <input
+          <TextInput
             id={fid}
-            type="text"
-            className="mono"
-            list={`${fid}-flows`}
-            value={str(value) ?? ""}
-            onChange={(e) => set(e.target.value)}
+            mono
+            value={str(value)}
+            suggest={props.flowIds ?? []}
+            onChange={(v) => set(v)}
           />
-          <datalist id={`${fid}-flows`}>
-            {(props.flowIds ?? []).map((f) => (
-              <option key={f} value={f} />
-            ))}
-          </datalist>
         </Field>
       );
     case "json":
@@ -897,7 +923,14 @@ function FlowPanel(
                 </button>
               </div>
               <Field id={`${base}-p-${name}-default`} label={`${name} default`}>
-                {type === "integer" || type === "number" ? (
+                {p.default !== undefined &&
+                typeof p.default !== (type === "integer" ? "number" : type) ? (
+                  <JsonInput
+                    id={`${base}-p-${name}-default`}
+                    value={p.default}
+                    onChange={(v) => set(["params", name, "default"], v)}
+                  />
+                ) : type === "integer" || type === "number" ? (
                   <NumberInput
                     id={`${base}-p-${name}-default`}
                     value={typeof p.default === "number" ? p.default : undefined}

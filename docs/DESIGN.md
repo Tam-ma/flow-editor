@@ -58,6 +58,8 @@ apps/flow-editor         (PR 2) the Tauri app: one window, three source sections
   The graph view and the JSON view both derive from the current document after every edit, so
   they cannot drift. Undo and redo keep document states. Typing in the JSON view re-parses; while
   the text does not parse, the graph keeps the last good state and the error shows at its line.
+  A text nested more than 200 levels deep is one of those (`MAX_DEPTH`): no runner reads it, and
+  whatever walks a value calls itself for each level.
 - **The graph opens fitted to its pane**, the whole flow visible, and fits again when the pane's size
   changes, unless the person has panned or zoomed since. Fit gives it back. It never goes below the
   zoom where the steps show their names: a flow too large for that opens at its first step, or at the
@@ -189,6 +191,9 @@ does not fetch.
   right one. An unpublished version's own file can be written over while its version is enough; a
   published version and any other file that is there cannot. The checks count the checkout's other
   unpublished versions as well, so the issues and Save say the same.
+- The flow's folder is read again for each save, and the saves of a flow go one after another. The
+  host writes only if the folder, and what is published, is then still as it was read
+  (`folder-changed`); if not, the version and its place in the history are worked out again.
 - Without git, a repository or `origin/main`, the state is **unknown**, never "new". The app says
   why, and saving over an existing file then asks every time. **Save as a new version** is the
   default answer.

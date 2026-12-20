@@ -101,7 +101,16 @@ const MAX_ZOOM = 1.6;
 /** The room kept around a fitted flow, on screen. */
 const PAD = 22;
 
-function subtitleOf(n: FlowNode, step: Record<string, unknown> | undefined): string {
+/** What a join waits for: Desktop's `mode` is of the step, and Brain's an input of it. */
+function joins(step: Record<string, unknown> | undefined): string {
+  const params = step?.params as { mode?: unknown } | null | undefined;
+  const mode = step?.mode ?? params?.mode ?? "all";
+  if (typeof mode !== "string") return "branches";
+  return /^waitany$/i.test(mode) ? "any" : /^waitall/i.test(mode) ? "all" : mode;
+}
+
+/** The second line of a step: what it does, in short. */
+export function subtitleOf(n: FlowNode, step: Record<string, unknown> | undefined): string {
   switch (n.kind) {
     case "action":
       return n.action ?? "(no action)";
@@ -120,7 +129,7 @@ function subtitleOf(n: FlowNode, step: Record<string, unknown> | undefined): str
     case "branch":
       return "on a condition";
     case "join":
-      return `waits for ${typeof step?.mode === "string" ? step.mode : "all"}`;
+      return `waits for ${joins(step)}`;
     case "parallel":
       return "runs branches at once";
     default:

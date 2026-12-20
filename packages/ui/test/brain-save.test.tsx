@@ -182,9 +182,11 @@ describe("Elsa's number of a file the app saves", () => {
     click("new-version");
     await shows("1.1.1");
     edit((t) => t.replace('"tamma:flowVersion": "1.1.1"', '"tamma:flowVersion": "1.2.0"'));
+    name("Ours");
     const write = host.writeFlow.bind(host);
     const theirs = read("flows/sample-build/1.1.0.json")
       .replace('"tamma:flowVersion": "1.1.0"', '"tamma:flowVersion": "1.1.1"')
+      .replace('"name": "Sample Build"', '"name": "Theirs"')
       .replace(/^ {2}"version": 2,$/m, '  "version": 3,');
     let writes = 0;
     host.writeFlow = (...args) => {

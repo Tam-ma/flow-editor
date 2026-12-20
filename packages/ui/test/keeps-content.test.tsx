@@ -37,7 +37,8 @@ beforeAll(() => {
 afterEach(cleanup);
 
 interface Made {
-  adapter: SourceAdapter<never>;
+  // biome-ignore lint/suspicious/noExplicitAny: each source has its own document type
+  adapter: SourceAdapter<any>;
   catalog: ActionCatalog;
   text: string;
 }
@@ -193,7 +194,7 @@ describe("a text with line breaks, in a field that usually has one line", () => 
     const { store, was, now } = show(desktop, null, (d) => {
       d.triggers["project-opened"] = { outcomes: ["a, b", " c"] };
     });
-    const field = screen.getAllByLabelText("Expects outcomes")[0] as HTMLInputElement;
+    const field = screen.getAllByLabelText("Expects outcomes")[1] as HTMLInputElement;
     await userEvent.click(field);
     await userEvent.tab();
     expect(store.getState().text).toBe(was);
