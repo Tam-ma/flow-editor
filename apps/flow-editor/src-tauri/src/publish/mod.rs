@@ -27,14 +27,18 @@ use tools::{Finder, Missing};
 /// The folders of the flows repository, and why one takes no flows from here for now. None of the
 /// flows in a publish may be from a folder that is on hold.
 const HOLDS: [(&str, Option<&str>); 4] = [
-    ("shared", None),
-    ("local", None),
+    ("shared", Some(NO_CHECKS)),
+    ("local", Some(NO_CHECKS)),
     ("lite", None),
     (
         "brain",
         Some("Publishing Brain flows is on hold for now: the products are not ready for new versions."),
     ),
 ];
+
+/// The flows repository's check refuses a flow of a folder without a product to check it with.
+const NO_CHECKS: &str =
+    "Publishing Desktop's flows is on hold for now: the products have no checks for these flows yet.";
 
 fn hold(folder: &str) -> Option<&'static str> {
     HOLDS.iter().find(|(name, _)| *name == folder)?.1

@@ -546,7 +546,8 @@ address, but it may quote a flow.
 
 **Holds.** `HOLDS` in `publish/mod.rs` has a line for each folder of the flows repository: nothing,
 or the reason why it takes no new versions for now, which the app shows. One flow of a folder on
-hold holds the whole publish. Brain is on hold.
+hold holds the whole publish. Brain is on hold, and so are Desktop's two folders, `shared` and
+`local`: the flows repository has no product checks for them yet and refuses them.
 
 **Afterwards** GitHub tells of the pull request (checks, review, merged) and, for each product, of
 its staging and its production: the version in use is that of the newest deploy that worked, and the
