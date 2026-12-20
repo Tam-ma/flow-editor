@@ -329,6 +329,8 @@ export function App(props: {
   /** What the panel beside the graph shows. */
   const [side, setSide] = useState<"inspector" | "run">("inspector");
   const [notes, setNotes] = useState<Note[]>([]);
+  /** Why the flows could not be listed, until they are: it cannot be put away. */
+  const [listError, setListError] = useState<string | null>(null);
   const [dupOpen, setDupOpen] = useState(false);
   /** What is asked, one after another: two saves may both have to ask. */
   const [questions, setQuestions] = useState<Question[]>([]);
@@ -561,6 +563,7 @@ export function App(props: {
     const live = () => at === epoch.current && seq === refreshSeq.current;
     if (!chosenAny) {
       setListing(null);
+      setListError(null);
       setLoading(false);
       return;
     }
@@ -576,7 +579,7 @@ export function App(props: {
       await adopt();
       if (!live()) return;
       setListing(list);
-      setNotes((all) => dropNotes(all, ["list"]));
+      setListError(null);
       const t: Record<string, Heading> = {};
       await Promise.all(
         list.flows.map(async (e) => {
@@ -595,7 +598,7 @@ export function App(props: {
       if (live()) setHeadings(t);
     } catch (e) {
       await adopt();
-      if (live()) error(`Could not list flows: ${failure(e)}`, "list");
+      if (live()) setListError(`Could not list flows: ${failure(e)}`);
     } finally {
       if (live()) setLoading(false);
     }
@@ -656,6 +659,8 @@ export function App(props: {
     setChosen(null);
     // What was said of the source left behind no longer holds; of saving and settings, it does.
     setNotes((all) => dropNotes(all, (n) => !isSave(n) && n.about !== "settings"));
+    // Its own listing is read next, and says whether that fails.
+    setListError(null);
   };
 
   /** Opens a session: of the drafts of its flow, it is now the one seen last. */
@@ -1590,7 +1595,7 @@ export function App(props: {
     return contract.ownCopies.filter((c) => by.includes(c.file));
   })();
   /** The flows of the folder could not be listed. */
-  const listFailed = notes.some((n) => n.about === "list" && n.level === "error");
+  const listFailed = listError !== null;
   /** A folder that is missing or cannot be read, in a word for the sidebar. */
   const folderWord = !chosenAny
     ? settings
@@ -1637,6 +1642,21 @@ export function App(props: {
                 </span>
               </>
             ),
+            action: {
+              label: "Read again",
+              run: () => setListTick((n) => n + 1),
+              disabled: loading,
+            },
+          },
+        ]
+      : []),
+    ...(listError !== null
+      ? [
+          {
+            key: "list",
+            level: "error" as const,
+            testId: "list-error",
+            text: listError,
             action: {
               label: "Read again",
               run: () => setListTick((n) => n + 1),
