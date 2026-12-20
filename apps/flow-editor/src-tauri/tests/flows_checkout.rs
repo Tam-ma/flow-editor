@@ -842,7 +842,13 @@ fn opens_the_pre_releases_of_lites_old_packs() {
     p.write("sample-pack", "2.1.0-rc.1", "x", WriteMode::Create, None)
         .unwrap();
     assert!(pack.join("pack-2.1.0-rc.1.json").is_file());
-    for bad in ["2.0.0-", "2.0.0-rc..1", "2.0.0-rc/1", "2.0.0+1", "2.0.0-rc.01"] {
+    for bad in [
+        "2.0.0-",
+        "2.0.0-rc..1",
+        "2.0.0-rc/1",
+        "2.0.0+1",
+        "2.0.0-rc.01",
+    ] {
         let e = p.write("sample-pack", bad, "x", WriteMode::Create, None);
         assert_eq!(kind(e), ErrorKind::Invalid, "{bad}");
     }
@@ -933,7 +939,10 @@ fn runs_no_program_the_checkout_names() {
     let listed = p.list().unwrap();
     assert_eq!(listed.published.why, None);
     let at = listed.published.revision.unwrap();
-    assert_eq!(p.read_published("sample-pack", "1.0.0", &at).unwrap(), "old\n");
+    assert_eq!(
+        p.read_published("sample-pack", "1.0.0", &at).unwrap(),
+        "old\n"
+    );
     p.write("sample-pack", "1.1.0", "newer", WriteMode::Replace, None)
         .unwrap();
     assert!(!marker.exists(), "a program of the checkout ran");

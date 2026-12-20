@@ -8,13 +8,15 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+/// A version's number, when it is written as semver writes it.
+fn number(part: &str) -> Option<u64> {
+    let written = part.bytes().all(|b| b.is_ascii_digit());
+    let padded = part.len() > 1 && part.starts_with('0');
+    (written && !padded).then(|| part.parse().ok()).flatten()
+}
+
 /// `major.minor.patch`, each a number written as semver writes it.
 pub fn semver(v: &str) -> Option<(u64, u64, u64)> {
-    let number = |part: &str| {
-        let written = part.bytes().all(|b| b.is_ascii_digit());
-        let padded = part.len() > 1 && part.starts_with('0');
-        (written && !padded).then(|| part.parse().ok()).flatten()
-    };
     let mut it = v.split('.');
     let parsed = (
         number(it.next()?)?,
@@ -24,13 +26,56 @@ pub fn semver(v: &str) -> Option<(u64, u64, u64)> {
     it.next().is_none().then_some(parsed)
 }
 
-/// Semver order; anything that is not semver sorts after, by text.
+/// [`semver`], or one with a pre-release (`2.0.0-rc.1`), as Lite's versions may have.
+pub fn semver_or_pre(v: &str) -> Option<((u64, u64, u64), &str)> {
+    let Some((core, pre)) = v.split_once('-') else {
+        return semver(v).map(|core| (core, ""));
+    };
+    let valid = |id: &str| {
+        !id.is_empty()
+            && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            && (!id.bytes().all(|b| b.is_ascii_digit()) || number(id).is_some())
+    };
+    pre.split('.')
+        .all(valid)
+        .then(|| semver(core).map(|core| (core, pre)))
+        .flatten()
+}
+
+/// Semver order, a pre-release before its release; anything that is not semver sorts after, by
+/// text.
 pub fn compare_versions(a: &str, b: &str) -> Ordering {
-    match (semver(a), semver(b)) {
-        (Some(x), Some(y)) => x.cmp(&y),
+    match (semver_or_pre(a), semver_or_pre(b)) {
+        (Some((x, p)), Some((y, q))) => x.cmp(&y).then_with(|| match (p, q) {
+            ("", "") => Ordering::Equal,
+            ("", _) => Ordering::Greater,
+            (_, "") => Ordering::Less,
+            _ => compare_pre(p, q),
+        }),
         (Some(_), None) => Ordering::Less,
         (None, Some(_)) => Ordering::Greater,
         (None, None) => a.cmp(b),
+    }
+}
+
+/// Word by word: numbers by value and before text, and the shorter first when it starts the other.
+fn compare_pre(a: &str, b: &str) -> Ordering {
+    let (mut xs, mut ys) = (a.split('.'), b.split('.'));
+    loop {
+        let order = match (xs.next(), ys.next()) {
+            (None, None) => return Ordering::Equal,
+            (None, _) => Ordering::Less,
+            (_, None) => Ordering::Greater,
+            (Some(x), Some(y)) => match (number(x), number(y)) {
+                (Some(x), Some(y)) => x.cmp(&y),
+                (Some(_), None) => Ordering::Less,
+                (None, Some(_)) => Ordering::Greater,
+                (None, None) => x.cmp(y),
+            },
+        };
+        if order != Ordering::Equal {
+            return order;
+        }
     }
 }
 
@@ -317,7 +362,7 @@ fn read_if_there(root: &Path, path: &Path) -> Result<Option<String>, HostError> 
 }
 
 /// The most a file read here may hold, and a definition written: what a flow store takes.
-const LIMIT: u64 = 4 * 1024 * 1024;
+pub const LIMIT: u64 = 4 * 1024 * 1024;
 
 /// The text of a regular file of at most [`LIMIT`]. Anything else (a folder, a pipe, a
 /// device) is refused before it is opened: opening or reading one may never end.
@@ -351,12 +396,14 @@ pub enum WriteMode {
 }
 
 /// Writes a definition's text, byte for byte, making its folders. `relative` is the file from the
-/// root (canonical). Returns its path.
+/// root (canonical). `last` is asked just before the file is made or replaced, and its refusal
+/// leaves everything as it was. Returns the file's path.
 pub fn write_file(
     root: &Path,
     relative: &Path,
     text: &str,
     mode: WriteMode,
+    last: &dyn Fn() -> Result<(), HostError>,
 ) -> Result<PathBuf, HostError> {
     let (dir, name) = split(relative)?;
     if text.len() as u64 > LIMIT {
@@ -387,25 +434,29 @@ pub fn write_file(
         Err(e) => return Err(io_error(e, &file)),
     }
     match mode {
-        WriteMode::Create => write_new(&file, text).map_err(|e| {
-            if e.kind() == io::ErrorKind::AlreadyExists {
-                HostError::new(
-                    ErrorKind::Exists,
-                    format!("{} already exists", file.display()),
-                )
-            } else {
-                io_error(e, &file)
-            }
-        })?,
+        WriteMode::Create => {
+            last()?;
+            write_new(&file, text).map_err(|e| {
+                if e.kind() == io::ErrorKind::AlreadyExists {
+                    HostError::new(
+                        ErrorKind::Exists,
+                        format!("{} already exists", file.display()),
+                    )
+                } else {
+                    io_error(e, &file)
+                }
+            })?;
+        }
         WriteMode::Replace | WriteMode::ReplaceUnchecked => {
             let name = name.to_string_lossy();
             let temp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
             let _ = fs::remove_file(&temp);
             write_new(&temp, text)
-                .and_then(|()| fs::rename(&temp, &file))
-                .map_err(|e| {
+                .map_err(|e| io_error(e, &file))
+                .and_then(|()| last())
+                .and_then(|()| fs::rename(&temp, &file).map_err(|e| io_error(e, &file)))
+                .inspect_err(|_| {
                     let _ = fs::remove_file(&temp);
-                    io_error(e, &file)
                 })?;
         }
     }
@@ -499,7 +550,11 @@ mod tests {
         text: &str,
         mode: WriteMode,
     ) -> Result<PathBuf, HostError> {
-        place(source, root)?.write(id, version, text, mode, None)
+        Ok(PathBuf::from(
+            place(source, root)?
+                .write(id, version, text, mode, None)?
+                .path,
+        ))
     }
 
     #[test]
