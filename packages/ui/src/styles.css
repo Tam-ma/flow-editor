@@ -1676,6 +1676,12 @@ textarea.bad {
   z-index: 6 !important;
 }
 
+/* The ring of a step's name lies over the step's own marks too, such as how it changed. */
+.step .step-id:focus-visible {
+  position: relative;
+  z-index: 1;
+}
+
 /* Around the dot, not the larger area to press, which reaches under the words of a route. */
 .port-dot:focus-visible {
   outline-offset: calc((var(--dot-size) - var(--hit)) / 2 + 2px * var(--grow, 1));
