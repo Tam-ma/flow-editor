@@ -294,7 +294,7 @@ export interface ValidationContext {
   shipped?: string;
   /**
    * Every published version of the flow there is, when they are known, `shipped` among them: for
-   * rules that look further back than the last one.
+   * rules that look further back than the last one. Empty when there is none, so it is new.
    */
   published?: readonly unknown[];
   /**

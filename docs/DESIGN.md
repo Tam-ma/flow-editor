@@ -496,10 +496,77 @@ own .NET tests, and a run that did not check everything is an error, never a pas
 
 ## Publish
 
-Publish writes the definition (and, for a major bump, the caller updates the owner accepts) to a
-new branch in the source's checkout, runs that repo's own tests for flows, commits, pushes, and
-opens a PR with the diff, the required-bump reasoning, the changelog note and the validation
-report. Review and merge-when-green happen there as usual; the editor never merges.
+Publishing opens a pull request in the flows repository, for every source. Nothing is opened in a
+product's repository. Review, merge and deploy happen there; the editor never merges.
+
+The window has no way to it yet: what follows is built and tested, and the page can call none of it.
+
+**The page's part** (`packages/ui/src/publish`) says what is wrong before anything runs. `rules.ts`
+has no rules of its own: it asks the source's adapter, with every published version as `origin/main`
+has it, so the bump, the notes and what a Lite playbook must say are the ones that the editor and
+the Versions view show. Other drafts do not count, since `main` does not have them. Other drafts can
+come along (`candidates.ts`). The pull request is then named for the first flow; its text has the
+note of each flow, that one first, and lists every file. `session.ts` follows a publish, and
+`progress.ts` reads what GitHub says of it.
+
+**The host** (`src-tauri/src/publish`) does the rest, one publish at a time:
+
+1. **Look for the programs:** git 2.32 or newer, `gh`, Python 3.10 or newer and Node; also Rust for
+   Lite and .NET for Brain, whose products are built for the checks. An app opened from the Finder
+   has no shell's `PATH`, so each is looked for where its installers put it as well. What is missing
+   is named.
+2. **Sign in** with the person's own `gh`, which git uses as well. The app never reads, keeps or
+   logs a token. The checkout's `origin` must be the flows repository at github.com, and the account
+   must be allowed to push there.
+3. **Fetch `main`** into a repository of its own, in a temporary folder, and put the chosen files
+   on it. The person's flows checkout is only read: its branch, index, stash, files and fetched
+   state stay as they are. A version that `main` has already is refused. When its pull request is
+   open with the same files and the same commit on its branch, that one is shown instead.
+4. **Run the flows repository's own check**, as it is on `main`. The products it needs are cloned by
+   the host, straight from GitHub, at two commits: the released one and `main`. A product checkout
+   of the person's is not used. Only a full check without a problem goes on, and only when it was
+   done with those commits and with the very files chosen, by their SHA-256. The commit is then made
+   from the texts in memory, and git is asked what is in it. A problem is shown under its file, and
+   a check that could not do everything is no pass.
+5. **Ask.** The plan has the account, the repository, the author, the branch, the commit, the files,
+   the title, the whole text, the products' commits, and other open pull requests with the same
+   files. Nothing has been sent until the person says yes, and a yes is to one question only: when
+   `main` moved or another account is signed in, it asks anew.
+6. **Push** one new branch and **open** the pull request. The push can only make the branch: one
+   that is there already is never moved. The account is read again right before. When no pull request
+   comes of it, the branch is removed, if it is still at the commit that was pushed.
+
+**Git is told everything.** In every repository of a publish it reads neither the person's nor the
+computer's settings, runs no hook and no filter, and follows no redirect. Right before each contact
+git itself is asked which address it would use, for reading and for sending, since a setting such as
+`pushInsteadOf` can change it.
+
+**What may stay behind** is noted on this computer before the push, and the note goes once GitHub is
+known to have a pull request or no branch. When an answer is missing, GitHub is asked what is there.
+A note that is left is a publish to finish: open its pull request, after another yes, or remove its
+branch. A cancel, a failure and the end of the app stop every program it started and delete the
+temporary folder. Once the branch is being sent the app waits at most 30 seconds for the end, and 5
+more to stop.
+
+**The log** of a check stays on this computer. Sign-ins and what follows a `?` are cut out of every
+address, but it may quote a flow.
+
+**Holds.** `HOLDS` in `publish/mod.rs` has a line for each folder of the flows repository: nothing,
+or the reason why it takes no new versions for now, which the app shows. One flow of a folder on
+hold holds the whole publish. Brain is on hold, and so are Desktop's two folders, `shared` and
+`local`: the flows repository has no product checks for them yet and refuses them.
+
+**Afterwards** GitHub tells of the pull request (checks, review, merged) and, for each product, of
+its staging and its production: the version in use is that of the newest deploy that worked, and the
+last deploy is named beside it. This comes from GitHub's deployments and from the report of the
+deploy run. A Lite version is in use only when the whole run has ended, for that waits until the
+gateway has read it. The report of a run that ended is fetched once for each attempt. What GitHub
+does not say, or says in two ways, is "not known", with the reason and the run. It is asked every
+minute, or every 20 seconds during a deploy, and no more when nothing will change.
+
+The tests publish to bare repositories in a folder, with a made-up `gh` and a made-up check
+(`src-tauri/tests/publish`). They never reach GitHub. Two more, which only run when named, read from
+the real one with the app's own code, as far as the question.
 
 ## Across sources
 
@@ -645,8 +712,8 @@ by tests with made-up flows.
 4. **Versions:** history, graph and JSON diff between any two versions, required bump with
    reasons, changelog, rollback, callers and their updates, product release matrix (built); then
    runs per version.
-5. **Publish:** branch, tests, PR with diff and report; caller range updates; installers for
-   macOS and Windows built in CI.
+5. **Publish:** the flows repository's checks, a PR there, and where each version is in use; caller
+   range updates; installers for macOS and Windows built in CI.
 6. **Across sources:** workspace index, cross-source search, where-used, tier view.
 7. **Lite source:** pack adapter, catalog, offline workerd runner, publish to the flows repository.
 8. **Brain source:** Elsa adapter, checks, versions and CLI (built); then the client for Tamma's

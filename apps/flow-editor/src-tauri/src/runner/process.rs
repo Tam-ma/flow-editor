@@ -73,9 +73,10 @@ pub const LIMITS: Limits = Limits {
 /// All that a program gets of the editor's own environment: where programs are, and where the
 /// person's and the temporary files go. What else is there, such as a token, stays here.
 #[cfg(not(windows))]
-const ENVIRONMENT: &[&str] = &["PATH", "HOME", "TMPDIR"];
+pub(crate) const ENVIRONMENT: &[&str] = &["PATH", "HOME", "TMPDIR"];
 #[cfg(windows)]
-const ENVIRONMENT: &[&str] = &["PATH", "USERPROFILE", "LOCALAPPDATA", "TEMP", "SYSTEMROOT"];
+pub(crate) const ENVIRONMENT: &[&str] =
+    &["PATH", "USERPROFILE", "LOCALAPPDATA", "TEMP", "SYSTEMROOT"];
 
 /// What to start. The arguments go to the program as they are: there is no shell.
 pub struct Spec {
