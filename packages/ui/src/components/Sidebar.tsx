@@ -211,7 +211,9 @@ export function Sidebar(props: {
           ) : null}
           {!props.loading && shown.length === 0 ? (
             <li className="muted small pad">
-              {`No ${props.words.file}${props.flows.length ? " matches." : "s in this folder."}`}
+              {props.folder
+                ? `No ${props.words.file}s to show yet.`
+                : `No ${props.words.file}${props.flows.length ? " matches." : "s in this folder."}`}
             </li>
           ) : null}
           {groups.map((g) => (
