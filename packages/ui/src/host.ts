@@ -64,6 +64,9 @@ export interface Panels {
   inspector: boolean;
 }
 
+/** The colours of the window: light, dark, or as the system has it. */
+export type Mode = "light" | "dark" | "system";
+
 /** What a folder is chosen as: the one flows checkout, or a source's product checkout. */
 export type CheckoutOf = SourceId | "flows";
 
@@ -74,6 +77,8 @@ export interface Settings {
   checkouts: Partial<Record<SourceId, string>>;
   /** Both are open until one is closed. */
   panels?: Panels;
+  /** As the system until the owner chooses. */
+  mode?: Mode;
 }
 
 /** The sources that have a product checkout, or will. */
@@ -91,6 +96,7 @@ export function settingsOf(raw: unknown): Settings {
   const kept = obj(s.checkouts);
   const panels = obj(s.panels);
   const flows = path(s.flows);
+  const mode = (["light", "dark", "system"] as const).find((m) => m === s.mode);
   const checkouts: Settings["checkouts"] = {};
   for (const id of CHECKOUT_SOURCES) {
     const root = path(kept[id]);
@@ -100,6 +106,7 @@ export function settingsOf(raw: unknown): Settings {
     ...(flows !== undefined ? { flows } : {}),
     checkouts,
     panels: { sidebar: panels.sidebar !== false, inspector: panels.inspector !== false },
+    ...(mode ? { mode } : {}),
   };
 }
 
@@ -157,6 +164,8 @@ export interface Host {
   setCheckout(what: CheckoutOf, folder: string): Promise<Settings>;
   /** Keeps which side panels are open in the settings. */
   savePanels(panels: Panels): Promise<void>;
+  /** Keeps the colours chosen in the settings, and gives them to the window and its dialogs. */
+  saveMode(mode: Mode): Promise<void>;
   /** The contract files (schemas and catalog, by fixed names) of the source's product checkout. */
   readContract(source: SourceId): Promise<ContractFile[]>;
   /** The source's flows, where they are, and what is published. */

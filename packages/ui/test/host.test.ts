@@ -370,4 +370,14 @@ describe("the settings file, which a person may have edited", () => {
       inspector: true,
     });
   });
+
+  it("keeps the colours chosen, and no others", async () => {
+    for (const mode of ["light", "dark", "system"] as const)
+      expect(settingsOf({ ...whole, mode })).toEqual({ ...whole, mode });
+    for (const mode of ["sepia", "", 1, null])
+      expect(settingsOf({ ...whole, mode })).toEqual(whole);
+    const h = host();
+    await h.saveMode("dark");
+    expect((await h.loadSettings()).mode).toBe("dark");
+  });
 });

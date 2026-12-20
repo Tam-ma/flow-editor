@@ -1,11 +1,12 @@
 import type { SourceId } from "@flow-editor/core";
 import { Fragment, useState } from "react";
-import type { CheckoutOf, Listing, Settings } from "../host.ts";
+import type { CheckoutOf, Listing, Mode, Settings } from "../host.ts";
 import type { FilePart, SourceDef } from "../sources.ts";
 import type { EditorStore } from "../store.ts";
 import { useEditorState } from "../useStore.ts";
 import { Checkouts } from "./Checkouts.tsx";
 import { KIND_INFO } from "./kinds.tsx";
+import { ModePick } from "./ModePick.tsx";
 
 export interface FlowListItem {
   id: string;
@@ -108,6 +109,8 @@ export function Sidebar(props: {
   /** Nothing here can be used for now. */
   inert?: boolean;
   onChangeCheckout: (what: CheckoutOf) => void;
+  mode: Mode;
+  onMode: (mode: Mode) => void;
   onOpen: (id: string, part?: PartAt) => void;
   // biome-ignore lint/suspicious/noExplicitAny: any source's document
   store: EditorStore<any> | null;
@@ -137,7 +140,8 @@ export function Sidebar(props: {
         <span className="brand-mark" aria-hidden>
           ⟡
         </span>
-        Tamma Flow Editor
+        <span className="brand-name">Tamma Flow Editor</span>
+        <ModePick mode={props.mode} onMode={props.onMode} />
       </div>
       <div className="side-section">
         <h4>Sources</h4>

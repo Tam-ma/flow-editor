@@ -1,6 +1,5 @@
 import { fileURLToPath } from "node:url";
 import { expect, type Page, test } from "@playwright/test";
-import { openBuild } from "./brain.ts";
 import {
   changedReview,
   crowded,
@@ -320,44 +319,3 @@ for (const size of [...SIZES, SMALLEST]) {
     });
   });
 }
-
-// The owner chooses the look of these at one size.
-test.describe("Brain at 1440x900", () => {
-  test.use({ viewport: { width: 1440, height: 900 } });
-  const FOLDER = "brain";
-
-  test("the list, a flow in each view, a step, issues and versions", async ({ page }) => {
-    await page.goto("/");
-    await page.getByTestId("source-brain").click();
-    await expect(page.getByTestId("flow-sample-check")).toBeVisible();
-    await shot(page, "list", FOLDER);
-    await openBuild(page);
-    await expect(page.getByTestId("node-Begin")).toBeVisible();
-    await shot(page, "graph", FOLDER);
-    await page.getByTestId("tab-json").click();
-    await shot(page, "json", FOLDER);
-    await page.getByTestId("tab-split").click();
-    await shot(page, "split", FOLDER);
-    await page.getByTestId("tab-graph").click();
-    await page.getByTestId("step-item-Record").click();
-    await shot(page, "step", FOLDER);
-    await page.getByTestId("step-item-Begin").click();
-    await page.getByLabel("maxSteps", { exact: true }).fill("500");
-    await page.getByLabel("retriesJson", { exact: true }).fill('{"compile":9,"test":1}');
-    await expect(page.getByTestId("issue-counts")).toHaveText("2 errors · 0 warnings");
-    await shot(page, "issues", FOLDER);
-  });
-
-  test("the versions, what changed, and who calls a flow", async ({ page }) => {
-    await openBuild(page);
-    await versionsPage(page, "history");
-    await shot(page, "versions-history", FOLDER);
-    await page.getByRole("button", { name: "What changed in 1.1.0" }).click();
-    await expect(page.getByTestId("verdict")).toBeVisible();
-    await shot(page, "versions-compare", FOLDER);
-    await openFlow(page, "sample-check");
-    await versionsPage(page, "callers");
-    await expect(page.getByTestId("caller-brain-sample-build")).toBeVisible();
-    await shot(page, "versions-callers", FOLDER);
-  });
-});

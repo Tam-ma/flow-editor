@@ -57,6 +57,9 @@ pnpm app           # the Tauri app (needs Rust; see below)
 ⌘B hides the sidebar and ⇧⌘B the inspector (Ctrl+B and Ctrl+Shift+B on Windows), to give the graph
 and the JSON the room.
 
+The app is light or dark: as the system, or as picked at the top right of the sidebar, which it
+remembers. See [Light and dark](docs/DESIGN.md#light-and-dark).
+
 The **Run** tab beside the inspector runs the open flow, unsaved edits included: a dry run against a
 project you pick, a sandbox run in a new empty folder, or a replay of a recorded run, with
 breakpoints and steps. It needs a runner: the one built in the source's checkout, or a program you

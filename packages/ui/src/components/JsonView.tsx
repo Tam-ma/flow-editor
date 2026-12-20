@@ -1,12 +1,6 @@
 import { defaultKeymap, indentWithTab } from "@codemirror/commands";
 import { json } from "@codemirror/lang-json";
-import {
-  bracketMatching,
-  defaultHighlightStyle,
-  foldGutter,
-  indentOnInput,
-  syntaxHighlighting,
-} from "@codemirror/language";
+import { bracketMatching, foldGutter, indentOnInput } from "@codemirror/language";
 import { type Diagnostic, lintGutter, setDiagnostics } from "@codemirror/lint";
 import { Compartment, EditorSelection, EditorState, type Text } from "@codemirror/state";
 import {
@@ -21,6 +15,7 @@ import { type LocatedIssue, pointerAt } from "@flow-editor/core";
 import { useEffect, useLayoutEffect, useRef } from "react";
 import type { EditorStore } from "../store.ts";
 import { useEditorState } from "../useStore.ts";
+import { codeTheme } from "./codeTheme.ts";
 
 /** The document position of a 1-based line and column, clamped to the text. */
 function offsetAt(doc: Text, line: number, column: number): number {
@@ -44,17 +39,6 @@ function diagnostics(doc: Text, issues: LocatedIssue[]): Diagnostic[] {
       };
     });
 }
-
-const theme = EditorView.theme({
-  "&": { height: "100%", fontSize: "12.5px", backgroundColor: "#fff" },
-  ".cm-scroller": {
-    fontFamily: "var(--mono)",
-    lineHeight: "1.55",
-  },
-  ".cm-gutters": { backgroundColor: "#f7f8fa", borderRight: "1px solid #e3e7ee", color: "#8a94a6" },
-  ".cm-activeLine": { backgroundColor: "#f3f6fc" },
-  ".cm-activeLineGutter": { backgroundColor: "#e9eef8" },
-});
 
 /**
  * The flow's JSON in CodeMirror, with lint markers at each issue's line and column. Typing
@@ -88,11 +72,10 @@ export function JsonView(props: {
           indentOnInput(),
           bracketMatching(),
           highlightActiveLine(),
-          syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
           json(),
           keymap.of([indentWithTab, ...defaultKeymap]),
           EditorState.tabSize.of(2),
-          theme,
+          codeTheme,
           readOnly.current.of(EditorState.readOnly.of(store.getState().readOnly !== null)),
           EditorView.lineWrapping,
           EditorView.contentAttributes.of({

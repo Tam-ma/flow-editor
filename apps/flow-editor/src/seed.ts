@@ -69,3 +69,6 @@ export function versionsHost(): MemoryHost {
     published,
   });
 }
+
+/** An in-memory host where nothing is chosen yet, as the app starts the first time. */
+export const emptyHost = (): MemoryHost => new MemoryHost();

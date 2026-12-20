@@ -40,11 +40,13 @@ import {
   type Host,
   HostError,
   type Listing,
+  type Mode,
   type Panels,
   type Settings,
   type WriteMode,
 } from "./host.ts";
 import { isShortcut } from "./keys.ts";
+import { useMode } from "./mode.ts";
 import { RunMarksContext, SimulatedBadge } from "./run/marks.tsx";
 import { RunGoing } from "./run/RunGoing.tsx";
 import { RunPanel, runsAs } from "./run/RunPanel.tsx";
@@ -313,6 +315,10 @@ export function App(props: {
   /** The panels as chosen here; as the settings have them until then. */
   const [chosenPanels, setChosenPanels] = useState<Panels | null>(null);
   const panels = chosenPanels ?? settings?.panels ?? BOTH_OPEN;
+  /** The colours as chosen here; as the settings have them until then. */
+  const [chosenMode, setChosenMode] = useState<Mode | null>(null);
+  const mode = chosenMode ?? (settings ? (settings.mode ?? "system") : undefined);
+  useMode(mode);
   /** The checkout the source's flows are in. */
   const checkout = listing?.place.checkout;
   /** Whether any checkout is chosen that may hold the source's flows. */
@@ -1222,6 +1228,14 @@ export function App(props: {
     [host, panels, error],
   );
 
+  const pickMode = useCallback(
+    (next: Mode) => {
+      setChosenMode(next);
+      host.saveMode(next).catch((e) => error(`The colours are not remembered: ${failure(e)}`));
+    },
+    [host, error],
+  );
+
   // Keyboard: the side panels, with or without a flow open.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -1426,6 +1440,8 @@ export function App(props: {
         loading={loading}
         onChangeCheckout={(what) => void changeCheckout(what)}
         onOpen={openFlow}
+        mode={mode ?? "system"}
+        onMode={pickMode}
         store={store}
         hidden={!panels.sidebar}
       />
