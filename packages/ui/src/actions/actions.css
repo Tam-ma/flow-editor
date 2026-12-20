@@ -465,8 +465,19 @@
   gap: 2px 10px;
 }
 
+.ap-named {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .ap-name {
   font-weight: 600;
+}
+
+.ap-named .raw-name {
+  color: var(--text-2);
 }
 
 .ap-takes {
