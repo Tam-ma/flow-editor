@@ -71,4 +71,13 @@ describe("messages", () => {
     render(<MessageList messages={messages.slice(0, 1)} />);
     expect(screen.queryAllByTestId("problems-more")).toHaveLength(1);
   });
+
+  it("keeps a note that all went well out of the list: it shows above the work, when first", () => {
+    const ok: Message = { key: "folder", level: "ok", text: "Desktop folder: /x", testId: "ok" };
+    render(<MessageBar messages={[messages[2] as Message, ok]} onMore={() => {}} />);
+    expect(screen.queryByRole("button", { name: /more below/ })).toBeNull();
+    render(<MessageList messages={[messages[2] as Message, ok]} />);
+    expect(screen.queryByTestId("problems-more")).toBeNull();
+    expect(screen.queryByTestId("ok")).toBeNull();
+  });
 });
