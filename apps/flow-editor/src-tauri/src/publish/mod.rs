@@ -5,6 +5,7 @@
 //! only read. Nothing is sent before the person has seen what it is and said yes. GitHub is asked
 //! and told through the person's own `gh`: the app never reads, keeps or logs a token.
 
+mod check;
 mod hub;
 mod job;
 mod left;
