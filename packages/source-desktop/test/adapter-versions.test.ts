@@ -168,7 +168,11 @@ describe("the versions of a Desktop flow", () => {
       "utf8",
     )
       .replace(/"title": "[^"]*"/, '"title": "Caf\\u00e9"')
-      .replace('"max_depth": 1', '"max_depth": 9007199254740993');
+      // Where Desktop takes it: no floor holds it.
+      .replace(
+        '"skip_if_completed_within_secs": 60',
+        '"skip_if_completed_within_secs": 9007199254740993',
+      );
     const odd = desktopAdapter.parse(text).doc as DesktopDoc;
 
     it("in a rollback", () => {

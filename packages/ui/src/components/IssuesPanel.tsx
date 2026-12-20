@@ -33,6 +33,8 @@ export function IssuesPanel(props: {
   /** The engine the problems are found for, when it is not the one in use today. */
   checkedFor?: EngineChoice;
   onPick: (issue: LocatedIssue) => void;
+  /** Out of reach, behind a panel that is open over it. */
+  inert?: boolean;
 }) {
   const rows = listed(props.messages ?? []);
   const said = rows.length > 0;
@@ -52,6 +54,7 @@ export function IssuesPanel(props: {
       data-testid="issues"
       id={PROBLEMS}
       tabIndex={-1}
+      inert={props.inert}
     >
       <header className="issues-head">
         <h3>Problems</h3>

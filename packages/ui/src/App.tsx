@@ -74,6 +74,7 @@ import {
   sourceOf,
 } from "./sources.ts";
 import { EditorStore, sameText } from "./store.ts";
+import { leftToFix } from "./unfinished.ts";
 import { useEditorState, useStoreError } from "./useStore.ts";
 import {
   contentOf,
@@ -712,6 +713,16 @@ export function App(props: {
     });
   }, []);
 
+  /** Why no new file is made of a text here, whichever way it comes. */
+  const refusalOf = useCallback((text: string, part = 0) => {
+    const adapter = context.current.contract?.adapter(part);
+    if (!adapter?.versions?.refuses) return undefined;
+    const { doc, issues } = adapter.parse(text);
+    // What the source cannot read at all, it refuses for that.
+    if (doc === null) return issues.find((i) => i.severity === "error")?.message;
+    return adapter.versions.refuses(doc);
+  }, []);
+
   /**
    * Opens a version in the checkout, at the flow of it that `part` names. With `shipped`, the text
    * of it on origin/main, it opens just that: the checkout's file when it has the same text, and
@@ -881,8 +892,14 @@ export function App(props: {
       let unread: string[];
       let settle: ((now: unknown) => unknown) | null = null;
       let seen: FolderSeen;
+      let among: Awaited<ReturnType<typeof amongFor>>;
       try {
-        const among = await amongFor(s, to.id);
+        among = await amongFor(s, to.id);
+      } catch (e) {
+        return { unread: [failure(e)] };
+      }
+      // What was read says no version is right for this: that is no reason to save it anyway.
+      try {
         seen = among.seen;
         // A version that is there already is refused when it is written, for that reason.
         const there = among.files.some(
@@ -899,10 +916,12 @@ export function App(props: {
           f.doc === null && f.version !== to.version ? [`${f.version} could not be read`] : [],
         );
       } catch (e) {
-        return { unread: [failure(e)] };
+        error(`Not saved, ${s.flowId} ${s.version}: ${failure(e)}`, saveAbout(s));
+        return "refused";
       }
       if (at !== epoch.current) return { unread };
-      if (!raised) return settle && s.store.edit(settle) ? "settled" : { unread, seen };
+      if (!raised)
+        return settle && s.store.edit(settle, { always: true }) ? "settled" : { unread, seen };
       const { version, reasons } = raised;
       const why = reasons.length
         ? `${listed(reasons.slice(0, 3))}${reasons.length > 3 ? `, and ${reasons.length - 3} more` : ""}`
@@ -920,10 +939,12 @@ export function App(props: {
         ],
       );
       if (at !== epoch.current || answer !== "raise") return "refused";
-      const among = await amongFor(s, to.id);
-      const { versions } = among;
+      const again = await amongFor(s, to.id);
+      const { versions } = again;
       // With whatever was typed meanwhile.
-      const done = s.store.edit((now) => raiseOf(versions, now, s, among)?.doc ?? now);
+      const done = s.store.edit((now) => raiseOf(versions, now, s, again)?.doc ?? now, {
+        always: true,
+      });
       if (!done)
         error(`Not saved, ${s.flowId} ${s.version}: ${s.store.getState().error}`, saveAbout(s));
       return done ? "raised" : "refused";
@@ -961,6 +982,12 @@ export function App(props: {
           `Not saved, ${s.flowId} ${s.version}: ${to.id} ${to.version} is open too. Give this one another version`,
           saveAbout(s),
         );
+        return;
+      }
+      // A new file is refused for what any other way of making one is; the one there is kept.
+      const refused = moved || state.isNew ? refusalOf(point.text, s.part) : undefined;
+      if (refused !== undefined) {
+        error(`Not saved, ${s.flowId} ${s.version}: ${refused}`, saveAbout(s));
         return;
       }
       const checked = await checkVersion(s, to);
@@ -1081,10 +1108,12 @@ export function App(props: {
           : checked.unread.length
             ? `but whether that version is enough is not certain: ${listed(checked.unread)}`
             : null;
-      say(saveAbout(s), doubt ? "warn" : "ok", doubt ? `${what}, ${doubt}` : what);
+      const left = leftToFix(s.source, s.store.getState(), point.text);
+      const text = `${doubt ? `${what}, ${doubt}` : what}${left ? `. ${left}` : ""}`;
+      say(saveAbout(s), doubt || left ? "warn" : "ok", text);
       setListTick((n) => n + 1);
     },
-    [host, ask, error, say, nextVersionOf, checkVersion, knownOf],
+    [host, ask, error, say, nextVersionOf, checkVersion, knownOf, refusalOf],
   );
 
   /** The last save of each flow, of any of its versions. */
@@ -1147,6 +1176,8 @@ export function App(props: {
       const entries = listing?.flows ?? NO_FLOWS;
       const { id, version } = headOf(source, text);
       if (!id || !version || !checkout) return `${label}: the file has no id and version`;
+      const refused = refusalOf(text, part);
+      if (refused !== undefined) return `${id} ${version} is not opened: ${refused}`;
       const isOpen = [...sessions.current.values()].some(
         (s) => s.source === sourceId && isFor(s, id, version),
       );
@@ -1200,7 +1231,7 @@ export function App(props: {
       say("add", "ok", `${label} ${id} ${version}: save to write it to the folder`);
       return null;
     },
-    [host, newStore, place, show, sinceNow, source, sourceId, say],
+    [host, newStore, place, show, sinceNow, source, sourceId, say, refusalOf],
   );
 
   /**
@@ -1250,6 +1281,11 @@ export function App(props: {
       return;
     }
     if (!file) return;
+    const refused = refusalOf(file.text);
+    if (refused !== undefined) {
+      error(`Not imported: ${refused}`, "add");
+      return;
+    }
     const { id } = headOf(source, file.text);
     const names = listing?.place.names ?? [];
     let folder: string | undefined;
@@ -1267,7 +1303,7 @@ export function App(props: {
     }
     const why = await addNew(file.text, "Imported", folder ? { folder } : {});
     if (why) error(why, "add");
-  }, [host, addNew, error, ask, source, listing, entries]);
+  }, [host, addNew, error, ask, source, listing, entries, refusalOf]);
 
   const doExport = useCallback(async () => {
     if (!open) return;
@@ -1717,7 +1753,7 @@ export function App(props: {
           onNewVersion: () => void newVersion(),
           onOpen: openChoice,
           onRaise: () => {
-            if (raise) open.store.edit(() => raise.doc);
+            if (raise) open.store.edit(() => raise.doc, { always: true });
           },
         })
       : []),
@@ -2124,7 +2160,13 @@ function Center(props: {
             onAction={(entry) => addAction(store, props.catalog, entry)}
             onAdd={(k) => store.addStep(k)}
             onOpen={setAdding}
-            disabled={!store.editor || state.doc === null || state.stale || state.readOnly !== null}
+            disabled={
+              !store.editor ||
+              state.doc === null ||
+              state.stale ||
+              state.readOnly !== null ||
+              state.locked !== null
+            }
           />
         )}
       </div>
@@ -2148,6 +2190,7 @@ function Center(props: {
             {tab !== "graph" ? <JsonView store={store} /> : null}
           </div>
           <IssuesPanel
+            inert={adding}
             issues={state.issues}
             graph={state.graph}
             stale={state.stale}

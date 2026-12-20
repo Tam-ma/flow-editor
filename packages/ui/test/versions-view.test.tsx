@@ -1,4 +1,7 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { CRAFT as CRAFTS, versionsSeed } from "../fixtures/versions.ts";
@@ -25,6 +28,7 @@ import {
   written,
 } from "./versions-app.tsx";
 
+const here = dirname(fileURLToPath(import.meta.url));
 beforeAll(fillJsdom);
 afterEach(cleanup);
 
@@ -369,6 +373,41 @@ describe("the callers", () => {
     );
     expect(textOf(screen.getByTestId("note"))).toContain("sample.monday 1.0.1");
     expect(textOf(screen.getByTestId("flow-id"))).toBe("sample.tidy");
+  });
+
+  it("take the checkout's own rules, all at once: no note where its schema has none", async () => {
+    const at = "/m/desktop/crates/tamma-workflows/flows";
+    const own = (name: string) =>
+      JSON.parse(readFileSync(join(here, "../../source-desktop/contract", name), "utf8"));
+    const v2 = own("flow-definition.v2.stub.schema.json");
+    delete v2.properties.changelog;
+    const host = seeded({
+      settings: { flows: ROOT, checkouts: { desktop: "/m/desktop" } },
+      files: {
+        [`${at}/shared-flow.schema.json`]: JSON.stringify(own("shared-flow.schema.v1.json")),
+        [`${at}/flow-definition.v2.schema.json`]: JSON.stringify(v2),
+        [`${at}/flow-catalog.v1.json`]: JSON.stringify({
+          ...own("action-catalog.stub.json"),
+          definitionFormat: 2,
+        }),
+      },
+    });
+    await tidy(host);
+    await versions("callers");
+    await screen.findByTestId("caller-desktop-sample.monday");
+    pressed("Update both");
+    await waitFor(() =>
+      expect(textOf(screen.getByTestId("note"))).toContain("sample.monday 1.0.1"),
+    );
+    click("flow-sample.monday");
+    await waitFor(() => expect(openVersion()).toBe("v1.0.1"));
+    click("tab-json");
+    const text = await waitFor(() => {
+      const shown = document.querySelector(".cm-content")?.textContent ?? "";
+      expect(shown).toContain('"~2.0"');
+      return shown;
+    });
+    expect(text).not.toContain("changelog");
   });
 
   it("with unsaved changes are left alone", async () => {

@@ -40,23 +40,37 @@ export function bumpVersion(v: string, bump: Exclude<Bump, "none">): string | nu
   return next && parseVersion(next) ? next : null;
 }
 
+const SIZES = ["patch", "minor", "major"] as const;
+
+/**
+ * The first version after `v` that is at least the bump `need`: a larger one, when a number of `v`
+ * is at its largest. Null when no version is left.
+ */
+export function leastVersion(v: string, need: Exclude<Bump, "none">): string | null {
+  for (const bump of SIZES.slice(SIZES.indexOf(need))) {
+    const next = bumpVersion(v, bump);
+    if (next !== null) return next;
+  }
+  return null;
+}
+
 /**
  * The smallest version a change of `newest` that needs `bump` may have, above every version in
  * `taken`. A change that needs none still gets a patch: a version is written once.
  */
 export function nextVersion(newest: string, bump: Bump, taken: readonly string[]): string | null {
-  const least = bumpVersion(newest, bump === "none" ? "patch" : bump);
+  const least = leastVersion(newest, bump === "none" ? "patch" : bump);
   const last = taken
     .filter((v) => parseVersion(v))
     .reduce<string | null>((m, v) => (m === null || compareVersions(v, m) > 0 ? v : m), null);
   if (least === null || last === null || compareVersions(least, last) > 0) return least;
-  return bumpVersion(last, "patch");
+  return leastVersion(last, "patch");
 }
 
 /** Whether going from `from` to `to` is at least the bump `need`. */
 export function bumpsEnough(from: string, to: string, need: Bump): boolean {
   if (need === "none") return true;
-  const least = bumpVersion(from, need);
+  const least = leastVersion(from, need);
   return least !== null && parseVersion(to) !== null && compareVersions(to, least) >= 0;
 }
 

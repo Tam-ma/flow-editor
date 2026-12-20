@@ -410,6 +410,7 @@ describe("the rules in the folder", () => {
   /** The bundled catalog, as a checkout whose engine runs format 2 would publish it. */
   const engine2 = () => {
     const c = JSON.parse(contract("action-catalog.stub.json"));
+    c.definitionFormat = 2;
     c.engine.current = 2;
     return JSON.stringify(c);
   };

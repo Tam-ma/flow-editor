@@ -1,7 +1,7 @@
 import { typeWord } from "./fields.ts";
 import { flowOutcomes, whyNotCallable } from "./graph.ts";
 import type { ActionCatalog, FlowGraph, FlowNode, Issue } from "./model.ts";
-import { type Bump, bumpVersion, compareVersions, parseVersion, U32_MAX } from "./semver.ts";
+import { type Bump, compareVersions, leastVersion, parseVersion, U32_MAX } from "./semver.ts";
 import { type BumpFinding, type Need, verdictOf } from "./versions/model.ts";
 
 /** What callers and runs depend on: a change here decides the size of a version bump. */
@@ -148,11 +148,15 @@ export interface VersionedGraph {
   canonical: string;
 }
 
-/** The version rules against the shipped (or last published) definition. */
+/**
+ * The version rules against the shipped (or last published) definition. `more` is what a source's
+ * own rules find in the change.
+ */
 export function checkVersion(
   current: VersionedGraph,
   shipped: VersionedGraph | undefined,
   catalog: ActionCatalog,
+  more: readonly BumpFinding[] = [],
 ): Issue[] {
   const pointer = "/version";
   const version = current.graph.version;
@@ -168,13 +172,10 @@ export function checkVersion(
   }
   if (!shipped || !parseVersion(shipped.graph.version)) return [];
   const was = shipped.graph.version;
-  const { bump, reasons } = requiredBump(
-    shipped.graph,
-    shipped.canonical,
-    current.graph,
-    current.canonical,
-    catalog,
-  );
+  const { bump, reasons } = verdictOf([
+    ...bumpFindings(shipped.graph, shipped.canonical, current.graph, current.canonical, catalog),
+    ...more,
+  ]);
   const order = compareVersions(version, was);
   if (bump === "none") {
     if (order < 0) {
@@ -199,7 +200,7 @@ export function checkVersion(
     }
     return [];
   }
-  const needed = bumpVersion(was, bump);
+  const needed = leastVersion(was, bump);
   if (needed === null) {
     return [
       {
@@ -232,9 +233,11 @@ export function featuresOf(g: FlowGraph): Set<string> {
     if (n.action) f.add(`action:${n.action}`);
     if (n.retry) f.add("field:retry");
     if (n.role) f.add("field:role");
+    for (const name of Object.keys(n.params ?? {})) f.add(`param:${name}`);
   }
   if (Object.keys(g.params).length) f.add("field:params");
   if (Object.keys(g.limits).length) f.add("field:limits");
+  for (const t of g.triggers) f.add(`trigger:${t}`);
   for (const x of g.features ?? []) f.add(x);
   return f;
 }

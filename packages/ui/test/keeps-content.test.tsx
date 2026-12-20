@@ -384,12 +384,26 @@ describe("a value nested deeper than anyone can read", () => {
     expect(screen.getByTestId("inspector")).toBeTruthy();
   });
 
-  it.each(flows)("is read, shown and written in a %s flow up to the limit", (_, of, change) => {
-    const { store, was } = show(of, null, change as (d: unknown) => void, MAX_DEPTH - 10);
-    expect(store.getState().issues.map((i) => i.code)).not.toContain("parse");
-    expect(store.getState().doc).not.toBeNull();
-    store.setField(["title"], "Another");
-    expect(store.getState().text).not.toBe(was);
-    expect(store.getState().text).toContain(nested(MAX_DEPTH - 10));
+  // Desktop's reader stops at 127 levels, before the editor's limit, and so does the editor for it.
+  const limit = (source: string) => (source === "Desktop" ? 120 : MAX_DEPTH - 10);
+
+  it.each(flows)(
+    "is read, shown and written in a %s flow up to the limit",
+    (source, of, change) => {
+      const { store, was } = show(of, null, change as (d: unknown) => void, limit(source));
+      expect(store.getState().issues.map((i) => i.code)).not.toContain("parse");
+      expect(store.getState().doc).not.toBeNull();
+      store.setField(["title"], "Another");
+      expect(store.getState().text).not.toBe(was);
+      expect(store.getState().text).toContain(nested(limit(source)));
+    },
+  );
+
+  it("is said to be too deep for Desktop past its reader's limit", () => {
+    const [, of, change] = flows[0]!;
+    const { store } = show(of, null, change as (d: unknown) => void, 150);
+    expect(store.getState().issues).toMatchObject([
+      { code: "parse", message: expect.stringContaining("nested more than 127 deep") },
+    ]);
   });
 });

@@ -226,13 +226,20 @@ export interface ActionCatalog {
   actions: CatalogAction[];
   /** The other actions the product has, when the catalog lists them. */
   notCallable?: OtherAction[];
+  /** The newest format of a definition the product reads, when the catalog says. */
+  definitionFormat?: number;
+  /** Every trigger something fires, when the catalog lists them: a flow can name no other. */
+  triggers?: { id: string; title?: string }[];
+  /** The ids of the workflows the product has built in, when the catalog lists them. */
+  built_in?: string[];
   /** The approval levels that have a name. Each name is of its own level alone, none between two. */
   levels?: { level: number; title: string; description?: string }[];
   /** Ceilings on flow-level limits and loop bounds. */
   flowFloors: Floor[];
   /**
    * The engine API version (an integer) that introduced each feature a flow can use:
-   * `kind:<step kind>`, `action:<action id>`, `field:<name>` (such as `field:retry`). Every step
+   * `kind:<step kind>`, `action:<action id>`, `trigger:<trigger id>`, `field:<name>` (such as
+   * `field:retry`). Every step
    * kind the engine runs is listed; a kind that is not listed is refused, and the editor does not
    * offer it. Other features not listed need no particular engine.
    */
@@ -285,6 +292,8 @@ export const ISSUE_CODES = [
   "bad-params",
   "role-not-allowed",
   "unknown-flow",
+  "unknown-trigger",
+  "requires-flows",
   "version-bump",
   "unknown-param",
   "unsatisfied-range",
@@ -292,6 +301,7 @@ export const ISSUE_CODES = [
   "unsupported-kind",
   "needs-newer-engine",
   "path-mismatch",
+  "built-in-id",
   "contract",
   "format",
 ] as const;
@@ -328,6 +338,11 @@ export interface OwnCopy {
 /** Everything a check may look at besides the document itself. */
 export interface ValidationContext {
   catalog: ActionCatalog;
+  /**
+   * Checks what a definition has also when it needs an engine newer than the one checked against,
+   * which otherwise stops the checks there: for content that is to come back as it is.
+   */
+  pastEngine?: boolean;
   /** The shipped (main branch) text of the same flow, for the version rules. */
   shipped?: string;
   /**
@@ -346,6 +361,8 @@ export interface ValidationContext {
   file?: string;
   /** Flows known in the workspace, by id, with every version kept, for sub-flow calls. */
   knownFlows?: ReadonlyMap<string, readonly string[]>;
+  /** Whether a version is in a range, as the source's runtime reads one; set for every check. */
+  satisfies?(version: string, range: string): boolean;
 }
 
 /** What a source adapter gives the core. */
@@ -379,6 +396,11 @@ export interface SourceAdapter<Doc = unknown> {
    */
   checkVersion?(doc: Doc, shipped: Doc, ctx: ValidationContext): Issue[];
   /**
+   * The version rules next to the versions that are not published (`ctx.unpublished`), for a source
+   * that does not look at them itself. `shipped` is the newest published one, when there is one.
+   */
+  checkDrafts?(doc: Doc, shipped: Doc | undefined, ctx: ValidationContext): Issue[];
+  /**
    * Every issue of the file, once each, for a source whose file holds more than the flow this
    * adapter is for (the other playbooks of a Lite pack): a save writes them all. Issues of
    * another flow name no step of this one's, only their place.
@@ -390,6 +412,8 @@ export interface SourceAdapter<Doc = unknown> {
     after: Doc,
     catalog: ActionCatalog,
   ): { bump: "none" | "patch" | "minor" | "major"; reasons: string[] };
+  /** The source cannot read a byte order mark, so a file that is changed is written without one. */
+  noByteOrderMark?: true;
   /** Structured edits, for the graph view and the inspector; a source without it is read-only. */
   editor?: SourceEditor<Doc>;
   /** What the history, the comparisons, rollbacks and callers need of the source's files. */

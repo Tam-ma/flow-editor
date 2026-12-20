@@ -9,6 +9,7 @@ import {
 import catalogJson from "../contract/action-catalog.stub.json" with { type: "json" };
 import schemaV2 from "../contract/flow-definition.v2.stub.schema.json" with { type: "json" };
 import schemaV1 from "../contract/shared-flow.schema.v1.json" with { type: "json" };
+import { type Offers, offersOf } from "./offers.ts";
 
 /** The definition schema of each format. */
 export interface DesktopSchemas {
@@ -68,6 +69,8 @@ export interface ContractError {
 
 export interface DesktopContractFiles {
   schemas: DesktopSchemas;
+  /** What of a flow may be used here. */
+  offers: Offers;
   catalog: ActionCatalog;
   /** The files the folder does not have, for which the editor's own copies are used. */
   ownCopies: OwnCopy[];
@@ -116,6 +119,8 @@ export function readContractFiles(files: readonly ContractFile[]): DesktopContra
     const r = readSchema(text);
     return "error" in r ? r : { value: r.schema };
   };
+  const usable = (part: keyof typeof DESKTOP_CONTRACT_FILES) =>
+    !missing.includes(part) && !errors.some((e) => e.file === DESKTOP_CONTRACT_FILES[part]);
   const v1 = use("schemaV1", { value: schemaV1 as object }, schema).value;
   const v2 = use("schemaV2", { value: schemaV2 as object }, schema).value;
   const catalog = use("catalog", { value: desktopCatalog }, (text) => {
@@ -124,8 +129,16 @@ export function readContractFiles(files: readonly ContractFile[]): DesktopContra
     const looser = looserThanCode(r.catalog);
     return looser.length ? { error: looser.join("; ") } : { value: r.catalog };
   }).value;
+  // The catalog decides, whatever schemas there are. Only with no catalog at all do the bundled
+  // copies stand in, all of them.
+  const standIn = missing.includes("catalog");
+  const format2 = standIn || (usable("catalog") && (catalog.definitionFormat ?? 1) >= 2);
+  const offers = offersOf(catalog, format2, standIn || usable("schemaV2") ? v2 : undefined);
+  // Nothing stands in for the schema of a format that is not there.
+  if (!format2 && missing.includes("schemaV2")) missing.splice(missing.indexOf("schemaV2"), 1);
   return {
     schemas: { v1, v2 },
+    offers,
     catalog,
     errors,
     ownCopies: missing.map((part) => ({

@@ -51,8 +51,20 @@ describe("a checkout without contract files", () => {
   });
 
   it("names only what is missing", () => {
-    const c = desktopContract(files({ [V1]: v1, [CATALOG]: catalog }));
-    expect(c.ownCopies?.map((o) => o.file)).toEqual([V2]);
+    const c = desktopContract(files({ [V2]: v2, [CATALOG]: catalog }));
+    expect(c.ownCopies?.map((o) => o.file)).toEqual([V1]);
+  });
+
+  it("names its own copy for format 2 only when that can be used", () => {
+    const copies = (definitionFormat: number) =>
+      desktopContract(
+        files({
+          [V1]: v1,
+          [CATALOG]: JSON.stringify({ ...JSON.parse(catalog), definitionFormat }),
+        }),
+      ).ownCopies.map((o) => o.file);
+    expect(copies(1)).toEqual([]);
+    expect(copies(2)).toEqual([V2]);
   });
 
   it("uses none of its own once nothing is missing", () => {

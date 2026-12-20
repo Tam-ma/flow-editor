@@ -186,9 +186,12 @@ describe("flow-editor validate --source lite --checkout", () => {
     expect(r.err).toContain("lite-pack.schema.json");
   });
 
-  it("keeps --checkout and --base to the Lite source", () => {
-    const r = cli(["validate", "--checkout", "/x", "y.json"], tmpdir());
+  it("keeps --base to the Lite source, and --checkout to the checkout of the source", () => {
+    const r = cli(["validate", "--base", "HEAD", "y.json"], tmpdir());
     expect(r.code).toBe(2);
     expect(r.err).toContain("--source lite");
+    const d = cli(["validate", "--checkout", "/x", "y.json"], tmpdir());
+    expect(d.code).toBe(2);
+    expect(d.err).toContain("not a tamma-desktop checkout");
   });
 });

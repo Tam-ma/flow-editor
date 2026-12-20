@@ -28,6 +28,8 @@ describe("flow-editor validate", () => {
     const r = cli(["validate", "bad.json"], dir);
     expect(r.code).toBe(1);
     expect(r.out).toMatch(/^bad\.json:28:\d+: error \[loosened-floor\]/m);
+    // Desktop's loader refuses it too: it lowers no value in silence.
+    expect(r.out).toContain("flow sample.repos.list would be turned off");
   });
 
   it("checks a version against --shipped and reports JSON on request", () => {

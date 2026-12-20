@@ -18,6 +18,14 @@ export function actionOf(
   return id === undefined ? undefined : catalog.actions.find((a) => a.id === id);
 }
 
+/** The triggers a flow can name; null when the catalog does not say, and any name may do. */
+export function triggersOf(catalog: ActionCatalog): { id: string; title?: string }[] | null {
+  if (catalog.triggers) return catalog.triggers;
+  const named = Object.keys(catalog.engine?.features ?? {}).filter((f) => f.startsWith(TRIGGER));
+  return named.length ? named.map((f) => ({ id: f.slice(TRIGGER.length) })) : null;
+}
+const TRIGGER = "trigger:";
+
 /** Why no step can run an action that is not among the catalog's `actions`. */
 export function whyNotCallable(catalog: ActionCatalog, id: string): string {
   const other = catalog.notCallable?.find((a) => a.id === id);
@@ -186,7 +194,7 @@ const at = (n: FlowNode, extra?: Partial<Issue>) => ({
  */
 export function checkGraph(
   g: FlowGraph,
-  ctx: Pick<ValidationContext, "catalog" | "knownFlows">,
+  ctx: Pick<ValidationContext, "catalog" | "knownFlows" | "satisfies">,
 ): Issue[] {
   const { catalog } = ctx;
   const issues: Issue[] = [];
@@ -296,7 +304,7 @@ export function checkGraph(
       }
     }
     if (n.kind === "call") {
-      issues.push(...checkCall(n, ctx.knownFlows));
+      issues.push(...checkCall(n, ctx));
     }
   }
 
@@ -349,7 +357,13 @@ function meetsJoin(
   return true;
 }
 
-function checkCall(n: FlowNode, known: ValidationContext["knownFlows"]): Issue[] {
+function checkCall(
+  n: FlowNode,
+  {
+    knownFlows: known,
+    satisfies: inRange = satisfies,
+  }: Pick<ValidationContext, "knownFlows" | "satisfies">,
+): Issue[] {
   if (!n.callee) {
     return [
       { code: "unknown-flow", severity: "error", message: `step ${n.id} calls no flow`, ...at(n) },
@@ -379,7 +393,7 @@ function checkCall(n: FlowNode, known: ValidationContext["knownFlows"]): Issue[]
   }
   if (n.calleeRange !== undefined) {
     const range = n.calleeRange;
-    if (!versions.some((v) => parseVersion(v) && satisfies(v, range))) {
+    if (!versions.some((v) => parseVersion(v) && inRange(v, range))) {
       return [
         {
           code: "unsatisfied-range",

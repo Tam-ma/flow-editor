@@ -14,12 +14,12 @@ mod left;
 pub mod merge;
 pub mod progress;
 pub mod review;
-mod shell;
+pub(crate) mod shell;
 mod strict;
 pub mod tools;
 
 use crate::flows::{ErrorKind, HostError, LIMIT};
-use crate::layout::{is_flow_id, Layout};
+use crate::layout::{is_id_in, Layout};
 use crate::published::slashed;
 use crate::{flows, io};
 use agent::Agent;
@@ -356,9 +356,6 @@ fn flows_of(root: &Path, request: &Request) -> Result<Vec<Flow>, HostError> {
             file, id, version, ..
         } = chosen;
         let name = format!("{id} {version}");
-        if !is_flow_id(id) || flows::semver(version).is_none() {
-            return Err(invalid(format!("{name} is no version of a flow")));
-        }
         let folder = layout
             .folders()
             .find(|(_, path)| *file == format!("{}/{id}/{version}.json", slashed(path)));
@@ -367,6 +364,9 @@ fn flows_of(root: &Path, request: &Request) -> Result<Vec<Flow>, HostError> {
                 "{name} is not in a folder of the flows folder"
             )));
         };
+        if !is_id_in(folder, id) || flows::semver(version).is_none() {
+            return Err(invalid(format!("{name} is no version of a flow")));
+        }
         if let Some(why) = hold(folder) {
             return Err(invalid(why));
         }
