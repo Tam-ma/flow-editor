@@ -1,4 +1,6 @@
+import { readFileSync } from "node:fs";
 import { expect, type Page } from "@playwright/test";
+import { openTidy } from "./versions.ts";
 
 const PACK = "/memory/flows/lite/sample-pack/1.1.1.json";
 
@@ -50,20 +52,34 @@ const deploys = (channel: string, version: string, state = "SUCCESS") => ({
   ],
 });
 
+/** Pull request 7 with the sample pack's draft. */
+const pull = (more: object) => ({
+  nodes: [
+    {
+      number: 7,
+      url: "https://example.invalid/pull/7",
+      commits: { nodes: [{ commit: { statusCheckRollup: { state: "SUCCESS" } } }] },
+      files: { nodes: [{ path: "lite/sample-pack/1.1.1.json" }] },
+      ...more,
+    },
+  ],
+});
+const merged = pull({ state: "MERGED", mergeCommit: { oid: "c".repeat(40) } });
+const ran = { id: 2, run_attempt: 1, status: "completed" };
+
+/** It waits for a review. */
+export const waiting = {
+  answer: {
+    pullRequests: pull({ state: "OPEN", mergeStateStatus: "BLOCKED" }),
+    lite_staging: deploys("staging", "1.1.0"),
+    lite_production: deploys("production", "1.1.0"),
+  },
+};
+
 /** A pull request that is merged, in use in staging, and on its way to production. */
 export const deploying = {
   answer: {
-    pullRequests: {
-      nodes: [
-        {
-          number: 7,
-          url: "https://example.invalid/pull/7",
-          state: "MERGED",
-          mergeCommit: { oid: "c".repeat(40) },
-          files: { nodes: [{ path: "lite/sample-pack/1.1.1.json" }] },
-        },
-      ],
-    },
+    pullRequests: merged,
     lite_staging: deploys("staging", "1.1.1"),
     lite_production: deploys("production", "1.1.0"),
   },
@@ -72,6 +88,60 @@ export const deploying = {
     report: null,
   },
 };
+
+export const deployed = {
+  answer: { ...deploying.answer, lite_production: deploys("production", "1.1.1") },
+  deployAnswer: { run: { ...ran, conclusion: "success" }, report: null },
+};
+
+/** Staging took it, and production did not. */
+export const deployFailed = {
+  answer: deploying.answer,
+  deployAnswer: {
+    run: { ...ran, conclusion: "failure" },
+    report: JSON.stringify({
+      schema: "tamma.flow-deploy-report.v1",
+      targets: [
+        {
+          target: "lite",
+          channel: "staging",
+          status: "deployed",
+          active: { "sample-pack": "1.1.1" },
+        },
+        {
+          target: "lite",
+          channel: "production",
+          status: "failed",
+          reason: "the gateway did not read the new version in time",
+        },
+      ],
+    }),
+  },
+};
+
+/** The made-up flows with a history, for a Desktop that runs their engine. */
+export async function openTidyWithEngine(page: Page) {
+  const path = "../../../packages/source-desktop/contract/action-catalog.stub.json";
+  const stub = JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
+  stub.engine.current = 2;
+  await page.addInitScript((catalog) => {
+    type Made = {
+      files: Map<string, string>;
+      settings: { checkouts: object };
+    };
+    let host: Made;
+    Object.defineProperty(window, "__memoryHost", {
+      get: () => host,
+      set(made: Made) {
+        host = made;
+        const folder = "/memory/desktop/crates/tamma-workflows/flows";
+        host.files.set(`${folder}/flow-catalog.v1.json`, catalog);
+        host.settings = { ...host.settings, checkouts: { desktop: "/memory/desktop" } };
+      },
+    });
+  }, JSON.stringify(stub));
+  await openTidy(page);
+}
 
 export const refused = {
   before: [

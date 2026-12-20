@@ -11,7 +11,16 @@ import {
   seed,
   setNext,
 } from "./flows.ts";
-import { act, deploying, openDraftPack, refused } from "./publishing.ts";
+import {
+  act,
+  deployed,
+  deployFailed,
+  deploying,
+  openDraftPack,
+  openTidyWithEngine,
+  refused,
+  waiting,
+} from "./publishing.ts";
 import { onlyThere, openSheet, openTidy, versionsPage } from "./versions.ts";
 
 /**
@@ -249,7 +258,9 @@ for (const size of [...SIZES, SMALLEST]) {
       await expect(page.getByTestId("publish-check")).toBeEnabled();
     };
 
-    test("the draft, the question before anything is sent, and the deploys", async ({ page }) => {
+    test("the draft, the question before anything is sent, and what becomes of it", async ({
+      page,
+    }) => {
       await openDraftPack(page);
       await check(page);
       await shot(page, "draft", FOLDER);
@@ -258,10 +269,43 @@ for (const size of [...SIZES, SMALLEST]) {
       await shot(page, "confirm", FOLDER);
       await page.getByTestId("publish-yes").click();
       await expect(page.getByTestId("opened")).toBeVisible();
-      await act(page, deploying);
-      await page.getByRole("button", { name: "Look again" }).click();
-      await expect(page.getByTestId("where-sample-pack-staging")).toContainText("Still deploying");
-      await shot(page, "deploys", FOLDER);
+      for (const [name, then, says] of [
+        ["pull-request", waiting, "In use: 1.1.0"],
+        ["deploying", deploying, "Still deploying"],
+        ["deployed", deployed, "In use"],
+        ["deploy-failed", deployFailed, "gateway did not read"],
+      ] as const) {
+        await act(page, then);
+        await page.getByRole("button", { name: "Look again" }).click();
+        await expect(page.getByTestId("where-sample-pack-production")).toContainText(says);
+        await shot(page, name, FOLDER);
+      }
+    });
+
+    test("a publish that failed after the yes, and one on hold", async ({ page }) => {
+      await openDraftPack(page);
+      await act(page, { leaves: true });
+      await check(page);
+      await page.getByTestId("publish-check").click();
+      await page.getByTestId("publish-yes").click();
+      await expect(page.getByTestId("unfinished")).toBeVisible();
+      await shot(page, "failed", FOLDER);
+
+      await openDraftPack(page);
+      const why = "Publishing Lite flows is on hold for now: this is a made-up reason.";
+      await act(page, { holds: [{ folder: "lite", why }] });
+      await page.getByTestId("publish-open").click();
+      await expect(page.getByTestId("held")).toBeVisible();
+      await shot(page, "on-hold", FOLDER);
+    });
+
+    test("the callers that a version leaves behind", async ({ page }) => {
+      await openTidyWithEngine(page);
+      await check(page);
+      await page.getByTestId("publish-caller-sample.digest").getByRole("button").click();
+      await expect(page.getByTestId("publish-also-sample.digest")).toBeChecked();
+      await page.getByTestId("publish-behind").scrollIntoViewIfNeeded();
+      await shot(page, "callers", FOLDER);
     });
 
     test("the checks at work, and a problem they found", async ({ page }) => {
