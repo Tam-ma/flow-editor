@@ -13,12 +13,16 @@ export {
   adoptSource,
   canonicalSource,
   cloneTracked,
+  inexactIn,
+  notExact,
   numberText,
   rearranged,
   trackSource,
   typedAnew,
+  writePlainly,
   writeTracked,
   writtenNumber,
+  writtenValue,
 } from "./source-text.ts";
 export * from "./style.ts";
 export * from "./times.ts";

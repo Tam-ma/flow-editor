@@ -1,6 +1,7 @@
 import { floorProblems, LEAST, MOST } from "./floors.ts";
 import type { ActionCatalog, CatalogAction, OtherAction, SourceId } from "./model.ts";
 import { checkSchema, listed, schemaProblems } from "./schema.ts";
+import { trackSource, writtenNumber } from "./source-text.ts";
 import { parseJson } from "./validate.ts";
 
 const ENGINE = { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER - 1 };
@@ -62,7 +63,19 @@ const CATALOG_SCHEMA = {
   required: ["source", "version", "actions", "flowFloors", "engine"],
   properties: {
     source: { type: "string" },
-    version: { type: ["string", "integer"], minLength: 1 },
+    version: {
+      type: ["string", "integer"],
+      minLength: 1,
+      minimum: 0,
+      maximum: Number.MAX_SAFE_INTEGER,
+    },
+    definitionFormat: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+    triggers: {
+      type: "array",
+      items: { type: "object", required: ["id"], properties: { id: NAME, title: TEXT } },
+    },
+    // Whatever their shape is: they are not all ids a flow could have.
+    built_in: { type: "array", items: NAME },
     flowFloors: FLOORS,
     actions: {
       type: "array",
@@ -143,6 +156,11 @@ export function readCatalog(
     version: string | number;
     actions: (CatalogAction | OtherAction)[];
   };
+  // As it is written: JavaScript reads 1.99999999999999999 as 2.
+  const version = writtenNumber(trackSource(text, file), "version");
+  if (version !== undefined && !/^\d+$/.test(version)) {
+    return { error: "/version: must be a whole number, written plainly" };
+  }
   const actions: CatalogAction[] = [];
   const notCallable: OtherAction[] = [];
   for (const [i, a] of file.actions.entries()) {
@@ -171,6 +189,10 @@ export function readCatalog(
   for (const a of file.actions) {
     if (ids.has(a.id)) wrong.push(`action ${a.id} is listed twice`);
     ids.add(a.id);
+  }
+  const triggers = (catalog.triggers ?? []).map((t) => t.id);
+  for (const id of new Set(triggers.filter((t, i) => triggers.indexOf(t) !== i))) {
+    wrong.push(`trigger ${id} is listed twice`);
   }
   for (const a of actions) {
     wrong.push(...floorProblems(a.floors, (p) => `the floor on ${p} of action ${a.id}`));

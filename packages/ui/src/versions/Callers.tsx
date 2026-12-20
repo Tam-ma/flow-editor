@@ -145,7 +145,9 @@ export function Callers(props: CallersProps) {
           throw new Error(`the checkout was changed before ${id} could be`);
         }
         const behindNow = calls.filter((c) => behind.has(c));
-        const next = updateRanges<unknown>({ ...flow, files }, behindNow, version, { catalog });
+        // By the checkout's own rules, not the editor's copy that the list of flows was read by.
+        const known = { ...flow, files, versions };
+        const next = updateRanges<unknown>(known, behindNow, version, { catalog });
         const text = adapter.serialize(next.doc);
         const why = await props.onNew(text, `${stay ? id : "New version"}:`, { stay, since });
         if (why) throw new Error(why);
