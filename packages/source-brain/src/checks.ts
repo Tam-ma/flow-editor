@@ -144,26 +144,51 @@ function checkIdentity(doc: unknown, file: string | undefined): Issue[] {
   return issues;
 }
 
+/** The options Elsa reads into a type of its own; it cannot load a file with another there. */
+const OPTIONS: Record<string, [test: (v: unknown) => boolean, what: string]> = {
+  autoUpdateConsumingWorkflows: [(v) => typeof v === "boolean", "true or false"],
+  usableAsActivity: [(v) => v === null || typeof v === "boolean", "true, false or null"],
+  activityCategory: [(v) => v === null || typeof v === "string", "text or null"],
+};
+
+function checkOptions(doc: unknown): Issue[] {
+  return Object.entries(obj(obj(doc)?.options) ?? {}).flatMap(([name, v]) => {
+    const option = Object.hasOwn(OPTIONS, name) ? OPTIONS[name] : undefined;
+    return !option || option[0](v)
+      ? []
+      : [
+          issue(
+            "schema",
+            `option ${name} must be ${option[1]}: Elsa cannot load the flow otherwise`,
+            joinPointer("/options", name),
+          ),
+        ];
+  });
+}
+
 function checkIds(doc: unknown): Issue[] {
-  const root = obj(obj(doc)?.root);
+  const chart = str(obj(obj(doc)?.root)?.id);
   const seen = new Map<string, string>();
-  const chart = str(root?.id);
-  if (chart !== undefined) seen.set(chart, "the flowchart");
   const issues: Issue[] = [];
   for (const { a, index } of activitiesOf(doc)) {
     const id = str(a.id);
     if (id === undefined) continue;
+    const at = joinPointer("/root/activities", index, "id");
     const other = seen.get(id);
     if (other) {
       issues.push(
         issue(
           "duplicate-step",
-          `${id} is also the id of ${other}: Elsa cannot load a flow with an id twice`,
-          joinPointer("/root/activities", index, "id"),
+          `${id} is also the id of ${other}: Elsa cannot load a flow with two steps of one id`,
+          at,
           id,
         ),
       );
     } else seen.set(id, `step ${index + 1}`);
+    if (id === chart) {
+      const message = `${id} is also the id of the flowchart: the version rules see only one of the two`;
+      issues.push(issue("duplicate-step", message, at, id, "warning"));
+    }
   }
   return issues;
 }
@@ -569,6 +594,7 @@ export function checkFlow(doc: unknown, ctx: ValidationContext): Issue[] {
   return [
     ...issues,
     ...checkIdentity(doc, ctx.file),
+    ...checkOptions(doc),
     ...checkIds(doc),
     ...checkConnections(w),
     ...checkLoops(w),

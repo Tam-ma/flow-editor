@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { type Issue, type ValidationContext, validateText } from "@flow-editor/core";
@@ -26,6 +27,8 @@ export const flowText = (id: string, version: string) =>
 export const build = flowText("sample-build", "1.0.0");
 export const build11 = flowText("sample-build", "1.1.0");
 export const sampleCheck = flowText("sample-check", "1.0.0");
+
+export const sha256 = (s: string) => createHash("sha256").update(s, "utf8").digest("hex");
 
 export const text = (doc: unknown) => `${JSON.stringify(doc, null, 2)}\n`;
 

@@ -6,7 +6,7 @@ An owner-only desktop app (macOS and Windows) for editing and testing every Tamm
 | ----------- | --------------------------------------------------- | -------------------------------- | ---------------------------------------------------------------------------- | ----------------------- |
 | **Desktop** | Tamma Desktop's local flows (shared and not shared) | `Tam-ma/tamma-desktop`           | Desktop's headless runner (#963): dry run, sandbox, replay                   | a PR in `tamma-desktop` |
 | **Lite**    | Lite tier playbooks (pack JSON)                     | `Tam-ma/tamma-brain`             | tamma-brain's offline workerd test path (never Cloudflare)                   | a PR in `tamma-brain`   |
-| **Brain**   | Full-mode Elsa workflows (Desktop pool)             | `Tam-ma/tamma` `apps/tamma-elsa` | a local Elsa engine, in-memory or SQLite store, no Docker (never live cells) | a PR in `tamma`         |
+| **Brain**   | Full-mode Elsa workflows (Desktop pool)             | `Tam-ma/tamma` `apps/tamma-elsa` | Tamma's headless runner, in memory, no Docker (never live cells)             | a PR in `tamma`         |
 
 It is not part of Tamma: it is not shipped in any Tamma product and users never see it.
 
@@ -44,6 +44,7 @@ pnpm typecheck     # tsc
 pnpm lint          # biome
 pnpm validate <file-or-folder>   # check definitions from the command line
 pnpm validate --source lite [--checkout <tamma-brain>] <pack-file-or-folder>   # Lite packs
+pnpm validate --source brain --checkout <tamma> --flows <flows-folder>   # Brain flows
 pnpm dev           # the editor in a browser, on an in-memory checkout with the sample flows
 pnpm e2e           # Playwright against the Vite build (in-memory host)
 pnpm screenshots   # full-window screenshots into docs/screenshots
@@ -68,7 +69,8 @@ and `capabilities/default.json`).
 Definitions are checked against the schemas and the action catalog of the checkout, read by fixed
 name from its flows folder. A file the checkout does not have is replaced by the bundled copy, and
 a banner names it. A file that is there but cannot be used is an error, in a banner and on every
-flow, until it is fixed. `pnpm validate` uses the bundled copies.
+flow, until it is fixed. `pnpm validate` uses the bundled copies, unless `--checkout` names a checkout
+(Lite and Brain).
 
 The app's CSP has no `unsafe-eval`, so schemas are interpreted (`@cfworker/json-schema`, MIT), not
 compiled: `checkSchema` in `packages/core`. Ajv is only the tests' reference: the issues must be

@@ -55,6 +55,21 @@ describe("schema", () => {
   });
 });
 
+describe("Elsa's own options", () => {
+  it("refuses a value Elsa could not load, and keeps options it does not know", () => {
+    const set = (options: Record<string, unknown>) =>
+      brief(
+        after((d) => {
+          d.options = options;
+        }),
+      );
+    expect(set({ autoUpdateConsumingWorkflows: "true" })).toEqual([
+      "error schema /options/autoUpdateConsumingWorkflows",
+    ]);
+    expect(set({ usableAsActivity: null, activityCategory: "x", other: 1 })).toEqual([]);
+  });
+});
+
 describe("versions and paths in the file", () => {
   it("refuses a version the cell cannot read", () => {
     const found = errors((d) => {
@@ -92,7 +107,7 @@ describe("steps and connections", () => {
     );
   });
 
-  it("refuses an id used twice, also the flowchart's own", () => {
+  it("refuses an id used twice, and warns when it is the flowchart's own", () => {
     expect(
       brief(
         errors((d) => {
@@ -102,11 +117,11 @@ describe("steps and connections", () => {
     ).toContain("error duplicate-step /root/activities/12/id");
     expect(
       brief(
-        errors((d) => {
+        after((d) => {
           d.root.id = "End";
         }),
       ),
-    ).toContain("error duplicate-step /root/activities/11/id");
+    ).toEqual(["warning duplicate-step /root/activities/11/id"]);
   });
 
   it("refuses a port the activity does not have", () => {

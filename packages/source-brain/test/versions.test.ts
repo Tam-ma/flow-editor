@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { validateText } from "@flow-editor/core";
 import { describe, expect, it } from "vitest";
 import {
@@ -20,6 +19,7 @@ import {
   changed,
   route,
   sampleCheck,
+  sha256 as sha,
   step,
 } from "./helpers.ts";
 
@@ -31,7 +31,6 @@ const at = (version: string, n: number, change: (d: BrainFlow) => void = () => {
     change(d);
   });
 const bump = (change: (d: BrainFlow) => void) => brainBump(doc(build), changed(build, change));
-const sha = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
 
 describe("versions and ranges", () => {
   it("reads major.minor.patch alone, with at most nine digits each", () => {

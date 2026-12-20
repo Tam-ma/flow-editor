@@ -17,6 +17,30 @@ product checkout they are given (`readBrainCheckout` in `src/node.ts`), so they 
 Without a checkout the copies here are used, and the contract says `origin: "stub"`: a flow that
 uses any other activity is then reported as using an unknown one.
 
+## Agreement with Tamma
+
+`../fixtures/agreement/tamma.json` holds what Tamma's own code at the same commit, and the Elsa it
+uses, said about the cases in `../test/agreement/cases.ts`: whether a file parses, matches the schema
+and loads; the bump a change needs; which ranges take which versions; the loops Elsa stops at; and
+whether a set of files keeps the history and the lock. To refresh it, with the .NET 8 SDK and a tamma
+checkout of your own at the new commit (never someone else's working copy), outside this repository:
+
+1. Copy the new schema here, and cut the new catalog down as above.
+2. Copy `test/agreement/harness` next to the checkout, with the checkout's
+   `apps/tamma-elsa/global.json` in it.
+3. Run, from this repository's root:
+
+   ```sh
+   pnpm exec tsx packages/source-brain/test/agreement/write-cases.ts <dir>/cases.json
+   (cd <dir>/harness && dotnet run -p:TammaRoot=<tamma> -- <tamma> <dir>/cases.json <dir>/answers.json)
+   pnpm exec tsx packages/source-brain/test/agreement/keep-answers.ts <dir>/answers.json <commit>
+   ```
+
+4. Update `PINNED_COMMIT`, and delete what was built.
+
+The harness repeats two of Tamma's tests, because they cannot be called from outside: compare them
+with `BrainFlowDefinitionFileTests.cs` when that changes.
+
 ## Sample flows
 
 Nothing under `../fixtures/` comes from a real flow. `fixtures/checkout` is a made-up product

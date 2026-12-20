@@ -39,6 +39,8 @@ jobs:
         run: pnpm validate --source lite --shipped packages/source-lite/fixtures/packs/reference/pack-1.1.0.json packages/source-lite/fixtures/packs/reference/pack-1.1.1.json
       - name: "validate the Lite reference pack 1.0.0 against engine 1"
         run: pnpm validate --source lite --engine 1 packages/source-lite/fixtures/packs/reference/pack.json
+      - name: "validate the Brain sample flows, with the contract and the flows apart"
+        run: pnpm validate --source brain --checkout packages/source-brain/fixtures/checkout --flows packages/source-brain/fixtures/flows
 
   e2e:
     name: e2e (${{ matrix.os }})
