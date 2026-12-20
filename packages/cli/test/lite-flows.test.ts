@@ -116,7 +116,7 @@ describe("packs in a flows checkout", () => {
     put(lite, { [PLACES[2]!]: TEXTS[2]! });
     const other = TEXTS[2]!
       .replaceAll('"sample-pack"', '"other-pack"')
-      .replace('"Fold slowly"', '"Fold fast"');
+      .replace('"Sample: fold a paper plane"', '"Other content"');
     put(lite, { "other-pack/1.1.1.json": other });
     const again = cli([...LITE, "--base", "HEAD", join(lite, "other-pack")], root);
     expect(again.out).toContain("workflow-version-reused");

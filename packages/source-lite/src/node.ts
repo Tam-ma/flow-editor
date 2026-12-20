@@ -1,6 +1,6 @@
 // Reading the Lite contract from a tamma-brain checkout needs the file system: this module is for
 // Node (the CLI, tests). The app's Rust host reads the same two files and passes them in.
-import { readdirSync, readFileSync } from "node:fs";
+import { type Dirent, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { GATEWAY_CRATE, readBuild } from "./build.ts";
 import {
@@ -102,4 +102,42 @@ export function readLiteContract(checkout: string): LiteContract {
     ...(problems.length ? { releaseProblems: problems } : {}),
     origin: "exported",
   };
+}
+
+/** A pack in a flows folder: its path, and its place there, `<pack id>/<version>.json`. */
+export interface PackPlace {
+  path: string;
+  file: string;
+}
+
+/**
+ * The packs of a folder outside tamma-brain, `<folder>/<pack id>/<version>.json`, and what is out
+ * of place there. As for `tamma-brain-flows --packs`, files and hidden folders beside the packs'
+ * own are nothing to it; a link, and anything but a `.json` file in a pack's folder, is an error,
+ * so that no pack is missed. Whether each pack is where it belongs is for `validatePacks` to say.
+ */
+export function readPackFolder(folder: string): {
+  files: PackPlace[];
+  problems: ReleaseProblem[];
+} {
+  if (lstatSync(folder).isSymbolicLink()) throw new Error(`${folder} is a link`);
+  const entries = (dir: string): Dirent[] =>
+    readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1));
+  const files: PackPlace[] = [];
+  const problems: ReleaseProblem[] = [];
+  for (const e of entries(folder)) {
+    if (e.isSymbolicLink()) problems.push({ file: e.name, message: "is a link" });
+    else if (!e.isDirectory()) {
+      if (e.name.toLowerCase().endsWith(".json"))
+        problems.push({ file: e.name, message: "a pack belongs in <pack id>/<version>.json" });
+    } else if (!e.name.startsWith(".")) {
+      for (const f of entries(join(folder, e.name))) {
+        const file = `${e.name}/${f.name}`;
+        if (f.isFile() && f.name.endsWith(".json"))
+          files.push({ path: join(folder, e.name, f.name), file });
+        else problems.push({ file, message: "not a <version>.json file" });
+      }
+    }
+  }
+  return { files, problems };
 }
