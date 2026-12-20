@@ -77,6 +77,25 @@ export const wordy = flow("sample.wordy", [
   wait("after", "end"),
 ]);
 
+/** Two versions of a branch: one of its conditions changed, and the long one beside it did not. */
+export const keptRoute = [0, 9].map((least, i) => ({
+  ...flow("sample.kept", [
+    wait("scan", "pick"),
+    {
+      kind: "branch",
+      stage_id: "pick",
+      cases: [
+        { when: "steps.scan.output.oldest_days > 30", goto: "archive" },
+        { when: `steps.scan.output.count > ${least}`, goto: "tidy" },
+      ],
+      else: "end",
+    },
+    wait("archive", "end"),
+    wait("tidy", "end"),
+  ]),
+  version: `1.${i}.0`,
+}));
+
 /** Adds the flows to the in-memory checkout and reads it again. */
 export async function seed(page: Page, ...flows: { id: string; version: string }[]) {
   await page.goto("/");

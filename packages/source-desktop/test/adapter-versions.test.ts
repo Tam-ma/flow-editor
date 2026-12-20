@@ -242,6 +242,22 @@ describe("the versions of a Desktop flow", () => {
       expect(needs()?.[0]?.doubt).toContain("It does not say that it needs engine 2");
     });
 
+    it("and not when a step runs what no flow can call, with the reason", () => {
+      const other = {
+        id: "repos.find",
+        title: "Look",
+        callable: false as const,
+        not_callable_reason: "It needs a person.",
+      };
+      const actions = catalog.actions.filter((a) => a.id !== other.id);
+      const doc = { ...review, requires: { engine: ">=2" } } as DesktopDoc;
+      const doubt = (c: object) => versions.head(doc, { ...catalog, ...c })?.needs[0]?.doubt;
+      expect(doubt({ actions, notCallable: [other] })).toContain(
+        "repos.find, which a flow cannot call: It needs a person.",
+      );
+      expect(doubt({ actions })).toContain("repos.find, which is not in the list of actions");
+    });
+
     it("and not when what they say cannot be read", () => {
       expect(needs("soon")?.[0]).toMatchObject({
         least: "2",

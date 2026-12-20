@@ -317,7 +317,9 @@ export function App(props: {
   const panels = chosenPanels ?? settings?.panels ?? BOTH_OPEN;
   /** The colours as chosen here; as the settings have them until then. */
   const [chosenMode, setChosenMode] = useState<Mode | null>(null);
-  const mode = chosenMode ?? (settings ? (settings.mode ?? "system") : undefined);
+  /** The settings could not be read. */
+  const [unread, setUnread] = useState(false);
+  const mode = chosenMode ?? settings?.mode ?? (settings || unread ? "system" : undefined);
   useMode(mode);
   /** The checkout the source's flows are in. */
   const checkout = listing?.place.checkout;
@@ -536,7 +538,10 @@ export function App(props: {
   }, [host, source, sourceId, chosenAny, error]);
 
   useEffect(() => {
-    host.loadSettings().then(setSettings, (e) => error(`Could not load settings: ${failure(e)}`));
+    host.loadSettings().then(setSettings, (e) => {
+      setUnread(true);
+      error(`Could not load settings: ${failure(e)}`);
+    });
   }, [host, error]);
 
   const ready = settings !== null;
@@ -740,7 +745,8 @@ export function App(props: {
 
   /**
    * Whether the version a session is to be saved as is enough for what changed. When it is not,
-   * the person is asked, and the right one is given. Answers with what could not be compared.
+   * the person is asked, and the right one is given. A place in the history that a file says is
+   * the one it has among the files there are now. Answers with what could not be compared.
    */
   const checkVersion = useCallback(
     async (s: Session, to: { id: string; version: string }) => {
@@ -748,6 +754,7 @@ export function App(props: {
       const { doc } = s.store.getState();
       let raised: Stamped<unknown> | null;
       let unread: string[];
+      let settle: ((now: unknown) => unknown) | null = null;
       try {
         const among = await amongFor(s, to.id);
         // A version that is there already is refused when it is written, for that reason.
@@ -755,13 +762,17 @@ export function App(props: {
           (f) => "path" in f && f.path !== s.path && f.version === to.version,
         );
         raised = there ? null : raiseOf(among.versions, doc, s, among);
-        unread = among.files.flatMap((f) =>
+        const { versions, files } = among;
+        const placed = (now: unknown) => versions.settle?.(now, files) ?? now;
+        if (!there && doc !== null && placed(doc) !== doc) settle = placed;
+        unread = files.flatMap((f) =>
           f.doc === null && f.version !== to.version ? [`${f.version} could not be read`] : [],
         );
       } catch (e) {
         return { unread: [failure(e)] };
       }
-      if (!raised || at !== epoch.current) return { unread };
+      if (at !== epoch.current) return { unread };
+      if (!raised) return settle && s.store.edit(settle) ? "settled" : { unread };
       const { version, reasons } = raised;
       const why = reasons.length
         ? `${listed(reasons.slice(0, 3))}${reasons.length > 3 ? `, and ${reasons.length - 3} more` : ""}`
@@ -819,7 +830,7 @@ export function App(props: {
       }
       const checked = await checkVersion(s, to);
       if (at !== epoch.current || checked === "refused") return;
-      if (checked === "raised") return saveNow(s);
+      if (checked === "raised" || checked === "settled") return saveNow(s);
       const opened = { checkout: s.checkout, id: s.flowId, version: s.version, file: s.file };
       const write = async (mode: WriteMode) => {
         s.writing = to;

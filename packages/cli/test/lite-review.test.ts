@@ -58,7 +58,7 @@ describe("what was published", () => {
     });
     const r = cli([...LITE, "--base", "HEAD", join(root, at)], root);
     expect(r.code).toBe(1);
-    expect(count(r.out, "range-missing: ")).toBe(3);
+    expect(count(r.out, "(range-missing)")).toBe(3);
     expect(count(r.out, "(changelog-missing)")).toBe(5);
   });
 
@@ -71,7 +71,7 @@ describe("what was published", () => {
     });
     for (const given of [join(packs, "pack-1.0.5.json"), packs]) {
       const r = cli([...LITE, "--base", "HEAD", given], root);
-      expect(r.out).toContain("older-than-published: 1.0.5 is not newer than the published 1.1.1");
+      expect(r.out).toContain("version 1.0.5 is not newer than the published 1.1.1");
       expect(r.code).toBe(1);
     }
   });

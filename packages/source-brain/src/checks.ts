@@ -5,7 +5,9 @@ import {
   type FlowGraph,
   type Issue,
   joinPointer,
+  parseJson,
   pointerSegments,
+  trackSource,
   unboundedCycles,
   type ValidationContext,
   writtenNumber,
@@ -451,7 +453,9 @@ function wrongType(type: string, value: unknown): string | undefined {
   }
   if (isNumeric(t)) return numberOf(value) === undefined ? "a number" : undefined;
   if (t === "Boolean") {
-    const ok = typeof value === "boolean" || /^\s*(true|false)\s*$/i.test(String(value));
+    const ok =
+      typeof value === "boolean" ||
+      (typeof value === "string" && /^\s*(true|false)\s*$/i.test(value));
     return ok ? undefined : "true or false";
   }
   if (t === "String") return typeof value === "object" ? "text" : undefined;
@@ -460,60 +464,66 @@ function wrongType(type: string, value: unknown): string | undefined {
 
 const blank = (v: unknown) => v === undefined || v === null || (typeof v === "string" && !v.trim());
 
-/** Whether a value, described by `what`, keeps to the bound the cell clamps it to. */
-function checkBounds(
+/** A whole number as the cell reads a bounded one: `40.0` and `4e1` are none to it. */
+export const PLAIN = /^[\t-\r ]*[-+]?\d+[\t-\r ]*$/;
+const [INT32_MIN] = WHOLE.Int32 as [number, number];
+
+/**
+ * What a bounded input holds, against its bound. The cell refuses a flow unless the value is
+ * written out and within it.
+ */
+function checkBounded(
   input: BrainInput,
   floor: Floor,
-  value: unknown,
+  value: Step,
   at: string,
   id: string,
-  what: string,
 ): Issue[] {
-  const named = (what: string, n: number) => {
-    const found = checkBound(floor, n, at, what);
+  const what = `step ${id}'s ${input.name}`;
+  const range = `${floor.min} to ${floor.max}${floor.note ? ` (${floor.note})` : ""}`;
+  const there = `${at}/expression/value`;
+  const held = heldBy(value);
+  if (held.kind !== "literal") {
+    const message = `${what} must be written out, from ${range}: the cell refuses a variable there`;
+    return [issue("loosened-floor", message, `${at}/expression`, id)];
+  }
+  const numeric = isNumeric(input.type);
+  // Empty text means the built-in numbers.
+  if (held.value === "" && !numeric) return [];
+  if (blank(held.value)) {
+    const message = `${what} has no value: write one from ${range}, or leave it out for the default`;
+    return [issue("loosened-floor", message, at, id)];
+  }
+  const named = (n: number, name: string) => {
+    // It is read before it is compared, also one so low that it would mean the default.
+    if (n < INT32_MIN || n > INT32_MAX) {
+      const message = `${name} must be a number the cell can read, from ${INT32_MIN} to ${INT32_MAX}`;
+      return [issue("bad-params", message, there, id)];
+    }
+    const found = checkBound(floor, n, there, name);
     if (!found) return [];
     const message = floor.note ? `${found.message} (${floor.note})` : found.message;
     return [{ ...found, message, nodeId: id }];
   };
-  if (isNumeric(input.type)) return named(what, numberOf(value) as number);
+  if (numeric) {
+    const written =
+      writtenNumber(obj(value.expression) ?? {}, "value") ??
+      (typeof held.value === "string" ? held.value : "");
+    return PLAIN.test(written)
+      ? named(Number(written), what)
+      : [issue("bad-params", `${what} must be a whole number, written plainly`, there, id)];
+  }
   // Text: a JSON object of numbers, each held to the bound.
-  let each: Record<string, unknown> | undefined;
-  try {
-    each = obj(JSON.parse(String(value)));
-  } catch {
-    // reported below
+  const text = typeof held.value === "string" ? held.value : "";
+  const { value: read, issues: wrong } = parseJson(text);
+  const each = wrong.length ? undefined : obj(read);
+  if (each) trackSource(text, each);
+  const names = Object.keys(each ?? {});
+  if (!each || !names.every((k) => PLAIN.test(writtenNumber(each, k) ?? ""))) {
+    const message = `${what} must be a JSON object of whole numbers, written plainly`;
+    return [issue("bad-params", message, there, id)];
   }
-  if (!each || !Object.values(each).every((n) => Number.isInteger(n))) {
-    return [issue("bad-params", `${what} must be a JSON object with whole numbers`, at, id)];
-  }
-  return Object.entries(each).flatMap(([k, n]) => named(`${what} for ${k}`, n as number));
-}
-
-/** A bounded number that is not set: the step runs with 0. */
-const noValue = (id: string, name: string, at: string): Issue =>
-  issue(
-    "bad-params",
-    `step ${id}'s ${name} has no value, so the step runs with 0`,
-    at,
-    id,
-    "warning",
-  );
-
-/** The variables of a flow, and the steps that set each during a run. */
-interface Variables {
-  declared: ReadonlyMap<string, readonly Declaration[]>;
-  setBy: ReadonlyMap<string, readonly string[]>;
-}
-
-function variablesIn(doc: unknown): Variables {
-  const setBy = new Map<string, string[]>();
-  for (const { a, index } of activitiesOf(doc)) {
-    for (const [name, v] of Object.entries(a)) {
-      const id = OWN_FIELDS.has(name) ? undefined : str(obj(obj(v)?.memoryReference)?.id);
-      if (id !== undefined) setBy.set(id, [...(setBy.get(id) ?? []), str(a.id) ?? `#${index + 1}`]);
-    }
-  }
-  return { declared: declarationsOf(doc), setBy };
+  return names.flatMap((k) => named(each[k] as number, `${what} for ${k}`));
 }
 
 /** The names of number types Elsa knows for a variable. It has none for a byte. */
@@ -529,12 +539,11 @@ function fits({ v }: Declaration, type: string): boolean {
 
 /**
  * An input that takes a variable: one the flow declares, of a type that fits, whose first value is
- * what the input takes. A bounded one that a step sets has a value only a run knows.
+ * what the input takes.
  */
 function checkVariable(
-  variables: Variables,
+  declared: ReadonlyMap<string, readonly Declaration[]>,
   input: BrainInput,
-  floor: Floor | undefined,
   variable: string | undefined,
   at: string,
   id: string,
@@ -545,7 +554,7 @@ function checkVariable(
     const message = `${what} takes a variable and does not say which (value.id)`;
     return [issue("unknown-param", message, `${at}/expression`, id)];
   }
-  const all = variables.declared.get(variable);
+  const all = declared.get(variable);
   if (!all) {
     const message = `step ${id} uses variable ${variable}, which the flow does not declare`;
     return [issue("unknown-param", message, `${there}/id`, id)];
@@ -556,24 +565,12 @@ function checkVariable(
     const message = `${what} is ${input.type}, and variable ${variable} is ${is}`;
     return [issue("bad-params", message, there, id)];
   }
-  const issues: Issue[] = [];
-  const first = `${what}, from the first value of variable ${variable},`;
-  for (const { v, pointer } of all) {
-    if (blank(v.value)) continue;
-    const need = wrongType(input.type, v.value);
-    const start = `${pointer}/value`;
-    if (need) issues.push(issue("bad-params", `${first} must be ${need}`, start, id));
-    else if (floor) issues.push(...checkBounds(input, floor, v.value, start, id, first));
-  }
-  const setBy = variables.setBy.get(variable);
-  if (!floor) return issues;
-  if (setBy) {
-    const message = `${what} comes from variable ${variable}, which ${setBy.join(", ")} can change: its value is only known in a run, where Brain keeps it in ${floor.min} to ${floor.max}${floor.note ? ` (${floor.note})` : ""}`;
-    issues.push(issue("loosened-floor", message, there, id, "warning"));
-  } else if (isNumeric(input.type) && blank(all.at(-1)?.v.value)) {
-    issues.push(noValue(id, input.name, at));
-  }
-  return issues;
+  return all.flatMap(({ v, pointer }) => {
+    const need = blank(v.value) ? undefined : wrongType(input.type, v.value);
+    if (!need) return [];
+    const message = `${what}, from the first value of variable ${variable}, must be ${need}`;
+    return [issue("bad-params", message, `${pointer}/value`, id)];
+  });
 }
 
 /** One step's inputs and outputs against its catalog entry. */
@@ -582,7 +579,7 @@ function checkValues(
   step: { a: Step; index: number },
   entry: BrainActivityEntry,
   bad: ReadonlySet<string>,
-  variables: Variables,
+  declared: ReadonlyMap<string, readonly Declaration[]>,
 ): Issue[] {
   const { a, index } = step;
   const id = str(a.id) ?? `#${index + 1}`;
@@ -623,29 +620,29 @@ function checkValues(
     }
     if (!isInput) {
       const to = str(obj(value.memoryReference)?.id);
-      if (to !== undefined && !variables.declared.has(to)) {
+      if (to !== undefined && !declared.has(to)) {
         const message = `step ${id} uses variable ${to}, which the flow does not declare`;
         issues.push(issue("unknown-param", message, `${at}/memoryReference/id`, id));
       }
       continue;
     }
-    const held = heldBy(value);
     if (!input) continue;
     const floor = floors.find((f) => f.param === name);
+    if (floor) {
+      issues.push(...checkBounded(input, floor, value, at, id));
+      continue;
+    }
+    const held = heldBy(value);
     if (held.kind === "variable") {
-      issues.push(...checkVariable(variables, input, floor, held.id, at, id));
+      issues.push(...checkVariable(declared, input, held.id, at, id));
       continue;
     }
-    if (held.kind !== "literal") continue;
-    if (blank(held.value)) {
-      if (floor && isNumeric(input.type)) issues.push(noValue(id, name, at));
-      continue;
+    const need =
+      held.kind === "literal" && !blank(held.value) ? wrongType(input.type, held.value) : undefined;
+    if (need) {
+      const message = `step ${id}'s ${name} must be ${need}`;
+      issues.push(issue("bad-params", message, `${at}/expression/value`, id));
     }
-    const need = wrongType(input.type, held.value);
-    const there = `${at}/expression/value`;
-    const what = `step ${id}'s ${name}`;
-    if (need) issues.push(issue("bad-params", `${what} must be ${need}`, there, id));
-    else if (floor) issues.push(...checkBounds(input, floor, held.value, there, id, what));
   }
   return issues;
 }
@@ -755,7 +752,7 @@ export function checkFlow(doc: unknown, ctx: ValidationContext): Issue[] {
   const live = graph.entry === null ? new Set<string>() : reach(next, graph.entry);
   const w: World = { doc, ctx, graph, info, steps, live, next };
   const { issues, bad } = checkShape(doc, info.contract.schema);
-  const variables = variablesIn(doc);
+  const variables = declarationsOf(doc);
   return [
     ...issues,
     ...checkIdentity(doc, ctx.file),

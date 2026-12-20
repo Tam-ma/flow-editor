@@ -168,7 +168,7 @@ function engineGate(
   const written = graph.requires?.engine;
   // The loaders check the version first: a malformed one is reported by the full checks.
   if (written === undefined || !graph.id || !readable(graph.version)) return null;
-  const needs = parseEngineRequirement(written);
+  const needs = parseEngineRequirement(written, ctx.catalog.engine);
   if (needs === null) return null;
   const pointer = graph.requires?.pointer ?? "";
   const running = ctx.engine ?? ctx.catalog.engine?.current;

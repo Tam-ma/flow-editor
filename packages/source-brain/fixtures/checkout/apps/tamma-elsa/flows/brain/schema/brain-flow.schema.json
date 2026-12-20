@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://tamma.dev/schemas/brain-flow/v1.json",
   "title": "Tamma Brain flow definition",
-  "description": "One published version of a Brain flow: an Elsa 3 workflow definition (the shape Elsa Studio exports) whose root is a Flowchart, plus Tamma's version metadata in customProperties. File path: flows/brain/definitions/<definitionId>/<major.minor.patch>.json. Published files are immutable; a change is a new file with the semver bump its diff needs. Activity types, their inputs, outputs and outcomes are listed in flows/brain/catalog/activity-catalog.json.",
+  "description": "One published version of a Brain flow: an Elsa 3 workflow definition (the shape Elsa Studio exports) whose root is a Flowchart, plus Tamma's version metadata in customProperties. File path: <definitionId>/<major.minor.patch>.json. Published files are immutable; a change is a new file with the semver bump its diff needs. Activity types, their inputs, outputs and outcomes are listed in flows/brain/catalog/activity-catalog.json.",
   "type": "object",
   "required": [
     "definitionId",
@@ -44,9 +44,9 @@
       "additionalProperties": false,
       "properties": {
         "engine": {
-          "description": "The lowest cell engine API version that can run this version, as \">=N\" (at least the since_engine of every activity and input it uses; see the catalog's engines table).",
+          "description": "The lowest cell engine API version that can run this version, as \">=N\" (\">=N.0\" means the same; at least the since_engine of every activity and input it uses; see the catalog's engines table).",
           "type": "string",
-          "pattern": "^>=[1-9][0-9]*$"
+          "pattern": "^>=[1-9][0-9]*(\\.[0-9]+)*$"
         },
         "flows": {
           "description": "Flows this one starts as sub-workflows, each pinned to a compatible range (^x.y.z same major, ~x.y.z same minor, or exact x.y.z). Resolved when a run starts and recorded on it.",

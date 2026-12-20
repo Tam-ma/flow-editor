@@ -89,10 +89,15 @@ export function raiseOf(
   const files = among.files.filter(
     (f) => f.path !== own.path && !(f.unsaved && f.version === own.version),
   );
-  const inPlace = versions.raise(doc, { ...among, files });
-  if (versions.versionOf(doc) === own.version) return inPlace;
-  const asNew = versions.raise(doc, among);
-  return asNew && inPlace?.version === own.version ? inPlace : asNew;
+  const now = versions.versionOf(doc);
+  const last = !!versions.settle && !among.files.some((f) => !f.unsaved && f.version === now);
+  const inPlace = versions.raise(doc, { ...among, files, last });
+  // Its own file stays where it is when it becomes another version.
+  const placed = (to: Stamped<unknown> | null) =>
+    to && versions.settle ? { ...to, doc: versions.settle(to.doc, among.files) } : to;
+  if (now === own.version) return placed(inPlace);
+  const asNew = versions.raise(doc, { ...among, last });
+  return placed(asNew && inPlace?.version === own.version ? inPlace : asNew);
 }
 
 /** A copy of `doc` as the next version of its flow. */

@@ -303,9 +303,19 @@ Desktop checkout, by fixed name, confined to it like a definition:
 | `flow-catalog.v1.json` | the action catalog (#962 W0) |
 
 Desktop confirmed the names, and what the catalog holds: `source`, `version`, `actions`,
-`flowFloors` and `engine`, with any other field ignored. Every engine value is an integer. An action
+`flowFloors` and `engine`, with any other field ignored. `source` is `tamma-desktop` (or `desktop`)
+and `version` a whole number or text. Every engine value is an integer. An action
 has `id`, `title`, `level`, `mutating`, `inputs`, `outcomes`, `roles` and
 `floors: [{param, max|min}]`; the editor does without `roles`, which the stub lacks.
+
+The catalog may list every action Desktop has. One with `callable: false` has no `inputs`,
+`outcomes` or `floors`, and may say why in `not_callable_reason`; no step is offered it, and a step
+that names it is refused (`unknown-action`). No `callable` means true. The editor also reads, when
+they are there, each action's `description`, `group: {id, title}`, `matrix_action` (the action whose
+approval level it uses) and `outcome_descriptions`, and the file's
+`levels: [{level, title, description}]`. These are only shown: one that cannot be read is left out,
+and the catalog still counts. `inputs`, `outcomes` or `floors` on an action with `callable: false`
+are ignored.
 
 - A file the checkout does not have is replaced by the bundled copy, and the stub banner names
   exactly those.
@@ -319,6 +329,8 @@ has `id`, `title`, `level`, `mutating`, `inputs`, `outcomes`, `roles` and
   tighten them; one that is looser, or leaves one out, cannot be used.
 - Schemas are interpreted, not compiled, so the strict CSP stays: draft 2020-12, or draft-07 when
   `$schema` says so. `$ref` works inside one file.
+- A Brain schema that does not ask for what every flow has, such as `{}`, cannot be used, and neither
+  can a catalog that lists an activity's input, output or outcome twice.
 - A schema that would check less than it says cannot be used: a value its draft's metaschema does
   not allow, an unknown or misspelled keyword, a keyword of another draft, a `format` the interpreter
   cannot check, `$dynamicRef`, or a reference that leads back to itself without
@@ -422,15 +434,15 @@ version, and the release manifests as they are in the working tree.
 **Brain contract:** see [contracts/brain.md](contracts/brain.md). A flow is an Elsa workflow definition,
 one file per version. The schema and the activity catalog come from the product checkout, and the
 flows from a flows folder; the two are separate inputs everywhere. The copies in
-`packages/source-brain/contract` are pinned to tamma `569ace21`, with every activity that only one
+`packages/source-brain/contract` are pinned to tamma `a11ddeba`, with every activity that only one
 real flow uses left out.
 
 - **Editing:** like a Lite document, a Brain document remembers its text, and a write changes only what
   was edited.
 - **Version rules** are Tamma's own, through `checkVersion`, `readsVersion` and `requiredBump`. What is
-  published is an input: the files at a git revision, Tamma's lock, or both, each checked on its own.
-- **Brain is off in the sidebar** until the app part is built. The inspector prints an action's level
-  and whether it changes things; Brain has neither, so it must learn to leave them out first.
+  published is an input: the files at a git revision.
+- **In the app** the host, the source table and the store take Brain's flows and its `tamma` checkout
+  like the other sources'. **It is off in the sidebar** until the window's own part is merged.
 
 **What Brain added to core**, all of it optional:
 
@@ -485,7 +497,7 @@ pack. These flags are Lite-only, or mean something else for it:
 `--source brain` takes flow files, or the whole flows folder. Its flags are `--flows <folder>`,
 `--checkout <tamma>`, `--base <rev>`, `--tamma-check` and `--dotnet <path>`:
 [contracts/brain.md](contracts/brain.md#command-line) describes them. `--tamma-check` runs Tamma's
-own .NET tests, and a run that did not check everything is an error, never a pass.
+own .NET tests on the flows folder, and a run that did not check everything is an error, never a pass.
 
 ## Publish
 
@@ -584,7 +596,13 @@ choice is `mode` in the app's settings (`light`, `dark`, `system`; `system` when
   each route has its word or its line besides. `colors.test.ts` checks the pairs of variables, and
   `e2e/seen.spec.ts` measures every screen, dialog and state as drawn (`e2e/scenes.ts`), in both
   modes, with the focus and with the pointer on everything. A new screen or state gets a scene
-  there, and with it its pictures (`pnpm screenshots modes`).
+  there, and with it its pictures (`pnpm screenshots modes`). How much is measured in each scene has
+  a least (`e2e/seen.least.json`): a scene without one fails, and says the line to add. A new kind
+  of thing to measure gets a planted fault in `e2e/seen.check.spec.ts`.
+- **Contrast themes of Windows** (forced colours) take fills and shadows away. What is picked has
+  the system's colours for it, boxes to tick are the system's own, and the graph, its key and the
+  dots keep their colours, which are what they mean (the end of `styles.css`). A new state that only
+  a fill or a shadow tells gets its place there and in `e2e/forced.spec.ts`.
 - **No flash.** The app makes its window itself (`src-tauri/src/window.rs`): in the mode chosen,
   with its background, and hidden until the page is drawn. `public/mode.js` sets `data-theme` before
   anything else of the page runs.

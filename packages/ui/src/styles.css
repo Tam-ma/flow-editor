@@ -242,9 +242,18 @@ textarea.bad {
 .menu .menu-item:hover,
 .issue-list .issue:hover,
 .run-steps li > button:hover:not(:disabled),
-.v-left .ch-pick:hover {
+.v-left .ch-pick:hover:not(.on) {
   background: var(--hover);
   box-shadow: inset 0 0 0 1px var(--control);
+}
+
+/* What is picked stays so under the pointer. */
+.tabs .tab.active:hover {
+  background: var(--tab);
+}
+
+.v-left .ch-pick.on:hover {
+  background: var(--accent-soft);
 }
 
 /* These reach the edge of what scrolls them: a ring around them would be cut off. */
@@ -262,6 +271,7 @@ textarea.bad {
 .run-log summary:focus-visible,
 .v-page:focus-visible,
 .ch-pick:focus-visible,
+.title-meta > .version-select:focus,
 .td-fold:focus-visible {
   outline-offset: -2px;
 }
@@ -3022,4 +3032,89 @@ textarea.condition {
   margin: 0;
   padding-left: 16px;
   font-size: 12px;
+}
+
+/* ---------- the contrast themes of Windows ---------- */
+
+/* The system picks the colours there, and takes fills and shadows away. What says something by one
+   of them alone says it with the system's own colours instead. */
+@media (forced-colors: active) {
+  input[type="checkbox"],
+  input[type="radio"] {
+    appearance: auto;
+  }
+
+  button:disabled,
+  input:disabled,
+  select:disabled,
+  textarea:disabled {
+    color: GrayText;
+    border-color: GrayText;
+  }
+
+  button:hover:not(:disabled, :focus-visible),
+  summary:hover:not(:focus-visible) {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+
+  /* What is picked, in a list or a bar. The last part only gives them weight: over what the pointer
+     does to them too. */
+  .tabs .tab.active:nth-child(n),
+  .sidebar .source-button.active:nth-child(n),
+  .sidebar .flow-item.open:nth-child(n),
+  .sidebar .part-item.open:nth-child(n),
+  .sidebar .step-item.selected:nth-child(n),
+  .v-left .ch-pick.on:nth-child(n) {
+    forced-color-adjust: none;
+    border-color: Highlight;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  :is(.source-button.active, .flow-item.open, .part-item.open, .step-item.selected, .ch-pick.on)
+    :not(.dirty-dot) {
+    border-color: currentcolor;
+    background: none;
+    color: inherit;
+  }
+
+  /* The line under a tab is there for the open one only. */
+  .side-tabs button,
+  .run-tabs button,
+  .v-page {
+    border-bottom-color: Canvas;
+  }
+
+  .side-tabs button.active,
+  .run-tabs button.active,
+  .v-page.active {
+    border-bottom-color: Highlight;
+  }
+
+  .run-steps li.open,
+  .v-row.open {
+    border-left: 4px solid Highlight;
+  }
+
+  .run-compare tr.first {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  /* Pictures, where a colour is what is meant: they keep their own, which is measured in both
+     modes. */
+  .graph,
+  .v-key-item svg,
+  .v-key-item strong,
+  [class*="cm-lint-marker-"] {
+    forced-color-adjust: none;
+  }
+
+  .sev,
+  .run-dot,
+  .dirty-dot {
+    forced-color-adjust: none;
+    outline: 1px solid CanvasText;
+  }
 }

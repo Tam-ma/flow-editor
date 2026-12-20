@@ -95,8 +95,10 @@ const SAYS: Record<VersionFinding["code"], (f: VersionFinding, of: string) => st
   mutated: () => "this version is published already and must not change: give the change a new one",
   "needless-bump": (_, of) => `nothing changed in ${of}, so it keeps the version it had`,
   "not-semver": (_, of) => `${of} needs a version of three numbers, such as 1.4.0`,
-  "older-than-published": () =>
-    "a newer version is published: to go back to an older one, give it a new, higher number",
+  "older-than-published": (f) => {
+    const [, now, was] = /^(\S+) is not newer than the published (\S+);/.exec(f.message) ?? [];
+    return `version ${now} is not newer than the published ${was}: to go back to an older one, give it a new, higher number`;
+  },
   "range-missing": (_, of) =>
     `a step of ${of} starts another playbook without saying which versions fit, such as ^1.0`,
   "requires-missing": (f, of) =>

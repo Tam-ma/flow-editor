@@ -1,21 +1,17 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { readReleaseManifest } from "../src/index.ts";
-import { readBrainManifest } from "../src/node.ts";
-import { checkoutDir } from "./helpers.ts";
+import { manifestText as text } from "./helpers.ts";
 
-const text = readFileSync(
-  `${checkoutDir}/apps/tamma-elsa/flows/brain/release-manifest.json`,
-  "utf8",
-);
 const why = (t: string) => {
   const r = readReleaseManifest(t);
   return "error" in r ? r.error : "";
 };
 
 describe("the release manifest", () => {
-  it("is what a cell release ships", () => {
-    const m = readBrainManifest(checkoutDir);
+  it("is what a cell has, and what Tamma's runner lists for a flows folder", () => {
+    const r = readReleaseManifest(text);
+    if ("error" in r) throw new Error(r.error);
+    const m = r.manifest;
     expect(m).toMatchObject({ cell_version: "sample-cell@1.0.0", engine_version: 2 });
     expect(m.flows).toHaveLength(4);
     expect(m.flows[0]).toMatchObject({
@@ -23,6 +19,8 @@ describe("the release manifest", () => {
       version: "1.0.0",
       requires_engine: 1,
       pools: ["desktop"],
+      calls: { "sample-check": "^1.0.0" },
+      called_by: [],
     });
   });
 

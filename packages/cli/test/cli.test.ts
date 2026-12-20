@@ -73,7 +73,9 @@ describe("flow-editor validate, versions and calls", () => {
     );
     const r = cli(["validate", "."], dir);
     expect(r.code).toBe(1);
-    expect(r.out).toMatch(/1\.0\.1\.json:\d+:\d+: error \[version-bump\].*major/);
+    expect(r.out).toMatch(
+      /1\.0\.1\.json:\d+:\d+: error \[version-bump\].*needs version 2\.0\.0 or higher/,
+    );
   });
 
   it("refuses --shipped that does not parse or names another flow", () => {

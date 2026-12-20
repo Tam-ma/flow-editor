@@ -47,7 +47,6 @@ export const RULE_WORDS: Readonly<Record<string, string>> = {
   "needless-bump": "A new version without a change",
   "not-semver": "The version is not three numbers",
   "not-a-rollback": "Not really a step back to the older version",
-  "not-locked": "Not the text that was published",
   "older-than-published": "Not newer than the published version",
   "range-missing": "A started playbook without a version",
   removed: "A published version is gone",

@@ -54,8 +54,8 @@ export function resolveParams(value: unknown, g: FlowGraph, standIn: unknown = R
 }
 
 /** The bounds a floor can have, from below and from above. */
-const LEAST = ["min", "minItems", "minChars", "minBytes"] as const;
-const MOST = ["max", "maxItems", "maxChars", "maxBytes"] as const;
+export const LEAST = ["min", "minItems", "minChars", "minBytes"] as const;
+export const MOST = ["max", "maxItems", "maxChars", "maxBytes"] as const;
 
 /** The floor on a parameter: every bound the list gives it, the tightest of each. */
 export function floorOn(floors: readonly Floor[], param: string): Floor | undefined {

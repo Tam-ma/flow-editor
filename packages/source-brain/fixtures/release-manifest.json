@@ -14,7 +14,11 @@
       "pools": [
         "desktop"
       ],
-      "sha256": "8c0456eb3d02467a83f66b0cc51aa724241a23621e712f0736ecb5d3ede4a31f"
+      "sha256": "8c0456eb3d02467a83f66b0cc51aa724241a23621e712f0736ecb5d3ede4a31f",
+      "calls": {
+        "sample-check": "^1.0.0"
+      },
+      "called_by": []
     },
     {
       "flow_id": "sample-build",
@@ -23,7 +27,11 @@
       "pools": [
         "desktop"
       ],
-      "sha256": "a168e365057291c59cf7f4c52a93e929daa2ae60980af15d8af02eb33d00f079"
+      "sha256": "a168e365057291c59cf7f4c52a93e929daa2ae60980af15d8af02eb33d00f079",
+      "calls": {
+        "sample-check": "^1.0.0"
+      },
+      "called_by": []
     },
     {
       "flow_id": "sample-check",
@@ -33,7 +41,12 @@
         "desktop",
         "saas"
       ],
-      "sha256": "16ba4a211e608cd58763ea6cd41d334c18e39e43ddab879916ea8e2036ee26ee"
+      "sha256": "16ba4a211e608cd58763ea6cd41d334c18e39e43ddab879916ea8e2036ee26ee",
+      "calls": {},
+      "called_by": [
+        "sample-build@1.0.0",
+        "sample-build@1.1.0"
+      ]
     },
     {
       "flow_id": "sample-check",
@@ -43,7 +56,12 @@
         "desktop",
         "saas"
       ],
-      "sha256": "054b11ef67c3e68fb1855ba719ad0ec2e7c5ddae073a95a8cd3409e71fbce725"
+      "sha256": "054b11ef67c3e68fb1855ba719ad0ec2e7c5ddae073a95a8cd3409e71fbce725",
+      "calls": {},
+      "called_by": [
+        "sample-build@1.0.0",
+        "sample-build@1.1.0"
+      ]
     }
   ]
 }

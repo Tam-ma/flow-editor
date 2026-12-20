@@ -159,11 +159,11 @@
 
   /* JSON. */
   --json-name: #182030;
-  --json-string: #aa1111;
-  --json-number: #116644;
+  --json-string: #9e1010;
+  --json-number: #0d5c3c;
   --json-atom: #221199;
   --json-null: #770088;
-  --selection: #d7d4f0;
+  --selection: #c3cbf5;
   --bracket: #a8d5cb;
 
   /* Scrollbars. */
@@ -337,7 +337,7 @@
   --json-number: #7fdcab;
   --json-atom: #b4c2ff;
   --json-null: #e3a1f0;
-  --selection: #35457c;
+  --selection: #2b3c74;
   --bracket: #2f6a60;
 
   /* Scrollbars. */

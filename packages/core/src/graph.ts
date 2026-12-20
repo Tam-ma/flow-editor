@@ -18,6 +18,13 @@ export function actionOf(
   return id === undefined ? undefined : catalog.actions.find((a) => a.id === id);
 }
 
+/** Why no step can run an action that is not among the catalog's `actions`. */
+export function whyNotCallable(catalog: ActionCatalog, id: string): string {
+  const other = catalog.notCallable?.find((a) => a.id === id);
+  if (!other) return "is not in the list of actions";
+  return `a flow cannot call: ${other.not_callable_reason || "no flow step does this yet"}`;
+}
+
 export function outgoing(g: FlowGraph, edges: FlowEdge[] = g.edges): Map<string, FlowEdge[]> {
   const out = new Map<string, FlowEdge[]>();
   for (const e of edges) {
@@ -235,7 +242,7 @@ export function checkGraph(
           code: "unknown-action",
           severity: "error",
           message: n.action
-            ? `step ${n.id} runs ${n.action}, which is not in the list of actions`
+            ? `step ${n.id} runs ${n.action}, which ${whyNotCallable(catalog, n.action)}`
             : `step ${n.id} runs no action`,
           ...at(n),
         });
