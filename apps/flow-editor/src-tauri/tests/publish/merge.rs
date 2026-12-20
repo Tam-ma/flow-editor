@@ -290,6 +290,10 @@ fn the_person_can_stop_it_and_it_stays_stopped() {
 #[test]
 fn goes_on_in_the_next_editor_from_a_note_without_any_flow_text() {
     let w = opened("next-editor");
+    // It has looked once, and knows that the branch has main's newest.
+    w.publisher.follow(follow(&w));
+    waits(&w.publisher, "have not started");
+    w.publisher.stop(Duration::from_secs(10));
     let dir = w.dir.join("data/merges");
     let files: Vec<_> = fs::read_dir(&dir)
         .unwrap()

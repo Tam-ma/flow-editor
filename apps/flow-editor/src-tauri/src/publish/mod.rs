@@ -39,6 +39,9 @@ const HOLDS: [(&str, Option<&str>); 4] = [
     ("shared", Some(NO_CHECKS)),
     ("local", Some(NO_CHECKS)),
     ("lite", None),
+    // Not to be lifted before a publish counts the number of a Brain version anew: Elsa's `version`
+    // is its place among the files on disk, drafts too, and a draft that stays behind would leave a
+    // gap on main. `counts_the_number_of_a_brain_version_before_the_hold_is_lifted` holds you to it.
     (
         "brain",
         Some("Publishing Brain flows is on hold for now: the products are not ready for new versions."),
@@ -660,8 +663,18 @@ mod unit_tests {
     }
 
     #[test]
+    fn counts_the_number_of_a_brain_version_before_the_hold_is_lifted() {
+        // Who lifts the hold puts a test in place of this one: with a draft left behind, the
+        // version that is published gets the number after the last one on main, and the text that
+        // is checked, reviewed and sent is the one with that number.
+        assert!(
+            hold("brain").is_some(),
+            "count Elsa's `version` against main at publish time first: see docs/DESIGN.md#publish"
+        );
+    }
+
+    #[test]
     fn says_why_a_source_is_on_hold() {
-        assert!(hold("brain").is_some());
         // The flows repository's check refuses these two, for it has no product to check them with.
         for desktop in ["shared", "local"] {
             assert!(hold(desktop).unwrap().contains("no checks"), "{desktop}");
