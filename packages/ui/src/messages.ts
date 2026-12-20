@@ -28,13 +28,19 @@ export const ordered = (all: readonly Message[]): Message[] =>
     .map(({ m }) => m);
 
 /**
- * The messages after the first for the problems list. A note that all went well is no problem:
- * it shows above the work when it is the first, and not at all after another.
+ * What the problems list is for: an error, a warning, or a note with something to do about it,
+ * like raising a version. A note with nothing to do, that all went well or of what is so, is no
+ * problem.
+ */
+export const isProblem = (m: Message): boolean =>
+  m.level === "error" || m.level === "warn" || (m.level === "info" && m.action !== undefined);
+
+/**
+ * The messages after the first for the problems list. A note that is no problem shows above the
+ * work when nothing more serious is there, and waits its turn while something is.
  */
 export const listed = (all: readonly Message[]): Message[] =>
-  ordered(all)
-    .slice(1)
-    .filter((m) => m.level !== "ok");
+  ordered(all).slice(1).filter(isProblem);
 
 /** What came of something the person did: saving, exporting, reading the settings. */
 export interface Note {
