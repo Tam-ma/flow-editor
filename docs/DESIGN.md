@@ -135,7 +135,7 @@ When #962 W0 lands, the app reads `crates/tamma-workflows/flows/flow-catalog.v1.
 format-2 schema from the configured checkout (no copy to drift; CI there fails a stale one), and
 the stubs remain only as test fixtures. The app shows a banner while a source runs on a stub.
 
-**#947 as merged (final at `319d1d797`):** `version` is strict `major.minor.patch`; `requires` is
+**#947's format (final at `319d1d797`, not merged yet; the copies here are test fixtures pinned to that commit, and the app reads the checkout's own files):** `version` is strict `major.minor.patch`; `requires` is
 `{"engine": ">=N"}` exactly (no spaces, no leading zeros) and Desktop runs engine 1; a file's id and
 version must match its path. The loader reads version and engine before anything else, so a
 definition needing a newer engine is refused as `"<id> <ver> needs engine >=N; this engine is M"`
