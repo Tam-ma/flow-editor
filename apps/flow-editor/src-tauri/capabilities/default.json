@@ -9,6 +9,7 @@
     "allow-check-checkout",
     "allow-set-checkout",
     "allow-save-panels",
+    "allow-save-mode",
     "allow-read-contract",
     "allow-list-flows",
     "allow-flow-path",

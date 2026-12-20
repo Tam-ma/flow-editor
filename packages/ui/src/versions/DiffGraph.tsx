@@ -49,7 +49,7 @@ export function DiffGraph(props: {
                     x2="26"
                     y1="4"
                     y2="4"
-                    stroke={k.color}
+                    style={{ stroke: k.color }}
                     strokeWidth={k.width}
                     strokeDasharray={k.dash}
                   />

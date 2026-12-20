@@ -65,7 +65,7 @@ import {
 } from "../layout.ts";
 import { StepRunMarks, useStepMark } from "../run/marks.tsx";
 import type { EditorStore } from "../store.ts";
-import { LANE_COLOR, TONES, type Tone, toneOf, toneOfEdge } from "../tones.ts";
+import { LANE_COLOR, NEVER_COLOR, TONES, type Tone, toneOf, toneOfEdge } from "../tones.ts";
 import { useEditorState } from "../useStore.ts";
 import { KIND_INFO } from "./kinds.tsx";
 import { type GraphMarks, type RouteMark, routeText, type StepMark } from "./marks.ts";
@@ -560,8 +560,8 @@ export function FlowCanvas(props: FlowCanvasProps) {
   const edges = useMemo<Edge[]>(() => {
     const drawn: Edge[] = routes.map(({ id, edge: e, handle, corners, merged }) => {
       const mark = marks?.route(e);
-      const line = lineOf(TONES[toneOfEdge(e)], mark);
       const faded = !live.has(e) && (!mark || !!mark.quiet);
+      const line = lineOf(faded ? NEVER_COLOR : TONES[toneOfEdge(e)], mark);
       return {
         id,
         source: e.from,
@@ -575,7 +575,7 @@ export function FlowCanvas(props: FlowCanvasProps) {
         data: { text: mark?.text ?? routeText(e), lines: [corners] },
         style: {
           ...line,
-          ...(faded ? { strokeDasharray: "4 4", opacity: 0.35 } : {}),
+          ...(faded ? { strokeDasharray: "4 4" } : {}),
         },
         ...(merged ? {} : { markerEnd: arrow(line.stroke, line.strokeWidth) }),
         ...(faded ? { ariaLabel: "impossible route: every outcome is routed" } : {}),
@@ -717,7 +717,7 @@ export function FlowCanvas(props: FlowCanvasProps) {
       }}
       isValidConnection={(c) => c.source !== c.target || c.sourceHandle === "body"}
     >
-      <Background gap={20} size={1} color="#d9dee7" />
+      <Background gap={20} size={1} color="var(--grid)" />
       <RouteLabels
         routes={routes}
         live={live}
@@ -806,15 +806,12 @@ function RouteLabels(props: {
         if (!l) return null;
         const { edge } = of[0]!;
         const from = of.map((r) => r.edge.from).join(", ");
+        const taken = of.some((r) => live.has(r.edge) || (marks && !marks.route(r.edge)?.quiet));
         return (
           <button
             key={id}
             type="button"
-            className={
-              of.some((r) => live.has(r.edge) || (marks && !marks.route(r.edge)?.quiet))
-                ? "route-label nopan"
-                : "route-label nopan faded"
-            }
+            className={taken ? "route-label nopan" : "route-label nopan faded"}
             aria-label={`${from} to ${edge.to === END ? "the end" : edge.to}: ${text}`}
             tabIndex={l.text === text ? -1 : 0}
             style={{
@@ -823,7 +820,7 @@ function RouteLabels(props: {
               width: l.width,
               height: l.height,
               fontSize: l.font,
-              color: marks?.route(edge)?.color ?? TONES[toneOfEdge(edge)],
+              ...(taken ? { color: marks?.route(edge)?.color ?? TONES[toneOfEdge(edge)] } : {}),
             }}
             onClick={() => onSelect(edge.from)}
             {...tip(of.length > 1 ? `${text}, from ${from}` : text)}

@@ -18,6 +18,7 @@ import {
   type HostErrorKind,
   type ImportedFile,
   type Listing,
+  type Mode,
   type OpenedFile,
   type Panels,
   type PublishHost,
@@ -102,6 +103,10 @@ export class TauriHost implements Host {
 
   savePanels(panels: Panels): Promise<void> {
     return call("save_panels", { panels });
+  }
+
+  saveMode(mode: Mode): Promise<void> {
+    return call("save_mode", { mode });
   }
 
   readContract(source: SourceId): Promise<ContractFile[]> {
