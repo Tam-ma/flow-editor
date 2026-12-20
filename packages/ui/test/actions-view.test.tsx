@@ -178,9 +178,13 @@ describe("the panel that adds a step", () => {
     await open("sample.kite");
     fireEvent.click(screen.getByTestId("tab-graph"));
     const views = () => document.querySelector(".views")!;
+    // The list of problems is behind the panel too, where a row with the focus would be hidden.
+    const issues = () => document.querySelector("section.issues")!;
     expect(views().hasAttribute("inert")).toBe(false);
+    expect(issues().hasAttribute("inert")).toBe(false);
     click("add-step");
     expect(views().hasAttribute("inert")).toBe(true);
+    expect(issues().hasAttribute("inert")).toBe(true);
     const panel = screen.getByRole("dialog", { name: "Add a step" });
     const stops = [...panel.querySelectorAll<HTMLElement>("input, button")];
     stops.at(-1)!.focus();
@@ -188,6 +192,7 @@ describe("the panel that adds a step", () => {
     expect(document.activeElement).toBe(stops[0]);
     key("Escape", search());
     expect(views().hasAttribute("inert")).toBe(false);
+    expect(issues().hasAttribute("inert")).toBe(false);
     click("add-step");
     fireEvent.click(screen.getByTestId("tab-versions"));
     fireEvent.click(screen.getByTestId("tab-graph"));

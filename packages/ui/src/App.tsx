@@ -1994,6 +1994,7 @@ function Center(props: {
             {tab !== "graph" ? <JsonView store={store} /> : null}
           </div>
           <IssuesPanel
+            inert={adding}
             issues={state.issues}
             graph={state.graph}
             stale={state.stale}
