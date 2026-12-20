@@ -76,6 +76,10 @@ for (const size of SIZES) {
       await page.getByTestId("flow-project.repos.discover").click();
       await expect(page.getByTestId("node-report")).toBeVisible();
       await shot(page, "contract-error", "checkout-contract");
+      await page.getByLabel("Title").fill("Find the repositories");
+      await page.getByTestId("save").click();
+      await expect(page.getByTestId("note")).toContainText("not checked");
+      await shot(page, "saved-not-checked", "checkout-contract");
     });
 
     test("the note naming the bundled copies", async ({ page }) => {
