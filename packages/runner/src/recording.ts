@@ -1,6 +1,6 @@
 import type { SourceId } from "@flow-editor/core";
 import { clientOf, sourceOfLine } from "./clients/index.ts";
-import { parseLine } from "./events.ts";
+import { parseLine, type ReadLine, readLine } from "./events.ts";
 import { type RunState, reduceRun, startRun } from "./state.ts";
 import { asObject, parsed } from "./values.ts";
 
@@ -20,6 +20,21 @@ function* linesOf(text: string): Generator<{ text: string; line: number; end: nu
     const one = text.slice(from, end).trim();
     if (one) yield { text: one, line, end };
     from = end + 1;
+  }
+}
+
+/** A line read, and how much of the recording that makes. */
+type Read = { read: ReadLine; part: number };
+
+function* written(source: SourceId, text: string): Generator<Read> {
+  for (const l of linesOf(text)) {
+    yield { read: parseLine(source, l.text, l.line), part: l.end / text.length };
+  }
+}
+
+function* unpacked(source: SourceId, lines: readonly unknown[]): Generator<Read> {
+  for (const [i, l] of lines.entries()) {
+    yield { read: readLine(source, l, i + 1), part: (i + 1) / lines.length };
   }
 }
 
@@ -55,17 +70,19 @@ export async function readRecording(
 ): Promise<RunState> {
   const { onProgress, signal, limit = RECORDING_LIMIT } = opts;
   if (text.length > limit) throw new Error("the recording is too large to read");
-  checkSource(source, text);
+  const other = clientOf(source).unpack?.(text) ?? null;
+  if (!other) checkSource(source, text);
   let state = startRun(source);
-  let batch: ReturnType<typeof parseLine>[] = [];
+  if (other?.routeOnly) state.routeOnly = true;
+  let batch: ReadLine[] = [];
   let since = performance.now();
-  for (const l of linesOf(text)) {
-    batch.push(parseLine(source, l.text, l.line));
+  for (const l of other ? unpacked(source, other.lines) : written(source, text)) {
+    batch.push(l.read);
     if (batch.length < BATCH) continue;
     state = reduceRun(state, batch);
     batch = [];
     if (performance.now() - since < SLICE) continue;
-    onProgress?.(l.end / text.length);
+    onProgress?.(l.part);
     await new Promise((r) => setTimeout(r));
     signal?.throwIfAborted();
     since = performance.now();

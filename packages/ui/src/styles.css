@@ -2497,6 +2497,14 @@ textarea.condition {
 .run-sign.finished {
   color: var(--ok);
 }
+.run-sign.bad {
+  color: var(--danger);
+  font-weight: 700;
+}
+.run-sign.open {
+  color: #9a5b00;
+  font-weight: 700;
+}
 .run-sign.paused,
 .run-sign.waiting,
 .run-steps .run-end.paused {
@@ -2731,11 +2739,15 @@ textarea.condition {
 .run-mark.finished {
   background: #2b8a3e;
 }
+.run-mark.finished.bad {
+  background: #c92a2a;
+}
 .run-mark.running {
   background: var(--accent);
 }
 .run-mark.paused,
-.run-mark.waiting {
+.run-mark.waiting,
+.run-mark.finished.open {
   background: #ffc53d;
   color: #4d3000;
 }

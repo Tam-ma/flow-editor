@@ -17,6 +17,13 @@ export interface Names {
   types: readonly string[];
 }
 
+/** A recording that was not written as a runner's lines. */
+export interface Unpacked {
+  lines: readonly Record<string, unknown>[];
+  /** It says where the run went, and not how its steps ended. */
+  routeOnly: boolean;
+}
+
 /** How one source's runner speaks: everything that is not the same for all of them. */
 export interface RunnerClient {
   /** The source, as a person knows it. */
@@ -34,6 +41,13 @@ export interface RunnerClient {
   starts?: string;
   /** What a person may be asked to choose from, when any step may ask. */
   choices?: readonly string[];
+  /** Its `abort` is an outcome of a stage it stopped before, and never of one it ran. */
+  abortsBefore?: true;
+  /**
+   * A recording in another form that its runner takes, as the lines it would have written; null
+   * when the text is its lines. Throws when its runner would refuse it.
+   */
+  unpack?(text: string): Unpacked | null;
   /** The actions whose result is not their own, so none can stand in for it. */
   noResult?: readonly string[];
   /** The line that gives an order. */

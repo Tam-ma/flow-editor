@@ -1,4 +1,5 @@
 import type { SourceId } from "@flow-editor/core";
+import { clientOf } from "./clients/index.ts";
 import { exitMeaning, isAbortedExit, isCleanExit, type OrderName } from "./control.ts";
 import { inFile, occurrenceOf, type ReadLine, type RunEvent, stageOf } from "./events.ts";
 import type { RunMode } from "./runner.ts";
@@ -48,6 +49,8 @@ export interface StageRun {
   outcome?: string;
   /** Where the outcome came from, when the runner says. */
   from?: string;
+  /** The engine's last event in its run before it ended, by the engine's own count. */
+  seq?: number;
   /** Its result is not declared, so its made-up one says next to nothing. */
   undeclared?: boolean;
   /** The question it asked a person, and the answer. */
@@ -62,6 +65,8 @@ export type RunStatus =
   | "aborted"
   /** The runner would not run the flow. */
   | "refused"
+  /** Something other than an order ended the runner before the run started. */
+  | "stopped"
   /** It ended before the flow did. */
   | "failed";
 
@@ -74,6 +79,11 @@ export interface Reported {
   what: string;
   /** The only run that has it, when the runner says. */
   only?: "a" | "b";
+  /** Where it is in that run: in which of its runs, from 0, and after which engine event. */
+  run?: number;
+  seq?: number;
+  /** The outcome of the stage that only that run has. */
+  outcome?: string;
 }
 
 export interface RunState {
@@ -84,11 +94,17 @@ export interface RunState {
   status: RunStatus;
   /** The runner itself said how the run ended. */
   told: boolean;
+  /** It ended in an error, the runner's or the run's: what it did is no result. */
+  broken: boolean;
+  /** A recording that says where the run went, and not how its steps ended. */
+  routeOnly?: boolean;
   /** How the runner's process ended; null while it has not, or for a recording. */
   exit: { code: number | null } | null;
   simulated: boolean;
   /** The first run the runner started: the others are flows it calls. */
   runId?: string;
+  /** The runner's ids of them all, in the order they started. */
+  runIds: string[];
   flowId?: string;
   flowVersion?: string;
   /** The runner's label of the file the flow is in, when its lines name the flow alone. */
@@ -117,7 +133,7 @@ export interface RunState {
   /** The stand-in results nothing asked for. */
   unused: string[];
   /** What a replay says about the recording it was given. */
-  recording?: { complete: boolean; unsure: string[] };
+  recording?: { complete: boolean; unsure: { stage: string; seq?: number }[] };
   /** The newest entries, oldest first. */
   log: LogEntry[];
   /** How many older entries the log no longer has. */
@@ -130,6 +146,8 @@ export interface RunState {
     open: ReadonlyMap<string, readonly number[]>;
     /** The newest pass of each stage, and how many there were. */
     latest: ReadonlyMap<string, { at: number; passes: number }>;
+    /** The engine's newest event in each run, by its own count. */
+    seq: ReadonlyMap<string, number>;
   };
 }
 
@@ -143,6 +161,8 @@ export const startRun = (source: SourceId, mode?: RunMode): RunState => ({
   ...(mode === undefined ? {} : { mode }),
   status: "starting",
   told: false,
+  broken: false,
+  runIds: [],
   exit: null,
   simulated: false,
   stages: [],
@@ -159,7 +179,7 @@ export const startRun = (source: SourceId, mode?: RunMode): RunState => ({
   log: [],
   dropped: 0,
   malformed: 0,
-  places: { open: new Map(), latest: new Map() },
+  places: { open: new Map(), latest: new Map(), seq: new Map() },
 });
 
 /** Whether the flow has ended. Its runner may still be there: {@link hasExited}. */
@@ -209,6 +229,7 @@ interface Draft extends RunState {
   places: {
     open: Map<string, number[]>;
     latest: Map<string, { at: number; passes: number }>;
+    seq: Map<string, number>;
   };
 }
 
@@ -219,10 +240,12 @@ export function reduceRun(before: RunState, entries: readonly RunEntry[]): RunSt
     ...before,
     stages: before.stages.slice(),
     reported: before.reported.slice(),
+    runIds: before.runIds.slice(),
     log: before.log.slice(),
     places: {
       open: new Map([...before.places.open].map(([k, at]) => [k, at.slice()])),
       latest: new Map(before.places.latest),
+      seq: new Map(before.places.seq),
     },
   };
   let n = before.dropped + before.log.length;
@@ -298,8 +321,14 @@ function applyExit(s: Draft, code: number | null): void {
   s.exit = { code };
   s.ordering = null;
   if (!isOver(s)) {
-    if (s.aborting || isAbortedExit(s.source, code)) end(s, "aborted");
-    else end(s, "failed", `the runner ${exitMeaning(s.source, code)} before the run did`);
+    if (!s.aborting && s.status === "starting" && isAbortedExit(s.source, code)) {
+      // Something else ended it: its input ended, or it was told to by another.
+      end(s, "stopped", "the runner was stopped before the run started");
+    } else if (s.aborting || isAbortedExit(s.source, code)) end(s, "aborted");
+    else {
+      s.broken = true;
+      end(s, "failed", `the runner ${exitMeaning(s.source, code)} before the run did`);
+    }
     return;
   }
   if (s.status !== "finished" || isCleanExit(code, s.mode)) return;
@@ -312,6 +341,7 @@ function applyExit(s: Draft, code: number | null): void {
     return;
   }
   s.status = "failed";
+  s.broken = true;
   s.why = `the flow ended${s.outcome ? ` ${s.outcome}` : ""}, and then the runner ${
     (code !== null && exitMeaning(s.source, code)) || "was stopped"
   }${code === null ? "" : ` (code ${code})`}`;
@@ -404,7 +434,13 @@ function applyEvent(s: Draft, e: RunEvent): void {
   switch (e.type) {
     case "run.started":
       if (s.status === "starting") s.status = "running";
+      if (e.runId !== undefined) s.runIds.push(e.runId);
       return;
+    case "engine.event": {
+      const seq = asObject(e.raw.event)?.seq;
+      if (typeof seq === "number") s.places.seq.set(runId, seq);
+      return;
+    }
     case "stage.started":
       if (s.status === "starting") s.status = "running";
       put(s, e, passOf(s, e), { status: "running" });
@@ -445,13 +481,16 @@ function applyEvent(s: Draft, e: RunEvent): void {
     case "stage.finished": {
       const at = passOf(s, e);
       const paused = at !== undefined && s.stages[at - s.droppedStages]?.status === "paused";
+      const before = !!clientOf(s.source).abortsBefore;
+      const seq = s.places.seq.get(runId);
       put(s, e, at, {
-        status: e.outcome === "abort" ? "not-run" : "finished",
+        status: e.outcome !== "abort" ? "finished" : paused || before ? "not-run" : "stopped",
+        ...(seq !== undefined ? { seq } : {}),
         ...("outputs" in e ? { outputs: e.outputs } : {}),
         ...(e.outcome !== undefined ? { outcome: e.outcome } : {}),
         ...(e.from !== undefined ? { from: e.from } : {}),
       });
-      if (e.outcome === "abort" && e.from === "control") s.cut = true;
+      if (before && e.outcome === "abort" && e.from === "control") s.cut = true;
       if (paused) {
         s.status = "running";
         s.paused = null;
@@ -467,6 +506,7 @@ function applyEvent(s: Draft, e: RunEvent): void {
         asLabel(e.raw.needs_gateway) ? `needs gateway ${asLabel(e.raw.needs_gateway)}` : "",
       ].filter(Boolean);
       s.told = true;
+      s.broken = true;
       end(
         s,
         s.status === "starting" ? "refused" : "failed",
@@ -495,17 +535,22 @@ function applyEvent(s: Draft, e: RunEvent): void {
       const stage = name === "stage.outcome" ? stageOf(s.source, event) : undefined;
       const [from, to] = [asText(event.from_stage), asText(event.to_stage)];
       const only = asLabel(e.raw.only_in);
+      const outcome = stage === undefined ? undefined : asText(event.outcome);
+      const { run, seq } = e.raw;
       s.reported.push({
         stage: stage ?? null,
         occurrence: occurrenceOf(s.source, event) ?? null,
         what: `only in the ${only ?? "other"} run: ${
           stage !== undefined
-            ? (asText(event.outcome) ?? name)
+            ? (outcome ?? name)
             : from !== undefined && to !== undefined
               ? `${from} → ${to}`
               : name
         }`,
         ...(only === "recorded" ? { only: "a" } : only === "replayed" ? { only: "b" } : {}),
+        ...(typeof run === "number" ? { run } : {}),
+        ...(typeof seq === "number" ? { seq } : {}),
+        ...(outcome !== undefined ? { outcome } : {}),
       });
       return;
     }
@@ -514,7 +559,12 @@ function applyEvent(s: Draft, e: RunEvent): void {
       const unsure = Array.isArray(recorded.unsure) ? recorded.unsure : [];
       s.recording = {
         complete: recorded.complete !== false,
-        unsure: unsure.flatMap((u) => stageOf(s.source, asObject(u) ?? {}) ?? []),
+        unsure: unsure.flatMap((u) => {
+          const o = asObject(u) ?? {};
+          const stage = stageOf(s.source, o);
+          if (stage === undefined) return [];
+          return typeof o.seq === "number" ? { stage, seq: o.seq } : { stage };
+        }),
       };
       return;
     }

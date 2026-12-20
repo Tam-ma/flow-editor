@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { isOver } from "@flow-editor/runner";
 import { describe, expect, it } from "vitest";
-import { MemoryRunner } from "../src/run/memoryRunner.ts";
+import { liteReady, MemoryRunner } from "../src/run/memoryRunner.ts";
 import {
   comparisonOf,
   hasEnded,
@@ -284,6 +284,8 @@ describe("a run session", () => {
 
   it("names the flow of the file to a runner whose files hold several", async () => {
     const { runner, session } = await setup();
+    runner.lite = { status: liteReady(), play: { text: "", code: 0 } };
+    await session.look("lite", "/m/desktop");
     await session.start(
       sandbox({ source: "lite", flowId: "sample_pack/greet", workflow: "greet" }),
     );

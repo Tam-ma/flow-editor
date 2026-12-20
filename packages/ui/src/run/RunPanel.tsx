@@ -26,6 +26,7 @@ import {
   partOf,
   type RunRecord,
   type RunSession,
+  recordingOf,
 } from "./session.ts";
 import { misfit, useRunSession } from "./useRunSession.ts";
 
@@ -51,6 +52,7 @@ const STATUS: Record<RunState["status"], string> = {
   finished: "Finished",
   aborted: "Aborted",
   refused: "Not run",
+  stopped: "Stopped",
   failed: "Failed",
 };
 
@@ -91,11 +93,12 @@ export function RunPanel(props: RunPanelProps) {
   const { session, source, flow } = props;
   const s = useRunSession(session);
   const run = s.runs.find((r) => r.id === s.shown);
+  const status = session.statusOf(source);
   return (
     <section className="run-panel" aria-label="Run" data-testid="run-panel">
-      {s.status ? (
+      {status ? (
         <RunnerNote
-          status={s.status}
+          status={status}
           onLook={() => void session.look(source)}
           onPick={(from) => void session.pickRunner(source, from)}
           run={run}
@@ -120,8 +123,8 @@ export function RunPanel(props: RunPanelProps) {
         <RunView key={run.id} run={run} session={session} source={source} flow={flow} />
       ) : (
         <div className="run-scroll">
-          {s.status?.state !== "ready" ? null : flow ? (
-            <RunForm key={runsAs(source, flow)} {...props} flow={flow} status={s.status} />
+          {status?.state !== "ready" ? null : flow ? (
+            <RunForm key={runsAs(source, flow)} {...props} flow={flow} status={status} />
           ) : (
             <p className="run-note muted">Open a flow to run it.</p>
           )}
@@ -230,7 +233,8 @@ function RunForm(
   const changed = editor.dirty || editor.isNew;
   const openLabel = `${editor.graph?.version ?? flow.version}${changed ? ", with unsaved changes" : ""}`;
 
-  const recorded = s.recording?.state;
+  const recording = recordingOf(s, source);
+  const recorded = recording?.state;
   const pinned = recorded?.flowVersion;
   const versions = [
     ...(changed || !flow.versions.length ? [{ value: AS_OPEN, label: openLabel }] : []),
@@ -253,7 +257,7 @@ function RunForm(
       ? "This runner has to be told what starts the flow, which the editor cannot do yet."
       : takes?.project && !s.project
         ? "Choose the project to run against."
-        : mode === "replay" && !s.recording
+        : mode === "replay" && !recording
           ? "Choose the recorded run to replay."
           : mode === "replay" && !recorded?.stages.length
             ? "That file has no recorded run in it."
@@ -345,7 +349,7 @@ function RunForm(
         <>
           <PickRow
             label="Recorded run"
-            value={s.readingRecording === null ? s.recording?.path : undefined}
+            value={s.readingRecording === null ? recording?.path : undefined}
             none={
               s.readingRecording === null
                 ? "None chosen"
@@ -578,7 +582,7 @@ function endOf(run: RunRecord): string {
   const state = run.parts.at(-1)?.state;
   if (!state) return "";
   const diff = comparisonOf(run)?.diff;
-  if (diff && hasEnded(run) && state.status !== "refused") {
+  if (diff && hasEnded(run) && !diff.cannot) {
     if (diff.differences) return count(diff.differences, "difference");
     return isSettled(diff) ? "no difference" : "incomplete";
   }
@@ -830,7 +834,7 @@ function Steps(props: { state: RunState; flowId: string; store: AnyStore }) {
       ) : null}
       <ol className="run-steps">
         {state.stages.slice(from).map((s) => {
-          const sign = signOf(s.status);
+          const sign = signOf(s.status, s.outcome);
           const isOpen = s === open;
           return (
             <li key={keyOf(s)} className={isOpen ? "open" : undefined}>
@@ -843,7 +847,7 @@ function Steps(props: { state: RunState; flowId: string; store: AnyStore }) {
                 }}
                 data-testid={`ran-${s.stage}-${s.occurrence}`}
               >
-                <span className={`run-sign ${s.status}`} title={sign.says} aria-hidden>
+                <span className={`run-sign ${sign.className}`} title={sign.says} aria-hidden>
                   {sign.glyph}
                 </span>
                 <span className="run-name mono">
@@ -1039,6 +1043,30 @@ function Comparison(props: {
   const gaps = ([a, b] as const).flatMap((name, i) =>
     diff.gaps[i === 0 ? "a" : "b"].map((gap) => ({ name, gap })),
   );
+  if (over && diff.cannot) {
+    const { cannot } = diff;
+    return (
+      <div className="run-compare">
+        <div className="run-sum incomplete" data-testid="diff-summary">
+          <p>
+            <strong>Cannot be compared</strong>: there is no result to compare
+          </p>
+          <ul className="small">
+            {cannot.a ? (
+              <li>
+                {a}: {cannot.a}
+              </li>
+            ) : null}
+            {cannot.b ? (
+              <li>
+                {b}: {cannot.b}
+              </li>
+            ) : null}
+          </ul>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="run-compare">
       <div

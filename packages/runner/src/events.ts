@@ -95,13 +95,18 @@ export function occurrenceOf(source: SourceId, o: Record<string, unknown>): numb
 
 /** Reads one line of `source`'s runner. Never throws. */
 export function parseLine(source: SourceId, text: string, line = 1): ReadLine {
-  const bad = (reason: string): ReadLine => ({ kind: "bad", line, text, reason });
   let value: unknown;
   try {
     value = JSON.parse(text);
   } catch {
-    return bad("the line is not JSON");
+    return { kind: "bad", line, text, reason: "the line is not JSON" };
   }
+  return readLine(source, value, line, text);
+}
+
+/** Reads what one line of `source`'s runner says; `text` is the line, for one that is no event. */
+export function readLine(source: SourceId, value: unknown, line: number, text = ""): ReadLine {
+  const bad = (reason: string): ReadLine => ({ kind: "bad", line, text, reason });
   const raw = asObject(value);
   if (!raw) return bad("the line is not a JSON object");
   const type = asText(raw.type);

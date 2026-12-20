@@ -360,10 +360,24 @@ describe("what Lite's runner adds", () => {
       }),
     ]);
     expect(s.reported).toEqual([
-      { stage: "check", occurrence: null, what: "only in the recorded run: pass", only: "a" },
-      { stage: null, occurrence: null, what: "only in the replayed run: step.retried", only: "b" },
+      {
+        stage: "check",
+        occurrence: null,
+        what: "only in the recorded run: pass",
+        only: "a",
+        run: 0,
+        seq: 4,
+        outcome: "pass",
+      },
+      {
+        stage: null,
+        occurrence: null,
+        what: "only in the replayed run: step.retried",
+        only: "b",
+        seq: 5,
+      },
     ]);
-    expect(s.recording).toEqual({ complete: false, unsure: ["plan"] });
+    expect(s.recording).toEqual({ complete: false, unsure: [{ stage: "plan", seq: 2 }] });
   });
 });
 

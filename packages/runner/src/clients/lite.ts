@@ -1,6 +1,6 @@
 import type { Answer, PerVisit, Result } from "../standins.ts";
-import { asText } from "../values.ts";
 import { inWords, type RunnerClient } from "./client.ts";
+import { isLine, unpack } from "./liteLog.ts";
 
 /** Each visit's own, since its runner has no way to say "every visit". */
 function visitsOf<T>(step: string, of: PerVisit<T> | undefined): readonly T[] | null {
@@ -33,7 +33,10 @@ export const lite: RunnerClient = {
       "replay.finished",
     ],
   },
-  wrote: (line) => /^tamma\.flow-runner\.v\d+$/.test(asText(line.schema) ?? ""),
+  wrote: isLine,
+  unpack,
+  // It takes its orders between two steps.
+  abortsBefore: true,
   // A flow is a playbook of a pack, and its id is both. The runner's lines name the playbook.
   flowId: (file, part) => (part === undefined ? file : `${file}/${part}`),
   fileOf(label) {

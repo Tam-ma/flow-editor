@@ -1,9 +1,11 @@
-import type { StageStatus } from "@flow-editor/runner";
+import { type StageStatus, type Verdict, verdictOf } from "@flow-editor/runner";
 import { createContext, useContext } from "react";
 
 /** What the run shown says about a step of the graph. */
 export interface StepMark {
   status: StageStatus;
+  /** How its last pass ended. */
+  outcome?: string;
   /** The passes it made. */
   passes: number;
   /** In the run it is compared with it ended otherwise, or only one of the two reached it. */
@@ -52,7 +54,19 @@ export function SimulatedBadge() {
   );
 }
 
-export const signOf = (status: StageStatus) => SIGN[status];
+/** How a step that ended shows it: in its shape, and not by its colour alone. */
+const ENDED: Record<Verdict, string> = { good: "✓", bad: "✕", open: "!" };
+
+/** The sign of a step: where it is, or how it ended. */
+export function signOf(status: StageStatus, outcome?: string) {
+  if (status !== "finished") return { ...SIGN[status], className: status };
+  const verdict = verdictOf(outcome);
+  return {
+    glyph: ENDED[verdict],
+    says: outcome === undefined ? SIGN.finished.says : `ended ${outcome}`,
+    className: verdict === "good" ? status : `${status} ${verdict}`,
+  };
+}
 
 /** A step's class for the run shown, and its place in it. */
 export const useStepMark = (stage: string): { mark: StepMark | undefined; className: string } => {
@@ -68,6 +82,7 @@ export function StepRunMarks(props: { stage: string }) {
   const marks = useContext(RunMarksContext);
   if (!marks) return null;
   const mark = marks.steps.get(props.stage);
+  const sign = mark && signOf(mark.status, mark.outcome);
   const set = marks.breakpoints.has(props.stage);
   return (
     <>
@@ -85,16 +100,16 @@ export function StepRunMarks(props: { stage: string }) {
       >
         <span aria-hidden />
       </button>
-      {mark ? (
+      {mark && sign ? (
         <span
-          className={`run-mark ${mark.status}${mark.differs ? ` ${DIFFERS[mark.differs].name}` : ""}`}
+          className={`run-mark ${mark.differs ? mark.status : sign.className}${mark.differs ? ` ${DIFFERS[mark.differs].name}` : ""}`}
           data-testid={`run-mark-${props.stage}`}
           data-status={mark.status}
-          title={`${mark.differs ? `${DIFFERS[mark.differs].says} · ` : ""}${SIGN[mark.status].says}${
+          title={`${mark.differs ? `${DIFFERS[mark.differs].says} · ` : ""}${sign.says}${
             mark.passes > 1 ? `, ${mark.passes} passes` : ""
           }`}
         >
-          {mark.differs === "outcome" ? "≠" : SIGN[mark.status].glyph}
+          {mark.differs === "outcome" ? "≠" : sign.glyph}
           {mark.passes > 1 ? ` ${mark.passes}×` : ""}
         </span>
       ) : null}
