@@ -1,5 +1,5 @@
-import { floorsOf } from "./floors.ts";
-import type { ActionCatalog, Floor, SourceId } from "./model.ts";
+import { floorProblems } from "./floors.ts";
+import type { ActionCatalog, SourceId } from "./model.ts";
 import { checkSchema, listed, schemaProblems } from "./schema.ts";
 import { parseJson } from "./validate.ts";
 
@@ -55,17 +55,6 @@ const CATALOG_SCHEMA = {
     },
   },
 };
-
-/** Floors that hold nothing back, or let nothing through. */
-function floorProblems(floors: readonly Floor[], what: (param: string) => string): string[] {
-  const unbound = floors.filter((f) => f.min === undefined && f.max === undefined);
-  return [
-    ...unbound.map((f) => `${what(f.param)} sets no bound (max or min)`),
-    ...floorsOf(floors)
-      .filter((f) => f.min !== undefined && f.max !== undefined && f.min > f.max)
-      .map((f) => `${what(f.param)} allows nothing: its min ${f.min} is above its max ${f.max}`),
-  ];
-}
 
 /** JSON from a contract file, or why it cannot be read. */
 export function readJson(text: string): { value: unknown } | { error: string } {

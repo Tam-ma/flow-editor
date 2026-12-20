@@ -176,11 +176,80 @@ describe("formats", () => {
   });
 
   it("one that cannot be checked is refused, not dropped", () => {
-    for (const format of ["nonsense", "uint32", "toString", "url"]) {
+    for (const format of ["nonsense", "uint128", "toString", "url"]) {
       expect(schemaProblems({ properties: { a: { format } } })).toEqual([
         `/properties/a/format: "${format}" is not a format this editor can check`,
       ]);
     }
+  });
+});
+
+// What Rust's schema generator (schemars) writes for its number types.
+describe("number formats", () => {
+  const say = (schema: object, v: unknown) => {
+    expect(schemaProblems(schema)).toEqual([]);
+    return checkSchema(schema, v).map((i) => i.message);
+  };
+
+  it.each([
+    ["int8", -128, 127],
+    ["int16", -32768, 32767],
+    ["int32", -2147483648, 2147483647],
+    ["uint8", 0, 255],
+    ["uint16", 0, 65535],
+    ["uint32", 0, 4294967295],
+  ])("%s is a range", (format, min, max) => {
+    const s = { type: "integer", format };
+    expect(say(s, min)).toEqual([]);
+    expect(say(s, max)).toEqual([]);
+    expect(say(s, min - 1)).toEqual([`must be >= ${min}`]);
+    expect(say(s, max + 1)).toEqual([`must be <= ${max}`]);
+    expect(say(s, 1.5)).toEqual(["must be integer"]);
+    expect(say({ format }, 1.5)).toEqual(["must be multiple of 1"]);
+    expect(say({ format }, "x")).toEqual([]);
+  });
+
+  // Above 2^53 a number in JSON is read as the nearest double. The largest value of a type and
+  // the one above it are then the same number, so that one passes: refusing it would refuse a
+  // value the type holds. The next double up is refused.
+  it.each([
+    ["int64", "-9223372036854775808", "9223372036854775807", "9223372036854777856"],
+    ["int", "-9223372036854775808", "9223372036854775807", "9223372036854777856"],
+    ["uint64", "0", "18446744073709551615", "18446744073709555712"],
+    ["uint", "0", "18446744073709551615", "18446744073709555712"],
+  ])("%s is a range, as far as a double can tell", (format, min, max, above) => {
+    const s = { type: "integer", format };
+    expect(say(s, JSON.parse(min))).toEqual([]);
+    expect(say(s, JSON.parse(max))).toEqual([]);
+    expect(say(s, JSON.parse(above))).toEqual([`must be <= ${max}`]);
+    const below = min === "0" ? -1 : JSON.parse("-9223372036854777856");
+    expect(say(s, below)).toEqual([`must be >= ${min}`]);
+  });
+
+  it("says a range once when the schema gives it too", () => {
+    expect(say({ type: "integer", format: "uint32", minimum: 0 }, -1)).toEqual(["must be >= 0"]);
+    expect(say({ type: "integer", format: "uint8", maximum: 9 }, 300).sort()).toEqual([
+      "must be <= 255",
+      "must be <= 9",
+    ]);
+  });
+
+  it("float and double are any number", () => {
+    for (const format of ["float", "double"]) {
+      expect(say({ type: "number", format }, 1e300)).toEqual([]);
+      expect(say({ type: "number", format }, "1")).toEqual(["must be number"]);
+    }
+  });
+
+  it("stand beside what a schema already joins, in both drafts", () => {
+    const s = { format: "uint8", allOf: [{ maximum: 300 }] };
+    expect(say(s, 400).sort()).toEqual(["must be <= 255", "must be <= 300"]);
+    const seven = {
+      $schema: DRAFT_7,
+      properties: { a: { type: ["integer", "null"], format: "uint8" } },
+    };
+    expect(say(seven, { a: null })).toEqual([]);
+    expect(say(seven, { a: 256 })).toEqual(["must be <= 255"]);
   });
 });
 

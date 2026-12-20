@@ -106,7 +106,25 @@ type Kind =
   | "schema-map"
   | "dependencies";
 
-/** The formats the interpreter checks. It would pass over any other in silence. */
+const signed = (bits: number) => [-(1n << BigInt(bits - 1)), (1n << BigInt(bits - 1)) - 1n];
+const unsigned = (bits: number) => [0n, (1n << BigInt(bits)) - 1n];
+/** The integer formats Rust's schema generator writes, each with its smallest and largest value. */
+const INTEGERS = new Map<unknown, bigint[]>([
+  ["int8", signed(8)],
+  ["int16", signed(16)],
+  ["int32", signed(32)],
+  ["int64", signed(64)],
+  ["int", signed(64)],
+  ["uint8", unsigned(8)],
+  ["uint16", unsigned(16)],
+  ["uint32", unsigned(32)],
+  ["uint64", unsigned(64)],
+  ["uint", unsigned(64)],
+]);
+/** The formats of any number: what JSON holds, so nothing to check. */
+const FLOATS = new Set(["float", "double"]);
+
+/** The string formats the interpreter checks. It would pass over any other in silence. */
 const FORMATS = new Set([
   "date",
   "time",
@@ -159,6 +177,21 @@ const draftOf = (v: unknown): Draft | undefined => {
   const name = typeof v === "string" ? v.replace(/#$/, "") : "";
   return own(DRAFTS, name) ? DRAFTS[name] : undefined;
 };
+
+/**
+ * An integer format as the bounds it stands for, which the interpreter checks. Both are read as
+ * doubles, as every value is: beyond 2^53 a value next to the bound may be the bound itself, and
+ * passes.
+ */
+function withRange(s: Schema): void {
+  const range = INTEGERS.get(s.format);
+  if (!range) return;
+  const [minimum, maximum] = range.map(Number);
+  const types = [s.type ?? "number"].flat();
+  const whole = types.includes("number") ? { multipleOf: 1 } : {};
+  s.allOf = [...(s.allOf ?? []), { format: s.format, minimum, maximum, ...whole }];
+  delete s.format;
+}
 
 const unusable = (problems: string[]): Compiled => ({
   schema: {},
@@ -265,7 +298,8 @@ function prepare(source: object): Compiled {
         need(isPattern(v), "a regular expression");
         break;
       case "format":
-        if (need(isName(v), "a string") && !FORMATS.has(v as string)) {
+        if (!need(isName(v), "a string")) break;
+        if (!FORMATS.has(v as string) && !FLOATS.has(v as string) && !INTEGERS.has(v)) {
           bad(at, `${JSON.stringify(v)} is not a format this editor can check`);
         }
         break;
@@ -299,6 +333,7 @@ function prepare(source: object): Compiled {
 
   visit(schema, "");
   if (problems.length) return unusable(problems);
+  for (const s of places.keys()) withRange(s);
   const c: Compiled = { schema, draft, lookup: dereference(schema, undefined, BASE), problems };
   for (const [s, at] of places) {
     const anchor = s.$anchor ?? (s.$id?.startsWith("#") ? s.$id.slice(1) : undefined);
@@ -525,6 +560,8 @@ const sortedJson = (v: unknown): string =>
 function messages(keyword: string, schema: Json, value: unknown): string[] {
   const s = schema[keyword];
   const json = (v: unknown) => JSON.stringify(v);
+  // A bound of an integer format, in full: the double it is checked as may be off by a little.
+  const [least, most] = INTEGERS.get(schema.format) ?? [s, s];
   switch (keyword) {
     case "type":
       return [`must be ${[s].flat().join(",")}`];
@@ -548,9 +585,9 @@ function messages(keyword: string, schema: Json, value: unknown): string[] {
             : [],
         );
     case "minimum":
-      return [`must be >= ${s}`];
+      return [`must be >= ${least}`];
     case "maximum":
-      return [`must be <= ${s}`];
+      return [`must be <= ${most}`];
     case "exclusiveMinimum":
       return [`must be > ${s}`];
     case "exclusiveMaximum":
@@ -727,7 +764,7 @@ function findings(c: Compiled, value: unknown, units: OutputUnit[], holes: strin
 /**
  * Checks `value` against a JSON Schema (draft 2020-12, or draft-07 when it says so). Each issue
  * carries the pointer of the value it is about, prefixed with `base`. A schema that cannot be
- * used gives one warning: `value` was not checked. `unknown` holds pointers to the parts of
+ * used fails what it was to check, with one error. `unknown` holds pointers to the parts of
  * `value` that are not known yet (any JSON value stands there): only what is wrong whatever they
  * turn out to be is reported.
  */
@@ -741,7 +778,7 @@ export function checkSchema(
   const c = compiled(schema);
   if (c.problems.length) {
     const message = `could not check this schema: ${listed(c.problems)}`;
-    return [{ code, severity: "warning", message, pointer: base }];
+    return [{ code, severity: "error", message, pointer: base }];
   }
   let all: Finding[];
   try {

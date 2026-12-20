@@ -86,6 +86,18 @@ describe("a catalog from a checkout", () => {
     expect(floorOf(a, "e")).toBeUndefined();
   });
 
+  it("keeps every kind of bound, the tightest of each", () => {
+    const a = action({
+      floors: [
+        { param: "t", maxChars: 9, zero: "unbounded" },
+        { param: "t", maxChars: 5, minChars: 1 },
+        { param: "one", maxItems: 2, path: "x.one" },
+      ],
+    });
+    expect(floorOf(a, "t")).toEqual({ param: "t", minChars: 1, maxChars: 5 });
+    expect(floorOf(a, "one")).toEqual({ param: "one", maxItems: 2, path: "x.one" });
+  });
+
   it("never throws", () => {
     for (const text of ["", "[]", "null", "{", `${"[".repeat(20000)}`]) {
       expect(readCatalog(text, "desktop")).toEqual({ error: expect.any(String) });
@@ -130,6 +142,19 @@ describe("the fields of an action's inputs", () => {
 
   it("start from values they take", () => {
     expect(defaultParams(action({ inputs }))).toEqual({ depth: 2, mode: "fast", dry: false });
+  });
+
+  it("start at 0 where a number may be, whatever the smallest one is", () => {
+    const inputs = {
+      required: ["a", "b", "c", "d"],
+      properties: {
+        a: { type: "integer", format: "int32" },
+        b: { type: "integer", format: "uint8", minimum: 2 },
+        c: { type: "integer", maximum: -3 },
+        d: { type: "integer", minimum: -5 },
+      },
+    };
+    expect(defaultParams(action({ inputs }))).toEqual({ a: 0, b: 2, c: -3, d: 0 });
   });
 
   it("are none when the inputs have none", () => {
