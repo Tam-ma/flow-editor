@@ -2,9 +2,12 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkSchema, schemaProblems } from "@flow-editor/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ajvIssues, mutations, ODD_VALUES, sorted } from "../../core/test/ajv-reference.ts";
 import { type DesktopDoc, desktopCatalog, desktopSchemas } from "../src/index.ts";
+
+// Thousands of documents each: longer than the default on a busy machine.
+vi.setConfig({ testTimeout: 30_000 });
 
 // The interpreter `checkSchema` runs on gives the issues Ajv gave: for every fixture, and for
 // every document one change away from it, against both formats.

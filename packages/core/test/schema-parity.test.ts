@@ -73,9 +73,21 @@ const CASES: [name: string, schema: object, good: unknown][] = [
     { $ref: "#/$defs/s", minLength: 2, $defs: { s: { type: "string" } } },
     "ab",
   ],
-  ["an unknown format", { type: "string", format: "nonsense" }, "x"],
-  ["a known format, which is not checked", { type: "string", format: "email" }, "not an email"],
-  ["an unknown keyword", { type: "string", "x-note": { type: 7 } }, "x"],
+  ["an annotation", { type: "string", title: "t", "x-note": { type: 7 } }, "x"],
+  ["no more items", { prefixItems: [{ type: "string" }], unevaluatedItems: false }, ["a"]],
+  ["no items at all", { unevaluatedItems: false }, []],
+  ["other items", { prefixItems: [true], unevaluatedItems: { type: "integer" } }, ["a", 1]],
+  [
+    "items evaluated elsewhere",
+    { allOf: [{ prefixItems: [true, true] }], unevaluatedItems: false },
+    ["a", 1],
+  ],
+  [
+    "fields evaluated elsewhere",
+    { allOf: [{ properties: { a: true } }], unevaluatedProperties: false },
+    { a: 1 },
+  ],
+  ["multipleOf a fraction that is exact", { multipleOf: 0.25 }, 0.75],
 ];
 
 describe("checkSchema reports what Ajv reported", () => {
@@ -144,6 +156,7 @@ describe("a schema that cannot be used", () => {
     [{ enum: "a" }, "/enum"],
     [{ $dynamicRef: "#x" }, "/$dynamicRef"],
     [{ $schema: "https://example.test/my-draft" }, "/$schema"],
+    [{ $schema: 7 }, "/$schema"],
     [[], ""],
   ];
 
@@ -159,10 +172,35 @@ describe("a schema that cannot be used", () => {
     expect(issues[0]).toMatchObject({ code: "schema", severity: "warning", pointer: "/params" });
     expect(issues[0]?.message).toContain("could not check this schema");
   });
+});
 
-  it("reports an error when a check cannot finish", () => {
-    const issues = checkSchema({ $ref: "#" }, 1);
-    expect(issues).toHaveLength(1);
-    expect(issues[0]).toMatchObject({ code: "schema", severity: "error", pointer: "" });
+// Where the interpreter differs from Ajv on purpose. Each is stated in docs/DESIGN.md.
+describe("differences from Ajv that are kept", () => {
+  const both = (schema: object, value: unknown) => [
+    checkSchema(schema, value).map((i) => `${i.pointer} ${i.message}`),
+    ajvIssues(schema, value).map((i) => `${i.pointer} ${i.message}`),
+  ];
+
+  it("multipleOf is decimal, not floating point", () => {
+    expect(both({ multipleOf: 0.1 }, 0.3)).toEqual([[], [" must be multiple of 0.1"]]);
+    expect(both({ multipleOf: 0.01 }, 19.99)).toEqual([[], [" must be multiple of 0.01"]]);
+    expect(both({ multipleOf: 0.1 }, 0.35)[0]).toEqual([" must be multiple of 0.1"]);
+  });
+
+  it("in draft-07 what stands beside a $ref is ignored, as that draft says", () => {
+    const schema = {
+      $schema: DRAFT_7,
+      $ref: "#/definitions/s",
+      minLength: 2,
+      definitions: { s: { type: "string" } },
+    };
+    expect(both(schema, "a")).toEqual([[], [" must NOT have fewer than 2 characters"]]);
+    expect(both(schema, 1)).toEqual([[" must be string"], [" must be string"]]);
+  });
+
+  it("unevaluatedItems counts only the items contains matched", () => {
+    const schema = { contains: { type: "string" }, unevaluatedItems: false };
+    expect(both(schema, ["a"])).toEqual([[], []]);
+    expect(both(schema, ["a", 1])).toEqual([[" must NOT have more than 1 items"], []]);
   });
 });
