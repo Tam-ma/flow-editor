@@ -555,8 +555,10 @@ mod unit_tests {
     #[test]
     fn says_why_a_source_is_on_hold() {
         assert!(hold("brain").is_some());
-        for open in ["shared", "local", "lite"] {
-            assert_eq!(hold(open), None);
+        // The flows repository's check refuses these two, for it has no product to check them with.
+        for desktop in ["shared", "local"] {
+            assert!(hold(desktop).unwrap().contains("no checks"), "{desktop}");
         }
+        assert_eq!(hold("lite"), None);
     }
 }

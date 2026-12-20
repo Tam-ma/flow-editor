@@ -930,12 +930,14 @@ fn refuses_before_it_starts_what_it_must_not_publish() {
     refuse(r);
 
     // One flow of a source on hold holds them all.
-    let held = "brain/sample-flow/1.0.0.json";
-    w.put("checkout", held, &text("sample-flow", "1.0.0", "fine"));
-    let mut r = w.request();
-    r.flows.push(w.chosen(held, "new"));
-    let e = refuse(r);
-    assert!(e.message.contains("on hold"), "{e}");
+    for folder in ["brain", "shared", "local"] {
+        let held = format!("{folder}/sample-flow/1.0.0.json");
+        w.put("checkout", &held, &text("sample-flow", "1.0.0", "fine"));
+        let mut r = w.request();
+        r.flows.push(w.chosen(&held, "new"));
+        let e = refuse(r);
+        assert!(e.message.contains("on hold"), "{e}");
+    }
     assert!(!w.gh("calls").exists());
 }
 
