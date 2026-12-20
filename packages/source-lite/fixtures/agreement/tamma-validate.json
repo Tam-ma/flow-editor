@@ -1,0 +1,378 @@
+{
+  "tool": "tamma-brain-flows validate --json",
+  "commit": "f6c1de1468c046a5b9686d9bf0a64f1c9f655289",
+  "cases": {
+    "reference 1.0.0": [],
+    "reference 1.1.0": [],
+    "reference 1.1.1": [],
+    "goto a missing stage": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'issue-to-pr': unknown stage 'nowhere'"
+      }
+    ],
+    "unreachable stage": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'issue-to-pr': unreachable stages"
+      }
+    ],
+    "entry names a missing stage": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'issue-to-pr': unknown entry stage"
+      }
+    ],
+    "no reachable completion": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'bugfix-fast': no reachable completion"
+      }
+    ],
+    "deliver stage completes by default when denied": [],
+    "a cycle through gotos (verify and repair) is allowed": [],
+    "on_pass retry": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'issue-to-pr': stage 'plan': on_pass cannot be retry"
+      }
+    ],
+    "on_exhausted retry": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'issue-to-pr': stage 'plan': on_exhausted cannot be retry"
+      }
+    ],
+    "on_denied retry": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'issue-to-pr': stage 'push': on_denied cannot be retry"
+      }
+    ],
+    "on_depth_limit retry": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'recursive-decompose': stage 'split': on_depth_limit cannot be retry"
+      }
+    ],
+    "on_denied on a work stage": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'issue-to-pr': stage 'plan': on_denied requires kind deliver"
+      }
+    ],
+    "on_depth_limit on a work stage": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'issue-to-pr': stage 'plan': spawn settings require kind fanout"
+      }
+    ],
+    "on_revise on a deliver stage is never taken, but allowed": [],
+    "on_exhausted on a fan-out is never taken, but allowed": [],
+    "on_exhausted on a verify stage": [],
+    "unknown stage kind": [
+      {
+        "code": "schema",
+        "message": "\"loop\" is not valid under any of the schemas listed in the 'oneOf' keyword",
+        "pointer": "/workflows/0/stages/1/kind"
+      },
+      {
+        "code": "compile",
+        "message": "pack error: invalid pack json: unknown variant `loop`, expected one of `work`, `verify`, `review`, `fanout`, `deliver` at line 106 column 24"
+      }
+    ],
+    "recursive spawn without on_depth_limit": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'recursive-decompose' stage 'split': recursive spawn requires on_depth_limit"
+      }
+    ],
+    "spawn of a workflow the pack does not have": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'parallel-feature': spawns unknown workflow 'ghost'"
+      }
+    ],
+    "spawn chain deeper than the floor": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'parallel-feature': spawn chain exceeds maximum depth"
+      }
+    ],
+    "fan-out as the entry stage": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'parallel-feature': entry stage cannot be a fan-out"
+      }
+    ],
+    "fan-out that retries": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'parallel-feature': stage 'delegate': fan-out stages cannot retry"
+      }
+    ],
+    "fan-out with max_retries": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'parallel-feature': stage 'delegate': fan-out stages cannot retry"
+      }
+    ],
+    "spawn on a work stage": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'parallel-feature': stage 'plan': spawn settings require kind fanout"
+      }
+    ],
+    "fan-out spawning nine children": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'parallel-feature': stage 'delegate': fan-out must spawn 1..=8 children"
+      }
+    ],
+    "fan-out spawning none": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'parallel-feature': stage 'delegate': fan-out must spawn 1..=8 children"
+      }
+    ],
+    "spawn label empty": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'parallel-feature': stage 'delegate': invalid spawn label"
+      }
+    ],
+    "spawn label of 65 bytes": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'parallel-feature': stage 'delegate': invalid spawn label"
+      }
+    ],
+    "spawn range the child satisfies": [],
+    "spawn range the child does not satisfy": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'parallel-feature' stage 'delegate': spawns 'subtask' at ^2 but the pack has 1.0.0"
+      }
+    ],
+    "spawn range Lite cannot read": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'parallel-feature': stage 'delegate': spawn 'subtask': invalid version range '>=1.0.0'"
+      }
+    ],
+    "max_retries above 10": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'issue-to-pr': stage 'plan': max_retries > 10"
+      }
+    ],
+    "max_retries of 10": [],
+    "65 stages": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'bugfix-fast': workflow must have 1..=64 stages"
+      }
+    ],
+    "run_ttl_ms of 0 (unbounded)": [],
+    "run_ttl_ms below its floor": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'issue-to-pr': invalid limits"
+      }
+    ],
+    "step_ttl_ms above run_ttl_ms": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'issue-to-pr': invalid limits"
+      }
+    ],
+    "step_ttl_ms below its floor": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'issue-to-pr': invalid limits"
+      }
+    ],
+    "wait_ttl_ms of 0 (unbounded)": [],
+    "wait_ttl_ms below its floor": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'issue-to-pr': invalid limits"
+      }
+    ],
+    "max_loops above 255": [
+      {
+        "code": "compile",
+        "message": "pack error: invalid pack json: invalid value: integer `256`, expected u8 at line 48 column 24"
+      }
+    ],
+    "gate band above 1": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'issue-to-pr': invalid gate band"
+      }
+    ],
+    "revise_at above pass_at": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'issue-to-pr': invalid gate band"
+      }
+    ],
+    "autonomy above 1": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'issue-to-pr': invalid autonomy thresholds"
+      }
+    ],
+    "min_protocol 3": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'issue-to-pr': min_protocol must be 1 or 2"
+      }
+    ],
+    "deliver stages on protocol 1": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'issue-to-pr': workflows with deliver stages require min_protocol 2"
+      }
+    ],
+    "provider_turn max_turns of 0": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'issue-to-pr': stage 'implement': invalid exact call"
+      }
+    ],
+    "provider_turn max_turns of 501": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'issue-to-pr': stage 'implement': invalid exact call"
+      }
+    ],
+    "provider_turn max_turns of 500": [],
+    "65 allowed tools": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'issue-to-pr': stage 'implement': invalid exact call"
+      }
+    ],
+    "tool name with a space": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'issue-to-pr': stage 'implement': invalid exact call"
+      }
+    ],
+    "seventeen exact calls": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'issue-to-pr': stage 'implement': too many exact calls"
+      }
+    ],
+    "33 required checks": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'issue-to-pr': stage 'verify': invalid exact call"
+      }
+    ],
+    "stage id with a space": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'issue-to-pr': invalid stage_id 'the plan'"
+      }
+    ],
+    "stage id of 129 characters": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'issue-to-pr': invalid stage_id 'ppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp'"
+      }
+    ],
+    "empty template": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'issue-to-pr': stage 'plan': empty template"
+      }
+    ],
+    "template with an unknown variable": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'issue-to-pr': stage 'plan': unknown template variable 'issue.body'"
+      }
+    ],
+    "template with an unclosed placeholder": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'issue-to-pr': stage 'plan': unclosed '{{' in template"
+      }
+    ],
+    "template and template_file both": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'issue-to-pr': stage 'plan': exactly one of template/template_file"
+      }
+    ],
+    "stage with no template": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'issue-to-pr': stage 'plan': exactly one of template/template_file"
+      }
+    ],
+    "deliver stage with two delivery actions": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'issue-to-pr': stage 'push': deliver stage must request exactly one delivery action (push, open_pull_request or merge)"
+      }
+    ],
+    "push stage that completes the run": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'issue-to-pr': stage 'push': a push stage cannot complete the run on its own"
+      }
+    ],
+    "duplicate stage id": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'issue-to-pr': duplicate stage 'verify'"
+      }
+    ],
+    "duplicate workflow id": [
+      {
+        "code": "compile",
+        "message": "pack error: duplicate workflow 'issue-to-pr'"
+      }
+    ],
+    "no workflows": [
+      {
+        "code": "compile",
+        "message": "pack error: pack has no workflows"
+      }
+    ],
+    "unknown field": [
+      {
+        "code": "schema",
+        "message": "Additional properties are not allowed ('owner' was unexpected)",
+        "pointer": "/workflows/0/stages/1"
+      },
+      {
+        "code": "compile",
+        "message": "pack error: invalid pack json: unknown field `owner`, expected one of `stage_id`, `title`, `role`, `tier`, `kind`, `template`, `template_file`, `acceptance_checks`, `max_retries`, `requires`, `on_pass`, `on_fail`, `on_revise`, `on_exhausted`, `spawn`, `await_all`, `on_depth_limit`, `exact_calls`, `on_denied` at line 124 column 17"
+      }
+    ],
+    "pack version that is not SemVer": [
+      {
+        "code": "compile",
+        "message": "pack error: pack version must be major.minor.patch[-pre]"
+      }
+    ],
+    "workflow version that is not SemVer": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'bugfix-fast': workflow version must be major.minor.patch[-pre]"
+      }
+    ],
+    "pre-release versions": [],
+    "pack id with a slash": [
+      {
+        "code": "compile",
+        "message": "pack error: invalid pack_id or version"
+      }
+    ]
+  }
+}
