@@ -4,6 +4,7 @@
   "description": "The main window may call the app's own commands and nothing else: the page reads and writes definitions only through them",
   "windows": ["main"],
   "permissions": [
+    "allow-app-ready",
     "allow-load-settings",
     "allow-check-checkout",
     "allow-set-checkout",

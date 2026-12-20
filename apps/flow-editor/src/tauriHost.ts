@@ -27,6 +27,11 @@ const settingsOf = (s: Partial<Settings> | null): Settings => ({ checkouts: s?.c
 export class TauriHost implements Host {
   readonly kind = "tauri" as const;
 
+  /** Tells the host the window is drawn, which the installer check in CI waits for. */
+  ready(): Promise<void> {
+    return call("app_ready");
+  }
+
   async loadSettings(): Promise<Settings> {
     return settingsOf(await call<Partial<Settings> | null>("load_settings"));
   }

@@ -7,8 +7,12 @@ import { seededHost } from "./seed.ts";
 import { inTauri, TauriHost } from "./tauriHost.ts";
 
 let host: Host;
-if (inTauri()) host = new TauriHost();
-else {
+let onReady: (() => void) | undefined;
+if (inTauri()) {
+  const tauri = new TauriHost();
+  host = tauri;
+  onReady = () => void tauri.ready().catch(console.error);
+} else {
   const memory = seededHost();
   // Playwright reaches the in-memory host to answer pickers and read what was saved.
   (window as unknown as { __memoryHost: typeof memory }).__memoryHost = memory;
@@ -19,6 +23,6 @@ const tab = new URLSearchParams(window.location.search).get("tab") as Tab | null
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <App host={host} initialTab={tab ?? "graph"} />
+    <App host={host} initialTab={tab ?? "graph"} onReady={onReady} />
   </StrictMode>,
 );

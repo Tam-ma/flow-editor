@@ -21,7 +21,7 @@ Design and plan: [docs/DESIGN.md](docs/DESIGN.md).
 ## Install it
 
 Every push to `main` builds an installer for each system. Sign in to GitHub, open the newest green
-run of [installers](https://github.com/Tam-ma/flow-editor/actions/workflows/installers.yml?query=branch%3Amain),
+run of [installers](https://github.com/Tam-ma/flow-editor/actions/workflows/installers.yml?query=branch%3Amain+event%3Apush),
 and download it from **Artifacts** at the bottom of the page. It arrives as a zip, and GitHub
 deletes it after 90 days.
 

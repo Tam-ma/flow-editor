@@ -6,18 +6,17 @@ on:
   push:
     branches: [main]
   pull_request:
-    paths:
-      - .github/workflows/installers.yml
-      - apps/flow-editor/src-tauri/**
-      - apps/flow-editor/package.json
-      - pnpm-lock.yaml
+    paths-ignore:
+      - docs/**
+      - "**.md"
 
 permissions:
   contents: read
 
 concurrency:
-  group: installers-${{ github.ref }}
-  cancel-in-progress: true
+  # A newer push replaces a PR's build; every build of main finishes and keeps its installers.
+  group: installers-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -54,7 +53,7 @@ jobs:
       - name: build the installer
         run: pnpm --filter @flow-editor/app tauri build ${{ matrix.args }} -- --locked
 
-      - name: install it and check the app starts (macOS)
+      - name: install it and check its window loads (macOS)
         if: runner.os == 'macOS'
         env:
           FILES: ${{ matrix.files }}
@@ -69,13 +68,18 @@ jobs:
           hdiutil detach "$RUNNER_TEMP/dmg"
           codesign --verify --deep --strict "$app"
           lipo "$app/Contents/MacOS/tamma-flow-editor" -verify_arch arm64 x86_64
+          export FLOW_EDITOR_READY_FILE="$RUNNER_TEMP/ready"
           "$app/Contents/MacOS/tamma-flow-editor" &
           pid=$!
-          sleep 10
-          kill -0 "$pid"
+          for _ in $(seq 60); do
+            test -e "$FLOW_EDITOR_READY_FILE" && break
+            kill -0 "$pid"
+            sleep 1
+          done
+          test -e "$FLOW_EDITOR_READY_FILE"
           kill "$pid"
 
-      - name: install it and check the app starts (Windows)
+      - name: install it and check its window loads (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         env:
@@ -87,14 +91,18 @@ jobs:
           $install = Start-Process $setup[0].FullName -ArgumentList '/S' -Wait -PassThru
           if ($install.ExitCode -ne 0) { throw "the installer exited with $($install.ExitCode)" }
           $exe = Join-Path $env:LOCALAPPDATA 'Tamma Flow Editor\tamma-flow-editor.exe'
+          $env:FLOW_EDITOR_READY_FILE = Join-Path $env:RUNNER_TEMP 'ready'
           $app = Start-Process $exe -PassThru
-          Start-Sleep -Seconds 10
-          $app.Refresh()
-          if ($app.HasExited) { throw "the app exited with $($app.ExitCode)" }
-          if ($app.MainWindowTitle -ne 'Tamma Flow Editor') { throw "no app window, title was '$($app.MainWindowTitle)'" }
+          for ($i = 0; $i -lt 60 -and -not (Test-Path $env:FLOW_EDITOR_READY_FILE); $i++) {
+            if ($app.HasExited) { throw "the app exited with $($app.ExitCode)" }
+            Start-Sleep -Seconds 1
+          }
+          if (-not (Test-Path $env:FLOW_EDITOR_READY_FILE)) { throw 'the app window never finished loading' }
           Stop-Process -Id $app.Id -Force
 
+      # Never from a fork: its run would offer an installer of code nobody here has read.
       - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         with:
           name: tamma-flow-editor-${{ matrix.name }}
           path: ${{ matrix.files }}
