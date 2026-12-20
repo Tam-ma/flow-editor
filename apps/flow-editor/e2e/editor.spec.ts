@@ -1,0 +1,238 @@
+import { expect, type Page, test } from "@playwright/test";
+
+const FLOWS = "/memory/tamma-desktop/crates/tamma-workflows/flows";
+const DISCOVER = `${FLOWS}/project.repos.discover/1.0.0.json`;
+
+/** The JSON view's text, as CodeMirror holds it. */
+async function jsonText(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const lines = [...document.querySelectorAll(".cm-content .cm-line")];
+    return lines.map((l) => l.textContent ?? "").join("\n");
+  });
+}
+
+/** A file as the in-memory host holds it. */
+async function stored(page: Page, path: string): Promise<string | undefined> {
+  return page.evaluate(
+    (p) =>
+      (
+        window as unknown as { __memoryHost: { files: Map<string, string> } }
+      ).__memoryHost.files.get(p),
+    path,
+  );
+}
+
+async function openFlow(page: Page, id: string) {
+  await page.goto("/");
+  await page.getByTestId(`flow-${id}`).click();
+  await expect(page.getByTestId("flow-id")).toHaveText(id);
+}
+
+const stepOrder = (page: Page) =>
+  page
+    .getByTestId("step-list")
+    .locator("li")
+    .evaluateAll((els) => els.map((e) => e.getAttribute("data-testid")?.replace("step-item-", "")));
+
+test("shows the three sources, with Lite and Brain not yet available", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: /Desktop/ })).toBeEnabled();
+  await expect(page.getByRole("button", { name: /Lite/ })).toBeDisabled();
+  await expect(page.getByRole("button", { name: /Brain/ })).toBeDisabled();
+  await expect(page.getByTestId("stub-banner")).toContainText("Stub contract");
+  await expect(page.getByTestId("checkout-path")).toHaveText("/memory/tamma-desktop");
+});
+
+test("filters the flow list", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByTestId("flow-list").locator("li")).toHaveCount(2);
+  await page.getByLabel("Filter flows").fill("sample");
+  await expect(page.getByTestId("flow-list").locator("li")).toHaveCount(1);
+  await expect(page.getByTestId("flow-project.review.sample")).toBeVisible();
+});
+
+test("opens a flow as a graph", async ({ page }) => {
+  await openFlow(page, "project.repos.discover");
+  await expect(page.getByTestId("flow-title")).toHaveText("Find the project's repositories");
+  await expect(page.getByTestId("flow-version")).toHaveText("v1.0.0");
+  for (const id of ["find", "record", "report"]) {
+    await expect(page.getByTestId(`node-${id}`)).toBeVisible();
+  }
+  await expect(page.getByTestId("node-end")).toBeVisible();
+  await expect(page.getByTestId("issue-counts")).toHaveText("0 errors · 0 warnings");
+});
+
+test("edits a parameter in the inspector and the JSON follows", async ({ page }) => {
+  await openFlow(page, "project.repos.discover");
+  await page.getByTestId("node-find").click();
+  await expect(page.getByLabel("Id")).toHaveValue("find");
+  await page.getByLabel("max_depth").fill("4");
+  await page.getByTestId("tab-json").click();
+  await expect.poll(() => jsonText(page)).toContain('"max_depth": 4,');
+});
+
+test("loosening a floor shows at the field, on the step and in the issues", async ({ page }) => {
+  await openFlow(page, "project.repos.discover");
+  await page.getByTestId("node-find").click();
+  await page.getByLabel("max_depth").fill("9");
+  await expect(page.getByTestId("loosened-max_depth")).toContainText("ceiling is 6");
+  await expect(page.getByTestId("flag-find")).toBeVisible();
+  const issue = page.getByRole("button", { name: /Issue loosened-floor/ });
+  await expect(issue).toBeVisible();
+  await page.getByTestId("tab-graph").click();
+  await page.getByText("Find the project's repositories").first().click(); // anywhere neutral
+  await issue.click();
+  // Picking it shows the JSON (split) with a lint marker at the line.
+  await expect(page.getByTestId("tab-split")).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(".cm-lintRange-error").first()).toBeVisible();
+  await expect(page.locator(".cm-activeLine")).toContainText('"max_depth": 9');
+  await expect(page.getByLabel("Id")).toHaveValue("find");
+});
+
+test("adds, removes and reorders steps", async ({ page }) => {
+  await openFlow(page, "project.repos.discover");
+  await page.getByTestId("node-find").click();
+  await page.getByTestId("add-step").click();
+  await expect(page.getByTestId("add-parallel")).toHaveCount(0); // not in the engine table
+  await page.getByTestId("add-action").click();
+  await expect(page.getByTestId("node-action_1")).toBeVisible();
+  expect(await stepOrder(page)).toEqual(["find", "action_1", "record", "report"]);
+
+  await page.getByRole("button", { name: "Move down" }).click();
+  expect(await stepOrder(page)).toEqual(["find", "record", "action_1", "report"]);
+
+  await page.getByTestId("step-item-report").dragTo(page.getByTestId("step-item-find"));
+  expect(await stepOrder(page)).toEqual(["report", "find", "record", "action_1"]);
+
+  await page.getByTestId("step-item-action_1").click();
+  await page.getByRole("button", { name: "Remove step" }).click();
+  await expect(page.getByTestId("node-action_1")).toHaveCount(0);
+  expect(await stepOrder(page)).toEqual(["report", "find", "record"]);
+});
+
+test("undo and redo cover every edit", async ({ page }) => {
+  await openFlow(page, "project.repos.discover");
+  const save = page.getByRole("button", { name: "Save", exact: true });
+  await expect(save).toBeDisabled();
+  await page.getByTestId("node-record").click();
+  await page.getByTestId("add-step").click();
+  await page.getByTestId("add-outcome").click();
+  await expect(page.getByTestId("node-outcome_1")).toBeVisible();
+  await page.getByTestId("node-find").click();
+  await page.getByLabel("max_depth").fill("5");
+  await page.getByRole("button", { name: "Undo" }).click();
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(page.getByTestId("node-outcome_1")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Undo" })).toBeDisabled();
+  // Back where it started: nothing to save.
+  await expect(save).toBeDisabled();
+  await page.getByRole("button", { name: "Redo" }).click();
+  await expect(page.getByTestId("node-outcome_1")).toBeVisible();
+  await expect(save).toBeEnabled();
+  // The keyboard works too.
+  await page.locator(".react-flow__pane").click();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(page.getByTestId("node-outcome_1")).toHaveCount(0);
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect(page.getByTestId("node-outcome_1")).toBeVisible();
+});
+
+test("editing the JSON changes the graph, and broken JSON keeps the last graph", async ({
+  page,
+}) => {
+  await openFlow(page, "project.repos.discover");
+  await page.getByTestId("tab-split").click();
+  const line = page.locator(".cm-line", { hasText: '"stage_id": "record"' });
+  await line.click();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.type('2"');
+  // Mid-edit the text does not parse: the graph keeps the last good state and the error shows.
+  await expect(page.getByTestId("stale")).toBeVisible();
+  await expect(page.getByTestId("node-record")).toBeVisible();
+  await expect(page.getByRole("button", { name: /Issue parse/ })).toBeVisible();
+  await page.keyboard.type(",");
+  await expect(page.getByTestId("stale")).toHaveCount(0);
+  await expect(page.getByTestId("node-record2")).toBeVisible();
+  await expect(page.getByTestId("node-record")).toHaveCount(0);
+});
+
+test("dragging from a route slot to a step connects them", async ({ page }) => {
+  await openFlow(page, "project.repos.discover");
+  const from = page.locator('[data-testid="node-find"] [data-handleid="on:failed"]');
+  const to = page.getByTestId("node-report");
+  const a = await from.boundingBox();
+  const b = await to.boundingBox();
+  if (!a || !b) throw new Error("no boxes");
+  await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width / 2, b.y + 20, { steps: 12 });
+  await page.mouse.up();
+  await page.getByTestId("tab-json").click();
+  await expect.poll(() => jsonText(page)).toContain('"failed": "report"');
+  await expect.poll(() => jsonText(page)).toContain('"format": 2');
+});
+
+test("saves to the checkout, keeping a CRLF file CRLF", async ({ page }) => {
+  await page.goto("/");
+  await page.evaluate((p) => {
+    const h = (window as unknown as { __memoryHost: { files: Map<string, string> } }).__memoryHost;
+    h.files.set(p, (h.files.get(p) ?? "").replaceAll("\n", "\r\n"));
+  }, DISCOVER);
+  await page.getByTestId("flow-project.repos.discover").click();
+  await page.getByTestId("node-find").click();
+  await page.getByLabel("max_depth").fill("2");
+  await expect(page.locator(".tag.dirty")).toHaveText("unsaved");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByTestId("note")).toContainText("Saved project.repos.discover 1.0.0");
+  const text = (await stored(page, DISCOVER)) ?? "";
+  expect(text).toContain('"max_depth": 2,\r\n');
+  expect(text.replaceAll("\r\n", "")).not.toContain("\n");
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+});
+
+test("duplicates a flow under a new id at version 1.0.0", async ({ page }) => {
+  await openFlow(page, "project.review.sample");
+  await page.getByRole("button", { name: "Duplicate…" }).click();
+  await page.getByLabel("New flow id").fill("project.review.copy");
+  await page.getByRole("button", { name: "Duplicate", exact: true }).click();
+  await expect(page.getByTestId("flow-id")).toHaveText("project.review.copy");
+  await expect(page.getByTestId("flow-version")).toHaveText("v1.0.0");
+  await expect(page.getByTestId("flow-project.review.copy")).toContainText("new");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  expect(await stored(page, `${FLOWS}/project.review.copy/1.0.0.json`)).toContain(
+    '"id": "project.review.copy"',
+  );
+});
+
+test("imports and exports a definition", async ({ page }) => {
+  await page.goto("/");
+  await page.evaluate(() => {
+    const h = (
+      window as unknown as {
+        __memoryHost: { next: { importFile?: { name: string; text: string } } };
+      }
+    ).__memoryHost;
+    h.next.importFile = {
+      name: "x.json",
+      text: JSON.stringify(
+        {
+          id: "project.imported",
+          version: "1.0.0",
+          title: "Imported",
+          description: "An imported flow.",
+          triggers: { "person-request": {} },
+          stages: [{ kind: "action", stage_id: "report", action: "repos.report", params: {} }],
+        },
+        null,
+        2,
+      ),
+    };
+  });
+  await page.getByRole("button", { name: "Import…" }).click();
+  await expect(page.getByTestId("flow-id")).toHaveText("project.imported");
+  await expect(page.getByTestId("node-report")).toBeVisible();
+  await page.getByRole("button", { name: "Export…" }).click();
+  await expect(page.getByTestId("note")).toContainText("/exports/project.imported-1.0.0.json");
+});

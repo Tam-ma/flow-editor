@@ -12,7 +12,11 @@
     "test": "vitest run",
     "lint": "biome check .",
     "format": "biome format --write .",
-    "validate": "tsx packages/cli/src/main.ts validate"
+    "validate": "tsx packages/cli/src/main.ts validate",
+    "e2e": "pnpm --filter @flow-editor/app e2e",
+    "screenshots": "pnpm --filter @flow-editor/app screenshots",
+    "dev": "pnpm --filter @flow-editor/app dev",
+    "app": "pnpm --filter @flow-editor/app tauri dev"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",
