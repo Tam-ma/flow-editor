@@ -18,7 +18,8 @@ const read = (p: string) =>
 const discover = read("project.repos.discover/1.0.0.json");
 const sample = read("project.review.sample/1.2.0.json");
 const known = new Map([["project.repos.discover", ["1.0.0"]]]);
-const ctx = { catalog: desktopCatalog, knownFlows: known };
+// The format-2 stub needs engine 2, which Desktop does not run yet: check against it explicitly.
+const ctx = { catalog: desktopCatalog, knownFlows: known, engine: 2 };
 const doc = (t: string) => JSON.parse(t) as DesktopDoc;
 
 describe("validation never throws", () => {

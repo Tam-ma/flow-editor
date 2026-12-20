@@ -8,7 +8,8 @@ const fixture = (name: string) =>
   readFileSync(fileURLToPath(new URL(`../fixtures/flows/${name}`, import.meta.url)), "utf8");
 const discover = fixture("project.repos.discover/1.0.0.json");
 const sample = fixture("project.review.sample/1.2.0.json");
-const ctx = { catalog: desktopCatalog };
+// The format-2 stub needs engine 2, which Desktop does not run yet: check against it explicitly.
+const ctx = { catalog: desktopCatalog, engine: 2 };
 
 function edited(text: string, change: (doc: DesktopDoc) => void): string {
   const doc = JSON.parse(text) as DesktopDoc;

@@ -49,7 +49,7 @@ describe("flow-editor validate", () => {
   });
 
   it("walks a folder and skips schema files", () => {
-    const r = cli(["validate", "."]);
+    const r = cli(["validate", "--engine", "2", "."]);
     expect(r.out).toContain("2 definition(s)");
   });
 
@@ -104,7 +104,7 @@ describe("flow-editor validate, versions and calls", () => {
     writeFileSync(join(dir, "a", "1.0.0.json"), discover);
     const sample = readFileSync(join(sampleDir, "1.2.0.json"), "utf8");
     writeFileSync(join(dir, "b", "1.2.0.json"), sample.replace('"range": "^1"', '"range": "^2"'));
-    const r = cli(["validate", "."], dir);
+    const r = cli(["validate", "--engine", "2", "."], dir);
     expect(r.out).toContain("[unsatisfied-range]");
   });
 
@@ -112,5 +112,81 @@ describe("flow-editor validate, versions and calls", () => {
     expect(
       cli(["validate", join(fixtures, "project.repos.discover", "1.0.0.json")], "/nowhere").code,
     ).toBe(0);
+  });
+});
+
+describe("flow-editor validate, a flow with a failing version", () => {
+  it("says the whole flow would be turned off", () => {
+    const dir = mkdtempSync(join(tmpdir(), "fe-cli-"));
+    const flow = join(dir, "project.repos.discover");
+    mkdirSync(flow);
+    writeFileSync(join(flow, "1.0.0.json"), discover);
+    writeFileSync(
+      join(flow, "1.1.0.json"),
+      discover
+        .replace('"1.0.0"', '"1.1.0"')
+        .replace('"action": "repos.report"', '"action": "repos.vanish"'),
+    );
+    const r = cli(["validate", "."], dir);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain(
+      "flow project.repos.discover would be turned off: a version fails to load",
+    );
+  });
+
+  it("checks against a chosen engine with --engine", () => {
+    const sample = join(fixtures, "project.review.sample", "1.2.0.json");
+    expect(cli(["validate", sample]).out).toContain("[needs-newer-engine]");
+    const r = cli([
+      "validate",
+      "--engine",
+      "2",
+      sample,
+      join(fixtures, "project.repos.discover", "1.0.0.json"),
+    ]);
+    expect(r.code).toBe(0);
+  });
+});
+
+describe("flow-editor validate, review of PR #2", () => {
+  function flowDir() {
+    const dir = mkdtempSync(join(tmpdir(), "fe-cli-"));
+    const flow = join(dir, "flows", "project.repos.discover");
+    mkdirSync(flow, { recursive: true });
+    writeFileSync(join(flow, "1.0.0.json"), discover);
+    return { dir, flow };
+  }
+
+  it("names the flow from its folder when a version does not parse", () => {
+    const { dir, flow } = flowDir();
+    writeFileSync(join(flow, "1.0.1.json"), "{");
+    const r = cli(["validate", "--json", "."], dir);
+    expect(JSON.parse(r.out).off).toEqual(["project.repos.discover"]);
+  });
+
+  it("names the folder's flow even when the file declares another id", () => {
+    const { dir, flow } = flowDir();
+    writeFileSync(
+      join(flow, "1.0.1.json"),
+      discover.replace('"1.0.0"', '"1.0.1"').replace('"project.repos.discover"', '"project.other"'),
+    );
+    const r = cli(["validate", "--json", "."], dir);
+    expect(JSON.parse(r.out).off).toEqual(["project.repos.discover"]);
+  });
+
+  it("does not call an editorial error a load failure", () => {
+    const { dir, flow } = flowDir();
+    writeFileSync(
+      join(flow, "1.0.1.json"),
+      discover.replace('"1.0.0"', '"1.0.1"').replace('"stage_id": "find"', '"stage_id": "search"'),
+    );
+    const r = cli(["validate", "--json", "."], dir);
+    expect(r.code).toBe(1);
+    expect(JSON.parse(r.out).off).toEqual([]);
+  });
+
+  it("takes --engine as decimal digits within u32", () => {
+    expect(cli(["validate", "--engine", "1e1", "x.json"]).code).toBe(2);
+    expect(cli(["validate", "--engine", "4294967296", "x.json"]).code).toBe(2);
   });
 });

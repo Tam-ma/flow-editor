@@ -243,8 +243,52 @@ function toGraph(doc: DesktopDoc): FlowGraph {
   };
 }
 
-function validateSource(doc: DesktopDoc): Issue[] {
+/**
+ * Where a file sits in Desktop's layout, `…/flows/<id>/<name>`: the folder's id and the file
+ * name. Null for a file outside the layout (an import, a drive root, a share), which is not held
+ * to its path.
+ */
+export function pathParts(file: string): { id: string; name: string } | null {
+  const parts = file.split(/[\\/]/).filter(Boolean);
+  const name = parts.at(-1);
+  const id = parts.at(-2);
+  if (parts.at(-3) !== "flows" || !name || !id) return null;
+  return { id, name };
+}
+
+/** A value from the file as text for a message, never calling its own methods. */
+const shown = (v: unknown): string =>
+  typeof v === "string"
+    ? v
+    : v === undefined
+      ? "missing"
+      : `a ${Array.isArray(v) ? "list" : typeof v}`;
+
+function checkPath(doc: DesktopDoc, file: string | undefined): Issue[] {
+  const at = file === undefined ? null : pathParts(file);
+  if (!at) return [];
   const issues: Issue[] = [];
+  if (str(doc.id) !== at.id) {
+    issues.push({
+      code: "path-mismatch",
+      severity: "error",
+      message: `the file is in folder ${at.id}, but the definition's id is ${shown(doc.id)}: Desktop refuses it`,
+      pointer: "/id",
+    });
+  }
+  if (`${str(doc.version) ?? ""}.json` !== at.name) {
+    issues.push({
+      code: "path-mismatch",
+      severity: "error",
+      message: `the file is named ${at.name}, but the definition's version is ${shown(doc.version)}: a definition is saved as <version>.json, or Desktop refuses it`,
+      pointer: "/version",
+    });
+  }
+  return issues;
+}
+
+function validateSource(doc: DesktopDoc, file?: string): Issue[] {
+  const issues: Issue[] = [...checkPath(doc, file)];
   const v2 = doc.format === 2;
   issues.push(...checkSchema(v2 ? schemaV2 : schemaV1, doc));
   const list: unknown[] = Array.isArray(doc.stages) ? doc.stages : [];
@@ -310,7 +354,7 @@ export const desktopAdapter: SourceAdapter<DesktopDoc> = {
   },
   serialize: (doc) => `${JSON.stringify(doc, null, 2)}\n`,
   toGraph: (doc) => toGraph(doc),
-  validateSource: (doc) => validateSource(doc),
+  validateSource: (doc, ctx) => validateSource(doc, ctx.file),
   canonical(doc) {
     const { version: _v, changelog: _c, ...rest } = doc;
     return rest;
