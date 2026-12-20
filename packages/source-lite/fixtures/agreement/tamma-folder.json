@@ -1,0 +1,86 @@
+{
+  "tool": "tamma-brain-flows validate --packs <folder> --json",
+  "commit": "232bfe42c77b5fae74ea2070e6e8b1d53b3a91d1",
+  "cases": {
+    "packs where they belong": {},
+    "another version's file name": {
+      "sample-pack/1.2.0.json": [
+        {
+          "code": "path",
+          "message": "this pack belongs in sample-pack/1.1.0.json"
+        }
+      ]
+    },
+    "another pack's folder": {
+      "wrong/1.1.0.json": [
+        {
+          "code": "path",
+          "message": "this pack belongs in sample-pack/1.1.0.json"
+        }
+      ]
+    },
+    "both": {
+      "sample-pack/9.9.9.json": [
+        {
+          "code": "path",
+          "message": "this pack belongs in other-pack/1.0.0.json"
+        }
+      ]
+    },
+    "a file name that is no version": {
+      "sample-pack/next.json": [
+        {
+          "code": "path",
+          "message": "this pack belongs in sample-pack/1.1.0.json"
+        }
+      ]
+    },
+    "tamma-brain's own file name": {
+      "sample-pack/pack-1.1.0.json": [
+        {
+          "code": "path",
+          "message": "this pack belongs in sample-pack/1.1.0.json"
+        }
+      ]
+    },
+    "a pack that is not JSON": {
+      "sample-pack/1.1.0.json": [
+        {
+          "code": "parse",
+          "message": "EOF while parsing an object at line 1 column 1"
+        }
+      ]
+    },
+    "a file that is no pack": {
+      "refused": "sample-pack/notes.txt: not a <version>.json file"
+    },
+    "a hidden file in a pack's folder": {
+      "refused": "sample-pack/.DS_Store: not a <version>.json file"
+    },
+    "a temporary file": {
+      "refused": "sample-pack/.1.1.0.json.123.tmp: not a <version>.json file"
+    },
+    "an ending in capitals": {
+      "refused": "sample-pack/1.1.0.JSON: not a <version>.json file"
+    },
+    "a folder in a pack's folder": {
+      "refused": "sample-pack/more: not a <version>.json file"
+    },
+    "a pack beside the folders": {
+      "refused": "1.1.0.json: a pack belongs in <pack id>/<version>.json"
+    },
+    "a pack beside them, in capitals": {
+      "refused": "1.1.0.JSON: a pack belongs in <pack id>/<version>.json"
+    },
+    "other things beside the folders": {},
+    "a link to a pack": {
+      "refused": "sample-pack/1.1.0.json: not a <version>.json file"
+    },
+    "a link to a folder": {
+      "refused": "linked: is a link"
+    },
+    "a link beside the folders": {
+      "refused": "notes: is a link"
+    }
+  }
+}

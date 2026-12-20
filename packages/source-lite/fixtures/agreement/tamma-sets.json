@@ -1,6 +1,6 @@
 {
   "tool": "tamma-brain-flows versions --json",
-  "commit": "233f0dac47ef5a89dfb36f9181ae3607e212bf6c",
+  "commit": "232bfe42c77b5fae74ea2070e6e8b1d53b3a91d1",
   "cases": {
     "nothing new": [],
     "a published pack changed in place": [
@@ -105,6 +105,173 @@
         "code": "mutated",
         "pack": "sample-pack@1.1.1",
         "message": "crates/tamma-brain-core/packs/sample-pack/pack-1.1.1.json differs from the base branch; publish a change as a new version"
+      }
+    ],
+    "a new version below the published one": [
+      {
+        "code": "older-than-published",
+        "pack": "sample-pack@1.0.5",
+        "message": "1.0.5 is not newer than the published 1.1.1; a rollback is a new, higher version"
+      },
+      {
+        "code": "range-missing",
+        "pack": "sample-pack@1.0.5",
+        "workflow": "many-planes",
+        "message": "stage 'share' spawns 'one-fold' without a version range (such as \"^1.0\")"
+      },
+      {
+        "code": "range-missing",
+        "pack": "sample-pack@1.0.5",
+        "workflow": "many-planes",
+        "message": "stage 'share' spawns 'one-fold' without a version range (such as \"^1.0\")"
+      },
+      {
+        "code": "range-missing",
+        "pack": "sample-pack@1.0.5",
+        "workflow": "nested-boxes",
+        "message": "stage 'unpack' spawns 'nested-boxes' without a version range (such as \"^1.0\")"
+      },
+      {
+        "code": "needless-bump",
+        "pack": "sample-pack@1.0.5",
+        "message": "nothing changed since sample-pack@1.0.0; publish no new version"
+      }
+    ],
+    "two new versions in one change": [
+      {
+        "code": "requires-missing",
+        "pack": "sample-pack@1.1.2",
+        "workflow": "paper-plane",
+        "message": "a new version declares requires: {\"engine\": \">=3\", \"gateway\": \">=0.2.0\"} or higher"
+      },
+      {
+        "code": "requires-missing",
+        "pack": "sample-pack@1.1.3",
+        "workflow": "paper-plane",
+        "message": "a new version declares requires: {\"engine\": \">=3\", \"gateway\": \">=0.2.0\"} or higher"
+      }
+    ],
+    "the second of two new versions reuses the first's changelog": [
+      {
+        "code": "changelog-missing",
+        "pack": "sample-pack@1.1.3",
+        "workflow": "paper-plane",
+        "message": "a changed workflow needs a new changelog note"
+      },
+      {
+        "code": "requires-missing",
+        "pack": "sample-pack@1.1.2",
+        "workflow": "paper-plane",
+        "message": "a new version declares requires: {\"engine\": \">=3\", \"gateway\": \">=0.2.0\"} or higher"
+      },
+      {
+        "code": "requires-missing",
+        "pack": "sample-pack@1.1.3",
+        "workflow": "paper-plane",
+        "message": "a new version declares requires: {\"engine\": \">=3\", \"gateway\": \">=0.2.0\"} or higher"
+      }
+    ]
+  },
+  "folder": {
+    "nothing new": [],
+    "a published pack changed in place": [
+      {
+        "code": "mutated",
+        "pack": "sample-pack@1.1.1",
+        "message": "sample-pack/1.1.1.json differs from the base branch; publish a change as a new version"
+      }
+    ],
+    "a published pack laid out another way": [],
+    "a published number written another way": [],
+    "a published whole number made a decimal": [
+      {
+        "code": "mutated",
+        "pack": "sample-pack@1.1.1",
+        "message": "sample-pack/1.1.1.json differs from the base branch; publish a change as a new version"
+      }
+    ],
+    "a published number changed beyond 2^53": [
+      {
+        "code": "mutated",
+        "pack": "sample-pack@1.1.1",
+        "message": "sample-pack/1.1.1.json differs from the base branch; publish a change as a new version"
+      }
+    ],
+    "two files with one version": {
+      "refused": "sample-pack/copy.json: this pack belongs in sample-pack/1.1.1.json"
+    },
+    "two packs, one workflow version, two contents": [
+      {
+        "code": "workflow-version-reused",
+        "pack": "sample-pack@1.1.1",
+        "workflow": "paper-plane",
+        "message": "paper-plane@1.1.1 differs from the one in other@1.0.0; a changed playbook needs a new version"
+      }
+    ],
+    "two packs, one workflow version, one content": [],
+    "a new pack without ranges or changelogs": [
+      {
+        "code": "range-missing",
+        "pack": "other@1.0.0",
+        "workflow": "many-planes",
+        "message": "stage 'share' spawns 'one-fold' without a version range (such as \"^1.0\")"
+      },
+      {
+        "code": "range-missing",
+        "pack": "other@1.0.0",
+        "workflow": "many-planes",
+        "message": "stage 'share' spawns 'one-fold' without a version range (such as \"^1.0\")"
+      },
+      {
+        "code": "range-missing",
+        "pack": "other@1.0.0",
+        "workflow": "nested-boxes",
+        "message": "stage 'unpack' spawns 'nested-boxes' without a version range (such as \"^1.0\")"
+      },
+      {
+        "code": "changelog-missing",
+        "pack": "other@1.0.0",
+        "workflow": "paper-plane",
+        "message": "a new version needs a changelog note"
+      },
+      {
+        "code": "changelog-missing",
+        "pack": "other@1.0.0",
+        "workflow": "quick-card",
+        "message": "a new version needs a changelog note"
+      },
+      {
+        "code": "changelog-missing",
+        "pack": "other@1.0.0",
+        "workflow": "many-planes",
+        "message": "a new version needs a changelog note"
+      },
+      {
+        "code": "changelog-missing",
+        "pack": "other@1.0.0",
+        "workflow": "one-fold",
+        "message": "a new version needs a changelog note"
+      },
+      {
+        "code": "changelog-missing",
+        "pack": "other@1.0.0",
+        "workflow": "nested-boxes",
+        "message": "a new version needs a changelog note"
+      }
+    ],
+    "a new pack, each playbook with what it requires": [
+      {
+        "code": "requires-too-low",
+        "pack": "other@2.0.0",
+        "workflow": "quick-card",
+        "message": "requires is lower than the features it uses need: {\"engine\": \">=3\", \"gateway\": \">=0.2.0\"} or higher"
+      }
+    ],
+    "a published pack changed in place to add requires": [
+      {
+        "code": "mutated",
+        "pack": "sample-pack@1.1.1",
+        "message": "sample-pack/1.1.1.json differs from the base branch; publish a change as a new version"
       }
     ],
     "a new version below the published one": [

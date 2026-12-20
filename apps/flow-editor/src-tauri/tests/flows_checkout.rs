@@ -149,6 +149,45 @@ fn refuses_a_flows_json_that_is_not_a_layout() {
     }
 }
 
+/// The CLI has the same cases: a layout one of them takes, the other takes too.
+#[test]
+fn reads_a_layout_as_the_command_line_does() {
+    let file = [
+        "..",
+        "..",
+        "..",
+        "packages",
+        "core",
+        "fixtures",
+        "flows-layouts.json",
+    ]
+    .iter()
+    .fold(PathBuf::from(env!("CARGO_MANIFEST_DIR")), |p, s| p.join(s));
+    let shared: Value = serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap();
+    for case in shared["cases"].as_array().unwrap() {
+        let t = TempDir::new();
+        let read = Layout::open(&flows_checkout(&t, &case["json"]));
+        let Some(folders) = case["folders"].as_object() else {
+            assert!(read.is_err(), "{}", case["name"]);
+            continue;
+        };
+        let read = read.unwrap_or_else(|e| panic!("{}: {e}", case["name"]));
+        let named: serde_json::Map<_, _> = read
+            .folders()
+            .map(|(name, path)| {
+                let parts: Vec<_> = path.iter().map(|s| s.to_str().unwrap()).collect();
+                (name.to_owned(), json!(parts.join("/")))
+            })
+            .collect();
+        assert_eq!(&named, folders, "{}", case["name"]);
+    }
+    for path in shared["refused_paths"].as_array().unwrap() {
+        let t = TempDir::new();
+        let l = json!({ "layout_version": 1, "sources": { "lite": { "path": path } } });
+        assert!(Layout::open(&flows_checkout(&t, &l)).is_err(), "{path}");
+    }
+}
+
 #[test]
 fn refuses_folders_that_leave_the_checkout() {
     for path in [
@@ -671,6 +710,99 @@ fn refuses_links_out_of_the_flows_checkout() {
     let e = p.write("sample-pack", "2.0.0", "x", WriteMode::Create, None);
     assert_eq!(kind(e), ErrorKind::Outside);
     assert!(!outside.join("2.0.0.json").exists());
+}
+
+#[test]
+fn writes_nothing_aside_through_a_link() {
+    let t = TempDir::new();
+    let root = flows_checkout(&t, &layout());
+    put(&root.join("lite/sample-pack/1.0.0.json"), "old");
+    let outside = t.0.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    link_dir(&outside, &root.join(".flow-editor"));
+    for (version, mode) in [
+        ("1.0.0", WriteMode::ReplaceUnchecked),
+        ("1.1.0", WriteMode::Create),
+    ] {
+        let e = lite(&root).write("sample-pack", version, "new", mode, None);
+        assert_eq!(kind(e), ErrorKind::Outside);
+    }
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+    let kept = fs::read_to_string(root.join("lite/sample-pack/1.0.0.json")).unwrap();
+    assert_eq!(kept, "old");
+}
+
+/// tamma-brain's check of the folder stops at any of these.
+#[test]
+fn names_what_should_not_be_in_the_folder_of_lites_packs() {
+    let t = TempDir::new();
+    let root = flows_checkout(&t, &layout());
+    for name in [
+        "lite/sample-pack/1.0.0.json",
+        "lite/sample-pack/.hidden",
+        "lite/sample-pack/next.json",
+        // Finder and Explorer make these, and nobody can keep them away.
+        "lite/sample-pack/.DS_Store",
+        "lite/sample-pack/._1.0.0.json",
+        "lite/sample-pack/Thumbs.db",
+        "lite/sample-pack/Desktop.ini",
+        "lite/other-pack/thumbs.db/1.0.0.json",
+        "lite/sample-pack/old/1.0.0.json",
+        "lite/Other/1.0.0.json",
+        "lite/loose.JSON",
+        // These are nothing to it.
+        "lite/README.md",
+        "lite/.hidden/x.txt",
+        // Nor is another source's folder held to this.
+        "local/sample.one/notes.txt",
+    ] {
+        put(&root.join(name), "{}");
+    }
+    fs::create_dir_all(t.0.join("outside")).unwrap();
+    link_dir(&t.0.join("outside"), &root.join("lite").join("a-link"));
+    link_dir(
+        &t.0.join("outside"),
+        &root.join("lite").join("sample-pack").join("inner"),
+    );
+    let listed = lite(&root).list().unwrap();
+    assert_eq!(listed.flows.len(), 1);
+    let problems = listed.problems;
+    let named: Vec<&str> = problems
+        .iter()
+        .map(|p| p.split_once(' ').unwrap().0)
+        .collect();
+    assert_eq!(
+        named,
+        [
+            "lite/Other",
+            "lite/a-link",
+            "lite/loose.JSON",
+            "lite/other-pack/thumbs.db",
+            "lite/sample-pack/.hidden",
+            "lite/sample-pack/inner",
+            "lite/sample-pack/next.json",
+            "lite/sample-pack/old",
+        ],
+        "{problems:?}"
+    );
+    let p = place::of("desktop", Some(&root), None).unwrap();
+    assert!(p.list().unwrap().problems.is_empty());
+}
+
+/// A stray file is no pack: the old folder is still the one with the packs.
+#[test]
+fn a_stray_file_does_not_hide_the_old_packs() {
+    let t = TempDir::new();
+    let root = flows_checkout(&t, &layout());
+    put(&root.join("lite/sample-pack/.DS_Store"), "x");
+    let brain = t.0.join("tamma-brain");
+    put(
+        &brain.join("crates/tamma-brain-core/packs/sample-pack/pack-1.0.0.json"),
+        "{}",
+    );
+    let p = place::of("lite", Some(&root), Some(&brain)).unwrap();
+    assert_eq!(p.kind, Kind::Old);
+    assert!(p.list().unwrap().problems.is_empty());
 }
 
 /// git knows the file by its real path, so one reached through a link would look unpublished.

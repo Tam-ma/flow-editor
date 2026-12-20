@@ -1,7 +1,8 @@
 # Lite contract files: test fixtures, not the source of truth
 
 These are verbatim copies from tamma-brain `main` at
-`233f0dac47ef5a89dfb36f9181ae3607e212bf6c` (P3, #50; P1 is #48 and P2 is #49):
+`232bfe42c77b5fae74ea2070e6e8b1d53b3a91d1` (#55: checks on a plain folder of packs). Neither file
+has changed since P3 (#50):
 
 - `lite-pack.schema.json`: `schemas/flows/v1/lite-pack.schema.json` (draft-07, from schemars).
 - `lite-catalog.json`: `schemas/flows/v1/lite-catalog.json`.
@@ -27,10 +28,15 @@ The packs the tests use were written for them:
 
 ## Agreement fixtures
 
-`../fixtures/agreement/tamma-validate.json`, `tamma-versions.json` and `tamma-sets.json` (whole
-sets of packs against published ones) hold what the real `tamma-brain-flows` said about each case
-in `test/agreement/`, all of them made from the sample packs. The tests check that the editor
-finds the same problems. To refresh them after a tamma-brain change:
+`../fixtures/agreement/` holds what the real `tamma-brain-flows` said about each case in
+`test/agreement/`, all of them made from the sample packs:
+
+- `tamma-validate.json` and `tamma-versions.json`: one pack, and one against an earlier one.
+- `tamma-sets.json`: whole sets of packs against published ones, in tamma-brain's own folder and in
+  a plain one (`versions --packs`).
+- `tamma-folder.json`: what is in a plain folder and where, for `validate --packs`.
+
+The tests check that the editor finds the same problems. To refresh them after a tamma-brain change:
 
 1. Build `tamma-brain-flows` from that commit, for example from a `git archive` of it, never
    in someone else's working copy:
@@ -45,6 +51,7 @@ finds the same problems. To refresh them after a tamma-brain change:
    pnpm tsx packages/source-lite/test/agreement/generate.ts <tamma-brain-flows> <commit>
    pnpm tsx packages/source-lite/test/agreement/generate-versions.ts <tamma-brain-flows> <commit>
    pnpm tsx packages/source-lite/test/agreement/generate-sets.ts <tamma-brain-flows> <commit>
+   pnpm tsx packages/source-lite/test/agreement/generate-folder.ts <tamma-brain-flows> <commit>
    ```
 
 5. Update `PINNED_COMMIT` and this file, then run `pnpm test`.

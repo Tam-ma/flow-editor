@@ -4,6 +4,10 @@
 import type { LitePack } from "../../src/index.ts";
 import { changed, packText, text } from "../helpers.ts";
 
+/** The path of a pack file in a flows folder, `<pack id>/<version>.json`. */
+export const inFolder = (path: string): string =>
+  path.replace(/pack\.json$/, "1.0.0.json").replace(/pack-([^/]*)$/, "$1");
+
 export interface SetCase {
   name: string;
   base: Record<string, string>;

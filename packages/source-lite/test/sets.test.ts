@@ -19,7 +19,11 @@ const pinned = JSON.parse(
     fileURLToPath(new URL("../fixtures/agreement/tamma-sets.json", import.meta.url)),
     "utf8",
   ),
-) as { commit: string; cases: Record<string, VersionFinding[]> };
+) as {
+  commit: string;
+  cases: Record<string, VersionFinding[]>;
+  folder: Record<string, VersionFinding[] | { refused: string }>;
+};
 const parse = (t: string) => liteAdapter(0).parse(t).doc;
 
 /** tamma-brain names a reused workflow version against whichever file it reads last. */
@@ -46,6 +50,27 @@ describe("agreement with tamma-brain-flows versions on sets of packs", () => {
       const ours = checkPackSet(head, base, catalog).map(comparable).sort();
       // A copy next to the published file is only seen when both are given.
       expect(ours).toEqual(c.name === "two files with one version" ? [] : theirs());
+    });
+  }
+});
+
+describe("agreement with tamma-brain-flows versions --packs, on a flows folder", () => {
+  for (const c of setCases) {
+    it(c.name, () => {
+      const theirs = pinned.folder[c.name];
+      if (!Array.isArray(theirs)) {
+        // A copy under another name is not where it belongs, which is the whole answer.
+        expect(theirs?.refused).toContain("belongs in sample-pack/1.1.1.json");
+        expect(c.name).toBe("two files with one version");
+        return;
+      }
+      const files = { ...c.base, ...c.head };
+      const ours = checkPackSet(
+        Object.values(files).map(parse),
+        Object.values(c.base).map(parse),
+        catalog,
+      );
+      expect(ours.map(comparable).sort()).toEqual(theirs.map(comparable).sort());
     });
   }
 });

@@ -1,6 +1,6 @@
 {
   "tool": "tamma-brain-flows validate --json",
-  "commit": "233f0dac47ef5a89dfb36f9181ae3607e212bf6c",
+  "commit": "232bfe42c77b5fae74ea2070e6e8b1d53b3a91d1",
   "cases": {
     "sample-pack 1.0.0": [],
     "sample-pack 1.1.0": [],

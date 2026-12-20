@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import type { Issue, LocatedIssue } from "@flow-editor/core";
+import { type Issue, jsonOf, type LocatedIssue } from "@flow-editor/core";
 import {
   type BrainContract,
   brainAdapter,
@@ -80,7 +80,7 @@ function lockOf(folder: string): Record<string, string> | undefined {
     if (!statSync(file, { throwIfNoEntry: false })) continue;
     let entries: unknown;
     try {
-      entries = JSON.parse(text(file));
+      entries = jsonOf(text(file));
     } catch (e) {
       throw new UsageError(`${file} cannot be read: ${e instanceof Error ? e.message : e}`);
     }

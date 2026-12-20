@@ -28,6 +28,7 @@ import {
 import { readLiteContract } from "@flow-editor/source-lite/node";
 import { validateBrain } from "./brain.ts";
 import { defaultExec, type Exec, UsageError } from "./exec.ts";
+import { type PackFolder, packFolderOf, readPacks, refuseMoved } from "./packs.ts";
 import { type Place, placeOf, publishedFiles } from "./published.ts";
 import { runTammaBrain, type ToolFinding } from "./tamma.ts";
 
@@ -42,7 +43,8 @@ export interface CliIO {
 }
 
 const USAGE = `usage: flow-editor validate [--source desktop|lite|brain] [--engine N] [--shipped <file>] [--json]
-                          [--checkout <tamma-brain> [--flows-bin <path>]] [--base <rev>] <file|folder>...
+                          [--checkout <tamma-brain> [--flows-bin <path>]] [--base <rev>]
+                          [--flows <folder>] <file|folder>...
        flow-editor validate --source brain [--checkout <tamma>] [--flows <folder>] [--base <rev>]
                           [--tamma-check [--dotnet <path>]] [--engine N] [--shipped <file>] [--json]
                           [<file|folder>...]
@@ -63,6 +65,13 @@ contents, and each version against the earlier ones of its pack.
                      unchanged, and is not held to the version rules again; any other is new, and
                      must be newer than every published one. Every pack next to the files given
                      counts (all of packs/ in tamma-brain's layout), also those not given.
+  --flows <folder>   the folder of Lite packs in a flows checkout, <folder>/<pack_id>/<version>.json.
+                     Every pack in it counts in the checks; without a file named, all of them are
+                     checked. Left out, a file in a flows checkout is found by its flows.json.
+                     <rev> is then a revision of the flows repository, the published packs are the
+                     folder's, and tamma-brain's checks are of that folder (--packs), not of its
+                     own checkout. A <rev> whose flows.json has the packs in another folder is
+                     refused: they would lose their history.
   --checkout <dir>   a tamma-brain checkout: read the Lite schema, catalog and release
                      manifests from it, take its packs at <rev> as the published ones, and also
                      run its own checks over all of it, \`tamma-brain-flows validate\`,
@@ -232,8 +241,11 @@ function validate(argv: string[], io: CliIO): number {
       USAGE,
     );
   }
-  if (flows !== undefined || dotnet !== undefined || tammaCheck) {
-    throw new UsageError("--flows, --tamma-check and --dotnet are for --source brain");
+  if (dotnet !== undefined || tammaCheck) {
+    throw new UsageError("--tamma-check and --dotnet are for --source brain");
+  }
+  if (flows !== undefined && source !== "lite") {
+    throw new UsageError("--flows is for --source lite and --source brain");
   }
   const chosen = SOURCES[source];
   if (!chosen) {
@@ -251,13 +263,20 @@ function validate(argv: string[], io: CliIO): number {
     io.err("--flows-bin goes with --checkout");
     return 2;
   }
-  if (paths.length === 0) {
+  if (paths.length === 0 && flows === undefined) {
     io.err(USAGE);
     return 2;
   }
   const exec = io.exec ?? defaultExec;
   const root = checkout !== undefined ? resolve(io.cwd, checkout) : undefined;
   const rev = base ?? (root !== undefined ? "origin/main" : undefined);
+  const named = paths.map((p) => resolve(io.cwd, p));
+  let packs: PackFolder | undefined;
+  if (source === "lite") {
+    const folder =
+      flows !== undefined ? resolve(io.cwd, flows) : named.map(packFolderOf).find((f) => f);
+    if (folder !== undefined) packs = readPacks(folder, named);
+  }
   let catalog: ActionCatalog = desktopCatalog;
   let releaseProblems: ReleaseProblem[] = [];
   if (source === "lite") {
@@ -270,13 +289,15 @@ function validate(argv: string[], io: CliIO): number {
         return 2;
       }
       releaseProblems = contract.releaseProblems ?? [];
-      // A manifest in the working tree may have been changed: the published ones count.
-      contract = { ...contract, releases: publishedReleases(exec, rev, root) };
+      // A manifest in the working tree may have been changed: the published ones count. <rev> is
+      // the flows repository's when the packs are there; the tool has this tree's built in.
+      if (!packs) contract = { ...contract, releases: publishedReleases(exec, rev, root) };
     }
     catalog = liteCatalog(contract);
   }
-  const files = paths.flatMap((p) => definitionFiles(resolve(io.cwd, p)));
+  const files = packs ? packs.files.map((f) => f.path) : named.flatMap(definitionFiles);
   const loaded = files.map((f) => load(chosen, f));
+  const others = (packs?.others ?? []).map((f) => load(chosen, f.path));
 
   let baseline: Loaded | undefined;
   if (shipped !== undefined) {
@@ -296,7 +317,7 @@ function validate(argv: string[], io: CliIO): number {
   }
 
   const knownFlows = new Map<string, string[]>();
-  for (const x of loaded) {
+  for (const x of [...loaded, ...others]) {
     if (x.id && x.version) knownFlows.set(x.id, [...(knownFlows.get(x.id) ?? []), x.version]);
   }
 
@@ -306,11 +327,21 @@ function validate(argv: string[], io: CliIO): number {
     ...(engine !== undefined ? { engine } : {}),
   };
   let issues: LocatedIssue[][];
+  let first = false;
   if (source === "lite") {
     const published =
-      rev === undefined ? undefined : publishedPacks(exec, rev, root, loaded, chosen.adapter);
+      rev === undefined
+        ? undefined
+        : publishedPacks(exec, rev, root, loaded, chosen.adapter, packs?.folder);
+    first = packs !== undefined && published?.length === 0;
+    if (packs && rev !== undefined) refuseMoved(exec, rev, packs, first);
+    // Only a pack in a flows folder is held to its place. The others' issues are left out below.
+    const places = packs && [...packs.files, ...packs.others];
     issues = validatePacks(
-      loaded,
+      [...loaded, ...others].map(({ text }, i) => ({
+        text,
+        ...(places ? { file: places[i]!.file } : {}),
+      })),
       ctx,
       published || baseline
         ? { base: [...(baseline ? [baseline.doc] : []), ...(published ?? [])] }
@@ -337,9 +368,14 @@ function validate(argv: string[], io: CliIO): number {
             ? resolve(io.cwd, flowsBin)
             : flowsBin,
           loaded.map((x) => ({ file: x.file, tag: `${x.id}@${x.version}` })),
-          liteInfo(catalog).declaresEngine
+          !packs && liteInfo(catalog).declaresEngine
             ? `${LITE_RELEASES_PATH}/${liteInfo(catalog).contract.build?.gateway ?? "?"}.json`
             : undefined,
+          packs && {
+            folder: packs.folder,
+            all: [...packs.files, ...packs.others].map((f) => f.path),
+            first,
+          },
         )
       : undefined;
   const unmatched = tools?.other ?? [];
@@ -354,9 +390,10 @@ function validate(argv: string[], io: CliIO): number {
     };
   });
 
+  const misplaced = packs?.problems ?? [];
   const toolCount = report.reduce(
     (n, r) => n + (r.tammaBrain?.length ?? 0),
-    unmatched.length + releaseProblems.length,
+    unmatched.length + releaseProblems.length + misplaced.length,
   );
   const errors = report.reduce(
     (n, r) => n + r.issues.filter((i) => i.severity === "error").length,
@@ -383,6 +420,7 @@ function validate(argv: string[], io: CliIO): number {
           errors,
           off,
           files: report,
+          ...(packs ? { folder: misplaced } : {}),
           ...(checkout !== undefined ? { tammaBrain: unmatched, releases: releaseProblems } : {}),
         },
         null,
@@ -400,6 +438,7 @@ function validate(argv: string[], io: CliIO): number {
         io.out(`${r.file}: error [tamma-brain-flows ${f.check}: ${f.code}] ${f.message}${wf}`);
       }
     }
+    for (const p of misplaced) io.out(`${p.file}: error [path-mismatch] ${p.message}`);
     for (const p of releaseProblems) io.out(`${p.file}: error [release] ${p.message}`);
     for (const f of unmatched) {
       if (f.code === "did-not-run")
@@ -416,8 +455,8 @@ function validate(argv: string[], io: CliIO): number {
 }
 
 /**
- * Every pack published at `rev`: the checkout's, when there is one, else those next to the files
- * given. A file there that is not JSON cannot be compared with, so it is refused.
+ * Every pack published at `rev`: the flows folder's, else the checkout's, when there is one, else
+ * those next to the files given. A file there that is not JSON cannot be compared with, so it is refused.
  */
 function publishedPacks(
   exec: Exec,
@@ -425,13 +464,15 @@ function publishedPacks(
   root: string | undefined,
   loaded: readonly Loaded[],
   adapter: SourceAdapter<unknown>,
+  folder: string | undefined,
 ): unknown[] {
-  const places: Place[] =
-    root !== undefined
+  const places: Place[] = folder
+    ? [{ cwd: folder, path: ".", deep: true }]
+    : root !== undefined
       ? [{ cwd: root, path: LITE_PACKS_PATH, deep: true }]
       : [...new Map(loaded.map((x) => [placeOf(x.file).cwd, placeOf(x.file)])).values()];
   return places.flatMap((place) =>
-    publishedFiles(exec, rev, place, (f) => !SKIP.test(f)).map((f) => {
+    publishedFiles(exec, rev, place, (f) => folder !== undefined || !SKIP.test(f)).map((f) => {
       const { doc } = adapter.parse(f.text);
       if (doc === null) throw new UsageError(`--base ${rev}: ${f.path} there is not a pack`);
       return doc;

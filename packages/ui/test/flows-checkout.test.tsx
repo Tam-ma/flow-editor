@@ -237,6 +237,32 @@ describe("Lite packs", () => {
     await waitFor(() => expect(screen.getByTestId("flow-id").textContent).toContain("quick-card"));
   });
 
+  it("says so when a pack is not in its place", async () => {
+    await lite(seeded({ files: { [`${PACK}/1.1.1.json`]: packText("pack.json") }, published: [] }));
+    await openPart("quick-card");
+    expect(screen.getByTestId("issues").textContent).toContain(
+      "this pack belongs in sample-pack/1.0.0.json",
+    );
+  });
+
+  it("holds a pack in tamma-brain's own folder to no place", async () => {
+    const old = "/m/tamma-brain/crates/tamma-brain-core/packs/sample-pack";
+    const host = seeded({
+      settings: { flows: ROOT, checkouts: { lite: "/m/tamma-brain" } },
+      files: { [`${old}/pack.json`]: packText("pack.json") },
+      published: [],
+    });
+    for (const p of [...host.files.keys()]) if (p.startsWith(PACK)) host.files.delete(p);
+    await lite(host);
+    await openPart("quick-card");
+    expect(screen.getByTestId("issues").textContent).not.toContain("belongs in");
+    // Nor after it is saved.
+    setTitle("Changed");
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(host.files.get(`${old}/pack.json`)).toContain('"Changed"'));
+    expect(screen.getByTestId("issues").textContent).not.toContain("belongs in");
+  });
+
   it("imports a pack and exports the open one", async () => {
     const host = await lite();
     const text = packText("pack.json").replace('"sample-pack"', '"other-pack"');
