@@ -13,6 +13,7 @@ import {
   put,
   read,
   reference,
+  sh,
 } from "./lite-helpers.ts";
 
 const LITE = ["validate", "--source", "lite"];
@@ -143,6 +144,20 @@ describe("a --base that cannot be read", () => {
     expect(r.err).toBe("");
     // New, so held to the rules for new versions: its second workflow has no changelog.
     expect(r.out).toContain("changelog-missing: ");
+  });
+
+  it("looks only in the pack's own folder when packs are not kept under packs/", () => {
+    const { root } = checkout();
+    put(root, {
+      "loose/pack-1.1.1.json": read("pack-1.1.1.json"),
+      "loose/app/settings.json": "{ // not JSON, and not a pack\n}\n",
+    });
+    sh("git", ["add", "."], root);
+    const who = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"];
+    expect(sh("git", [...who, "commit", "-q", "-m", "loose"], root).status).toBe(0);
+    const r = cli([...LITE, "--base", "HEAD", "loose/pack-1.1.1.json"], root);
+    expect(r.err).toBe("");
+    expect(r.code).toBe(0);
   });
 
   it("says when a checkout has no origin/main to compare with", () => {

@@ -3,7 +3,11 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { vi } from "vitest";
 import { type CliIO, type ExecResult, run } from "../src/run.ts";
+
+// These tests start git many times, which is slow on a busy machine and on Windows.
+vi.setConfig({ testTimeout: 60_000 });
 
 const lite = fileURLToPath(new URL("../../source-lite/", import.meta.url));
 export const reference = join(lite, "fixtures", "packs", "reference");
