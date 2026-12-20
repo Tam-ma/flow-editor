@@ -8,6 +8,19 @@ const event = (r: ReturnType<typeof parseLine>) => {
 };
 
 describe("one event line", () => {
+  it("is bad when it is nested deeper than anything that compares it can go", () => {
+    const deep = `${"[".repeat(3000)}${"]".repeat(3000)}`;
+    const line = desktop("stage.finished", { stageId: "scan", outputs: {} }).replace(
+      '"outputs":{}',
+      `"outputs":{"x":${deep}}`,
+    );
+    expect(line).toContain(deep);
+    expect(parseLine("desktop", line)).toMatchObject({
+      kind: "bad",
+      reason: expect.stringContaining("nested"),
+    });
+  });
+
   it("reads Desktop's camelCase envelope", () => {
     const e = event(
       parseLine(

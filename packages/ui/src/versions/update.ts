@@ -45,8 +45,7 @@ export function blockedWhy(
   drafts: readonly OpenText[],
 ): string | null {
   if (first.source !== source) {
-    const { displayName, available } = sourceOf(first.source);
-    return `${displayName} flows cannot be changed in this window${available ? ": open that source" : " yet"}.`;
+    return `${sourceOf(first.source).displayName} flows are not changed from here: open that source.`;
   }
   if (first.unsaved) return "It is open and not saved: change the range there.";
   return drafts.some((d) => d.source === source && d.id === first.id)

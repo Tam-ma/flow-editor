@@ -530,11 +530,15 @@ function checkBounded(
 const NUMBERS = new Set(["Int16", "Int32", "Int64", "Long", "Single", "Double", "Decimal"]);
 
 /** Whether Elsa gives a variable's value to an input as it is. Anything can become text. */
-function fits({ v }: Declaration, type: string): boolean {
+export function fits({ v }: Declaration, type: string): boolean {
   const want = shortType(type);
   const is = `${shortType(str(v.typeName) ?? "")}${v.isArray === true ? "[]" : ""}`;
-  if (!isNumeric(want) && want !== "Boolean") return true;
-  return is === "Object" || (isNumeric(want) ? NUMBERS.has(is) : is === want);
+  if (want === "String" || want === "Object" || is === "Object") return true;
+  if (isNumeric(want)) return NUMBERS.has(is);
+  if (want === "Boolean") return is === want;
+  // A list may also be written as a text, and so may a word of a fixed set, or as its number.
+  if (want.endsWith("[]")) return is.endsWith("[]") || is === "String";
+  return is === "String" || NUMBERS.has(is);
 }
 
 /**

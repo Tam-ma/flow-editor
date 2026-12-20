@@ -435,23 +435,9 @@ textarea.bad {
   border-color: var(--side-open-line);
 }
 
-.sidebar .source-button:disabled {
-  background: none;
-  border-color: transparent;
-  color: var(--side-muted);
-}
-
 .source-meta {
   color: var(--side-muted);
   font-size: 11.5px;
-}
-
-.not-yet {
-  font-size: 10.5px;
-  border: 1px solid var(--side-control);
-  border-radius: 10px;
-  padding: 0 7px;
-  color: var(--side-muted);
 }
 
 .checkout {
@@ -1744,6 +1730,12 @@ textarea.bad {
 .react-flow__node:has(:focus-visible) {
   /* biome-ignore lint/complexity/noImportantStyles: React Flow sets it on the element itself */
   z-index: 6 !important;
+}
+
+/* The ring of a step's name lies over the step's own marks too, such as how it changed. */
+.step .step-id:focus-visible {
+  position: relative;
+  z-index: 1;
 }
 
 /* Around the dot, not the larger area to press, which reaches under the words of a route. */

@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { EditorView } from "@codemirror/view";
 import { checkFlowSet } from "@flow-editor/source-brain";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { App } from "../src/App.tsx";
 import { MemoryHost } from "../src/memoryHost.ts";
 import { sourceOf } from "../src/sources.ts";
@@ -15,19 +15,11 @@ import { click, fillJsdom, note } from "./flows-app.tsx";
 
 const fixtures = join(dirname(fileURLToPath(import.meta.url)), "../../source-brain/fixtures");
 const read = (path: string) => readFileSync(join(fixtures, path), "utf8");
-const brain = sourceOf("brain") as { available: boolean } & ReturnType<typeof sourceOf>;
-const off = brain.available;
+const brain = sourceOf("brain");
 const DIR = "/f/brain/sample-build/";
 const PUBLISHED = `${DIR}1.0.0.json`;
 
-// The window does not offer Brain yet. What it does with a source is the same for each.
-beforeAll(() => {
-  fillJsdom();
-  brain.available = true;
-});
-afterAll(() => {
-  brain.available = off;
-});
+beforeAll(fillJsdom);
 afterEach(() => {
   cleanup();
   alsoPublished = [];
@@ -155,6 +147,70 @@ describe("Elsa's number of a file the app saves", () => {
     fireEvent.click(await screen.findByText("Raise it to 1.1.3 and save"));
     await waitFor(() => expect(note()).toContain("Saved sample-build 1.1.3"));
     expect(numbers(host)).toEqual({ "1.0.0": 1, "1.1.0": 2, "1.1.2": 3, "1.1.3": 4 });
+  });
+
+  it("is right when both are saved at once: the second waits for the first", async () => {
+    const host = await two();
+    const write = host.writeFlow.bind(host);
+    let going = 0;
+    let most = 0;
+    let open = () => {};
+    const gate = new Promise<void>((r) => {
+      open = r;
+    });
+    host.writeFlow = async (...args) => {
+      most = Math.max(most, ++going);
+      await gate;
+      return write(...args).finally(() => going--);
+    };
+    await go("1.1.1");
+    click("save");
+    await go("1.1.2");
+    click("save");
+    await act(async () => {
+      for (let i = 0; i < 50; i++) await Promise.resolve();
+      open();
+    });
+    await waitFor(() => expect(host.files.has(fileOf("1.1.2"))).toBe(true));
+    expect(most).toBe(1);
+    expect(numbers(host)).toEqual({ "1.0.0": 1, "1.1.0": 2, "1.1.1": 3, "1.1.2": 4 });
+  });
+
+  it("is counted again when a file came in from outside just before the write", async () => {
+    alsoPublished = [fileOf("1.1.0")];
+    const host = await start();
+    click("new-version");
+    await shows("1.1.1");
+    edit((t) => t.replace('"tamma:flowVersion": "1.1.1"', '"tamma:flowVersion": "1.2.0"'));
+    name("Ours");
+    const write = host.writeFlow.bind(host);
+    const theirs = read("flows/sample-build/1.1.0.json")
+      .replace('"tamma:flowVersion": "1.1.0"', '"tamma:flowVersion": "1.1.1"')
+      .replace('"name": "Sample Build"', '"name": "Theirs"')
+      .replace(/^ {2}"version": 2,$/m, '  "version": 3,');
+    let writes = 0;
+    host.writeFlow = (...args) => {
+      if (++writes === 1) host.files.set(fileOf("1.1.1"), theirs);
+      return write(...args);
+    };
+    await save("1.2.0");
+    expect(writes).toBe(2);
+    expect(numbers(host)).toEqual({ "1.0.0": 1, "1.1.0": 2, "1.1.1": 3, "1.2.0": 4 });
+  });
+
+  it("says so when the folder never holds still", async () => {
+    const host = await start();
+    name("Again");
+    let n = 0;
+    const write = host.writeFlow.bind(host);
+    host.writeFlow = (...args) => {
+      host.files.set(`${DIR}9.0.${++n}.json`, read("flows/sample-build/1.1.0.json"));
+      return write(...args);
+    };
+    click("save");
+    await waitFor(() => expect(note()).toContain("Not saved"));
+    expect(note()).toContain("keeps changing");
+    expect(n).toBeLessThan(10);
   });
 
   it("is put right when the file is saved again in its place", async () => {

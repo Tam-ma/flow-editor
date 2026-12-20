@@ -491,7 +491,7 @@ describe("callers that a version leaves behind", () => {
     expect(behind().queryByTestId("publish-caller-sample.nightly")).toBe(null);
     // Another source's flow is named, and cannot be changed here.
     expect(within(caller("sample-build")).queryByRole("button")).toBe(null);
-    expect(caller("sample-build").textContent).toContain("cannot be changed in this window");
+    expect(caller("sample-build").textContent).toContain("not changed from here");
     const path = `${HISTORY}/local/sample.digest/1.1.1.json`;
     expect(host.files.has(path)).toBe(false);
     fireEvent.click(within(caller("sample.digest")).getByRole("button"));

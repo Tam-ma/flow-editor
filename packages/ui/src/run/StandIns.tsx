@@ -1,4 +1,4 @@
-import type { ActionCatalog, FlowGraph, FlowNode } from "@flow-editor/core";
+import { type ActionCatalog, type FlowGraph, type FlowNode, readValue } from "@flow-editor/core";
 import type { Answer, PerVisit, Result, StandInSupport, StepStandIns } from "@flow-editor/runner";
 import { type ReactNode, useEffect, useState } from "react";
 import type { RunSession } from "./session.ts";
@@ -285,7 +285,7 @@ function OutputsInput(props: {
   const read = (s: string): { value: Record<string, unknown> | undefined } | null => {
     if (!s.trim()) return { value: undefined };
     try {
-      const v: unknown = JSON.parse(s);
+      const v = readValue(s);
       return plain(v) ? { value: v } : null;
     } catch {
       return null;

@@ -22,7 +22,10 @@ test("draws both versions in one graph, told apart without colours", async ({ pa
   const gone = graph.getByTestId("node-note");
   await expect(gone.locator(".step-mark")).toContainText("−");
   await expect(gone).toHaveCSS("border-top-style", "dashed");
-  await expect(graph.locator(".route-label").filter({ hasText: /^−/ }).first()).toBeVisible();
+  const label = graph.locator(".route-label").filter({ hasText: /^−/ }).first();
+  await expect(label).toBeVisible();
+  // Only a route that stayed the same is as grey as its line.
+  await expect(label).not.toHaveClass(/faded/);
   // So is the way to the end it took, when nothing else goes there with it.
   await expect(graph.locator('[data-id="end-lane"] path').first()).toHaveCSS(
     "stroke-dasharray",

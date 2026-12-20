@@ -138,3 +138,27 @@ describe("the Lite editor capability", () => {
     expect(() => ed.duplicate(doc, "")).toThrow(/workflow id/);
   });
 });
+
+describe("a large playbook", () => {
+  it("has its stages and their ports found without a look through all of them for each", () => {
+    const size = 400;
+    const doc = structuredClone(pack("1.1.1"));
+    const w = doc.workflows.find((x) => x.workflow_id === WF)!;
+    let read = 0;
+    const all = Array.from({ length: size }, (_, i) => ({
+      ...structuredClone(w.stages[0]!),
+      stage_id: `s${i}`,
+    }));
+    w.stages = new Proxy(all, {
+      get(target, key, self) {
+        if (typeof key === "string" && /^\d+$/.test(key)) read++;
+        return Reflect.get(target, key, self);
+      },
+    });
+    for (const { stage_id } of all) {
+      expect(ed.step(doc, stage_id)).toMatchObject({ stage_id });
+      ed.routeSlots(doc, stage_id, catalog);
+    }
+    expect(read).toBeLessThanOrEqual(4 * size);
+  });
+});
