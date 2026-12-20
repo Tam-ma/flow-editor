@@ -1,3 +1,4 @@
+import { fieldTitle, fieldValue } from "./field-words.ts";
 import { actionOf, reachable } from "./graph.ts";
 import { joinPointer } from "./locate.ts";
 import type { ActionCatalog, Floor, FlowGraph, FlowNode, Issue } from "./model.ts";
@@ -126,6 +127,9 @@ export function checkBound(
   n?: FlowNode,
 ): Issue | null {
   if (value === RUNTIME) return null; // the code floor still applies at run time
+  // The words of a field begin the sentence.
+  what = what.charAt(0).toUpperCase() + what.slice(1);
+  const said = (n: number) => fieldValue(f.param, n);
   const base = {
     code: "loosened-floor" as const,
     severity: "error" as const,
@@ -182,11 +186,11 @@ export function checkBound(
   if (value === 0 && f.zero === "unbounded") return null;
   if (f.unset !== undefined && value < f.unset.below) return null;
   if (f.max !== undefined && value > f.max) {
-    return fail(`${what} is ${value}, but at most ${f.max} is allowed`);
+    return fail(`${what}, ${said(value)}, is above what the app allows, ${said(f.max)}`);
   }
   if (f.min !== undefined && value < f.min) {
     return fail(
-      `${what} is ${value}, but at least ${f.min} is needed${f.zero === "unbounded" ? " (0 means no limit)" : ""}`,
+      `${what}, ${said(value)}, is below what the app needs, ${said(f.min)}${f.zero === "unbounded" ? " (0 means no limit)" : ""}`,
     );
   }
   return null;
@@ -205,7 +209,7 @@ export function checkFloors(g: FlowGraph, catalog: ActionCatalog): Issue[] {
         f,
         g.limits[f.param],
         joinPointer(g.limitsPointer ?? "/limits", f.param),
-        `limit ${f.param}`,
+        fieldTitle(f.param),
       );
       if (issue) issues.push(issue);
     }
@@ -217,7 +221,7 @@ export function checkFloors(g: FlowGraph, catalog: ActionCatalog): Issue[] {
         loopFloor,
         n.maxIterations,
         joinPointer(n.pointer, "max_iterations"),
-        `loop ${n.id}'s max_iterations`,
+        `${fieldTitle("max_iterations")} of loop ${n.id}`,
         n,
       );
       if (issue) issues.push(issue);
@@ -242,7 +246,7 @@ export function checkFloors(g: FlowGraph, catalog: ActionCatalog): Issue[] {
         f,
         values[f.param],
         joinPointer(paramsPointer(n), f.param),
-        `step ${n.id}'s ${f.param}`,
+        `${fieldTitle(f.param)} of step ${n.id}`,
         n,
       );
       if (issue) issues.push(issue);

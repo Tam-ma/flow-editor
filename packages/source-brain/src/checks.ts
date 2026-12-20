@@ -3,6 +3,8 @@ import {
   checkSchema,
   type Floor,
   type FlowGraph,
+  fieldTitle,
+  fieldValue,
   type Issue,
   joinPointer,
   parseJson,
@@ -479,8 +481,9 @@ function checkBounded(
   at: string,
   id: string,
 ): Issue[] {
-  const what = `step ${id}'s ${input.name}`;
-  const range = `${floor.min} to ${floor.max}${floor.note ? ` (${floor.note})` : ""}`;
+  const what = `${fieldTitle(input.name)} of step ${id}`;
+  const end = (n: number | undefined) => (n === undefined ? "?" : fieldValue(input.name, n));
+  const range = `${end(floor.min)} to ${end(floor.max)}${floor.note ? ` (${floor.note})` : ""}`;
   const there = `${at}/expression/value`;
   const held = heldBy(value);
   if (held.kind !== "literal") {
@@ -552,7 +555,7 @@ function checkVariable(
   at: string,
   id: string,
 ): Issue[] {
-  const what = `step ${id}'s ${input.name}`;
+  const what = `${fieldTitle(input.name)} of step ${id}`;
   const there = `${at}/expression/value`;
   if (variable === undefined) {
     const message = `${what} takes a variable and does not say which (value.id)`;

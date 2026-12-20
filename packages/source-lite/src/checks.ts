@@ -3,6 +3,8 @@ import {
   checkBound,
   checkSchema,
   type Floor,
+  fieldTitle,
+  fieldValue,
   type Issue,
   joinPointer,
   type ValidationContext,
@@ -58,12 +60,12 @@ export function checkPack(doc: unknown, ctx: ValidationContext): Issue[] {
     if (issue) issues.push(nodeId ? { ...issue, nodeId } : issue);
   };
   const pack = obj(doc) ?? {};
-  id(pack.pack_id, "/pack_id", "pack_id");
-  id(pack.version, "/version", "the pack version");
+  id(pack.pack_id, "/pack_id", "The pack's id");
+  id(pack.version, "/version", "The pack's version");
   if (typeof pack.version === "string" && !parseLiteVersion(pack.version)) {
     issues.push(notSemver("/version", `pack version ${pack.version}`));
   }
-  if (Array.isArray(pack.workflows)) bound("workflows", pack.workflows, "/workflows", "the pack");
+  if (Array.isArray(pack.workflows)) bound("workflows", pack.workflows, "/workflows", "The pack");
 
   const workflows = workflowsOf(doc);
   const seen = new Map<string, number>();
@@ -108,14 +110,19 @@ function checkWorkflow(
   const issues: Issue[] = [];
   const W = joinPointer("/workflows", wi);
   const name = str(w.workflow_id) ?? `#${wi + 1}`;
-  id(w.workflow_id, joinPointer(W, "workflow_id"), "workflow_id");
-  id(w.version, joinPointer(W, "version"), `playbook ${name}'s version`);
+  id(w.workflow_id, joinPointer(W, "workflow_id"), `The id of playbook ${name}`);
+  id(w.version, joinPointer(W, "version"), `The version of playbook ${name}`);
   if (typeof w.version === "string" && !parseLiteVersion(w.version)) {
     issues.push(notSemver(joinPointer(W, "version"), `playbook ${name}'s version ${w.version}`));
   }
   if (Array.isArray(w.stages))
-    bound("workflows[].stages", w.stages, joinPointer(W, "stages"), `playbook ${name}`);
-  bound("workflows[].min_protocol", w.min_protocol, joinPointer(W, "min_protocol"), "min_protocol");
+    bound("workflows[].stages", w.stages, joinPointer(W, "stages"), `Playbook ${name}`);
+  bound(
+    "workflows[].min_protocol",
+    w.min_protocol,
+    joinPointer(W, "min_protocol"),
+    `${fieldTitle("min_protocol")} of playbook ${name}`,
+  );
   const stages = stagesOf(w);
 
   // Protocol: a stage kind needs the protocol it was introduced with.
@@ -126,7 +133,7 @@ function checkWorkflow(
       issues.push({
         code: "format",
         severity: "error",
-        message: `step ${stageId(s, index)} is a ${kind.id} step, which needs min_protocol ${kind.minProtocol} (the playbook has ${protocol})`,
+        message: `Step ${stageId(s, index)} is a ${kind.id} step, which needs a ${fieldTitle("min_protocol").toLowerCase()} of ${kind.minProtocol}; the playbook has ${protocol}`,
         pointer: joinPointer(W, "stages", index, "kind"),
         nodeId: stageId(s, index),
       });
@@ -143,7 +150,7 @@ function checkWorkflow(
         issues.push({
           code: "loosened-floor",
           severity: "error",
-          message: `${k} is ${v}, more than run_ttl_ms (${run}): no part of a run may last longer than the run`,
+          message: `${fieldTitle(k)}, ${fieldValue(k, v)}, is longer than the ${fieldTitle("run_ttl_ms").toLowerCase()}, ${fieldValue("run_ttl_ms", run)}`,
           pointer: joinPointer(W, "limits", k),
         });
       }
@@ -157,7 +164,12 @@ function checkWorkflow(
     const at = joinPointer(W, "gates", band);
     if (band === "autonomy") {
       for (const [k, v] of Object.entries(b)) {
-        bound("workflows[].gates.autonomy.*", v, joinPointer(at, k), `gates.autonomy.${k}`);
+        bound(
+          "workflows[].gates.autonomy.*",
+          v,
+          joinPointer(at, k),
+          `${fieldTitle(k)} of the autonomy gate`,
+        );
       }
       continue;
     }
@@ -165,13 +177,13 @@ function checkWorkflow(
       "workflows[].gates.*.pass_at",
       b.pass_at,
       joinPointer(at, "pass_at"),
-      `gates.${band}.pass_at`,
+      `${fieldTitle("pass_at")} of the ${band} gate`,
     );
     bound(
       "workflows[].gates.*.revise_at",
       b.revise_at,
       joinPointer(at, "revise_at"),
-      `gates.${band}.revise_at`,
+      `${fieldTitle("revise_at")} of the ${band} gate`,
     );
     if (
       typeof b.pass_at === "number" &&
@@ -181,7 +193,7 @@ function checkWorkflow(
       issues.push({
         code: "loosened-floor",
         severity: "error",
-        message: `gates.${band}.revise_at is ${b.revise_at}, more than pass_at (${b.pass_at}): it can be as high at most`,
+        message: `${fieldTitle("revise_at")} of the ${band} gate, ${b.revise_at}, is above its ${fieldTitle("pass_at").toLowerCase()}, ${b.pass_at}: it can be as high at most`,
         pointer: joinPointer(at, "revise_at"),
       });
     }
@@ -199,7 +211,7 @@ function checkWorkflow(
       pointer = S,
       severity: Issue["severity"] = "error",
     ) => issues.push({ code, severity, message, pointer, nodeId: sid });
-    id(s.stage_id, at("stage_id"), `step ${sid}'s id`, sid);
+    id(s.stage_id, at("stage_id"), `The id of step ${sid}`, sid);
     if (typeof s.stage_id === "string") {
       const first = ids.get(s.stage_id);
       if (first !== undefined) {
@@ -213,14 +225,14 @@ function checkWorkflow(
     const kind = str(s.kind);
     const fanout = kind === "fanout";
     const kindInfo = info.stageKinds.find((k) => k.id === kind);
-    const what = `step ${sid}'s`;
+    const what = `of step ${sid}`;
     // The bounds of the stage's own fields, as its kind has them: each kind can have its own.
     for (const f of stageFloors(info.floors, kind ?? "")) {
       // A fan-out has to spawn, so a missing list counts as an empty one.
       const value = f.param === "spawn" ? (Array.isArray(s.spawn) ? s.spawn : []) : s[f.param];
       if (value === undefined || value === null) continue;
       const own = f.path?.includes("[kind=") ? ` (of a ${kind} step)` : "";
-      const broken = checkBound(f, value, at(f.param), `${what} ${f.param}${own}`);
+      const broken = checkBound(f, value, at(f.param), `${fieldTitle(f.param)} ${what}${own}`);
       if (broken) issues.push({ ...broken, nodeId: sid });
     }
 
@@ -245,7 +257,7 @@ function checkWorkflow(
     }
     if (typeof template === "string") {
       if (fanout) {
-        bound("workflows[].stages[].template", template, at("template"), `${what} template`, sid);
+        bound("workflows[].stages[].template", template, at("template"), `Template ${what}`, sid);
       }
       if (template !== "") {
         const parsed = templateVars(template);
@@ -271,7 +283,7 @@ function checkWorkflow(
           "workflows[].stages[].spawn[].label",
           obj(sp)?.label,
           at("spawn", k, "label"),
-          `${what} child ${k + 1} label`,
+          `Label of child ${k + 1} ${what}`,
           sid,
         );
       });
@@ -326,7 +338,7 @@ function checkWorkflow(
             "exact_calls[*] names",
             v,
             joinPointer(C, field),
-            `${what} call ${k + 1} ${field}`,
+            `${fieldTitle(field)} of call ${k + 1} ${what}`,
             sid,
           );
         switch (c.type) {
@@ -335,14 +347,14 @@ function checkWorkflow(
               "exact_calls[provider_turn].max_turns",
               c.max_turns,
               joinPointer(C, "max_turns"),
-              `${what} max_turns`,
+              `${fieldTitle("max_turns")} of call ${k + 1} ${what}`,
               sid,
             );
             bound(
               "exact_calls[provider_turn].allowed_tools",
               c.allowed_tools,
               joinPointer(C, "allowed_tools"),
-              `${what} allowed_tools`,
+              `${fieldTitle("allowed_tools")} of call ${k + 1} ${what}`,
               sid,
             );
             list(c.allowed_tools).forEach((t, j) => {
@@ -350,7 +362,7 @@ function checkWorkflow(
                 "exact_calls[*] names",
                 t,
                 joinPointer(C, "allowed_tools", j),
-                `${what} tool ${j + 1}`,
+                `Tool ${j + 1} of call ${k + 1} ${what}`,
                 sid,
               );
             });
@@ -361,7 +373,7 @@ function checkWorkflow(
               "exact_calls[verify_gate].required_checks",
               c.required_checks,
               joinPointer(C, "required_checks"),
-              `${what} required_checks`,
+              `${fieldTitle("required_checks")} of call ${k + 1} ${what}`,
               sid,
             );
             list(c.required_checks).forEach((t, j) => {
@@ -369,7 +381,7 @@ function checkWorkflow(
                 "exact_calls[*] names",
                 t,
                 joinPointer(C, "required_checks", j),
-                `${what} check ${j + 1}`,
+                `Check ${j + 1} of call ${k + 1} ${what}`,
                 sid,
               );
             });
