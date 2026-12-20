@@ -231,8 +231,8 @@ describe("a comparison", () => {
     click("compare-inline");
     const diff = screen.getByTestId("text-diff");
     expect(textOf(diff)).not.toContain('"share"');
-    const [unfold] = within(diff).getAllByRole("button", { name: /Show \d+ more lines/ });
-    fireEvent.click(unfold!);
+    const folds = within(diff).getAllByRole("button", { name: /Show \d+ more lines/ });
+    fireEvent.click(folds.at(-1)!);
     expect(textOf(diff)).toContain('"share"');
   });
 
@@ -240,16 +240,12 @@ describe("a comparison", () => {
     const { files } = versionsSeed();
     const flat = JSON.stringify(JSON.parse(files[`${TIDY}/2.0.0.json`]!));
     await tidy();
-    const compare = async () => {
-      click("tab-versions");
-      click("versions-compare");
-      choose("compare-before", "2.0.0");
-    };
     // Typed into the JSON view.
     const { EditorView } = await import("@codemirror/view");
     const view = EditorView.findFromDOM(document.querySelector(".cm-editor") as HTMLElement)!;
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: flat } });
-    await compare();
+    await versions("compare");
+    choose("compare-before", "2.0.0");
     await waitFor(() => expect(textOf(screen.getByTestId("verdict"))).toContain("formatting"));
     expect(screen.queryAllByTestId("change")).toEqual([]);
   });
@@ -409,7 +405,7 @@ describe("the callers", () => {
     await waitFor(() => expect(textOf(screen.getByTestId("flow-id"))).toBe("sample.digest"));
     click("flow-sample.tidy");
     await waitFor(() => expect(textOf(screen.getByTestId("flow-id"))).toBe("sample.tidy"));
-    await versions("callers");
+    // Still on the page that was open.
     const caller = await screen.findByTestId("caller-desktop-sample.digest");
     expect(within(caller).queryByRole("button")).toBeNull();
     expect(textOf(caller)).toContain("not saved");
@@ -426,14 +422,33 @@ describe("the callers", () => {
     ).toBeNull();
   });
 
+  it("are asked about the next major version when the newest reaches everyone", async () => {
+    render(<App host={seeded()} initialTab="json" />);
+    fireEvent.click(await screen.findByTestId("source-lite"));
+    fireEvent.click(await screen.findByTestId("part-one-sheet"));
+    await waitFor(() => expect(textOf(screen.getByTestId("flow-id"))).toContain("one-sheet"));
+    await versions("callers");
+    await screen.findByTestId("caller-lite-craft-pack");
+    expect(screen.getByTestId("callers-version")).toHaveProperty("value", "2.0.0");
+    expect(textOf(screen.getByTestId("callers"))).toContain("2.0.0 leaves 1 of 1 caller behind");
+  });
+
   it("of a playbook are in its pack, and change with it", async () => {
     await craft("one-sheet");
-    const title = screen.getByLabelText("Title");
-    expect(title).toBeTruthy();
-    await versions("callers");
+    await versions();
+    // The playbook as it was is a major version, which the album's range does not take.
+    pressed("Go back to 1.0.0");
+    pressed(/^Make /, await screen.findByRole("dialog"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    click("versions-callers");
     const list = await screen.findByTestId("caller-lite-craft-pack");
     expect(textOf(list)).toContain("album");
-    expect(textOf(list)).toContain("^1.0.0");
+    expect(textOf(list)).toContain("Left behind");
+    pressed("Change to ^2.0.0", list);
+    await waitFor(() =>
+      expect(textOf(screen.getByTestId("caller-lite-craft-pack"))).not.toContain("Left behind"),
+    );
+    expect(textOf(screen.getByTestId("caller-lite-craft-pack"))).toContain("takes 2.0.0");
   });
 
   it("says which flows could not be read", async () => {

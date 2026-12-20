@@ -212,10 +212,10 @@ describe("the versions of a Lite pack", () => {
     const releases = Object.entries(releaseText).map(([p, t]) => parseLiteRelease(p, t));
     const build = { gateway: "0.3.0", engine: 4 };
     const lite = liteCatalog({ ...pinnedContract, releases, build });
-    const matrix = (part?: string, lite = liteCatalog({ ...pinnedContract, releases, build })) =>
+    const matrix = (part?: string, of = lite) =>
       releaseMatrix(
-        historyOf(versions, files, { catalog: lite, ...(part ? { part } : {}) }),
-        versions.releases?.(lite) ?? null,
+        historyOf(versions, files, { catalog: of, ...(part ? { part } : {}) }),
+        versions.releases?.(of) ?? null,
       );
     const m = matrix("paper-plane");
     if (!m.known) throw new Error("not known");

@@ -6,7 +6,15 @@ import {
   supportedKinds,
 } from "@flow-editor/core";
 import { ReactFlowProvider } from "@xyflow/react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   type Choice,
   DuplicateDialog,
@@ -45,9 +53,10 @@ import {
 } from "./sources.ts";
 import { type EditorState, EditorStore } from "./store.ts";
 import { useEditorState } from "./useStore.ts";
+import { VersionsView } from "./versions/VersionsView.tsx";
 import { asNewVersion, newest, versionState } from "./versions.ts";
 
-export type Tab = "graph" | "json" | "split";
+export type Tab = "graph" | "json" | "split" | "versions";
 
 interface Session {
   source: SourceId;
@@ -238,6 +247,8 @@ export function App(props: {
   const locked = useRef(false);
   const open = openPath && !switching?.to ? (sessions.current.get(openPath) ?? null) : null;
   const store = open?.store ?? null;
+  const inVersions = tab === "versions" && store !== null;
+  const inspecting = panels.inspector && !inVersions;
   /** Bumped when the checkout changes: answers asked for before then are dropped. */
   const epoch = useRef(0);
   /** Bumped by each open: an open overtaken by a later one is dropped. */
@@ -260,7 +271,9 @@ export function App(props: {
 
   const error = useCallback((text: string) => setNote({ kind: "error", text }), []);
 
-  const asking = question !== null || dupOpen;
+  /** A dialog of the Versions view. */
+  const [dialog, setDialog] = useState<ReactNode>(null);
+  const asking = question !== null || dupOpen || dialog !== null;
   const ask = useCallback(
     (title: string, body: string, choices: Choice[]) =>
       new Promise<string | null>((resolve) =>
@@ -654,7 +667,11 @@ export function App(props: {
     async (
       text: string,
       label: string,
-      opts: { folder?: string; part?: number } = {},
+      opts: {
+        folder?: string;
+        part?: number /** Leaves what is open in view. */;
+        stay?: boolean;
+      } = {},
     ): Promise<string | null> => {
       const { folder, part = 0 } = opts;
       const { id, version } = headOf(source, text);
@@ -699,6 +716,7 @@ export function App(props: {
       };
       sessions.current.set(path, s);
       void place(s);
+      if (opts.stay) return null;
       openSeq.current++;
       setOpenPath(path);
       setNote({ kind: "ok", text: `${label} ${id} ${version}: save to write it to the checkout` });
@@ -869,12 +887,13 @@ export function App(props: {
       if (!isShortcut(e) || e.key.toLowerCase() !== "b") return;
       // Also from the JSON editor, which must not act on the key itself.
       e.preventDefault();
+      if (e.shiftKey && inVersions) return;
       // Held down, it would flicker.
       if (!e.repeat) togglePanel(e.shiftKey ? "inspector" : "sidebar");
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [togglePanel]);
+  }, [togglePanel, inVersions]);
 
   // Keyboard: undo, redo, save, delete the selected step.
   useEffect(() => {
@@ -992,6 +1011,12 @@ export function App(props: {
     if (gone) showPart(gone, last);
   }, [gone, last, showPart]);
 
+  /** Opens another version of the open flow. */
+  const showVersion = (v: string) => {
+    const f = entry?.versions.find((x) => x.version === v);
+    if (f && open) void openVersion(open.flowId, f.version, f.path, open.part);
+  };
+
   return (
     <div className={panels.sidebar ? "app" : "app no-sidebar"} data-host={host.kind}>
       <Sidebar
@@ -1020,10 +1045,7 @@ export function App(props: {
           file={source.parts && open ? { word: source.words.file, id: open.flowId } : undefined}
           published={open && !store?.getState().isNew ? state?.published : undefined}
           duplicates={source.words.part ?? source.words.file}
-          onVersion={(v) => {
-            const f = entry?.versions.find((x) => x.version === v);
-            if (f && open) void openVersion(open.flowId, f.version, f.path, open.part);
-          }}
+          onVersion={showVersion}
           onSave={() => void save()}
           saveLabel={saveLabel}
           onImport={() => void doImport()}
@@ -1035,6 +1057,7 @@ export function App(props: {
           onEngine={setChosen}
           panels={panels}
           onPanel={togglePanel}
+          noInspector={inVersions}
         />
         {contract?.errors.length ? (
           <div className="banner contract-error" role="alert" data-testid="contract-error">
@@ -1071,10 +1094,7 @@ export function App(props: {
             ahead={entry?.ahead ?? []}
             raise={raise}
             onNewVersion={() => void newVersion()}
-            onOpen={(v) => {
-              const f = entry?.versions.find((x) => x.version === v);
-              if (f) void openVersion(open.flowId, v, f.path, open.part);
-            }}
+            onOpen={showVersion}
             onRaise={() => {
               if (raise) open.store.edit(() => raise.doc);
             }}
@@ -1102,7 +1122,7 @@ export function App(props: {
             </button>
           </div>
         ) : null}
-        <div className={panels.inspector ? "workspace" : "workspace no-inspector"}>
+        <div className={inspecting ? "workspace" : "workspace no-inspector"}>
           <div className="center">
             {store ? (
               <Center
@@ -1112,6 +1132,24 @@ export function App(props: {
                 setTab={setTab}
                 kinds={kinds}
                 catalog={catalog}
+                versions={
+                  open && contract && listing ? (
+                    <VersionsView
+                      host={host}
+                      source={source}
+                      contract={contract}
+                      listing={listing}
+                      open={open}
+                      entry={entry}
+                      part={part?.id}
+                      unsaved={mine().filter((s) => s.store.getState().dirty)}
+                      onDialog={setDialog}
+                      onOpen={showVersion}
+                      onNew={addNew}
+                      onNote={(text) => setNote({ kind: "ok", text })}
+                    />
+                  ) : null
+                }
               />
             ) : switching?.to ? (
               <div className="center-empty" role="status" data-testid="switching">
@@ -1134,7 +1172,7 @@ export function App(props: {
             className="inspector-slot"
             id="inspector"
             data-testid="inspector-panel"
-            hidden={!panels.inspector}
+            hidden={!inspecting}
           >
             {store ? (
               <Inspector
@@ -1188,6 +1226,7 @@ export function App(props: {
           }}
         />
       ) : null}
+      {dialog}
       {question ? <QuestionDialog question={question} /> : null}
     </div>
   );
@@ -1202,6 +1241,7 @@ function Center(props: {
   setTab: (t: Tab) => void;
   kinds: NodeKind[];
   catalog: ActionCatalog;
+  versions: ReactNode;
 }) {
   const { store, tab, setTab } = props;
   const state = useEditorState(store);
@@ -1217,7 +1257,7 @@ function Center(props: {
     <ReactFlowProvider>
       <div className="tabbar">
         <div className="tabs" role="tablist" aria-label="View">
-          {(["graph", "json", "split"] as const).map((t) => (
+          {(["graph", "json", "split", "versions"] as const).map((t) => (
             <button
               key={t}
               type="button"
@@ -1227,7 +1267,7 @@ function Center(props: {
               onClick={() => setTab(t)}
               data-testid={`tab-${t}`}
             >
-              {t === "graph" ? "Graph" : t === "json" ? "JSON" : "Split"}
+              {t === "json" ? "JSON" : `${t.charAt(0).toUpperCase()}${t.slice(1)}`}
             </button>
           ))}
         </div>
@@ -1237,12 +1277,16 @@ function Center(props: {
           </span>
         ) : null}
         <span className="spacer" />
-        {tab !== "json" ? <ZoomControls held={held} onFit={() => setFit((n) => n + 1)} /> : null}
-        <AddStepMenu
-          kinds={props.kinds}
-          onAdd={(k) => store.addStep(k)}
-          disabled={!store.editor || state.doc === null || state.stale || state.readOnly !== null}
-        />
+        {tab === "graph" || tab === "split" ? (
+          <ZoomControls held={held} onFit={() => setFit((n) => n + 1)} />
+        ) : null}
+        {tab === "versions" ? null : (
+          <AddStepMenu
+            kinds={props.kinds}
+            onAdd={(k) => store.addStep(k)}
+            disabled={!store.editor || state.doc === null || state.stale || state.readOnly !== null}
+          />
+        )}
       </div>
       {state.error ? (
         <div className="error-bar" role="alert">
@@ -1257,21 +1301,27 @@ function Center(props: {
           </button>
         </div>
       ) : null}
-      <div className={`views ${tab}`}>
-        {tab !== "json" ? (
-          <GraphView store={store} catalog={props.catalog} held={held} fit={fit} />
-        ) : null}
-        {tab !== "graph" ? <JsonView store={store} /> : null}
-      </div>
-      <IssuesPanel
-        issues={state.issues}
-        graph={state.graph}
-        stale={state.stale}
-        onPick={(issue) => {
-          store.revealIssue(issue);
-          if (tab === "graph") setTab("split");
-        }}
-      />
+      {tab === "versions" ? (
+        props.versions
+      ) : (
+        <>
+          <div className={`views ${tab}`}>
+            {tab !== "json" ? (
+              <GraphView store={store} catalog={props.catalog} held={held} fit={fit} />
+            ) : null}
+            {tab !== "graph" ? <JsonView store={store} /> : null}
+          </div>
+          <IssuesPanel
+            issues={state.issues}
+            graph={state.graph}
+            stale={state.stale}
+            onPick={(issue) => {
+              store.revealIssue(issue);
+              if (tab === "graph") setTab("split");
+            }}
+          />
+        </>
+      )}
     </ReactFlowProvider>
   );
 }

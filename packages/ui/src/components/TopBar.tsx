@@ -30,6 +30,8 @@ export function TopBar(props: {
   onEngine: (v: number) => void;
   panels: Panels;
   onPanel: (panel: keyof Panels) => void;
+  /** What is shown has no use for the inspector. */
+  noInspector?: boolean;
 }) {
   const state = props.store ? props.store.getState() : null;
   return (
@@ -94,7 +96,12 @@ export function TopBar(props: {
           </button>
         )}
       </div>
-      <PanelButton panel="inspector" open={props.panels.inspector} onPanel={props.onPanel} />
+      <PanelButton
+        panel="inspector"
+        open={props.panels.inspector && !props.noInspector}
+        disabled={props.noInspector ?? false}
+        onPanel={props.onPanel}
+      />
     </header>
   );
 }
@@ -103,6 +110,7 @@ export function TopBar(props: {
 function PanelButton(props: {
   panel: keyof Panels;
   open: boolean;
+  disabled?: boolean;
   onPanel: (panel: keyof Panels) => void;
 }) {
   const { panel, open } = props;
@@ -117,7 +125,8 @@ function PanelButton(props: {
       aria-label={what}
       aria-expanded={open}
       aria-controls={panel}
-      title={`${what} (${keys})`}
+      title={props.disabled ? `The ${panel} is not used here` : `${what} (${keys})`}
+      disabled={props.disabled}
       onClick={() => props.onPanel(panel)}
     >
       <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">

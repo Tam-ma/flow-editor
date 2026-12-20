@@ -1,0 +1,61 @@
+import { expect, test } from "@playwright/test";
+import { openSheet, openTidy, versionsPage } from "./versions.ts";
+
+test("compares two versions, and marks what breaks callers", async ({ page }) => {
+  await openTidy(page);
+  await versionsPage(page, "history");
+  await page.getByRole("button", { name: "What changed in 2.0.0" }).click();
+  await expect(page.getByTestId("verdict")).toContainText("need a major version");
+  await expect(page.getByTestId("change").first()).toContainText("Breaks callers");
+  await page.getByTestId("compare-inline").click();
+  await expect(page.getByTestId("text-diff")).toContainText('"version": "2.0.0"');
+  await page.getByTestId("compare-before").selectOption("1.0.0");
+  await page.getByTestId("compare-after").selectOption("1.1.1");
+  await expect(page.getByTestId("changes")).toContainText("Step share was added");
+});
+
+test("goes back as a new version, and writes it on save only", async ({ page }) => {
+  await openTidy(page);
+  await versionsPage(page, "history");
+  await page.getByRole("button", { name: "Go back to 1.1.0" }).click();
+  const dialog = page.getByRole("dialog");
+  // The window behind the question does not act meanwhile.
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await page.getByRole("button", { name: "Go back to 1.1.0" }).click();
+  await dialog.getByLabel("Changelog note").fill("Records again.");
+  await dialog.getByRole("button", { name: "Make 3.0.0" }).click();
+  await expect(page.getByTestId("flow-version")).toHaveText("v3.0.0");
+  const path = "/memory/versions/shared/sample.tidy/3.0.0.json";
+  const written = () =>
+    page.evaluate(
+      (p) =>
+        (
+          window as unknown as { __memoryHost: { files: Map<string, string> } }
+        ).__memoryHost.files.get(p) ?? null,
+      path,
+    );
+  expect(await written()).toBeNull();
+  await page.getByTestId("save").click();
+  await expect.poll(written).toContain("Records again.");
+});
+
+test("finds who a major version leaves behind, and updates them", async ({ page }) => {
+  await openTidy(page);
+  await versionsPage(page, "callers");
+  await expect(page.getByTestId("callers")).toContainText("2.0.0 leaves 3 of 4 callers behind");
+  await page.getByRole("button", { name: "Update both" }).click();
+  await expect(page.getByTestId("note")).toContainText("sample.digest 1.1.1");
+  await expect(page.getByTestId("caller-desktop-sample.digest")).toContainText("not saved");
+  await expect(page.getByTestId("flow-id")).toHaveText("sample.tidy");
+});
+
+test("shows a playbook's own versions, its pack's, and the gateways for them", async ({ page }) => {
+  await openSheet(page);
+  await versionsPage(page, "history");
+  await expect(page.locator("[data-version]")).toHaveCount(2);
+  await page.getByTestId("scope-file").check();
+  await expect(page.locator("[data-version]")).toHaveCount(3);
+  await versionsPage(page, "releases");
+  await expect(page.getByRole("row").nth(1)).toContainText("0.2.0");
+});

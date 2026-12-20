@@ -157,6 +157,6 @@ describe("the versions of a Desktop flow", () => {
   it("have no known releases: Desktop says nothing of its own", () => {
     const rows = historyOf(versions, files, { catalog });
     const product = versions.releases?.(catalog) ?? null;
-    expect(releaseMatrix("sample.repos.list", rows, product)).toEqual({ known: false });
+    expect(releaseMatrix(rows, product)).toEqual({ known: false });
   });
 });

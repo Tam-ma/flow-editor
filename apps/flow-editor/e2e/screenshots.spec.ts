@@ -1,6 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { expect, type Page, test } from "@playwright/test";
 import { crowded, long, nobodyKnows, openFlow, seed } from "./flows.ts";
+import { openSheet, openTidy, versionsPage } from "./versions.ts";
 
 /**
  * Full-window screenshots for the pull request (`pnpm screenshots`), at the two window sizes
@@ -122,6 +123,51 @@ for (const size of [...SIZES, SMALLEST]) {
       await page.getByTestId("save").click();
       await expect(page.getByRole("dialog")).toBeVisible();
       await shot(page, "desktop-unknown-save", FOLDER);
+    });
+  });
+}
+
+for (const size of [...SIZES, SMALLEST]) {
+  test.describe(`flow history at ${size.width}x${size.height}`, () => {
+    test.use({ viewport: size });
+    const FOLDER = "versions";
+    const still = async (page: Page, name: string) => {
+      const { width, height } = size;
+      await page.mouse.move(0, height - 1);
+      await page.waitForTimeout(300);
+      await page.screenshot({ path: `${OUT}${FOLDER}/${name}-${width}x${height}.png` });
+    };
+
+    test("history, comparison, rollback and callers of a shared flow", async ({ page }) => {
+      await openTidy(page);
+      await versionsPage(page, "history");
+      await still(page, "history");
+      await page.getByRole("button", { name: "What changed in 2.0.0" }).click();
+      await expect(page.getByTestId("verdict")).toContainText("major");
+      await page.getByTestId("compare-side").click();
+      await still(page, "compare-side");
+      await page.getByTestId("compare-inline").click();
+      await still(page, "compare-inline");
+      await versionsPage(page, "callers");
+      await expect(page.getByTestId("caller-brain-sample-build")).toBeVisible();
+      await still(page, "callers");
+      await versionsPage(page, "releases");
+      await still(page, "releases-unknown");
+      await versionsPage(page, "history");
+      await page.getByRole("button", { name: "Go back to 1.1.0" }).click();
+      await expect(page.getByRole("dialog")).toBeVisible();
+      await still(page, "rollback");
+    });
+
+    test("the versions of a playbook, and the gateways that run them", async ({ page }) => {
+      await openSheet(page);
+      await versionsPage(page, "history");
+      await still(page, "playbook-history");
+      await page.getByTestId("scope-file").check();
+      await page.getByRole("button", { name: "What changed in 1.1.1" }).click();
+      await still(page, "pack-compare");
+      await versionsPage(page, "releases");
+      await still(page, "releases");
     });
   });
 }

@@ -10,7 +10,6 @@ import {
   type LiteRelease,
   parseLiteRelease,
   pinnedContract,
-  releasedPlaybooks,
   trustedReleases,
 } from "../src/index.ts";
 import { readLiteContract, readLiteReleases } from "../src/node.ts";
@@ -213,35 +212,5 @@ describe("the gateway an engine came with", () => {
     expect(of(base, "0.2.0", 3)).toEqual(all);
     expect(of([release("0.1.0", 1), release("0.2.0", 1)], "0.2.0", 3)).toEqual(all);
     expect(of([], "0.2.0", 3)).toEqual([["0.2.0", 3]]);
-  });
-});
-
-describe("the playbook versions released", () => {
-  it("each have their minimum gateway and the gateways that ship them", () => {
-    const rows = releasedPlaybooks(samples);
-    expect(rows).toHaveLength(8);
-    const of = (flow: string, version: string) =>
-      rows.find((r) => r.flow === flow && r.version === version);
-    expect(of("sample-pack/paper-plane", "1.1.1")).toEqual({
-      flow: "sample-pack/paper-plane",
-      version: "1.1.1",
-      engine: 2,
-      minGateway: "0.2.0",
-      packs: ["1.1.1"],
-      gateways: ["0.2.0"],
-    });
-    expect(of("sample-pack/quick-card", "1.1.0")).toEqual({
-      flow: "sample-pack/quick-card",
-      version: "1.1.0",
-      engine: 1,
-      minGateway: "0.1.0",
-      packs: ["1.1.0", "1.1.1"],
-      gateways: ["0.1.0", "0.2.0"],
-    });
-    expect(rows.filter((r) => r.flow === "sample-pack/paper-plane").map((r) => r.version)).toEqual([
-      "1.0.0",
-      "1.1.0",
-      "1.1.1",
-    ]);
   });
 });

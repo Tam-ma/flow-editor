@@ -1,4 +1,5 @@
 import type { ActionCatalog, ContractFile, SourceAdapter, SourceId } from "@flow-editor/core";
+import { brainAdapter, pinnedCatalog as brainCatalog } from "@flow-editor/source-brain";
 import {
   DESKTOP_CONTRACT_FILES,
   type DesktopDoc,
@@ -145,6 +146,8 @@ export const SOURCES: readonly SourceDef[] = [
     available: false,
     words: { file: "flow" },
     contractFiles: [],
+    // Its flows are not opened yet, but they are read for the flows they call.
+    contract: () => ({ adapter: () => brainAdapter, catalog: brainCatalog, errors: [] }),
     head,
     callsFlows: true,
   },

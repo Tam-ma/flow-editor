@@ -205,11 +205,6 @@ export const brainVersions: SourceVersions<BrainFlow> = {
       releases: releases.map((r) => ({
         version: r.cell_version,
         has: { engine: String(r.engine_version) },
-        carries: r.flows.map((f) => ({
-          flow: f.flow_id,
-          version: f.version,
-          needs: [{ name: "engine", least: String(f.requires_engine), declared: true }],
-        })),
       })),
     };
   },

@@ -111,8 +111,6 @@ export interface ProductRelease {
   version: string;
   /** What it has, by the names in {@link Need}. */
   has: Readonly<Record<string, string>>;
-  /** The flow versions it ships, with what they need when the manifest says so. */
-  carries: readonly { flow: string; version: string; needs?: readonly Need[] }[];
   /** The one the checkout builds, which is not out yet. */
   building?: boolean;
 }

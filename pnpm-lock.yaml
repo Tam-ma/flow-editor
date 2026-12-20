@@ -142,6 +142,9 @@ importers:
       '@flow-editor/core':
         specifier: workspace:*
         version: link:../core
+      '@flow-editor/source-brain':
+        specifier: workspace:*
+        version: link:../source-brain
       '@flow-editor/source-desktop':
         specifier: workspace:*
         version: link:../source-desktop

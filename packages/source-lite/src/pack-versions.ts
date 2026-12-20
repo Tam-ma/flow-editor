@@ -18,7 +18,7 @@ import {
   versionFor,
 } from "@flow-editor/core";
 import { liteInfo } from "./contract.ts";
-import { flowId, selectWorkflow, toGraph, workflowIds } from "./graph.ts";
+import { selectWorkflow, toGraph, workflowIds } from "./graph.ts";
 import { sortReleases } from "./releases.ts";
 import { featuresNeed } from "./requires.ts";
 import {
@@ -267,31 +267,16 @@ export const liteVersions: SourceVersions<LitePack> = {
   },
   releases(catalog) {
     const { contract } = liteInfo(catalog);
-    const releases = sortReleases(contract.releases ?? []).map((r): ProductRelease => {
-      const packs = r.packs.map((p) => {
-        const playbooks = p.playbooks.map((w) => {
-          const q = parseRequires(w.requires);
-          const needs: Need[] = q
-            ? [
-                { name: "engine", least: String(q.engine), declared: true },
-                { name: "gateway", least: formatLiteVersion(q.gateway), declared: true },
-              ]
-            : [];
-          return { flow: flowId(p.pack_id, w.flow_id), version: w.flow_version, needs };
-        });
-        const needs = together(playbooks.map((w) => w.needs));
-        return [{ flow: p.pack_id, version: p.version, needs }, ...playbooks];
-      });
-      return {
+    const releases = sortReleases(contract.releases ?? []).map(
+      (r): ProductRelease => ({
         version: r.gateway,
         has: { engine: String(r.engine), gateway: r.gateway },
-        carries: packs.flat(),
-      };
-    });
+      }),
+    );
     const { build } = contract;
     if (build && !releases.some((r) => r.version === build.gateway)) {
       const has = { engine: String(build.engine), gateway: build.gateway };
-      releases.push({ version: build.gateway, has, carries: [], building: true });
+      releases.push({ version: build.gateway, has, building: true });
     }
     return releases.length ? { product: "Lite gateway", compare, releases } : null;
   },
