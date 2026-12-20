@@ -317,7 +317,9 @@ export function App(props: {
   const panels = chosenPanels ?? settings?.panels ?? BOTH_OPEN;
   /** The colours as chosen here; as the settings have them until then. */
   const [chosenMode, setChosenMode] = useState<Mode | null>(null);
-  const mode = chosenMode ?? (settings ? (settings.mode ?? "system") : undefined);
+  /** The settings could not be read. */
+  const [unread, setUnread] = useState(false);
+  const mode = chosenMode ?? settings?.mode ?? (settings || unread ? "system" : undefined);
   useMode(mode);
   /** The checkout the source's flows are in. */
   const checkout = listing?.place.checkout;
@@ -536,7 +538,10 @@ export function App(props: {
   }, [host, source, sourceId, chosenAny, error]);
 
   useEffect(() => {
-    host.loadSettings().then(setSettings, (e) => error(`Could not load settings: ${failure(e)}`));
+    host.loadSettings().then(setSettings, (e) => {
+      setUnread(true);
+      error(`Could not load settings: ${failure(e)}`);
+    });
   }, [host, error]);
 
   const ready = settings !== null;

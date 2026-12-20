@@ -82,4 +82,19 @@ test.describe("the colours chosen", () => {
     await page.getByTestId("mode").selectOption("system");
     await expect(html).toHaveAttribute("data-theme", "dark");
   });
+
+  test("are there at once when the page is read again, whatever it was opened with", async ({
+    page,
+  }) => {
+    await page.emulateMedia({ colorScheme: "light" });
+    // What the window says each time is what was chosen when it was made.
+    await page.addInitScript(() => {
+      (window as unknown as { __MODE__: string }).__MODE__ = "light";
+    });
+    await page.goto("/");
+    await page.getByTestId("mode").selectOption("dark");
+    await page.route("**/assets/*.js", (route) => route.abort());
+    await page.reload();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  });
 });
