@@ -15,7 +15,6 @@ import {
   settingsOf,
   type WriteMode,
 } from "./host.ts";
-import { MemoryPublisher } from "./publish/memoryPublisher.ts";
 import { MemoryRunner } from "./run/memoryRunner.ts";
 import { SOURCES } from "./sources.ts";
 
@@ -106,7 +105,6 @@ export interface MemoryHostSeed {
 export class MemoryHost implements Host {
   readonly kind = "memory" as const;
   readonly runner: MemoryRunner;
-  readonly publisher = new MemoryPublisher();
   readonly files = new Map<string, string>();
   /** The files on origin/main, by path; null when nobody can say what is published. */
   published: Set<string> | null;

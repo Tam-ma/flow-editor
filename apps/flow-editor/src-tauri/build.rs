@@ -27,16 +27,6 @@ const COMMANDS: &[&str] = &[
     "run_reserve",
     "pick_runner",
     "forget_runner",
-    "publish_info",
-    "publish_start",
-    "publish_unfinished",
-    "publish_finish",
-    "publish_read",
-    "publish_confirm",
-    "publish_cancel",
-    "publish_progress",
-    "publish_deploy",
-    "publish_open",
 ];
 
 fn main() {

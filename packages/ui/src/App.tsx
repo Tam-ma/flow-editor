@@ -45,8 +45,6 @@ import {
   type WriteMode,
 } from "./host.ts";
 import { isShortcut } from "./keys.ts";
-import { PublishDialog, publishLabel } from "./publish/PublishDialog.tsx";
-import { PublishSession, useLeft, usePublishJob } from "./publish/session.ts";
 import { RunMarksContext, SimulatedBadge } from "./run/marks.tsx";
 import { RunGoing } from "./run/RunGoing.tsx";
 import { RunPanel, runsAs } from "./run/RunPanel.tsx";
@@ -375,14 +373,9 @@ export function App(props: {
 
   const error = useCallback((text: string) => setNote({ kind: "error", text }), []);
 
-  const [publisher] = useState(() => new PublishSession(host.publisher));
-  const publishJob = usePublishJob(publisher);
-  const unfinished = useLeft(publisher).length > 0;
-  useEffect(() => void publisher.lookForLeft(), [publisher]);
-  const [publishing, setPublishing] = useState(false);
   /** A dialog of the Versions view. */
   const [dialog, setDialog] = useState<ReactNode>(null);
-  const asking = question !== null || dupOpen || dialog !== null || publishing;
+  const asking = question !== null || dupOpen || dialog !== null;
   useFocusBack(asking, "main");
   const askSeq = useRef(0);
   const ask = useCallback(
@@ -1362,28 +1355,6 @@ export function App(props: {
   const texts = useSame(changed.map((s) => s.store.getState()));
   // biome-ignore lint/correctness/useExhaustiveDependencies: a draft is made of its store's state
   const drafts = useMemo(() => changed.map(draftOf), [changed, texts]);
-  // Only a file of the flows checkout goes to the flows repository.
-  const toPublish =
-    open && entry?.folder && !isNew && contract && listing && state
-      ? {
-          from: {
-            source,
-            contract,
-            listing,
-            reader,
-            drafts,
-            onSaved: () => setListTick((n) => n + 1),
-            unsaved: (path: string) => sessions.current.get(path)?.store.getState().dirty ?? false,
-          },
-          open: {
-            folder: entry.folder,
-            id: open.flowId,
-            version: open.version,
-            file: entry.versions.find((v) => v.version === open.version)?.file ?? "",
-            published: state.published === true,
-          },
-        }
-      : null;
   const openId = open?.flowId;
   const openAt = open?.path;
   const raise = useMemo(() => {
@@ -1456,10 +1427,6 @@ export function App(props: {
           onImport={() => void doImport()}
           onExport={() => void doExport()}
           onDuplicate={() => setDupOpen(true)}
-          {...(toPublish || publishJob || unfinished
-            ? { onPublish: () => setPublishing(true) }
-            : {})}
-          publishLabel={publishLabel(publishJob, toPublish?.open.published ?? false, unfinished)}
           canImport={!!checkout && !switching}
           engines={engines}
           engine={engine}
@@ -1693,14 +1660,6 @@ export function App(props: {
             if (!why) setDupOpen(false);
             return why;
           }}
-        />
-      ) : null}
-      {publishing ? (
-        <PublishDialog
-          host={host}
-          session={publisher}
-          target={toPublish}
-          onClose={() => setPublishing(false)}
         />
       ) : null}
       {dialog}
