@@ -975,6 +975,26 @@ mod tests {
     }
 
     #[test]
+    fn the_first_run_notes_its_build_through_its_own_turn_and_later_ones_share() {
+        // On Windows a lock keeps every other handle from writing to the file, the editor's own too.
+        let dir = scratch("lite-note");
+        let lock = dir.join("config").join("lite.lock");
+        let first = turn(&lock, "build 1", A_MOMENT).unwrap();
+        first.noter().expect("the first is alone").note("build 1").unwrap();
+        drop(first);
+        assert_eq!(fs::read_to_string(&lock).unwrap(), "build 1");
+        let some = [(); 2].map(|()| turn(&lock, "build 1", A_MOMENT).unwrap());
+        assert!(some.iter().all(|t| t.noter().is_none()), "the later ones note nothing");
+        drop(some);
+        // A shorter build leaves nothing of the longer one.
+        let first = turn(&lock, "2", A_MOMENT).unwrap();
+        first.noter().unwrap().note("2").unwrap();
+        drop(first);
+        assert_eq!(fs::read_to_string(&lock).unwrap(), "2");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_run_is_over_once_its_gateway_is_gone() {
         let dir = scratch("lite-settle");
         fs::create_dir_all(dir.join("node-compile-cache")).unwrap();
