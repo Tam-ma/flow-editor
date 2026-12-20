@@ -138,10 +138,10 @@ export class EditorStore<Doc = unknown> {
     for (const fn of this.listeners) fn();
   }
 
-  private derive(text: string, fallback: Good<Doc>): Pick<
-    EditorState<Doc>,
-    "doc" | "graph" | "issues" | "stale"
-  > {
+  private derive(
+    text: string,
+    fallback: Good<Doc>,
+  ): Pick<EditorState<Doc>, "doc" | "graph" | "issues" | "stale"> {
     let v: { doc: Doc | null; graph: FlowGraph | null; issues: LocatedIssue[] };
     try {
       v = validateText(this.adapter, text, {

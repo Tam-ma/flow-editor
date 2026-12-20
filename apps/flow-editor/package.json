@@ -12,8 +12,10 @@
     "screenshots": "playwright test --config playwright.screenshots.config.ts"
   },
   "dependencies": {
+    "@flow-editor/core": "workspace:*",
     "@flow-editor/ui": "workspace:*",
     "@tauri-apps/api": "2.13.0",
+    "@xyflow/react": "12.12.1",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },

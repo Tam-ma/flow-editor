@@ -1,0 +1,804 @@
+import {
+  type ActionCatalog,
+  actionOf,
+  defaultParams,
+  type FlowGraph,
+  issueNodeId,
+  type LocatedIssue,
+  requiredEngine,
+  type SourceEditor,
+  type StepField,
+} from "@flow-editor/core";
+import { useId, useState } from "react";
+import type { EditorStore } from "../store.ts";
+import { useEditorState } from "../useStore.ts";
+import { Field, IdInput, JsonInput, NumberInput, TextInput } from "./controls.tsx";
+import { KindBadge } from "./kinds.tsx";
+import { FloorNote, ParamsForm } from "./ParamsForm.tsx";
+
+const obj = (v: unknown): Record<string, unknown> | undefined =>
+  v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
+const str = (v: unknown) => (typeof v === "string" ? v : undefined);
+
+export interface InspectorProps {
+  // biome-ignore lint/suspicious/noExplicitAny: the inspector works on any source's document
+  store: EditorStore<any>;
+  catalog: ActionCatalog;
+  /** Flow ids known in the checkout, for sub-flow calls. */
+  flowIds?: string[];
+}
+
+/** The right-hand panel: the selected step, or the flow itself when nothing is selected. */
+export function Inspector(props: InspectorProps) {
+  const state = useEditorState(props.store);
+  const editor = props.store.editor;
+  const step =
+    state.selected && state.doc !== null && editor
+      ? editor.step(state.doc, state.selected)
+      : undefined;
+  return (
+    <aside className="inspector" data-testid="inspector" aria-label="Inspector">
+      {state.doc === null ? (
+        <div className="empty">Open a flow to inspect it.</div>
+      ) : !editor ? (
+        <div className="empty">This source is read-only.</div>
+      ) : step && state.selected ? (
+        <StepInspector
+          {...props}
+          editor={editor}
+          id={state.selected}
+          step={step}
+          doc={state.doc}
+          graph={state.graph}
+          issues={state.issues}
+          error={state.error}
+        />
+      ) : (
+        <FlowPanel {...props} doc={state.doc} graph={state.graph} />
+      )}
+    </aside>
+  );
+}
+
+function StepIssues(props: { issues: LocatedIssue[] }) {
+  if (props.issues.length === 0) return null;
+  return (
+    <ul className="step-issues">
+      {props.issues.map((i) => (
+        <li key={`${i.code}:${i.pointer ?? ""}:${i.message}`} className={i.severity}>
+          <span className="code">{i.code}</span> {i.message}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function StepInspector(
+  props: InspectorProps & {
+    // biome-ignore lint/suspicious/noExplicitAny: any source's document
+    editor: SourceEditor<any>;
+    // biome-ignore lint/suspicious/noExplicitAny: any source's document
+    doc: any;
+    id: string;
+    step: Record<string, unknown>;
+    graph: FlowGraph | null;
+    issues: LocatedIssue[];
+    error: string | null;
+  },
+) {
+  const { store, editor, id, doc } = props;
+  const base = useId();
+  const kind = props.graph?.nodes.find((n) => n.id === id)?.kind ?? "action";
+  const ids = editor.stepIds(doc);
+  const index = ids.indexOf(id);
+  const mine = props.issues.filter((i) => issueNodeId(i, props.graph) === id);
+  return (
+    <div className="panel-body">
+      <div className="inspector-head">
+        <KindBadge kind={kind} />
+        <h2 className="mono">{id}</h2>
+        <span className="muted small">
+          step {index + 1} of {ids.length}
+        </span>
+      </div>
+      <div className="row-actions">
+        <button
+          type="button"
+          onClick={() => store.moveStep(id, index - 1)}
+          disabled={index <= 0}
+          aria-label="Move up"
+        >
+          ↑ Up
+        </button>
+        <button
+          type="button"
+          onClick={() => store.moveStep(id, index + 1)}
+          disabled={index >= ids.length - 1}
+          aria-label="Move down"
+        >
+          ↓ Down
+        </button>
+        <span className="spacer" />
+        <button
+          type="button"
+          className="danger"
+          onClick={() => store.removeStep(id)}
+          aria-label="Remove step"
+        >
+          Remove
+        </button>
+      </div>
+      {props.error ? (
+        <div className="error-note" role="alert">
+          {props.error}
+        </div>
+      ) : null}
+      <StepIssues issues={mine} />
+      <Field id={`${base}-id`} label="Id" hint="renaming updates every route to it">
+        <IdInput id={`${base}-id`} value={id} onCommit={(to) => store.renameStep(id, to.trim())} />
+      </Field>
+      <div className="field">
+        <div className="field-head">
+          <span className="label">Kind</span>
+        </div>
+        <div className="kind-line" data-testid="step-kind">
+          {kind}
+        </div>
+      </div>
+      {editor.stepFields(kind).map((f) => (
+        <StepFieldEditor
+          key={f.path.join(".")}
+          {...props}
+          field={f}
+          ids={ids.filter((x) => x !== id)}
+          base={base}
+        />
+      ))}
+    </div>
+  );
+}
+
+function TargetSelect(props: {
+  id: string;
+  value: string | undefined;
+  ids: string[];
+  end: boolean;
+  empty: string | null;
+  onChange: (v: string | undefined) => void;
+  label?: string;
+}) {
+  const known = props.value === undefined || props.value === "" || props.ids.includes(props.value);
+  return (
+    <select
+      id={props.id}
+      aria-label={props.label}
+      value={props.value ?? ""}
+      onChange={(e) => props.onChange(e.target.value === "" ? undefined : e.target.value)}
+    >
+      {props.empty !== null || props.value === undefined || props.value === "" ? (
+        <option value="">{props.empty ?? "(choose a step)"}</option>
+      ) : null}
+      {props.ids.map((x) => (
+        <option key={x} value={x}>
+          {x}
+        </option>
+      ))}
+      {props.end ? <option value="end">end (finish the flow)</option> : null}
+      {!known && props.value !== "end" ? (
+        <option value={props.value}>{props.value} (missing)</option>
+      ) : null}
+    </select>
+  );
+}
+
+function StepFieldEditor(
+  props: InspectorProps & {
+    // biome-ignore lint/suspicious/noExplicitAny: any source's document
+    editor: SourceEditor<any>;
+    id: string;
+    step: Record<string, unknown>;
+    graph: FlowGraph | null;
+    field: StepField;
+    ids: string[];
+    base: string;
+  },
+) {
+  const { store, id, step, field, catalog } = props;
+  const fid = `${props.base}-${field.path.join("-")}`;
+  const value = field.path.reduce<unknown>((v, k) => obj(v)?.[k], step);
+  const merge = `${id}:${field.path.join(".")}`;
+  const set = (v: unknown, path = field.path) =>
+    store.setStepField(id, path, v, `${id}:${path.join(".")}`);
+  const c = field.control;
+  switch (c.type) {
+    case "text":
+      return (
+        <Field id={fid} label={field.label} hint={field.hint}>
+          <TextInput
+            id={fid}
+            value={str(value)}
+            multiline={c.multiline}
+            placeholder={c.placeholder}
+            optional={!field.required}
+            onChange={(v) => set(v)}
+          />
+        </Field>
+      );
+    case "integer":
+      return (
+        <Field
+          id={fid}
+          label={field.label}
+          hint={field.hint}
+          aside={
+            field.path[0] === "max_iterations" ? (
+              <FloorNote
+                name="max_iterations"
+                floor={catalog.flowFloors.find((f) => f.param === "max_iterations")}
+                value={value}
+              />
+            ) : undefined
+          }
+        >
+          <NumberInput
+            id={fid}
+            value={typeof value === "number" ? value : undefined}
+            integer
+            min={c.min}
+            optional={!field.required}
+            onChange={(v) => set(v)}
+          />
+        </Field>
+      );
+    case "enum":
+      return (
+        <Field id={fid} label={field.label} hint={field.hint}>
+          <select
+            id={fid}
+            value={str(value) ?? ""}
+            onChange={(e) => set(e.target.value === "" ? undefined : e.target.value)}
+          >
+            {field.required ? null : <option value="">(not set)</option>}
+            {c.options.map((o) => (
+              <option key={o} value={o}>
+                {o}
+              </option>
+            ))}
+          </select>
+        </Field>
+      );
+    case "target":
+      return (
+        <Field id={fid} label={field.label} hint={field.hint}>
+          <TargetSelect
+            id={fid}
+            value={str(value)}
+            ids={props.ids}
+            end={c.end}
+            empty={
+              field.path[0] === "next" ? "(the following step)" : field.required ? null : "(none)"
+            }
+            onChange={(v) => set(v)}
+          />
+        </Field>
+      );
+    case "targets": {
+      const list = Array.isArray(value) ? value.map(String) : [];
+      return (
+        <Field id={fid} label={field.label} hint={field.hint}>
+          <div className="chips">
+            {list.map((t) => (
+              <span key={t} className="chip mono">
+                {t}
+                <button
+                  type="button"
+                  aria-label={`remove ${t}`}
+                  onClick={() => set(list.filter((x) => x !== t))}
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+          <TargetSelect
+            id={fid}
+            value={undefined}
+            ids={props.ids.filter((x) => !list.includes(x))}
+            end={false}
+            empty="+ add a branch"
+            onChange={(v) => v && set([...list, v])}
+          />
+        </Field>
+      );
+    }
+    case "cases": {
+      const cases = Array.isArray(value) ? (value as Record<string, unknown>[]) : [];
+      const put = (next: Record<string, unknown>[]) =>
+        store.setStepField(id, field.path, next, merge);
+      return (
+        <fieldset className="group">
+          <legend>{field.label}</legend>
+          {cases.map((cs, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: cases are positional
+            <div key={i} className="case-row">
+              <TextInput
+                id={`${fid}-${i}-when`}
+                label={`case ${i + 1} when`}
+                value={str(cs.when)}
+                mono
+                placeholder="condition"
+                onChange={(v) => put(cases.map((x, j) => (j === i ? { ...x, when: v ?? "" } : x)))}
+              />
+              <TargetSelect
+                id={`${fid}-${i}-goto`}
+                label={`case ${i + 1} goto`}
+                value={str(cs.goto)}
+                ids={props.ids}
+                end
+                empty={null}
+                onChange={(v) =>
+                  put(cases.map((x, j) => (j === i ? { ...x, goto: v ?? "end" } : x)))
+                }
+              />
+              <button
+                type="button"
+                aria-label={`remove case ${i + 1}`}
+                onClick={() => put(cases.filter((_, j) => j !== i))}
+              >
+                ×
+              </button>
+            </div>
+          ))}
+          <button type="button" onClick={() => put([...cases, { when: "true", goto: "end" }])}>
+            + Add case
+          </button>
+        </fieldset>
+      );
+    }
+    case "routes": {
+      const on = obj(value) ?? {};
+      const action = actionOf(catalog, str(step.action));
+      const outcomes = [
+        ...(action?.outcomes ?? []),
+        ...Object.keys(on).filter((k) => !action?.outcomes.includes(k)),
+      ];
+      if (outcomes.length === 0) return null;
+      return (
+        <fieldset className="group">
+          <legend>{field.label}</legend>
+          {field.hint ? <div className="field-hint">{field.hint}</div> : null}
+          {outcomes.map((o) => (
+            <div key={o} className="route-row">
+              <label htmlFor={`${fid}-${o}`} className="mono">
+                {o}
+              </label>
+              <TargetSelect
+                id={`${fid}-${o}`}
+                label={`on ${o}`}
+                value={str(on[o])}
+                ids={props.ids}
+                end
+                empty="(next)"
+                onChange={(v) => set(v, [...field.path, o])}
+              />
+            </div>
+          ))}
+        </fieldset>
+      );
+    }
+    case "retry": {
+      const retry = obj(value);
+      return (
+        <fieldset className="group">
+          <legend>{field.label}</legend>
+          <div className="pair">
+            <Field id={`${fid}-max`} label="Retry max">
+              <NumberInput
+                id={`${fid}-max`}
+                value={typeof retry?.max === "number" ? retry.max : undefined}
+                integer
+                min={0}
+                optional
+                placeholder="no retry"
+                onChange={(v) =>
+                  v === undefined
+                    ? store.setStepField(id, field.path, undefined)
+                    : set(v, [...field.path, "max"])
+                }
+              />
+            </Field>
+            <Field id={`${fid}-backoff`} label="Backoff (ms)">
+              <NumberInput
+                id={`${fid}-backoff`}
+                value={typeof retry?.backoff_ms === "number" ? retry.backoff_ms : undefined}
+                integer
+                min={0}
+                optional
+                onChange={(v) => set(v, [...field.path, "backoff_ms"])}
+              />
+            </Field>
+          </div>
+        </fieldset>
+      );
+    }
+    case "action": {
+      const current = actionOf(catalog, str(value));
+      return (
+        <Field
+          id={fid}
+          label={field.label}
+          hint={
+            current ? (
+              <span>
+                level {current.level} · {current.mutating ? "changes things" : "read-only"} ·
+                outcomes: {current.outcomes.join(", ")}
+              </span>
+            ) : (
+              <span className="warn-text">not in the catalog</span>
+            )
+          }
+        >
+          <select
+            id={fid}
+            value={str(value) ?? ""}
+            onChange={(e) => {
+              const next = actionOf(catalog, e.target.value);
+              if (!next) return;
+              const old = obj(step.params) ?? {};
+              const props2 = obj(obj(next.inputs)?.properties) ?? {};
+              const params = { ...defaultParams(next) };
+              for (const [k, v] of Object.entries(old)) if (k in props2) params[k] = v;
+              store.edit((d, ed) =>
+                ed.setStepField(
+                  ed.setStepField(d, id, ["action"], next.id),
+                  id,
+                  ["params"],
+                  params,
+                ),
+              );
+            }}
+          >
+            {current ? null : <option value={str(value) ?? ""}>{str(value) || "(choose)"}</option>}
+            {catalog.actions.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.id} — {a.title}
+              </option>
+            ))}
+          </select>
+        </Field>
+      );
+    }
+    case "params": {
+      const action = actionOf(catalog, str(step.action));
+      if (!action) return null;
+      const params = obj(value) ?? {};
+      return (
+        <fieldset className="group">
+          <legend>{field.label}</legend>
+          <ParamsForm
+            action={action}
+            params={params}
+            graph={props.graph}
+            onChange={(name, v) => set(v, [...field.path, name])}
+          />
+        </fieldset>
+      );
+    }
+    case "role": {
+      const action = actionOf(catalog, str(step.action));
+      const roles = action?.roles ?? [];
+      return (
+        <Field
+          id={fid}
+          label={field.label}
+          hint={roles.length ? `allowed: ${roles.join(", ")}` : "any role may run it"}
+        >
+          <input
+            id={fid}
+            type="text"
+            list={`${fid}-roles`}
+            value={str(value) ?? ""}
+            onChange={(e) => set(e.target.value, field.path)}
+            onBlur={(e) => e.target.value === "" && set(undefined)}
+          />
+          <datalist id={`${fid}-roles`}>
+            {roles.map((r) => (
+              <option key={r} value={r} />
+            ))}
+          </datalist>
+        </Field>
+      );
+    }
+    case "flow":
+      return (
+        <Field id={fid} label={field.label} hint={field.hint}>
+          <input
+            id={fid}
+            type="text"
+            className="mono"
+            list={`${fid}-flows`}
+            value={str(value) ?? ""}
+            onChange={(e) => set(e.target.value)}
+          />
+          <datalist id={`${fid}-flows`}>
+            {(props.flowIds ?? []).map((f) => (
+              <option key={f} value={f} />
+            ))}
+          </datalist>
+        </Field>
+      );
+    case "json":
+      return (
+        <Field id={fid} label={field.label} hint={field.hint}>
+          <JsonInput id={fid} value={value} onChange={(v) => set(v)} />
+        </Field>
+      );
+    default:
+      return null;
+  }
+}
+
+/** The flow itself: title, description, triggers, parameters, limits, engine, changelog. */
+function FlowPanel(
+  props: InspectorProps & {
+    doc: unknown;
+    graph: FlowGraph | null;
+  },
+) {
+  const { store, catalog, graph } = props;
+  const base = useId();
+  const doc = (obj(props.doc) ?? {}) as Record<string, unknown>;
+  const set = (path: string[], v: unknown) => store.setField(path, v, `flow:${path.join(".")}`);
+  const triggers = obj(doc.triggers) ?? {};
+  const params = obj(doc.params) ?? {};
+  const limits = obj(doc.limits) ?? {};
+  const need = graph ? requiredEngine(graph, catalog) : null;
+  const [newTrigger, setNewTrigger] = useState("");
+  const [newParam, setNewParam] = useState("");
+  const limitNames = [
+    ...catalog.flowFloors.map((f) => f.param),
+    ...Object.keys(limits).filter((k) => !catalog.flowFloors.some((f) => f.param === k)),
+  ];
+  return (
+    <div className="panel-body">
+      <div className="inspector-head">
+        <span className="kind-badge flow">flow</span>
+        <h2 className="mono">{str(doc.id) ?? "(no id)"}</h2>
+      </div>
+      <p className="muted small">Select a step in the graph to edit it.</p>
+      <Field id={`${base}-title`} label="Title">
+        <TextInput
+          id={`${base}-title`}
+          value={str(doc.title)}
+          onChange={(v) => set(["title"], v)}
+        />
+      </Field>
+      <Field id={`${base}-desc`} label="Description">
+        <TextInput
+          id={`${base}-desc`}
+          multiline
+          value={str(doc.description)}
+          onChange={(v) => set(["description"], v)}
+        />
+      </Field>
+      <Field id={`${base}-version`} label="Version" hint="semver: major.minor.patch">
+        <TextInput
+          id={`${base}-version`}
+          mono
+          value={str(doc.version)}
+          onChange={(v) => set(["version"], v)}
+        />
+      </Field>
+
+      <fieldset className="group">
+        <legend>Triggers</legend>
+        {Object.entries(triggers).map(([name, rule]) => {
+          const r = obj(rule) ?? {};
+          const outcomes = Array.isArray(r.outcomes) ? r.outcomes.map(String) : [];
+          return (
+            <div key={name} className="trigger" data-testid={`trigger-${name}`}>
+              <div className="trigger-head">
+                <span className="mono">{name}</span>
+                <button
+                  type="button"
+                  className="link"
+                  aria-label={`remove trigger ${name}`}
+                  onClick={() => set(["triggers", name], undefined)}
+                >
+                  Remove
+                </button>
+              </div>
+              <div className="pair">
+                <Field id={`${base}-t-${name}-skip`} label="Skip if done within (s)">
+                  <NumberInput
+                    id={`${base}-t-${name}-skip`}
+                    value={
+                      typeof r.skip_if_completed_within_secs === "number"
+                        ? r.skip_if_completed_within_secs
+                        : undefined
+                    }
+                    integer
+                    min={0}
+                    optional
+                    onChange={(v) => set(["triggers", name, "skip_if_completed_within_secs"], v)}
+                  />
+                </Field>
+                <Field id={`${base}-t-${name}-out`} label="Expects outcomes">
+                  <TextInput
+                    id={`${base}-t-${name}-out`}
+                    mono
+                    placeholder="any"
+                    value={outcomes.join(", ")}
+                    onChange={(v) => {
+                      const list = (v ?? "")
+                        .split(",")
+                        .map((x) => x.trim())
+                        .filter(Boolean);
+                      set(["triggers", name, "outcomes"], list.length ? list : undefined);
+                    }}
+                  />
+                </Field>
+              </div>
+            </div>
+          );
+        })}
+        <form
+          className="add-row"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const n = newTrigger.trim();
+            if (n && !(n in triggers) && store.setField(["triggers", n], {})) setNewTrigger("");
+          }}
+        >
+          <input
+            aria-label="new trigger"
+            placeholder="new trigger, e.g. person-request"
+            value={newTrigger}
+            onChange={(e) => setNewTrigger(e.target.value)}
+          />
+          <button type="submit">Add</button>
+        </form>
+      </fieldset>
+
+      <fieldset className="group">
+        <legend>Parameters</legend>
+        {Object.keys(params).length === 0 ? (
+          <p className="muted small">No parameters. Steps refer to one as {'{"$param": name}'}.</p>
+        ) : null}
+        {Object.entries(params).map(([name, spec]) => {
+          const p = obj(spec) ?? {};
+          const type = str(p.type);
+          return (
+            <div key={name} className="param-decl">
+              <div className="trigger-head">
+                <span className="mono">{name}</span>
+                <select
+                  aria-label={`${name} type`}
+                  value={type ?? ""}
+                  onChange={(e) =>
+                    set(
+                      ["params", name, "type"],
+                      e.target.value === "" ? undefined : e.target.value,
+                    )
+                  }
+                >
+                  <option value="">(any type)</option>
+                  {["string", "integer", "number", "boolean", "array", "object"].map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="link"
+                  aria-label={`remove parameter ${name}`}
+                  onClick={() => set(["params", name], undefined)}
+                >
+                  Remove
+                </button>
+              </div>
+              <Field id={`${base}-p-${name}-default`} label={`${name} default`}>
+                {type === "integer" || type === "number" ? (
+                  <NumberInput
+                    id={`${base}-p-${name}-default`}
+                    value={typeof p.default === "number" ? p.default : undefined}
+                    integer={type === "integer"}
+                    optional
+                    onChange={(v) => set(["params", name, "default"], v)}
+                  />
+                ) : type === "string" ? (
+                  <TextInput
+                    id={`${base}-p-${name}-default`}
+                    value={str(p.default)}
+                    optional
+                    onChange={(v) => set(["params", name, "default"], v)}
+                  />
+                ) : (
+                  <JsonInput
+                    id={`${base}-p-${name}-default`}
+                    value={p.default}
+                    onChange={(v) => set(["params", name, "default"], v)}
+                  />
+                )}
+              </Field>
+            </div>
+          );
+        })}
+        <form
+          className="add-row"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const n = newParam.trim();
+            if (n && !(n in params) && store.setField(["params", n], { type: "string" })) {
+              setNewParam("");
+            }
+          }}
+        >
+          <input
+            aria-label="new parameter"
+            placeholder="new parameter name"
+            value={newParam}
+            onChange={(e) => setNewParam(e.target.value)}
+          />
+          <button type="submit">Add</button>
+        </form>
+      </fieldset>
+
+      <fieldset className="group">
+        <legend>Limits</legend>
+        {limitNames.map((name) => {
+          const floor = catalog.flowFloors.find((f) => f.param === name);
+          const value = typeof limits[name] === "number" ? (limits[name] as number) : undefined;
+          return (
+            <Field
+              key={name}
+              id={`${base}-l-${name}`}
+              label={name}
+              aside={<FloorNote name={name} floor={floor} value={value} />}
+            >
+              <NumberInput
+                id={`${base}-l-${name}`}
+                value={value}
+                min={0}
+                optional
+                placeholder="not set"
+                onChange={(v) => set(["limits", name], v)}
+              />
+            </Field>
+          );
+        })}
+      </fieldset>
+
+      <Field
+        id={`${base}-engine`}
+        label="requires.engine"
+        hint={
+          need ? (
+            <span data-testid="engine-needed">
+              needs &gt;={need.version} ({need.because.join(", ")})
+            </span>
+          ) : undefined
+        }
+      >
+        <TextInput
+          id={`${base}-engine`}
+          mono
+          placeholder={`>=${catalog.engine?.baseline ?? 1}`}
+          value={str(obj(doc.requires)?.engine)}
+          optional
+          onChange={(v) => set(["requires", "engine"], v)}
+        />
+      </Field>
+      <Field id={`${base}-changelog`} label="Changelog" hint="what changed in this version">
+        <TextInput
+          id={`${base}-changelog`}
+          multiline
+          optional
+          value={str(doc.changelog)}
+          onChange={(v) => set(["changelog"], v)}
+        />
+      </Field>
+    </div>
+  );
+}

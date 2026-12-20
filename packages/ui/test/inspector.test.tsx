@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type DesktopDoc, desktopAdapter, desktopCatalog } from "@flow-editor/source-desktop";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
@@ -7,11 +8,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import { Inspector } from "../src/components/Inspector.tsx";
 import { EditorStore } from "../src/store.ts";
 
+// jsdom replaces URL, so build the path from this file's own path.
+const here = dirname(fileURLToPath(import.meta.url));
 const fixture = (name: string) =>
-  readFileSync(
-    fileURLToPath(new URL(`../../source-desktop/fixtures/flows/${name}`, import.meta.url)),
-    "utf8",
-  );
+  readFileSync(join(here, "../../source-desktop/fixtures/flows", name), "utf8");
 const discover = fixture("project.repos.discover/1.0.0.json");
 const sample = fixture("project.review.sample/1.2.0.json");
 
@@ -26,7 +26,7 @@ function setup(text = discover, select: string | null = null) {
   render(<Inspector store={store} catalog={desktopCatalog} flowIds={["project.repos.discover"]} />);
   const doc = () => store.getState().doc as DesktopDoc;
   const stage = (id: string) =>
-    doc().stages.find((s) => s.stage_id === id) as Record<string, unknown> & {
+    doc().stages.find((s) => s.stage_id === id) as unknown as Record<string, unknown> & {
       params: Record<string, unknown>;
     };
   return { store, doc, stage };

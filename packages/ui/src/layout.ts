@@ -8,8 +8,8 @@ export interface Box {
   height: number;
 }
 
-export const NODE_WIDTH = 232;
-export const NODE_HEIGHT = 92;
+export const NODE_WIDTH = 220;
+export const NODE_HEIGHT = 66;
 export const END_WIDTH = 96;
 export const END_HEIGHT = 40;
 
@@ -20,7 +20,7 @@ export const END_HEIGHT = 40;
  */
 export function layoutGraph(g: FlowGraph): Map<string, Box> {
   const dg = new Graph({ multigraph: true });
-  dg.setGraph({ rankdir: "TB", nodesep: 48, ranksep: 64, edgesep: 24, marginx: 24, marginy: 24 });
+  dg.setGraph({ rankdir: "TB", nodesep: 40, ranksep: 46, edgesep: 20, marginx: 16, marginy: 16 });
   dg.setDefaultEdgeLabel(() => ({}));
   const ids = new Set(g.nodes.map((n) => n.id));
   for (const n of g.nodes) dg.setNode(n.id, { width: NODE_WIDTH, height: NODE_HEIGHT });
