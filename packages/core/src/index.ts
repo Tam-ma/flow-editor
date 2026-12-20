@@ -10,6 +10,7 @@ export {
   adoptSource,
   canonicalSource,
   cloneTracked,
+  numberText,
   trackSource,
   writeTracked,
   writtenNumber,
@@ -17,3 +18,4 @@ export {
 export * from "./style.ts";
 export * from "./validate.ts";
 export * from "./versioning.ts";
+export * from "./versions/index.ts";

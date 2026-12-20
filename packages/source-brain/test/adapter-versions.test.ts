@@ -69,6 +69,19 @@ describe("the versions of a Brain flow", () => {
     ]);
   });
 
+  it("say which variable an input takes", () => {
+    const other = changed(build, (d) => {
+      const docs = step(d, "WriteDocs");
+      docs.taskJson = step(d, "RunTask").taskJson;
+    });
+    // Both written by JavaScript, so that only the step differs.
+    const was = read(text(JSON.parse(build)));
+    const d = diffVersions(versions, was, read(text(other)), { catalog });
+    expect(d.changes.map((c) => c.text)).toEqual([
+      'Step WriteDocs: taskJson changed from "docs" to the variable Task',
+    ]);
+  });
+
   it("tell a move on the canvas from a change of what runs", () => {
     const other = changed(build, (d) => {
       step(d, "Pick").metadata = { designer: { position: { x: 900, y: 10 } } };

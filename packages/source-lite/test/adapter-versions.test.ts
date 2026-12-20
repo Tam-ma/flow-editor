@@ -121,6 +121,9 @@ describe("the versions of a Lite pack", () => {
       [true, 'Step mark: role changed from "planner" to "tester"'],
       [false, 'Step mark: tier changed from "balanced" to "fast"'],
       [true, 'Step mark: requires.documents: added "patch"'],
+      // What a tester may do by default, which no field of the pack says.
+      [false, "stage 'mark' adds tool:run_lint"],
+      [false, "stage 'mark' adds tool:run_tests"],
     ]);
     expect(d.bump).toBe("major");
   });

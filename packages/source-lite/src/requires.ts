@@ -25,9 +25,14 @@ export interface MinimumRequires {
  * gateway that is too old.
  */
 export function minimumRequires(w: unknown, catalog: ActionCatalog, engine = 0): MinimumRequires {
+  return featuresNeed({ ...obj(w), requires: { engine: "", gateway: "" } }, catalog, engine);
+}
+
+/** What the features workflow `w` uses need, as it stands: one from before `requires` too. */
+export function featuresNeed(w: unknown, catalog: ActionCatalog, engine = 0): MinimumRequires {
   const { contract } = liteInfo(catalog);
   const table = contract.catalog.engine;
-  const used = workflowFeatures({ ...obj(w), requires: { engine: "", gateway: "" } }, catalog);
+  const used = workflowFeatures(w, catalog);
   let need = table.baseline;
   let because: string[] = [];
   for (const f of [...used.keys()].sort()) {

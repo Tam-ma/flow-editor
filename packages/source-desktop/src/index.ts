@@ -33,8 +33,10 @@ export { desktopEditor } from "./editor.ts";
 export * from "./edits.ts";
 export * from "./expressions.ts";
 export * from "./raise.ts";
+export { desktopVersions } from "./versions.ts";
 
 import { desktopEditor } from "./editor.ts";
+import { desktopVersions } from "./versions.ts";
 
 export interface TriggerRule {
   skip_if_completed_within_secs?: number;
@@ -98,7 +100,7 @@ const target = (v: unknown): string | undefined =>
 const stageId = (s: Record<string, unknown>, index: number): string =>
   typeof s.stage_id === "string" ? s.stage_id : `#${index + 1}`;
 
-function toGraph(doc: DesktopDoc): FlowGraph {
+export function desktopGraph(doc: DesktopDoc): FlowGraph {
   const list: unknown[] = Array.isArray(doc.stages) ? doc.stages : [];
   const stages = list
     .map((s, index) => ({ s: obj(s), index }))
@@ -382,13 +384,14 @@ export function desktopAdapterFor(
       return { doc: value as unknown as DesktopDoc, issues };
     },
     serialize: (doc) => `${JSON.stringify(doc, null, 2)}\n`,
-    toGraph: (doc) => toGraph(doc),
+    toGraph: (doc) => desktopGraph(doc),
     validateSource: (doc, ctx) => [...broken, ...validateSource(doc, schemas, ctx.file)],
     canonical(doc) {
       const { version: _v, changelog: _c, ...rest } = doc;
       return rest;
     },
     editor: desktopEditor,
+    versions: desktopVersions,
   };
 }
 

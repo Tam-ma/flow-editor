@@ -83,6 +83,7 @@ export const toyVersions: SourceVersions<ToyFlow> = {
   reads: (v) => parseVersion(v) !== null,
   compare: compareVersions,
   satisfies,
+  versionOf: (d) => d.version,
   head: (d) => ({
     version: d.version,
     ...(d.note ? { note: d.note } : {}),
@@ -90,7 +91,11 @@ export const toyVersions: SourceVersions<ToyFlow> = {
   }),
   content,
   graph: toyGraph,
-  findings: (a, b) => bumpFindings(toyGraph(a), content(a), toyGraph(b), content(b), catalog),
+  findings: (a, b) =>
+    bumpFindings(toyGraph(a), content(a), toyGraph(b), content(b), catalog, {
+      input: (name) => `flow/inputs/${name}`,
+      step: (id) => `step:${id}/does`,
+    }),
   outline: (d) => [
     { key: "flow", label: "", value: d, omit: ["id", "version", "note", "steps"] },
     ...d.steps.map((s) => ({
@@ -100,7 +105,7 @@ export const toyVersions: SourceVersions<ToyFlow> = {
       value: s,
       omit: ["id", "on"],
       detail: s.does,
-      words: (path: readonly string[]) => (path[0] === "with" ? path.slice(1) : path).join("."),
+      short: (path: readonly string[]) => (path[0] === "with" ? path.slice(1) : path),
     })),
   ],
   calls: (d) => Object.entries(d.uses ?? {}).map(([flow, range]) => ({ flow, range })),

@@ -1,0 +1,216 @@
+/** Brain's flows for the history, the comparisons, rollbacks and callers. */
+import {
+  type Bump,
+  cloneTracked,
+  type FlowCall,
+  type Part,
+  parseEngineRequirement,
+  type SourceVersions,
+  versionFor,
+} from "@flow-editor/core";
+import { brainInfo, CALLEE, CALLS } from "./contract.ts";
+import { toGraph } from "./graph.ts";
+import {
+  type BrainVersion,
+  brainSatisfies,
+  compareBrainVersions,
+  nextVersion,
+  parseBrainVersion,
+} from "./semver.ts";
+import {
+  activitiesOf,
+  type BrainFlow,
+  FLOW_VERSION,
+  flowTag,
+  heldBy,
+  list,
+  obj,
+  ROLLBACK_OF,
+  str,
+} from "./types.ts";
+import { brainFindings, contentOf } from "./versions.ts";
+
+const parse = (v: string) => parseBrainVersion(v) as BrainVersion;
+const compare = (a: string, b: string) => compareBrainVersions(parse(a), parse(b));
+const elsaOf = (doc: unknown) => {
+  const v = obj(doc)?.version;
+  return typeof v === "number" ? v : 0;
+};
+
+/** `maxSteps.expression.value` is the input `maxSteps`, and so on. */
+function short(path: readonly string[]): readonly string[] {
+  const [name = "", holder, field, ...rest] = path;
+  if (holder === "expression" && field === "value") return [name, ...rest];
+  return holder === "memoryReference" && field === "id" ? [name, ...rest] : path;
+}
+
+/** What an input holds, in words; undefined for what only its fields can tell. */
+function inWords(input: unknown): string | undefined {
+  const held = heldBy(input);
+  if (held.kind === "variable") {
+    // Studio keeps a copy of the variable's declaration where it is used.
+    const name = str(obj(obj(obj(input)?.expression)?.value)?.name);
+    return `the variable ${name ?? held.id ?? "?"}`;
+  }
+  if (held.kind !== "literal") return undefined;
+  const text = JSON.stringify(held.value ?? null);
+  return text.length <= 60 ? text : undefined;
+}
+
+function outline(doc: BrainFlow): Part[] {
+  const { root } = doc;
+  const custom = obj(doc.customProperties);
+  const chart = obj(root);
+  const links = new Map<string, number>();
+  return [
+    {
+      key: "flow",
+      label: "",
+      value: doc,
+      omit: ["definitionId", "version", "customProperties", "root"],
+    },
+    ...(custom
+      ? [{ key: "custom", label: "", value: custom, omit: [FLOW_VERSION, ROLLBACK_OF] }]
+      : []),
+    ...(chart
+      ? [{ key: "chart", label: "Flowchart", value: chart, omit: ["activities", "connections"] }]
+      : []),
+    ...activitiesOf(doc).map(({ a, index }): Part => {
+      const id = str(a.id) ?? `#${index + 1}`;
+      const type = str(a.type);
+      return {
+        key: `step:${id}`,
+        label: `Step ${id}`,
+        step: id,
+        value: a,
+        omit: ["id"],
+        ...(type ? { detail: type } : {}),
+        short,
+        whole(was, now, path) {
+          if (path.length !== 1) return null;
+          const [x, y] = [inWords(was), inWords(now)];
+          const literal = heldBy(was).kind === "literal" && heldBy(now).kind === "literal";
+          return literal || !x || !y || x === y ? null : `changed from ${x} to ${y}`;
+        },
+        look: {
+          is: ([field, place]) => field === "metadata" && place === "designer",
+          text: `Step ${id} moved on the canvas`,
+        },
+      };
+    }),
+    ...list(chart?.connections).flatMap((x): Part[] => {
+      const c = obj(x);
+      const [source, target] = [obj(c?.source), obj(c?.target)];
+      if (!c || !source || !target) return [];
+      const name = JSON.stringify([source.activity, source.port, target.activity]);
+      const nth = links.get(name) ?? 0;
+      links.set(name, nth + 1);
+      const label = `The route from ${source.activity} to ${target.activity}`;
+      return [
+        {
+          key: `link:${name}${nth || ""}`,
+          label,
+          value: c,
+          omit: ["source", "target"],
+          paired: true,
+          look: { is: ([field]) => field === "vertices", text: `${label} is drawn another way` },
+        },
+      ];
+    }),
+  ];
+}
+
+/** The flows it pins a range for, and those a step starts without one. */
+function calls(doc: BrainFlow): FlowCall[] {
+  const steps = new Map<string, string | undefined>();
+  for (const { a } of activitiesOf(doc)) {
+    if (!CALLS.has(str(a.type) ?? "")) continue;
+    const held = heldBy(a[CALLEE]);
+    const id = held.kind === "literal" ? str(held.value)?.trim() : undefined;
+    if (id && !steps.has(id)) steps.set(id, str(a.id));
+  }
+  const pins = obj(obj(doc.requires)?.flows) ?? {};
+  return [...new Set([...Object.keys(pins), ...steps.keys()])].map((flow): FlowCall => {
+    const [range, step] = [str(pins[flow]), steps.get(flow)];
+    return {
+      flow,
+      ...(range === undefined ? {} : { range }),
+      ...(step === undefined ? {} : { step }),
+    };
+  });
+}
+
+function next(from: string, bump: Bump, taken: readonly string[]): string | null {
+  const least = nextVersion(parse(from), bump === "none" ? "patch" : bump);
+  const last = taken
+    .filter((v) => parseBrainVersion(v))
+    .reduce<string | null>((m, v) => (m === null || compare(v, m) > 0 ? v : m), null);
+  const above = (v: string) => last === null || compare(v, last) > 0;
+  if (!parseBrainVersion(least)) return null;
+  const version = above(least) ? least : nextVersion(parse(last as string), "patch");
+  return parseBrainVersion(version) ? version : null;
+}
+
+export const brainVersions: SourceVersions<BrainFlow> = {
+  numbers: "written",
+  // The file has no place for one: a rollback has the exact content of the version it goes back to.
+  noNotes: true,
+  reads: (v) => parseBrainVersion(v) !== null,
+  compare,
+  satisfies: brainSatisfies,
+  versionOf: (doc) => flowTag(doc).version,
+  head(doc) {
+    const engine = parseEngineRequirement(str(obj(doc.requires)?.engine) ?? "");
+    const back = str(obj(doc.customProperties)?.[ROLLBACK_OF]);
+    return {
+      version: flowTag(doc).version ?? "",
+      needs: engine === null ? [] : [{ name: "engine", least: String(engine), declared: true }],
+      ...(back === undefined ? {} : { rollbackOf: back }),
+    };
+  },
+  content: contentOf,
+  graph: (doc, catalog) => toGraph(doc, catalog),
+  findings: (before, after, _catalog, _part, earlier) => brainFindings(before, after, earlier),
+  outline: (doc) => outline(doc),
+  calls,
+  withRange(doc, call, range) {
+    const copy = cloneTracked(doc);
+    copy.requires.flows ??= {};
+    copy.requires.flows[call.flow] = range;
+    return copy;
+  },
+  nextVersion: next,
+  stamp(content, options) {
+    const doc = cloneTracked(content);
+    const props = doc.customProperties;
+    if (options.rollbackOf === undefined) delete props[ROLLBACK_OF];
+    else props[ROLLBACK_OF] = options.rollbackOf;
+    const at = versionFor(brainVersions, doc, options);
+    if (!at) return null;
+    props[FLOW_VERSION] = at.version;
+    // Elsa's number is the place in the history, versions that are only on origin/main included.
+    const files = options.files.filter((f) => !f.unsaved);
+    const here = new Set(files.map((f) => f.version));
+    const missing = new Set((options.taken ?? []).filter((v) => !here.has(v)));
+    doc.version = Math.max(here.size + missing.size, ...files.map((f) => elsaOf(f.doc))) + 1;
+    return { ...at, doc, raised: [`${doc.definitionId} ${at.version}`] };
+  },
+  releases(catalog) {
+    const releases = brainInfo(catalog).contract.releases ?? [];
+    if (!releases.length) return null;
+    return {
+      product: "Brain cell",
+      // A cell needs an engine alone, and its own version is only a name.
+      compare: () => 0,
+      releases: releases.map((r) => ({
+        version: r.cell_version,
+        has: { engine: String(r.engine_version) },
+        carries: r.flows.map((f) => ({
+          flow: f.flow_id,
+          version: f.version,
+          needs: [{ name: "engine", least: String(f.requires_engine), declared: true }],
+        })),
+      })),
+    };
+  },
+};

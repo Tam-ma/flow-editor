@@ -4,7 +4,11 @@ import { catalog } from "./helpers.ts";
 import { read, type ToyFlow, text, toy, toyVersions } from "./toy-source.ts";
 
 const diff = (a: ToyFlow, b: ToyFlow, opts: Partial<DiffOptions> = {}) =>
-  diffVersions(toyVersions, read(text(a)), read(text(b)), { catalog, ...opts });
+  diffVersions(toyVersions, read(text(a)), read(text(b)), {
+    catalog,
+    texts: [text(a), text(b)],
+    ...opts,
+  });
 const lines = (d: ReturnType<typeof diff>) =>
   d.changes.map((c) => `${c.breaks ? "! " : ""}${c.text}`);
 
@@ -34,7 +38,6 @@ describe("two versions of a flow in words", () => {
   });
 
   it("gives a rule its own line when no one change shows it", () => {
-    // Both ways out of the last step are routed, so the flow has other outcomes.
     const d = diff(
       { ...base, inputs: { depth: { type: "integer", default: 1 } } },
       { ...base, inputs: { depth: { type: "integer" } } },
@@ -83,8 +86,9 @@ describe("two versions of a flow in words", () => {
   it("calls a change of spacing and key order formatting, and nothing else", () => {
     const { steps, ...rest } = base;
     const a = read(text(base));
-    const b = read(JSON.stringify({ steps, ...rest }));
-    const d = diffVersions(toyVersions, a, b, { catalog });
+    const other = JSON.stringify({ steps, ...rest });
+    const texts = [text(base), other] as const;
+    const d = diffVersions(toyVersions, a, read(other), { catalog, texts });
     expect(d).toMatchObject({ changes: [], stamps: [], formatting: true, bump: "none" });
     const same = diffVersions(toyVersions, a, read(text(base)), {
       catalog,

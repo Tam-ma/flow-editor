@@ -11,11 +11,11 @@ import {
 } from "@flow-editor/core";
 import { describe, expect, it } from "vitest";
 import {
-  addStage,
+  addStep,
   desktopCatalog as catalog,
   type DesktopDoc,
   desktopAdapter,
-  moveStage,
+  moveStep,
   type Stage,
 } from "../src/index.ts";
 
@@ -29,7 +29,7 @@ const review = read("sample.review/1.2.0");
 
 const report: Stage = { kind: "action", stage_id: "again", action: "repos.report", params: {} };
 const v11: DesktopDoc = {
-  ...addStage(list, report, "share"),
+  ...addStep(list, report, "share"),
   version: "1.1.0",
   changelog: "Reports twice.",
 };
@@ -92,7 +92,7 @@ describe("the versions of a Desktop flow", () => {
       "Step any, when steps.scan.output.count > 1: the condition changed (it was steps.scan.output.count > 0)",
       "Step any, else: goes to approved (it went to rejected)",
     ]);
-    const moved = diffVersions(versions, list, moveStage(list, "share", 0), { catalog });
+    const moved = diffVersions(versions, list, moveStep(list, "share", 0), { catalog });
     expect(moved.changes.map((c) => c.text)).toContain("Step share moved from place 3 to place 1");
   });
 

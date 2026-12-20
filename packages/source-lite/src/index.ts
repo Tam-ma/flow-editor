@@ -20,6 +20,7 @@ import { checkPack } from "./checks.ts";
 import { liteInfo, pinnedCatalog } from "./contract.ts";
 import { liteEditor } from "./editor.ts";
 import { selectWorkflow, toGraph, type WorkflowSelector } from "./graph.ts";
+import { liteVersions } from "./pack-versions.ts";
 import { checkRequires } from "./requires.ts";
 import { parseLiteVersion } from "./semver.ts";
 import type { LitePack } from "./types.ts";
@@ -46,6 +47,7 @@ export {
   workflowFeatures,
   workflowIds,
 } from "./graph.ts";
+export { liteVersions } from "./pack-versions.ts";
 export * from "./raise.ts";
 export * from "./releases.ts";
 export {
@@ -160,6 +162,7 @@ export function liteAdapter(
     },
     readsVersion: (version) => parseLiteVersion(version) !== null,
     editor: liteEditor(which, catalog),
+    versions: liteVersions,
     requiredBump(before, after, catalog) {
       // The same workflow in both, by its id: its place in the list may have moved.
       const b = pick(after);

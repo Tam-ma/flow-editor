@@ -9,6 +9,7 @@
  */
 
 import type { SourceEditor } from "./editor.ts";
+import type { SourceVersions } from "./versions/model.ts";
 
 /** Which repository a flow comes from. */
 export type SourceId = "desktop" | "lite" | "brain";
@@ -314,4 +315,6 @@ export interface SourceAdapter<Doc = unknown> {
   ): { bump: "none" | "patch" | "minor" | "major"; reasons: string[] };
   /** Structured edits, for the graph view and the inspector; a source without it is read-only. */
   editor?: SourceEditor<Doc>;
+  /** What the history, the comparisons, rollbacks and callers need of the source's files. */
+  versions?: SourceVersions<Doc>;
 }

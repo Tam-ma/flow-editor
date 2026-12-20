@@ -1,6 +1,7 @@
 import { flowOutcomes } from "./graph.ts";
-import type { ActionCatalog, FlowGraph, Issue } from "./model.ts";
+import type { ActionCatalog, FlowGraph, FlowNode, Issue } from "./model.ts";
 import { type Bump, bumpVersion, compareVersions, parseVersion, U32_MAX } from "./semver.ts";
+import { type BumpFinding, verdictOf } from "./versions/model.ts";
 
 /** What callers and runs depend on: a change here decides the size of a version bump. */
 export interface FlowContract {
@@ -38,11 +39,93 @@ export function contractOf(g: FlowGraph, catalog: ActionCatalog): FlowContract {
 
 const RANK: Record<Bump, number> = { none: 0, patch: 1, minor: 2, major: 3 };
 
+/** Where a source's file has what the rules are about, as keys of its changes. */
+export interface FindingPlaces {
+  input(name: string): string;
+  trigger(name: string): string;
+  /** What a step does, when it is there in both versions. */
+  step(id: string, before: FlowNode, after: FlowNode): string;
+}
+
+const PLACES: FindingPlaces = {
+  input: (name) => `flow/params/${name}`,
+  trigger: (name) => `flow/triggers/${name}`,
+  step: (id, a, b) =>
+    `step:${id}/${a.kind !== b.kind ? "kind" : a.kind === "call" ? "flow" : "action"}`,
+};
+
 /**
- * The smallest bump a change needs. Major: a changed or removed input, outcome, step id or
+ * Why a change needs the bump it needs. Major: a changed or removed input, outcome, step id or
  * trigger, or a step that now does something else. Minor: added optional inputs, outcomes,
  * steps or triggers. Patch: any other change to the definition.
  */
+export function bumpFindings(
+  before: FlowGraph,
+  beforeCanonical: string,
+  after: FlowGraph,
+  afterCanonical: string,
+  catalog: ActionCatalog,
+  places: Partial<FindingPlaces> = {},
+): BumpFinding[] {
+  const a = contractOf(before, catalog);
+  const b = contractOf(after, catalog);
+  const at = { ...PLACES, ...places };
+  const out: BumpFinding[] = [];
+  const need = (bump: BumpFinding["bump"], reason: string, where?: string) =>
+    out.push({ bump, reason, ...(where === undefined ? {} : { at: where }) });
+  for (const [name, input] of Object.entries(a.inputs)) {
+    const now = b.inputs[name];
+    const where = at.input(name);
+    if (!now) need("major", `input ${name} was removed`, where);
+    else if (now.type !== input.type) {
+      need(
+        "major",
+        `input ${name} changed type from ${input.type ?? "any"} to ${now.type ?? "any"}`,
+        `${where}/type`,
+      );
+    } else if (now.required && !input.required) {
+      need("major", `input ${name} is now required`, `${where}/default`);
+    } else if (!now.required && input.required) {
+      need("minor", `input ${name} is now optional`, `${where}/default`);
+    }
+  }
+  for (const [name, input] of Object.entries(b.inputs)) {
+    if (a.inputs[name]) continue;
+    if (input.required) need("major", `required input ${name} was added`, at.input(name));
+    else need("minor", `optional input ${name} was added`, at.input(name));
+  }
+  for (const o of a.outcomes) if (!b.outcomes.has(o)) need("major", `outcome ${o} was removed`);
+  for (const o of b.outcomes) if (!a.outcomes.has(o)) need("minor", `outcome ${o} was added`);
+  const nodeOf = (g: FlowGraph, id: string) => g.nodes.findLast((n) => n.id === id) as FlowNode;
+  for (const [id, what] of Object.entries(a.steps)) {
+    const now = b.steps[id];
+    if (now === undefined) need("major", `step ${id} was removed or renamed`, `step:${id}`);
+    else if (now !== what) {
+      const where = at.step(id, nodeOf(before, id), nodeOf(after, id));
+      need("major", `step ${id} changed from ${what} to ${now}`, where);
+    }
+  }
+  for (const id of Object.keys(b.steps)) {
+    if (!(id in a.steps)) need("minor", `step ${id} was added`, `step:${id}`);
+  }
+  for (const t of a.triggers) {
+    if (!b.triggers.includes(t)) need("major", `trigger ${t} was removed`, at.trigger(t));
+  }
+  for (const t of b.triggers) {
+    if (!a.triggers.includes(t)) need("minor", `trigger ${t} was added`, at.trigger(t));
+  }
+  for (const t of a.triggers) {
+    const was = a.triggerRules[t];
+    const now = b.triggerRules[t];
+    if (b.triggers.includes(t) && was !== undefined && now !== undefined && was !== now) {
+      need("major", `trigger ${t}'s rule changed`, at.trigger(t));
+    }
+  }
+  if (!out.length && beforeCanonical !== afterCanonical) need("patch", "the definition changed");
+  return out;
+}
+
+/** The smallest bump a change needs, with the reasons of that size (see {@link bumpFindings}). */
 export function requiredBump(
   before: FlowGraph,
   beforeCanonical: string,
@@ -50,45 +133,7 @@ export function requiredBump(
   afterCanonical: string,
   catalog: ActionCatalog,
 ): { bump: Bump; reasons: string[] } {
-  const a = contractOf(before, catalog);
-  const b = contractOf(after, catalog);
-  const major: string[] = [];
-  const minor: string[] = [];
-  for (const [name, input] of Object.entries(a.inputs)) {
-    const now = b.inputs[name];
-    if (!now) major.push(`input ${name} was removed`);
-    else if (now.type !== input.type)
-      major.push(`input ${name} changed type from ${input.type ?? "any"} to ${now.type ?? "any"}`);
-    else if (now.required && !input.required) major.push(`input ${name} is now required`);
-    else if (!now.required && input.required) minor.push(`input ${name} is now optional`);
-  }
-  for (const [name, input] of Object.entries(b.inputs)) {
-    if (a.inputs[name]) continue;
-    if (input.required) major.push(`required input ${name} was added`);
-    else minor.push(`optional input ${name} was added`);
-  }
-  for (const o of a.outcomes) if (!b.outcomes.has(o)) major.push(`outcome ${o} was removed`);
-  for (const o of b.outcomes) if (!a.outcomes.has(o)) minor.push(`outcome ${o} was added`);
-  for (const [id, what] of Object.entries(a.steps)) {
-    const now = b.steps[id];
-    if (now === undefined) major.push(`step ${id} was removed or renamed`);
-    else if (now !== what) major.push(`step ${id} changed from ${what} to ${now}`);
-  }
-  for (const id of Object.keys(b.steps)) if (!(id in a.steps)) minor.push(`step ${id} was added`);
-  for (const t of a.triggers) if (!b.triggers.includes(t)) major.push(`trigger ${t} was removed`);
-  for (const t of b.triggers) if (!a.triggers.includes(t)) minor.push(`trigger ${t} was added`);
-  for (const t of a.triggers) {
-    const was = a.triggerRules[t];
-    const now = b.triggerRules[t];
-    if (b.triggers.includes(t) && was !== undefined && now !== undefined && was !== now) {
-      major.push(`trigger ${t}'s rule changed`);
-    }
-  }
-  if (major.length) return { bump: "major", reasons: major };
-  if (minor.length) return { bump: "minor", reasons: minor };
-  if (beforeCanonical !== afterCanonical)
-    return { bump: "patch", reasons: ["the definition changed"] };
-  return { bump: "none", reasons: [] };
+  return verdictOf(bumpFindings(before, beforeCanonical, after, afterCanonical, catalog));
 }
 
 export interface VersionedGraph {

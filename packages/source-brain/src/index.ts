@@ -18,6 +18,7 @@ import {
 import { checkFlow } from "./checks.ts";
 import { pinnedCatalog } from "./contract.ts";
 import { brainEditor } from "./editor.ts";
+import { brainVersions } from "./flow-versions.ts";
 import { toGraph } from "./graph.ts";
 import { parseBrainVersion } from "./semver.ts";
 import { type BrainFlow, flowTag, obj, str } from "./types.ts";
@@ -32,6 +33,7 @@ import {
 
 export * from "./contract.ts";
 export { brainEditor } from "./editor.ts";
+export { brainVersions } from "./flow-versions.ts";
 export { invalidLoops, toGraph } from "./graph.ts";
 export * from "./manifest.ts";
 export * from "./semver.ts";
@@ -84,6 +86,7 @@ export function createBrainAdapter(
     checkVersion: (doc, shipped) => checkAgainst(doc, shipped),
     requiredBump: (before, after) => brainBump(before, after),
     editor: brainEditor(catalog),
+    versions: brainVersions,
   };
 }
 

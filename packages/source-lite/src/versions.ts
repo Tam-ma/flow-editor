@@ -5,7 +5,14 @@
  * each spawn of a new version, and no version reused for other content. Findings carry
  * tamma-brain's codes and wording, so the two can be compared.
  */
-import { type ActionCatalog, type Bump, canonicalSource, joinPointer } from "@flow-editor/core";
+import {
+  type ActionCatalog,
+  type Bump,
+  type BumpFinding,
+  canonicalSource,
+  joinPointer,
+  verdictOf,
+} from "@flow-editor/core";
 import { liteInfo } from "./contract.ts";
 import { checkRequires } from "./requires.ts";
 import {
@@ -49,13 +56,13 @@ const minus = (a: Iterable<string>, b: Iterable<string>) => {
 };
 
 /** A workflow's content: all but what may differ between versions without being a change. */
-const content = (w: Json | undefined): string =>
+export const workflowContent = (w: Json | undefined): string =>
   w ? canonicalSource(w, ["version", "changelog"]) : "null";
 
-const contentPack = (p: unknown): string =>
+export const packContent = (p: unknown): string =>
   [
     canonicalSource(p, ["version", "workflows"]),
-    ...list(obj(p)?.workflows).map((w) => content(obj(w))),
+    ...list(obj(p)?.workflows).map((w) => workflowContent(obj(w))),
   ].join("\n");
 
 /** The calls a stage makes: as written, or as the compiler writes them when it names none. */
@@ -147,10 +154,13 @@ function spawns(w: Json): Set<string> {
   return out;
 }
 
-/** The bump that takes workflow `a` to `b` (the same workflow id), with the reasons. */
-export function workflowBump(a: Json, b: Json, catalog: ActionCatalog): Required {
-  const major: string[] = [];
-  const minor: string[] = [];
+/** Why workflow `b` needs the bump it needs after `a` (the same workflow id). */
+export function workflowFindings(a: Json, b: Json, catalog: ActionCatalog): BumpFinding[] {
+  const out: BumpFinding[] = [];
+  const major = (reason: string, at?: string) =>
+    out.push({ bump: "major", reason, ...(at === undefined ? {} : { at }) });
+  const minor = (reason: string, at?: string) =>
+    out.push({ bump: "minor", reason, ...(at === undefined ? {} : { at }) });
   const index = (w: Json) => {
     const m = new Map<string, Json>();
     for (const { s } of stagesOf(w)) {
@@ -164,45 +174,59 @@ export function workflowBump(a: Json, b: Json, catalog: ActionCatalog): Required
   for (const id of sorted(ai.keys())) {
     const sa = ai.get(id) as Json;
     const sb = bi.get(id);
+    const at = `step:${id}`;
     if (!sb) {
-      major.push(`stage '${id}' removed`);
+      major(`stage '${id}' removed`, at);
       continue;
     }
-    if (sa.kind !== sb.kind) major.push(`stage '${id}' kind changed`);
-    if (sa.role !== sb.role) major.push(`stage '${id}' role changed`);
+    if (sa.kind !== sb.kind) major(`stage '${id}' kind changed`, `${at}/kind`);
+    if (sa.role !== sb.role) major(`stage '${id}' role changed`, `${at}/role`);
     for (const c of minus(calls(sb, catalog), calls(sa, catalog)))
-      minor.push(`stage '${id}' adds ${c}`);
+      minor(`stage '${id}' adds ${c}`, `${at}/exact_calls`);
     const ra = requirements(sa);
     const rb = requirements(sb);
-    for (const r of minus(rb, ra)) major.push(`stage '${id}' now requires ${r}`);
-    for (const r of minus(ra, rb)) minor.push(`stage '${id}' no longer requires ${r}`);
+    const field = (r: string) => `${at}/requires/${r.startsWith("document ") ? "documents" : r}`;
+    for (const r of minus(rb, ra)) major(`stage '${id}' now requires ${r}`, field(r));
+    for (const r of minus(ra, rb)) minor(`stage '${id}' no longer requires ${r}`, field(r));
     const aa = accepted(sa);
     const ab = accepted(sb);
-    for (const d of minus(aa, ab)) major.push(`stage '${id}' no longer accepts ${d}`);
-    for (const d of minus(ab, aa)) minor.push(`stage '${id}' now accepts ${d}`);
+    const aliases = `${at}/requires/document_aliases`;
+    for (const d of minus(aa, ab)) major(`stage '${id}' no longer accepts ${d}`, aliases);
+    for (const d of minus(ab, aa)) minor(`stage '${id}' now accepts ${d}`, aliases);
   }
-  for (const id of sorted(bi.keys())) if (!ai.has(id)) minor.push(`stage '${id}' added`);
-  if (a.entry !== b.entry) major.push("entry stage changed");
+  for (const id of sorted(bi.keys())) if (!ai.has(id)) minor(`stage '${id}' added`, `step:${id}`);
+  if (a.entry !== b.entry) major("entry stage changed", "flow/entry");
   const pa = typeof a.min_protocol === "number" ? a.min_protocol : 1;
   const pb = typeof b.min_protocol === "number" ? b.min_protocol : 1;
-  if (pb > pa) major.push(`min_protocol raised to ${pb} (older clients lose it)`);
-  else if (pb < pa) minor.push("min_protocol lowered");
+  if (pb > pa) {
+    major(`min_protocol raised to ${pb} (older clients lose it)`, "flow/min_protocol");
+  } else if (pb < pa) minor("min_protocol lowered", "flow/min_protocol");
   if (b.child_only === true && a.child_only !== true) {
-    major.push("child_only set (no longer startable directly)");
-  } else if (a.child_only === true && b.child_only !== true) minor.push("child_only cleared");
+    major("child_only set (no longer startable directly)", "flow/child_only");
+  } else if (a.child_only === true && b.child_only !== true) {
+    minor("child_only cleared", "flow/child_only");
+  }
   const ea = ends(a);
   const eb = ends(b);
-  for (const e of minus(ea, eb)) major.push(`a run can no longer end ${e}`);
-  for (const e of minus(eb, ea)) minor.push(`a run can now end ${e}`);
+  for (const e of minus(ea, eb)) major(`a run can no longer end ${e}`);
+  for (const e of minus(eb, ea)) minor(`a run can now end ${e}`);
   const sa = spawns(a);
   const sb = spawns(b);
-  for (const c of minus(sa, sb)) major.push(`no longer spawns '${c}'`);
-  for (const c of minus(sb, sa)) minor.push(`spawns '${c}'`);
-  if (major.length) return { bump: "major", reasons: [...major, ...minor] };
-  if (minor.length) return { bump: "minor", reasons: minor };
-  if (content(a) !== content(b))
-    return { bump: "patch", reasons: ["behaviour or wording changed"] };
-  return { bump: "none", reasons: [] };
+  for (const c of minus(sa, sb)) major(`no longer spawns '${c}'`);
+  for (const c of minus(sb, sa)) minor(`spawns '${c}'`);
+  if (!out.length && workflowContent(a) !== workflowContent(b)) {
+    out.push({ bump: "patch", reason: "behaviour or wording changed" });
+  }
+  return out;
+}
+
+/** The bump that takes workflow `a` to `b` (the same workflow id), with the reasons. */
+export function workflowBump(a: Json, b: Json, catalog: ActionCatalog): Required {
+  const found = workflowFindings(a, b, catalog);
+  const of = (bump: Bump) => found.filter((f) => f.bump === bump).map((f) => f.reason);
+  // A major bump names what is only added too, as tamma-brain does.
+  if (of("major").length) return { bump: "major", reasons: [...of("major"), ...of("minor")] };
+  return verdictOf(found);
 }
 
 /** The bump each workflow and the pack need from `before` to `after`. */
@@ -230,7 +254,7 @@ export function packBump(
       reasons.push(`workflow '${id}' removed`);
     }
   }
-  if (bump === "none" && contentPack(before) !== contentPack(after)) {
+  if (bump === "none" && packContent(before) !== packContent(after)) {
     bump = "patch";
     reasons.push("pack settings changed");
   }
@@ -292,7 +316,7 @@ export function checkPackSet(
     for (const { w, index } of workflowsOf(p)) {
       const id = str(w.workflow_id) ?? "";
       const key = `${id}@${str(w.version) ?? ""}`;
-      const c = content(w);
+      const c = workflowContent(w);
       const known = named.get(key);
       if (!known) named.set(key, { c, from: tag(p) });
       else if (known.c !== c && file !== undefined) {
@@ -519,7 +543,7 @@ function checkNew(
       reasons.push(`workflow '${id}' removed`);
     }
   }
-  if (need === "none" && contentPack(prev.p) !== contentPack(head)) {
+  if (need === "none" && packContent(prev.p) !== packContent(head)) {
     need = "patch";
     reasons.push("pack settings changed");
   }

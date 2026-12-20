@@ -321,6 +321,19 @@ export function writtenNumber(parent: object, key: string | number): string | un
 }
 
 /**
+ * A number in an object or list as text that is equal for two numbers that are the same: by value,
+ * or as they are written (see {@link canonicalSource}).
+ */
+export function numberText(
+  parent: object,
+  key: string | number,
+  numbers: "value" | "written",
+): string {
+  const written = writtenNumber(parent, key) ?? "null";
+  return numbers === "written" ? written : numberKey(written);
+}
+
+/**
  * Text that is equal for two documents when their JSON is the same, whatever the key order and
  * spacing: numbers are compared as they were written, not as JavaScript rounds them. `omit`
  * leaves out keys of the outermost object. With `numbers` as `written`, two spellings of one
