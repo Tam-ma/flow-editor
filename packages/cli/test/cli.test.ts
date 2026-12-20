@@ -49,7 +49,7 @@ describe("flow-editor validate", () => {
   });
 
   it("walks a folder and skips schema files", () => {
-    const r = cli(["validate", "."]);
+    const r = cli(["validate", "--engine", "2", "."]);
     expect(r.out).toContain("2 definition(s)");
   });
 
@@ -112,5 +112,36 @@ describe("flow-editor validate, versions and calls", () => {
     expect(
       cli(["validate", join(fixtures, "project.repos.discover", "1.0.0.json")], "/nowhere").code,
     ).toBe(0);
+  });
+});
+
+describe("flow-editor validate, a flow with a failing version", () => {
+  it("says the whole flow would be turned off", () => {
+    const dir = mkdtempSync(join(tmpdir(), "fe-cli-"));
+    const flow = join(dir, "project.repos.discover");
+    mkdirSync(flow);
+    writeFileSync(join(flow, "1.0.0.json"), discover);
+    writeFileSync(
+      join(flow, "1.1.0.json"),
+      discover.replace('"1.0.0"', '"1.1.0"').replace('"max_depth": 3', '"max_depth": 9'),
+    );
+    const r = cli(["validate", "."], dir);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain(
+      "flow project.repos.discover would be turned off: a version fails to load",
+    );
+  });
+
+  it("checks against a chosen engine with --engine", () => {
+    const sample = join(fixtures, "project.review.sample", "1.2.0.json");
+    expect(cli(["validate", sample]).out).toContain("[needs-newer-engine]");
+    const r = cli([
+      "validate",
+      "--engine",
+      "2",
+      sample,
+      join(fixtures, "project.repos.discover", "1.0.0.json"),
+    ]);
+    expect(r.code).toBe(0);
   });
 });
