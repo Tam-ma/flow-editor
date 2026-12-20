@@ -9,6 +9,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 /// The folders of the flows checkout a source's flows are in. The first takes a new flow, when
 /// the page names none.
@@ -104,6 +105,22 @@ pub struct Opened {
     pub version: String,
     /// The path from the root, as [`FlowVersionFile`] has it.
     pub file: String,
+}
+
+/// A flow's folder as the page read it, and counted a version's place from.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Seen {
+    /// The commit that said what is published; none when nobody could.
+    pub revision: Option<String>,
+    pub files: Vec<SeenFile>,
+}
+
+/// A version file in it, by its path from the root, with `/`. One without a text only has to be
+/// there: the page used the published one, or could not read it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct SeenFile {
+    pub file: String,
+    pub text: Option<String>,
 }
 
 /// What is on origin/main.
@@ -682,10 +699,58 @@ impl Place {
         mode: WriteMode,
         folder: Option<&str>,
     ) -> Result<FlowVersionFile, HostError> {
-        self.write_while(id, version, text, mode, folder, &|| {})
+        self.write_while(id, version, text, mode, folder, None, &|| {})
+    }
+
+    /// The same, refused unless the flow's folder is still as it was `seen`: that is asked just
+    /// before the file changes too.
+    pub fn write_as_seen(
+        &self,
+        id: &str,
+        version: &str,
+        text: &str,
+        mode: WriteMode,
+        folder: Option<&str>,
+        seen: &Seen,
+    ) -> Result<FlowVersionFile, HostError> {
+        self.write_while(id, version, text, mode, folder, Some(seen), &|| {})
+    }
+
+    /// Refuses when the flow's folder is not as it was `seen`.
+    fn is_as_seen(&self, id: &str, seen: &Seen) -> Result<(), HostError> {
+        let dir = match self.folders.iter().find(|f| self.has(f, id)) {
+            Some(f) => f.path.join(id),
+            None => PathBuf::new(),
+        };
+        let now = if dir.as_os_str().is_empty() {
+            vec![]
+        } else {
+            self.versions_in(&flows::folder_inside(&self.root, &dir, false)?)?
+                .0
+        };
+        let same = |(_, name): &(String, String)| {
+            let path = dir.join(name);
+            let file = published::slashed(&path);
+            let was = seen.files.iter().find(|f| f.file == file);
+            was.is_some_and(|f| match &f.text {
+                Some(text) => flows::read_file(&self.root, &path).is_ok_and(|t| t == *text),
+                None => true,
+            })
+        };
+        if now.len() == seen.files.len()
+            && now.iter().all(same)
+            && published::revision(&self.root).ok() == seen.revision
+        {
+            return Ok(());
+        }
+        Err(HostError::new(
+            ErrorKind::FolderChanged,
+            format!("the files of {id} changed while it was saved"),
+        ))
     }
 
     /// `meanwhile` is for the tests: it runs between the first question and the last.
+    #[allow(clippy::too_many_arguments)]
     fn write_while(
         &self,
         id: &str,
@@ -693,8 +758,12 @@ impl Place {
         text: &str,
         mode: WriteMode,
         folder: Option<&str>,
+        seen: Option<&Seen>,
         meanwhile: &dyn Fn(),
     ) -> Result<FlowVersionFile, HostError> {
+        // One at a time: what one write finds in the folder stays true until it has written.
+        static WRITING: Mutex<()> = Mutex::new(());
+        let _one = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
         let w = Writing {
             id,
             version,
@@ -705,6 +774,7 @@ impl Place {
         self.may_write(&first, &w)?;
         let path = flows::write_file(&self.root, &w.file, text, mode, &|| {
             meanwhile();
+            seen.map_or(Ok(()), |s| self.is_as_seen(id, s))?;
             let now = published::revision(&self.root).ok();
             if now.is_some() && now.as_ref() == first.as_ref().ok().map(|m| &m.revision) {
                 return Ok(());
@@ -805,8 +875,29 @@ mod tests {
             mode: WriteMode,
             meanwhile: &dyn Fn(),
         ) -> Result<FlowVersionFile, HostError> {
+            self.write_as_read(version, mode, None, meanwhile)
+        }
+        fn write_as_read(
+            &self,
+            version: &str,
+            mode: WriteMode,
+            seen: Option<&Seen>,
+            meanwhile: &dyn Fn(),
+        ) -> Result<FlowVersionFile, HostError> {
             let place = of("lite", Some(&self.0), None).unwrap();
-            place.write_while("sample-pack", version, "mine", mode, None, meanwhile)
+            place.write_while("sample-pack", version, "mine", mode, None, seen, meanwhile)
+        }
+        /// The pack's folder as the page read it, with the text of each file that is not published.
+        fn seen(&self) -> Seen {
+            let file = |name: String| SeenFile {
+                text: (name != "1.0.0.json")
+                    .then(|| fs::read_to_string(self.pack(&name[..name.len() - 5])).unwrap()),
+                file: format!("lite/sample-pack/{name}"),
+            };
+            Seen {
+                revision: published::revision(&self.0).ok(),
+                files: self.names().into_iter().map(file).collect(),
+            }
         }
     }
     impl Drop for Checkout {
@@ -847,6 +938,42 @@ mod tests {
         let e = c.write("1.2.0", WriteMode::Replace, &gone).unwrap_err();
         assert_eq!(e.kind, ErrorKind::PublishedUnknown, "{e}");
         assert_eq!(c.temporary(), 0);
+    }
+
+    /// The page counted a new version among the files it read: one that came in since, at whatever
+    /// moment, makes the count wrong, and nothing is written.
+    #[test]
+    fn writes_only_into_a_folder_that_is_as_it_was_read() {
+        let c = Checkout::new("seen");
+        fs::write(c.pack("1.1.0"), "draft").unwrap();
+        let seen = c.seen();
+        let refused = |meanwhile: &dyn Fn(), version: &str, mode| {
+            let e = c.write_as_read(version, mode, Some(&seen), meanwhile);
+            assert_eq!(e.unwrap_err().kind, ErrorKind::FolderChanged);
+            assert_eq!(c.temporary(), 0);
+        };
+        let theirs = || fs::write(c.pack("1.1.1"), "theirs").unwrap();
+        refused(&theirs, "1.2.0", WriteMode::Create);
+        assert_eq!(c.names(), ["1.0.0.json", "1.1.0.json", "1.1.1.json"]);
+        refused(&|| {}, "1.1.0", WriteMode::Replace);
+        fs::remove_file(c.pack("1.1.1")).unwrap();
+
+        // Another text of a file that was read, or no file.
+        let changed = || fs::write(c.pack("1.1.0"), "other").unwrap();
+        refused(&changed, "1.1.0", WriteMode::Replace);
+        assert_eq!(fs::read_to_string(c.pack("1.1.0")).unwrap(), "other");
+        let gone = || fs::remove_file(c.pack("1.1.0")).unwrap();
+        refused(&gone, "1.2.0", WriteMode::Create);
+
+        // Or something else was published.
+        fs::write(c.pack("1.1.0"), "draft").unwrap();
+        c.git(&["commit", "-q", "--allow-empty", "-m", "x"]);
+        refused(&|| c.fetch(), "1.2.0", WriteMode::Create);
+
+        let seen = c.seen();
+        c.write_as_read("1.2.0", WriteMode::Create, Some(&seen), &|| {})
+            .unwrap();
+        assert_eq!(c.names(), ["1.0.0.json", "1.1.0.json", "1.2.0.json"]);
     }
 
     /// Anything but a version in a pack's folder fails every later check of the packs.
@@ -971,7 +1098,8 @@ mod tests {
         c.commit();
         fs::remove_dir_all(c.0.join("lite").join("other-pack")).unwrap();
         let fetch = || c.fetch();
-        let e = place.write_while("other-pack", "1.0.0", "x", WriteMode::Create, None, &fetch);
+        let create = WriteMode::Create;
+        let e = place.write_while("other-pack", "1.0.0", "x", create, None, None, &fetch);
         assert_eq!(e.unwrap_err().kind, ErrorKind::Published);
         assert!(!c.0.join("lite").join("other-pack").exists());
     }

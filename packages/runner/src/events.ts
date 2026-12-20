@@ -1,4 +1,4 @@
-import type { SourceId } from "@flow-editor/core";
+import { readValue, type SourceId, TOO_DEEP, tooDeepAt } from "@flow-editor/core";
 import { clientOf } from "./clients/index.ts";
 import { asLabel, asObject, asText } from "./values.ts";
 
@@ -90,9 +90,9 @@ export function parseLine(source: SourceId, text: string, line = 1): ReadLine {
   const bad = (reason: string): ReadLine => ({ kind: "bad", line, text, reason });
   let value: unknown;
   try {
-    value = JSON.parse(text);
+    value = readValue(text);
   } catch {
-    return bad("the line is not JSON");
+    return bad(tooDeepAt(text) === undefined ? "the line is not JSON" : `the line is ${TOO_DEEP}`);
   }
   const raw = asObject(value);
   if (!raw) return bad("the line is not a JSON object");

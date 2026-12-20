@@ -30,6 +30,15 @@ Every screen, dialog and state at 1440×900, with made-up flows. Runs are simula
 - [duplicate.png](duplicate.png): The dialog for a copy of a flow.
 - [save-unknown.png](save-unknown.png): The question before a file is replaced that may be published.
 - [rollback.png](rollback.png): The dialog to go back to an older version.
+- [brain-list.png](brain-list.png): Brain is chosen: its flows are in the sidebar, and none is open.
+- [brain-graph.png](brain-graph.png): A Brain flow in the Graph view.
+- [brain-json.png](brain-json.png): A Brain flow in the JSON view.
+- [brain-split.png](brain-split.png): A Brain flow in the Split view.
+- [brain-step.png](brain-step.png): A step of a Brain flow is selected.
+- [brain-issues.png](brain-issues.png): Two numbers of a Brain step are out of their bounds.
+- [brain-versions-history.png](brain-versions-history.png): Versions: the history of a Brain flow.
+- [brain-versions-compare.png](brain-versions-compare.png): Versions: what changed between two versions of a Brain flow.
+- [brain-versions-callers.png](brain-versions-callers.png): Versions: which flows start a Brain flow.
 - [duplicate-refused.png](duplicate-refused.png): The dialog for a copy says that its id is used already.
 - [duplicate-folder.png](duplicate-folder.png): The dialog for a copy where it can go in one of two folders.
 - [import-folder.png](import-folder.png): After the system's own file window: which folder an imported flow goes in.

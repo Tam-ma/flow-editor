@@ -1,4 +1,4 @@
-import { stableStringify } from "@flow-editor/core";
+import { readValue, stableStringify } from "@flow-editor/core";
 import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 /**
@@ -55,16 +55,26 @@ export function NumberInput(props: {
   min?: number;
   placeholder?: string;
   label?: string;
+  /** How the file writes the number, when that is known: `30.0` is not 30 to every reader. */
+  written?: string | undefined;
 }) {
+  const box = useRef<HTMLInputElement>(null);
+  const { value, written } = props;
+  const shown = value === undefined ? "" : (written ?? String(value));
   const parse = (s: string): { ok: true; value: number | undefined } | { ok: false } => {
     if (s.trim() === "") return props.optional ? { ok: true, value: undefined } : { ok: false };
     const n = Number(s);
     if (!Number.isFinite(n) || (props.integer && !Number.isInteger(n))) return { ok: false };
     return { ok: true, value: n };
   };
-  const [draft, setDraft] = useDraft(props.value, (v) => (v === undefined ? "" : String(v)), parse);
+  const [draft, setDraft] = useDraft(value, () => shown, parse);
+  // The same number may come to be written in another way, but not under the person's hands.
+  useEffect(() => {
+    if (document.activeElement !== box.current) setDraft(shown);
+  }, [shown, setDraft]);
   return (
     <input
+      ref={box}
       id={props.id}
       type="number"
       inputMode="numeric"
@@ -76,14 +86,38 @@ export function NumberInput(props: {
       onChange={(e) => {
         setDraft(e.target.value);
         const p = parse(e.target.value);
-        if (p.ok && p.value !== props.value) props.onChange(p.value);
+        const other = written !== undefined && e.target.value !== written;
+        if (p.ok && (p.value !== value || other)) props.onChange(p.value);
       }}
-      onBlur={() => setDraft(props.value === undefined ? "" : String(props.value))}
+      onBlur={() => setDraft(shown)}
     />
   );
 }
 
-/** A text box written on every keystroke; empty removes the value when `optional`, on blur. */
+const BREAK = /[\r\n]/;
+
+/** Whether the person changed a box since they entered it: passing one changes nothing. */
+function useTyped(leave: () => void) {
+  const typed = useRef(false);
+  return {
+    onFocus: () => {
+      typed.current = false;
+    },
+    typing: () => {
+      typed.current = true;
+    },
+    onBlur: () => {
+      if (typed.current) leave();
+      typed.current = false;
+    },
+  };
+}
+
+/**
+ * A text box written on every keystroke; when `optional`, one that the person emptied takes the
+ * value away on blur. A box of one line would drop the line breaks of a text that has some, so
+ * such a text gets a larger one, for as long as the person is in it.
+ */
 export function TextInput(props: {
   id: string;
   value: string | undefined;
@@ -93,25 +127,57 @@ export function TextInput(props: {
   placeholder?: string;
   label?: string;
   mono?: boolean;
+  /** Offered while typing. */
+  suggest?: readonly string[] | undefined;
 }) {
+  const offered = useId();
+  const { onFocus, typing, onBlur } = useTyped(() => {
+    if (props.optional && props.value === "") props.onChange(undefined);
+  });
+  const lines = BREAK.test(props.value ?? "");
+  const [large, setLarge] = useState(lines);
+  if (lines && !large) setLarge(true);
+  const change = (text: string) => {
+    typing();
+    props.onChange(text);
+  };
   const common = {
     id: props.id,
     "aria-label": props.label,
     value: props.value ?? "",
     placeholder: props.placeholder,
     className: props.mono ? "mono" : undefined,
+    onFocus,
     onBlur: () => {
-      if (props.optional && props.value === "") props.onChange(undefined);
+      onBlur();
+      setLarge(lines);
     },
   };
-  return props.multiline ? (
-    <textarea {...common} rows={4} onChange={(e) => props.onChange(e.target.value)} />
+  return props.multiline || lines || large ? (
+    <textarea {...common} rows={4} onChange={(e) => change(e.target.value)} />
   ) : (
-    <input {...common} type="text" onChange={(e) => props.onChange(e.target.value)} />
+    <>
+      <input
+        {...common}
+        type="text"
+        list={props.suggest ? offered : undefined}
+        onChange={(e) => change(e.target.value)}
+      />
+      {props.suggest ? (
+        <datalist id={offered}>
+          {props.suggest.map((s) => (
+            <option key={s} value={s} />
+          ))}
+        </datalist>
+      ) : null}
+    </>
   );
 }
 
-/** A condition: one line of text, wrapped in a box that grows to show all of it. */
+/**
+ * A condition: one line of text, wrapped in a box that grows to show all of it. One that has line
+ * breaks in the file keeps them.
+ */
 export function ConditionInput(props: {
   id: string;
   value: string | undefined;
@@ -122,6 +188,10 @@ export function ConditionInput(props: {
 }) {
   const ref = useRef<HTMLTextAreaElement>(null);
   const value = props.value ?? "";
+  const lines = BREAK.test(value);
+  const { onFocus, typing, onBlur } = useTyped(() => {
+    if (props.optional && props.value === "") props.onChange(undefined);
+  });
   // biome-ignore lint/correctness/useExhaustiveDependencies: grows with the text
   useLayoutEffect(() => {
     const el = ref.current;
@@ -152,18 +222,38 @@ export function ConditionInput(props: {
       placeholder={props.placeholder}
       value={value}
       onKeyDown={(e) => {
-        if (e.key === "Enter") e.preventDefault();
+        if (e.key === "Enter" && !lines) e.preventDefault();
       }}
-      onChange={(e) => props.onChange(e.target.value.replace(/\s*[\r\n]+\s*/g, " "))}
-      onBlur={() => {
-        if (props.optional && props.value === "") props.onChange(undefined);
+      onFocus={onFocus}
+      onChange={(e) => {
+        typing();
+        const text = e.target.value;
+        props.onChange(lines ? text : text.replace(/\s*[\r\n]+\s*/g, " "));
       }}
+      onBlur={onBlur}
     />
   );
 }
 
-/** A list of strings, one per line. */
+const texts = (v: unknown): v is string[] =>
+  Array.isArray(v) && v.every((x) => typeof x === "string");
+
+/** A list of strings, one per line; as JSON when lines would show another list. */
 export function LinesInput(props: {
+  id: string;
+  value: unknown;
+  onChange: (v: unknown) => void;
+  label?: string;
+}) {
+  const value = props.value ?? [];
+  return texts(value) && value.every((x) => x.trim() !== "" && !BREAK.test(x)) ? (
+    <LinesBox {...props} value={value} />
+  ) : (
+    <JsonInput {...props} />
+  );
+}
+
+function LinesBox(props: {
   id: string;
   value: string[];
   onChange: (v: string[]) => void;
@@ -200,7 +290,7 @@ export function JsonInput(props: {
 }) {
   const parse = (s: string): { ok: true; value: unknown } | { ok: false } => {
     try {
-      return { ok: true, value: JSON.parse(s) };
+      return { ok: true, value: readValue(s) };
     } catch {
       return { ok: false };
     }
@@ -264,15 +354,34 @@ const splitList = (s: string) =>
 
 /**
  * A comma-separated list of names. What is typed stays as typed (commas and all) and is split
- * into the list when the box loses focus or on Enter; the box then shows the list as kept.
+ * into the list when the box loses focus or on Enter; the box then shows the list as kept. A list
+ * with a name that commas cannot show is there as JSON.
  */
-export function ListInput(props: {
+export function ListInput(props: ListProps) {
+  const { id, label, value, onCommit } = props;
+  const shown = splitList(value.join(", "));
+  if (shown.length === value.length && shown.every((x, i) => x === value[i])) {
+    return <ListBox {...props} />;
+  }
+  return (
+    <JsonInput
+      id={id}
+      {...(label === undefined ? {} : { label })}
+      value={value}
+      onChange={(v) => texts(v) && onCommit(v)}
+    />
+  );
+}
+
+interface ListProps {
   id: string;
   value: string[];
   onCommit: (v: string[]) => void;
   placeholder?: string;
   label?: string;
-}) {
+}
+
+function ListBox(props: ListProps) {
   const shown = props.value.join(", ");
   const [draft, setDraft] = useState(shown);
   const [editing, setEditing] = useState(false);
@@ -281,6 +390,7 @@ export function ListInput(props: {
   }, [shown, editing]);
   const commit = () => {
     setEditing(false);
+    if (draft === shown) return;
     const list = splitList(draft);
     if (stableStringify(list) !== stableStringify(props.value)) props.onCommit(list);
     setDraft(list.join(", "));

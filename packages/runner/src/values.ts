@@ -1,4 +1,5 @@
 /** Reading values nobody vouches for: what is not of the type asked for is left out. */
+import { readValue } from "@flow-editor/core";
 
 export const asObject = (v: unknown): Record<string, unknown> | undefined =>
   v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
@@ -13,7 +14,7 @@ export const asLabel = (v: unknown): string | undefined =>
 /** A value that is JSON in a text, or undefined. */
 export function parsed(text: string): unknown {
   try {
-    return JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+    return readValue(text);
   } catch {
     return undefined;
   }

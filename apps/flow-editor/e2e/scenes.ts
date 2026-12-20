@@ -1,4 +1,5 @@
 import { expect, type Page } from "@playwright/test";
+import { openBuild } from "./brain.ts";
 import {
   changedReview,
   crowded,
@@ -112,6 +113,12 @@ async function playbook(page: Page) {
   await page.getByTestId("source-lite").click();
   await page.getByTestId("part-paper-plane").click();
   await expect(page.getByTestId("flow-id")).toContainText("paper-plane");
+}
+
+/** The Brain flow whose newest version is not published. */
+async function build(page: Page, tab: "graph" | "split" | "json" = "graph") {
+  await openBuild(page);
+  await page.getByTestId(`tab-${tab}`).click();
 }
 
 /** What the sample has of each kind of step. */
@@ -313,6 +320,80 @@ export const SCENES: Scene[] = [
       await dialog(page);
     },
     still: true,
+  },
+  {
+    name: "brain-list",
+    says: "Brain is chosen: its flows are in the sidebar, and none is open.",
+    go: async (page) => {
+      await page.goto("/");
+      await page.getByTestId("source-brain").click();
+      await expect(page.getByTestId("flow-sample-check")).toBeVisible();
+    },
+  },
+  {
+    name: "brain-graph",
+    says: "A Brain flow in the Graph view.",
+    go: async (page) => {
+      await build(page);
+      await expect(page.getByTestId("node-Begin")).toBeVisible();
+    },
+  },
+  {
+    name: "brain-json",
+    says: "A Brain flow in the JSON view.",
+    go: (page) => build(page, "json"),
+  },
+  {
+    name: "brain-split",
+    says: "A Brain flow in the Split view.",
+    go: (page) => build(page, "split"),
+  },
+  {
+    name: "brain-step",
+    says: "A step of a Brain flow is selected.",
+    go: async (page) => {
+      await build(page);
+      await page.getByTestId("step-item-Record").click();
+    },
+  },
+  {
+    name: "brain-issues",
+    says: "Two numbers of a Brain step are out of their bounds.",
+    go: async (page) => {
+      await build(page);
+      await page.getByTestId("step-item-Begin").click();
+      await page.getByLabel("maxSteps", { exact: true }).fill("500");
+      await page.getByLabel("retriesJson", { exact: true }).fill('{"compile":9,"test":1}');
+      await expect(page.getByTestId("issue-counts")).toHaveText("2 errors · 0 warnings");
+    },
+  },
+  {
+    name: "brain-versions-history",
+    says: "Versions: the history of a Brain flow.",
+    go: async (page) => {
+      await openBuild(page);
+      await versionsPage(page, "history");
+    },
+  },
+  {
+    name: "brain-versions-compare",
+    says: "Versions: what changed between two versions of a Brain flow.",
+    go: async (page) => {
+      await openBuild(page);
+      await versionsPage(page, "history");
+      await page.getByRole("button", { name: "What changed in 1.1.0" }).click();
+      await expect(page.getByTestId("verdict")).toBeVisible();
+    },
+  },
+  {
+    name: "brain-versions-callers",
+    says: "Versions: which flows start a Brain flow.",
+    go: async (page) => {
+      await openBuild(page);
+      await openFlow(page, "sample-check");
+      await versionsPage(page, "callers");
+      await expect(page.getByTestId("caller-brain-sample-build")).toBeVisible();
+    },
   },
   // ---------- the states of the above ----------
   {
