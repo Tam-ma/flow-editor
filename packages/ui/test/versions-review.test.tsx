@@ -216,6 +216,17 @@ describe("saving", () => {
     expect(host.files.get(`${CRAFT}/1.1.1.json`)).toBe(FILES[`${CRAFT}/1.1.1.json`]);
   });
 
+  it("says the same as the issues when a draft comes before the new version", async () => {
+    await craft("album");
+    choose("version-select", "1.1.0");
+    await waitFor(() => expect(screen.getByTestId("published-note")).toBeTruthy());
+    click("new-version");
+    await waitFor(() => expect(openVersion()).toContain("1.0.2"));
+    // The draft 1.1.1 has another album 1.0.1, so going back to the old one is a new version.
+    expect(screen.getByTestId("issues").textContent).not.toContain("keep version");
+    expect(textOf(screen.getByTestId("issue-counts"))).toContain("0 errors");
+  });
+
   it("says when it could not check the version against all of them", async () => {
     const host = seeded({ files: { [`${TIDY}/1.1.2.json`]: "{ not json" } });
     await tidy(host);

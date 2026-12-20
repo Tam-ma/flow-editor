@@ -7,6 +7,7 @@ import {
   pinnedCatalog,
   removeStage,
   setWorkflowField,
+  validatePack,
 } from "../src/index.ts";
 import { packText } from "./helpers.ts";
 
@@ -98,5 +99,39 @@ describe("raising a pack's versions", () => {
       { files: [file(shipped)], catalog: pinnedCatalog, taken: ["1.1.2-rc.1"] },
     );
     expect(above?.version).toBe("1.1.2");
+  });
+});
+
+describe("the version rules, with a draft in the checkout that is not published", () => {
+  const first = shipped.workflows[0]!.workflow_id;
+  const worded = (words: string) => setWorkflowField(shipped, first, ["title"], words);
+  const draft = raise(worded("Other words"))!.doc;
+  const ctx = {
+    catalog: pinnedCatalog,
+    shipped: packText["1.1.1"],
+    published: [shipped],
+    unpublished: [draft],
+  };
+  const rules = ["needless-bump", "bump-too-small", "workflow-version-reused", "duplicate"];
+  const found = (doc: LitePack) => {
+    const text = `${JSON.stringify(doc, null, 2)}\n`;
+    const whole = validatePack(text, ctx).map((i) => i.message.split(":")[0]!);
+    const one = liteAdapter(0).checkVersion!(doc, shipped, ctx).map(
+      (i) => i.message.split(":")[0]!,
+    );
+    return [whole, one].map((all) => all.filter((c) => rules.includes(c)));
+  };
+
+  it("say what raising says of a version after it", () => {
+    const back = raise(shipped, [file(shipped), file(draft, false)])!.doc;
+    // The draft has a version of the playbook that the old words come after.
+    expect(versions(back)[first]).not.toBe(versions(shipped)[first]);
+    expect(found(back)).toEqual([[], []]);
+  });
+
+  it("find the draft's version of a playbook with other content", () => {
+    const other = { ...worded("Yet other words"), version: "1.1.3" } as LitePack;
+    const clash = setWorkflowField(other, first, ["version"], versions(draft)[first]);
+    for (const codes of found(clash)) expect(codes).toContain("workflow-version-reused");
   });
 });
