@@ -1,37 +1,10 @@
+@import "./colors.css";
 @import "./versions/versions.css";
 
 :root {
-  --bg: #f3f5f8;
-  --panel: #ffffff;
-  --line: #e1e6ee;
-  --line-strong: #cfd6e2;
-  --text: #182030;
-  --muted: #5a6577;
-  --faint: #8a94a6;
-  --accent: #3b5bdb;
-  --accent-soft: #e8edff;
-  --danger: #c92a2a;
-  --danger-soft: #fff0f0;
-  --warn: #a35f00;
-  --warn-soft: #fff6e0;
-  --ok: #2b8a3e;
-  --ok-soft: #ebfbee;
-  --side: #151b26;
-  --side-2: #1d2533;
-  --side-line: #2a3446;
-  --side-text: #e5e9f0;
-  --side-muted: #9aa5b8;
   --mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
   --sans: Inter, "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-  --k-action: #4263eb;
-  --k-branch: #0b8ad9;
-  --k-parallel: #0f9d8a;
-  --k-join: #0f766e;
-  --k-call: #7c4dff;
-  --k-loop: #e8590c;
-  --k-wait: #c08a00;
-  --k-gate: #d6336c;
-  --k-outcome: #2f9e44;
+  scrollbar-color: var(--thumb) transparent;
 }
 
 * {
@@ -88,7 +61,7 @@ textarea {
 }
 
 button {
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--control);
   background: var(--panel);
   border-radius: 6px;
   padding: 5px 10px;
@@ -98,38 +71,33 @@ button {
 }
 
 button:hover:not(:disabled) {
-  border-color: #b3bdcc;
-  background: #f8f9fb;
-}
-
-button:disabled {
-  opacity: 0.45;
-  cursor: default;
+  border-color: var(--control-hover);
+  background: var(--hover);
 }
 
 button.primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
+  background: var(--accent-fill);
+  border-color: var(--accent-fill);
+  color: var(--on-fill);
   font-weight: 600;
   padding: 5px 16px;
 }
 
 button.primary:hover:not(:disabled) {
-  background: #3049b8;
-  border-color: #3049b8;
+  background: var(--accent-fill-hover);
+  border-color: var(--accent);
 }
 
 button.accent {
   background: var(--accent-soft);
-  border-color: #c5d0fa;
-  color: #2a44b0;
+  border-color: var(--accent-control);
+  color: var(--accent-text);
   font-weight: 600;
 }
 
 button.danger {
   color: var(--danger);
-  border-color: #f0c4c4;
+  border-color: var(--danger-control);
 }
 
 button.link {
@@ -147,10 +115,10 @@ input:not([type]),
 select,
 textarea {
   width: 100%;
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--control);
   border-radius: 6px;
   padding: 5px 8px;
-  background: #fff;
+  background: var(--field);
   min-width: 0;
 }
 
@@ -159,17 +127,143 @@ textarea {
   line-height: 1.45;
 }
 
+/* Out of use, and still to be read: grey, never faint. */
+button:disabled,
+button.primary:disabled,
+button.accent:disabled,
+button.danger:disabled,
+input[type]:disabled,
+input:disabled,
+select:disabled,
+textarea:disabled {
+  background: var(--sunken);
+  border-color: var(--control);
+  color: var(--off);
+  -webkit-text-fill-color: currentcolor;
+  opacity: 1;
+  cursor: default;
+}
+
+.zoom button:disabled,
+button.link:disabled,
+.step .step-id:disabled,
+.step .breakpoint:disabled {
+  background: none;
+}
+
+::placeholder {
+  color: var(--faint);
+  opacity: 1;
+}
+
+:disabled::placeholder {
+  color: var(--off);
+}
+
+/* Drawn here, as the system's own are too faint when they are out of use. */
+input[type="checkbox"],
+input[type="radio"] {
+  appearance: none;
+  flex: none;
+  display: grid;
+  place-content: center;
+  width: 14px;
+  height: 14px;
+  margin: 3px;
+  border: 1px solid var(--control);
+  border-radius: 3px;
+  background: var(--field);
+}
+
+input[type="radio"] {
+  border-radius: 50%;
+}
+
+input[type="checkbox"]:checked,
+input[type="radio"]:checked {
+  border-color: var(--accent-fill);
+  background: var(--accent-fill);
+}
+
+input[type="checkbox"]:checked:disabled,
+input[type="radio"]:checked:disabled {
+  border-color: var(--off);
+  background: var(--off);
+}
+
+input[type="checkbox"]:checked::before,
+input[type="radio"]:checked::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  background: var(--on-fill);
+  clip-path: polygon(14% 47%, 4% 57%, 38% 90%, 96% 22%, 86% 12%, 38% 68%);
+}
+
+input[type="radio"]:checked::before {
+  width: 6px;
+  height: 6px;
+  clip-path: circle(50%);
+}
+
+input:checked:disabled::before {
+  background: var(--panel);
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 0;
+}
+
 input:focus,
 select:focus,
 textarea:focus,
 button:focus-visible {
-  outline: 2px solid #a5b6f5;
+  outline: 2px solid var(--focus);
   outline-offset: 0;
   border-color: var(--accent);
 }
 
+/* On a filled button the ring stands off it, or it would be blue on blue. */
+button.primary:focus-visible,
+input[type="checkbox"]:focus-visible,
+input[type="radio"]:focus-visible {
+  outline-offset: 2px;
+}
+
 textarea.bad {
   border-color: var(--danger);
+}
+
+/* Buttons without an edge of their own show one under the pointer, as a change of grey alone is
+   hard to see. */
+.tabs .tab:hover:not(.active),
+.zoom button:hover:not(:disabled),
+.menu .menu-item:hover,
+.issue-list .issue:hover,
+.run-steps li > button:hover:not(:disabled),
+.v-left .ch-pick:hover {
+  background: var(--hover);
+  box-shadow: inset 0 0 0 1px var(--control);
+}
+
+/* These reach the edge of what scrolls them: a ring around them would be cut off. */
+.source-button:focus-visible,
+.flow-item:focus-visible,
+.part-item:focus-visible,
+.step-item:focus-visible,
+.menu-item:focus-visible,
+.issue:focus-visible,
+.tab:focus-visible,
+.zoom button:focus-visible,
+.side-tabs button:focus-visible,
+.run-tabs button:focus-visible,
+.run-steps li > button:focus-visible,
+.run-log summary:focus-visible,
+.v-page:focus-visible,
+.ch-pick:focus-visible,
+.td-fold:focus-visible {
+  outline-offset: -2px;
 }
 
 /* ---------- window ---------- */
@@ -200,12 +294,14 @@ textarea.bad {
 /* ---------- sidebar ---------- */
 
 .sidebar {
+  color-scheme: dark;
+  scrollbar-color: var(--side-thumb) transparent;
   background: var(--side);
   color: var(--side-text);
   display: flex;
   flex-direction: column;
   min-height: 0;
-  border-right: 1px solid #0c1018;
+  border-right: 1px solid var(--side-edge);
 }
 
 .brand {
@@ -227,9 +323,45 @@ textarea.bad {
   width: 24px;
   height: 24px;
   border-radius: 6px;
-  background: linear-gradient(135deg, #4c6ef5, #7c4dff);
-  color: #fff;
+  background: linear-gradient(135deg, var(--brand-a), var(--brand-b));
+  color: var(--on-fill);
   font-size: 14px;
+}
+
+.brand-name {
+  flex: 1;
+  white-space: nowrap;
+}
+
+.mode-pick {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-right: -6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--side-muted);
+}
+
+.mode-pick:hover {
+  border-color: var(--side-control);
+  background: var(--side-2);
+  color: var(--side-text);
+}
+
+.mode-pick:focus-within {
+  outline: 2px solid var(--side-focus);
+}
+
+/* The list is over its picture, and not seen until it opens. */
+.mode-pick select {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
 }
 
 .side-section {
@@ -268,18 +400,25 @@ textarea.bad {
   text-align: left;
 }
 
-.sidebar button:hover:not(:disabled) {
+.sidebar button:hover:not(:disabled, .open, .active) {
   background: var(--side-2);
-  border-color: transparent;
+  border-color: var(--side-control);
+}
+
+.sidebar button:is(.open, .active):hover,
+.step-item.selected:hover {
+  background: var(--side-open);
+  border-color: var(--side-focus);
 }
 
 .source-button.active {
-  background: #26314a;
-  border-color: #34426a;
+  background: var(--side-open);
+  border-color: var(--side-open-line);
 }
 
-.source-button:disabled {
-  opacity: 1;
+.sidebar .source-button:disabled {
+  background: none;
+  border-color: transparent;
   color: var(--side-muted);
 }
 
@@ -290,7 +429,7 @@ textarea.bad {
 
 .not-yet {
   font-size: 10.5px;
-  border: 1px solid var(--side-line);
+  border: 1px solid var(--side-control);
   border-radius: 10px;
   padding: 0 7px;
   color: var(--side-muted);
@@ -325,7 +464,7 @@ textarea.bad {
 
 .checkout button {
   background: var(--side-2);
-  border-color: var(--side-line);
+  border-color: var(--side-control);
   color: var(--side-text);
   font-size: 12px;
   padding: 3px 9px;
@@ -350,13 +489,18 @@ textarea.bad {
 
 .sidebar input.filter {
   background: var(--side-2);
-  border-color: var(--side-line);
+  border-color: var(--side-control);
   color: var(--side-text);
   margin-bottom: 8px;
 }
 
-.filter::placeholder {
+.sidebar .filter::placeholder {
   color: var(--side-muted);
+}
+
+.sidebar :focus-visible,
+.sidebar input.filter:focus {
+  outline-color: var(--side-focus);
 }
 
 .flow-list,
@@ -390,8 +534,8 @@ textarea.bad {
 }
 
 .flow-item.open {
-  background: #26314a;
-  border-color: #34426a;
+  background: var(--side-open);
+  border-color: var(--side-open-line);
 }
 
 .flow-title {
@@ -426,7 +570,7 @@ textarea.bad {
 /* It goes on a line of its own rather than be cut off. */
 .flow-state {
   flex: none;
-  border: 1px solid #5a6b94;
+  border: 1px solid var(--side-control);
   border-radius: 4px;
   padding: 0 5px;
   color: var(--side-text);
@@ -468,8 +612,8 @@ textarea.bad {
 }
 
 .part-item.open {
-  background: #26314a;
-  border-color: #34426a;
+  background: var(--side-open);
+  border-color: var(--side-open-line);
 }
 
 .part-title {
@@ -480,8 +624,8 @@ textarea.bad {
   margin: 0 0 8px;
   padding: 6px 8px;
   border-radius: 6px;
-  background: #3a2a14;
-  color: #ffd591;
+  background: var(--side-warn-soft);
+  color: var(--side-warn);
   font-size: 11.5px;
   overflow-wrap: anywhere;
 }
@@ -490,7 +634,7 @@ textarea.bad {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #fab005;
+  background: var(--unsaved);
   flex: none;
 }
 
@@ -514,21 +658,22 @@ textarea.bad {
   font-size: 12.5px;
 }
 
-.step-item:hover {
+.step-item:hover:not(.selected) {
   background: var(--side-2);
+  border-color: var(--side-control);
 }
 
 .step-item.selected {
-  background: #26314a;
-  border-color: #34426a;
+  background: var(--side-open);
+  border-color: var(--side-open-line);
 }
 
 .step-item.drop {
-  border-top: 2px solid #748ffc;
+  border-top: 2px solid var(--side-drop);
 }
 
 .grip {
-  color: #5d687c;
+  color: var(--side-muted);
   cursor: grab;
   font-size: 11px;
 }
@@ -540,37 +685,37 @@ textarea.bad {
 
 .step-glyph.k-action,
 .menu-glyph.k-action {
-  color: #91a7ff;
+  color: var(--g-action);
 }
 .step-glyph.k-branch,
 .menu-glyph.k-branch {
-  color: #4dabf7;
+  color: var(--g-branch);
 }
 .step-glyph.k-call,
 .menu-glyph.k-call {
-  color: #b197fc;
+  color: var(--g-call);
 }
 .step-glyph.k-loop,
 .menu-glyph.k-loop {
-  color: #ff922b;
+  color: var(--g-loop);
 }
 .step-glyph.k-wait,
 .menu-glyph.k-wait {
-  color: #fcc419;
+  color: var(--g-wait);
 }
 .step-glyph.k-gate,
 .menu-glyph.k-gate {
-  color: #f783ac;
+  color: var(--g-gate);
 }
 .step-glyph.k-outcome,
 .menu-glyph.k-outcome {
-  color: #69db7c;
+  color: var(--g-outcome);
 }
 .step-glyph.k-parallel,
 .step-glyph.k-join,
 .menu-glyph.k-parallel,
 .menu-glyph.k-join {
-  color: #38d9a9;
+  color: var(--g-parallel);
 }
 
 /* ---------- top bar ---------- */
@@ -640,10 +785,10 @@ textarea.bad {
 }
 
 .version {
-  background: #eef1f6;
+  background: var(--sunken);
   border-radius: 4px;
   padding: 0 6px;
-  color: #36425a;
+  color: var(--text-2);
 }
 
 .title-meta > .version-select {
@@ -670,12 +815,12 @@ textarea.bad {
 
 .tag.published {
   background: var(--ok-soft);
-  color: #1e6b30;
+  color: var(--ok-text);
 }
 
 .tag.new {
   background: var(--accent-soft);
-  color: #2a44b0;
+  color: var(--accent-text);
 }
 
 .toolbar {
@@ -742,15 +887,15 @@ textarea.bad {
 }
 
 .banner.stub {
-  background: #fff8e6;
-  color: #6b4a00;
-  border-bottom-color: #f5e2b0;
+  background: var(--warn-soft);
+  color: var(--warn-text);
+  border-bottom-color: var(--warn-line);
 }
 
 .banner.stub strong {
   flex: none;
-  background: #f8d775;
-  color: #4d3500;
+  background: var(--warn-strong);
+  color: var(--warn-text);
   border-radius: 4px;
   padding: 1px 7px;
   font-size: 11px;
@@ -762,13 +907,13 @@ textarea.bad {
   align-items: flex-start;
   background: var(--danger-soft);
   color: var(--danger);
-  border-bottom-color: #f3c7c7;
+  border-bottom-color: var(--danger-line);
 }
 
 .banner.contract-error strong {
   flex: none;
-  background: var(--danger);
-  color: #fff;
+  background: var(--danger-fill);
+  color: var(--on-fill);
   border-radius: 4px;
   padding: 1px 7px;
   font-size: 11px;
@@ -795,7 +940,7 @@ textarea.bad {
 
 .banner.note.ok {
   background: var(--ok-soft);
-  color: #1e6b30;
+  color: var(--ok-text);
 }
 
 .banner.note.warn {
@@ -814,14 +959,14 @@ textarea.bad {
 
 .banner.info {
   background: var(--accent-soft);
-  color: #233a9e;
-  border-bottom-color: #cfd8fb;
+  color: var(--accent-text);
+  border-bottom-color: var(--accent-line);
 }
 
 .banner.warn {
   background: var(--warn-soft);
-  color: #6b4a00;
-  border-bottom-color: #f5e2b0;
+  color: var(--warn-text);
+  border-bottom-color: var(--warn-line);
 }
 
 .banner.info > span,
@@ -872,7 +1017,7 @@ textarea.bad {
   padding: 0;
   display: flex;
   align-items: center;
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--control);
   border-radius: 6px;
 }
 
@@ -911,7 +1056,7 @@ textarea.bad {
 
 .tabs {
   display: flex;
-  background: #eef1f6;
+  background: var(--sunken);
   border-radius: 7px;
   padding: 2px;
 }
@@ -926,25 +1071,23 @@ textarea.bad {
 }
 
 .tab.active {
-  background: #fff;
+  background: var(--tab);
   color: var(--text);
-  box-shadow: 0 1px 2px rgb(16 24 40 / 0.12);
+  box-shadow:
+    inset 0 0 0 1px var(--control),
+    0 1px 2px var(--shade-1);
 }
 
-.tabs .tab:hover:not(.active) {
-  background: rgb(255 255 255 / 0.5);
-}
-
-/* While the JSON does not parse the graph and inspector show the last good version, read-only. */
-.graph.stale .react-flow__node,
-.graph.stale .react-flow__edge {
-  opacity: 0.5;
+/* While the JSON does not parse the graph and inspector show the last good version, read-only:
+   without its colours, and as clear as before. */
+.graph.stale .react-flow__viewport {
+  filter: grayscale(1);
 }
 
 .stale-banner {
   margin: 12px 16px 0;
   padding: 10px 12px;
-  border: 1px solid #f3c7c7;
+  border: 1px solid var(--danger-line);
   border-radius: 8px;
   background: var(--danger-soft);
   color: var(--danger);
@@ -962,10 +1105,6 @@ textarea.bad {
   min-width: 0;
 }
 
-.inspector-body:disabled {
-  opacity: 0.6;
-}
-
 .malformed {
   font-size: 12px;
   color: var(--warn);
@@ -979,7 +1118,7 @@ textarea.bad {
   font-size: 11.5px;
   color: var(--danger);
   background: var(--danger-soft);
-  border: 1px solid #f3c7c7;
+  border: 1px solid var(--danger-line);
   border-radius: 12px;
   padding: 2px 9px;
 }
@@ -1064,7 +1203,7 @@ textarea.bad {
   padding: 6px 12px;
   background: var(--danger-soft);
   color: var(--danger);
-  border-bottom: 1px solid #f3c7c7;
+  border-bottom: 1px solid var(--danger-line);
   font-size: 12px;
 }
 
@@ -1092,7 +1231,7 @@ textarea.bad {
 }
 
 .json {
-  background: #fff;
+  background: var(--code);
   overflow: hidden;
 }
 
@@ -1125,10 +1264,10 @@ textarea.bad {
   top: calc(100% + 6px);
   z-index: 20;
   width: 280px;
-  background: #fff;
+  background: var(--raised);
   border: 1px solid var(--line-strong);
   border-radius: 10px;
-  box-shadow: 0 12px 32px rgb(16 24 40 / 0.18);
+  box-shadow: 0 12px 32px var(--shade-2);
   padding: 6px;
 }
 
@@ -1152,17 +1291,13 @@ textarea.bad {
   background: none;
 }
 
-.menu .menu-item:hover {
-  background: #f1f4fb;
-}
-
 .menu-glyph {
   width: 26px;
   height: 26px;
   border-radius: 6px;
   display: grid;
   place-items: center;
-  background: #1d2533;
+  background: var(--glyph);
   flex: none;
 }
 
@@ -1183,18 +1318,22 @@ textarea.bad {
 /* ---------- graph ---------- */
 
 .react-flow {
-  background: #f7f8fb;
+  background: var(--graph);
+  --xy-connectionline-stroke: var(--accent);
+  --xy-connectionline-stroke-width: 2;
+  --xy-selection-background-color: var(--glow);
+  --xy-selection-border: 1px dotted var(--accent);
 }
 
 .step {
   width: 220px;
   height: 66px;
-  background: #fff;
-  border: 1px solid var(--line-strong);
+  background: var(--node);
+  border: 1px solid var(--control);
   border-left: 4px solid var(--kc, var(--k-action));
   border-radius: 8px;
   padding: 5px 10px 0 10px;
-  box-shadow: 0 1px 3px rgb(16 24 40 / 0.08);
+  box-shadow: 0 1px 3px var(--shade-1);
   display: flex;
   flex-direction: column;
   cursor: pointer;
@@ -1233,20 +1372,20 @@ textarea.bad {
 .step.selected {
   box-shadow:
     0 0 0 calc(2px * var(--grow)) var(--accent),
-    0 6px 18px rgb(59 91 219 / 0.22);
+    0 6px 18px var(--glow);
 }
 
 .step.has-errors {
-  border-color: #e8a0a0;
+  border-color: var(--danger);
   border-left-color: var(--kc);
-  background: linear-gradient(#fff, #fff) padding-box;
-  box-shadow: 0 0 0 1px #f1b5b5;
+  background: linear-gradient(var(--node), var(--node)) padding-box;
+  box-shadow: 0 0 0 1px var(--danger);
 }
 
 .step.has-errors.selected {
   box-shadow:
     0 0 0 calc(2px * var(--grow)) var(--accent),
-    0 0 0 calc(4px * var(--grow)) #f6c6c6;
+    0 0 0 calc(4px * var(--grow)) var(--danger);
 }
 
 /* Small on screen: the name alone, then a plain shape in the colour of its kind. */
@@ -1259,7 +1398,7 @@ textarea.bad {
 .step.shape {
   padding: 0;
   border-color: var(--kc);
-  background: color-mix(in srgb, var(--kc) 30%, #fff);
+  background: color-mix(in srgb, var(--kc) 30%, var(--node));
 }
 
 .step.name.has-errors:not(.selected),
@@ -1269,7 +1408,7 @@ textarea.bad {
 
 .step.name.has-warnings:not(.selected),
 .step.shape.has-warnings:not(.selected) {
-  box-shadow: 0 0 0 calc(2px * var(--grow)) #f59f00;
+  box-shadow: 0 0 0 calc(2px * var(--grow)) var(--warn-fill);
 }
 
 .step.shape .step-line,
@@ -1278,6 +1417,7 @@ textarea.bad {
 }
 
 /* Too small for its ports to be told apart: routes are drawn by zooming in, or in the inspector. */
+.step.shape .in-handle,
 .step.shape .port {
   visibility: hidden;
 }
@@ -1310,13 +1450,13 @@ textarea.bad {
 }
 
 .step-flag.error {
-  background: var(--danger);
-  color: #fff;
+  background: var(--danger-fill);
+  color: var(--on-fill);
 }
 
 .step-flag.warning {
-  background: #f59f00;
-  color: #2b1d00;
+  background: var(--warn-fill);
+  color: var(--on-warn);
 }
 
 .step-line {
@@ -1380,9 +1520,9 @@ textarea.bad {
   font-size: var(--port);
   font-weight: 600;
   line-height: 1.35;
-  color: #4a5568;
-  background: #fff;
-  border: 1px solid #d5dbe5;
+  color: var(--muted);
+  background: var(--raised);
+  border: 1px solid var(--control);
   border-radius: 4px;
   padding: 0;
   text-align: center;
@@ -1403,24 +1543,24 @@ textarea.bad {
 
 /* What a route means, the same for every source: the colours of tones.ts. */
 .port-button.t-go {
-  color: #15803d;
-  border-color: #bfe3ca;
+  color: var(--route-go);
+  border-color: var(--route-go);
 }
 .port-button.t-stop {
-  color: #c92a2a;
-  border-color: #f3c7c7;
+  color: var(--route-stop);
+  border-color: var(--route-stop);
 }
 .port-button.t-again {
-  color: #7c3aed;
-  border-color: #d9ccff;
+  color: var(--route-again);
+  border-color: var(--route-again);
 }
 .port-button.t-limit {
-  color: #a35f00;
-  border-color: #f0d9b0;
+  color: var(--route-limit);
+  border-color: var(--route-limit);
 }
 .port-button.t-way {
-  color: #1c64b5;
-  border-color: #c5dcf5;
+  color: var(--route-way);
+  border-color: var(--route-way);
 }
 
 .loop-mark {
@@ -1431,8 +1571,8 @@ textarea.bad {
   place-items: center;
   border: none;
   border-radius: 50%;
-  background: #efe8ff;
-  color: #7c3aed;
+  background: var(--ref-soft);
+  color: var(--route-again);
   font-weight: 700;
   line-height: 1;
   cursor: help;
@@ -1472,8 +1612,8 @@ textarea.bad {
   height: var(--dot-size);
   border-radius: 50%;
   background: var(--dot);
-  border: calc(var(--dot-size) * 0.16) solid #fff;
-  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.18);
+  border: calc(var(--dot-size) * 0.16) solid var(--node);
+  box-shadow: 0 0 0 1px var(--shade-2);
 }
 
 .port .out-handle.connectable:hover::after {
@@ -1491,13 +1631,14 @@ textarea.bad {
   overflow: hidden;
   border: none;
   border-radius: 4px;
-  background: rgb(255 255 255 / 0.94);
+  background: var(--graph);
   font-weight: 600;
   line-height: 1;
 }
 
+/* A way that is never taken: its line is grey and broken. */
 .route-label.faded {
-  opacity: 0.5;
+  color: var(--muted);
 }
 
 .step-id:focus-visible,
@@ -1516,8 +1657,9 @@ textarea.bad {
   overflow: hidden auto;
   padding: 5px 9px;
   border-radius: 6px;
-  background: #1d2533;
-  color: #fff;
+  background: var(--ink);
+  box-shadow: 0 0 0 1px var(--ink-line);
+  color: var(--on-ink);
   font-family: var(--mono);
   font-size: 12px;
   overflow-wrap: anywhere;
@@ -1527,16 +1669,16 @@ textarea.bad {
 .in-handle {
   width: 8px;
   height: 8px;
-  background: #9aa5b8;
-  border: 2px solid #fff;
+  background: var(--control);
+  border: 2px solid var(--node);
 }
 
 .end-node {
   width: 96px;
   height: 40px;
   border-radius: 20px;
-  background: #1d2533;
-  color: #fff;
+  background: var(--ink);
+  color: var(--on-ink);
   display: grid;
   place-items: center;
   font-weight: 650;
@@ -1560,8 +1702,8 @@ textarea.bad {
 
 /* Too small for its word: a plain shape, like the steps. */
 .end-node.shape {
-  border: 1px solid #1d2533;
-  background: color-mix(in srgb, #1d2533 30%, #fff);
+  border: 1px solid var(--control);
+  background: color-mix(in srgb, var(--ink) 30%, var(--graph));
 }
 
 /* ---------- issues ---------- */
@@ -1632,15 +1774,11 @@ textarea.bad {
   align-items: center;
   text-align: left;
   border: none;
-  border-bottom: 1px solid #f0f2f6;
+  border-bottom: 1px solid var(--line);
   border-radius: 0;
   padding: 5px 12px;
   background: none;
   white-space: nowrap;
-}
-
-.issue-list .issue:hover {
-  background: #f6f8fc;
 }
 
 .sev {
@@ -1654,17 +1792,17 @@ textarea.bad {
 }
 
 .sev.warning {
-  background: #f59f00;
+  background: var(--warn-fill);
 }
 
 .sev.info {
-  background: #4dabf7;
+  background: var(--info);
 }
 
 .issue .code {
   font-family: var(--mono);
   font-size: 11.5px;
-  color: #36425a;
+  color: var(--text-2);
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -1742,13 +1880,14 @@ textarea.bad {
   letter-spacing: 0.06em;
   border-radius: 5px;
   padding: 2px 7px;
-  color: #fff;
+  color: var(--on-kind);
   background: var(--kc, var(--k-action));
   flex: none;
 }
 
 .kind-badge.flow {
-  background: #1d2533;
+  color: var(--on-ink);
+  background: var(--ink);
 }
 .kind-badge.k-branch {
   --kc: var(--k-branch);
@@ -1767,7 +1906,6 @@ textarea.bad {
 }
 .kind-badge.k-wait {
   --kc: var(--k-wait);
-  color: #2b1d00;
 }
 .kind-badge.k-gate {
   --kc: var(--k-gate);
@@ -1812,7 +1950,7 @@ textarea.bad {
 .field-head .label {
   font-size: 12px;
   font-weight: 600;
-  color: #36425a;
+  color: var(--text-2);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1826,8 +1964,8 @@ textarea.bad {
 .field.invalid input,
 .field.invalid select,
 .field.invalid textarea {
-  border-color: #e39a9a;
-  background: #fffafa;
+  border-color: var(--danger);
+  background: var(--field);
 }
 
 .warn-text {
@@ -1836,14 +1974,14 @@ textarea.bad {
 
 .kind-line {
   font-family: var(--mono);
-  color: #36425a;
+  color: var(--text-2);
 }
 
 .ceiling {
   font-family: var(--mono);
   font-size: 11px;
-  color: #36425a;
-  background: #eef1f6;
+  color: var(--text-2);
+  background: var(--sunken);
   border-radius: 4px;
   padding: 0 5px;
   white-space: nowrap;
@@ -1856,7 +1994,7 @@ textarea.bad {
   line-height: 1.35;
   color: var(--danger);
   background: var(--danger-soft);
-  border: 1px solid #f3c7c7;
+  border: 1px solid var(--danger-line);
   border-radius: 5px;
   padding: 3px 7px;
 }
@@ -1890,8 +2028,8 @@ textarea.bad {
   justify-content: space-between;
   gap: 8px;
   align-items: center;
-  background: #f3f0ff;
-  border: 1px solid #ddd3ff;
+  background: var(--ref-soft);
+  border: 1px solid var(--ref-line);
   border-radius: 6px;
   padding: 5px 8px;
   font-size: 12px;
@@ -1944,7 +2082,7 @@ textarea.condition {
 
 .route-row label {
   font-size: 12px;
-  color: #6741d9;
+  color: var(--ref);
 }
 
 .chips {
@@ -1957,7 +2095,7 @@ textarea.condition {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  background: #eef1f6;
+  background: var(--sunken);
   border-radius: 12px;
   padding: 1px 4px 1px 9px;
 }
@@ -2007,14 +2145,14 @@ textarea.condition {
   border-radius: 6px;
   padding: 5px 8px;
   background: var(--danger-soft);
-  color: #8f1d1d;
-  border: 1px solid #f3c7c7;
+  color: var(--danger-text);
+  border: 1px solid var(--danger-line);
 }
 
 .step-issues li.warning {
   background: var(--warn-soft);
-  color: #7a4600;
-  border-color: #f5dfa8;
+  color: var(--warn-text);
+  border-color: var(--warn-line);
 }
 
 .step-issues .code {
@@ -2026,7 +2164,7 @@ textarea.condition {
   font-size: 12px;
   color: var(--danger);
   background: var(--danger-soft);
-  border: 1px solid #f3c7c7;
+  border: 1px solid var(--danger-line);
   border-radius: 6px;
   padding: 5px 8px;
 }
@@ -2036,7 +2174,7 @@ textarea.condition {
 .dialog-backdrop {
   position: fixed;
   inset: 0;
-  background: rgb(15 20 30 / 0.4);
+  background: var(--backdrop);
   display: grid;
   place-items: center;
   z-index: 50;
@@ -2044,12 +2182,14 @@ textarea.condition {
 
 .dialog {
   width: 420px;
-  background: #fff;
+  background: var(--raised);
   border-radius: 12px;
   padding: 20px;
   display: grid;
   gap: 10px;
-  box-shadow: 0 24px 64px rgb(16 24 40 / 0.3);
+  box-shadow:
+    0 0 0 1px var(--line-strong),
+    0 24px 64px var(--shade-3);
 }
 
 .dialog p {
@@ -2177,15 +2317,15 @@ textarea.condition {
   align-items: baseline;
   padding: 8px 16px;
   font-size: 12px;
-  color: #5b2c00;
-  background: repeating-linear-gradient(-45deg, #fff1dc 0 10px, #ffe8c7 10px 20px);
-  border-bottom: 1px solid #f0c48a;
+  color: var(--sim-text);
+  background: repeating-linear-gradient(-45deg, var(--sim-a) 0 10px, var(--sim-b) 10px 20px);
+  border-bottom: 1px solid var(--sim-line);
 }
 
 .simulated strong {
   flex: none;
-  background: #b45309;
-  color: #fff;
+  background: var(--sim-fill);
+  color: var(--on-fill);
   border-radius: 4px;
   padding: 1px 7px;
   font-size: 11px;
@@ -2194,8 +2334,8 @@ textarea.condition {
 }
 
 .tag.simulated-tag {
-  background: #ffe8c7;
-  color: #7c3a00;
+  background: var(--sim-b);
+  color: var(--sim-text);
 }
 
 /* Above the graph too, wherever its results are, and over none of its steps. */
@@ -2203,8 +2343,8 @@ textarea.condition {
   flex: none;
   padding: 2px 9px;
   border-radius: 10px;
-  background: #b45309;
-  color: #fff;
+  background: var(--sim-fill);
+  color: var(--on-fill);
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.05em;
@@ -2247,7 +2387,7 @@ textarea.condition {
 .run-breaks legend {
   font-size: 12px;
   font-weight: 600;
-  color: #36425a;
+  color: var(--text-2);
 }
 
 .run-row select {
@@ -2317,8 +2457,8 @@ textarea.condition {
 .chip {
   border-radius: 12px;
   padding: 2px 9px;
-  background: #fff0f0;
-  border-color: #f0c4c4;
+  background: var(--danger-soft);
+  border-color: var(--danger-control);
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2338,7 +2478,7 @@ textarea.condition {
   margin-bottom: 4px;
   font-size: 12px;
   font-weight: 600;
-  color: #36425a;
+  color: var(--text-2);
 }
 
 .stand-ins select {
@@ -2469,7 +2609,7 @@ textarea.condition {
   background: var(--ok);
 }
 .run-dot.paused {
-  background: #f59f00;
+  background: var(--warn-fill);
 }
 .run-dot.starting,
 .run-dot.running {
@@ -2498,22 +2638,22 @@ textarea.condition {
   font-weight: 650;
   border-radius: 12px;
   padding: 2px 10px;
-  background: #eef1f6;
-  color: #36425a;
+  background: var(--sunken);
+  color: var(--text-2);
 }
 
 .run-status.paused {
-  background: #fff3d6;
-  color: #7a4a00;
+  background: var(--warn-soft);
+  color: var(--warn-text);
 }
 .run-status.starting,
 .run-status.running {
   background: var(--accent-soft);
-  color: #2a44b0;
+  color: var(--accent-text);
 }
 .run-status.finished {
   background: var(--ok-soft);
-  color: #1e6b30;
+  color: var(--ok-text);
 }
 .run-status.failed,
 .run-status.refused {
@@ -2549,7 +2689,8 @@ textarea.condition {
 }
 
 .run-steps li.open {
-  background: #f6f8ff;
+  background: var(--open);
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 
 .run-steps .run-end {
@@ -2579,7 +2720,7 @@ textarea.condition {
 .run-sign.paused,
 .run-sign.waiting,
 .run-steps .run-end.paused {
-  color: #9a5b00;
+  color: var(--warn);
 }
 .run-sign.running,
 .run-steps .run-end.running {
@@ -2599,7 +2740,7 @@ textarea.condition {
   overflow: auto;
   font-size: 11.5px;
   line-height: 1.45;
-  background: #fff;
+  background: var(--code);
   border: 1px solid var(--line);
   border-radius: 6px;
 }
@@ -2615,7 +2756,7 @@ textarea.condition {
   gap: 4px;
   padding: 8px 10px;
   border-radius: 8px;
-  background: #eef1f6;
+  background: var(--sunken);
 }
 
 .run-sum.none {
@@ -2623,15 +2764,15 @@ textarea.condition {
 }
 
 .run-sum.none strong {
-  color: #1e6b30;
+  color: var(--ok-text);
 }
 
 .run-sum.differs {
-  background: #fff1f0;
+  background: var(--danger-soft);
 }
 
 .run-sum.differs > p strong {
-  color: #a11a1a;
+  color: var(--danger-text);
 }
 
 .run-sum.incomplete {
@@ -2675,18 +2816,18 @@ textarea.condition {
 }
 
 .run-compare tr.differs {
-  background: #fff1f0;
+  background: var(--danger-soft);
 }
 
 .run-compare tr.differs .run-verdict {
-  color: #a11a1a;
+  color: var(--danger-text);
   font-weight: 650;
 }
 
 /* Where the runs part: what comes after mostly follows from it. */
 .run-compare tr.first {
-  background: #ffd9d6;
-  box-shadow: inset 4px 0 0 #c92a2a;
+  background: var(--danger-strong);
+  box-shadow: inset 4px 0 0 var(--danger);
 }
 
 .run-compare tr.first th button.link {
@@ -2696,8 +2837,8 @@ textarea.condition {
 .tag.first-tag {
   display: inline-block;
   margin-left: 6px;
-  background: #c92a2a;
-  color: #fff;
+  background: var(--danger-fill);
+  color: var(--on-fill);
   text-transform: none;
   letter-spacing: 0;
 }
@@ -2729,7 +2870,7 @@ textarea.condition {
 .run-log li {
   padding: 4px 16px;
   font-size: 12px;
-  border-bottom: 1px solid #eef1f6;
+  border-bottom: 1px solid var(--line);
   overflow-wrap: anywhere;
 }
 
@@ -2738,7 +2879,7 @@ textarea.condition {
 }
 
 .run-log .sent {
-  color: #2a44b0;
+  color: var(--accent-text);
 }
 
 .run-log .bad,
@@ -2772,19 +2913,19 @@ textarea.condition {
   width: calc(var(--size) * 0.8);
   height: calc(var(--size) * 0.8);
   border-radius: 50%;
-  border: calc(1.5px * min(var(--grow), 2.5)) solid #d8a3a3;
-  background: #fff;
+  border: calc(1.5px * min(var(--grow), 2.5)) solid var(--break-off);
+  background: var(--node);
 }
 
 .breakpoint:hover span {
-  border-color: #e03131;
-  background: #ffe3e3;
+  border-color: var(--break);
+  background: var(--break-soft);
 }
 
 .breakpoint.set span {
-  border-color: #fff;
-  background: #e03131;
-  box-shadow: 0 0 0 calc(1px * var(--grow)) #a51111;
+  border-color: var(--node);
+  background: var(--break);
+  box-shadow: 0 0 0 calc(1px * var(--grow)) var(--break-edge);
 }
 
 .run-mark {
@@ -2796,53 +2937,53 @@ textarea.condition {
   font-weight: 700;
   padding: 0 0.55em;
   border-radius: 1em;
-  color: #fff;
-  background: #5a6577;
+  color: var(--on-fill);
+  background: var(--mark);
   white-space: nowrap;
   z-index: 2;
 }
 
 .run-mark.finished {
-  background: #2b8a3e;
+  background: var(--ok-fill);
 }
 .run-mark.running {
-  background: var(--accent);
+  background: var(--accent-fill);
 }
 .run-mark.paused,
 .run-mark.waiting {
-  background: #ffc53d;
-  color: #4d3000;
+  background: var(--warn-fill);
+  color: var(--on-warn);
 }
 .run-mark.differs {
-  background: #c92a2a;
-  color: #fff;
+  background: var(--danger-fill);
+  color: var(--on-fill);
 }
 /* Reached by one run only: it follows from a difference, and is none itself. */
 .run-mark.absent {
-  background: #fff;
-  color: #5a6577;
-  border: 1px dashed #8a94a6;
+  background: var(--node);
+  color: var(--muted);
+  border: 1px dashed var(--control);
 }
 
 .step.ran-running,
 .step.ran-running.selected {
   box-shadow:
-    0 0 0 calc(3px * var(--grow)) #748ffc,
-    0 6px 18px rgb(59 91 219 / 0.3);
+    0 0 0 calc(3px * var(--grow)) var(--accent),
+    0 6px 18px var(--glow);
 }
 
 .step.ran-paused,
 .step.ran-waiting,
 .step.ran-paused.selected,
 .step.ran-waiting.selected {
-  background: #fff9e8;
+  background: var(--paused-soft);
   box-shadow:
-    0 0 0 calc(3px * var(--grow)) #f5a800,
-    0 6px 18px rgb(180 110 0 / 0.25);
+    0 0 0 calc(3px * var(--grow)) var(--warn-fill),
+    0 6px 18px var(--glow-warn);
 }
 
 .step.ran-differs:not(.selected) {
-  box-shadow: 0 0 0 calc(2px * var(--grow)) #c92a2a;
+  box-shadow: 0 0 0 calc(2px * var(--grow)) var(--danger);
 }
 
 @media (max-width: 1200px) {

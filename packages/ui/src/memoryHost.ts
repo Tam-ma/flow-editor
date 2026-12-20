@@ -9,6 +9,7 @@ import {
   HostError,
   type ImportedFile,
   type Listing,
+  type Mode,
   type OpenedFile,
   type Panels,
   type Settings,
@@ -74,6 +75,7 @@ export type MemoryOp =
   | "checkCheckout"
   | "setCheckout"
   | "savePanels"
+  | "saveMode"
   | "readContract"
   | "listFlows"
   | "flowPath"
@@ -417,6 +419,12 @@ export class MemoryHost implements Host {
   savePanels(panels: Panels): Promise<void> {
     return this.run("savePanels", () => {
       this.settings = { ...this.settings, panels: { ...panels } };
+    });
+  }
+
+  saveMode(mode: Mode): Promise<void> {
+    return this.run("saveMode", () => {
+      this.settings = { ...this.settings, mode };
     });
   }
 
