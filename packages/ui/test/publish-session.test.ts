@@ -64,7 +64,9 @@ describe("a publish", () => {
     await s.confirm(YES);
     expect(state()).toMatchObject({ state: "confirm", plan: { ask: 2, moved: true } });
     await s.confirm(YES);
-    expect(state()).toMatchObject({ plan: { ask: 3, account: "another", was: "sample-publisher" } });
+    expect(state()).toMatchObject({
+      plan: { ask: 3, account: "another", was: "sample-publisher" },
+    });
     await s.confirm(YES);
     await until("opened");
   });
