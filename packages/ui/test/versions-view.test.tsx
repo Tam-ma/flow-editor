@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { versionsSeed } from "../fixtures/versions.ts";
+import { CRAFT as CRAFTS, versionsSeed } from "../fixtures/versions.ts";
 import { App } from "../src/App.tsx";
 import { HostError } from "../src/host.ts";
 import { fillJsdom } from "./flows-app.tsx";
@@ -20,7 +20,9 @@ import {
   TIDY,
   textOf,
   tidy,
+  typeText,
   versions,
+  written,
 } from "./versions-app.tsx";
 
 beforeAll(fillJsdom);
@@ -99,8 +101,9 @@ describe("the history", () => {
   });
 
   it("says why when a file cannot be read", async () => {
-    const host = seeded();
-    host.unreadable.set(`${TIDY}/1.0.0.json`, "no permission");
+    const host = seeded({
+      published: versionsSeed().published.filter((p) => p !== `${TIDY}/1.0.0.json`),
+    });
     const readFlow = host.readFlow.bind(host);
     host.readFlow = (source, id, version) =>
       id === "sample.tidy" && version === "1.0.0"
@@ -297,7 +300,7 @@ describe("going back", () => {
     expect(screen.queryByRole("button", { name: "Go back to 2.0.0" })).toBeNull();
   });
 
-  it("takes one playbook back, and leaves the rest of the pack", async () => {
+  it("takes one playbook back, with the range of the one that starts it", async () => {
     const host = await craft("one-sheet");
     await versions();
     pressed("Go back to 1.0.0");
@@ -311,7 +314,11 @@ describe("going back", () => {
     const was = JSON.parse(host.files.get(`${CRAFT}/1.1.1.json`)!);
     expect(made.workflows[0].stages).toHaveLength(1);
     expect(made.workflows[0].changelog).toBe("Goes back to 1.0.0");
-    expect(made.workflows[1]).toEqual(was.workflows[1]);
+    const [, album] = made.workflows;
+    const [, before] = was.workflows;
+    expect(album.stages[0]).toEqual(before.stages[0]);
+    expect(album.stages[1].spawn[0]).toEqual({ ...before.stages[1].spawn[0], version: "^2.0.0" });
+    expect(album.version).not.toBe(before.version);
   });
 });
 
@@ -400,12 +407,14 @@ describe("the callers", () => {
 
   it("of a playbook are in its pack, and change with it", async () => {
     await craft("one-sheet");
-    await versions();
-    // The playbook as it was is a major version, which the album's range does not take.
-    pressed("Go back to 1.0.0");
-    pressed(/^Make /, await screen.findByRole("dialog"));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    click("versions-callers");
+    type Pack = { version: string; workflows: { version: string; stages: object[] }[] };
+    const pack = structuredClone(CRAFTS[2]) as Pack;
+    const [was] = (CRAFTS[0] as Pack).workflows;
+    pack.version = "2.0.0";
+    // A major version, which the album's range does not take.
+    Object.assign(pack.workflows[0]!, { version: "2.0.0", stages: was!.stages });
+    typeText(written(pack));
+    await versions("callers");
     const list = await screen.findByTestId("caller-lite-craft-pack");
     expect(textOf(list)).toContain("album");
     expect(textOf(list)).toContain("Left behind");

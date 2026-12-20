@@ -4,6 +4,7 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { FlowCanvas, ZoomControls } from "../components/GraphView.tsx";
 import { TipProvider } from "../components/Tip.tsx";
 import { portsOf, type View } from "../geometry.ts";
+import { RunMarksContext } from "../run/marks.tsx";
 import { marksOf, ROUTE_KEY } from "./marks.ts";
 import type { AnyAdapter } from "./read.ts";
 
@@ -61,20 +62,23 @@ export function DiffGraph(props: {
         </div>
         <div className="graph diff" data-testid="graph-diff">
           <TipProvider>
-            <FlowCanvas
-              graph={graph}
-              handles={marks.handles}
-              ports={ports}
-              live={live}
-              stepOf={stepOf}
-              marks={marks}
-              selected={props.selected}
-              onSelect={props.onSelect}
-              held={held}
-              fit={fit}
-              // This view is of one pair: an edit of the open text does not move it.
-              flow={held}
-            />
+            {/* A run did nothing here: what it did is shown on the text that ran. */}
+            <RunMarksContext value={null}>
+              <FlowCanvas
+                graph={graph}
+                handles={marks.handles}
+                ports={ports}
+                live={live}
+                stepOf={stepOf}
+                marks={marks}
+                selected={props.selected}
+                onSelect={props.onSelect}
+                held={held}
+                fit={fit}
+                // This view is of one pair: an edit of the open text does not move it.
+                flow={held}
+              />
+            </RunMarksContext>
           </TipProvider>
         </div>
       </div>

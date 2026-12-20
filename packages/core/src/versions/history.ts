@@ -77,24 +77,19 @@ const orderOf =
   };
 
 /**
- * What there was before `version` of a file, or of a flow in it, oldest first: what a comparison
- * from that version is measured with, so that it says what the history says.
+ * The content of every version before the one of `row`, oldest first: what a comparison from it is
+ * measured with, so that it says what the history says. `rows` is that history.
  */
-export function earlierDocs<Doc>(
-  versions: SourceVersions<Doc>,
-  files: readonly VersionFile<Doc>[],
-  version: string,
-  { part }: HistoryOptions,
-): Doc[] {
-  if (!versions.reads(version)) return [];
-  const order = orderOf(versions);
-  return [...files]
-    .sort((a, b) => order(a.version, b.version))
-    .flatMap((f) => {
-      if (f.doc === null || f.unsaved) return [];
-      const own = part === undefined ? f.version : versions.versionOf(f.doc, part);
-      return own !== undefined && versions.reads(own) && order(own, version) < 0 ? [f.doc] : [];
-    });
+export function earlierOf<Doc>(rows: readonly HistoryRow[], row: HistoryRow): Doc[] {
+  // The open text is in no order with the others: it comes after the one it is measured from.
+  const from = row.unsaved
+    ? rows.findIndex((r) => row.beforeFile !== undefined && r.held.includes(row.beforeFile))
+    : rows.indexOf(row) + 1;
+  const older = from < 0 ? [] : rows.slice(from).filter((r) => !r.unsaved);
+  return older.reverse().flatMap((r) => {
+    const doc = (r.held[0]?.doc ?? null) as Doc | null;
+    return doc === null ? [] : [doc];
+  });
 }
 
 export function historyOf<Doc>(

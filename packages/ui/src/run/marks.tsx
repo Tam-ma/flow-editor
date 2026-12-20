@@ -47,7 +47,7 @@ export function SimulatedBadge() {
       title="No step really ran: the results in the graph are made up"
       data-testid="graph-simulated"
     >
-      Simulated run
+      Simulated<span className="run-word"> run</span>
     </span>
   );
 }

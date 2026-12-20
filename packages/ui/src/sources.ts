@@ -1,19 +1,7 @@
 import type { ActionCatalog, ContractFile, SourceAdapter, SourceId } from "@flow-editor/core";
 import { brainAdapter, pinnedCatalog as brainCatalog } from "@flow-editor/source-brain";
-import {
-  DESKTOP_CONTRACT_FILES,
-  type DesktopDoc,
-  desktopContract,
-  raiseFlow,
-} from "@flow-editor/source-desktop";
-import {
-  LITE_CONTRACT_FILES,
-  type LitePack,
-  liteAdapter,
-  liteCheckoutContract,
-  type PackHistory,
-  raisePack,
-} from "@flow-editor/source-lite";
+import { DESKTOP_CONTRACT_FILES, desktopContract } from "@flow-editor/source-desktop";
+import { LITE_CONTRACT_FILES, liteAdapter, liteCheckoutContract } from "@flow-editor/source-lite";
 
 /** What a source's definitions are checked against, as its product checkout has it. */
 export interface SourceContract {
@@ -42,15 +30,6 @@ export interface FilePart {
   pointer: string;
 }
 
-/** A document with the smallest versions its changes allow. */
-export interface Raised {
-  doc: unknown;
-  version: string;
-  /** What was raised, as `<id> <version>`: the file, and flows in it. */
-  raised: string[];
-  reasons: string[];
-}
-
 export interface SourceDef {
   id: SourceId;
   displayName: string;
@@ -69,18 +48,6 @@ export interface SourceDef {
   parts?(doc: unknown): FilePart[];
   /** Whether its flows call flows of other files, by id. */
   callsFlows: boolean;
-  /**
-   * The document with the smallest versions its changes since `before` allow, above every version
-   * in `taken`; null when it has them. `history` is its other versions, for a source whose files
-   * hold several flows.
-   */
-  raise?(
-    doc: unknown,
-    before: unknown,
-    catalog: ActionCatalog,
-    taken: readonly string[],
-    history: PackHistory,
-  ): Raised | null;
 }
 
 const obj = (v: unknown): Record<string, unknown> | undefined =>
@@ -106,8 +73,6 @@ export const SOURCES: readonly SourceDef[] = [
     },
     head,
     callsFlows: true,
-    raise: (doc, before, catalog, taken) =>
-      raiseFlow(doc as DesktopDoc, before as DesktopDoc, catalog, taken),
   },
   {
     id: "lite",
@@ -139,8 +104,6 @@ export const SOURCES: readonly SourceDef[] = [
     },
     // A pack's playbooks start only each other, which its own checks cover.
     callsFlows: false,
-    raise: (doc, before, catalog, taken, history) =>
-      raisePack(doc as LitePack, before as LitePack, catalog, taken, history),
   },
   {
     id: "brain",

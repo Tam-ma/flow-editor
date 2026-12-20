@@ -410,8 +410,38 @@ textarea.bad {
   white-space: nowrap;
 }
 
+.flow-item .flow-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+}
+
+.flow-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* It goes on a line of its own rather than be cut off. */
+.flow-state {
+  flex: none;
+  border: 1px solid #5a6b94;
+  border-radius: 4px;
+  padding: 0 5px;
+  color: var(--side-text);
+  font-family: var(--sans, inherit);
+  font-size: 10.5px;
+  line-height: 15px;
+}
+
+/* A heading stays while its flows are scrolled under it, and never in half. */
 .flow-group {
-  padding: 8px 8px 2px;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--side);
+  padding: 4px 8px 4px;
   color: var(--side-muted);
   font-size: 11px;
   font-weight: 600;
@@ -977,6 +1007,39 @@ textarea.bad {
   .stale-pill {
     display: none;
   }
+}
+
+/* With the Run panel open too, and what it shows in the graph said beside the tabs. */
+@container tabbar (max-width: 480px) {
+  .tabs .tab {
+    padding: 4px 5px;
+  }
+
+  .zoom-level,
+  .graph-simulated .run-word,
+  .step-word {
+    display: none;
+  }
+}
+
+.run-going {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.run-going-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.run-going button {
+  flex: none;
+  padding: 3px 9px;
+  font-size: 12px;
 }
 
 .error-bar {

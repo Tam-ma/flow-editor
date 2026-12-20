@@ -197,10 +197,13 @@ describe("Lite packs", () => {
     await openPart("quick-card");
     setTitle("Make a better card");
     fireEvent.click(saveButton());
+    // Its version is published with the other title.
+    fireEvent.click(await screen.findByRole("button", { name: "Raise it to 1.1.1 and save" }));
     const path = `${PACK}/1.1.1.json`;
     await waitFor(() => expect(json(host, path).workflows[1].title).toBe("Make a better card"));
     const was = JSON.parse(packText("pack-1.1.1.json"));
     was.workflows[1].title = "Make a better card";
+    was.workflows[1].version = "1.1.1";
     expect(json(host, path)).toEqual(was);
   });
 

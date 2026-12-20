@@ -21,13 +21,12 @@ describe("versionState", () => {
     expect(versionState(e, "2.0.0", true)).toEqual({
       published: false,
       base: "1.11.0",
-      above: ["1.0.0", "1.2.0", "1.10.0", "1.11.0"],
     });
   });
 
   it("knows a version that is published but not in the checkout", () => {
     const e = entry({ "1.0.0": true }, ["1.0.1"]);
-    expect(versionState(e, "1.0.1", true)).toEqual({ published: true, above: [] });
+    expect(versionState(e, "1.0.1", true)).toEqual({ published: true });
     expect(versionState(entry({}, ["1.0.0"]), "1.1.0", true)).toMatchObject({ base: "1.0.0" });
   });
 
@@ -37,16 +36,15 @@ describe("versionState", () => {
     const e = entry({ "1.0.0": true, "2.0.0-rc.1": true, "2.0.0-rc.2": false });
     expect(versionState(e, "2.0.0-rc.2", true)).toMatchObject({
       base: "2.0.0-rc.1",
-      above: ["1.0.0", "2.0.0-rc.1"],
     });
     expect(versionState(e, "1.0.0", true).draft).toBe("2.0.0-rc.2");
   });
 
   it("says a published version is, and which newer one can still change", () => {
     const e = entry({ "1.0.0": true, "1.1.0": false });
-    expect(versionState(e, "1.0.0", true)).toEqual({ published: true, above: [], draft: "1.1.0" });
+    expect(versionState(e, "1.0.0", true)).toEqual({ published: true, draft: "1.1.0" });
     const all = entry({ "1.0.0": true, "1.1.0": true });
-    expect(versionState(all, "1.0.0", true)).toEqual({ published: true, above: [] });
+    expect(versionState(all, "1.0.0", true)).toEqual({ published: true });
   });
 
   it("never takes unknown for new: it is null, and measured from the version before", () => {
@@ -54,7 +52,6 @@ describe("versionState", () => {
     expect(versionState(e, "1.1.0", false)).toEqual({
       published: null,
       base: "1.0.0",
-      above: ["1.0.0"],
     });
     expect(versionState(e, "1.0.0", false).published).toBeNull();
     expect(versionState(undefined, "1.0.0", false).published).toBeNull();

@@ -290,11 +290,11 @@ describe("a playbook version that two packs give other content", () => {
 describe("what a version needs, when it cannot be relied on", () => {
   it("is never shown as running anywhere", async () => {
     const pack = copy(PACKS[2]);
-    pack.requires = { engine: ">=0", gateway: "soon" };
+    pack.workflows[0].requires = { engine: ">=0", gateway: "soon" };
     await craft("one-sheet", seeded({ files: { [`${CRAFT}/1.1.1.json`]: written(pack) } }));
     await versions();
     click("scope-file");
-    await waitFor(() => expect(textOf(row("1.1.1"))).toMatch(/not known|relied/));
+    await waitFor(() => expect(textOf(row("1.1.1"))).toContain("cannot be read"));
     click("versions-releases");
     const table = within(await screen.findByTestId("releases")).getByRole("table");
     const newest = within(table)
@@ -380,11 +380,13 @@ describe("the callers", () => {
 
   it("of a playbook get a version and a note of their own with the new range", async () => {
     const host = await craft("one-sheet");
-    await versions();
-    pressed("Go back to 1.0.0");
-    pressed(/^Make /, await screen.findByRole("dialog"));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    click("versions-callers");
+    const next = copy(PACKS[2]);
+    next.version = "2.0.0";
+    Object.assign(next.workflows[0], { version: "2.0.0", changelog: "Only folds" });
+    next.workflows[0].stages.length = 1;
+    next.workflows[0].stages[0].on_pass = "complete";
+    typeText(written(next));
+    await versions("callers");
     pressed("Change to ^2.0.0", await screen.findByTestId("caller-lite-craft-pack"));
     click("save");
     await waitFor(() => expect(host.files.has(`${CRAFT}/2.0.0.json`)).toBe(true));
@@ -464,7 +466,7 @@ describe("the shortcuts of the editor", () => {
     fireEvent.keyDown(change, { key: "z", metaKey: true });
     click("tab-json");
     expect(screen.getByTestId("step-item-scan")).toBeTruthy();
-    expect(screen.getByLabelText("Title")).toHaveProperty("value", "Tidy more");
+    expect(document.querySelector(".cm-editor")?.textContent).toContain("Tidy more");
   });
 });
 

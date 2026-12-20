@@ -84,6 +84,9 @@ const normalize = (text: string) => {
   return body.replace(/\r\n?/g, "\n");
 };
 
+/** Whether two files have the same text, whatever their line endings and BOM. */
+export const sameText = (a: string, b: string): boolean => normalize(a) === normalize(b);
+
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 const STALE_EDIT =
@@ -99,6 +102,7 @@ export class EditorStore<Doc = unknown> {
   private catalog: ActionCatalog;
   private knownFlows: ReadonlyMap<string, readonly string[]> | undefined;
   private shipped: string | undefined;
+  private published: readonly unknown[] = [];
   private shippedRead: { text: string; doc: Doc | null } | null = null;
   private engine: number | undefined;
   private file: string | undefined;
@@ -178,6 +182,7 @@ export class EditorStore<Doc = unknown> {
       catalog: this.catalog,
       ...(this.knownFlows ? { knownFlows: this.knownFlows } : {}),
       ...(this.shipped !== undefined ? { shipped: this.shipped } : {}),
+      ...(this.published.length ? { published: this.published } : {}),
       ...(this.engine !== undefined ? { engine: this.engine } : {}),
       ...(this.file !== undefined ? { file: this.file } : {}),
     };
@@ -473,10 +478,16 @@ export class EditorStore<Doc = unknown> {
     this.rederive();
   }
 
-  /** The published text the version rules compare with; undefined when there is none. */
-  setShipped(text: string | undefined): void {
-    if (text === this.shipped) return;
+  /**
+   * The published text the version rules compare with, undefined when there is none, and every
+   * published document.
+   */
+  setShipped(text: string | undefined, published: readonly unknown[] = []): void {
+    const same = (d: unknown, i: number) => d === this.published[i];
+    const known = published.length === this.published.length && published.every(same);
+    if (text === this.shipped && known) return;
     this.shipped = text;
+    this.published = published;
     this.rederive();
   }
 

@@ -140,6 +140,8 @@ export interface RollbackOptions {
   /** The version to go back to: the file's, or the flow's when `part` names one. */
   to: string;
   part?: string;
+  /** The file to take the flow from, by its version, when two give `to` other content. */
+  file?: string;
   catalog: ActionCatalog;
   /** The changelog note; says where it goes back to when left out. */
   note?: string;
@@ -156,7 +158,7 @@ export function rollback<Doc>(
   files: readonly VersionFile<Doc>[],
   options: RollbackOptions,
 ): Stamped<Doc> {
-  const { to, part, catalog, taken } = options;
+  const { to, part, file, catalog, taken } = options;
   const saved = files.filter((f) => !f.unsaved);
   const target =
     part === undefined
@@ -164,7 +166,10 @@ export function rollback<Doc>(
       : newestFile(
           versions,
           saved,
-          (f) => f.doc !== null && versions.head(f.doc, catalog, part)?.version === to,
+          (f) =>
+            f.doc !== null &&
+            (file === undefined || f.version === file) &&
+            versions.head(f.doc, catalog, part)?.version === to,
         );
   if (!target) throw new Error(`there is no version ${to} here`);
   if (target.doc === null) throw new Error(`${to} cannot be read`);

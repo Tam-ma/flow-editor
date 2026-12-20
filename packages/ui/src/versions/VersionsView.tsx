@@ -1,6 +1,5 @@
-import type { Stamped } from "@flow-editor/core";
 import { type ReactNode, useMemo, useState } from "react";
-import type { FlowEntry, Host, Listing } from "../host.ts";
+import type { Listing } from "../host.ts";
 import type { SourceContract, SourceDef } from "../sources.ts";
 import type { EditorStore } from "../store.ts";
 import { useEditorState } from "../useStore.ts";
@@ -9,14 +8,17 @@ import { Compare, type Pair } from "./Compare.tsx";
 import { History } from "./History.tsx";
 import { Releases } from "./Releases.tsx";
 import { RollbackDialog } from "./RollbackDialog.tsx";
-import { type AnyAdapter, type ReadVersion, useVersionFiles } from "./read.ts";
+import type { AnyAdapter, OpenText, Reader, ReadVersion } from "./read.ts";
 import { subjectOf } from "./scope.ts";
 
 const PAGES = { history: "History", compare: "Compare", callers: "Callers", releases: "Releases" };
 type Page = keyof typeof PAGES;
 
+/** What is not as it was when something was asked for. */
+export type Moved = "checkout" | "source" | "flow" | null;
+
 export interface VersionsProps {
-  host: Host;
+  reader: Reader;
   source: SourceDef;
   contract: SourceContract;
   listing: Listing;
@@ -25,26 +27,30 @@ export interface VersionsProps {
     path: string;
     flowId: string;
     version: string;
-    folder?: string;
     part: number;
     // biome-ignore lint/suspicious/noExplicitAny: any source's document
     store: EditorStore<any>;
   };
-  entry: FlowEntry | undefined;
+  /** Every version of it, as they were last read; null until then. */
+  read: readonly ReadVersion[] | null;
+  /** Its folder of `flows.json`. */
+  folder: string | null;
   /** The flow shown, by id, when the file holds several. */
   part: string | undefined;
-  /** This source's open flows that are not saved. */
-  unsaved: readonly { flowId: string; version: string }[];
+  /** The texts that are open and not saved, of every source. */
+  drafts: readonly (OpenText & { path: string })[];
   /** Shows a dialog over the window, or takes it away. */
   onDialog: (dialog: ReactNode) => void;
   onOpen: (version: string) => void;
+  /** Starts something that takes a while: tells, later on, what moved since. */
+  sinceNow: () => () => Moved;
   /** Opens a new version, not saved; a reason when it cannot. */
   onNew: (
     text: string,
     label: string,
-    options: { part?: number; stay?: boolean },
+    options: { part?: number; stay?: boolean; still?: () => boolean; since?: () => Moved },
   ) => Promise<string | null>;
-  onNote: (text: string) => void;
+  onNote: (kind: "ok" | "error", text: string) => void;
 }
 
 /** The history of the open flow, comparisons, who calls it, and the releases that run it. */
@@ -59,55 +65,56 @@ export function VersionsView(props: VersionsProps) {
 }
 
 function Body(props: VersionsProps & { page: Page; onPage: (page: Page) => void }) {
-  const { host, source, contract, listing, open, entry, part, unsaved, page, onPage } = props;
-  const { flowId, version, store } = open;
+  const { reader, source, contract, listing, open, read, part, drafts, page, onPage } = props;
+  const { flowId, version, path, store } = open;
   const state = useEditorState(store);
   const adapter: AnyAdapter = useMemo(() => contract.adapter(open.part), [contract, open.part]);
   const { versions } = adapter;
   const { catalog } = contract;
   const [whole, setWhole] = useState(part === undefined);
   const [pair, setPair] = useState<Pair | null>(null);
-  const read = useVersionFiles(host, adapter, entry);
-  const { dirty, isNew, stale, text } = state;
+  const { dirty, stale, text } = state;
   const doc = stale ? null : state.doc;
-  const ahead = entry?.ahead ?? NONE;
+  const now = (doc && versions?.versionOf(doc)) || version;
+  const fileWord = source.words.file;
   const subject = useMemo(() => {
     if (!versions || !read) return null;
-    const open: ReadVersion = {
-      version: (doc && versions.versionOf(doc)) ?? version,
-      published: false,
-      doc,
-      text,
-      unsaved: true,
-      ...(doc === null ? { why: "it does not parse" } : {}),
-    };
-    const files = dirty || isNew ? [open, ...read] : read;
-    const of = whole ? {} : { part };
-    return subjectOf({ versions, catalog, files, ahead, version, ...(of as { part?: string }) });
-  }, [versions, catalog, read, doc, text, dirty, isNew, ahead, version, whole, part]);
+    const why = doc === null ? { why: "it does not parse" } : {};
+    const own: ReadVersion = { version: now, published: false, doc, text, unsaved: true, ...why };
+    const files = dirty ? [own, ...read] : read;
+    const of = whole || part === undefined ? {} : { part };
+    return subjectOf({ versions, catalog, files, version, fileWord, ...of });
+  }, [versions, catalog, read, doc, text, dirty, now, version, fileWord, whole, part]);
   if (!versions) {
     return <div className="v-empty">{source.displayName} has no versions to show.</div>;
   }
 
-  const make = (id: string, made: Stamped<unknown>, stay: boolean, at?: number) =>
-    props.onNew(
-      adapter.serialize(made.doc),
-      stay ? `${id}:` : "New version:",
-      stay ? { stay } : { ...(at === undefined ? {} : { part: at }) },
-    );
-  const goBack = (to: string) => {
+  const goBack = (to: string, file: string | undefined) => {
     if (!subject) return;
-    const taken = [...ahead, ...unsaved.filter((s) => s.flowId === flowId).map((s) => s.version)];
+    const own = drafts.filter((d) => d.source === adapter.source && d.id === flowId);
+    const others = own
+      .filter((d) => d.path !== path)
+      .map((d): ReadVersion => ({ ...d, published: false, text: null, unsaved: true }));
+    let live = true;
+    const close = () => {
+      live = false;
+      props.onDialog(null);
+    };
+    const since = props.sinceNow();
     props.onDialog(
       <RollbackDialog
-        subject={subject}
+        subject={{ ...subject, files: [...subject.files, ...others] }}
         to={to}
-        taken={taken}
-        onCancel={() => props.onDialog(null)}
+        file={file}
+        onCancel={close}
         onMake={async (made) => {
           const ids = part === undefined ? -1 : (versions.parts?.(made.doc).indexOf(part) ?? -1);
-          const why = await make(flowId, made, false, Math.max(ids, 0));
-          if (!why) props.onDialog(null);
+          const why = await props.onNew(adapter.serialize(made.doc), "New version:", {
+            part: Math.max(ids, 0),
+            still: () => live,
+            since,
+          });
+          if (!why) close();
           return why;
         }}
       />,
@@ -147,9 +154,7 @@ function Body(props: VersionsProps & { page: Page; onPage: (page: Page) => void 
                   }}
                   data-testid={w ? "scope-file" : "scope-part"}
                 />
-                {w
-                  ? `The whole ${source.words.file} ${flowId}`
-                  : `The ${source.words.part} ${part}`}
+                {w ? `The whole ${fileWord} ${flowId}` : `The ${source.words.part} ${part}`}
               </label>
             ))}
           </fieldset>
@@ -162,7 +167,6 @@ function Body(props: VersionsProps & { page: Page; onPage: (page: Page) => void 
       ) : page === "history" ? (
         <History
           subject={subject}
-          fileWord={source.words.file}
           onCompare={(before, after) => {
             setPair({ before, after });
             onPage("compare");
@@ -174,17 +178,18 @@ function Body(props: VersionsProps & { page: Page; onPage: (page: Page) => void 
         <Compare subject={subject} adapter={adapter} pair={pair} onPair={setPair} />
       ) : page === "callers" ? (
         <Callers
-          host={host}
+          reader={reader}
           adapter={adapter}
           listing={listing}
           subject={subject}
           flowId={flowId}
-          folder={entry ? entry.folder : (open.folder ?? null)}
-          open={{ version, doc, editable: state.readOnly === null && !stale }}
-          unsaved={new Set(unsaved.map((s) => s.flowId))}
-          onMake={make}
+          folder={props.folder}
+          open={{ path, version, now, dirty, editable: state.readOnly === null && !stale }}
+          drafts={drafts}
+          sinceNow={props.sinceNow}
+          onNew={props.onNew}
           onEdit={(edit) => store.edit(edit)}
-          onDone={props.onNote}
+          onNote={props.onNote}
         />
       ) : (
         <Releases subject={subject} product={source.displayName} />
@@ -192,4 +197,3 @@ function Body(props: VersionsProps & { page: Page; onPage: (page: Page) => void 
     </>
   );
 }
-const NONE: string[] = [];

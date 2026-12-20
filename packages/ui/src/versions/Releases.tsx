@@ -1,6 +1,6 @@
 import { type ReleaseCell, releaseMatrix } from "@flow-editor/core";
 import { keyOf, nameOf, type Subject } from "./scope.ts";
-import { needWords } from "./words.ts";
+import { doubtWords, needWords } from "./words.ts";
 
 const CELLS: Record<ReleaseCell, { text: string; title: string }> = {
   runs: { text: "runs", title: "It has what this version needs" },
@@ -42,12 +42,16 @@ export function Releases(props: { subject: Subject; product: string }) {
             {rows.map((row, i) => {
               const of = matrix.known ? matrix.rows[i] : undefined;
               const lowest = of?.lowest;
+              const doubt = doubtWords(row.needs);
               return (
                 <tr key={keyOf(row)}>
                   <th scope="row" className="mono">
-                    {nameOf(row)}
+                    {nameOf(subject, row)}
                   </th>
-                  <td>{needWords(row.needs) || NOT_KNOWN}</td>
+                  <td>
+                    {needWords(row.needs) || NOT_KNOWN}
+                    {doubt ? <p className="v-why warn">{doubt}</p> : null}
+                  </td>
                   <td className={lowest ? "mono" : "muted"}>
                     {lowest === null ? "none yet" : (lowest ?? NOT_KNOWN)}
                   </td>

@@ -26,7 +26,7 @@ export interface DiffOptions {
 }
 
 export interface FileDiffOptions<Doc> extends DiffOptions {
-  /** The versions before the older of the two, oldest first (see `earlierDocs`). */
+  /** The versions before the older of the two, oldest first (see `earlierOf`). */
   earlier?: readonly Doc[];
 }
 
