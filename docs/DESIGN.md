@@ -51,6 +51,10 @@ apps/flow-editor         (PR 2) the Tauri app: one window, three source sections
   The graph view and the JSON view both derive from the current document after every edit, so
   they cannot drift. Undo and redo keep document states. Typing in the JSON view re-parses; while
   the text does not parse, the graph keeps the last good state and the error shows at its line.
+  A source offers its edits through the adapter's optional `editor` capability (new step by kind,
+  add, remove, move, rename, set a step field, connect a route slot, set a flow field,
+  duplicate, plus the inspector's fields and the route slots of each kind), so the UI never
+  knows a source's file format.
 - **`FlowGraph`** holds steps (action, branch, parallel, join, call, loop, wait, gate, outcome),
   routes (next, outcome routes, cases and else, forks, loop body, gate answers, timeouts), flow
   parameters with defaults (steps refer to them as `{"$param": name}`), flow limits, triggers,

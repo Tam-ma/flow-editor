@@ -28,4 +28,20 @@ pnpm test          # vitest
 pnpm typecheck     # tsc
 pnpm lint          # biome
 pnpm validate <file-or-folder>   # check definitions from the command line
+pnpm dev           # the editor in a browser, on an in-memory checkout with the sample flows
+pnpm e2e           # Playwright against the Vite build (in-memory host)
+pnpm screenshots   # full-window screenshots into docs/screenshots/pr2
+pnpm app           # the Tauri app (needs Rust; see below)
+```
+
+The app is `apps/flow-editor`: a Tauri 2 shell around the React views in `packages/ui`. The views
+reach the machine only through a `Host` (list flows, read and write files, pick a folder,
+settings): the app gives the Tauri one (Rust commands in `apps/flow-editor/src-tauri`), and
+tests, Playwright and `pnpm dev` give the in-memory one. Each source's checkout path is kept in
+the app config folder. Rust builds here use
+
+```sh
+export CARGO_TARGET_DIR=/Volumes/Big/cargo-build/flow-editor/target
+export CARGO_BUILD_BUILD_DIR=/Volumes/Big/cargo-build/flow-editor/build
+export CARGO_BUILD_JOBS=6
 ```
