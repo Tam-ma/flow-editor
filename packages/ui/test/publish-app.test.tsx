@@ -1028,3 +1028,22 @@ describe("what the check starts from", () => {
     expect(plain(dialog)).toContain("That was not done.");
   });
 });
+
+describe("a review whose earlier findings could not be read", () => {
+  it("offers only to review it again", async () => {
+    const host = withDraft();
+    host.publisher.found = {
+      ...cleanReview(),
+      history: "What earlier reviews found was damaged on this computer, so it needs a review",
+    };
+    await checked(host);
+    const dialog = screen.getByTestId("publish");
+    expect(plain(dialog)).toContain("cannot be published until it is reviewed again");
+    expect(screen.queryByTestId("publish-yes")).toBe(null);
+    expect(screen.queryByTestId("publish-anyway")).toBe(null);
+    fireEvent.click(button(/Review it again/));
+    await waitFor(() =>
+      expect(host.publisher.calls.some((c) => c.startsWith("review"))).toBe(true),
+    );
+  });
+});
