@@ -868,6 +868,7 @@ textarea.bad {
 }
 
 .tabbar {
+  container: tabbar / inline-size;
   height: 44px;
   flex: none;
   display: flex;
@@ -951,6 +952,22 @@ textarea.bad {
   border: 1px solid #f3c7c7;
   border-radius: 12px;
   padding: 2px 9px;
+}
+
+/* Between both side panels in a small window. */
+@container tabbar (max-width: 600px) {
+  .tabs .tab {
+    padding: 4px 7px;
+  }
+
+  .zoom button {
+    padding: 4px 6px;
+  }
+
+  /* No room for it: the inspector beside it says the same. */
+  .stale-pill {
+    display: none;
+  }
 }
 
 .error-bar {

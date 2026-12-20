@@ -538,3 +538,17 @@ test("an issue uses the width of its pane in the smallest window", async ({ page
   const [row, text] = [await issue.boundingBox(), await issue.locator(".msg").boundingBox()];
   expect(text!.width).toBeGreaterThan(row!.width * 0.85);
 });
+
+test("the controls over the graph stay beside the inspector in the smallest window", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1100, height: 680 });
+  await openSplit(page);
+  const room = (await page.locator(".tabbar").boundingBox())!;
+  const last = (await page.getByRole("button", { name: /Add step/ }).boundingBox())!;
+  expect(last.x + last.width).toBeLessThanOrEqual(room.x + room.width - 8);
+  // That the JSON does not parse is said in the inspector, not between them.
+  await page.locator(".cm-content").fill("{");
+  await expect(page.getByTestId("stale-banner")).toBeVisible();
+  await expect(page.getByTestId("stale")).toBeHidden();
+});
