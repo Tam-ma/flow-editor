@@ -44,6 +44,12 @@
     "allow-publish-cancel",
     "allow-publish-progress",
     "allow-publish-deploy",
-    "allow-publish-open"
+    "allow-publish-open",
+    "allow-github-status",
+    "allow-github-sign-in-with-gh",
+    "allow-github-start-sign-in",
+    "allow-github-sign-out",
+    "allow-github-check",
+    "allow-github-update"
   ]
 }

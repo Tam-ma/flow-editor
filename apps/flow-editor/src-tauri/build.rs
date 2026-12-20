@@ -42,6 +42,12 @@ const COMMANDS: &[&str] = &[
     "publish_progress",
     "publish_deploy",
     "publish_open",
+    "github_status",
+    "github_sign_in_with_gh",
+    "github_start_sign_in",
+    "github_sign_out",
+    "github_check",
+    "github_update",
 ];
 
 fn main() {
