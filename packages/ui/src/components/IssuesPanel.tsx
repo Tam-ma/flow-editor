@@ -34,14 +34,20 @@ export function IssuesPanel(props: {
   checkedFor?: EngineChoice;
   onPick: (issue: LocatedIssue) => void;
 }) {
-  const said = listed(props.messages ?? []).length > 0;
+  const rows = listed(props.messages ?? []);
+  const said = rows.length > 0;
   /** The codes are shown: what a tool, or a person asking about it, calls each problem. */
   const [details, setDetails] = useState(false);
-  const errors = props.issues.filter((i) => i.severity === "error").length;
-  const warnings = props.issues.filter((i) => i.severity === "warning").length;
+  // Every row counts, the messages' too.
+  const errors =
+    props.issues.filter((i) => i.severity === "error").length +
+    rows.filter((m) => m.level === "error").length;
+  const warnings =
+    props.issues.filter((i) => i.severity === "warning").length +
+    rows.filter((m) => m.level === "warn").length;
   return (
     <section
-      className={props.issues.length ? "issues" : "issues none"}
+      className={props.issues.length ? "issues" : said ? "issues messages-only" : "issues none"}
       aria-label="Problems"
       data-testid="issues"
       id={PROBLEMS}
