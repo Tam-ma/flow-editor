@@ -1,0 +1,8 @@
+{
+  "name": "@flow-editor/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": { "flow-editor": "./src/main.ts" },
+  "dependencies": { "@flow-editor/core": "workspace:*", "@flow-editor/source-desktop": "workspace:*" }
+}
