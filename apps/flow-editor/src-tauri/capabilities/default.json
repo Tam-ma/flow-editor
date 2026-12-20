@@ -32,6 +32,8 @@
     "allow-forget-runner",
     "allow-publish-info",
     "allow-publish-start",
+    "allow-publish-unfinished",
+    "allow-publish-finish",
     "allow-publish-read",
     "allow-publish-confirm",
     "allow-publish-cancel",

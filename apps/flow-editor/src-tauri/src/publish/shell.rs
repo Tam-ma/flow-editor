@@ -7,7 +7,9 @@ use crate::flows::HostError;
 use crate::runner::process::{Limits, Output, Process, Spec, LIMITS};
 use crate::runner::Files;
 use std::ffi::{OsStr, OsString};
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -44,6 +46,8 @@ struct Now {
     asked: bool,
     /// What was begun must be brought to its end: the branch is being sent.
     late: bool,
+    /// The editor ends: nothing is started any more, not even to clean up.
+    over: bool,
     process: Option<Arc<Process>>,
 }
 
@@ -56,7 +60,7 @@ impl Stop {
     pub fn ask(&self) -> bool {
         let process = {
             let mut now = self.0.lock().unwrap();
-            if now.late {
+            if now.late && !now.over {
                 return false;
             }
             now.asked = true;
@@ -66,6 +70,12 @@ impl Stop {
             p.stop();
         }
         true
+    }
+
+    /// Stops it wherever it is, for good.
+    pub fn abort(&self) {
+        self.0.lock().unwrap().over = true;
+        self.ask();
     }
 
     pub fn asked(&self) -> bool {
@@ -80,6 +90,18 @@ impl Stop {
         }
         now.late = true;
         Ok(())
+    }
+
+    /// From here on it can be stopped again: the person is asked once more.
+    pub fn early(&self) {
+        self.0.lock().unwrap().late = false;
+    }
+
+    /// It was stopped, and what it made is to be removed.
+    pub fn clean_up(&self) {
+        let mut now = self.0.lock().unwrap();
+        now.late = true;
+        now.asked = now.over;
     }
 }
 
@@ -107,7 +129,7 @@ impl Said {
         };
         said(&["fatal: ", "error: ", "gh: ", " ! "])
             .or_else(|| self.err.iter().find(|l| !l.trim().is_empty()))
-            .map_or_else(|| "it does not say why".to_owned(), |l| hidden(l.trim()))
+            .map_or_else(|| "it does not say why".to_owned(), |l| l.trim().to_owned())
     }
 }
 
@@ -123,6 +145,8 @@ const PROGRAM: Limits = Limits {
 
 pub struct Shell {
     pub files: Files,
+    /// How long one thing over the network may take.
+    pub network: Duration,
     /// Where each process is noted for the next editor, should this one crash.
     pub marks: Option<PathBuf>,
     pub stop: Arc<Stop>,
@@ -133,7 +157,7 @@ pub struct Shell {
 
 pub struct Run<'a> {
     pub dir: &'a Path,
-    pub env: &'a [(&'a str, &'a OsStr)],
+    pub env: Vec<(OsString, OsString)>,
     pub at_most: Duration,
     /// Is told each line the program writes for a person.
     pub line: &'a dyn Fn(&str),
@@ -143,6 +167,35 @@ pub const SHORT: Duration = Duration::from_secs(60);
 /// For what goes over the network.
 pub const LONG: Duration = Duration::from_secs(10 * 60);
 
+/// What git is told in every repository of a publish: no hook, no filter, no signature, nothing
+/// that changes a file, and no other address than the one it is given.
+const SETTINGS: [(&str, &str); 13] = [
+    ("core.autocrlf", "false"),
+    ("core.fsmonitor", "false"),
+    ("core.excludesFile", ""),
+    ("core.attributesFile", ""),
+    ("core.longpaths", "true"),
+    ("commit.gpgSign", "false"),
+    ("push.gpgSign", "false"),
+    ("push.followTags", "false"),
+    ("gc.auto", "0"),
+    ("maintenance.auto", "false"),
+    ("http.followRedirects", "false"),
+    ("init.templateDir", ""),
+    // The one Windows brings knows the certificates this computer trusts.
+    #[cfg(windows)]
+    ("http.sslBackend", "schannel"),
+    #[cfg(not(windows))]
+    ("advice.detachedHead", "false"),
+];
+
+fn pair(name: &str, value: impl Into<OsString>) -> (OsString, OsString) {
+    (name.into(), value.into())
+}
+
+/// What comes before the words of every git.
+const FIRST: [&str; 2] = ["--no-pager", "--literal-pathspecs"];
+
 impl Shell {
     pub fn run(&self, tool: &Tool, args: &[&OsStr], run: &Run) -> Result<Said, End> {
         let name = tool.program.display().to_string();
@@ -151,7 +204,7 @@ impl Shell {
             .filter_map(|n| Some((n.into(), std::env::var_os(n)?)))
             .collect();
         env.push(("PATH".into(), self.tools.path.clone()));
-        env.extend(run.env.iter().map(|(k, v)| (k.into(), v.into())));
+        env.extend(run.env.iter().cloned());
         let spec = Spec {
             program: tool.program.clone(),
             args: tool
@@ -203,6 +256,8 @@ impl Shell {
                         said.out.push('\n');
                     }
                     Output::Stderr { text } => {
+                        // Kept and shown without any sign-in.
+                        let text = hidden(&text);
                         (run.line)(&text);
                         said.err.push(text);
                         if said.err.len() > KEPT {
@@ -226,44 +281,139 @@ impl Shell {
         }
     }
 
-    /// Runs git in `dir`: with no hook, no filter and no question, and over `protocol` alone,
-    /// whatever the person's settings say.
-    pub fn git(&self, dir: &Path, args: &[&str], at_most: Duration) -> Result<Said, End> {
+    /// The environment that gives git, and every git that what it runs starts, the settings of a
+    /// publish and no others: none of the computer's, and none of the person's.
+    pub fn settings(&self, protocols: &str, more: &[(&str, &str)]) -> Vec<(OsString, OsString)> {
         let hooks = self.files.dir.join("no-hooks");
-        let hooks = format!("core.hooksPath={}", hooks.display());
-        let mut all = vec!["--no-pager", "--literal-pathspecs", "-c", &hooks];
-        for set in [
-            "core.autocrlf=false",
-            "core.fsmonitor=false",
-            "core.excludesFile=",
-            "core.attributesFile=",
-            "commit.gpgSign=false",
-            "push.gpgSign=false",
-            "push.followTags=false",
-            "gc.auto=0",
-            "maintenance.auto=false",
-        ] {
-            all.extend(["-c", set]);
+        // An empty file: git reads it instead of the person's own.
+        let none = self.files.dir.join("no-settings");
+        let mut env = vec![
+            pair("GIT_CONFIG_NOSYSTEM", "1"),
+            pair("GIT_CONFIG_GLOBAL", none),
+            pair("GIT_ATTR_NOSYSTEM", "1"),
+            pair("GIT_NO_REPLACE_OBJECTS", "1"),
+            pair("GIT_TERMINAL_PROMPT", "0"),
+            pair("GCM_INTERACTIVE", "never"),
+            pair("GIT_ALLOW_PROTOCOL", protocols),
+        ];
+        let all = SETTINGS.iter().chain(more);
+        let mut count = 0;
+        for (key, value) in all {
+            env.push(pair(&format!("GIT_CONFIG_KEY_{count}"), *key));
+            env.push(pair(&format!("GIT_CONFIG_VALUE_{count}"), *value));
+            count += 1;
         }
-        all.extend(args);
-        let all: Vec<&OsStr> = all.iter().map(OsStr::new).collect();
-        let env = [
-            ("GIT_TERMINAL_PROMPT", "0"),
-            ("GCM_INTERACTIVE", "never"),
-            ("GIT_ALLOW_PROTOCOL", self.protocol),
-            ("LC_ALL", "C"),
-        ]
-        .map(|(k, v)| (k, OsStr::new(v)));
+        env.push(pair(&format!("GIT_CONFIG_KEY_{count}"), "core.hooksPath"));
+        env.push(pair(&format!("GIT_CONFIG_VALUE_{count}"), hooks));
+        env.push(pair("GIT_CONFIG_COUNT", (count + 1).to_string()));
+        env
+    }
+
+    /// Runs git in `dir`, a repository of the publish, over this publish's protocol alone.
+    pub fn git(&self, dir: &Path, args: &[&str], at_most: Duration) -> Result<Said, End> {
+        self.git_with(dir, args, at_most, &[])
+    }
+
+    pub fn git_with(
+        &self,
+        dir: &Path,
+        args: &[&str],
+        at_most: Duration,
+        more: &[(&str, &str)],
+    ) -> Result<Said, End> {
+        let mut env = self.settings(self.protocol, more);
+        env.push(pair("LC_ALL", "C"));
+        let args: Vec<&OsStr> = FIRST.iter().chain(args).map(OsStr::new).collect();
         self.run(
             self.tools.get(Need::Git),
-            &all,
+            &args,
             &Run {
                 dir,
-                env: &env,
+                env,
                 at_most,
                 line: &|_| {},
             },
         )
+    }
+
+    /// Reads a setting in the person's own checkout, as their git has it. No sign-in in an address
+    /// leaves this.
+    pub fn theirs(&self, dir: &Path, args: &[&str]) -> Result<Said, End> {
+        let args: Vec<&OsStr> = FIRST
+            .iter()
+            .chain(&[
+                "-c",
+                "core.fsmonitor=false",
+                "-c",
+                "user.useConfigOnly=true",
+            ])
+            .chain(args)
+            .map(OsStr::new)
+            .collect();
+        let env = vec![
+            pair("GIT_TERMINAL_PROMPT", "0"),
+            pair("GIT_OPTIONAL_LOCKS", "0"),
+            pair("GIT_NO_LAZY_FETCH", "1"),
+            pair("GIT_ALLOW_PROTOCOL", "none"),
+            pair("LC_ALL", "C"),
+        ];
+        let mut said = self.run(
+            self.tools.get(Need::Git),
+            &args,
+            &Run {
+                dir,
+                env,
+                at_most: SHORT,
+                line: &|_| {},
+            },
+        )?;
+        said.out = hidden(&said.out);
+        Ok(said)
+    }
+
+    /// Runs a git that only reads and writes objects here: it gets `input`, and gives its answer
+    /// byte for byte.
+    pub fn bytes(
+        &self,
+        dir: &Path,
+        args: &[&str],
+        more: &[(&str, &str)],
+        input: &[u8],
+    ) -> Result<Vec<u8>, End> {
+        if self.stop.asked() {
+            return Err(End::Cancelled);
+        }
+        let tool = self.tools.get(Need::Git);
+        let mut cmd = Command::new(&tool.program);
+        let kept = crate::runner::process::ENVIRONMENT.iter();
+        cmd.args(&tool.first)
+            .args(FIRST)
+            .args(args)
+            .current_dir(dir)
+            .env_clear()
+            .envs(kept.filter_map(|n| Some((n, std::env::var_os(n)?))))
+            .envs(self.settings("none", &[]))
+            .envs(more.iter().copied())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("git does not start: {e}"))?;
+        // Each of these reads all it gets before it writes.
+        let sent = child.stdin.take().map(|mut to| to.write_all(input));
+        let out = child.wait_with_output().map_err(|e| e.to_string())?;
+        if !out.status.success() || !matches!(sent, Some(Ok(()))) {
+            let why = hidden(String::from_utf8_lossy(&out.stderr).trim());
+            return Err(format!("git {}: {why}", args[0]).into());
+        }
+        Ok(out.stdout)
     }
 
     /// What git answers, or the failure in words that start with `what`.
@@ -279,18 +429,17 @@ impl Shell {
     /// Asks GitHub as the person who is signed in to `gh`. The app never sees the token.
     pub fn gh(&self, args: &[&str], at_most: Duration) -> Result<Said, End> {
         let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
-        let env = [
-            ("GH_PROMPT_DISABLED", "1"),
-            ("GH_NO_UPDATE_NOTIFIER", "1"),
-            ("NO_COLOR", "1"),
-        ]
-        .map(|(k, v)| (k, OsStr::new(v)));
+        let env = vec![
+            pair("GH_PROMPT_DISABLED", "1"),
+            pair("GH_NO_UPDATE_NOTIFIER", "1"),
+            pair("NO_COLOR", "1"),
+        ];
         self.run(
             self.tools.get(Need::Gh),
             &args,
             &Run {
                 dir: &self.files.dir,
-                env: &env,
+                env,
                 at_most,
                 line: &|_| {},
             },
@@ -298,7 +447,8 @@ impl Shell {
     }
 }
 
-/// A text without what stands before the `@` of an address: it may be a password.
+/// A text without what may be a sign-in in its addresses: what stands before the `@`, and what
+/// comes after a `?`.
 pub fn hidden(text: &str) -> String {
     let mut out = String::new();
     let mut rest = text;
@@ -309,6 +459,14 @@ pub fn hidden(text: &str) -> String {
             .find(|c: char| c == '/' || c.is_whitespace() || c == '\'' || c == '"')
             .unwrap_or(after.len());
         rest = after[..host].rfind('@').map_or(after, |i| &after[i + 1..]);
+        let end = rest
+            .find(|c: char| c.is_whitespace() || "'\"<>".contains(c))
+            .unwrap_or(rest.len());
+        if let Some(q) = rest[..end].find('?') {
+            out.push_str(&rest[..=q]);
+            out.push('…');
+            rest = &rest[end..];
+        }
     }
     out + rest
 }
@@ -327,6 +485,10 @@ mod tests {
                 "fatal: 'https://c.d/e' and ssh://c.d/x",
             ),
             ("git@github.com:a/b", "git@github.com:a/b"),
+            (
+                "at https://c.d/e?key=x&y, then https://f@g/h",
+                "at https://c.d/e?… then https://g/h",
+            ),
         ] {
             assert_eq!(hidden(text), want);
         }
@@ -337,6 +499,16 @@ mod tests {
         let stop = Stop::default();
         assert!(stop.too_late().is_ok());
         assert!(!stop.ask() && !stop.asked());
+        // Until the person is asked once more.
+        stop.early();
+        assert!(stop.ask() && stop.asked());
+        stop.clean_up();
+        assert!(!stop.asked() && !stop.ask());
+        // The end of the editor is the end of it all.
+        stop.abort();
+        assert!(stop.asked());
+        stop.clean_up();
+        assert!(stop.asked());
         let stop = Stop::default();
         assert!(stop.ask());
         assert!(matches!(stop.too_late(), Err(End::Cancelled)));

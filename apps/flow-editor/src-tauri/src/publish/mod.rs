@@ -5,7 +5,9 @@
 //! only read. Nothing is sent before the person has seen what it is and said yes. GitHub is asked
 //! and told through the person's own `gh`: the app never reads, keeps or logs a token.
 
+mod hub;
 mod job;
+mod left;
 pub mod progress;
 mod shell;
 pub mod tools;
@@ -14,9 +16,9 @@ use crate::flows::{ErrorKind, HostError, LIMIT};
 use crate::layout::{is_flow_id, Layout};
 use crate::published::slashed;
 use crate::{flows, io};
+use left::Notes;
 use serde::{Deserialize, Serialize};
-use shell::Stop;
-use std::collections::HashMap;
+use shell::{Stop, LONG};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -74,18 +76,14 @@ impl Target {
     fn is(&self, url: &str, repository: &str) -> bool {
         // Windows writes a folder with either kind of slash.
         let url = url.trim().replace('\\', "/");
-        let base = self.base.replace('\\', "/");
-        let path = [
-            &*base,
-            "https://github.com",
-            "ssh://git@github.com",
-            "git@github.com:",
-        ]
-        .iter()
-        .find_map(|start| {
-            let rest = url.get(..start.len())?;
-            (rest.eq_ignore_ascii_case(start)).then(|| url[start.len()..].trim_start_matches('/'))
-        });
+        let path = if self.protocol == "file" {
+            let base = self.base.replace('\\', "/");
+            url.strip_prefix(&base)
+                .and_then(|p| p.strip_prefix('/'))
+                .or_else(|| on_github(&url))
+        } else {
+            on_github(&url)
+        };
         path.is_some_and(|p| {
             let p = p.trim_end_matches('/');
             p.strip_suffix(".git")
@@ -93,6 +91,25 @@ impl Target {
                 .eq_ignore_ascii_case(repository)
         })
     }
+}
+
+/// The path in an address of github.com itself: `https://`, `ssh://`, or `git@github.com:path`.
+fn on_github(url: &str) -> Option<&str> {
+    let (place, path) = match url.split_once("://") {
+        Some((scheme, rest)) => {
+            let port = match &*scheme.to_ascii_lowercase() {
+                "https" => ":443",
+                "ssh" => ":22",
+                _ => return None,
+            };
+            let (place, path) = rest.split_once('/')?;
+            (place.strip_suffix(port).unwrap_or(place), path)
+        }
+        None => url.split_once(':')?,
+    };
+    let host = place.rsplit_once('@').map_or(place, |(_, host)| host);
+    let path = path.trim_start_matches('/');
+    host.eq_ignore_ascii_case("github.com").then_some(path)
 }
 
 /// A version to publish.
@@ -122,8 +139,19 @@ pub struct Setup {
     pub finder: Finder,
     /// The flows checkout.
     pub flows: PathBuf,
-    /// The product checkouts, by source.
-    pub products: HashMap<String, PathBuf>,
+    /// How long one thing over the network may take.
+    pub network: Duration,
+}
+
+impl Setup {
+    fn of(flows: PathBuf) -> Setup {
+        Setup {
+            target: Target::github(),
+            finder: Finder::system(),
+            flows,
+            network: LONG,
+        }
+    }
 }
 
 /// A version to publish, with its folder of `flows.json`.
@@ -144,10 +172,14 @@ pub enum Step {
 }
 
 /// All that is about to be sent, for the person to say yes to.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Plan {
+    /// Which question it is: a yes is to this one, and to no other.
+    pub ask: u32,
     /// Who is signed in to GitHub.
     pub account: String,
+    /// Who was, when this was asked before.
+    pub was: Option<String>,
     pub repository: String,
     /// Whose commit it is.
     pub author: String,
@@ -158,8 +190,12 @@ pub struct Plan {
     pub files: Vec<String>,
     /// The product checks that passed.
     pub checks: Vec<ProductCheck>,
+    /// Other open pull requests with any of the files.
+    pub others: Vec<Other>,
     /// `main` moved since the last yes, so all of it was checked again.
     pub moved: bool,
+    /// The branch is there already, and only the pull request is to be opened.
+    pub pushed: bool,
     #[serde(skip)]
     pub folder: PathBuf,
 }
@@ -170,6 +206,8 @@ pub struct ProductCheck {
     pub repository: String,
     /// `released` or `main`.
     pub product: String,
+    /// The product's commit.
+    pub commit: String,
     pub status: String,
 }
 
@@ -186,6 +224,23 @@ pub struct Pull {
     pub number: u64,
     #[serde(rename(deserialize = "html_url"))]
     pub url: String,
+}
+
+/// An open pull request that has some of the files too.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Other {
+    pub number: u64,
+    pub title: String,
+    /// Not when it has too many files to read them all.
+    pub sure: bool,
+}
+
+/// What to do with a branch that has no pull request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Finish {
+    Open,
+    Remove,
 }
 
 /// Why nothing was published.
@@ -227,8 +282,10 @@ pub enum State {
 
 struct Progress {
     state: State,
-    /// The commit the person said yes to.
-    yes: Option<String>,
+    /// The person said yes to the last question.
+    yes: bool,
+    /// How many times they were asked.
+    asks: u32,
     over: bool,
 }
 
@@ -245,6 +302,7 @@ struct Job {
 pub struct Publisher {
     job: Mutex<Option<Arc<Job>>>,
     marks: Mutex<Option<PathBuf>>,
+    notes: Mutex<Notes>,
 }
 
 fn invalid(message: impl Into<String>) -> HostError {
@@ -308,15 +366,53 @@ fn branch_of(folder: &str, id: &str, version: &str) -> String {
 }
 
 impl Publisher {
-    /// Notes each process in `marks` from now on, so that what a crash leaves is stopped and
-    /// removed when the editor starts again.
-    pub fn watch(&self, marks: PathBuf) {
-        *self.marks.lock().unwrap() = Some(marks);
+    /// Keeps notes in `dir` from now on: of each process, so that what a crash leaves is stopped
+    /// and removed when the editor starts again, and of what may be left on GitHub.
+    pub fn watch(&self, dir: PathBuf) {
+        *self.marks.lock().unwrap() = Some(dir.join("runs"));
+        *self.notes.lock().unwrap() = Notes(Some(dir.join("publishes")));
     }
 
     /// Starts to publish. Its number is what the rest is asked with.
     pub fn start(&self, setup: Setup, request: Request) -> Result<u32, HostError> {
         let flows = flows_of(&setup.flows, &request)?;
+        let (marks, notes) = self.places();
+        self.launch(move |job| job.publish(&setup, request.summary.trim(), &flows, marks, &notes))
+    }
+
+    /// What earlier publishes left on GitHub, as far as is known here. Not while one goes on: it
+    /// may be about that one.
+    pub fn unfinished(&self) -> Vec<Plan> {
+        let busy = self
+            .job
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|j| !j.is_over());
+        if busy {
+            return vec![];
+        }
+        self.places().1.all()
+    }
+
+    /// Opens the pull request of what was left, after another yes, or removes its branch.
+    pub fn finish(&self, setup: Setup, commit: &str, how: Finish) -> Result<u32, HostError> {
+        let (marks, notes) = self.places();
+        let plan = notes.all().into_iter().find(|p| p.commit == commit);
+        let plan =
+            plan.ok_or_else(|| HostError::new(ErrorKind::Missing, "that is finished already"))?;
+        self.launch(move |job| job.finish(&setup, plan, how, marks, &notes))
+    }
+
+    fn places(&self) -> (Option<PathBuf>, Notes) {
+        let marks = self.marks.lock().unwrap().clone();
+        (marks, self.notes.lock().unwrap().clone())
+    }
+
+    fn launch(
+        &self,
+        work: impl FnOnce(&Job) -> Result<job::Done, shell::End> + Send + 'static,
+    ) -> Result<u32, HostError> {
         let mut now = self.job.lock().unwrap();
         if now.as_ref().is_some_and(|j| !j.is_over()) {
             return Err(HostError::new(
@@ -332,16 +428,16 @@ impl Publisher {
                     step: Step::Tools,
                     said: None,
                 },
-                yes: None,
+                yes: false,
+                asks: 0,
                 over: false,
             }),
             changed: Condvar::new(),
         });
-        let marks = self.marks.lock().unwrap().clone();
         let run = job.clone();
         std::thread::Builder::new()
             .name("publish".into())
-            .spawn(move || run.run(setup, request.summary.trim(), &flows, marks))
+            .spawn(move || run.run(work))
             .map_err(io)?;
         let id = job.id;
         *now = Some(job);
@@ -360,22 +456,19 @@ impl Publisher {
         Ok(self.job(job)?.progress.lock().unwrap().state.clone())
     }
 
-    /// The person's yes to the plan with this commit.
-    pub fn confirm(&self, job: u32, commit: &str) -> Result<(), HostError> {
+    /// The person's yes to the question with this number.
+    pub fn confirm(&self, job: u32, ask: u32) -> Result<(), HostError> {
         let job = self.job(job)?;
         let mut now = job.progress.lock().unwrap();
-        match &now.state {
-            State::Confirm { plan } if plan.commit == commit => {
-                now.state = State::Working {
-                    step: Step::Push,
-                    said: None,
-                };
-                now.yes = Some(commit.to_owned());
-                job.changed.notify_all();
-                Ok(())
-            }
-            _ => Err(invalid("that is not what is about to be published now")),
-        }
+        let step = match &now.state {
+            State::Confirm { plan } if plan.ask == ask && plan.pushed => Step::Open,
+            State::Confirm { plan } if plan.ask == ask => Step::Push,
+            _ => return Err(invalid("that is not what is about to be published now")),
+        };
+        now.state = State::Working { step, said: None };
+        now.yes = true;
+        job.changed.notify_all();
+        Ok(())
     }
 
     /// Stops it, and removes what it made. Refused once the branch is being sent.
@@ -390,17 +483,17 @@ impl Publisher {
         ))
     }
 
-    /// Cancels what is under way, and waits for its end: one that cannot be cancelled any more
-    /// ends by itself, with a pull request or with nothing.
+    /// Cancels what is under way, and waits for its end: one that cannot be cancelled any more has
+    /// `at_most` to end by itself, with a pull request or with nothing. Then it is stopped where it
+    /// is, and what it may leave on GitHub is noted.
     pub fn stop(&self, at_most: Duration) {
         let job = self.job.lock().unwrap().clone();
         if let Some(job) = job {
             job.cancel();
-            let now = job.progress.lock().unwrap();
-            let _ = job
-                .changed
-                .wait_timeout_while(now, at_most, |p| !p.over)
-                .unwrap();
+            if !job.ends(at_most) {
+                job.stop.abort();
+                job.ends(Duration::from_secs(5));
+            }
         }
     }
 
@@ -415,6 +508,13 @@ impl Publisher {
 impl Job {
     fn is_over(&self) -> bool {
         self.progress.lock().unwrap().over
+    }
+
+    /// Waits for its end: whether it came in time.
+    fn ends(&self, at_most: Duration) -> bool {
+        let now = self.progress.lock().unwrap();
+        let wait = self.changed.wait_timeout_while(now, at_most, |p| !p.over);
+        wait.unwrap().0.over
     }
 
     fn cancel(&self) -> bool {
@@ -471,14 +571,28 @@ pub async fn publish_start<R: Runtime>(
     request: Request,
 ) -> Result<u32, HostError> {
     blocking(move || {
-        let (flows, products) = app.state::<crate::Checkouts>().for_publishing(&checkout)?;
-        let setup = Setup {
-            target: Target::github(),
-            finder: Finder::system(),
-            flows,
-            products,
-        };
-        app.state::<Publisher>().start(setup, request)
+        let flows = app.state::<crate::Checkouts>().for_publishing(&checkout)?;
+        app.state::<Publisher>().start(Setup::of(flows), request)
+    })
+    .await
+}
+
+/// What earlier publishes left on GitHub.
+#[tauri::command]
+pub async fn publish_unfinished<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Plan>, HostError> {
+    blocking(move || Ok(app.state::<Publisher>().unfinished())).await
+}
+
+#[tauri::command]
+pub async fn publish_finish<R: Runtime>(
+    app: AppHandle<R>,
+    commit: String,
+    how: Finish,
+) -> Result<u32, HostError> {
+    // It needs no checkout: all there is to send is on GitHub or noted.
+    blocking(move || {
+        let setup = Setup::of(PathBuf::new());
+        app.state::<Publisher>().finish(setup, &commit, how)
     })
     .await
 }
@@ -492,9 +606,9 @@ pub fn publish_read(publisher: tauri::State<Publisher>, job: u32) -> Result<Stat
 pub fn publish_confirm(
     publisher: tauri::State<Publisher>,
     job: u32,
-    commit: String,
+    ask: u32,
 ) -> Result<(), HostError> {
-    publisher.confirm(job, &commit)
+    publisher.confirm(job, ask)
 }
 
 #[tauri::command]
@@ -514,6 +628,8 @@ mod unit_tests {
             "https://github.com/tam-ma/Flows.git/",
             "git@github.com:Tam-ma/flows.git",
             "ssh://git@github.com/Tam-ma/flows.git",
+            "ssh://github.com:22/Tam-ma/flows.git",
+            "https://someone@GitHub.com:443/Tam-ma/flows.git",
         ] {
             assert!(github.is(url, FLOWS), "{url}");
         }
@@ -523,6 +639,13 @@ mod unit_tests {
             "https://github.com/Tam-ma/flows-2",
             "https://example.invalid/Tam-ma/flows",
             "git@example.invalid:Tam-ma/flows.git",
+            "https://github.comTam-ma/flows.git",
+            "https://github.com@example.invalid/Tam-ma/flows.git",
+            "https://example.invalid/github.com/Tam-ma/flows.git",
+            "https://github.com:8443/Tam-ma/flows.git",
+            "http://github.com/Tam-ma/flows.git",
+            "git@github.com.example.invalid:Tam-ma/flows.git",
+            "github.com/Tam-ma/flows.git",
             "",
             "ü",
         ] {

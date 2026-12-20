@@ -49,7 +49,7 @@ impl Need {
 
     fn called(self) -> &'static str {
         match self {
-            Need::Git => "git",
+            Need::Git => "git 2.32 or newer",
             Need::Gh => "GitHub CLI (gh)",
             Need::Python => "Python 3.10 or newer",
             Need::Node => "Node.js",
@@ -73,6 +73,13 @@ impl Need {
     #[allow(clippy::type_complexity)]
     fn asked(self) -> Option<(&'static [&'static str], fn(&str) -> bool)> {
         match self {
+            // An older one does not heed the settings a publish gives it, and says nothing.
+            Need::Git => Some((&["--version"], |said| {
+                let mut n = said
+                    .split(|c: char| !c.is_ascii_digit())
+                    .filter_map(|n| n.parse::<u32>().ok());
+                matches!((n.next(), n.next()), (Some(major), Some(minor)) if (major, minor) >= (2, 32))
+            })),
             Need::Python => Some((
                 &["-c", "import sys; print(*sys.version_info[:2])"],
                 |said| {
@@ -388,7 +395,9 @@ mod tests {
         };
         let old_one = old.join(format!("python3{}", std::env::consts::EXE_SUFFIX));
         let ask = |t: &Tool, _: &[&str]| {
-            Some(if t.program == old_one { "3 9" } else { "3 12" }.to_owned())
+            let git = t.program.to_string_lossy().contains("git");
+            let python = if t.program == old_one { "3 9" } else { "3 12" };
+            Some(if git { "git version 2.50.1" } else { python }.to_owned())
         };
         let tools = finder.find(&[Need::Git, Need::Python], &ask).unwrap();
         assert!(tools.get(Need::Python).program.starts_with(&new));
@@ -401,9 +410,16 @@ mod tests {
         let names: Vec<_> = missing.iter().map(|m| m.name).collect();
         assert_eq!(
             names,
-            ["Node.js", ".NET SDK 8 or newer", "Python 3.10 or newer"]
+            [
+                "git 2.32 or newer",
+                "Node.js",
+                ".NET SDK 8 or newer",
+                "Python 3.10 or newer"
+            ]
         );
-        assert!(missing[2].why.contains("python3"), "{}", missing[2].why);
+        assert!(missing[3].why.contains("python3"), "{}", missing[3].why);
+        let old_git = |_: &Tool, _: &[&str]| Some("git version 2.25.1".to_owned());
+        assert!(finder.find(&[Need::Git], &old_git).is_err());
         let _ = fs::remove_dir_all(&root);
     }
 

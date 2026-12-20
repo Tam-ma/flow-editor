@@ -61,11 +61,8 @@ impl Checkouts {
         place::of(source, flows.as_deref(), product.as_deref())
     }
 
-    /// The flows checkout, when it is still the one the page means, and the product checkouts.
-    fn for_publishing(
-        &self,
-        checkout: &str,
-    ) -> Result<(PathBuf, HashMap<String, PathBuf>), HostError> {
+    /// The flows checkout, when it is still the one the page means.
+    fn for_publishing(&self, checkout: &str) -> Result<PathBuf, HostError> {
         let roots = self.0.lock().unwrap();
         let flows = roots.flows.as_deref().ok_or_else(|| {
             HostError::new(ErrorKind::NotACheckout, "choose the flows checkout first")
@@ -77,7 +74,7 @@ impl Checkouts {
                 format!("the flows checkout is now {}", root.display()),
             ));
         }
-        Ok((root, roots.products.clone()))
+        Ok(root)
     }
 
     /// The source's place, when it still has the file the page `opened`: the same checkout, and
@@ -404,6 +401,8 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             runner::run_stop,
             publish::publish_info,
             publish::publish_start,
+            publish::publish_unfinished,
+            publish::publish_finish,
             publish::publish_read,
             publish::publish_confirm,
             publish::publish_cancel,
@@ -425,7 +424,7 @@ pub fn run() {
         .expect("error while starting the flow editor");
     if let Ok(dir) = app.path().app_local_data_dir() {
         app.state::<runner::Runner>().watch(dir.join("runs"));
-        app.state::<publish::Publisher>().watch(dir.join("runs"));
+        app.state::<publish::Publisher>().watch(dir);
     }
     app.run(|app, event| {
         if let RunEvent::Exit = event {
@@ -553,23 +552,29 @@ mod ipc_tests {
                 "not-a-checkout",
             ),
             ("publish_read", json!({ "job": 1 }), "missing"),
-            (
-                "publish_confirm",
-                json!({ "job": 1, "commit": commit }),
-                "missing",
-            ),
+            ("publish_confirm", json!({ "job": 1, "ask": 1 }), "missing"),
             ("publish_cancel", json!({ "job": 1 }), "missing"),
             (
+                "publish_finish",
+                json!({ "commit": commit, "how": "remove" }),
+                "missing",
+            ),
+            (
                 "publish_progress",
-                json!({ "folder": "x", "id": "x", "version": "1.0.0" }),
+                json!({ "folder": "x", "id": "x", "version": "1.0.0", "file": "x/x/1.0.0.json" }),
                 "invalid",
             ),
-            ("publish_deploy", json!({ "commit": commit }), "invalid"),
+            (
+                "publish_deploy",
+                json!({ "commit": commit, "have": null }),
+                "invalid",
+            ),
         ] {
             let e = invoke(&w, cmd, body).unwrap_err();
             assert_eq!(e["kind"], kind, "{cmd}: {e}");
         }
-        let e = invoke(&w, "publish_open", json!({ "number": "x" })).unwrap_err();
+        assert_eq!(invoke(&w, "publish_unfinished", json!({})), Ok(json!([])));
+        let e = invoke(&w, "publish_open", json!({ "what": "pull", "number": "x" })).unwrap_err();
         assert!(e.to_string().contains("number"), "{e}");
         let _ = std::fs::remove_dir_all(&dir);
     }

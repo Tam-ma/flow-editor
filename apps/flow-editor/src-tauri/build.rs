@@ -29,6 +29,8 @@ const COMMANDS: &[&str] = &[
     "forget_runner",
     "publish_info",
     "publish_start",
+    "publish_unfinished",
+    "publish_finish",
     "publish_read",
     "publish_confirm",
     "publish_cancel",
