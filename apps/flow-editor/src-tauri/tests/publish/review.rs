@@ -867,6 +867,11 @@ const MISTAKES: &str = r#"{
 fn asks_a_real_agent() {
     let w = World::new("real-agent");
     std::env::remove_var("XDG_CONFIG_HOME");
+    // The agent's own place, where it knows who is signed in.
+    match OWN.get().cloned().flatten() {
+        Some(dir) => std::env::set_var("CODEX_HOME", dir),
+        None => std::env::remove_var("CODEX_HOME"),
+    }
     w.put("checkout", FILE, MISTAKES);
     let agent = std::env::var("AGENT").unwrap();
     let mut setup = w.setup();

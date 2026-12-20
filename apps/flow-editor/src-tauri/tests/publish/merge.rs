@@ -577,11 +577,27 @@ fn two_editors_do_everything_once() {
     let now = until(&w.publisher, |_| true);
     assert_eq!((now.updates, &now.commit), (1, &m.commit));
     assert_eq!(w.hub(&["rev-parse", BRANCH]), m.commit);
-    // The one that went on ends, and the other one goes on.
-    w.publisher.stop(Duration::from_secs(10));
+    // Both would merge now, and are held right before.
+    fs::write(w.gh("pause"), "rules/branches").unwrap();
+    checks(&w, &m.commit, json!([check("ok", PASSED)]));
+    let end = Instant::now() + Duration::from_secs(30);
+    while !w.gh("paused").exists() {
+        assert!(Instant::now() < end);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    fs::remove_file(w.gh("pause")).unwrap();
+    until(&next, |m| matches!(m.stage, Stage::Merged { .. }));
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(calls(&w, "/merge"), 1);
+    // The one that goes on ends, and the other one takes over.
+    let w = opened("two-editors-next");
+    let first = another(&w);
+    looks(&w);
+    let next = another(&w);
+    first.stop(Duration::from_secs(10));
     checks(&w, "*", json!([check("ok", PASSED)]));
     until(&next, |m| matches!(m.stage, Stage::Merged { .. }));
-    assert_eq!(calls(&w, "/merge"), 1);
 }
 
 #[test]
