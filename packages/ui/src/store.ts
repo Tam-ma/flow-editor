@@ -9,6 +9,7 @@ import {
   type NodeKind,
   type SourceAdapter,
   type SourceEditor,
+  type SourceId,
   styleOf,
   type TextStyle,
   uniqueStepId,
@@ -339,6 +340,10 @@ export class EditorStore<Doc = unknown> {
     return true;
   }
 
+  get source(): SourceId {
+    return this.adapter.source;
+  }
+
   addStep(kind: NodeKind): boolean {
     const editor = this.adapter.editor;
     const doc = this.state.doc;
@@ -407,6 +412,11 @@ export class EditorStore<Doc = unknown> {
     const doc = this.state.doc;
     if (!editor || doc === null) throw new Error("nothing to duplicate");
     return this.adapter.serialize(editor.duplicate(doc, id));
+  }
+
+  /** Says why something could not be written, where the error of an edit is said. */
+  report(message: string): void {
+    this.set({ error: message });
   }
 
   private restore(snap: Snapshot<Doc>): void {

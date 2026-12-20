@@ -73,7 +73,10 @@ function retarget(w: LiteWorkflow, from: string, to: (s: LiteStage) => LiteTarge
   }
 }
 
-/** Adds `stage` to workflow `wf` after stage `after`, or first when `after` is null. */
+/**
+ * Adds `stage` to workflow `wf` after stage `after`, or first when `after` is null. What `after`
+ * goes to on pass is now this stage, which goes on to where that went, unless it says otherwise.
+ */
 export function addStage(
   doc: LitePack,
   wf: WorkflowSelector,
@@ -85,7 +88,15 @@ export function addStage(
   if (hasStage(w, stage.stage_id)) {
     throw new Error(`stage id ${stage.stage_id} is already used in workflow ${nameOf(w)}`);
   }
-  w.stages.splice(after === null ? 0 : indexOf(w, after) + 1, 0, clone(stage));
+  const at = after === null ? 0 : indexOf(w, after) + 1;
+  const added = clone(stage);
+  const before = w.stages[at - 1];
+  w.stages.splice(at, 0, added);
+  // One that repeats on pass has no way forward to come into.
+  const to = targetOf(before?.on_pass);
+  if (!before || to === undefined || to === "retry") return next;
+  if (added.on_pass === "complete") added.on_pass = to;
+  before.on_pass = { goto: added.stage_id };
   return next;
 }
 

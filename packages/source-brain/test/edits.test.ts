@@ -1,6 +1,6 @@
 import { END, edgeHandles } from "@flow-editor/core";
 import { describe, expect, it } from "vitest";
-import { type BrainFlow, toGraph, writeFlow } from "../src/index.ts";
+import { type BrainFlow, kindOf, toGraph, writeFlow } from "../src/index.ts";
 import { adapter, build, catalog, issuesOf, step } from "./helpers.ts";
 
 const editor = adapter.editor!;
@@ -436,7 +436,7 @@ describe("the flow itself", () => {
     const flow = editor.flow!(doc)!;
     const at = (o: unknown, path: readonly string[]) =>
       path.reduce<unknown>((v, k) => (v as Record<string, unknown> | undefined)?.[k], o);
-    const fields = editor.flowFields!;
+    const fields = editor.flowFields!(doc);
     expect(fields.map((f) => [f.path.join("."), at(flow, f.path)])).toEqual([
       ["title", "Sample Build"],
       ["description", doc.description],
@@ -498,5 +498,52 @@ describe("the flow itself", () => {
       "tamma:pools": ["desktop"],
     });
     expect(() => editor.duplicate(open(), "Sample Copy")).toThrow(/id/);
+  });
+});
+
+describe("a step added after another", () => {
+  const add = (type: string, after: string, text = build) => {
+    const kind = kindOf(catalog.brain.activities.get(type)!);
+    return editor.addStep(open(text), editor.newStep(kind, "New", catalog, type), after);
+  };
+
+  it("comes into that step's plain way forward", () => {
+    const next = add("Sample.ReportActivity", "Report");
+    expect(routes(next, "Report")).toEqual(["->New"]);
+    expect(routes(next, "New")).toEqual(["->End"]);
+    expect(issuesOf(adapter.serialize(next)).filter((i) => i.severity === "error")).toEqual([]);
+  });
+
+  it("moves the plain way alone when there are others, and none when there is no plain one", () => {
+    const next = add("Sample.SummaryActivity", "Pick");
+    expect(routes(next, "Pick")).toEqual(routes(open(), "Pick"));
+    expect(routes(next, "New")).toEqual([]);
+  });
+
+  it("goes on from the first outcome of a step with several", () => {
+    const next = add("Sample.AskActivity", "Report");
+    expect(routes(next, "Report")).toEqual(["->New"]);
+    expect(routes(next, "New")).toEqual(["Answered>End"]);
+  });
+
+  it("goes on to every step the one before it led to", () => {
+    const text = build.replace(
+      /"connections": \[/,
+      `"connections": [{"source": {"activity": "Report"}, "target": {"activity": "Meet"}},`,
+    );
+    const next = add("Sample.SummaryActivity", "Report", text);
+    expect(routes(next, "Report")).toEqual(["->New"]);
+    expect(routes(next, "New").sort()).toEqual(["->End", "->Meet"]);
+  });
+
+  it("cuts nothing off when it ends the flow", () => {
+    expect(routes(add("Elsa.Finish", "Report"), "Report")).toEqual(["->End"]);
+  });
+
+  it("has the name of the activity picked, with a number when a step has it already", () => {
+    const next = add("Sample.SummaryActivity", "Record");
+    expect(step(next, "New").name).toBe("Summary");
+    expect(step(add("Sample.ReportActivity", "Record"), "New").name).toBe("Report 2");
+    expect(() => editor.newStep("action", "x", catalog, "No.Such")).toThrow(/No\.Such/);
   });
 });
