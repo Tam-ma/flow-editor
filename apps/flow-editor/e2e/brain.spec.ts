@@ -26,7 +26,7 @@ test("edits a step, says what a cell would refuse, and saves that line only", as
   await openBuild(page);
   const before = (await stored(page, "sample-build/1.1.0.json"))!.split("\n");
   await page.getByTestId("step-item-Begin").click();
-  const steps = page.getByLabel("maxSteps", { exact: true });
+  const steps = page.getByLabel("Steps before the run halts");
   await steps.fill("500");
   await expect(page.getByTestId("loosened-maxSteps")).toContainText("100");
   await expect(page.getByRole("button", { name: /Issue loosened-floor/ })).toBeVisible();
@@ -42,7 +42,10 @@ test("takes an input from a variable, and leads an outcome to another step", asy
   await openBuild(page);
   await page.getByTestId("tab-split").click();
   await page.getByTestId("step-item-Record").click();
-  await page.getByLabel("resultJson", { exact: true }).selectOption("answerVariable");
+  await page
+    .getByTestId("inspector")
+    .getByLabel("Result", { exact: true })
+    .selectOption("answerVariable");
   await page.getByTestId("step-item-RunTask").click();
   await page.getByLabel("on Expired").selectOption("Summarise");
   const root = JSON.parse(await documentText(page)).root;
