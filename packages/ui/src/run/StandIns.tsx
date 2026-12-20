@@ -41,7 +41,7 @@ export function StandInsForm(props: {
       <legend>Stand-in results</legend>
       <p className="muted small">
         What a step reports instead of its usual made-up result: to try a failure, or a “no”.
-        {supports.whole ? " It is the whole result, its outputs too." : ""}
+        {supports.whole ? " It is the whole result: with no outputs given, there are none." : ""}
       </p>
       {[...(given ?? [])].map(([step, of]) => (
         <StepStandIn

@@ -121,6 +121,10 @@ for (const size of SIZES) {
       await page.getByTestId("run").click();
       await expect(page.getByTestId("run-status")).toHaveText("Paused");
       await shot(page, "paused", folder);
+      await page.locator("#inspector-toggle").click();
+      await expect(page.getByTestId("graph-simulated")).toBeVisible();
+      await shot(page, "paused-panel-hidden", folder);
+      await page.locator("#inspector-toggle").click();
       await page.getByTestId("order-resume").click();
       await expect(page.getByTestId("run-status")).toHaveText("Finished");
       await page.getByTestId("ran-share-2").click();
@@ -131,14 +135,14 @@ for (const size of SIZES) {
 
     test("stand-in results", async ({ page }) => {
       await start(page);
-      await page.getByTestId("mode-sandbox").click();
-      await page.getByTestId("add-stand-in").selectOption("share");
-      await page.getByLabel("When share gets it").selectOption("visits");
-      await page.getByRole("button", { name: "+ visit 2" }).click();
-      await page.getByLabel("Outcome for share, visit 2").selectOption("limited");
+      await setNext(page, { project: "/Users/owner/projects/sample-project" });
+      await page.getByTestId("pick-project").click();
       await page.getByTestId("add-stand-in").selectOption("ask");
-      await page.getByLabel("Answer for ask", { exact: true }).selectOption("rejected");
-      await page.getByLabel("Words with the answer for ask").fill("not yet");
+      await page.getByLabel("Outcome for ask").selectOption("rejected");
+      await page.getByLabel("Outputs for ask").fill('{"answer": "not yet"}');
+      await page.getByTestId("add-stand-in").selectOption("scan");
+      await page.getByLabel("Outcome for scan").selectOption("found");
+      await page.getByLabel("Outputs for scan").fill('{"count": 9');
       await shot(page, "stand-ins", folder);
     });
 
@@ -153,7 +157,21 @@ for (const size of SIZES) {
       await shot(page, "replay-ready", folder);
       await page.getByTestId("run").click();
       await expect(page.getByTestId("diff-summary")).toContainText("differences");
+      await page.getByTestId("run-part-0").click();
+      await expect(page.getByTestId("run-mark-any")).toContainText("≠");
       await shot(page, "replay-comparison", folder);
+    });
+
+    test("a replay of a recording that was cut off", async ({ page }) => {
+      await start(page);
+      const lines = (await recordRun()).split("\n");
+      const text = [...lines.slice(0, -5), '{"type":"stage.fin'].join("\n");
+      await setNext(page, { recording: { path: "/Users/owner/recordings/cut-off.jsonl", text } });
+      await page.getByTestId("mode-replay").click();
+      await page.getByTestId("pick-recording").click();
+      await page.getByTestId("run").click();
+      await expect(page.getByTestId("diff-summary")).toContainText("incomplete");
+      await shot(page, "replay-incomplete", folder);
     });
 
     test("no runner in the checkout", async ({ page }) => {

@@ -151,6 +151,7 @@ export function compareRuns(a: RunState, b: RunState, opts: { recording?: boolea
   onlyB(inB.length);
 
   const endOf = (s: RunState) => (s.status === "finished" ? (s.outcome ?? s.status) : s.status);
+  const [endA, endB] = [a, b].map((s) => (isOver(s) ? endOf(s) : undefined));
   const run: RunDiff["run"] = {
     kind:
       !endedItself(a) || !endedItself(b) || (opts.recording && b.recording?.complete === false)
@@ -158,8 +159,8 @@ export function compareRuns(a: RunState, b: RunState, opts: { recording?: boolea
         : endOf(a) === endOf(b)
           ? "same"
           : "outcome",
-    a: endOf(a),
-    b: endOf(b),
+    ...(endA === undefined ? {} : { a: endA }),
+    ...(endB === undefined ? {} : { b: endB }),
   };
   const others: string[] = [];
   if (opts.recording) {

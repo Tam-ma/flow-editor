@@ -25,7 +25,7 @@ import {
   type Settings,
 } from "./host.ts";
 import { isShortcut } from "./keys.ts";
-import { RunMarksContext } from "./run/marks.tsx";
+import { RunMarksContext, SimulatedBadge } from "./run/marks.tsx";
 import { RunPanel, runsAs } from "./run/RunPanel.tsx";
 import { RunSession } from "./run/session.ts";
 import { useRunMarks } from "./run/useRunSession.ts";
@@ -965,6 +965,7 @@ function Center(props: {
             JSON does not parse · graph shows the last good state
           </span>
         ) : null}
+        {tab !== "json" ? <SimulatedBadge /> : null}
         <span className="spacer" />
         {tab !== "json" ? <ZoomControls held={held} onFit={() => setFit((n) => n + 1)} /> : null}
         <AddStepMenu

@@ -36,14 +36,19 @@ const DIFFERS = {
   absent: { name: "absent", says: "Only one of the runs compared reached it" },
 } as const;
 
-/** On a graph with the results of a run that was only acted out: that they are made up. */
+/** Above a graph with the results of a run that was only acted out: that they are made up. */
 export function SimulatedBadge() {
   const marks = useContext(RunMarksContext);
   if (!marks?.simulated || !marks.steps.size) return null;
   return (
-    <div className="graph-simulated" role="note" data-testid="graph-simulated">
-      <strong>Simulated</strong> No step really ran.
-    </div>
+    <span
+      className="graph-simulated"
+      role="note"
+      title="No step really ran: the results in the graph are made up"
+      data-testid="graph-simulated"
+    >
+      Simulated run
+    </span>
   );
 }
 

@@ -1927,32 +1927,18 @@ textarea.condition {
   color: #7c3a00;
 }
 
-/* In the graph too, wherever its results are. */
+/* Above the graph too, wherever its results are, and over none of its steps. */
 .graph-simulated {
-  position: absolute;
-  top: 10px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 5;
-  max-width: calc(100% - 24px);
-  padding: 3px 12px 3px 4px;
-  border: 1px solid #f0c48a;
-  border-radius: 14px;
-  background: #fff1dc;
-  color: #5b2c00;
-  font-size: 12px;
-  pointer-events: none;
-}
-
-.graph-simulated strong {
-  margin-right: 4px;
-  padding: 1px 8px;
+  flex: none;
+  padding: 2px 9px;
   border-radius: 10px;
   background: #b45309;
   color: #fff;
   font-size: 11px;
+  font-weight: 700;
   letter-spacing: 0.05em;
   text-transform: uppercase;
+  white-space: nowrap;
 }
 
 .no-runner {

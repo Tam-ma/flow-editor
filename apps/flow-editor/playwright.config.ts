@@ -1,6 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 
-const port = 4173;
+/** Another port when two checkouts run their tests at once. */
+const port = Number(process.env.E2E_PORT ?? 4173);
 
 /** End-to-end tests against the Vite build, with the in-memory host. */
 export default defineConfig({
@@ -22,7 +23,7 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: "pnpm build && pnpm preview",
+    command: `pnpm build && pnpm preview --port ${port}`,
     port,
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,

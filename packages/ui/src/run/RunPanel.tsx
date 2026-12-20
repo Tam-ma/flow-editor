@@ -499,7 +499,7 @@ function Choice<T extends string | number>(props: {
           key={o.value}
           type="button"
           aria-pressed={o.value === value}
-          className={o.value === value ? "tab active" : "tab"}
+          className={`${className === "run-tabs" ? "" : "tab"}${o.value === value ? " active" : ""}`}
           onClick={() => onChange(o.value)}
           data-testid={o.testId}
         >
@@ -993,7 +993,9 @@ function Comparison(props: {
                   ? "No difference"
                   : "Comparison incomplete"}
           </strong>
-          {over && !diff.differences && !settled ? ": none found in what can be compared" : ""}
+          {over && !diff.differences && !settled
+            ? ": no difference found in what can be compared"
+            : ""}
           {over && parts.length ? <span> · {parts.join(", ")}</span> : null}
         </p>
         {over && gaps.length ? (
@@ -1028,8 +1030,8 @@ function Comparison(props: {
             data-testid="diff-run"
           >
             <th scope="row">Whole run</th>
-            <td>{diff.run.a}</td>
-            <td>{diff.run.b}</td>
+            <td>{diff.run.a ?? <span className="muted">no end</span>}</td>
+            <td>{diff.run.b ?? <span className="muted">no end</span>}</td>
             <td className="run-verdict">
               {verdict(diff.run)}
               {reported(diff.run)}
