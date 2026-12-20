@@ -53,6 +53,39 @@ jobs:
       - name: build the installer
         run: pnpm --filter @flow-editor/app tauri build ${{ matrix.args }} -- --locked
 
+      # Real pictures of the installer's pages and of the DMG's window, for the README and for
+      # review. A picture that cannot be taken never fails the build.
+      - name: picture the DMG window, in light and dark mode (macOS)
+        if: runner.os == 'macOS'
+        continue-on-error: true
+        env:
+          FILES: ${{ matrix.files }}
+        run: |
+          set -euo pipefail
+          dmgs=($FILES)
+          .github/scripts/dmg-pictures.sh "${dmgs[0]}" "$RUNNER_TEMP/pictures"
+
+      - name: picture the installer's and the uninstaller's pages (Windows)
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        shell: pwsh
+        env:
+          FILES: ${{ matrix.files }}
+        run: |
+          $setup = @(Get-ChildItem $env:FILES)[0].FullName
+          ./.github/scripts/installer-pictures.ps1 -Setup $setup -Out (Join-Path $env:RUNNER_TEMP 'pictures')
+          # Whatever the pictures left, the checks below start from nothing installed.
+          $left = Join-Path $env:LOCALAPPDATA 'Tamma Flow Editor\uninstall.exe'
+          if (Test-Path $left) { Start-Process $left -ArgumentList '/S' -Wait; Start-Sleep -Seconds 5 }
+
+      - uses: actions/upload-artifact@v4
+        if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        with:
+          name: release-pictures-${{ matrix.name }}
+          path: ${{ runner.temp }}/pictures
+          if-no-files-found: warn
+          retention-days: 14
+
       - name: install it and check its window loads (macOS)
         if: runner.os == 'macOS'
         env:
@@ -99,6 +132,30 @@ jobs:
           }
           if (-not (Test-Path $env:FLOW_EDITOR_READY_FILE)) { throw 'the app window never finished loading' }
           Stop-Process -Id $app.Id -Force
+
+      - name: uninstall it, and check nothing is left (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:LOCALAPPDATA 'Tamma Flow Editor'
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Tamma Flow Editor'
+          $menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'Tamma\Tamma Flow Editor.lnk'
+          if (-not (Test-Path $key)) { throw 'the install has no entry in Installed apps' }
+          if (-not (Test-Path $menu)) { throw "the install made no Start menu shortcut at $menu" }
+          Start-Process (Join-Path $dir 'uninstall.exe') -ArgumentList '/S', '/DELETEAPPDATA'
+          $left = @(
+            $dir,
+            $key,
+            $menu,
+            (Join-Path ([Environment]::GetFolderPath('Programs')) 'Tamma'),
+            (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Tamma Flow Editor.lnk'),
+            (Join-Path $env:APPDATA 'ma.tam.flow-editor'),
+            (Join-Path $env:LOCALAPPDATA 'ma.tam.flow-editor')
+          )
+          for ($i = 0; $i -lt 60 -and @($left | Where-Object { Test-Path $_ }).Count; $i++) { Start-Sleep -Seconds 1 }
+          $still = @($left | Where-Object { Test-Path $_ })
+          if ($still.Count) { throw "the uninstall left: $($still -join ', ')" }
 
       # Never from a fork: its run would offer an installer of code nobody here has read.
       - uses: actions/upload-artifact@v4
