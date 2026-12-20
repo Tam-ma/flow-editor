@@ -10,6 +10,7 @@ pub mod flows;
 pub mod layout;
 pub mod legacy;
 pub mod place;
+pub mod publish;
 pub mod published;
 pub mod runner;
 pub mod settings;
