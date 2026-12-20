@@ -6,13 +6,21 @@ import {
   type SourceId,
 } from "@flow-editor/core";
 import {
+  BRAIN_CATALOG_PATH,
   BRAIN_CONTRACT_FILES,
+  BRAIN_SCHEMA_PATH,
   brainCheckoutContract,
   createBrainAdapter,
   flowTag,
 } from "@flow-editor/source-brain";
 import { DESKTOP_CONTRACT_FILES, desktopContract } from "@flow-editor/source-desktop";
-import { LITE_CONTRACT_FILES, liteAdapter, liteCheckoutContract } from "@flow-editor/source-lite";
+import {
+  LITE_CATALOG_PATH,
+  LITE_CONTRACT_FILES,
+  LITE_SCHEMA_PATH,
+  liteAdapter,
+  liteCheckoutContract,
+} from "@flow-editor/source-lite";
 
 /** What a source's definitions are checked against, as its product checkout has it. */
 export interface SourceContract {
@@ -50,6 +58,8 @@ export interface SourceDef {
   words: { file: string; part?: string };
   /** The contract files its checkout may have, by name. */
   contractFiles: readonly string[];
+  /** Those of them that a document is written by: the schema of its format, and the catalog. */
+  judgedBy: { schemas(doc: unknown): string[]; catalog: string };
   /** The contract of a checkout, from those files as the host read them. */
   contract?: (files: readonly ContractFile[]) => SourceContract;
   /** What a file's document says it is. */
@@ -76,6 +86,14 @@ export const SOURCES: readonly SourceDef[] = [
     repo: "Tam-ma/tamma-desktop",
     words: { file: "flow" },
     contractFiles: Object.values(DESKTOP_CONTRACT_FILES),
+    judgedBy: {
+      schemas: (doc) => [
+        obj(doc)?.format === undefined
+          ? DESKTOP_CONTRACT_FILES.schemaV1
+          : DESKTOP_CONTRACT_FILES.schemaV2,
+      ],
+      catalog: DESKTOP_CONTRACT_FILES.catalog,
+    },
     contract(files) {
       const { adapter, ...rest } = desktopContract(files);
       return { adapter: () => adapter, ...rest };
@@ -89,6 +107,7 @@ export const SOURCES: readonly SourceDef[] = [
     repo: "Tam-ma/tamma-brain",
     words: { file: "pack", part: "playbook" },
     contractFiles: LITE_CONTRACT_FILES,
+    judgedBy: { schemas: () => [LITE_SCHEMA_PATH], catalog: LITE_CATALOG_PATH },
     contract(files) {
       const { catalog, errors, stubNote } = liteCheckoutContract(files);
       return {
@@ -119,6 +138,7 @@ export const SOURCES: readonly SourceDef[] = [
     repo: "Tam-ma/tamma",
     words: { file: "flow" },
     contractFiles: BRAIN_CONTRACT_FILES,
+    judgedBy: { schemas: () => [BRAIN_SCHEMA_PATH], catalog: BRAIN_CATALOG_PATH },
     contract(files) {
       const contract = brainCheckoutContract(files);
       const adapter = createBrainAdapter(contract.catalog, contract.errors);

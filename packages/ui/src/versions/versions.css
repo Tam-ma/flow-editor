@@ -37,9 +37,14 @@
   border-bottom-color: var(--accent);
 }
 
-.v-page:hover:not(.active) {
+.v-page:hover:not(:disabled) {
   background: none;
+  border-color: transparent;
   border-bottom-color: var(--control);
+}
+
+.v-page.active:hover {
+  border-bottom-color: var(--accent);
 }
 
 .v-scope {

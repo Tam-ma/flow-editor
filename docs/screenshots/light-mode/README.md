@@ -97,6 +97,7 @@ Every screen, dialog and state at 1440×900, with made-up flows. Runs are simula
 - [run-going-elsewhere.png](run-going-elsewhere.png): A run that is going, said beside the Versions view.
 - [versions-empty.png](versions-empty.png): Versions: a flow with one version has nothing to compare.
 - [versions-history-origin.png](versions-history-origin.png): Versions: a version that is on origin/main only.
+- [versions-compare-branch.png](versions-compare-branch.png): Versions: one condition changed, and the routes beside it stayed as they were.
 - [versions-change-picked.png](versions-change-picked.png): Versions: one change is picked, and its step is selected in the graph.
 - [versions-pack-compare.png](versions-pack-compare.png): Versions: two versions of a whole pack.
 - [versions-releases-unknown.png](versions-releases-unknown.png): Versions: which releases run a flow is not known for this source.

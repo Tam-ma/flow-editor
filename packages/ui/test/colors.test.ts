@@ -73,7 +73,7 @@ const TEXT: [string[], string[]][] = [
   [["route-again"], ["ref-soft"]],
   [
     ["json-name", "json-string", "json-number", "json-atom", "json-null"],
-    ["code", "code-line", "selection"],
+    ["code", "code-line", "selection", "code-line over selection"],
   ],
   [["faint"], ["gutter"]],
   [["text-2"], ["code-line-gutter"]],
@@ -83,6 +83,8 @@ TEXT.push([KINDS.map((k) => `k-${k}`), ["node"]]);
 
 /** What is no text, but says something. */
 const SIGNS: [string[], string[]][] = [
+  // The edge of what is selected in the JSON.
+  [["accent"], ["code", "code-line", "selection", "code-line over selection"]],
   [["control"], ["panel", "raised", "field", "bg", "graph", "node", "sunken"]],
   [["control"], ["accent-soft", "warn-soft", "danger-soft", "ok-soft", "open"]],
   [["control-hover"], ["panel", "raised", "hover"]],
@@ -139,8 +141,9 @@ describe.each(Object.entries(MODES))("the colours of the %s mode", (_, colors) =
   const weak = (pairs: [string[], string[]][], need: number) =>
     pairs.flatMap(([fronts, backs]) =>
       backs.flatMap((back) => {
-        // The line the cursor is in lies over the code.
-        const under = seen(of(back), seen(of("code")));
+        // The line the cursor is in lies over the code, and over what is selected of it.
+        const [top, below = "code"] = back.split(" over ") as [string, string?];
+        const under = seen(of(top), seen(of(below)));
         return fronts.flatMap((front) => {
           const r = ratio(seen(of(front), under), under);
           return r < need ? [`${front} on ${back}: ${r.toFixed(2)}`] : [];

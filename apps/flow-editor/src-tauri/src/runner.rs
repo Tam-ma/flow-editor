@@ -191,6 +191,7 @@ fn ask_version(program: &Path, at_most: Duration) -> Result<String, String> {
         args: vec!["flow".into(), "--version".into()],
         dir: std::env::temp_dir(),
         env: vec![],
+        input: None,
     };
     let limits = process::Limits {
         total: 64 * 1024,
@@ -567,6 +568,7 @@ impl Runner {
             args,
             dir: files.dir.clone(),
             env: found.env,
+            input: None,
         };
         let name = spec.program.display().to_string();
         #[cfg(unix)]
