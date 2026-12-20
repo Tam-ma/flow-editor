@@ -1,12 +1,15 @@
 /** Desktop's files for the history, the comparisons, rollbacks and callers. */
 import {
   type ActionCatalog,
+  adoptSource,
   bumpFindings,
+  cloneTracked,
   compareVersions,
+  engineNeeds,
   type FlowCall,
+  neededVersion,
   nextVersion,
   type Part,
-  parseEngineRequirement,
   parseVersion,
   type SourceVersions,
   satisfies,
@@ -67,14 +70,14 @@ function outline(doc: DesktopDoc): Part[] {
 
 /** Calls by the flow's steps, and those it only pins in `requires.flows`. */
 function calls(doc: DesktopDoc): FlowCall[] {
-  const pins = obj(obj(doc.requires)?.flows) ?? {};
+  const pins = new Map(Object.entries(obj(obj(doc.requires)?.flows) ?? {}));
   const called = new Set<string>();
   const steps = stagesOf(doc).flatMap((s, i): FlowCall[] => {
     const flow = s.kind === "call" ? str(s.flow) : undefined;
     if (flow === undefined) return [];
     called.add(flow);
     const own = str(s.range);
-    const range = own ?? str(pins[flow]);
+    const range = own ?? str(pins.get(flow));
     const step = str(s.stage_id);
     return [
       {
@@ -82,11 +85,13 @@ function calls(doc: DesktopDoc): FlowCall[] {
         ...(range === undefined ? {} : { range }),
         ...(step === undefined ? {} : { step }),
         place:
-          own === undefined && flow in pins ? ["requires", "flows", flow] : ["stages", i, "range"],
+          own === undefined && pins.has(flow)
+            ? ["requires", "flows", flow]
+            : ["stages", i, "range"],
       },
     ];
   });
-  const pinned = Object.entries(pins).flatMap(([flow, range]): FlowCall[] =>
+  const pinned = [...pins].flatMap(([flow, range]): FlowCall[] =>
     called.has(flow) || typeof range !== "string"
       ? []
       : [{ flow, range, place: ["requires", "flows", flow] }],
@@ -101,13 +106,19 @@ const takesNote = (doc: DesktopDoc) => doc.format === 2;
 function withNote(doc: DesktopDoc, note: string): DesktopDoc {
   if (!takesNote(doc)) return doc;
   if (doc.changelog !== undefined) return { ...doc, changelog: note };
-  const out: Json = {};
-  for (const [k, v] of Object.entries(doc)) {
-    if (k === "stages") out.changelog = note;
-    out[k] = v;
-    if (k === "description") out.changelog = note;
-  }
-  return { ...out, changelog: note } as unknown as DesktopDoc;
+  const all = Object.entries(doc);
+  const [after, before] = ["description", "stages"].map((k) => all.findIndex(([x]) => x === k));
+  const at = after !== undefined && after >= 0 ? after + 1 : (before ?? -1);
+  all.splice(at < 0 ? all.length : at, 0, ["changelog", note]);
+  return Object.fromEntries(all) as unknown as DesktopDoc;
+}
+
+/** `doc` with other stamps; all else is written as it was. */
+function restamped(doc: DesktopDoc, version: string, note?: string): DesktopDoc {
+  const copy = { ...cloneTracked(doc), version };
+  const next = note === undefined ? copy : withNote(copy, note);
+  adoptSource(next, doc);
+  return next;
 }
 
 export const desktopVersions: SourceVersions<DesktopDoc> = {
@@ -119,15 +130,10 @@ export const desktopVersions: SourceVersions<DesktopDoc> = {
   versionOf: (doc) => str(doc.version),
   head(doc, catalog) {
     const note = str(doc.changelog);
-    const declared = parseEngineRequirement(str(obj(doc.requires)?.engine) ?? "");
-    const engine = declared ?? catalog.engine?.baseline;
     return {
       version: str(doc.version) ?? "",
       ...(note ? { note } : {}),
-      needs:
-        engine === undefined
-          ? []
-          : [{ name: "engine", least: String(engine), declared: declared !== null }],
+      needs: engineNeeds(desktopGraph(doc), catalog),
     };
   },
   content,
@@ -143,23 +149,34 @@ export const desktopVersions: SourceVersions<DesktopDoc> = {
   outline,
   calls,
   withRange(doc, call, range) {
-    const next = structuredClone(doc);
-    let holder: unknown = next;
+    // Where it was is where it is only while the document is the same.
+    const place = JSON.stringify(call.place);
+    const there = calls(doc).some(
+      (c) => JSON.stringify(c.place) === place && c.flow === call.flow && c.range === call.range,
+    );
     const path = [...(call.place ?? [])];
     const last = path.pop();
-    for (const key of path) holder = Reflect.get(holder as object, key);
-    if (last === undefined || !holder) throw new Error(`no call of ${call.flow}`);
-    Reflect.set(holder as object, last, range);
+    if (!there || last === undefined) {
+      throw new Error(
+        `${doc.id} does not call ${call.flow} there with ${call.range ?? "no range"}`,
+      );
+    }
+    const next = cloneTracked(doc);
+    const holder = path.reduce<object>((o, key) => Reflect.get(o, key) as object, next);
+    Reflect.set(holder, last, range);
     return next;
   },
   nextVersion,
   stamp(doc, options) {
     const next = versionFor(desktopVersions, doc, options);
     if (!next) return null;
-    return {
-      ...next,
-      doc: withNote({ ...structuredClone(doc), version: next.version }, options.note),
-      raised: [`${doc.id} ${next.version}`],
-    };
+    const raised = [`${doc.id} ${next.version}`];
+    return { ...next, doc: restamped(doc, next.version, options.note), raised };
+  },
+  raise(doc, options) {
+    const next = neededVersion(desktopVersions, doc, options);
+    if (!next) return null;
+    const raised = [`${doc.id} ${next.version}`];
+    return { ...next, doc: restamped(doc, next.version), raised };
   },
 };

@@ -76,6 +76,13 @@ export const packContent = (p: unknown): string =>
     ...list(obj(p)?.workflows).map((w) => workflowContent(obj(w))),
   ].join("\n");
 
+/** The tools a stage's role has when the stage names none. */
+function toolsOf(s: Json, catalog: ActionCatalog): readonly string[] {
+  const { defaultTools } = liteInfo(catalog);
+  const role = str(s.role) ?? "";
+  return Object.hasOwn(defaultTools, role) ? (defaultTools[role] ?? []) : [];
+}
+
 /** The calls a stage makes: as written, or as the compiler writes them when it names none. */
 function calls(s: Json, catalog: ActionCatalog): Set<string> {
   const out = new Set<string>();
@@ -87,7 +94,7 @@ function calls(s: Json, catalog: ActionCatalog): Set<string> {
     if (s.kind !== "fanout") {
       written.push({
         type: "provider_turn",
-        allowed_tools: liteInfo(catalog).defaultTools[str(s.role) ?? ""] ?? [],
+        allowed_tools: toolsOf(s, catalog),
       });
     }
     if (s.kind === "verify") {

@@ -70,7 +70,14 @@ function schemaFields(
   const ref = str(node.$ref);
   if (ref?.startsWith("#/definitions/")) {
     const name = ref.slice("#/definitions/".length);
-    schemaFields(value, obj(definitions[name]), name, definitions, at, add);
+    schemaFields(
+      value,
+      obj(Object.hasOwn(definitions, name) ? definitions[name] : undefined),
+      name,
+      definitions,
+      at,
+      add,
+    );
     return;
   }
   // schemars wraps a described or optional reference.
@@ -236,10 +243,11 @@ export function toGraph(doc: unknown, which: WorkflowSelector, catalog: ActionCa
     }
     nodes.push(n);
   }
-  const limits: Record<string, number> = {};
-  for (const [k, v] of Object.entries(obj(w.limits) ?? {})) {
-    if (typeof v === "number") limits[k] = v;
-  }
+  const limits = Object.fromEntries(
+    Object.entries(obj(w.limits) ?? {}).filter((e): e is [string, number] => {
+      return typeof e[1] === "number";
+    }),
+  );
   const entry = str(w.entry);
   const requires = obj(w.requires);
   const workflowId = str(w.workflow_id) ?? (typeof which === "string" ? which : `#${which + 1}`);

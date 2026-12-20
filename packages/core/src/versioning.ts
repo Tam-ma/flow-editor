@@ -1,7 +1,7 @@
 import { flowOutcomes } from "./graph.ts";
 import type { ActionCatalog, FlowGraph, FlowNode, Issue } from "./model.ts";
 import { type Bump, bumpVersion, compareVersions, parseVersion, U32_MAX } from "./semver.ts";
-import { type BumpFinding, verdictOf } from "./versions/model.ts";
+import { type BumpFinding, type Need, verdictOf } from "./versions/model.ts";
 
 /** What callers and runs depend on: a change here decides the size of a version bump. */
 export interface FlowContract {
@@ -258,6 +258,45 @@ export function requiredEngine(
     } else if (v === version) because.push(feature);
   }
   return version === null ? null : { version, because: because.sort() };
+}
+
+/**
+ * The engine a flow needs, for its history and the releases that run it: what it declares. Where
+ * that is missing, cannot be read or is less than what its features need, it is the lowest that
+ * has those, and says why it is not to be relied on.
+ */
+export function engineNeeds(g: FlowGraph, catalog: ActionCatalog): Need[] {
+  const { engine } = catalog;
+  const written = g.requires?.engine;
+  const declared = written === undefined ? null : parseEngineRequirement(written);
+  if (!engine && declared === null) return [];
+  const uses = requiredEngine(g, catalog);
+  const least = Math.max(uses?.version ?? 0, engine?.baseline ?? 0, declared ?? 0);
+  const because = uses && uses.because.length <= 3 ? ` (it uses ${uses.because.join(", ")})` : "";
+  const kinds = supportedKinds(catalog);
+  const strange = g.nodes.find(
+    (n) =>
+      (kinds && !kinds.has(n.kind)) ||
+      (n.kind === "action" && !catalog.actions.some((a) => a.id === n.action)),
+  );
+  const doubt =
+    written !== undefined && declared === null
+      ? `Its requires.engine is "${written}", which cannot be read`
+      : declared !== null && uses && declared < uses.version
+        ? `It says engine ${declared}, but what it uses needs engine ${uses.version}${because}`
+        : declared === null && uses && uses.version > (engine?.baseline ?? 0)
+          ? `It does not say that it needs engine ${uses.version}${because}`
+          : strange
+            ? `Its step ${strange.id} is ${strange.action ?? strange.kind}, which this checkout's catalog does not have`
+            : undefined;
+  return [
+    {
+      name: "engine",
+      least: String(least),
+      declared: written !== undefined,
+      ...(doubt === undefined ? {} : { doubt }),
+    },
+  ];
 }
 
 /** The step kinds the engine runs, when the catalog says. */

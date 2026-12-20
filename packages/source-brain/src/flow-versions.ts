@@ -1,10 +1,13 @@
 /** Brain's flows for the history, the comparisons, rollbacks and callers. */
 import {
+  adoptSource,
   type Bump,
   cloneTracked,
+  engineNeeds,
   type FlowCall,
+  type Need,
+  neededVersion,
   type Part,
-  parseEngineRequirement,
   type SourceVersions,
   versionFor,
 } from "@flow-editor/core";
@@ -129,9 +132,9 @@ function calls(doc: BrainFlow): FlowCall[] {
     const id = held.kind === "literal" ? str(held.value)?.trim() : undefined;
     if (id && !steps.has(id)) steps.set(id, str(a.id));
   }
-  const pins = obj(obj(doc.requires)?.flows) ?? {};
-  return [...new Set([...Object.keys(pins), ...steps.keys()])].map((flow): FlowCall => {
-    const [range, step] = [str(pins[flow]), steps.get(flow)];
+  const pins = new Map(Object.entries(obj(obj(doc.requires)?.flows) ?? {}));
+  return [...new Set([...pins.keys(), ...steps.keys()])].map((flow): FlowCall => {
+    const [range, step] = [str(pins.get(flow)), steps.get(flow)];
     return {
       flow,
       ...(range === undefined ? {} : { range }),
@@ -159,12 +162,16 @@ export const brainVersions: SourceVersions<BrainFlow> = {
   compare,
   satisfies: brainSatisfies,
   versionOf: (doc) => flowTag(doc).version,
-  head(doc) {
-    const engine = parseEngineRequirement(str(obj(doc.requires)?.engine) ?? "");
+  head(doc, catalog) {
+    // Tamma wants every flow to say it.
+    const needs = engineNeeds(toGraph(doc, catalog), catalog).map((n): Need => {
+      const doubt = n.doubt ?? (n.declared ? undefined : "It does not say which engine it needs");
+      return doubt === undefined ? n : { ...n, doubt };
+    });
     const back = str(obj(doc.customProperties)?.[ROLLBACK_OF]);
     return {
       version: flowTag(doc).version ?? "",
-      needs: engine === null ? [] : [{ name: "engine", least: String(engine), declared: true }],
+      needs,
       ...(back === undefined ? {} : { rollbackOf: back }),
     };
   },
@@ -174,9 +181,18 @@ export const brainVersions: SourceVersions<BrainFlow> = {
   outline: (doc) => outline(doc),
   calls,
   withRange(doc, call, range) {
+    if (!calls(doc).some((c) => c.flow === call.flow && c.range === call.range)) {
+      throw new Error(
+        `${doc.definitionId} does not call ${call.flow} with ${call.range ?? "no range"}`,
+      );
+    }
     const copy = cloneTracked(doc);
-    copy.requires.flows ??= {};
-    copy.requires.flows[call.flow] = range;
+    const flows = Object.entries(copy.requires.flows ?? {}).filter(([id]) => id !== call.flow);
+    const place = Object.keys(copy.requires.flows ?? {}).indexOf(call.flow);
+    flows.splice(place < 0 ? flows.length : place, 0, [call.flow, range]);
+    const next = Object.fromEntries(flows);
+    if (copy.requires.flows) adoptSource(next, copy.requires.flows);
+    copy.requires.flows = next;
     return copy;
   },
   nextVersion: next,
@@ -193,6 +209,13 @@ export const brainVersions: SourceVersions<BrainFlow> = {
     const here = new Set(files.map((f) => f.version));
     const missing = new Set((options.taken ?? []).filter((v) => !here.has(v)));
     doc.version = Math.max(here.size + missing.size, ...files.map((f) => elsaOf(f.doc))) + 1;
+    return { ...at, doc, raised: [`${doc.definitionId} ${at.version}`] };
+  },
+  raise(content, options) {
+    const at = neededVersion(brainVersions, content, options);
+    if (!at) return null;
+    const doc = cloneTracked(content);
+    doc.customProperties[FLOW_VERSION] = at.version;
     return { ...at, doc, raised: [`${doc.definitionId} ${at.version}`] };
   },
   releases(catalog) {

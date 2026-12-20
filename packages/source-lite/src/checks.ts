@@ -417,7 +417,9 @@ function checkWorkflow(
   const table = ctx.catalog.engine?.features;
   if (running !== undefined && table) {
     const used = featuresOf(doc, wi, ctx.catalog);
-    const over = [...used.keys()].filter((f) => (table[f] ?? 0) > running).sort();
+    const over = [...used.keys()]
+      .filter((f) => Object.hasOwn(table, f) && (table[f] as number) > running)
+      .sort();
     if (over.length) {
       issues.push({
         code: "needs-newer-engine",

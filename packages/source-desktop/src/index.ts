@@ -6,6 +6,7 @@ import {
   type FlowEdge,
   type FlowGraph,
   type FlowNode,
+  type FlowParam,
   type Issue,
   joinPointer,
   type NodeKind,
@@ -202,9 +203,11 @@ export function desktopGraph(doc: DesktopDoc): FlowGraph {
 
   const triggers = obj(doc.triggers) ?? {};
   const expectedOutcomes: FlowGraph["expectedOutcomes"] = [];
-  const triggerRules: Record<string, string> = {};
+  // From entries, so that a name such as `__proto__` is a field like any other.
+  const triggerRules = Object.fromEntries(
+    Object.entries(triggers).map(([name, rule]) => [name, stableStringify(rule ?? null)]),
+  );
   for (const [name, rule] of Object.entries(triggers)) {
-    triggerRules[name] = stableStringify(rule ?? null);
     const outcomes = obj(rule)?.outcomes;
     if (!Array.isArray(outcomes)) continue;
     outcomes.forEach((o, i) => {
@@ -216,20 +219,23 @@ export function desktopGraph(doc: DesktopDoc): FlowGraph {
       }
     });
   }
-  const params: FlowGraph["params"] = {};
-  for (const [k, v] of Object.entries(obj(doc.params) ?? {})) {
-    const p = obj(v) ?? {};
-    params[k] = {
-      ...(str(p.type) ? { type: str(p.type) } : {}),
-      ...("default" in p ? { default: p.default } : {}),
-      ...(str(p.description) ? { description: str(p.description) } : {}),
-      pointer: joinPointer("/params", k),
-    };
-  }
-  const limits: Record<string, number> = {};
-  for (const [k, v] of Object.entries(obj(doc.limits) ?? {})) {
-    if (typeof v === "number") limits[k] = v;
-  }
+  const params: FlowGraph["params"] = Object.fromEntries(
+    Object.entries(obj(doc.params) ?? {}).map(([k, v]) => {
+      const p = obj(v) ?? {};
+      const param: FlowParam = {
+        ...(str(p.type) ? { type: str(p.type) as string } : {}),
+        ...(Object.hasOwn(p, "default") ? { default: p.default } : {}),
+        ...(str(p.description) ? { description: str(p.description) as string } : {}),
+        pointer: joinPointer("/params", k),
+      };
+      return [k, param];
+    }),
+  );
+  const limits = Object.fromEntries(
+    Object.entries(obj(doc.limits) ?? {}).filter((e): e is [string, number] => {
+      return typeof e[1] === "number";
+    }),
+  );
   const requires = obj(doc.requires);
   return {
     source: "desktop",

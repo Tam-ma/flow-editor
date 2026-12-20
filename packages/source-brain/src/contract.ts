@@ -228,7 +228,7 @@ export const plainType = (type: string) => (type.endsWith("?") ? type.slice(0, -
 function inputSchema(i: BrainInput): Record<string, unknown> {
   const type = plainType(i.type);
   const base = type.endsWith("[]") ? { type: "array" } : undefined;
-  const known = JSON_TYPES[type];
+  const known = Object.hasOwn(JSON_TYPES, type) ? JSON_TYPES[type] : undefined;
   return {
     ...(base ?? (known ? { type: known } : {})),
     ...(i.description ? { description: i.description } : {}),

@@ -32,7 +32,9 @@ type Kind = Change["kind"];
 type Say = (path: readonly string[], kind: Kind, text: (name: string) => string) => void;
 
 const isObject = (v: unknown): v is object => typeof v === "object" && v !== null;
-const get = (o: object, key: string | number): unknown => Reflect.get(o, key);
+/** A field of its own: every object has a `constructor` that no file wrote. */
+const get = (o: object, key: string | number): unknown =>
+  Object.hasOwn(o, key) ? Reflect.get(o, key) : undefined;
 
 /** The longest value a sentence shows whole. */
 const LONGEST = 60;
