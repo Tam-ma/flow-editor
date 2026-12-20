@@ -279,3 +279,58 @@ export function faint(page: Page, focus = false): Promise<Faint[]> {
     return [...out.values()].sort((a, b) => a.ratio / a.need - b.ratio / b.need);
   }, focus);
 }
+
+/** What is picked already has nothing more to do under the pointer. */
+const PICKED = ".active, .open, .on, .selected";
+
+/** What the pointer can be on. */
+const POINTED = "button, summary, .mode-pick, .out-handle.connectable, input, select, textarea";
+
+/** How each of them looks, with what is in it: null where it does nothing or is not in view. */
+const looks = (page: Page) =>
+  page.evaluate(
+    ([pointed, picked]) => {
+      const of = (el: Element, pseudo?: string) => {
+        const s = getComputedStyle(el, pseudo);
+        const { color, backgroundColor, borderTopColor, boxShadow, outline, textDecorationLine } =
+          s;
+        return [color, backgroundColor, borderTopColor, boxShadow, outline, textDecorationLine];
+      };
+      return [...document.querySelectorAll(pointed)].map((el) => {
+        const typed = el.matches(`input, select, textarea, ${picked}`);
+        if (typed || el.matches(":disabled") || !el.checkVisibility()) return null;
+        const name = `${el.tagName.toLowerCase()}.${(el.getAttribute("class") ?? "").trim()}`;
+        const all = [el, ...el.querySelectorAll("*")].flatMap((e) => [
+          ...of(e),
+          ...of(e, "::after"),
+        ]);
+        return { name: `${name} "${(el.textContent ?? "").trim().slice(0, 30)}"`, as: all.join() };
+      });
+    },
+    [POINTED, PICKED] as const,
+  );
+
+/**
+ * The page with the pointer on everything at once, which Chromium can draw: what is hard to see
+ * then, and what does not answer the pointer.
+ */
+export async function hovered(page: Page): Promise<{ faint: Faint[]; still: string[] }> {
+  await page.mouse.move(0, 0);
+  await page.mouse.move(0, (page.viewportSize()?.height ?? 900) - 1);
+  const before = await looks(page);
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("DOM.enable");
+  await cdp.send("CSS.enable");
+  const { root } = await cdp.send("DOM.getDocument", { depth: 0 });
+  const { nodeIds } = await cdp.send("DOM.querySelectorAll", {
+    nodeId: root.nodeId,
+    selector: POINTED,
+  });
+  for (const nodeId of nodeIds)
+    await cdp.send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: ["hover"] });
+  const after = await looks(page);
+  const found = await faint(page);
+  await cdp.detach();
+  const still = before.flatMap((b, i) => (b && b.as === after[i]?.as ? [b.name] : []));
+  return { faint: found, still: [...new Set(still)] };
+}
