@@ -492,53 +492,82 @@ own .NET tests, and a run that did not check everything is an error, never a pas
 Publishing opens a pull request in the flows repository, for every source. Nothing is opened in a
 product's repository. Review, merge and deploy happen there; the editor never merges.
 
-**The page** (`packages/ui/src/publish`) says what is wrong before anything runs: the version must
-be new, above every published one, raised enough and without errors, and it needs a changelog note.
-Each playbook of a Lite pack with a new version needs its own `requires` and `changelog` as well.
-These rules are behind `PublishRules` (`rules.ts`), where the shared version rules of the Versions
-view are to be connected. Other drafts can come along. The pull request is then named for the flow
-that was open; its text has the note of each flow, that one first, and lists every file.
+**The page's part** (`packages/ui/src/publish`) says what is wrong before anything runs. `rules.ts`
+has no rules of its own: it asks the source's adapter, with every published version as `origin/main`
+has it, so the bump, the notes and what a Lite playbook must say are the ones that the editor and
+the Versions view show. Other drafts do not count, since `main` does not have them. Other drafts can
+come along (`candidates.ts`). The pull request is then named for the first flow; its text has the
+note of each flow, that one first, and lists every file. `session.ts` follows a publish, and
+`progress.ts` reads what GitHub says of it.
 
 **The host** (`src-tauri/src/publish`) does the rest, one publish at a time:
 
-1. **Look for the programs:** git, `gh`, Python 3.10 or newer and Node; also Rust for Lite and
-   .NET for Brain, whose checks are built in the product's checkout. An app opened from the Finder has no
-   shell's `PATH`, so each is looked for where its installers put it as well. What is missing is
-   named.
+1. **Look for the programs:** git 2.32 or newer, `gh`, Python 3.10 or newer and Node; also Rust for
+   Lite and .NET for Brain, whose products are built for the checks. An app opened from the Finder
+   has no shell's `PATH`, so each is looked for where its installers put it as well. What is missing
+   is named.
 2. **Sign in** with the person's own `gh`, which git uses as well. The app never reads, keeps or
-   logs a token, and takes sign-ins out of what it shows. The checkout's `origin` must be the flows
-   repository, and the account must be allowed to push there.
+   logs a token. The checkout's `origin` must be the flows repository at github.com, and the account
+   must be allowed to push there.
 3. **Fetch `main`** into a repository of its own, in a temporary folder, and put the chosen files
    on it. The person's flows checkout is only read: its branch, index, stash, files and fetched
-   state stay as they are. A version that `main` has already is refused, and when the version has a
-   pull request already, that one is shown instead.
-4. **Run the flows repository's own check**, as it is on `main`, with each product checkout it
-   needs. Those get their `origin/main` fetched, and nothing else of them changes. Only a full
-   check without a problem goes on. A problem is shown under its file, and a check that could not
-   do everything is no pass.
-5. **Ask.** The dialog shows the account, the repository, the author, the branch, the files, the
-   title and the whole text. Nothing has been sent until the person says yes. If `main` moves
-   meanwhile, the check runs again, and then it asks again.
-6. **Push** one new branch, never by force, and **open** the pull request. When none comes of it,
-   the branch is removed again, if it is still the one that was pushed.
+   state stay as they are. A version that `main` has already is refused. When its pull request is
+   open with the same files and the same commit on its branch, that one is shown instead.
+4. **Run the flows repository's own check**, as it is on `main`. The products it needs are cloned by
+   the host, straight from GitHub, at two commits: the released one and `main`. A product checkout
+   of the person's is not used. Only a full check without a problem goes on, and only when it was
+   done with those commits and with the very files chosen, by their SHA-256. The commit is then made
+   from the texts in memory, and git is asked what is in it. A problem is shown under its file, and
+   a check that could not do everything is no pass.
+5. **Ask.** The plan has the account, the repository, the author, the branch, the commit, the files,
+   the title, the whole text, the products' commits, and other open pull requests with the same
+   files. Nothing has been sent until the person says yes, and a yes is to one question only: when
+   `main` moved or another account is signed in, it asks anew.
+6. **Push** one new branch and **open** the pull request. The push can only make the branch: one
+   that is there already is never moved. The account is read again right before. When no pull request
+   comes of it, the branch is removed, if it is still at the commit that was pushed.
 
-A cancel, a failure and the end of the app stop every program it started and delete the temporary
-folder.
+**Git is told everything.** In every repository of a publish it reads neither the person's nor the
+computer's settings, runs no hook and no filter, and follows no redirect. Right before each contact
+git itself is asked which address it would use, for reading and for sending, since a setting such as
+`pushInsteadOf` can change it.
+
+**What may stay behind** is noted on this computer before the push, and the note goes once GitHub is
+known to have a pull request or no branch. When an answer is missing, GitHub is asked what is there.
+A note that is left is a publish to finish: open its pull request, after another yes, or remove its
+branch. A cancel, a failure and the end of the app stop every program it started and delete the
+temporary folder. Once the branch is being sent the app waits at most 30 seconds for the end, and 5
+more to stop.
+
+**The log** of a check stays on this computer. Sign-ins and what follows a `?` are cut out of every
+address, but it may quote a flow.
 
 **Holds.** `HOLDS` in `publish/mod.rs` has a line for each folder of the flows repository: nothing,
 or the reason why it takes no new versions for now, which the app shows. One flow of a folder on
 hold holds the whole publish. Brain is on hold.
 
-**Afterwards** the same dialog shows the pull request (checks, review, merged) and, for each
-product, its staging and its production: the version in use is that of the newest deploy that
-worked, and the last deploy is named beside it. This comes from GitHub's deployments and from the
-report of the deploy run (`progress.ts`). A deploy of Lite ends once the gateway has read the new
-versions, so it can take a while, and is "still deploying" until then. What GitHub does not say is
-"not known", with the reason. While the dialog is open it asks every minute, or every 20 seconds
-during a deploy, and stops when nothing more will change.
+**Afterwards** GitHub tells of the pull request (checks, review, merged) and, for each product, of
+its staging and its production: the version in use is that of the newest deploy that worked, and the
+last deploy is named beside it. This comes from GitHub's deployments and from the report of the
+deploy run. A Lite version is in use only when the whole run has ended, for that waits until the
+gateway has read it. The report of a run that ended is fetched once for each attempt. What GitHub
+does not say, or says in two ways, is "not known", with the reason and the run. It is asked every
+minute, or every 20 seconds during a deploy, and no more when nothing will change.
 
 The tests publish to bare repositories in a folder, with a made-up `gh` and a made-up check
-(`src-tauri/tests/publish`). They never reach GitHub.
+(`src-tauri/tests/publish`). They never reach GitHub. Two more, which only run when named, read from
+the real one with the app's own code, as far as the question.
+
+### In the window
+
+**Publish…** in the top bar opens the dialog, and says what a publish is doing while that is closed.
+It shows the note and the title to change, the other drafts that may come along, the plan to say yes
+to, and afterwards where the version is in use. Below the drafts are the callers that the version
+leaves behind. Each can come along in the new version that the Callers page makes for it, which is
+saved in the checkout first, like any other draft.
+
+In a window of 1560 px or less the file commands fold into one menu, so that the title and the
+version picker keep their room.
 
 ## Across sources
 
