@@ -1,6 +1,6 @@
 {
   "tool": "tamma-brain-flows versions --json",
-  "commit": "233f0dac47ef5a89dfb36f9181ae3607e212bf6c",
+  "commit": "232bfe42c77b5fae74ea2070e6e8b1d53b3a91d1",
   "cases": {
     "nothing changed but the pack version": [
       {
@@ -305,7 +305,7 @@
       {
         "code": "bump-too-small",
         "pack": "sample-pack@1.1.1",
-        "message": "1.1.0 -> 1.1.1: needs a major bump (paper-plane: behaviour or wording changed; quick-card: child_only set (no longer startable directly)), got patch"
+        "message": "1.1.0 -> 1.1.1: needs a major bump (quick-card: child_only set (no longer startable directly); paper-plane: behaviour or wording changed), got patch"
       },
       {
         "code": "requires-missing",
@@ -451,7 +451,7 @@
       {
         "code": "bump-too-small",
         "pack": "sample-pack@1.0.5",
-        "message": "1.0.0 -> 1.0.5: needs a major bump (quick-card: min_protocol raised to 2 (older clients lose it); quick-card: stage 'file' added; quick-card: stage 'wrap' added; quick-card: a run can now end not_delivered; paper-plane: stage 'measure' now requires document plan; paper-plane: min_protocol raised to 2 (older clients lose it); paper-plane: stage 'measure' no longer requires document summary; paper-plane: stage 'measure' now accepts summary in place of plan; paper-plane: stage 'shelve' added; paper-plane: stage 'show' added; paper-plane: stage 'stack' added; paper-plane: a run can now end not_delivered; workflow 'nested-boxes' removed; workflow 'one-fold' removed; workflow 'many-planes' removed), got patch"
+        "message": "1.0.0 -> 1.0.5: needs a major bump (quick-card: min_protocol raised to 2 (older clients lose it); quick-card: stage 'file' added; quick-card: stage 'wrap' added; quick-card: a run can now end not_delivered; paper-plane: stage 'measure' now requires document plan; paper-plane: min_protocol raised to 2 (older clients lose it); paper-plane: stage 'measure' no longer requires document summary; paper-plane: stage 'measure' now accepts summary in place of plan; paper-plane: stage 'shelve' added; paper-plane: stage 'show' added; paper-plane: stage 'stack' added; paper-plane: a run can now end not_delivered; workflow 'many-planes' removed; workflow 'nested-boxes' removed; workflow 'one-fold' removed), got patch"
       },
       {
         "code": "requires-missing",
@@ -483,7 +483,7 @@
       {
         "code": "bump-too-small",
         "pack": "sample-pack@1.1.1",
-        "message": "1.1.0 -> 1.1.1: needs a minor bump (paper-plane: behaviour or wording changed; workflow 'quick-card-two' added), got patch"
+        "message": "1.1.0 -> 1.1.1: needs a minor bump (workflow 'quick-card-two' added; paper-plane: behaviour or wording changed), got patch"
       },
       {
         "code": "requires-missing",
