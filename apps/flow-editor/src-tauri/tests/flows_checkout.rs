@@ -673,6 +673,92 @@ fn refuses_links_out_of_the_flows_checkout() {
     assert!(!outside.join("2.0.0.json").exists());
 }
 
+#[test]
+fn writes_nothing_aside_through_a_link() {
+    let t = TempDir::new();
+    let root = flows_checkout(&t, &layout());
+    put(&root.join("lite/sample-pack/1.0.0.json"), "old");
+    let outside = t.0.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    link_dir(&outside, &root.join(".flow-editor"));
+    for (version, mode) in [
+        ("1.0.0", WriteMode::ReplaceUnchecked),
+        ("1.1.0", WriteMode::Create),
+    ] {
+        let e = lite(&root).write("sample-pack", version, "new", mode, None);
+        assert_eq!(kind(e), ErrorKind::Outside);
+    }
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+    let kept = fs::read_to_string(root.join("lite/sample-pack/1.0.0.json")).unwrap();
+    assert_eq!(kept, "old");
+}
+
+/// tamma-brain's check of the folder stops at any of these.
+#[test]
+fn names_what_should_not_be_in_the_folder_of_lites_packs() {
+    let t = TempDir::new();
+    let root = flows_checkout(&t, &layout());
+    for name in [
+        "lite/sample-pack/1.0.0.json",
+        "lite/sample-pack/.DS_Store",
+        "lite/sample-pack/next.json",
+        "lite/sample-pack/old/1.0.0.json",
+        "lite/Other/1.0.0.json",
+        "lite/loose.JSON",
+        // These are nothing to it.
+        "lite/README.md",
+        "lite/.hidden/x.txt",
+        // Nor is another source's folder held to this.
+        "local/sample.one/notes.txt",
+    ] {
+        put(&root.join(name), "{}");
+    }
+    fs::create_dir_all(t.0.join("outside")).unwrap();
+    link_dir(&t.0.join("outside"), &root.join("lite").join("a-link"));
+    link_dir(
+        &t.0.join("outside"),
+        &root.join("lite").join("sample-pack").join("inner"),
+    );
+    let listed = lite(&root).list().unwrap();
+    assert_eq!(listed.flows.len(), 1);
+    let problems = listed.problems;
+    let named: Vec<&str> = problems
+        .iter()
+        .map(|p| p.split_once(' ').unwrap().0)
+        .collect();
+    assert_eq!(
+        named,
+        [
+            "lite/Other",
+            "lite/a-link",
+            "lite/loose.JSON",
+            "lite/sample-pack/.DS_Store",
+            "lite/sample-pack/inner",
+            "lite/sample-pack/next.json",
+            "lite/sample-pack/old",
+        ],
+        "{problems:?}"
+    );
+    let p = place::of("desktop", Some(&root), None).unwrap();
+    assert!(p.list().unwrap().problems.is_empty());
+}
+
+/// A stray file is no pack: the old folder is still the one with the packs.
+#[test]
+fn a_stray_file_does_not_hide_the_old_packs() {
+    let t = TempDir::new();
+    let root = flows_checkout(&t, &layout());
+    put(&root.join("lite/sample-pack/.DS_Store"), "x");
+    let brain = t.0.join("tamma-brain");
+    put(
+        &brain.join("crates/tamma-brain-core/packs/sample-pack/pack-1.0.0.json"),
+        "{}",
+    );
+    let p = place::of("lite", Some(&root), Some(&brain)).unwrap();
+    assert_eq!(p.kind, Kind::Old);
+    assert!(p.list().unwrap().problems.is_empty());
+}
+
 /// git knows the file by its real path, so one reached through a link would look unpublished.
 #[test]
 fn refuses_links_to_another_place_in_the_checkout() {
