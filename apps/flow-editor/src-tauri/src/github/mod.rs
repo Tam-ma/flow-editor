@@ -485,7 +485,8 @@ pub fn copy_dir(data: &Path) -> PathBuf {
     data.join("flows")
 }
 
-fn url() -> String {
+/// Where the flows repository is fetched from.
+pub fn url() -> String {
     format!("https://github.com/{}.git", repository())
 }
 

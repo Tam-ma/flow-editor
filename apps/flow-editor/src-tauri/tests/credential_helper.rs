@@ -3,9 +3,14 @@
 //! token anywhere but its answer. The program handles the helper's argument before any window is
 //! made, so this runs without a display. The token comes from the environment, which only a debug
 //! build reads (`github::copy::TEST_TOKEN`); a release build reads the keychain alone.
+//!
+//! So this file is built only in debug: a release build would read the real keychain.
+#![cfg(debug_assertions)]
 
 use std::io::Write;
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use tamma_flow_editor_lib::github::{self, copy};
 
 const TOKEN: &str = "sample-helper-token";
 
@@ -88,4 +93,86 @@ fn it_stores_and_erases_nothing() {
         assert_eq!((out.as_str(), code), ("", 0), "{op}");
         assert!(!err.contains(TOKEN), "{err}");
     }
+}
+
+/// The program, copied to a folder whose name has a space and a quote in it, as a person's
+/// account folder may.
+fn program_in_an_awkward_place() -> PathBuf {
+    let dir = std::env::temp_dir()
+        .join(format!("flow-editor-helper-{}", std::process::id()))
+        .join("flow editor's bin");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let from = PathBuf::from(env!("CARGO_BIN_EXE_tamma-flow-editor"));
+    let to = dir.join(from.file_name().unwrap());
+    std::fs::copy(&from, &to).unwrap();
+    to
+}
+
+/// What real git hands over for `url`, given the settings the copy gives every git it runs, the
+/// app's own helper among them, and none of this computer's.
+fn git_fill(program: &std::path::Path, url: &str) -> (String, String, bool) {
+    let helper = copy::app_helper(program);
+    let settings = copy::credential_config(&github::url(), Some(&helper));
+    let none = program.with_file_name("no-settings");
+    std::fs::write(&none, "").unwrap();
+    let mut git = Command::new("git");
+    git.env_clear()
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", &none)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GCM_INTERACTIVE", "never")
+        .env("LC_ALL", "C")
+        .env(copy::TEST_TOKEN, TOKEN)
+        .env("GIT_CONFIG_COUNT", settings.len().to_string());
+    for name in ["PATH", "SystemRoot", "TEMP", "TMP", "HOME", "USERPROFILE"] {
+        if let Some(v) = std::env::var_os(name) {
+            git.env(name, v);
+        }
+    }
+    for (n, (key, value)) in settings.iter().enumerate() {
+        git.env(format!("GIT_CONFIG_KEY_{n}"), key)
+            .env(format!("GIT_CONFIG_VALUE_{n}"), value);
+    }
+    let mut child = git
+        .args(["credential", "fill"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("git starts");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(format!("url={url}\n\n").as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    (
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+        out.status.success(),
+    )
+}
+
+#[test]
+fn real_git_with_the_copys_settings_gets_the_token_for_the_flows_repository_alone() {
+    let program = program_in_an_awkward_place();
+    let flows = github::url();
+
+    let (out, err, ok) = git_fill(&program, &flows);
+    assert!(ok, "{err}");
+    assert!(out.contains(&format!("password={TOKEN}\n")), "{out}");
+    assert!(out.contains("username=x-access-token\n"), "{out}");
+    assert!(!err.contains(TOKEN), "{err}");
+
+    let other_path = flows.replace(".git", "-other.git");
+    let other_host = flows.replace("github.com", "github.com.example.invalid");
+    let http = flows.replace("https://", "http://");
+    for url in [other_path, other_host, http] {
+        let (out, err, ok) = git_fill(&program, &url);
+        assert!(!ok, "{url}: git was handed a sign-in: {out}");
+        assert!(!out.contains(TOKEN) && !err.contains(TOKEN), "{url}");
+    }
+    let _ = std::fs::remove_dir_all(program.parent().unwrap().parent().unwrap());
 }

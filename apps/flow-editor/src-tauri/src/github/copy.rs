@@ -208,30 +208,19 @@ impl Copy {
         at_most: Duration,
     ) -> Result<String, Failed> {
         let shell = self.shell(auth)?;
-        let quote = |p: &Path| {
-            p.to_string_lossy()
-                .replace('\\', "/")
-                .replace('\'', r"'\''")
-        };
         let helper = match auth {
-            Auth::Gh => Some(format!(
-                "!'{}' auth git-credential",
-                quote(&shell.tools.get(Need::Gh).program)
-            )),
+            Auth::Gh => Some(gh_helper(&shell.tools.get(Need::Gh).program)),
             Auth::App => {
                 let me = std::env::current_exe().map_err(|e| Failed::here(e.to_string()))?;
-                Some(format!("!'{}' {HELPER_ARG}", quote(&me)))
+                Some(app_helper(&me))
             }
             Auth::None => None,
         };
-        let scoped = format!("credential.{}.helper", self.url);
-        let mut more = vec![
-            ("credential.helper", ""),
-            ("credential.useHttpPath", "true"),
-        ];
-        if let Some(h) = &helper {
-            more.push((scoped.as_str(), h.as_str()));
-        }
+        let pairs = credential_config(&self.url, helper.as_deref());
+        let more: Vec<(&str, &str)> = pairs
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
         let said = shell.git_with(at, args, at_most, &more).map_err(ended)?;
         if said.ok() {
             return Ok(said.out.trim().to_owned());
@@ -385,6 +374,36 @@ fn ended(e: End) -> Failed {
         End::Cancelled => Failed::here("it was stopped"),
         End::Failed(f) => Failed::here(f.message),
     }
+}
+
+/// A program's path as git's shell reads it inside single quotes.
+fn quoted(p: &Path) -> String {
+    p.to_string_lossy()
+        .replace('\\', "/")
+        .replace('\'', r"'\''")
+}
+
+/// The helper that asks `gh` for its sign-in.
+pub fn gh_helper(gh: &Path) -> String {
+    format!("!'{}' auth git-credential", quoted(gh))
+}
+
+/// The helper that is this program, given as `program`: it answers from the keychain.
+pub fn app_helper(program: &Path) -> String {
+    format!("!'{}' {HELPER_ARG}", quoted(program))
+}
+
+/// The settings every git run is given about sign-ins: no helper from anywhere else, the path
+/// is part of what is asked, and `helper`, if any, for `url` alone.
+pub fn credential_config(url: &str, helper: Option<&str>) -> Vec<(String, String)> {
+    let mut more = vec![
+        ("credential.helper".to_owned(), String::new()),
+        ("credential.useHttpPath".to_owned(), "true".to_owned()),
+    ];
+    if let Some(h) = helper {
+        more.push((format!("credential.{url}.helper"), h.to_owned()));
+    }
+    more
 }
 
 /// The argument that starts this program as git's credential helper, not as the app.
@@ -562,6 +581,42 @@ mod tests {
         copy.clone_from(&Auth::None).unwrap();
         assert!(copy.exists());
         assert!(!copy.dir.with_file_name(".flows-partial-1-0").exists());
+    }
+
+    #[test]
+    fn a_held_lock_turns_the_next_away_and_is_free_once_dropped() {
+        let (origin, _) = origin();
+        let dir = temp("app").join("flows");
+        let staging = dir.with_file_name(".flows-partial-9-0");
+        let held = Lock::take(&dir).unwrap();
+        // The holder's clone is under way in its own folder.
+        fs::create_dir_all(&staging).unwrap();
+        fs::write(staging.join("half"), "").unwrap();
+
+        let copy = Copy::new(dir.clone(), origin.to_string_lossy().into_owned());
+        let busy = copy.clone_from(&Auth::None).unwrap_err();
+        assert!(busy.why.contains("being updated already"), "{}", busy.why);
+        assert!(Lock::take(&dir).is_err());
+        assert!(
+            staging.join("half").exists(),
+            "the holder's work is left alone"
+        );
+        assert!(!copy.exists());
+
+        drop(held);
+        // A process another test starts at this moment shares the lock's file until it runs its
+        // program, a few milliseconds: the lock is free once it has, and never later.
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while let Err(e) = copy.clone_from(&Auth::None) {
+            assert!(e.why.contains("being updated already"), "{}", e.why);
+            assert!(
+                std::time::Instant::now() < until,
+                "the dropped lock was never freed"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(copy.exists());
+        assert!(!staging.exists(), "what the old holder left is cleared");
     }
 
     #[test]
