@@ -1,3 +1,4 @@
+import type { ValueControl } from "./fields.ts";
 import { floorOn } from "./floors.ts";
 import { pointerSegments } from "./locate.ts";
 import type {
@@ -45,14 +46,16 @@ export type FieldControl =
   | { type: "retry" }
   /** A catalog action id. */
   | { type: "action" }
+  /** What a step gives the flow it calls, typed by what that flow declares. */
+  | { type: "callParams" }
   /** The step's parameters, typed by its action's inputs. */
   | { type: "params" }
   | { type: "role" }
   | { type: "boolean" }
   /** A flow id (sub-flow calls). */
   | { type: "flow" }
-  /** Free JSON. */
-  | { type: "json" };
+  /** A value shown by what it is: see {@link ValueControl}. */
+  | { type: "value"; of: ValueControl };
 
 export interface StepField {
   /** Path inside the step, as `setStepField` takes it. */
@@ -61,6 +64,11 @@ export interface StepField {
   control: FieldControl;
   required?: boolean;
   hint?: string;
+  /**
+   * Each member of a group is written by itself, at its own path: a change of one does not write
+   * the others again (a step's outputs, of which one may be in a form no field can show).
+   */
+  apart?: boolean;
 }
 
 /** A value a flow declares about what it needs to run, next to the lowest one it may have. */
@@ -115,19 +123,25 @@ export interface SourceEditor<Doc> {
   requirements?(doc: Doc, catalog: ActionCatalog): Requirement[];
   /** The flow's own object, for a source whose document holds more than the flow (a Lite pack). */
   flow?(doc: Doc): Record<string, unknown> | undefined;
+  /** Where the flow's own object is in the document, as a JSON pointer, with `flow`. */
+  flowPointer?(doc: Doc): string | undefined;
   /**
    * The inspector fields of the flow itself, for a source whose flow is not shaped like Desktop's.
    * `setField` takes their paths, and `limits` with its floors has its own place in the inspector.
+   * `flows` are the ids of the flows there are, for a field that names some.
    */
-  flowFields?: readonly StepField[];
+  flowFields?(doc: Doc, flows?: readonly string[]): readonly StepField[];
   /** A copy of the flow under a new id, with its version reset. */
   duplicate(doc: Doc, id: string): Doc;
   /** The step ids, in list order. */
   stepIds(doc: Doc): string[];
   /** The step as stored, for the inspector. */
   step(doc: Doc, id: string): Record<string, unknown> | undefined;
-  /** The inspector fields of a kind of step, after its id and kind. */
-  stepFields(kind: NodeKind): StepField[];
+  /**
+   * The inspector fields of a kind of step, after its id and kind; with `at`, those of that step,
+   * which can have fewer, or know more of what they take.
+   */
+  stepFields(kind: NodeKind, at?: { doc: Doc; id: string }): StepField[];
   /**
    * The variables that input `name` of step `id` can be taken from, for a source whose steps pass
    * values on by variable. The step then has `{ "$variable": id }` as the input's value.

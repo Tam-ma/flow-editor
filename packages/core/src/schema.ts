@@ -429,12 +429,14 @@ const without = (fields: Json, taken: unknown): Json =>
   Object.fromEntries(Object.entries(fields).filter(([k]) => !isObject(taken) || !own(taken, k)));
 
 /** What a schema says itself, then what the schemas it refers to or joins (`allOf`) add. */
-function flat(c: Compiled, s: unknown): Json {
-  if (!isObject(s)) return {};
+function flat(c: Compiled, s: unknown, within: ReadonlySet<unknown> = new Set()): Json {
+  // A schema that refers to itself has no end: what it says is kept, and the rest is any value.
+  if (!isObject(s) || within.has(s)) return {};
+  const inside = new Set(within).add(s);
   const { $ref, $defs: _d, definitions: _e, allOf, ...out } = s;
   const parts = [...($ref === undefined ? [] : [target(c, s as Schema)]), ...((allOf as []) ?? [])];
   for (const part of parts) {
-    for (const [key, value] of Object.entries(flat(c, part))) {
+    for (const [key, value] of Object.entries(flat(c, part, inside))) {
       if (key === "properties") {
         out.properties = { ...(out.properties as Json), ...without(value as Json, out.properties) };
       } else if (key === "required") {
