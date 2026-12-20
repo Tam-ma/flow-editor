@@ -7,6 +7,7 @@ import {
   liteAdapter,
   liteCatalog,
   packBump,
+  packFindings,
   pinnedContract,
   type VersionFinding,
   validatePack,
@@ -54,11 +55,9 @@ describe("agreement with tamma-brain-flows versions", () => {
 describe("the bump each change needs", () => {
   it("lists each workflow's bump and the pack's", () => {
     const r = packBump(pack("1.1.0"), pack("1.1.1"), catalog);
-    expect(r.workflows).toEqual({
-      "paper-plane": { bump: "patch", reasons: ["behaviour or wording changed"] },
-      "quick-card": { bump: "none", reasons: [] },
-    });
-    expect(r.bump).toBe("patch");
+    expect(r).toEqual({ bump: "patch", reasons: ["paper-plane: behaviour or wording changed"] });
+    const card = packFindings(pack("1.1.0"), pack("1.1.1"), catalog, [], "quick-card");
+    expect(card).toEqual([]);
   });
 
   it("is major when a workflow is removed, minor when one is added", () => {

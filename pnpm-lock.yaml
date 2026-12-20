@@ -154,6 +154,9 @@ importers:
       '@flow-editor/runner':
         specifier: workspace:*
         version: link:../runner
+      '@flow-editor/source-brain':
+        specifier: workspace:*
+        version: link:../source-brain
       '@flow-editor/source-desktop':
         specifier: workspace:*
         version: link:../source-desktop

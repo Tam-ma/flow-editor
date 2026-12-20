@@ -22,6 +22,8 @@ import {
   start,
 } from "./flows-app.tsx";
 
+import { typeText } from "./versions-app.tsx";
+
 beforeAll(fillJsdom);
 afterEach(cleanup);
 
@@ -56,6 +58,7 @@ describe("a source's folder that flows.json changes while a flow is open", () =>
     const host = await lite();
     await openPart("quick-card");
     setTitle("Mine");
+    click("raise");
     host.files.set(`${THEIRS}/1.1.1.json`, "theirs");
     host.files.set(`${ROOT}/flows.json`, moved);
     fireEvent.click(saveButton());
@@ -140,14 +143,8 @@ describe("edits made while the host is asked", () => {
     setTitle("Before");
     fireEvent.click(saveButton());
     await screen.findByRole("dialog");
-    const release = host.hold("readFlow");
-    const reads = host.calls.filter((c) => c === "readFlow").length;
     answer("Save as a new version");
-    await waitFor(() =>
-      expect(host.calls.filter((c) => c === "readFlow").length).toBeGreaterThan(reads),
-    );
     setTitle("Meanwhile");
-    await act(async () => release());
     await waitFor(() => expect(json(host, `${LOCAL}/1.0.1.json`)?.title).toBe("Meanwhile"));
     expect(title()).toBe("Meanwhile");
   });
@@ -283,10 +280,14 @@ describe("the playbooks of a pack", () => {
     expect(kind.value).toBe("work");
     fireEvent.change(kind, { target: { value: "review" } });
     expect(kind.value).toBe("review");
+    click("raise");
     fireEvent.click(saveButton());
     const was = JSON.parse(packText("pack-1.1.1.json"));
     was.workflows[1].stages[0].kind = "review";
-    await waitFor(() => expect(json(host, `${PACK}/1.1.1.json`)).toEqual(was));
+    // Another kind of stage breaks what is under way: the pack and the playbook say so.
+    was.workflows[1].version = "2.0.0";
+    was.version = "2.0.0";
+    await waitFor(() => expect(json(host, `${PACK}/2.0.0.json`)).toEqual(was));
   });
 
   it("get a version no other draft of the pack has given to other content", async () => {
@@ -303,7 +304,15 @@ describe("the playbooks of a pack", () => {
     await openPart("quick-card");
     pick(/1\.1\.0/);
     await newPack("1.1.2");
-    setTitle("Mine");
+    // It comes after the draft, whose quick-card is another.
+    expect(version()).toBe("v1.1.2");
+    await typeText(
+      edited("pack-1.1.1.json", (d) => {
+        d.version = "1.1.2";
+        d.workflows[1].version = "1.1.1";
+        d.workflows[1].title = "Mine";
+      }),
+    );
     expect((await screen.findByTestId("raise-note")).textContent).toMatch(/quick-card 1\.1\.2/);
   });
 

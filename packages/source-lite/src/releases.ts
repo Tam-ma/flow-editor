@@ -2,10 +2,10 @@
  * tamma-brain's release manifests, `deploy/lite/releases/<gateway version>.json`: the engine each
  * gateway version has, and every pack and playbook version in it. One on tamma-brain's main
  * branch never changes. They say which gateway an engine came with, and so the gateway a playbook
- * needs, and they are the rows of the release matrix.
+ * needs, and they are the columns of the release matrix.
  */
 import { canonicalSource, parseJson, trackSource, U32_MAX } from "@flow-editor/core";
-import { compareLiteVersions, formatLiteVersion, parseLiteVersion } from "./semver.ts";
+import { compareLiteVersions, parseLiteVersion } from "./semver.ts";
 import { type LiteRequires, obj, parseRequires, str } from "./types.ts";
 
 /** Where the manifests live, relative to a tamma-brain checkout. */
@@ -26,7 +26,10 @@ export interface LiteReleasedPack {
   playbooks: LiteReleasedPlaybook[];
 }
 
-/** One manifest. `packs` is what the build has. */
+/**
+ * One manifest. `packs` is what the build has in it: none since packs live in the flows
+ * repository, so it never says what a gateway can run. Its engine does.
+ */
 export interface LiteRelease {
   schema: typeof LITE_RELEASE_SCHEMA;
   /** The gateway version, SemVer. */
@@ -133,57 +136,4 @@ export function gatewayFor(
   if (!build) return undefined;
   const has = trustedReleases(releases, build).find((r) => r.engine >= engine);
   return (has ?? build).gateway;
-}
-
-/** One playbook version over every release: a row of the release matrix. */
-export interface ReleasedPlaybookVersion {
-  /** `<pack_id>/<workflow_id>`, the flow id in the editor. */
-  flow: string;
-  version: string;
-  /** The oldest engine and gateway that can run it. */
-  engine: number;
-  minGateway: string;
-  /** The versions of its pack that hold it, oldest first. */
-  packs: string[];
-  /** The gateway versions it ships in, oldest first. */
-  gateways: string[];
-}
-
-/**
- * Every playbook version in the releases, by flow and then version. The newest manifest that
- * lists one says what it needs.
- */
-export function releasedPlaybooks(releases: readonly LiteRelease[]): ReleasedPlaybookVersion[] {
-  const rows = new Map<string, ReleasedPlaybookVersion>();
-  const add = (list: string[], v: string) => {
-    if (!list.includes(v)) list.push(v);
-  };
-  for (const r of sortReleases(releases)) {
-    for (const p of r.packs) {
-      for (const w of p.playbooks) {
-        const flow = `${p.pack_id}/${w.flow_id}`;
-        const key = `${flow}@${w.flow_version}`;
-        const needs = parseRequires(w.requires);
-        if (!needs) continue;
-        const row = rows.get(key) ?? {
-          flow,
-          version: w.flow_version,
-          engine: 0,
-          minGateway: "",
-          packs: [],
-          gateways: [],
-        };
-        row.engine = needs.engine;
-        row.minGateway = formatLiteVersion(needs.gateway);
-        add(row.packs, p.version);
-        add(row.gateways, r.gateway);
-        rows.set(key, row);
-      }
-    }
-  }
-  const out = [...rows.values()];
-  for (const row of out) row.packs.sort(byGateway);
-  return out.sort((a, b) =>
-    a.flow === b.flow ? byGateway(a.version, b.version) : a.flow < b.flow ? -1 : 1,
-  );
 }

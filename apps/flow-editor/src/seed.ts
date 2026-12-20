@@ -1,9 +1,12 @@
 import { MemoryHost } from "@flow-editor/ui";
+import brainBuild from "../../../packages/source-brain/fixtures/flows/sample-build/1.1.0.json?raw";
 import discover from "../../../packages/source-desktop/fixtures/flows/sample.repos.list/1.0.0.json?raw";
 import sample from "../../../packages/source-desktop/fixtures/flows/sample.review/1.2.0.json?raw";
 import pack100 from "../../../packages/source-lite/fixtures/packs/sample-pack/pack.json?raw";
 import pack110 from "../../../packages/source-lite/fixtures/packs/sample-pack/pack-1.1.0.json?raw";
 import pack111 from "../../../packages/source-lite/fixtures/packs/sample-pack/pack-1.1.1.json?raw";
+
+import { VERSIONS_ROOT, versionsSeed } from "../../../packages/ui/fixtures/versions.ts";
 
 /** The product checkout the in-memory host pretends to have, with Desktop's old folder. */
 export const MEMORY_CHECKOUT = "/memory/tamma-desktop";
@@ -39,5 +42,15 @@ export function seededHost(): MemoryHost {
       [`${PACK}/1.1.1.json`]: pack111,
     },
     published: [`${PACK}/1.0.0.json`, `${PACK}/1.1.0.json`],
+  });
+}
+
+/** An in-memory host with made-up flows that have a history, and call each other. */
+export function versionsHost(): MemoryHost {
+  const { files, published } = versionsSeed(brainBuild);
+  return new MemoryHost({
+    settings: { flows: VERSIONS_ROOT, checkouts: {} },
+    files,
+    published,
   });
 }

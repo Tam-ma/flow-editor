@@ -56,9 +56,16 @@ function FlowRow(props: {
           ) : null}
         </span>
         <span className="flow-meta mono">
-          {x.title ? `${x.id} · ` : ""}v{x.latest}
-          {x.versions > 1 ? ` (+${x.versions - 1})` : ""}
-          {status ? ` · ${status}` : ""}
+          {x.title ? <span className="flow-name">{x.id}</span> : null}
+          <span>
+            v{x.latest}
+            {x.versions > 1 ? ` (+${x.versions - 1})` : ""}
+          </span>
+          {status ? (
+            <span className="flow-state" data-testid="flow-state">
+              {status}
+            </span>
+          ) : null}
         </span>
       </button>
       {x.parts.length ? (
@@ -183,7 +190,9 @@ export function Sidebar(props: {
           onChange={(e) => setFilter(e.target.value)}
         />
         <ul className="flow-list" data-testid="flow-list">
-          {props.loading ? <li className="muted small pad">Loading…</li> : null}
+          {props.loading && !props.flows.length ? (
+            <li className="muted small pad">Loading…</li>
+          ) : null}
           {!props.loading && shown.length === 0 ? (
             <li className="muted small pad">
               {`No ${props.words.file}${props.flows.length ? " matches." : "s in this checkout."}`}

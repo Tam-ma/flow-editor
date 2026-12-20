@@ -338,9 +338,9 @@ types are new, and `pack_version` is on `run.started`, not on every line.
     (`SourceEditor.requirements`) and sets them with `setField`. Setting the first value fills in
     the other at its minimum, because the format needs both.
   - The features are found by following the checkout's own pack schema, as tamma-brain does.
-- **Releases:** `readLiteReleases` reads the manifests of a checkout, and `releasedPlaybooks` turns
-  them into rows for the release matrix: each playbook version with its minimum engine and
-  gateway, the packs that hold it and the gateways that ship it.
+- **Releases:** `readLiteReleases` reads the manifests of a checkout. Which gateway runs which
+  version is worked out from the version's `requires` and each manifest's gateway and engine, never
+  from its `packs`: packs live in the flows repository, so new manifests list none.
 - **Versions:** `checkPackSet` checks a set of packs against the published ones, as `versions`
   does: `mutated`, `duplicate`, `workflow-version-reused`, `not-semver`, and the rules for new
   versions. It compares documents as the Rust does (1 is not 1.0, and whole numbers keep 64 bits).
