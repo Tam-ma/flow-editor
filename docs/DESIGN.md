@@ -117,8 +117,8 @@ confirmed on 2026-12-20 (facts from #947, and rulings for #962 and #963):
   resolved at run start.
 - **Versions** are semver strings; no integer version ever ships. **`requires.engine`** is `">=N"`
   where N is the integer `ENGINE_API_VERSION` (1 for #947).
-- `contract/shared-flow.schema.v1.json`: format 1 from #947 at `9f987ba`, with the owner-ruled
-  semver `version` and `requires.engine` landing before #947 merges.
+- `contract/shared-flow.schema.v1.json`: format 1 copied verbatim from #947 at `319d1d797` (a test
+  fixture; the app reads the checkout's own schema).
 - `contract/flow-definition.v2.stub.schema.json`: a **stub** of #962's format 2 (defined in #962
   W0; each step kind lands in the wave that needs it: `when` W2, loops W3, `call` W5,
   `wait`/`gate` W6). Marked by `"format": 2`; keeps `stages`, `stage_id` and `params`. Field names

@@ -243,16 +243,26 @@ function toGraph(doc: DesktopDoc): FlowGraph {
   };
 }
 
-/** The id and version a Desktop file's path names (`<id>/<version>.json`), or null for another name. */
-export function pathParts(file: string): { id: string; version: string } | null {
+/**
+ * Where a file sits in Desktop's layout, `…/flows/<id>/<name>`: the folder's id and the file
+ * name. Null for a file outside the layout (an import, a drive root, a share), which is not held
+ * to its path.
+ */
+export function pathParts(file: string): { id: string; name: string } | null {
   const parts = file.split(/[\\/]/).filter(Boolean);
   const name = parts.at(-1);
   const id = parts.at(-2);
-  if (!name?.endsWith(".json") || !id) return null;
-  const version = name.slice(0, -".json".length);
-  // Only files laid out as <id>/<version>.json are held to their path; an imported file is not.
-  return /^\d+\.\d+\.\d+$/.test(version) ? { id, version } : null;
+  if (parts.at(-3) !== "flows" || !name || !id) return null;
+  return { id, name };
 }
+
+/** A value from the file as text for a message, never calling its own methods. */
+const shown = (v: unknown): string =>
+  typeof v === "string"
+    ? v
+    : v === undefined
+      ? "missing"
+      : `a ${Array.isArray(v) ? "list" : typeof v}`;
 
 function checkPath(doc: DesktopDoc, file: string | undefined): Issue[] {
   const at = file === undefined ? null : pathParts(file);
@@ -262,15 +272,15 @@ function checkPath(doc: DesktopDoc, file: string | undefined): Issue[] {
     issues.push({
       code: "path-mismatch",
       severity: "error",
-      message: `the file is in folder ${at.id}, but the definition's id is ${String(doc.id)}: Desktop refuses it`,
+      message: `the file is in folder ${at.id}, but the definition's id is ${shown(doc.id)}: Desktop refuses it`,
       pointer: "/id",
     });
   }
-  if (str(doc.version) !== at.version) {
+  if (`${str(doc.version) ?? ""}.json` !== at.name) {
     issues.push({
       code: "path-mismatch",
       severity: "error",
-      message: `the file is named ${at.version}.json, but the definition's version is ${String(doc.version)}: Desktop refuses it`,
+      message: `the file is named ${at.name}, but the definition's version is ${shown(doc.version)}: a definition is saved as <version>.json, or Desktop refuses it`,
       pointer: "/version",
     });
   }

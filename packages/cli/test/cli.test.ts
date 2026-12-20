@@ -24,10 +24,7 @@ describe("flow-editor validate", () => {
 
   it("fails with file:line:column for an error", () => {
     const dir = mkdtempSync(join(tmpdir(), "fe-cli-"));
-    writeFileSync(
-      join(dir, "bad.json"),
-      discover.replace('"max_depth": 3', '"max_depth": 9'),
-    );
+    writeFileSync(join(dir, "bad.json"), discover.replace('"max_depth": 3', '"max_depth": 9'));
     const r = cli(["validate", "bad.json"], dir);
     expect(r.code).toBe(1);
     expect(r.out).toMatch(/^bad\.json:30:\d+: error \[loosened-floor\]/m);

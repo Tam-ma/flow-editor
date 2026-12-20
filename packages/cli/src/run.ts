@@ -2,13 +2,15 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import {
   compareVersions,
+  type IssueCode,
   type LocatedIssue,
   parseVersion,
   type SourceAdapter,
+  U32_MAX,
   type ValidationContext,
   validateText,
 } from "@flow-editor/core";
-import { desktopAdapter, desktopCatalog } from "@flow-editor/source-desktop";
+import { desktopAdapter, desktopCatalog, pathParts } from "@flow-editor/source-desktop";
 
 export interface CliIO {
   out: (line: string) => void;
@@ -97,8 +99,9 @@ export function run(argv: string[], io: CliIO): number {
     else if (a === "--shipped") shipped = rest[++i];
     else if (a === "--json") json = true;
     else if (a === "--engine") {
-      const n = Number(rest[++i]);
-      if (!Number.isInteger(n) || n < 1) {
+      const raw = rest[++i] ?? "";
+      const n = /^[1-9]\d*$/.test(raw) ? Number(raw) : Number.NaN;
+      if (!(n <= U32_MAX)) {
         io.err("--engine takes a whole number of 1 or more");
         return 2;
       }
@@ -143,7 +146,7 @@ export function run(argv: string[], io: CliIO): number {
     if (x.id && x.version) knownFlows.set(x.id, [...(knownFlows.get(x.id) ?? []), x.version]);
   }
 
-  const report: { file: string; id?: string; issues: LocatedIssue[] }[] = [];
+  const report: { file: string; flow?: string; issues: LocatedIssue[] }[] = [];
   for (const x of loaded) {
     const prev = baseline ?? previousVersion(x, loaded);
     const ctx: ValidationContext = {
@@ -155,7 +158,7 @@ export function run(argv: string[], io: CliIO): number {
     };
     report.push({
       file: relative(io.cwd, x.file) || basename(x.file),
-      ...(x.id ? { id: x.id } : {}),
+      ...(flowOf(x) ? { flow: flowOf(x) } : {}),
       issues: validateText(adapter, x.text, ctx).issues,
     });
   }
@@ -166,8 +169,11 @@ export function run(argv: string[], io: CliIO): number {
   const off = [
     ...new Set(
       report
-        .filter((r) => r.id && r.issues.some((i) => i.severity === "error"))
-        .map((r) => r.id as string),
+        .filter(
+          (r) =>
+            r.flow && r.issues.some((i) => i.severity === "error" && LOAD_FAILURES.has(i.code)),
+        )
+        .map((r) => r.flow as string),
     ),
   ].sort();
   if (json) io.out(JSON.stringify({ errors, off, files: report }, null, 2));
@@ -183,3 +189,25 @@ export function run(argv: string[], io: CliIO): number {
   }
   return errors > 0 ? 1 : 0;
 }
+
+/** The flow a file belongs to: its folder's id in Desktop's layout, else the id it declares. */
+function flowOf(x: Loaded): string | undefined {
+  return pathParts(x.file)?.id ?? x.id;
+}
+
+/**
+ * Issues the runtime loader refuses a definition for (which turn the whole flow off). Others, such
+ * as a version bump that is too small or a loosened floor (the code clamps it), are for review.
+ */
+const LOAD_FAILURES = new Set<IssueCode>([
+  "parse",
+  "schema",
+  "path-mismatch",
+  "needs-newer-engine",
+  "unknown-action",
+  "bad-params",
+  "duplicate-step",
+  "format",
+  "unsupported-kind",
+  "no-entry",
+]);
