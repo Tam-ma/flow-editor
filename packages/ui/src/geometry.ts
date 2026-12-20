@@ -45,8 +45,9 @@ export function fitWhole(boxes: Rect[], width: number, height: number, pad: numb
   };
 }
 
-/** The least room around a flow that only just fits. */
+/** The least room around a flow that only just fits; below it, for the row of labels at its end. */
 const PAD_MIN = 6;
+const PAD_BELOW = 18;
 
 /**
  * The view a flow opens with: the whole of it, as {@link fitWhole} has it, as long as its steps
@@ -61,17 +62,14 @@ export function fitReadable(
 ): { view: View; whole: boolean } {
   const whole = fitWhole(boxes, width, height, pad);
   if (whole.zoom >= NAME_ZOOM) return { view: whole, whole: true };
+  const tight = fitWhole(boxes, width, height - (PAD_BELOW - PAD_MIN), PAD_MIN);
+  if (tight.zoom >= NAME_ZOOM) return { view: tight, whole: true };
   const zoom = NAME_ZOOM;
   const along = (from: number, to: number, first: number, room: number) => {
     const size = (to - from) * zoom;
-    const middle = (room - size) / 2 - from * zoom;
-    if (size + 2 * PAD_MIN <= room) return { at: middle, all: true };
+    if (size + 2 * pad <= room) return (room - size) / 2 - from * zoom;
     // `first` in the middle, but no empty space beside the flow.
-    const at = Math.min(
-      pad - from * zoom,
-      Math.max(room - pad - to * zoom, room / 2 - first * zoom),
-    );
-    return { at, all: false };
+    return Math.min(pad - from * zoom, Math.max(room - pad - to * zoom, room / 2 - first * zoom));
   };
   const x = along(
     Math.min(...boxes.map((b) => b.x)),
@@ -85,7 +83,7 @@ export function fitReadable(
     start.y + start.height / 2,
     height,
   );
-  return { view: { x: x.at, y: y.at, zoom }, whole: x.all && y.all };
+  return { view: { x, y, zoom }, whole: false };
 }
 
 /**
@@ -212,7 +210,7 @@ const KIND_LINE = 16;
 const LINE = 1.3;
 /** Below these zooms a step has no line naming its kind, and then no words at all. */
 const FULL_ZOOM = 0.9;
-const NAME_ZOOM = 0.3;
+const NAME_ZOOM = 0.27;
 /** Below this zoom the name has no room to share with the mark of its kind. */
 const MARK_ZOOM = 0.42;
 
@@ -365,15 +363,24 @@ export function labelPlaces(
   return out;
 }
 
-/** Places level with a box and beside it, the nearest first, between two sides. */
-export function placesBeside(box: Rect, left: number, right: number): Point[] {
-  const y = box.y + box.height / 2;
-  const out: Point[] = [];
-  for (let d = box.width / 2; d < right - left; d += 8) {
-    for (const x of [box.x + box.width / 2 + d, box.x + box.width / 2 - d])
-      if (x > left && x < right) out.push({ x, y });
-  }
-  return out;
+/**
+ * Places beside a box, between two sides, then in a row right below it: the room kept around a
+ * fitted flow is enough for that row. The nearest first.
+ */
+export function placesAround(box: Rect, left: number, right: number, zoom: number): Point[] {
+  const middle = box.x + box.width / 2;
+  const row = (y: number, from: number) => {
+    const out: Point[] = [];
+    for (let d = from; d < right - left; d += 8)
+      for (const x of new Set([middle + d, middle - d]))
+        if (x > left && x < right) out.push({ x, y });
+    return out;
+  };
+  const height = 16 * scaleFor(ROUTE_FONT, ROUTE_FONT_MIN, zoom);
+  return [
+    ...row(box.y + box.height / 2, box.width / 2),
+    ...row(box.y + box.height + 2 / zoom + height / 2, 0),
+  ];
 }
 
 /** How round a route's corners are. */

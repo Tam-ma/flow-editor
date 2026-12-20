@@ -76,7 +76,9 @@ for (const size of [...SIZES, SMALLEST]) {
   test.describe(`dense flows at ${size.width}x${size.height}`, () => {
     test.use({ viewport: size });
 
-    test("28 steps: plain shapes, a name on focus, and names when nearer", async ({ page }) => {
+    test("28 steps: names from its start on, a whole name on hover, and nearer", async ({
+      page,
+    }) => {
       await seed(page, long);
       await openFlow(page, long.id);
       await page.getByRole("button", { name: "Dismiss" }).click();

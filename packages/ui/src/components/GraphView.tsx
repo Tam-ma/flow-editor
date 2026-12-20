@@ -35,7 +35,7 @@ import {
   PORT_FONT,
   type Port,
   placeLabels,
-  placesBeside,
+  placesAround,
   portArea,
   portLabelScale,
   portLabelWidth,
@@ -78,7 +78,8 @@ interface StepData extends Record<string, unknown> {
 }
 
 type StepNodeType = Node<StepData, "step">;
-type EndNodeType = Node<Record<string, never>, "end">;
+/** `ways`: each outcome that leads to the end, with the steps it is of. */
+type EndNodeType = Node<{ ways: string }, "end">;
 
 /** Small enough for a very large flow to fit whole. */
 const MIN_ZOOM = 0.05;
@@ -271,22 +272,29 @@ function LoopMark(props: {
   );
 }
 
-function EndNode() {
+function EndNode({ data }: NodeProps<EndNodeType>) {
   const zoom = useZoom();
   const { detail } = stepView([], zoom);
   const font = Math.max(12, 11 / zoom);
-  const tip = useTipProps()("The end of the flow");
+  const tip = useTipProps()(`The end of the flow\n${data.ways}`);
   return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: hover only, and it does nothing
+    // biome-ignore lint/a11y/noStaticElementInteractions: hover only, the button has the focus
     <div
       className={detail === "shape" ? "end-node shape" : "end-node"}
       data-testid="node-end"
-      style={{ fontSize: font }}
+      style={{ fontSize: font, "--grow": Math.max(1, 1 / zoom) } as CSSProperties}
       onMouseEnter={tip.onMouseEnter}
       onMouseLeave={tip.onMouseLeave}
     >
       <Handle type="target" position={Position.Top} id="in" className="in-handle" />
-      {detail === "shape" ? null : "End"}
+      <button
+        type="button"
+        aria-label="The end of the flow"
+        onFocus={tip.onFocus}
+        onBlur={tip.onBlur}
+      >
+        {detail === "shape" ? null : "End"}
+      </button>
     </div>
   );
 }
@@ -442,7 +450,16 @@ function Graph(props: GraphViewProps) {
       };
     });
     const end = positions.get(END);
-    if (end) out.push({ id: END, type: "end", position: { x: end.x, y: end.y }, data: {} });
+    if (end) {
+      const from = new Map<string, string[]>();
+      for (const e of graph.edges) {
+        const outcome = routeText(e) || e.kind;
+        if (e.to === END) from.set(outcome, [...(from.get(outcome) ?? []), e.from]);
+      }
+      const ways = [...from].map(([outcome, steps]) => `${outcome}: ${steps.join(", ")}`);
+      const data = { ways: ways.join("\n") };
+      out.push({ id: END, type: "end", position: { x: end.x, y: end.y }, data });
+    }
     return out;
   }, [graph, layout, positions, ports, counts, selected, editor, doc, store]);
 
@@ -658,7 +675,7 @@ function RouteLabels(props: {
       const port = own.find((p) => p.handle === handle);
       return !port || (port.text === port.label && stepView(own, zoom).labels);
     };
-    // What several routes end with stands where they meet, or beside the end; never further up
+    // What several routes end with stands where they meet, or around the end; never further up
     // the lane, where it would read as the outcome of the step next to it.
     const end = layout.boxes.get(END);
     const right = Math.max(...rows.map((b) => b.x + b.width));
@@ -666,7 +683,7 @@ function RouteLabels(props: {
       ...layout.endLane
         .filter(([a, b]) => a!.y === b!.y)
         .flatMap((l) => labelPlaces(l, rows, zoom)),
-      ...(end ? placesBeside(end, Math.min(...rows.map((b) => b.x)), right) : []),
+      ...(end ? placesAround(end, Math.min(...rows.map((b) => b.x)), right, zoom) : []),
     ];
     return placeLabels(
       labels

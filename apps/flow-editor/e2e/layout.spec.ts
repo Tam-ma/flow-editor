@@ -21,6 +21,24 @@ async function openPlaybook(page: Page) {
   await expect(page.getByTestId("node-measure")).toBeVisible();
 }
 
+/** Draws the window in a font with wide letters, such as Linux may have. */
+const wideLetters = (page: Page) =>
+  page.addInitScript(() => {
+    document.addEventListener("readystatechange", () =>
+      document.documentElement.style.setProperty("--sans", "Verdana, 'DejaVu Sans', sans-serif"),
+    );
+  });
+
+/** The outcomes named at the end of the sample playbook, apart from the main path's own. */
+const outcomesAtEnd = (page: Page) =>
+  page.locator('.route-label[aria-label*=" to the end: "]').evaluateAll((all) =>
+    all
+      .map((e) => e.getAttribute("aria-label")!)
+      .filter((l) => !l.startsWith("show to"))
+      .map((l) => l.split(": ")[1])
+      .sort(),
+  );
+
 const zoomOf = async (page: Page) =>
   Number.parseInt((await page.getByTestId("zoom-level").textContent()) ?? "", 10);
 
@@ -217,31 +235,35 @@ for (const viewport of [
       }
     });
 
-    test("a playbook of nine steps is whole and readable, with one label per outcome at its end", async ({
-      page,
-    }) => {
-      await openPlaybook(page);
-      const m = await settled(page);
-      expectWhole(m, 10);
-      expectClear(m);
-      // It was 37% at 1280 while the main path drifted to the side.
-      expect(await zoomOf(page)).toBeGreaterThanOrEqual(
-        { 1100: 32, 1280: 44, 1440: 52 }[viewport.width]!,
-      );
-      for (let i = 0; i < 4; i++) {
-        const ends = await page
-          .locator('.route-label[aria-label*=" to the end: "]')
-          .evaluateAll((all) =>
-            all.map((e) => e.getAttribute("aria-label")!).filter((l) => !l.startsWith("show to")),
+    for (const letters of ["the usual", "wide"]) {
+      test(`a playbook of nine steps is whole and readable, with one label per outcome at its end, in ${letters} letters`, async ({
+        page,
+      }) => {
+        if (letters === "wide") await wideLetters(page);
+        await openPlaybook(page);
+        const m = await settled(page);
+        expectWhole(m, 10);
+        expectClear(m);
+        // It was 37% at 1280 while the main path drifted to the side.
+        expect(await zoomOf(page)).toBeGreaterThanOrEqual(
+          { 1100: 32, 1280: 44, 1440: 52 }[viewport.width]!,
+        );
+        for (const l of m.labels) {
+          expect(l.left, l.name).toBeGreaterThanOrEqual(m.pane.left);
+          expect(l.right, l.name).toBeLessThanOrEqual(m.pane.right);
+          expect(l.bottom, l.name).toBeLessThanOrEqual(m.pane.bottom);
+        }
+        for (const zoom of ["Zoom out", "Fit view", "Zoom in", "Zoom in", "Zoom in"]) {
+          // Near enough, the ports say it themselves.
+          const said = (await page.locator('[data-testid="node-stack"] .port-label').count()) > 0;
+          expect(await outcomesAtEnd(page), `before ${zoom}, ${await zoomOf(page)}%`).toEqual(
+            said ? [] : ["denied", "exhausted", "pass"],
           );
-        const outcomes = ends.map((l) => l.split(": ")[1]).sort();
-        // Near enough, the ports say it themselves.
-        const said = (await page.locator('[data-testid="node-stack"] .port-label').count()) > 0;
-        expect(outcomes).toEqual(said ? [] : ["denied", "exhausted", "pass"]);
-        await page.getByRole("button", { name: "Zoom in" }).click();
-        expectClear(await settled(page));
-      }
-    });
+          await page.getByRole("button", { name: zoom }).click();
+          expectClear(await settled(page));
+        }
+      });
+    }
 
     test("a crowded branch routes the case that was dragged, or none", async ({ page }) => {
       await seed(page, crowded);
@@ -529,6 +551,28 @@ test("a step that runs again says on which outcomes, on hover and focus", async 
   await expect(page.locator('[data-testid^="rf__edge-fold->fold"]')).toHaveCount(0);
 });
 
+for (const letters of ["the usual", "wide"]) {
+  test(`every step of a playbook has its name under three notes in the smallest window, in ${letters} letters`, async ({
+    page,
+  }) => {
+    if (letters === "wide") await wideLetters(page);
+    await page.setViewportSize({ width: 1100, height: 680 });
+    await openPlaybook(page);
+    await page.getByTestId("version-select").selectOption("1.1.0");
+    await page.getByTestId("tab-graph").click();
+    await page.getByTestId("new-version").click();
+    await page.getByLabel("Title").fill("Sample: fold a better plane");
+    await expect(page.getByTestId("raise-note")).toBeVisible();
+    const m = await settled(page);
+    expectWhole(m, 10);
+    expectClear(m);
+    await expect(page.locator(".step.shape")).toHaveCount(0);
+    await expect(page.getByTestId("node-end")).toHaveText("End");
+    expect(await outcomesAtEnd(page)).toEqual(["denied", "exhausted", "pass"]);
+    for (const l of m.labels) expect(l.bottom, l.name).toBeLessThanOrEqual(m.pane.bottom);
+  });
+}
+
 test("a flow too long for its pane opens where it starts, with its names, and stays put in an edit", async ({
   page,
 }) => {
@@ -580,8 +624,16 @@ test("the end is a plain shape like the steps when it is too small for its word"
   }
   await expect(end).toHaveClass(/\bshape\b/);
   await expect(end).toHaveText("");
+  // With no room left for the labels, the end itself says which outcomes lead to it.
+  const tip = page.getByRole("tooltip");
   await end.hover();
-  await expect(page.getByRole("tooltip")).toContainText("The end of the flow");
+  await expect(tip).toContainText("The end of the flow");
+  await expect(tip).toContainText("pass: show, stack");
+  await expect(tip).toContainText(/exhausted: measure, .*stack/);
+  await page.mouse.move(2, 2);
+  await expect(tip).toHaveCount(0);
+  await tabTo(page, end.getByRole("button", { name: "The end of the flow" }));
+  await expect(tip).toContainText("denied: shelve, stack");
 });
 
 test("the good path has one colour, whatever the source calls it", async ({ page }) => {

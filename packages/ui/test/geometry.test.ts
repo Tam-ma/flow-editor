@@ -10,6 +10,7 @@ import {
   overlap,
   PORT_FONT,
   placeLabels,
+  placesAround,
   portArea,
   portLabelScale,
   portLabelWidth,
@@ -240,11 +241,16 @@ describe("a fitted flow can be read", () => {
 
   it("gives up some of the room around it before it is cut off", () => {
     const boxes = column(9);
-    expect(stepView([], fitWhole(boxes, 480, 310, 22).zoom).detail).toBe("shape");
-    const { view, whole } = fitReadable(boxes, boxes[0]!, 480, 310, 22);
+    expect(stepView([], fitWhole(boxes, 480, 290, 22).zoom).detail).toBe("shape");
+    const { view, whole } = fitReadable(boxes, boxes[0]!, 480, 290, 22);
     expect(whole).toBe(true);
     named(view.zoom);
-    for (const b of boxes) expect(isInside(view, b, 480, 310)).toBe(true);
+    for (const b of boxes) expect(isInside(view, b, 480, 290)).toBe(true);
+    // The outcomes that find no room beside the end stand in a row below it.
+    const end = boxes.at(-1)!;
+    const row = placesAround(end, 0, 220, view.zoom).at(-1)!;
+    const half = (16 * 10.5) / 11 / 2;
+    expect(row.y * view.zoom + view.y + half).toBeLessThanOrEqual(290);
   });
 
   it("never goes below the zoom of the names: it then shows where the flow starts", () => {
