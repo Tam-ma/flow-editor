@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import type { SourceId } from "@flow-editor/core";
+import { LITE_CONTRACT_FILES } from "@flow-editor/source-lite";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MemoryHost } from "../src/memoryHost.ts";
@@ -187,7 +189,7 @@ describe("a merge", () => {
   it("is followed until it is there, also after the window was closed", async () => {
     const { host, s } = await opened([waiting, waiting, { stage: "merging" }]);
     expect(s.getMerges()).toMatchObject([{ pull: 7, stage: "waiting" }]);
-    host.stages.push({ stage: "merged", commit: "c".repeat(40) });
+    host.stages.push({ stage: "merged", merged: "c".repeat(40) });
     // Another editor, with the same records.
     const next = new PublishSession(host);
     const { result, unmount } = renderHook(() => useMerges(next));
@@ -279,21 +281,66 @@ describe("the versions to choose from", () => {
     expect(first?.changes).toEqual([]);
   });
 
-  it("go out with what a review needs to judge them", async () => {
+  it("go out with the schema and the parts of the catalog that they name, and no other file", async () => {
     const files = { [`${LOCAL}/1.0.1.json`]: draft() };
     const host = seeded({ files });
     const [choice] = await choices(host);
+    const entry = (id: string) => ({ id, title: id });
+    const present = (name: string, value: unknown) =>
+      ({ state: "present", name, text: JSON.stringify(value) }) as const;
+    const ask = (source: SourceId, texts: string[]) =>
+      requestOf(
+        host,
+        source,
+        "finds it",
+        texts.map((text) => ({ ...choice!, text, note: "Finds." })),
+      );
     host.readContract = async () => [
-      { state: "present", name: "catalog.json", text: "{}" },
-      { state: "missing", name: "schema.json" },
+      present("shared-flow.schema.json", { title: "one" }),
+      present("flow-definition.v2.schema.json", { title: "two" }),
+      present("flow-catalog.v1.json", {
+        version: "1",
+        actions: [entry("a.used"), entry("a.other")],
+      }),
     ];
-    const request = await requestOf(host, "desktop", "finds it", [{ ...choice!, note: "Finds." }]);
+    const one = '{"steps":[{"action":"a.used"}]}';
+    const request = await ask("desktop", [one]);
     const { folder: _, problems: __, ...sent } = choice!;
     expect(request).toEqual({
       summary: "finds it",
-      flows: [{ ...sent, note: "Finds." }],
-      reference: [["catalog.json", "{}"]],
+      flows: [{ ...sent, text: one, note: "Finds." }],
+      reference: [
+        ["shared-flow.schema.json", '{"title":"one"}'],
+        ["flow-catalog.v1.json", '{"version":"1","actions":[{"id":"a.used","title":"a.used"}]}'],
+      ],
     });
+    // Each format has its own schema.
+    const names = async (source: SourceId, texts: string[]) =>
+      (await ask(source, texts)).reference.map(([name]) => name);
+    expect(await names("desktop", ['{"format":2}'])).toEqual([
+      "flow-definition.v2.schema.json",
+      "flow-catalog.v1.json",
+    ]);
+    expect(await names("desktop", ['{"format":2}', one])).toHaveLength(3);
+
+    // Lite's checkout has many more files: none of them says anything of the pack.
+    const [schema, catalog, ...rest] = LITE_CONTRACT_FILES;
+    host.readContract = async () => [
+      present(schema, {}),
+      present(catalog, { actions: [entry("git_action")], tiers: ["fast"] }),
+      ...rest.map((name) => present(name, {})),
+      ...Array.from({ length: 1000 }, (_, i) => present(`deploy/lite/releases/0.${i}.0.json`, {})),
+    ];
+    expect((await ask("lite", ["{}"])).reference).toEqual([
+      [schema, "{}"],
+      [catalog, '{"actions":[],"tiers":["fast"]}'],
+    ]);
+    // One that cannot be read is left out, and so is one that is not there.
+    host.readContract = async () => [
+      { state: "present", name: catalog, text: "{" },
+      { state: "missing", name: schema },
+    ];
+    expect((await ask("lite", ["{}"])).reference).toEqual([]);
   });
 
   it("are not ready with changes that are not saved, or when nobody can say what is published", async () => {

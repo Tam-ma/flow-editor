@@ -1,8 +1,9 @@
 """A stand-in for the coding agents: `claude` or `codex`, by its second argument. No model is asked.
 
 It answers what is in `answer`, or that it read every file and found nothing. An answer of one word does something
-else: SLOW starts a child and takes a minute, TOOL uses a tool first, MUCH writes without an end, NONE ends without
-an answer, EXIT fails after a good answer.
+else: SLOW starts a child and takes a minute, TOOL uses a tool first, MUCH writes without an end, SHOUT writes 9 MB
+for a person and then answers, NONE ends without an answer, NOISE writes a line that is no event, TWICE answers twice, EXIT fails after
+a good answer.
 """
 import json
 import os
@@ -16,6 +17,11 @@ home, kind, args = Path(sys.argv[1]), sys.argv[2], sys.argv[3:]
 
 def say(**event):
     print(json.dumps(event), flush=True)
+
+
+def answers(event, raw):
+    """An event with the answer in it, letter by letter."""
+    print(json.dumps(event).replace('"ANSWER"', raw), flush=True)
 
 
 def signed_in():
@@ -42,10 +48,14 @@ else:
         f.write(json.dumps({"kind": kind, "args": args, "asked": asked, "here": os.listdir("."),
                             "env": sorted(os.environ)}) + "\n")
     data = json.loads(asked)
+    if (home / "edits").exists():
+        for f in data["flows"]:
+            file = home.parent / "checkout" / f["path"]
+            file.write_text(file.read_text("utf-8").replace("fine", "edited"), "utf-8")
     file = home / "answer"
     answer = file.read_text("utf-8") if file.exists() else json.dumps(
         {"files": [f["path"] for f in data["flows"]], "findings": []})
-    word = answer if answer in ("SLOW", "TOOL", "MUCH", "NONE", "EXIT", "LOUD") else ""
+    word = answer if answer in ("SLOW", "TOOL", "MUCH", "SHOUT", "NONE", "NOISE", "TWICE", "EXIT", "LOUD") else ""
     if word:
         answer = json.dumps({"files": [f["path"] for f in data["flows"]], "findings": []})
     if word == "SLOW":
@@ -55,23 +65,34 @@ else:
     if word == "MUCH":
         while True:
             say(type="assistant", text="x" * 100_000)
+    for _ in range(90 if word == "SHOUT" else 0):
+        print("x" * 100_000, file=sys.stderr, flush=True)
+        time.sleep(0.01)
+    if word == "NOISE":
+        print('{"type": "item.completed", "item": {"type": "tool_')
+    if word == "EXIT":
+        print("error: made-up complaint of the agent", file=sys.stderr)
     try:
-        structured = json.loads(answer)
+        json.loads(answer)
+        structured = answer
     except ValueError:
-        structured = None
+        structured = "null"
     if kind == "claude":
         tools = ["StructuredOutput"] + (["Bash"] if word == "TOOL" else [])
         servers = [{"name": "made-up", "status": "connected"}] if word == "LOUD" else []
         say(type="system", subtype="init", tools=tools, mcp_servers=servers, model="made-up-1")
         say(type="assistant", message={"model": "made-up-1", "content": []})
         if word != "NONE":
-            say(type="result", subtype="success", is_error=False, result=answer, structured_output=structured)
+            end = {"type": "result", "subtype": "success", "is_error": False, "structured_output": "ANSWER"}
+            for _ in range(2 if word == "TWICE" else 1):
+                answers(end, structured)
     else:
         say(type="thread.started", thread_id="t")
         say(type="item.completed", item={"id": "i0", "type": "error", "message": "a warning", "severity": "warning"})
         if word in ("TOOL", "LOUD"):
             say(type="item.completed", item={"id": "i1", "type": "tool_call", "tool": "exec"})
         if word != "NONE":
-            say(type="item.completed", item={"id": "i2", "type": "agent_message", "text": answer})
+            for _ in range(2 if word == "TWICE" else 1):
+                say(type="item.completed", item={"id": "i2", "type": "agent_message", "text": answer})
             say(type="turn.completed", usage={})
     sys.exit(3 if word == "EXIT" else 0)

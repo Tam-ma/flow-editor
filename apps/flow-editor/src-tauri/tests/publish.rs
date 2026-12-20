@@ -577,7 +577,7 @@ fn offers_to_finish_what_a_failure_left() {
     let [plan] = &w.publisher.unfinished()[..] else {
         panic!();
     };
-    let there = json!([{ "number": 7, "html_url": "u", "head": { "sha": plan.commit } }]);
+    let there = json!([{ "number": 7, "html_url": "https://github.com/Tam-ma/flows/pull/7", "head": { "sha": plan.commit } }]);
     fs::write(w.gh("pulls"), there.to_string()).unwrap();
     let job = w
         .publisher

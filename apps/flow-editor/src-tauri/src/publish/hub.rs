@@ -1,10 +1,11 @@
 //! The repositories on GitHub: git to and from them, signed in by `gh`, and what `gh` itself says
 //! about the account and the pull requests.
 
+use super::block::Block;
 use super::check::sha256;
 use super::shell::{End, Said, Shell, SHORT};
 use super::tools::Need;
-use super::{Other, Pull, FLOWS};
+use super::{Other, Plan, Pull, FLOWS};
 use crate::flows::semver;
 use crate::published::is_revision;
 use serde::{Deserialize, Serialize};
@@ -308,13 +309,32 @@ pub struct Opened {
     #[serde(flatten)]
     pub pull: Pull,
     pub head: String,
+    author: Option<String>,
+    /// The repository the branch is in.
+    from: Option<String>,
+    body: Option<String>,
+}
+
+impl Opened {
+    /// Whether it is what this app opens for a plan: the person's, from its branch, at its commit,
+    /// and with its review in the text.
+    pub fn is_of(&self, plan: &Plan) -> bool {
+        self.head == plan.commit
+            && self.author.as_ref() == Some(&plan.account)
+            && self.from.as_deref() == Some(FLOWS)
+            && self.body.as_deref().is_some_and(|b| {
+                let block = Block::mark(b);
+                block.is_some() && block == Block::mark(&plan.body)
+            })
+    }
 }
 
 /// The open pull request of a branch.
 pub fn pull(shell: &Shell, branch: &str) -> Result<Option<Opened>, End> {
     let owner = FLOWS.split('/').next().unwrap_or_default();
     let at = format!("repos/{FLOWS}/pulls?state=open&base=main&head={owner}:{branch}");
-    let only = "map({number, html_url, head: .head.sha})";
+    let only = "map({number, html_url, head: .head.sha, author: .user.login, \
+                from: .head.repo.full_name, body})";
     let said = shell.gh(&["api", &at, "--jq", only], SHORT)?;
     let pulls: Vec<Opened> = serde_json::from_str(&said.out)
         .ok()
@@ -405,6 +425,8 @@ pub enum Passed {
     Yes,
     No,
     NotYet,
+    /// It did not run, or says neither yes nor no.
+    Skipped,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -427,6 +449,11 @@ pub struct Request {
     pub base: String,
     pub main: String,
     pub head: String,
+    /// Who opened it, and from which branch of which repository.
+    pub author: Option<String>,
+    pub branch: String,
+    pub from: String,
+    pub body: String,
     /// What GitHub makes of it all: `CLEAN`, `BLOCKED` and others.
     pub status: String,
     pub review: Option<String>,
@@ -438,6 +465,7 @@ pub struct Request {
 }
 
 const REQUEST: &str = "state isDraft baseRefName headRefOid mergeStateStatus reviewDecision \
+    author { login } headRefName headRepository { nameWithOwner } isCrossRepository body \
     mergeCommit { oid } reviewThreads(first: 100) { pageInfo { hasNextPage } nodes { isResolved } } \
     commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(first: 100) { \
     pageInfo { hasNextPage } nodes { __typename \
@@ -461,7 +489,8 @@ fn check(node: &Value) -> Check {
     Check {
         name: text("name").unwrap_or_default(),
         passed: match (node["status"].as_str(), node["conclusion"].as_str()) {
-            (Some("COMPLETED"), Some("SUCCESS" | "SKIPPED" | "NEUTRAL")) => Passed::Yes,
+            (Some("COMPLETED"), Some("SUCCESS")) => Passed::Yes,
+            (Some("COMPLETED"), Some("SKIPPED" | "NEUTRAL")) => Passed::Skipped,
             (Some("COMPLETED"), _) => Passed::No,
             _ => Passed::NotYet,
         },
@@ -497,7 +526,9 @@ pub fn request(shell: &Shell, number: u64) -> Result<Request, End> {
     // The checks of another commit say nothing of this one.
     let ours = last["oid"] == *head;
     let nodes = contexts["nodes"].as_array().filter(|_| ours);
-    let more = |v: &Value| v["pageInfo"]["hasNextPage"] == Value::Bool(true);
+    let more = |v: &Value| v["pageInfo"]["hasNextPage"] != Value::Bool(false);
+    let here = pull["isCrossRepository"] == Value::Bool(false);
+    let from = text(&pull["headRepository"]["nameWithOwner"]).filter(|_| here);
     let talks = &pull["reviewThreads"];
     let open = |t: &Value| t["isResolved"] != Value::Bool(true);
     Ok(Request {
@@ -507,6 +538,10 @@ pub fn request(shell: &Shell, number: u64) -> Result<Request, End> {
         base,
         main,
         head,
+        author: text(&pull["author"]["login"]),
+        branch: text(&pull["headRefName"]).unwrap_or_default(),
+        from: from.unwrap_or_default(),
+        body: text(&pull["body"]).unwrap_or_default(),
         status: text(&pull["mergeStateStatus"]).unwrap_or_default(),
         review: text(&pull["reviewDecision"]),
         talks: more(talks) || talks["nodes"].as_array().into_iter().flatten().any(open),
@@ -522,6 +557,8 @@ pub struct Required {
     pub checks: Vec<(String, Option<u64>)>,
     /// It is merged by a queue.
     pub queue: bool,
+    /// The rulesets by which a branch must have main's newest state to be merged.
+    pub strict: Vec<u64>,
 }
 
 /// The rules of main, or why they cannot be read.
@@ -538,6 +575,11 @@ pub fn required(shell: &Shell) -> Result<Result<Required, String>, End> {
             Some("merge_queue") => out.queue = true,
             Some("required_status_checks") => {
                 let all = &rule["parameters"]["required_status_checks"];
+                let strict = &rule["parameters"]["strict_required_status_checks_policy"];
+                // Without a check it asks for nothing.
+                if *strict == Value::Bool(true) && all.as_array().is_some_and(|a| !a.is_empty()) {
+                    out.strict.extend(rule["ruleset_id"].as_u64());
+                }
                 for check in all.as_array().into_iter().flatten() {
                     let Some(name) = check["context"].as_str() else {
                         return Ok(Err("a check in them has no name".into()));
@@ -552,11 +594,34 @@ pub fn required(shell: &Shell) -> Result<Result<Required, String>, End> {
     Ok(Ok(out))
 }
 
+/// Whether one of these rulesets is in force, and the person signed in cannot get round it.
+pub fn binds(shell: &Shell, rulesets: &[u64]) -> Result<bool, End> {
+    for id in rulesets {
+        let said = shell.gh(&["api", &format!("repos/{FLOWS}/rulesets/{id}")], SHORT)?;
+        let rules: Value = serde_json::from_str(&said.out).unwrap_or_default();
+        let never = rules["current_user_can_bypass"] == "never";
+        if said.ok() && rules["enforcement"] == "active" && never {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Merges a pull request when its branch is at this commit, with a merge commit: that one is the
-/// answer. No rule is got round, and nothing is left for GitHub to do later.
-pub fn merge(shell: &Shell, number: u64, commit: &str) -> Result<String, End> {
+/// answer. No rule is got round, and nothing is left for GitHub to do later. What the commit says
+/// is ours, or GitHub may take the text of the pull request for it.
+pub fn merge(
+    shell: &Shell,
+    number: u64,
+    branch: &str,
+    commit: &str,
+    files: &[&str],
+) -> Result<String, End> {
     let at = format!("repos/{FLOWS}/pulls/{number}/merge");
     let sha = format!("sha={commit}");
+    let owner = FLOWS.split('/').next().unwrap_or_default();
+    let title = format!("commit_title=Merge pull request #{number} from {owner}/{branch}");
+    let message = format!("commit_message=Publishes {}", files.join(", "));
     let args = [
         "api",
         "--method",
@@ -566,6 +631,10 @@ pub fn merge(shell: &Shell, number: u64, commit: &str) -> Result<String, End> {
         &sha,
         "-f",
         "merge_method=merge",
+        "-f",
+        &title,
+        "-f",
+        &message,
     ];
     let said = shell.gh(&args, shell.network.min(SHORT))?;
     let answer: Value = serde_json::from_str(&said.out).unwrap_or_default();

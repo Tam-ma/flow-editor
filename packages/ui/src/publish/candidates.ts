@@ -2,9 +2,10 @@
 import { diffVersions, newestFile, type SourceId } from "@flow-editor/core";
 import { useEffect, useRef, useState } from "react";
 import { type FlowEntry, type FlowVersionFile, failure, type Host, type Listing } from "../host.ts";
-import type { SourceContract, SourceDef } from "../sources.ts";
+import { type SourceContract, type SourceDef, sourceOf } from "../sources.ts";
 import { type AnyAdapter, type Reader, type ReadVersion, readVersions } from "../versions/read.ts";
 import type { PublishRequest } from "./host.ts";
+import { referenceOf } from "./reference.ts";
 import { type Candidate, type PublishRules, rulesOf } from "./rules.ts";
 
 /** A version that is not published, as the dialog lists it. */
@@ -67,7 +68,11 @@ export async function requestOf(
   return {
     summary,
     flows: choices.map(({ folder: _, problems: __, title: ___, ...flow }) => flow),
-    reference: files.flatMap((f) => (f.state === "present" ? [[f.name, f.text]] : [])),
+    reference: referenceOf(
+      sourceOf(source),
+      files,
+      choices.map((c) => c.text),
+    ),
   };
 }
 

@@ -7,12 +7,14 @@
 //! options it must know, and a [`Kind`] here.
 
 use super::shell::{End, Run, Said, Shell, SHORT};
+use super::strict;
 use super::tools::{Finder, Need, Tool};
+use super::Failure;
 use serde::Serialize;
 use serde_json::Value;
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// How long a review may take, and how much an agent may write meanwhile.
@@ -28,6 +30,8 @@ pub struct Agent {
     pub why: Option<String>,
     /// It is the one that the person chose.
     pub chosen: bool,
+    /// It will also have personal instructions of the person's, which no option of it leaves out.
+    pub personal: bool,
 }
 
 /// What an agent is asked.
@@ -40,13 +44,14 @@ pub(super) struct Question<'a> {
 }
 
 pub(super) struct Heard {
-    pub answer: Value,
+    /// JSON, as the agent wrote it.
+    pub answer: String,
     pub model: String,
 }
 
 type Args = fn(&Shell, &Tool, &Question, &Path) -> Result<Vec<OsString>, End>;
 /// An answer, with the model when it is named; or why there is none that counts.
-type Answered = Result<(Value, Option<String>), &'static str>;
+type Answered = Result<(String, Option<String>), &'static str>;
 
 struct Kind {
     id: &'static str,
@@ -58,6 +63,8 @@ struct Kind {
     args: Args,
     /// The answer in what it wrote, and the model when it says so.
     hear: fn(&[Value]) -> Answered,
+    /// Whether there are instructions of the person's that it heeds in any case.
+    personal: fn() -> bool,
     /// The model it will use, for one that does not say it.
     model: fn(&Shell, &Tool) -> Option<String>,
 }
@@ -79,6 +86,7 @@ static KINDS: [Kind; 2] = [
             Ok(args)
         },
         hear: claude,
+        personal: || false,
         model: |_, _| None,
     },
     Kind {
@@ -88,6 +96,7 @@ static KINDS: [Kind; 2] = [
         sign_in: (&["login", "status"], Said::ok),
         args: codex_args,
         hear: codex,
+        personal: || codex_home().is_some_and(|dir| has_words(&dir)),
         model: codex_model,
     },
 ];
@@ -114,6 +123,23 @@ const CLAUDE: [&str; 17] = [
     "--permission-prompts=none",
 ];
 
+/// Where Codex keeps its own files.
+fn codex_home() -> Option<PathBuf> {
+    match std::env::var_os("CODEX_HOME").filter(|d| !d.is_empty()) {
+        Some(dir) => Some(dir.into()),
+        None => Some(std::env::home_dir()?.join(".codex")),
+    }
+}
+
+/// Whether a folder has a file of instructions for Codex. It is not opened: what is in it is the
+/// person's. When nobody can say, there may be one.
+fn has_words(dir: &Path) -> bool {
+    ["AGENTS.override.md", "AGENTS.md"].iter().any(|name| {
+        let there = fs::symlink_metadata(dir.join(name));
+        !there.is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    })
+}
+
 /// The tool that Claude Code gives the model to answer with.
 const ANSWERS: &str = "StructuredOutput";
 
@@ -127,6 +153,16 @@ fn claude(events: &[Value]) -> Answered {
     let tools = init["tools"].as_array().ok_or("it did not say its tools")?;
     if tools.iter().any(|t| t != ANSWERS) || !none(&init["mcp_servers"]) {
         return Err("it was given tools that a review must not have");
+    }
+    let parts = events
+        .iter()
+        .filter_map(|e| e["message"]["content"].as_array())
+        .flatten();
+    if parts
+        .filter(|p| p["type"] == "tool_use")
+        .any(|p| p["name"] != ANSWERS)
+    {
+        return Err("it used a tool, which a review must not do");
     }
     let mut done = events.iter().filter(|e| e["type"] == "result");
     let (Some(end), None) = (done.next(), done.next()) else {
@@ -142,7 +178,7 @@ fn claude(events: &[Value]) -> Answered {
         .filter(|e| e["type"] == "assistant")
         .find_map(|e| e["message"]["model"].as_str());
     let model = last.or(init["model"].as_str()).map(str::to_owned);
-    Ok((end["structured_output"].clone(), model))
+    Ok((end["structured_output"].to_string(), model))
 }
 
 /// What Codex is told, in place of the settings that are the person's own.
@@ -246,21 +282,36 @@ fn codex_model(shell: &Shell, tool: &Tool) -> Option<String> {
 }
 
 fn codex(events: &[Value]) -> Answered {
-    let items = events.iter().filter(|e| e["type"] == "item.completed");
-    let mut answer = None;
-    for item in items.map(|e| &e["item"]) {
+    let mut answers = vec![];
+    for event in events.iter().filter(|e| !e["item"].is_null()) {
+        let item = &event["item"];
         match item["type"].as_str() {
-            Some("agent_message") => answer = item["text"].as_str(),
-            // What it thought, and what its own program warns of.
-            Some("reasoning" | "error") => {}
+            Some("agent_message") if event["type"] == "item.completed" => {
+                answers.push(item["text"].as_str())
+            }
+            // What it is about to say or thought, and what its own program warns of.
+            Some("agent_message" | "reasoning" | "error") => {}
             _ => return Err("it used a tool, which a review must not do"),
         }
     }
-    if !events.iter().any(|e| e["type"] == "turn.completed") {
+    let ends = |kind: &str| events.iter().filter(|e| e["type"] == kind).count();
+    if (ends("turn.completed"), ends("turn.failed")) != (1, 0) {
         return Err("it ended without an answer");
     }
-    let answer = answer.ok_or("it ended without an answer")?;
-    Ok((serde_json::from_str(answer).unwrap_or_default(), None))
+    match answers[..] {
+        [Some(answer)] => Ok((answer.to_owned(), None)),
+        [] | [None] => Err("it ended without an answer"),
+        _ => Err("it gave more than one answer"),
+    }
+}
+
+/// What an agent wrote, an event on each line. One line that cannot be read may be the one that
+/// says it did something else.
+fn events(out: &str) -> Option<Vec<Value>> {
+    let lines = out.lines().filter(|l| !l.trim().is_empty());
+    lines
+        .map(|l| strict::json(l).filter(Value::is_object))
+        .collect()
 }
 
 impl Kind {
@@ -313,6 +364,7 @@ pub(super) fn all(shell: &Shell, finder: &Finder, chosen: Option<&str>) -> Vec<A
         name: k.name,
         why: k.ready(shell, finder).err(),
         chosen: chosen == Some(k.id),
+        personal: (k.personal)(),
     };
     KINDS.iter().map(of).collect()
 }
@@ -327,6 +379,8 @@ pub(super) struct Reviewer {
     tool: Tool,
     /// Its name with its version.
     pub name: String,
+    /// It also has instructions of the person's own.
+    pub personal: bool,
 }
 
 impl Reviewer {
@@ -339,14 +393,21 @@ impl Reviewer {
         let mut why = vec![];
         for kind in KINDS.iter().filter(|k| wanted.is_none_or(|w| w == k.id)) {
             match kind.ready(shell, finder) {
-                Ok((tool, name)) => return Ok(Reviewer { kind, tool, name }),
+                Ok((tool, name)) => {
+                    return Ok(Reviewer {
+                        kind,
+                        tool,
+                        name,
+                        personal: (kind.personal)(),
+                    })
+                }
                 Err(e) => why.push(format!("{}: {e}", kind.name)),
             }
         }
         Err(why.join(" "))
     }
 
-    /// Asks it. The answer is JSON, and nothing more is known of it.
+    /// Asks it. Nothing more is known of the answer than that there is one.
     pub fn ask(&self, shell: &Shell, question: &Question) -> Result<Heard, End> {
         let own = shell.files.dir.join("review");
         let empty = own.join("empty");
@@ -373,16 +434,17 @@ impl Reviewer {
             ..Run::default()
         };
         let said = shell.run(&self.tool, &args, &run)?;
+        // What it said itself may quote anything: it is shown apart, and goes nowhere else.
+        let no = |why: &str| Failure {
+            message: format!("{}: {why}", self.name),
+            log: said.err.clone(),
+            ..Failure::default()
+        };
         if !said.ok() {
-            return Err(format!("{} failed: {}", self.name, said.why()).into());
+            return Err(no("it ended with an error").into());
         }
-        let events: Vec<Value> = said
-            .out
-            .lines()
-            .filter_map(|l| serde_json::from_str(l).ok())
-            .collect();
-        let (answer, model) =
-            (self.kind.hear)(&events).map_err(|why| format!("{}: {why}", self.name))?;
+        let events = events(&said.out).ok_or_else(|| no("not all it wrote can be read"))?;
+        let (answer, model) = (self.kind.hear)(&events).map_err(no)?;
         let model = model.or_else(|| (self.kind.model)(shell, &self.tool));
         Ok(Heard {
             answer,
@@ -434,6 +496,47 @@ mod tests {
         ] {
             assert!(codex(&[item(kind), item("agent_message"), end.clone()]).is_err());
         }
-        assert!(codex(&[item("agent_message")]).is_err());
+        let says = item("agent_message");
+        let failed = json!({ "type": "turn.failed" });
+        for bad in [
+            vec![says.clone()],
+            vec![says.clone(), says.clone(), end.clone()],
+            vec![says.clone(), end.clone(), end.clone()],
+            vec![says.clone(), failed, end.clone()],
+            vec![end.clone()],
+            // One that it began, and of which there is no end.
+            vec![
+                json!({ "type": "item.started", "item": { "type": "command_execution" } }),
+                says,
+                end,
+            ],
+        ] {
+            assert!(codex(&bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn reads_every_line_or_none() {
+        assert_eq!(events("{\"a\":1}\n\n{}\n").unwrap().len(), 2);
+        for bad in ["{}\n{\"a\":", "{}\nhello", "[]", "{\"a\":1,\"a\":2}"] {
+            assert!(events(bad).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn sees_that_there_are_personal_instructions_without_opening_them() {
+        let dir = std::env::temp_dir().join(format!("flow-editor-words-{}", std::process::id()));
+        assert!(!has_words(&dir));
+        for name in ["AGENTS.md", "AGENTS.override.md"] {
+            fs::create_dir_all(&dir).unwrap();
+            assert!(!has_words(&dir));
+            // A link to nowhere cannot be opened, and is there.
+            #[cfg(unix)]
+            std::os::unix::fs::symlink("/nowhere", dir.join(name)).unwrap();
+            #[cfg(not(unix))]
+            fs::write(dir.join(name), "").unwrap();
+            assert!(has_words(&dir));
+            fs::remove_dir_all(&dir).unwrap();
+        }
     }
 }

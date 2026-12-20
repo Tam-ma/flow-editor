@@ -16,6 +16,7 @@ pub mod merge;
 pub mod progress;
 pub mod review;
 mod shell;
+mod strict;
 pub mod tools;
 
 use crate::flows::{ErrorKind, HostError, LIMIT};
@@ -28,7 +29,6 @@ use merge::{Follow, Merge, Merges};
 use review::{Answers, FileHash, Past, Review};
 use serde::{Deserialize, Serialize};
 use shell::{Shell, Stop};
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -188,7 +188,7 @@ pub enum Step {
 }
 
 /// All that is about to be sent, for the person to say yes to.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Plan {
     /// Which question it is: a yes is to this one, and to no other.
     pub ask: u32,
@@ -205,6 +205,8 @@ pub struct Plan {
     pub title: String,
     pub body: String,
     pub files: Vec<String>,
+    /// The folder of `flows.json` of each.
+    pub folders: Vec<String>,
     /// The product checks that passed.
     pub checks: Vec<ProductCheck>,
     pub review: Review,
@@ -216,6 +218,8 @@ pub struct Plan {
     pub moved: bool,
     /// The branch is there already, and only the pull request is to be opened.
     pub pushed: bool,
+    /// Why nothing more is known of it than its commit: its note cannot be used.
+    pub broken: Option<String>,
     #[serde(skip)]
     pub folder: PathBuf,
 }
@@ -322,8 +326,8 @@ struct Job {
     progress: Mutex<Progress>,
     changed: Condvar,
     merges: Arc<Merges>,
-    /// What was found so far, by the branch.
-    past: Arc<Mutex<HashMap<String, Past>>>,
+    /// What was found so far.
+    past: Arc<Mutex<Past>>,
 }
 
 /// The publish under way, if any: one at a time.
@@ -333,7 +337,7 @@ pub struct Publisher {
     marks: Mutex<Option<PathBuf>>,
     notes: Mutex<Notes>,
     merges: Arc<Merges>,
-    past: Arc<Mutex<HashMap<String, Past>>>,
+    past: Arc<Mutex<Past>>,
 }
 
 fn invalid(message: impl Into<String>) -> HostError {
@@ -401,6 +405,7 @@ impl Publisher {
     /// and removed when the editor starts again, and of what may be left on GitHub.
     pub fn watch(&self, dir: PathBuf) {
         *self.marks.lock().unwrap() = Some(dir.join("runs"));
+        left::tidy(&dir.join("publishes"));
         *self.notes.lock().unwrap() = Notes(Some(dir.join("publishes")));
         self.merges.keep_in(dir.join("merges"));
     }
@@ -463,7 +468,16 @@ impl Publisher {
         if busy {
             return vec![];
         }
-        self.places().1.all()
+        // One whose pull request is followed already is finished: only its note was left.
+        let merges = self.merges.all();
+        let followed = |p: &Plan| {
+            let same =
+                |m: &&Merge| m.goes_on() && (&m.branch, &m.files) == (&p.branch, &p.review.files);
+            merges.iter().any(|m| same(&m))
+        };
+        let mut all = self.places().1.all();
+        all.retain(|p| !followed(p));
+        all
     }
 
     /// Opens the pull request of what was left, after another yes, or removes its branch.
@@ -472,6 +486,16 @@ impl Publisher {
         let plan = notes.all().into_iter().find(|p| p.commit == commit);
         let plan =
             plan.ok_or_else(|| HostError::new(ErrorKind::Missing, "that is finished already"))?;
+        if let Some(why) = &plan.broken {
+            if how == Finish::Open {
+                return Err(invalid(format!("{why}: look at the branch on GitHub")));
+            }
+            // Only the note goes. Nobody knows what it was about.
+            return self.launch(move |_| {
+                notes.drop(&plan.commit);
+                Ok(job::Done::Removed)
+            });
+        }
         self.launch(move |job| job.finish(&setup, plan, how, marks, &notes))
     }
 

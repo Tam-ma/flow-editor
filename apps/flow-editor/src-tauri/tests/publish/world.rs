@@ -87,6 +87,22 @@ fn poison(world: &Path) {
     fs::rename(next, dir.join("git/config")).unwrap();
 }
 
+/// Where the person's Codex keeps its files, when they said so.
+pub static OWN: std::sync::OnceLock<Option<std::ffi::OsString>> = std::sync::OnceLock::new();
+
+/// Where Codex keeps its own files, for all worlds here: not where the person's are.
+pub fn codex_home() -> PathBuf {
+    static MADE: std::sync::Once = std::sync::Once::new();
+    let dir =
+        std::env::temp_dir().join(format!("flow-editor-publish-codex-{}", std::process::id()));
+    MADE.call_once(|| {
+        let _ = OWN.set(std::env::var_os("CODEX_HOME"));
+        fs::create_dir_all(&dir).unwrap();
+        std::env::set_var("CODEX_HOME", &dir);
+    });
+    dir
+}
+
 #[cfg(unix)]
 pub fn hook_ran() -> bool {
     std::env::temp_dir()
@@ -128,6 +144,7 @@ impl World {
         let found = Finder::system().find(&[Need::Python], &ask);
         #[cfg(unix)]
         poison(&dir);
+        codex_home();
         let w = World {
             python: found
                 .expect("the tests need Python")

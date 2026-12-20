@@ -1,6 +1,6 @@
 //! The steps of a publish, from looking for the programs to the pull request.
 
-use super::block::{closed, Block};
+use super::block::{harmless, shown, Block};
 use super::check::{sha256, Bench};
 use super::hub::{self, Account, Copy};
 use super::left::Notes;
@@ -8,7 +8,11 @@ use super::merge::Merge;
 use super::review::{self, Answers, FileHash, Review};
 use super::shell::{End, Shell};
 use super::tools::Need;
-use super::{branch_of, Finish, Flow, Job, Plan, Pull, Reply, Request, Setup, State, Step, FLOWS};
+use super::{
+    branch_of, hold, Finish, Flow, Job, Plan, Pull, Reply, Request, Setup, State, Step, FLOWS,
+};
+use crate::flows;
+use crate::layout::Layout;
 use crate::published::plain;
 use std::collections::BTreeSet;
 use std::fs;
@@ -61,14 +65,21 @@ struct Words {
 impl Words {
     /// The whole text of the pull request, which ends with what became of the review.
     fn with(&self, review: &Review, answers: &Answers) -> String {
-        format!("{}\n{}", self.body, Block::new(review, answers).text())
+        let mut text = self.body.clone();
+        if review.personal {
+            text.push_str(
+                "\nThe agent that reviewed this also had personal instructions of the person who \
+                 published it. They were not read for this text.\n",
+            );
+        }
+        format!("{text}\n{}", Block::new(review, answers).text())
     }
 }
 
 fn words(summary: &str, flows: &[Flow]) -> Words {
     let first = &flows[0];
     let (folder, c) = (&first.folder, &first.chosen);
-    let mut body = format!("{}\n", closed(&c.note));
+    let mut body = format!("{}\n", shown(&c.note));
     if let [_] = flows {
         body.push_str(&format!("\nFile: `{}`\n", c.file));
     } else {
@@ -77,13 +88,13 @@ fn words(summary: &str, flows: &[Flow]) -> Words {
             body.push_str(&format!("- `{}`\n", f.chosen.file));
         }
         for f in &flows[1..] {
-            let (file, note) = (&f.chosen.file, closed(&f.chosen.note));
+            let (file, note) = (&f.chosen.file, shown(&f.chosen.note));
             body.push_str(&format!("\n### `{file}`\n\n{note}\n"));
         }
     }
     Words {
         branch: branch_of(folder, &c.id, &c.version),
-        title: format!("{folder}/{}@{}: {summary}", c.id, c.version),
+        title: format!("{folder}/{}@{}: {}", c.id, c.version, harmless(summary)),
         body,
     }
 }
@@ -211,9 +222,7 @@ impl Job {
                 let before: Vec<_> = before.iter().map(|b| b.as_ref().map(|b| &*b.1)).collect();
                 let about = (&before[..], &request.reference[..]);
                 let found = review::review(&shell, &setup.finder, agent, flows, about, &mut last)?;
-                let mut past = self.past.lock().unwrap();
-                let past = past.entry(words.branch.clone()).or_default();
-                Ok::<_, End>(past.with(found, flows))
+                Ok::<_, End>(self.past.lock().unwrap().with(found, flows))
             };
             let review = reviewed(agent.as_deref())?;
             let mut author = Author::new(&name, &account);
@@ -229,6 +238,7 @@ impl Job {
                 title: words.title.clone(),
                 body: words.with(&review, &Answers::default()),
                 files: flows.iter().map(|f| f.chosen.file.clone()).collect(),
+                folders: flows.iter().map(|f| f.folder.clone()).collect(),
                 checks,
                 review,
                 before: before
@@ -243,11 +253,13 @@ impl Job {
                 others: hub::others(&shell, &files, None)?,
                 moved: tries > 0,
                 pushed: false,
+                broken: None,
                 folder: shell.files.dir.clone(),
             };
             // What was checked is what main has now, or it is checked again; and who said yes is
             // who sends it, or they are asked again.
             let said = loop {
+                unedited(setup, flows)?;
                 let answers = match self.ask(&plan)? {
                     Reply::Yes(answers) => answers,
                     Reply::Review(other) => {
@@ -257,6 +269,7 @@ impl Job {
                         continue;
                     }
                 };
+                unedited(setup, flows)?;
                 if work.bench.copy.main(false)? != base {
                     break None;
                 }
@@ -270,7 +283,10 @@ impl Job {
                 plan.others = hub::others(&shell, &files, None)?;
             };
             if let Some(answers) = said {
+                unedited(setup, flows)?;
                 plan.body = words.with(&plan.review, &answers);
+                // What a program complained of is for this window only.
+                plan.review.details.clear();
                 let send = Send {
                     job: self,
                     copy: &work.bench.copy,
@@ -293,6 +309,10 @@ impl Job {
         marks: Option<PathBuf>,
         notes: &Notes,
     ) -> Result<Done, End> {
+        let held = plan.folders.iter().find_map(|f| hold(f));
+        if let (Some(why), Finish::Open) = (held, how) {
+            return Err(why.into());
+        }
         let shell = self.shell(setup, &[Need::Git, Need::Gh], marks)?;
         self.step(Step::SignIn);
         plan.account = hub::sign_in(&shell)?.login;
@@ -322,7 +342,13 @@ impl Job {
             }
             Some(_) => {}
         }
-        let there = hub::pull(&shell, &branch)?.map(|o| o.pull);
+        let there = hub::pull(&shell, &branch)?;
+        if let Some(other) = there.as_ref().filter(|o| !o.is_of(&plan)) {
+            // It has the branch now, and is theirs.
+            notes.drop(&commit);
+            return Err(not_ours(&other.pull).into());
+        }
+        let there = there.map(|o| o.pull);
         if let (Some(pull), Finish::Remove) = (&there, how) {
             notes.drop(&commit);
             return Ok(Done::Opened {
@@ -350,12 +376,39 @@ impl Job {
                 self.stop.too_late()?;
                 match there {
                     // It is there already, and is only to be merged.
-                    Some(pull) => Ok(send.opened(pull, true)),
+                    Some(pull) => send.opened(pull, true),
                     None => send.open(),
                 }
             }
         }
     }
+}
+
+/// Ends the publish when a file of the person's is not what was checked and reviewed any more: they
+/// may have gone on with it meanwhile.
+fn unedited(setup: &Setup, flows: &[Flow]) -> Result<(), End> {
+    let root = Layout::open(&setup.flows)?.root;
+    for f in flows {
+        let c = &f.chosen;
+        let path: PathBuf = c.file.split('/').collect();
+        if !flows::read_file(&root, &path).is_ok_and(|text| text == c.text) {
+            return Err(format!(
+                "{} was changed since it was checked. Nothing was sent: publish it again, with a \
+                 new review",
+                c.file
+            )
+            .into());
+        }
+    }
+    Ok(())
+}
+
+fn not_ours(pull: &Pull) -> String {
+    format!(
+        "the branch has a pull request that this app did not open, or that was changed since: look \
+         at {}",
+        pull.url
+    )
 }
 
 /// The name the person commits with, as git has it in the flows checkout, which must be a clone of
@@ -457,7 +510,7 @@ impl Work<'_> {
             let blob = String::from_utf8_lossy(&blob).trim().to_owned();
             blobs.push((blob, &*f.chosen.file));
         }
-        let note = flows[0].chosen.note.trim();
+        let note = harmless(flows[0].chosen.note.trim());
         let message = format!("{}\n\n{note}\n", self.words.title);
         let who = (&*author.name, &*author.email);
         let commit = copy.commit(base, &blobs, &[base], who, &message)?;
@@ -491,14 +544,24 @@ impl Send<'_> {
         self.open()
     }
 
-    /// Its pull request is open. From here on the app follows it until it is merged, and that is
-    /// noted before the branch is no longer.
-    fn opened(&self, pull: Pull, already: bool) -> Done {
+    /// Its pull request is open. From here on the app follows it until it is merged, and that is on
+    /// the disk before the note of the publish goes.
+    fn opened(&self, pull: Pull, already: bool) -> Result<Done, End> {
         let plan = &self.plan;
-        self.job.merges.add(Merge::new(plan, &pull));
-        self.job.past.lock().unwrap().remove(&plan.branch);
+        let noted = match Merge::new(plan, &pull) {
+            Some(merge) => self.job.merges.add(&merge).map_err(|e| e.to_string()),
+            None => Err("it is not whole".into()),
+        };
+        noted.map_err(|e| {
+            format!(
+                "pull request #{} is open, and that it is to be merged could not be noted on this \
+                 computer: {e}. It is not merged by itself before you finish this publish",
+                pull.number
+            )
+        })?;
+        self.job.past.lock().unwrap().forget(&plan.files);
         self.notes.drop(&plan.commit);
-        Done::Opened { pull, already }
+        Ok(Done::Opened { pull, already })
     }
 
     fn push(&self) -> Result<(), End> {
@@ -566,7 +629,7 @@ impl Send<'_> {
             ..
         } = &self.plan;
         match hub::open(shell, title, body, branch) {
-            Ok(pull) => Ok(self.opened(pull, false)),
+            Ok(pull) => self.opened(pull, false),
             Err(End::Failed(f)) => self.undo(&f.message),
             Err(end) => Err(end),
         }
@@ -578,7 +641,12 @@ impl Send<'_> {
         let why = format!("the pull request was not opened: {why}");
         let Plan { branch, .. } = &self.plan;
         match hub::pull(self.copy.shell, branch) {
-            Ok(Some(there)) => Ok(self.opened(there.pull, false)),
+            Ok(Some(there)) if there.is_of(&self.plan) => self.opened(there.pull, false),
+            Ok(Some(there)) => {
+                // It has the branch now, and is theirs.
+                self.notes.drop(&self.plan.commit);
+                Err(format!("{why}. And {}", not_ours(&there.pull)).into())
+            }
             Ok(None) => match self.take_back() {
                 Ok(()) => Err(why.into()),
                 Err(End::Failed(f)) => Err(format!("{why}. {}", f.message).into()),
