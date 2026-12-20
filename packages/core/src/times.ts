@@ -4,6 +4,7 @@
  */
 
 import type { Floor } from "./model.ts";
+import { notExact } from "./source-text.ts";
 import { NAME_MAX, sentenceOf, wordsOf } from "./words.ts";
 
 /** Where a file keeps a time. */
@@ -158,7 +159,7 @@ export function bestUnit(value: number | undefined, stored: StoredUnit, min?: nu
 
 /** A number of the stored unit as an exact decimal of another, or undefined when it has no end. */
 export function exactIn(value: number, stored: StoredUnit, unit: TimeUnit): string | undefined {
-  if (!Number.isFinite(value) || (Number.isInteger(value) && !whole(value))) return undefined;
+  if (!Number.isFinite(value) || notExact(value)) return undefined;
   if (unit === stored) return String(value);
   if (!whole(value)) return undefined;
   const f = factor(unit, stored);

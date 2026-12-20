@@ -2,11 +2,21 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type DesktopDoc, desktopAdapter, desktopCatalog } from "@flow-editor/source-desktop";
+import {
+  type DesktopDoc,
+  desktopAdapter,
+  desktopCatalog,
+  desktopContract,
+} from "@flow-editor/source-desktop";
 import { liteAdapter, pinnedCatalog } from "@flow-editor/source-lite";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import {
+  checkout,
+  flow,
+  catalog as sampleCatalog,
+} from "../../source-desktop/test/desktop/catalog.ts";
 import { Inspector } from "../src/components/Inspector.tsx";
 import { EditorStore } from "../src/store.ts";
 
@@ -58,6 +68,17 @@ beforeAll(() => {
 afterEach(cleanup);
 
 describe("the step inspector", () => {
+  it("shows a whole number as the file writes it, and writes it plainly when set", () => {
+    const { store, stage } = setup(listing.replace('"max_depth": 1', '"max_depth": 1.0'), "scan");
+    const box = screen.getByLabelText("max_depth");
+    expect(box).toHaveProperty("value", "1.0");
+    expect(store.getState().issues.map((i) => i.code)).toEqual(["bad-params"]);
+    fireEvent.change(box, { target: { value: "1" } });
+    expect(store.getState().text).toContain('"max_depth": 1,');
+    expect(stage("scan").params.max_depth).toBe(1);
+    expect(store.getState().issues).toEqual([]);
+  });
+
   it("shows the step's id, kind and action", () => {
     setup(listing, "scan");
     expect(screen.getByLabelText("Id")).toHaveProperty("value", "scan");
@@ -358,5 +379,54 @@ describe("while the JSON does not parse", () => {
     expect(store.getState().stale).toBe(false);
     expect(store.getState().text).toBe(listing);
     expect(screen.getByLabelText("Id").matches(":disabled")).toBe(false);
+  });
+});
+
+describe("a Desktop checkout that reads format 1 only", () => {
+  const contract = desktopContract(checkout());
+  const open = (select: string | null = null, catalog = contract.catalog) => {
+    const store = new EditorStore<DesktopDoc>({ adapter: contract.adapter, catalog });
+    store.open({ path: "/c/x.json", text: JSON.stringify(flow) });
+    if (select) store.select(select);
+    render(<Inspector store={store} catalog={catalog} />);
+    return store;
+  };
+  const isOff = (field: HTMLElement) => {
+    const group = field.closest("fieldset.off") as HTMLFieldSetElement | null;
+    return group?.disabled === true && /format 2/.test(group.textContent ?? "");
+  };
+
+  it("has the fields of format 2 off, each saying why, and the others on", () => {
+    open("look");
+    for (const name of ["Title", "Role", "Retry max", "on failed", "Next"]) {
+      expect(isOff(screen.getByLabelText(name)), name).toBe(true);
+    }
+    for (const name of ["Action", "depth", "Id"]) {
+      expect(isOff(screen.getByLabelText(name)), name).toBe(false);
+    }
+    cleanup();
+    open();
+    for (const name of ["Changelog", "new parameter"]) {
+      expect(isOff(screen.getByLabelText(name)), name).toBe(true);
+    }
+    for (const name of ["Title", "requires.engine", "new trigger"]) {
+      expect(isOff(screen.getByLabelText(name)), name).toBe(false);
+    }
+  });
+
+  it("offers the triggers the catalog has and the flow does not", async () => {
+    const store = open();
+    const pick = screen.getByLabelText("new trigger") as HTMLSelectElement;
+    expect([...pick.options].map((o) => [o.value, o.text])).toEqual([
+      ["", "(choose a trigger)"],
+      ["sample-late", "It is late (sample-late)"],
+    ]);
+    await userEvent.selectOptions(pick, "sample-late");
+    await userEvent.click(within(pick.closest("form")!).getByRole("button", { name: "Add" }));
+    expect(Object.keys(store.getState().doc!.triggers)).toContain("sample-late");
+    expect(sampleCatalog.triggers.map((t) => t.id).sort()).toEqual(
+      Object.keys(store.getState().doc!.triggers).sort(),
+    );
+    expect([...pick.options].map((o) => o.value)).toEqual([""]);
   });
 });

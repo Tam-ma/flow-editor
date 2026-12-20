@@ -1,6 +1,8 @@
 import {
   bestUnit,
   exactIn,
+  inexactIn,
+  notExact,
   parseJson,
   readTime,
   type StoredUnit,
@@ -9,6 +11,7 @@ import {
   type TimeUnit,
   timeText,
   unitsFor,
+  writtenValue,
 } from "@flow-editor/core";
 import {
   createContext,
@@ -154,7 +157,7 @@ export function NumberInput(props: {
     if (!Number.isFinite(n)) return { ok: false, why: WORDS.tooLarge };
     if (props.integer && !Number.isInteger(n)) return { ok: false, why: WORDS.notWhole() };
     // Past 2^53 a whole number reads as its neighbour: what was typed could not be written.
-    if (Number.isInteger(n) && !Number.isSafeInteger(n)) return { ok: false, why: WORDS.notExact };
+    if (notExact(n)) return { ok: false, why: WORDS.notExact };
     return { ok: true, value: n };
   };
   const [draft, setDraft] = useState(shown);
@@ -556,14 +559,16 @@ export function JsonInput(props: {
   onChange: (v: unknown) => void;
   label?: string | undefined;
 }) {
-  const shown =
-    props.value === undefined ? "" : JSON.stringify(props.value, null, 1).replace(/\n\s*/g, " ");
+  // As the file writes it: JavaScript has 9007199254740993 as 9007199254740992.
+  const shown = props.value === undefined ? "" : writtenValue(props.value).replace(/\n\s*/g, " ");
   return (
     <LateText
       id={props.id}
       label={props.label}
       value={shown}
-      wrong={(text) => (text.trim() && parseJson(text).issues.length ? WORDS.badJson : undefined)}
+      wrong={(text) =>
+        text.trim() && parseJson(text).issues.length ? WORDS.badJson : inexactIn(text)
+      }
       onCommit={(text) => props.onChange(text.trim() ? parseJson(text).value : undefined)}
     />
   );

@@ -68,6 +68,19 @@ describe("default parameters", () => {
     });
   });
 
+  it("are values the schema takes, or none", () => {
+    const inputs = {
+      required: ["some", "named", "rooted", "odd"],
+      properties: {
+        some: { type: "array", minItems: 2, items: { type: "integer", minimum: 3 } },
+        named: { type: "string", minLength: 1 },
+        rooted: { type: "array", minItems: 1, items: { type: "string", pattern: "^/" } },
+        odd: { default: 5, type: "string" },
+      },
+    };
+    expect(defaultParams({ ...catalog.actions[0]!, inputs, floors: [] })).toEqual({ some: [3, 3] });
+  });
+
   it("give a value for each schema type", () => {
     expect(defaultValue({ type: "object" })).toEqual({});
     expect(defaultValue({ const: 3 })).toBe(3);

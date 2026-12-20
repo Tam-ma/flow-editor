@@ -331,6 +331,8 @@ const many = () => {
 const catalog = (actions: object[]) => ({
   source: "desktop",
   version: "made-up",
+  // Its flows are of format 2, which a checkout offers only when its catalog says so.
+  definitionFormat: 2,
   levels: LEVELS,
   flowFloors: [],
   engine: {
