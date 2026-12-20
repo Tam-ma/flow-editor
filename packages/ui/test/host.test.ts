@@ -36,11 +36,22 @@ describe("the in-memory host", () => {
   it("lists the Desktop flows of the checkout by id, each with its versions in order", async () => {
     const h = host();
     await h.loadSettings();
-    const flows = await h.listFlows("desktop");
+    const { flows, place } = await h.listFlows("desktop");
+    expect(place).toEqual({
+      checkout: "/m/desktop",
+      kind: "old",
+      folders: ["crates/tamma-workflows/flows"],
+      names: [],
+    });
     expect(flows.map((f) => f.id)).toEqual(["project.a", "project.b"]);
     expect(flows[0]?.versions.map((v) => v.version)).toEqual(["1.0.0", "1.2.0", "1.10.0"]);
     expect(flows[1]?.versions).toEqual([
-      { version: "2.0.0", path: `${FLOWS}/project.b/2.0.0.json` },
+      {
+        version: "2.0.0",
+        path: `${FLOWS}/project.b/2.0.0.json`,
+        file: "crates/tamma-workflows/flows/project.b/2.0.0.json",
+        published: false,
+      },
     ]);
   });
 
@@ -80,7 +91,7 @@ describe("the in-memory host", () => {
     expect((await h.loadSettings()).checkouts.desktop).toBe("/m/desktop");
     const s = await h.setCheckout("desktop", "/other/");
     expect(s.checkouts.desktop).toBe("/other");
-    expect((await h.listFlows("desktop")).map((f) => f.id)).toEqual(["project.c"]);
+    expect((await h.listFlows("desktop")).flows.map((f) => f.id)).toEqual(["project.c"]);
     expect((await h.loadSettings()).checkouts.desktop).toBe("/other");
   });
 
@@ -98,7 +109,9 @@ describe("the in-memory host", () => {
   it("names the file of a flow version, refusing ids and versions that are not", async () => {
     const h = host();
     await h.loadSettings();
-    expect(await h.flowPath("desktop", "project.z", "1.0.0")).toBe(`${FLOWS}/project.z/1.0.0.json`);
+    expect((await h.flowPath("desktop", "project.z", "1.0.0")).path).toBe(
+      `${FLOWS}/project.z/1.0.0.json`,
+    );
     expect((await failure(h.flowPath("desktop", "../x", "1.0.0"))).kind).toBe("invalid");
     expect((await failure(h.flowPath("desktop", "project.z", "1.0"))).kind).toBe("invalid");
   });
@@ -164,5 +177,90 @@ describe("the in-memory host", () => {
     expect(await h.importFile()).toEqual({ name: "x.json", text: "{}" });
     expect(await h.exportFile("x.json", "{}")).toBe("/exports/x.json");
     expect(h.files.get("/exports/x.json")).toBe("{}");
+  });
+});
+
+/** The same rules as the Tauri host's, which src-tauri/tests/flows_checkout.rs checks. */
+describe("the in-memory host's flows checkout", () => {
+  const layout = (version: unknown = 1) =>
+    JSON.stringify({
+      layout_version: version,
+      sources: {
+        shared: { path: "shared" },
+        local: { path: "local" },
+        lite: { path: "tiers/lite" },
+      },
+    });
+  const seeded = (files: Record<string, string> = {}, published?: string[] | null) =>
+    new MemoryHost({
+      settings: { flows: "/f", checkouts: { desktop: "/m/desktop" } },
+      files: {
+        "/f/flows.json": layout(),
+        [`${FLOWS}/sample.old/1.0.0.json`]: "old",
+        ...files,
+      },
+      ...(published !== undefined ? { published } : {}),
+    });
+
+  it("is known by its flows.json, in a layout_version it can read", async () => {
+    const h = seeded({ "/g/flows.json": layout(2), "/h/x.json": "{}" });
+    expect(await h.checkCheckout("flows", "/f/")).toBe("/f");
+    expect((await failure(h.checkCheckout("flows", "/h"))).message).toMatch(/no flows\.json/);
+    expect((await failure(h.checkCheckout("flows", "/g"))).message).toMatch(/layout_version is 2/);
+    expect((await h.setCheckout("flows", "/f")).checkouts.desktop).toBe("/m/desktop");
+  });
+
+  it("has Desktop's local and shared flows, each once, and Lite's packs", async () => {
+    const h = seeded({
+      "/f/shared/sample.greet/1.0.0.json": "{}",
+      "/f/local/sample.note/1.0.0.json": "{}",
+      "/f/local/sample.note/notes.json": "{}",
+      "/f/tiers/lite/sample-pack/1.0.0.json": "{}",
+    });
+    const desktop = await h.listFlows("desktop");
+    expect(desktop.place).toMatchObject({ kind: "flows", names: ["local", "shared"] });
+    expect(desktop.flows.map((f) => [f.id, f.folder])).toEqual([
+      ["sample.greet", "shared"],
+      ["sample.note", "local"],
+    ]);
+    const lite = await h.listFlows("lite");
+    expect(lite.flows.map((f) => f.versions[0]?.file)).toEqual([
+      "tiers/lite/sample-pack/1.0.0.json",
+    ]);
+    const e = h.writeFlow("lite", "/f", "sample.greet", "1.0.0", "{}", "create");
+    expect((await failure(e)).message).toMatch(/shared flow's id/);
+    await h.writeFlow("desktop", "/f", "sample.new", "1.0.0", "{}", "create", "shared");
+    expect(h.files.has("/f/shared/sample.new/1.0.0.json")).toBe(true);
+  });
+
+  it("leaves a source in its old folder only while it has no flows", async () => {
+    const h = seeded({ "/f/tiers/lite/sample-pack/1.0.0.json": "{}" });
+    expect((await h.listFlows("desktop")).place).toMatchObject({
+      kind: "old",
+      checkout: "/m/desktop",
+    });
+    h.files.set("/f/shared/sample.greet/1.0.0.json", "{}");
+    expect((await h.listFlows("desktop")).place).toMatchObject({ kind: "flows", checkout: "/f" });
+  });
+
+  it("never writes a published version, and says when that is unknown", async () => {
+    const path = "/f/tiers/lite/sample-pack/1.0.0.json";
+    const files = { [path]: "old" };
+    const h = seeded(files, [path, "/f/tiers/lite/sample-pack/1.1.0.json"]);
+    const [entry] = (await h.listFlows("lite")).flows;
+    expect(entry?.versions[0]?.published).toBe(true);
+    expect(entry?.ahead).toEqual(["1.1.0"]);
+    const write = (host: MemoryHost, mode: "replace" | "replace-unchecked") =>
+      host.writeFlow("lite", "/f", "sample-pack", "1.0.0", "x", mode);
+    expect((await failure(write(h, "replace"))).kind).toBe("published");
+    expect((await failure(write(h, "replace-unchecked"))).kind).toBe("published");
+
+    const u = seeded(files, null);
+    const listed = await u.listFlows("lite");
+    expect(listed.published.known).toBe(false);
+    expect(listed.flows[0]?.versions[0]?.published).toBeNull();
+    expect((await failure(write(u, "replace"))).kind).toBe("published-unknown");
+    await write(u, "replace-unchecked");
+    expect(u.files.get(path)).toBe("x");
   });
 });
