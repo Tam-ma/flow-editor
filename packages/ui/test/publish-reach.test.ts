@@ -16,7 +16,7 @@ const index = (targets: Record<string, object>) => ({
 });
 const target = (more: object) => ({ sources: ["x"], bucket: "b", ...more });
 
-const useOf = (folder: string, answer: unknown): Use => {
+const readBy = (folder: string, answer: unknown): Use => {
   const v = {
     folder,
     id: "sample-pack",
@@ -33,26 +33,26 @@ describe("whether a product reads what is deployed to it", () => {
       brain: target({ read_by_product: false, note: NOTE }),
       desktop: target({ read_by_product: false, note: NOTE }),
     });
-    expect(useOf("lite", answer)).toEqual({ reads: true, note: null });
-    expect(useOf("brain", answer)).toEqual({ reads: false, note: NOTE });
+    expect(readBy("lite", answer)).toEqual({ reads: true, note: null });
+    expect(readBy("brain", answer)).toEqual({ reads: false, note: NOTE });
     // Both folders of Desktop are its target.
-    expect(useOf("local", answer)).toEqual({ reads: false, note: NOTE });
-    expect(useOf("shared", answer)).toEqual({ reads: false, note: NOTE });
+    expect(readBy("local", answer)).toEqual({ reads: false, note: NOTE });
+    expect(readBy("shared", answer)).toEqual({ reads: false, note: NOTE });
   });
 
   it("is the small table of today when a target does not say yet", () => {
     const answer = index({ lite: target({}), brain: target({}), desktop: target({}) });
-    expect(useOf("lite", answer)).toEqual({ reads: true, note: null });
-    expect(useOf("brain", answer)).toEqual({ reads: false, note: null });
-    expect(useOf("local", answer)).toEqual({ reads: false, note: null });
+    expect(readBy("lite", answer)).toEqual({ reads: true, note: null });
+    expect(readBy("brain", answer)).toEqual({ reads: false, note: null });
+    expect(readBy("local", answer)).toEqual({ reads: false, note: null });
   });
 
   it("is not known when flows.json cannot be read, or says it in another way", () => {
     const unknown = { reads: null, note: null };
-    expect(useOf("lite", {})).toEqual(unknown);
-    expect(useOf("lite", { index: null })).toEqual(unknown);
-    expect(useOf("lite", { index: { text: "{ not json" } })).toEqual(unknown);
-    expect(useOf("lite", index({}))).toEqual(unknown);
+    expect(readBy("lite", {})).toEqual(unknown);
+    expect(readBy("lite", { index: null })).toEqual(unknown);
+    expect(readBy("lite", { index: { text: "{ not json" } })).toEqual(unknown);
+    expect(readBy("lite", index({}))).toEqual(unknown);
     for (const odd of [
       { read_by_product: "yes", note: null },
       { read_by_product: null, note: null },
@@ -61,7 +61,7 @@ describe("whether a product reads what is deployed to it", () => {
       { read_by_product: false, note: " " },
       { read_by_product: true, note: NOTE },
     ]) {
-      expect(useOf("lite", index({ lite: target(odd) })), JSON.stringify(odd)).toEqual(unknown);
+      expect(readBy("lite", index({ lite: target(odd) })), JSON.stringify(odd)).toEqual(unknown);
     }
   });
 });
