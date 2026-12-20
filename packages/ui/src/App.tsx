@@ -15,10 +15,12 @@ import { type FlowListItem, Sidebar } from "./components/Sidebar.tsx";
 import { AddStepMenu, TopBar } from "./components/TopBar.tsx";
 import type { View } from "./geometry.ts";
 import {
+  type CheckoutOf,
   type FlowEntry,
   failure,
   type Host,
   HostError,
+  type Listing,
   type Panels,
   type Settings,
 } from "./host.ts";
@@ -140,6 +142,7 @@ const isEditable = (t: EventTarget | null) => {
   );
 };
 
+const NO_FLOWS: FlowEntry[] = [];
 const BOTH_OPEN: Panels = { sidebar: true, inspector: true };
 
 /** Where saving the session's current text writes: its own file, or a new one. */
@@ -163,7 +166,9 @@ export function App(props: {
   const [contract, setContract] = useState<SourceContract | null>(null);
   const catalog = useMemo(() => (contract ?? source.contract!([])).catalog, [contract, source]);
   const [settings, setSettings] = useState<Settings | null>(null);
-  const [entries, setEntries] = useState<FlowEntry[]>([]);
+  /** The source's flows, and where they are; null until they have been read. */
+  const [listing, setListing] = useState<Listing | null>(null);
+  const entries = listing?.flows ?? NO_FLOWS;
   const [titles, setTitles] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
   const [listTick, setListTick] = useState(0);
@@ -186,7 +191,10 @@ export function App(props: {
   /** The panels as chosen here; as the settings have them until then. */
   const [chosenPanels, setChosenPanels] = useState<Panels | null>(null);
   const panels = chosenPanels ?? settings?.panels ?? BOTH_OPEN;
-  const checkout = settings?.checkouts[sourceId];
+  /** The checkout the source's flows are in. */
+  const checkout = listing?.place.checkout;
+  /** Whether any checkout is chosen that may hold the source's flows. */
+  const chosenAny = !!(settings?.flows || settings?.checkouts[sourceId]);
   /**
    * While the checkout is being changed: nothing can be edited, opened or saved from before the
    * unsaved changes are counted, and no flow is shown once the host is asked to switch (`to`).
@@ -198,10 +206,11 @@ export function App(props: {
   const running = panels.inspector && side === "run";
   const marks = useRunMarks(runs, open?.flowId, running);
   // Whether there is a runner depends on the checkout, and it may have been built meanwhile.
+  const product = settings?.checkouts[sourceId];
   // biome-ignore lint/correctness/useExhaustiveDependencies: another checkout may have another
   useEffect(() => {
     if (running) void runs.look(sourceId);
-  }, [running, runs, sourceId, checkout]);
+  }, [running, runs, sourceId, product]);
   /** Bumped when the checkout changes: answers asked for before then are dropped. */
   const epoch = useRef(0);
   /** Bumped by each open: an open overtaken by a later one is dropped. */
@@ -237,8 +246,8 @@ export function App(props: {
     const at = epoch.current;
     const seq = ++refreshSeq.current;
     const live = () => at === epoch.current && seq === refreshSeq.current;
-    if (!checkout) {
-      setEntries([]);
+    if (!chosenAny) {
+      setListing(null);
       return;
     }
     setLoading(true);
@@ -252,10 +261,10 @@ export function App(props: {
       const list = await host.listFlows(sourceId);
       await adopt();
       if (!live()) return;
-      setEntries(list);
+      setListing(list);
       const t: Record<string, string> = {};
       await Promise.all(
-        list.map(async (e) => {
+        list.flows.map(async (e) => {
           const latest = e.versions[e.versions.length - 1];
           if (!latest) return;
           try {
@@ -272,7 +281,7 @@ export function App(props: {
     } finally {
       if (live()) setLoading(false);
     }
-  }, [host, source, sourceId, checkout, error]);
+  }, [host, source, sourceId, chosenAny, error]);
 
   useEffect(() => {
     host.loadSettings().then(setSettings, (e) => error(`Could not load settings: ${failure(e)}`));
@@ -462,7 +471,7 @@ export function App(props: {
       if (locked.current) return busy;
       let path: string;
       try {
-        path = await host.flowPath(sourceId, id, version);
+        path = (await host.flowPath(sourceId, id, version)).path;
       } catch (e) {
         return `${label}: ${failure(e)}`;
       }
@@ -515,7 +524,7 @@ export function App(props: {
 
   /** Switches to the folder at `root` while nothing can change; whether it did. */
   const switchTo = useCallback(
-    async (folder: string, root: string) => {
+    async (what: CheckoutOf, folder: string, root: string) => {
       // A save under way belongs to this checkout: it ends first, and may leave nothing unsaved.
       await Promise.all([...sessions.current.values()].map((s) => s.saving));
       const dirty = [...sessions.current.values()].filter((s) => s.store.getState().dirty);
@@ -532,7 +541,7 @@ export function App(props: {
       setSwitching({ to: root });
       let next: Settings;
       try {
-        next = await host.setCheckout(sourceId, folder);
+        next = await host.setCheckout(what, folder);
       } catch (e) {
         error(`Not switched: ${failure(e)}`);
         return;
@@ -541,45 +550,49 @@ export function App(props: {
       openSeq.current++;
       sessions.current.clear();
       setOpenPath(null);
-      setEntries([]);
+      setListing(null);
       setTitles({});
       setContract(null);
       setChosen(null);
       setSettings(next);
       setListTick((n) => n + 1);
-      setNote({ kind: "ok", text: `Checkout: ${root}` });
+      const name = SOURCES.find((x) => x.id === what)?.displayName ?? "Flows";
+      setNote({ kind: "ok", text: `${name} checkout: ${root}` });
     },
-    [host, sourceId, ask, error],
+    [host, ask, error],
   );
 
-  const changeCheckout = useCallback(async () => {
-    if (locked.current) return;
-    let folder: string | null;
-    try {
-      folder = await host.pickFolder();
-    } catch (e) {
-      error(`Could not choose a folder: ${failure(e)}`);
-      return;
-    }
-    if (!folder) return;
-    // Nothing changes unless the folder is a checkout.
-    let root: string;
-    try {
-      root = await host.checkCheckout(sourceId, folder);
-    } catch (e) {
-      error(`Not switched: ${failure(e)}`);
-      return;
-    }
-    if (locked.current) return;
-    locked.current = true;
-    setSwitching({});
-    try {
-      await switchTo(folder, root);
-    } finally {
-      locked.current = false;
-      setSwitching(null);
-    }
-  }, [host, sourceId, switchTo, error]);
+  const changeCheckout = useCallback(
+    async (what: CheckoutOf) => {
+      if (locked.current) return;
+      let folder: string | null;
+      try {
+        folder = await host.pickFolder();
+      } catch (e) {
+        error(`Could not choose a folder: ${failure(e)}`);
+        return;
+      }
+      if (!folder) return;
+      // Nothing changes unless the folder is a checkout.
+      let root: string;
+      try {
+        root = await host.checkCheckout(what, folder);
+      } catch (e) {
+        error(`Not switched: ${failure(e)}`);
+        return;
+      }
+      if (locked.current) return;
+      locked.current = true;
+      setSwitching({});
+      try {
+        await switchTo(what, folder, root);
+      } finally {
+        locked.current = false;
+        setSwitching(null);
+      }
+    },
+    [host, switchTo, error],
+  );
 
   const togglePanel = useCallback(
     (panel: keyof Panels) => {
@@ -687,11 +700,12 @@ export function App(props: {
         inert={!!switching}
         sources={SOURCES}
         active={sourceId}
-        checkout={checkout}
+        settings={settings}
+        listing={listing}
         flows={flowItems}
         openId={open?.flowId ?? null}
         loading={loading}
-        onChangeCheckout={() => void changeCheckout()}
+        onChangeCheckout={(what) => void changeCheckout(what)}
         onOpen={openFlow}
         store={store}
         hidden={!panels.sidebar}
@@ -782,11 +796,11 @@ export function App(props: {
             ) : (
               <div className="center-empty">
                 <div className="empty-card">
-                  <h2>{checkout ? "Pick a flow" : "Choose a checkout"}</h2>
+                  <h2>{checkout ? "Pick a flow" : "Choose the flows checkout"}</h2>
                   <p className="muted">
                     {checkout
-                      ? `Choose a flow on the left to see its graph and JSON. Definitions live in ${source.layout}.`
-                      : `Point the ${source.displayName} source at a ${source.repo} checkout.`}
+                      ? `Choose a flow on the left to see its graph and JSON. Definitions live in ${listing?.place.folders.join(" and ")}.`
+                      : "Pick the folder of the flows repository: it has a flows.json."}
                   </p>
                 </div>
               </div>

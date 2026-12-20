@@ -5,12 +5,42 @@ import type { RunnerHost } from "@flow-editor/runner";
 export interface FlowVersionFile {
   version: string;
   path: string;
+  /** The path from the checkout's root, with `/`. */
+  file: string;
+  /** On the checkout's origin/main, so it never changes; null when nobody can say. */
+  published: boolean | null;
 }
 
 /** A flow in a checkout, with every version kept, oldest first. */
 export interface FlowEntry {
   id: string;
+  /** The folder of `flows.json` it is in (`shared`, `local`, …); null in an old folder. */
+  folder: string | null;
   versions: FlowVersionFile[];
+  /** Versions on origin/main that the checkout does not have. */
+  ahead: string[];
+}
+
+/** Where a source's flows are. */
+export interface FlowsPlace {
+  /** The checkout's root, as a write names it. */
+  checkout: string;
+  /** The flows checkout, or the source's old folder in its product checkout. */
+  kind: "flows" | "old";
+  /** The folders the flows are in, from the root. The first takes a new flow. */
+  folders: string[];
+  /** Their names in `flows.json`, in the same order; none for an old folder. */
+  names: string[];
+}
+
+/** A source's flows, as its checkout has them. */
+export interface Listing {
+  place: FlowsPlace;
+  /** Whether it is known what is published, and if not, why. */
+  published: { known: boolean; why: string | null };
+  flows: FlowEntry[];
+  /** What is wrong with the checkout itself. */
+  problems: string[];
 }
 
 /** Which side panels are open. */
@@ -19,8 +49,13 @@ export interface Panels {
   inspector: boolean;
 }
 
+/** What a folder is chosen as: the one flows checkout, or a source's product checkout. */
+export type CheckoutOf = SourceId | "flows";
+
 export interface Settings {
-  /** Each source's checkout folder: its root, as the host names it. */
+  /** The flows checkout: the repository with every source's flows. */
+  flows?: string;
+  /** Each source's product checkout: its schema, catalog and runner, and its old flows folder. */
   checkouts: Partial<Record<SourceId, string>>;
   /** Both are open until one is closed. */
   panels?: Panels;
@@ -38,6 +73,8 @@ export type HostErrorKind =
   | "invalid"
   | "missing"
   | "exists"
+  | "published"
+  | "published-unknown"
   | "outside"
   | "busy"
   | "no-runner"
@@ -53,39 +90,48 @@ export class HostError extends Error {
   }
 }
 
-/** A write that makes a new file (never replacing one), or replaces a file whole. */
-export type WriteMode = "create" | "replace";
+/**
+ * A write that makes a new file (never replacing one), or replaces a file whole. A published
+ * version is never written. `replace` is refused while nobody can say what is published;
+ * `replace-unchecked` is the owner, told so, going ahead.
+ */
+export type WriteMode = "create" | "replace" | "replace-unchecked";
 
 /**
  * What the views need from the machine. The app gives a Tauri host (Rust commands); tests,
- * Playwright and `vite dev` give the in-memory one. The host owns each source's checkout: the
- * views name a definition by source, id and version, never by path, and every read and write
- * stays inside the checkout. Failures are {@link HostError}s.
+ * Playwright and `vite dev` give the in-memory one. The host owns the checkouts: the views name
+ * a definition by source, id and version, never by path, and every read and write stays inside the
+ * folder of the source's flows. Failures are {@link HostError}s.
  */
 export interface Host {
   readonly kind: "memory" | "tauri";
   /** Runs flows, where their source has a runner. */
   readonly runner: RunnerHost;
-  /** The settings; each kept checkout that still is one becomes its source's checkout. */
+  /** The settings; the checkouts kept in them are the ones in use. */
   loadSettings(): Promise<Settings>;
-  /** The folder as the source's checkout would be kept, if it is one; changes nothing. */
-  checkCheckout(source: SourceId, folder: string): Promise<string>;
-  /** Makes the folder the source's checkout, if it is one; the settings as kept. */
-  setCheckout(source: SourceId, folder: string): Promise<Settings>;
+  /** The folder as that checkout would be kept, if it is one; changes nothing. */
+  checkCheckout(what: CheckoutOf, folder: string): Promise<string>;
+  /** Makes the folder the flows checkout, or a source's product checkout; the settings as kept. */
+  setCheckout(what: CheckoutOf, folder: string): Promise<Settings>;
   /** Keeps which side panels are open in the settings. */
   savePanels(panels: Panels): Promise<void>;
-  /** The source's contract files (its schemas and catalog, by fixed names), read-only. */
+  /** The contract files (schemas and catalog, by fixed names) of the source's product checkout. */
   readContract(source: SourceId): Promise<ContractFile[]>;
-  /** The flows of the source's checkout. */
-  listFlows(source: SourceId): Promise<FlowEntry[]>;
-  /** Where a flow version lives in the checkout (the file may not exist yet). */
-  flowPath(source: SourceId, id: string, version: string): Promise<string>;
+  /** The source's flows, where they are, and what is published. */
+  listFlows(source: SourceId): Promise<Listing>;
+  /** Where a flow version is, or would be; a new flow goes in `folder` of `flows.json`. */
+  flowPath(
+    source: SourceId,
+    id: string,
+    version: string,
+    folder?: string,
+  ): Promise<FlowVersionFile>;
   /** A flow version's text exactly as stored (BOM and line endings included). */
   readFlow(source: SourceId, id: string, version: string): Promise<string>;
   /**
    * Writes a flow version's text byte for byte, creating its folder; returns its path.
    * `checkout` is the root the flow was opened from: the host refuses the write when the
-   * source's checkout is another one now. The host still makes the path.
+   * source's flows are in another one now. The host still makes the path.
    */
   writeFlow(
     source: SourceId,
@@ -94,6 +140,7 @@ export interface Host {
     version: string,
     text: string,
     mode: WriteMode,
+    folder?: string,
   ): Promise<string>;
   /** Asks for a folder; null when the owner cancels. */
   pickFolder(): Promise<string | null>;

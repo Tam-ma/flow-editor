@@ -54,77 +54,121 @@ export function templateVars(template: string): { vars: string[]; error?: string
 }
 
 /**
- * The engine-table features a workflow uses, each with where it is first used: its pack's and
- * its own fields, each stage's kind, fields, routes, calls, delivery actions and template
- * variables, as the catalog's engine table names them.
+ * Every field used by `value`, an instance of the pack schema's definition `def`, as the engine
+ * table names them (`field:<definition>.<name>`; a call's are `field:ExactCall.<type>.<name>`).
+ * Following the schema, as tamma-brain does, finds a field this editor has never heard of.
+ */
+function schemaFields(
+  value: unknown,
+  node: Record<string, unknown> | undefined,
+  def: string,
+  definitions: Record<string, unknown>,
+  at: string,
+  add: (feature: string, pointer: string) => void,
+): void {
+  if (!node) return;
+  const ref = str(node.$ref);
+  if (ref?.startsWith("#/definitions/")) {
+    const name = ref.slice("#/definitions/".length);
+    schemaFields(value, obj(definitions[name]), name, definitions, at, add);
+    return;
+  }
+  // schemars wraps a described or optional reference.
+  for (const n of [...list(node.allOf), ...list(node.anyOf)]) {
+    schemaFields(value, obj(n), def, definitions, at, add);
+  }
+  // A tagged enum: follow the variant `type` names.
+  for (const n of list(node.oneOf)) {
+    const tag = list(obj(obj(obj(n)?.properties)?.type)?.enum)[0];
+    if (typeof tag === "string" && tag === obj(value)?.type) {
+      schemaFields(value, obj(n), `${def}.${tag}`, definitions, at, add);
+    }
+  }
+  if (Array.isArray(value)) {
+    value.forEach((v, i) => {
+      schemaFields(v, obj(node.items), def, definitions, joinPointer(at, i), add);
+    });
+    return;
+  }
+  const properties = obj(node.properties) ?? {};
+  for (const [k, v] of Object.entries(obj(value) ?? {})) {
+    if (v === undefined) continue;
+    const p = joinPointer(at, k);
+    if (!Object.hasOwn(properties, k)) {
+      schemaFields(v, obj(node.additionalProperties), def, definitions, p, add);
+      continue;
+    }
+    // `type` is the tag of a call, counted as `call:<type>`.
+    if (!(def.startsWith("ExactCall.") && k === "type")) add(`field:${def}.${k}`, p);
+    schemaFields(v, obj(properties[k]), def, definitions, p, add);
+  }
+}
+
+/**
+ * The engine-table features workflow `w` uses, each with where it is first used (`at` is the
+ * workflow's own pointer): its fields, and each stage's kind, routes, calls, delivery actions and
+ * template variables. These decide the engine its `requires` must name.
+ */
+export function workflowFeatures(w: unknown, catalog: ActionCatalog, at = ""): Map<string, string> {
+  const out = new Map<string, string>();
+  const add = (feature: string, pointer: string) => {
+    if (!out.has(feature)) out.set(feature, pointer);
+  };
+  const definitions = obj(obj(liteInfo(catalog).contract.schema)?.definitions) ?? {};
+  schemaFields(w, { $ref: "#/definitions/WorkflowDef" }, "", definitions, at, add);
+  for (const { s, index } of stagesOf(obj(w) ?? {})) {
+    const S = joinPointer(at, "stages", index);
+    const kind = str(s.kind);
+    if (kind) add(`stage_kind:${kind}`, joinPointer(S, "kind"));
+    for (const [field] of ROUTE_FIELDS) {
+      const t = targetOf(s[field]);
+      if (t) add(`target:${typeof t === "string" ? t : "goto"}`, joinPointer(S, field));
+    }
+    for (const v of templateVars(str(s.template) ?? "").vars) {
+      add(`template_var:${v}`, joinPointer(S, "template"));
+    }
+    list(s.exact_calls).forEach((raw, k) => {
+      const c = obj(raw);
+      const C = joinPointer(S, "exact_calls", k);
+      if (str(c?.type)) add(`call:${str(c?.type)}`, C);
+      const key = str(c?.action_key);
+      if (kind === "deliver" && key) add(`delivery_action:${key}`, C);
+    });
+  }
+  return out;
+}
+
+/**
+ * Every engine-table feature that running workflow `index` takes: {@link workflowFeatures}, the
+ * pack's own fields, and the calls the compiler writes for a stage that names none.
  */
 export function featuresOf(
   doc: unknown,
   index: number,
   catalog: ActionCatalog,
 ): Map<string, string> {
-  const info = liteInfo(catalog);
+  const pack = obj(doc) ?? {};
+  const w = obj(list(pack.workflows)[index]);
   const out = new Map<string, string>();
   const add = (feature: string, pointer: string) => {
     if (!out.has(feature)) out.set(feature, pointer);
   };
-  const fields = (type: string, o: Record<string, unknown> | undefined, at: string) => {
-    for (const [k, v] of Object.entries(o ?? {})) {
-      if (v !== null && v !== undefined) add(`field:${type}.${k}`, joinPointer(at, k));
-    }
-  };
-  const pack = obj(doc) ?? {};
-  fields("PackDocument", pack, "");
-  fields("OrcPolicyDef", obj(pack.orc), "/orc");
-  const w = obj(list(pack.workflows)[index]);
+  const schema = obj(liteInfo(catalog).contract.schema);
+  schemaFields(
+    { ...pack, workflows: [] },
+    schema,
+    "PackDocument",
+    obj(schema?.definitions) ?? {},
+    "",
+    add,
+  );
   if (!w) return out;
   const W = joinPointer("/workflows", index);
-  fields("WorkflowDef", w, W);
-  fields("LimitsDef", obj(w.limits), joinPointer(W, "limits"));
-  const gates = obj(w.gates) ?? {};
-  fields("GatesDef", gates, joinPointer(W, "gates"));
-  for (const [k, v] of Object.entries(gates)) {
-    fields(k === "autonomy" ? "AutonomyDef" : "Band", obj(v), joinPointer(W, "gates", k));
-  }
-  const delivery = new Set(info.deliveryActions.map((d) => d.id));
+  for (const [f, p] of workflowFeatures(w, catalog, W)) add(f, p);
   for (const { s, index: i } of stagesOf(w)) {
-    const S = joinPointer(W, "stages", i);
-    const kind = str(s.kind);
-    if (kind) add(`stage_kind:${kind}`, joinPointer(S, "kind"));
-    fields("StageDef", s, S);
-    fields("Requirements", obj(s.requires), joinPointer(S, "requires"));
-    list(s.spawn).forEach((sp, k) => {
-      fields("SpawnDef", obj(sp), joinPointer(S, "spawn", k));
-    });
-    for (const [field] of ROUTE_FIELDS) {
-      const t = targetOf(s[field]);
-      if (t) add(`target:${typeof t === "string" ? t : "goto"}`, joinPointer(S, field));
-    }
-    const template = str(s.template);
-    if (template) {
-      for (const v of templateVars(template).vars)
-        add(`template_var:${v}`, joinPointer(S, "template"));
-    }
-    const calls = list(s.exact_calls);
-    if (!Array.isArray(s.exact_calls) && kind !== "fanout") {
-      // The compiler writes the calls of a stage that names none.
-      add("call:provider_turn", S);
-      if (kind === "verify") add("call:verify_gate", S);
-    }
-    calls.forEach((raw, k) => {
-      const c = obj(raw);
-      const type = str(c?.type);
-      if (!c || !type) return;
-      const C = joinPointer(S, "exact_calls", k);
-      add(`call:${type}`, C);
-      for (const [f, v] of Object.entries(c)) {
-        if (f !== "type" && v !== null && v !== undefined) {
-          add(`field:ExactCall.${type}.${f}`, joinPointer(C, f));
-        }
-      }
-      const key = str(c.action_key);
-      if (type === "git_action" && key && delivery.has(key)) add(`delivery_action:${key}`, C);
-    });
+    if (Array.isArray(s.exact_calls) || s.kind === "fanout") continue;
+    add("call:provider_turn", joinPointer(W, "stages", i));
+    if (s.kind === "verify") add("call:verify_gate", joinPointer(W, "stages", i));
   }
   return out;
 }

@@ -1,4 +1,9 @@
-//! The app's settings: each source's checkout path and the open panels, as JSON in the app config folder.
+//! The app's settings, as JSON in the app config folder:
+//!
+//! - `flows`: the flows checkout;
+//! - `checkouts`: each source's product checkout. Before there was a flows checkout, Desktop's
+//!   was the one its flows were in; it is kept as it is;
+//! - `panels`: which side panels are open.
 
 use serde_json::{json, Value};
 use std::fs;
@@ -30,6 +35,18 @@ pub fn save(dir: &Path, settings: &Value) -> io::Result<()> {
     fs::create_dir_all(dir)?;
     let text = serde_json::to_string_pretty(settings).map_err(io::Error::other)?;
     fs::write(dir.join(FILE), format!("{text}\n"))
+}
+
+/// Puts a checkout in the settings: the flows checkout, or a source's product checkout.
+pub fn set_checkout(settings: &mut Value, what: &str, root: &str) {
+    if what == "flows" {
+        settings["flows"] = json!(root);
+        return;
+    }
+    if !settings["checkouts"].is_object() {
+        settings["checkouts"] = json!({});
+    }
+    settings["checkouts"][what] = json!(root);
 }
 
 /// Which side panels are open.
@@ -93,6 +110,24 @@ mod tests {
             })
         );
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn keeps_the_flows_checkout_next_to_the_products() {
+        let mut s = json!({ "checkouts": { "desktop": "/x" }, "panels": {} });
+        set_checkout(&mut s, "flows", "/flows");
+        set_checkout(&mut s, "lite", "/y");
+        assert_eq!(
+            s,
+            json!({
+                "flows": "/flows",
+                "checkouts": { "desktop": "/x", "lite": "/y" },
+                "panels": {}
+            })
+        );
+        let mut s = json!({ "checkouts": null });
+        set_checkout(&mut s, "desktop", "/x");
+        assert_eq!(s, json!({ "checkouts": { "desktop": "/x" } }));
     }
 
     #[test]

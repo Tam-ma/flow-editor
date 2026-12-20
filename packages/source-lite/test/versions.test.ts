@@ -55,8 +55,8 @@ describe("the bump each change needs", () => {
   it("lists each workflow's bump and the pack's", () => {
     const r = packBump(pack("1.1.0"), pack("1.1.1"), catalog);
     expect(r.workflows).toEqual({
-      "issue-to-pr": { bump: "patch", reasons: ["behaviour or wording changed"] },
-      "bugfix-fast": { bump: "none", reasons: [] },
+      "paper-plane": { bump: "patch", reasons: ["behaviour or wording changed"] },
+      "quick-card": { bump: "none", reasons: [] },
     });
     expect(r.bump).toBe("patch");
   });
@@ -70,7 +70,7 @@ describe("the bump each change needs", () => {
   });
 
   it("is the workflow's bump through the adapter, for the versions panel", () => {
-    const adapter = liteAdapter("issue-to-pr");
+    const adapter = liteAdapter("paper-plane");
     expect(adapter.requiredBump?.(pack("1.1.0"), pack("1.1.1"), catalog)).toEqual({
       bump: "patch",
       reasons: ["behaviour or wording changed"],
@@ -85,7 +85,7 @@ describe("version rules in validation", () => {
         p.workflows[0]!.version = "1.1.0";
       }),
     );
-    const r = validateText(liteAdapter("issue-to-pr"), head, {
+    const r = validateText(liteAdapter("paper-plane"), head, {
       catalog,
       shipped: packText["1.1.0"],
     });
@@ -96,8 +96,11 @@ describe("version rules in validation", () => {
     ]);
   });
 
-  it("hold for the shipped patch", () => {
-    expect(validatePack(packText["1.1.1"], { catalog, shipped: packText["1.1.0"] })).toEqual([]);
+  it("hold for the shipped patch, but for what it requires", () => {
+    const issues = validatePack(packText["1.1.1"], { catalog, shipped: packText["1.1.0"] });
+    expect(issues.map((i) => [i.code, i.pointer, i.message.split(":")[0]])).toEqual([
+      ["engine-too-low", "/workflows/0/requires", "requires-missing"],
+    ]);
   });
 
   it("report the pack's own findings once across its workflows", () => {
@@ -114,10 +117,11 @@ describe("version rules in validation", () => {
     const head = changed("1.0.0", (p) => {
       p.version = "1.0.1";
       for (const w of p.workflows) {
-        if (w.workflow_id === "parallel-feature") {
+        if (w.workflow_id === "many-planes") {
           w.version = "1.0.1";
           w.title = "Changed";
           w.changelog = "Changed";
+          w.requires = { engine: ">=3", gateway: ">=0.2.0" };
         }
       }
     });

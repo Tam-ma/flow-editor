@@ -1,346 +1,631 @@
 {
   "tool": "tamma-brain-flows versions --json",
-  "commit": "f6c1de1468c046a5b9686d9bf0a64f1c9f655289",
+  "commit": "233f0dac47ef5a89dfb36f9181ae3607e212bf6c",
   "cases": {
     "nothing changed but the pack version": [
       {
         "code": "needless-bump",
-        "pack": "reference@1.1.1",
-        "message": "nothing changed since reference@1.1.0; publish no new version"
+        "pack": "sample-pack@1.1.1",
+        "message": "nothing changed since sample-pack@1.1.0; publish no new version"
       }
     ],
     "a stricter receipt rule": [
       {
         "code": "bump-too-small",
-        "pack": "reference@1.1.1",
-        "workflow": "issue-to-pr",
-        "message": "1.1.0 -> 1.1.1: needs a major bump (stage 'plan' now requires tests_pass), got patch"
+        "pack": "sample-pack@1.1.1",
+        "workflow": "paper-plane",
+        "message": "1.1.0 -> 1.1.1: needs a major bump (stage 'mark' now requires tests_pass), got patch"
       },
       {
         "code": "bump-too-small",
-        "pack": "reference@1.1.1",
-        "message": "1.1.0 -> 1.1.1: needs a major bump (issue-to-pr: stage 'plan' now requires tests_pass), got patch"
+        "pack": "sample-pack@1.1.1",
+        "message": "1.1.0 -> 1.1.1: needs a major bump (paper-plane: stage 'mark' now requires tests_pass), got patch"
+      },
+      {
+        "code": "requires-missing",
+        "pack": "sample-pack@1.1.1",
+        "workflow": "paper-plane",
+        "message": "a new version declares requires: {\"engine\": \">=3\", \"gateway\": \">=0.2.0\"} or higher"
       }
     ],
     "a new required document": [
       {
         "code": "bump-too-small",
-        "pack": "reference@1.1.1",
-        "workflow": "issue-to-pr",
-        "message": "1.1.0 -> 1.1.1: needs a major bump (stage 'plan' now requires document summary), got patch"
+        "pack": "sample-pack@1.1.1",
+        "workflow": "paper-plane",
+        "message": "1.1.0 -> 1.1.1: needs a major bump (stage 'mark' now requires document summary), got patch"
       },
       {
         "code": "bump-too-small",
-        "pack": "reference@1.1.1",
-        "message": "1.1.0 -> 1.1.1: needs a major bump (issue-to-pr: stage 'plan' now requires document summary), got patch"
+        "pack": "sample-pack@1.1.1",
+        "message": "1.1.0 -> 1.1.1: needs a major bump (paper-plane: stage 'mark' now requires document summary), got patch"
+      },
+      {
+        "code": "requires-missing",
+        "pack": "sample-pack@1.1.1",
+        "workflow": "paper-plane",
+        "message": "a new version declares requires: {\"engine\": \">=3\", \"gateway\": \">=0.2.0\"} or higher"
       }
     ],
     "a looser receipt rule": [
       {
         "code": "bump-too-small",
-        "pack": "reference@1.1.1",
-        "workflow": "issue-to-pr",
-        "message": "1.1.0 -> 1.1.1: needs a minor bump (stage 'verify' no longer requires lint_pass), got patch"
+        "pack": "sample-pack@1.1.1",
+        "workflow": "paper-plane",
+        "message": "1.1.0 -> 1.1.1: needs a minor bump (stage 'fly' no longer requires lint_pass), got patch"
       },
       {
         "code": "bump-too-small",
-        "pack": "reference@1.1.1",
-        "message": "1.1.0 -> 1.1.1: needs a minor bump (issue-to-pr: stage 'verify' no longer requires lint_pass), got patch"
+        "pack": "sample-pack@1.1.1",
+        "message": "1.1.0 -> 1.1.1: needs a minor bump (paper-plane: stage 'fly' no longer requires lint_pass), got patch"
+      },
+      {
+        "code": "requires-missing",
+        "pack": "sample-pack@1.1.1",
+        "workflow": "paper-plane",
+        "message": "a new version declares requires: {\"engine\": \">=3\", \"gateway\": \">=0.2.0\"} or higher"
       }
     ],
     "an accepted document dropped": [
       {
         "code": "bump-too-small",
-        "pack": "reference@1.1.1",
-        "workflow": "issue-to-pr",
-        "message": "1.1.0 -> 1.1.1: needs a major bump (stage 'clarify' no longer accepts summary in place of plan), got patch"
+        "pack": "sample-pack@1.1.1",
+        "workflow": "paper-plane",
+        "message": "1.1.0 -> 1.1.1: needs a major bump (stage 'measure' no longer accepts summary in place of plan), got patch"
       },
       {
         "code": "bump-too-small",
-        "pack": "reference@1.1.1",
-        "message": "1.1.0 -> 1.1.1: needs a major bump (issue-to-pr: stage 'clarify' no longer accepts summary in place of plan), got patch"
+        "pack": "sample-pack@1.1.1",
+        "message": "1.1.0 -> 1.1.1: needs a major bump (paper-plane: stage 'measure' no longer accepts summary in place of plan), got patch"
+      },
+      {
+        "code": "requires-missing",
+        "pack": "sample-pack@1.1.1",
+        "workflow": "paper-plane",
+        "message": "a new version declares requires: {\"engine\": \">=3\", \"gateway\": \">=0.2.0\"} or higher"
       }
     ],
     "an accepted document added": [
       {
         "code": "bump-too-small",
-        "pack": "reference@1.1.1",
-        "workflow": "issue-to-pr",
-        "message": "1.1.0 -> 1.1.1: needs a minor bump (stage 'plan' now accepts summary in place of plan), got patch"
+        "pack": "sample-pack@1.1.1",
+        "workflow": "paper-plane",
+        "message": "1.1.0 -> 1.1.1: needs a minor bump (stage 'mark' now accepts summary in place of plan), got patch"
       },
       {
         "code": "bump-too-small",
-        "pack": "reference@1.1.1",
-        "message": "1.1.0 -> 1.1.1: needs a minor bump (issue-to-pr: stage 'plan' now accepts summary in place of plan), got patch"
+        "pack": "sample-pack@1.1.1",
+        "message": "1.1.0 -> 1.1.1: needs a minor bump (paper-plane: stage 'mark' now accepts summary in place of plan), got patch"
+      },
+      {
+        "code": "requires-missing",
+        "pack": "sample-pack@1.1.1",
+        "workflow": "paper-plane",
+        "message": "a new version declares requires: {\"engine\": \">=3\", \"gateway\": \">=0.2.0\"} or higher"
       }
     ],
-    "on_exhausted is not a way to end": [],
-    "a workflow brought back unchanged": [],
+    "on_exhausted is not a way to end": [
+      {
+        "code": "requires-missing",
+        "pack": "sample-pack@1.1.1",
+        "workflow": "paper-plane",
+        "message": "a new version declares requires: {\"engine\": \">=3\", \"gateway\": \">=0.2.0\"} or higher"
+      }
+    ],
+    "a workflow brought back unchanged": [
+      {
+        "code": "requires-missing",
+        "pack": "sample-pack@1.2.0",
+        "workflow": "paper-plane",
+        "message": "a new version declares requires: {\"engine\": \">=3\", \"gateway\": \">=0.2.0\"} or higher"
+      }
+    ],
     "a workflow brought back changed, keeping its version": [
       {
         "code": "workflow-version-reused",
-        "pack": "reference@1.0.0",
-        "workflow": "subtask",
-        "message": "subtask@1.0.0 differs from the one in reference@1.2.0; a changed playbook needs a new version"
+        "pack": "sample-pack@1.0.0",
+        "workflow": "one-fold",
+        "message": "one-fold@1.0.0 differs from the one in sample-pack@1.2.0; a changed playbook needs a new version"
       },
       {
         "code": "bump-too-small",
-        "pack": "reference@1.2.0",
-        "workflow": "subtask",
+        "pack": "sample-pack@1.2.0",
+        "workflow": "one-fold",
         "message": "1.0.0 -> 1.0.0: needs a patch bump (behaviour or wording changed), got none"
+      },
+      {
+        "code": "requires-missing",
+        "pack": "sample-pack@1.2.0",
+        "workflow": "paper-plane",
+        "message": "a new version declares requires: {\"engine\": \">=3\", \"gateway\": \">=0.2.0\"} or higher"
       }
     ],
-    "a pre-release": [],
-    "a correct patch": [],
+    "a pre-release": [
+      {
+        "code": "requires-missing",
+        "pack": "sample-pack@1.2.0-rc.1",
+        "workflow": "paper-plane",
+        "message": "a new version declares requires: {\"engine\": \">=3\", \"gateway\": \">=0.2.0\"} or higher"
+      }
+    ],
+    "a correct patch": [
+      {
+        "code": "requires-missing",
+        "pack": "sample-pack@1.1.1",
+        "workflow": "paper-plane",
+        "message": "a new version declares requires: {\"engine\": \">=3\", \"gateway\": \">=0.2.0\"} or higher"
+      }
+    ],
     "changed workflow without a changelog": [
       {
         "code": "changelog-missing",
-        "pack": "reference@1.1.1",
-        "workflow": "issue-to-pr",
+        "pack": "sample-pack@1.1.1",
+        "workflow": "paper-plane",
         "message": "a changed workflow needs a new changelog note"
+      },
+      {
+        "code": "requires-missing",
+        "pack": "sample-pack@1.1.1",
+        "workflow": "paper-plane",
+        "message": "a new version declares requires: {\"engine\": \">=3\", \"gateway\": \">=0.2.0\"} or higher"
       }
     ],
     "changed workflow keeping its version": [
       {
         "code": "workflow-version-reused",
-        "pack": "reference@1.1.1",
-        "workflow": "issue-to-pr",
-        "message": "issue-to-pr@1.1.0 differs from the one in reference@1.1.0; a changed playbook needs a new version"
+        "pack": "sample-pack@1.1.1",
+        "workflow": "paper-plane",
+        "message": "paper-plane@1.1.0 differs from the one in sample-pack@1.1.0; a changed playbook needs a new version"
       },
       {
         "code": "bump-too-small",
-        "pack": "reference@1.1.1",
-        "workflow": "issue-to-pr",
+        "pack": "sample-pack@1.1.1",
+        "workflow": "paper-plane",
         "message": "1.1.0 -> 1.1.0: needs a patch bump (behaviour or wording changed), got none"
       }
     ],
     "stage removed with a patch bump": [
       {
         "code": "bump-too-small",
-        "pack": "reference@1.1.1",
-        "workflow": "issue-to-pr",
-        "message": "1.1.0 -> 1.1.1: needs a major bump (stage 'repair' removed), got patch"
+        "pack": "sample-pack@1.1.1",
+        "workflow": "paper-plane",
+        "message": "1.1.0 -> 1.1.1: needs a major bump (stage 'smooth' removed), got patch"
       },
       {
         "code": "bump-too-small",
-        "pack": "reference@1.1.1",
-        "message": "1.1.0 -> 1.1.1: needs a major bump (issue-to-pr: stage 'repair' removed), got patch"
+        "pack": "sample-pack@1.1.1",
+        "message": "1.1.0 -> 1.1.1: needs a major bump (paper-plane: stage 'smooth' removed), got patch"
+      },
+      {
+        "code": "requires-missing",
+        "pack": "sample-pack@1.1.1",
+        "workflow": "paper-plane",
+        "message": "a new version declares requires: {\"engine\": \">=3\", \"gateway\": \">=0.2.0\"} or higher"
       }
     ],
-    "stage removed with a major bump": [],
+    "stage removed with a major bump": [
+      {
+        "code": "requires-missing",
+        "pack": "sample-pack@2.0.0",
+        "workflow": "paper-plane",
+        "message": "a new version declares requires: {\"engine\": \">=3\", \"gateway\": \">=0.2.0\"} or higher"
+      }
+    ],
     "stage added with a patch bump": [
       {
         "code": "bump-too-small",
-        "pack": "reference@1.1.1",
-        "workflow": "issue-to-pr",
-        "message": "1.1.0 -> 1.1.1: needs a minor bump (stage 'plan_again' added), got patch"
+        "pack": "sample-pack@1.1.1",
+        "workflow": "paper-plane",
+        "message": "1.1.0 -> 1.1.1: needs a minor bump (stage 'mark_again' added), got patch"
       },
       {
         "code": "bump-too-small",
-        "pack": "reference@1.1.1",
-        "message": "1.1.0 -> 1.1.1: needs a minor bump (issue-to-pr: stage 'plan_again' added), got patch"
+        "pack": "sample-pack@1.1.1",
+        "message": "1.1.0 -> 1.1.1: needs a minor bump (paper-plane: stage 'mark_again' added), got patch"
+      },
+      {
+        "code": "requires-missing",
+        "pack": "sample-pack@1.1.1",
+        "workflow": "paper-plane",
+        "message": "a new version declares requires: {\"engine\": \">=3\", \"gateway\": \">=0.2.0\"} or higher"
       }
     ],
-    "stage added with a minor bump": [],
+    "stage added with a minor bump": [
+      {
+        "code": "requires-missing",
+        "pack": "sample-pack@1.2.0",
+        "workflow": "paper-plane",
+        "message": "a new version declares requires: {\"engine\": \">=3\", \"gateway\": \">=0.2.0\"} or higher"
+      }
+    ],
     "role changed": [
       {
         "code": "bump-too-small",
-        "pack": "reference@1.1.1",
-        "workflow": "issue-to-pr",
-        "message": "1.1.0 -> 1.1.1: needs a major bump (stage 'plan' role changed), got patch"
+        "pack": "sample-pack@1.1.1",
+        "workflow": "paper-plane",
+        "message": "1.1.0 -> 1.1.1: needs a major bump (stage 'mark' role changed), got patch"
       },
       {
         "code": "bump-too-small",
-        "pack": "reference@1.1.1",
-        "message": "1.1.0 -> 1.1.1: needs a major bump (issue-to-pr: stage 'plan' role changed), got patch"
+        "pack": "sample-pack@1.1.1",
+        "message": "1.1.0 -> 1.1.1: needs a major bump (paper-plane: stage 'mark' role changed), got patch"
+      },
+      {
+        "code": "requires-missing",
+        "pack": "sample-pack@1.1.1",
+        "workflow": "paper-plane",
+        "message": "a new version declares requires: {\"engine\": \">=3\", \"gateway\": \">=0.2.0\"} or higher"
       }
     ],
     "kind changed": [
       {
         "code": "bump-too-small",
-        "pack": "reference@1.1.1",
-        "workflow": "issue-to-pr",
-        "message": "1.1.0 -> 1.1.1: needs a major bump (stage 'repair' kind changed), got patch"
+        "pack": "sample-pack@1.1.1",
+        "workflow": "paper-plane",
+        "message": "1.1.0 -> 1.1.1: needs a major bump (stage 'smooth' kind changed), got patch"
       },
       {
         "code": "bump-too-small",
-        "pack": "reference@1.1.1",
-        "message": "1.1.0 -> 1.1.1: needs a major bump (issue-to-pr: stage 'repair' kind changed), got patch"
+        "pack": "sample-pack@1.1.1",
+        "message": "1.1.0 -> 1.1.1: needs a major bump (paper-plane: stage 'smooth' kind changed), got patch"
+      },
+      {
+        "code": "requires-missing",
+        "pack": "sample-pack@1.1.1",
+        "workflow": "paper-plane",
+        "message": "a new version declares requires: {\"engine\": \">=3\", \"gateway\": \">=0.2.0\"} or higher"
       }
     ],
     "entry changed": [
       {
         "code": "bump-too-small",
-        "pack": "reference@1.1.1",
-        "workflow": "issue-to-pr",
+        "pack": "sample-pack@1.1.1",
+        "workflow": "paper-plane",
         "message": "1.1.0 -> 1.1.1: needs a major bump (entry stage changed), got patch"
       },
       {
         "code": "bump-too-small",
-        "pack": "reference@1.1.1",
-        "message": "1.1.0 -> 1.1.1: needs a major bump (issue-to-pr: entry stage changed), got patch"
+        "pack": "sample-pack@1.1.1",
+        "message": "1.1.0 -> 1.1.1: needs a major bump (paper-plane: entry stage changed), got patch"
+      },
+      {
+        "code": "requires-missing",
+        "pack": "sample-pack@1.1.1",
+        "workflow": "paper-plane",
+        "message": "a new version declares requires: {\"engine\": \">=3\", \"gateway\": \">=0.2.0\"} or higher"
       }
     ],
     "child_only set": [
       {
         "code": "bump-too-small",
-        "pack": "reference@1.1.1",
-        "workflow": "bugfix-fast",
+        "pack": "sample-pack@1.1.1",
+        "workflow": "quick-card",
         "message": "1.1.0 -> 1.1.1: needs a major bump (child_only set (no longer startable directly)), got patch"
       },
       {
         "code": "bump-too-small",
-        "pack": "reference@1.1.1",
-        "message": "1.1.0 -> 1.1.1: needs a major bump (issue-to-pr: behaviour or wording changed; bugfix-fast: child_only set (no longer startable directly)), got patch"
+        "pack": "sample-pack@1.1.1",
+        "message": "1.1.0 -> 1.1.1: needs a major bump (paper-plane: behaviour or wording changed; quick-card: child_only set (no longer startable directly)), got patch"
+      },
+      {
+        "code": "requires-missing",
+        "pack": "sample-pack@1.1.1",
+        "workflow": "paper-plane",
+        "message": "a new version declares requires: {\"engine\": \">=3\", \"gateway\": \">=0.2.0\"} or higher"
+      },
+      {
+        "code": "requires-missing",
+        "pack": "sample-pack@1.1.1",
+        "workflow": "quick-card",
+        "message": "a new version declares requires: {\"engine\": \">=3\", \"gateway\": \">=0.2.0\"} or higher"
       }
     ],
     "a way to end removed": [
       {
         "code": "bump-too-small",
-        "pack": "reference@1.1.1",
-        "workflow": "issue-to-pr",
+        "pack": "sample-pack@1.1.1",
+        "workflow": "paper-plane",
         "message": "1.1.0 -> 1.1.1: needs a major bump (a run can no longer end not_delivered), got patch"
       },
       {
         "code": "bump-too-small",
-        "pack": "reference@1.1.1",
-        "message": "1.1.0 -> 1.1.1: needs a major bump (issue-to-pr: a run can no longer end not_delivered), got patch"
+        "pack": "sample-pack@1.1.1",
+        "message": "1.1.0 -> 1.1.1: needs a major bump (paper-plane: a run can no longer end not_delivered), got patch"
+      },
+      {
+        "code": "requires-missing",
+        "pack": "sample-pack@1.1.1",
+        "workflow": "paper-plane",
+        "message": "a new version declares requires: {\"engine\": \">=3\", \"gateway\": \">=0.2.0\"} or higher"
       }
     ],
     "a way to end added": [
       {
         "code": "bump-too-small",
-        "pack": "reference@1.1.1",
-        "workflow": "issue-to-pr",
+        "pack": "sample-pack@1.1.1",
+        "workflow": "paper-plane",
         "message": "1.1.0 -> 1.1.1: needs a minor bump (a run can now end halted), got patch"
       },
       {
         "code": "bump-too-small",
-        "pack": "reference@1.1.1",
-        "message": "1.1.0 -> 1.1.1: needs a minor bump (issue-to-pr: a run can now end halted), got patch"
+        "pack": "sample-pack@1.1.1",
+        "message": "1.1.0 -> 1.1.1: needs a minor bump (paper-plane: a run can now end halted), got patch"
+      },
+      {
+        "code": "requires-missing",
+        "pack": "sample-pack@1.1.1",
+        "workflow": "paper-plane",
+        "message": "a new version declares requires: {\"engine\": \">=3\", \"gateway\": \">=0.2.0\"} or higher"
       }
     ],
     "a git action added": [
       {
         "code": "bump-too-small",
-        "pack": "reference@1.1.1",
-        "workflow": "issue-to-pr",
-        "message": "1.1.0 -> 1.1.1: needs a minor bump (stage 'implement' adds git_action:commit), got patch"
+        "pack": "sample-pack@1.1.1",
+        "workflow": "paper-plane",
+        "message": "1.1.0 -> 1.1.1: needs a minor bump (stage 'fold' adds git_action:commit), got patch"
       },
       {
         "code": "bump-too-small",
-        "pack": "reference@1.1.1",
-        "message": "1.1.0 -> 1.1.1: needs a minor bump (issue-to-pr: stage 'implement' adds git_action:commit), got patch"
+        "pack": "sample-pack@1.1.1",
+        "message": "1.1.0 -> 1.1.1: needs a minor bump (paper-plane: stage 'fold' adds git_action:commit), got patch"
+      },
+      {
+        "code": "requires-missing",
+        "pack": "sample-pack@1.1.1",
+        "workflow": "paper-plane",
+        "message": "a new version declares requires: {\"engine\": \">=3\", \"gateway\": \">=0.2.0\"} or higher"
       }
     ],
-    "a stage's default calls written out": [],
+    "a stage's default calls written out": [
+      {
+        "code": "requires-missing",
+        "pack": "sample-pack@1.1.1",
+        "workflow": "paper-plane",
+        "message": "a new version declares requires: {\"engine\": \">=3\", \"gateway\": \">=0.2.0\"} or higher"
+      }
+    ],
     "a tool added to a stage's default calls": [
       {
         "code": "bump-too-small",
-        "pack": "reference@1.1.1",
-        "workflow": "issue-to-pr",
-        "message": "1.1.0 -> 1.1.1: needs a minor bump (stage 'clarify' adds tool:web_search), got patch"
+        "pack": "sample-pack@1.1.1",
+        "workflow": "paper-plane",
+        "message": "1.1.0 -> 1.1.1: needs a minor bump (stage 'measure' adds tool:web_search), got patch"
       },
       {
         "code": "bump-too-small",
-        "pack": "reference@1.1.1",
-        "message": "1.1.0 -> 1.1.1: needs a minor bump (issue-to-pr: stage 'clarify' adds tool:web_search), got patch"
+        "pack": "sample-pack@1.1.1",
+        "message": "1.1.0 -> 1.1.1: needs a minor bump (paper-plane: stage 'measure' adds tool:web_search), got patch"
+      },
+      {
+        "code": "requires-missing",
+        "pack": "sample-pack@1.1.1",
+        "workflow": "paper-plane",
+        "message": "a new version declares requires: {\"engine\": \">=3\", \"gateway\": \">=0.2.0\"} or higher"
       }
     ],
     "unchanged workflow bumped": [
       {
         "code": "needless-bump",
-        "pack": "reference@1.1.1",
-        "workflow": "bugfix-fast",
-        "message": "unchanged since reference@1.1.0; keep version 1.1.0"
+        "pack": "sample-pack@1.1.1",
+        "workflow": "quick-card",
+        "message": "unchanged since sample-pack@1.1.0; keep version 1.1.0"
+      },
+      {
+        "code": "requires-missing",
+        "pack": "sample-pack@1.1.1",
+        "workflow": "paper-plane",
+        "message": "a new version declares requires: {\"engine\": \">=3\", \"gateway\": \">=0.2.0\"} or higher"
+      },
+      {
+        "code": "requires-missing",
+        "pack": "sample-pack@1.1.1",
+        "workflow": "quick-card",
+        "message": "a new version declares requires: {\"engine\": \">=3\", \"gateway\": \">=0.2.0\"} or higher"
       }
     ],
     "pack version older than published": [
       {
         "code": "older-than-published",
-        "pack": "reference@1.0.5",
+        "pack": "sample-pack@1.0.5",
         "message": "1.0.5 is not newer than the published 1.1.0; a rollback is a new, higher version"
       },
       {
         "code": "changelog-missing",
-        "pack": "reference@1.0.5",
-        "workflow": "bugfix-fast",
+        "pack": "sample-pack@1.0.5",
+        "workflow": "quick-card",
         "message": "a changed workflow needs a new changelog note"
       },
       {
         "code": "bump-too-small",
-        "pack": "reference@1.0.5",
-        "workflow": "bugfix-fast",
-        "message": "1.0.0 -> 1.1.0: needs a major bump (min_protocol raised to 2 (older clients lose it); stage 'merge_local' added; stage 'open_pr' added; stage 'push' added; a run can now end not_delivered), got minor"
+        "pack": "sample-pack@1.0.5",
+        "workflow": "quick-card",
+        "message": "1.0.0 -> 1.1.0: needs a major bump (min_protocol raised to 2 (older clients lose it); stage 'file' added; stage 'wrap' added; a run can now end not_delivered), got minor"
       },
       {
         "code": "bump-too-small",
-        "pack": "reference@1.0.5",
-        "workflow": "issue-to-pr",
-        "message": "1.0.0 -> 1.1.1: needs a major bump (stage 'clarify' now requires document plan; min_protocol raised to 2 (older clients lose it); stage 'clarify' no longer requires document summary; stage 'clarify' now accepts summary in place of plan; stage 'implement' adds git_action:diff_stat; stage 'implement' adds git_action:status; stage 'review' adds git_action:diff_stat; stage 'merge_local' added; stage 'open_pr' added; stage 'push' added; a run can now end not_delivered), got minor"
+        "pack": "sample-pack@1.0.5",
+        "workflow": "paper-plane",
+        "message": "1.0.0 -> 1.1.1: needs a major bump (stage 'measure' now requires document plan; min_protocol raised to 2 (older clients lose it); stage 'measure' no longer requires document summary; stage 'measure' now accepts summary in place of plan; stage 'shelve' added; stage 'show' added; stage 'stack' added; a run can now end not_delivered), got minor"
       },
       {
         "code": "bump-too-small",
-        "pack": "reference@1.0.5",
-        "message": "1.0.0 -> 1.0.5: needs a major bump (bugfix-fast: min_protocol raised to 2 (older clients lose it); bugfix-fast: stage 'merge_local' added; bugfix-fast: stage 'open_pr' added; bugfix-fast: stage 'push' added; bugfix-fast: a run can now end not_delivered; issue-to-pr: stage 'clarify' now requires document plan; issue-to-pr: min_protocol raised to 2 (older clients lose it); issue-to-pr: stage 'clarify' no longer requires document summary; issue-to-pr: stage 'clarify' now accepts summary in place of plan; issue-to-pr: stage 'implement' adds git_action:diff_stat; issue-to-pr: stage 'implement' adds git_action:status; issue-to-pr: stage 'review' adds git_action:diff_stat; issue-to-pr: stage 'merge_local' added; issue-to-pr: stage 'open_pr' added; issue-to-pr: stage 'push' added; issue-to-pr: a run can now end not_delivered; workflow 'parallel-feature' removed; workflow 'subtask' removed; workflow 'recursive-decompose' removed), got patch"
+        "pack": "sample-pack@1.0.5",
+        "message": "1.0.0 -> 1.0.5: needs a major bump (quick-card: min_protocol raised to 2 (older clients lose it); quick-card: stage 'file' added; quick-card: stage 'wrap' added; quick-card: a run can now end not_delivered; paper-plane: stage 'measure' now requires document plan; paper-plane: min_protocol raised to 2 (older clients lose it); paper-plane: stage 'measure' no longer requires document summary; paper-plane: stage 'measure' now accepts summary in place of plan; paper-plane: stage 'shelve' added; paper-plane: stage 'show' added; paper-plane: stage 'stack' added; paper-plane: a run can now end not_delivered; workflow 'nested-boxes' removed; workflow 'one-fold' removed; workflow 'many-planes' removed), got patch"
+      },
+      {
+        "code": "requires-missing",
+        "pack": "sample-pack@1.0.5",
+        "workflow": "paper-plane",
+        "message": "a new version declares requires: {\"engine\": \">=3\", \"gateway\": \">=0.2.0\"} or higher"
       }
     ],
     "pack version not semver": [
       {
         "code": "not-semver",
-        "pack": "reference@1.2",
+        "pack": "sample-pack@1.2",
         "message": "pack version must be major.minor.patch"
+      },
+      {
+        "code": "requires-missing",
+        "pack": "sample-pack@1.2",
+        "workflow": "paper-plane",
+        "message": "a new version declares requires: {\"engine\": \">=3\", \"gateway\": \">=0.2.0\"} or higher"
       }
     ],
     "workflow added without a changelog": [
       {
         "code": "changelog-missing",
-        "pack": "reference@1.1.1",
-        "workflow": "bugfix-slow",
+        "pack": "sample-pack@1.1.1",
+        "workflow": "quick-card-two",
         "message": "a new workflow needs a changelog note"
       },
       {
         "code": "bump-too-small",
-        "pack": "reference@1.1.1",
-        "message": "1.1.0 -> 1.1.1: needs a minor bump (issue-to-pr: behaviour or wording changed; workflow 'bugfix-slow' added), got patch"
+        "pack": "sample-pack@1.1.1",
+        "message": "1.1.0 -> 1.1.1: needs a minor bump (paper-plane: behaviour or wording changed; workflow 'quick-card-two' added), got patch"
+      },
+      {
+        "code": "requires-missing",
+        "pack": "sample-pack@1.1.1",
+        "workflow": "paper-plane",
+        "message": "a new version declares requires: {\"engine\": \">=3\", \"gateway\": \">=0.2.0\"} or higher"
+      },
+      {
+        "code": "requires-missing",
+        "pack": "sample-pack@1.1.1",
+        "workflow": "quick-card-two",
+        "message": "a new version declares requires: {\"engine\": \">=3\", \"gateway\": \">=0.2.0\"} or higher"
       }
     ],
-    "workflow added with a minor bump": [],
+    "workflow added with a minor bump": [
+      {
+        "code": "requires-missing",
+        "pack": "sample-pack@1.2.0",
+        "workflow": "paper-plane",
+        "message": "a new version declares requires: {\"engine\": \">=3\", \"gateway\": \">=0.2.0\"} or higher"
+      },
+      {
+        "code": "requires-missing",
+        "pack": "sample-pack@1.2.0",
+        "workflow": "quick-card-two",
+        "message": "a new version declares requires: {\"engine\": \">=3\", \"gateway\": \">=0.2.0\"} or higher"
+      }
+    ],
     "workflow removed": [
       {
         "code": "bump-too-small",
-        "pack": "reference@1.2.0",
-        "message": "1.1.0 -> 1.2.0: needs a major bump (issue-to-pr: behaviour or wording changed; workflow 'bugfix-fast' removed), got minor"
+        "pack": "sample-pack@1.2.0",
+        "message": "1.1.0 -> 1.2.0: needs a major bump (paper-plane: behaviour or wording changed; workflow 'quick-card' removed), got minor"
+      },
+      {
+        "code": "requires-missing",
+        "pack": "sample-pack@1.2.0",
+        "workflow": "paper-plane",
+        "message": "a new version declares requires: {\"engine\": \">=3\", \"gateway\": \">=0.2.0\"} or higher"
       }
     ],
     "fan-outs added, spawns without ranges": [
       {
         "code": "range-missing",
-        "pack": "reference@1.2.0",
-        "workflow": "parallel-feature",
-        "message": "stage 'delegate' spawns 'subtask' without a version range (such as \"^1.0\")"
+        "pack": "sample-pack@1.2.0",
+        "workflow": "many-planes",
+        "message": "stage 'share' spawns 'one-fold' without a version range (such as \"^1.0\")"
       },
       {
         "code": "range-missing",
-        "pack": "reference@1.2.0",
-        "workflow": "parallel-feature",
-        "message": "stage 'delegate' spawns 'subtask' without a version range (such as \"^1.0\")"
+        "pack": "sample-pack@1.2.0",
+        "workflow": "many-planes",
+        "message": "stage 'share' spawns 'one-fold' without a version range (such as \"^1.0\")"
+      },
+      {
+        "code": "requires-missing",
+        "pack": "sample-pack@1.2.0",
+        "workflow": "paper-plane",
+        "message": "a new version declares requires: {\"engine\": \">=3\", \"gateway\": \">=0.2.0\"} or higher"
       }
     ],
     "fan-outs added, spawns with ranges": [
       {
         "code": "workflow-version-reused",
-        "pack": "reference@1.0.0",
-        "workflow": "parallel-feature",
-        "message": "parallel-feature@1.0.0 differs from the one in reference@1.2.0; a changed playbook needs a new version"
+        "pack": "sample-pack@1.0.0",
+        "workflow": "many-planes",
+        "message": "many-planes@1.0.0 differs from the one in sample-pack@1.2.0; a changed playbook needs a new version"
       },
       {
         "code": "bump-too-small",
-        "pack": "reference@1.2.0",
-        "workflow": "parallel-feature",
+        "pack": "sample-pack@1.2.0",
+        "workflow": "many-planes",
         "message": "1.0.0 -> 1.0.0: needs a patch bump (behaviour or wording changed), got none"
+      },
+      {
+        "code": "requires-missing",
+        "pack": "sample-pack@1.2.0",
+        "workflow": "paper-plane",
+        "message": "a new version declares requires: {\"engine\": \">=3\", \"gateway\": \">=0.2.0\"} or higher"
       }
     ],
-    "pack settings changed": []
+    "a new version requires enough": [],
+    "a new version requires an engine too low": [
+      {
+        "code": "requires-too-low",
+        "pack": "sample-pack@1.1.1",
+        "workflow": "paper-plane",
+        "message": "requires is lower than the features it uses need: {\"engine\": \">=3\", \"gateway\": \">=0.2.0\"} or higher"
+      }
+    ],
+    "a new version requires a gateway too low": [
+      {
+        "code": "requires-too-low",
+        "pack": "sample-pack@1.1.1",
+        "workflow": "paper-plane",
+        "message": "requires is lower than the features it uses need: {\"engine\": \">=3\", \"gateway\": \">=0.2.0\"} or higher"
+      }
+    ],
+    "a new version requires a pre-release of the gateway": [
+      {
+        "code": "requires-too-low",
+        "pack": "sample-pack@1.1.1",
+        "workflow": "paper-plane",
+        "message": "requires is lower than the features it uses need: {\"engine\": \">=3\", \"gateway\": \">=0.2.0\"} or higher"
+      }
+    ],
+    "a new version requires both too low": [
+      {
+        "code": "requires-too-low",
+        "pack": "sample-pack@1.1.1",
+        "workflow": "paper-plane",
+        "message": "requires is lower than the features it uses need: {\"engine\": \">=3\", \"gateway\": \">=0.2.0\"} or higher"
+      }
+    ],
+    "a published workflow version given requires": [
+      {
+        "code": "workflow-version-reused",
+        "pack": "sample-pack@1.1.1",
+        "workflow": "quick-card",
+        "message": "quick-card@1.1.0 differs from the one in sample-pack@1.1.0; a changed playbook needs a new version"
+      },
+      {
+        "code": "changelog-missing",
+        "pack": "sample-pack@1.1.1",
+        "workflow": "quick-card",
+        "message": "a changed workflow needs a new changelog note"
+      },
+      {
+        "code": "bump-too-small",
+        "pack": "sample-pack@1.1.1",
+        "workflow": "quick-card",
+        "message": "1.1.0 -> 1.1.0: needs a patch bump (behaviour or wording changed), got none"
+      }
+    ],
+    "only requires changed, with the patch it needs": [],
+    "pack settings changed": [
+      {
+        "code": "requires-missing",
+        "pack": "sample-pack@1.1.1",
+        "workflow": "paper-plane",
+        "message": "a new version declares requires: {\"engine\": \">=3\", \"gateway\": \">=0.2.0\"} or higher"
+      }
+    ]
   }
 }

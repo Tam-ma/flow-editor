@@ -6,7 +6,7 @@ import type { FlowGraph, Issue, SourceAdapter, ValidationContext } from "./model
 import { parseVersion, U32_MAX } from "./semver.ts";
 import { canonicalSource } from "./source-text.ts";
 import { stableStringify } from "./stable.ts";
-import { checkEngine, checkVersion, parseEngineRequirement } from "./versioning.ts";
+import { checkEngine, checkKinds, checkVersion, parseEngineRequirement } from "./versioning.ts";
 
 export type LocatedIssue = Issue & Partial<Position>;
 
@@ -51,7 +51,7 @@ export function validateText<Doc>(
     ...checkGraph(graph, ctx),
     ...checkFloors(graph, ctx.catalog),
     ...checkParams(graph, ctx.catalog),
-    ...checkEngine(graph, ctx.catalog),
+    ...(adapter.checksRequires ? checkKinds(graph, ctx.catalog) : checkEngine(graph, ctx.catalog)),
     ...(gate ? [gate.issue] : []),
     // A source that reads versions its own way reports the ones it cannot read itself.
     ...(adapter.readsVersion ? [] : versionRange(graph)),

@@ -50,7 +50,10 @@ export class MemoryRunner implements RunnerHost {
   /** `stepMs`: how long a step seems to take. */
   constructor(readonly stepMs = 0) {}
 
-  async runnerStatus(_source: SourceId): Promise<RunnerStatus> {
+  async runnerStatus(source: SourceId): Promise<RunnerStatus> {
+    if (source !== "desktop") {
+      return { state: "missing", why: `The editor cannot run ${source} flows yet.` };
+    }
     return this.status;
   }
 

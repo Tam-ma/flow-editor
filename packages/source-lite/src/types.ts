@@ -4,6 +4,9 @@
  * document being edited may hold anything, so code reading one checks each value.
  */
 
+import { parseEngineRequirement } from "@flow-editor/core";
+import { type LiteVersion, parseLiteVersion } from "./semver.ts";
+
 /** Where a route goes: a stage (`goto`), or what the engine does instead. */
 export type LiteTargetWord = "complete" | "retry" | "escalate" | "halt";
 export type LiteTarget = LiteTargetWord | { goto: string };
@@ -64,6 +67,12 @@ export interface LiteBand {
   revise_at: number;
 }
 
+/** `{"engine": ">=3", "gateway": ">=0.2.0"}`: minimums only, and both. */
+export interface LiteRequires {
+  engine: string;
+  gateway: string;
+}
+
 export interface LiteWorkflow {
   workflow_id: string;
   version: string;
@@ -88,8 +97,8 @@ export interface LiteWorkflow {
     autonomy: { guided: number; autonomous: number };
   };
   stages: LiteStage[];
-  /** Planned for tamma-brain P3: `{"engine": ">=2", "gateway": ">=0.2.0"}`. */
-  requires?: { engine?: string; gateway?: string };
+  /** The oldest engine and gateway that can run it (engine 3); each new version declares it. */
+  requires?: LiteRequires | null;
 }
 
 export interface LitePack {
@@ -126,6 +135,16 @@ export function targetOf(v: unknown): LiteTarget | undefined {
   return o && typeof o.goto === "string" && Object.keys(o).length === 1
     ? { goto: o.goto }
     : undefined;
+}
+
+/** What a `requires` says, or null when it is not two minimums (as tamma-brain reads it). */
+export function parseRequires(v: unknown): { engine: number; gateway: LiteVersion } | null {
+  const r = obj(v);
+  if (!r || Object.keys(r).some((k) => k !== "engine" && k !== "gateway")) return null;
+  const engine = parseEngineRequirement(str(r.engine) ?? "");
+  const written = str(r.gateway) ?? "";
+  const gateway = written.startsWith(">=") ? parseLiteVersion(written.slice(2)) : null;
+  return engine !== null && gateway ? { engine, gateway } : null;
 }
 
 /** The workflows of a pack, each with its index in the file. */

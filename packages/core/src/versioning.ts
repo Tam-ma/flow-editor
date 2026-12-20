@@ -224,6 +224,21 @@ export function supportedKinds(catalog: ActionCatalog): Set<string> | null {
   );
 }
 
+/** Every step kind is one the engine runs. */
+export function checkKinds(g: FlowGraph, catalog: ActionCatalog): Issue[] {
+  const kinds = supportedKinds(catalog);
+  if (!kinds) return [];
+  return g.nodes
+    .filter((n) => !kinds.has(n.kind))
+    .map((n) => ({
+      code: "unsupported-kind",
+      severity: "error",
+      message: `step ${n.id} is a ${n.kind} step, which no engine version runs (supported: ${[...kinds].sort().join(", ")})`,
+      nodeId: n.id,
+      pointer: n.pointer,
+    }));
+}
+
 /**
  * Every step kind is one the engine runs, and a declared `requires.engine` is at least what the
  * flow's features need (no declaration means the baseline engine).
@@ -231,19 +246,7 @@ export function supportedKinds(catalog: ActionCatalog): Set<string> | null {
 export function checkEngine(g: FlowGraph, catalog: ActionCatalog): Issue[] {
   const engine = catalog.engine;
   if (!engine) return [];
-  const issues: Issue[] = [];
-  const kinds = supportedKinds(catalog) as Set<string>;
-  for (const n of g.nodes) {
-    if (!kinds.has(n.kind)) {
-      issues.push({
-        code: "unsupported-kind",
-        severity: "error",
-        message: `step ${n.id} is a ${n.kind} step, which no engine version runs (supported: ${[...kinds].sort().join(", ")})`,
-        nodeId: n.id,
-        pointer: n.pointer,
-      });
-    }
-  }
+  const issues = checkKinds(g, catalog);
   const need = requiredEngine(g, catalog);
   if (!need) return issues;
   const pointer = g.requires?.pointer ?? "";
