@@ -1185,10 +1185,11 @@ describe("what the review found again", () => {
   it("keeps a draft in one row when undo changes another", () => {
     const { store } = show(brainFlow, null);
     set("Variable name", "First", group("Variable 1"));
+    field("Variable id", group("Variable 5")).focus();
     set("Variable id", "reply", group("Variable 5"));
     act(() => store.undo());
     expect(field("Variable id", group("Variable 5")).value).toBe("reply");
-    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement).toBe(field("Variable id", group("Variable 5")));
   });
 
   it("drops a draft whose row cannot be told after the list is changed elsewhere", () => {

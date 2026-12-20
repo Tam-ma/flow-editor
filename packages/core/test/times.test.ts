@@ -194,6 +194,10 @@ describe("a time control", () => {
     expect(outOfRange({ type: "time", unit: "ms" }, 1.5)).toBe(
       "This must be a whole number of milliseconds.",
     );
+    // Whole, but past what is read exactly.
+    expect(outOfRange({ type: "time", unit: "ms" }, 2 ** 53 + 2)).toBe(
+      "This is too large to be read exactly.",
+    );
     const wait = { type: "time", unit: "s", min: 60, unset: { below: 1 } } as const;
     expect(outOfRange(wait, -1)).toBeUndefined();
     expect(outOfRange(wait, 30)).toBe("This must be at least 1 minute.");
