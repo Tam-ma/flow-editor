@@ -70,9 +70,45 @@ export interface ChannelStatus {
   last: { at: string; state: "done" | "running" | "failed" } | null;
 }
 
+/**
+ * Whether the product reads what is deployed to it, in production, as `flows.json` on `main` of the
+ * flows repository says now; `reads` is null when that is not known. `note` is that file's own
+ * sentence of why it does not.
+ */
+export interface Use {
+  reads: boolean | null;
+  note: string | null;
+}
+
+/** What is so today, for a target of `flows.json` that does not say yet. Only here. */
+const READ_BY_PRODUCT: Record<string, boolean> = { lite: true, desktop: false, brain: false };
+
+/** What `flows.json`, as the answer has it from `main`, says of a product. */
+function useOf(answer: unknown, product: string): Use {
+  const unknown = { reads: null, note: null };
+  const text = str(obj(obj(answer)?.index)?.text);
+  let index: Json | undefined;
+  try {
+    index = text === undefined ? undefined : obj(JSON.parse(text));
+  } catch {
+    return unknown;
+  }
+  const target = obj(obj(index?.targets)?.[product]);
+  if (!target) return unknown;
+  if (!("read_by_product" in target)) {
+    const reads = READ_BY_PRODUCT[product];
+    return reads === undefined ? unknown : { reads, note: null };
+  }
+  const { read_by_product: reads, note } = target;
+  if (reads === true && note === null) return { reads, note };
+  if (reads === false && typeof note === "string" && note.trim()) return { reads, note };
+  return unknown;
+}
+
 export interface VersionProgress extends PublishedVersion {
   product: string;
   channels: ChannelStatus[];
+  use: Use;
 }
 
 export interface PublishProgress {
@@ -397,7 +433,7 @@ export function readProgress(
         last: last ? { at: last.at, state: last.state } : null,
       };
     });
-    return { ...v, product, channels };
+    return { ...v, product, channels, use: useOf(answer, product) };
   });
   const waiting = out.some((v) => v.channels.some((c) => c.where.at === "deploying"));
   const { pull = null, commit = null } = origins[0] ?? {};

@@ -106,7 +106,7 @@ export function Draft(props: {
       ) : (
         <p className="muted">
           It is checked and reviewed here first, which may take some minutes. Nothing is sent before
-          you have seen the result and said yes. Then it goes live by itself.
+          you have seen the result and said yes. Then it is published by itself.
         </p>
       )}
       {pull ? (

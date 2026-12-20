@@ -1,7 +1,14 @@
 /** The versions that a publish may take, read and checked. */
 import { diffVersions, newestFile, type SourceId } from "@flow-editor/core";
 import { useEffect, useRef, useState } from "react";
-import { type FlowEntry, type FlowVersionFile, failure, type Host, type Listing } from "../host.ts";
+import {
+  type FlowEntry,
+  type FlowVersionFile,
+  failure,
+  type Host,
+  HostError,
+  type Listing,
+} from "../host.ts";
 import { type SourceContract, type SourceDef, sourceOf } from "../sources.ts";
 import { type AnyAdapter, type Reader, type ReadVersion, readVersions } from "../versions/read.ts";
 import type { PublishRequest } from "./host.ts";
@@ -64,7 +71,11 @@ export async function requestOf(
   summary: string,
   choices: readonly Choice[],
 ): Promise<PublishRequest> {
-  const files = await host.readContract(source);
+  // Without a checkout of the source there is nothing to judge with but the flows themselves.
+  const files = await host.readContract(source).catch((e: unknown) => {
+    if (e instanceof HostError && e.kind === "not-a-checkout") return [];
+    throw e;
+  });
   return {
     summary,
     flows: choices.map(({ folder: _, problems: __, title: ___, ...flow }) => flow),

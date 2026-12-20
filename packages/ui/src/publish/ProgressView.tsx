@@ -12,31 +12,68 @@ import type { Looked } from "./session.ts";
 type NotIn = Exclude<Where, { at: "active" }>;
 
 export interface Reach {
-  is: "live" | "going" | "failed" | "waiting" | "unknown";
+  /**
+   * `published`: deployed, and its product does not read it yet. `published-unknown`: deployed, and
+   * nothing says whether its product reads it.
+   */
+  is: "live" | "published" | "published-unknown" | "going" | "failed" | "waiting" | "unknown";
   says: string;
   why?: string;
+  /** What `flows.json` says of why a product does not read it: for Details. */
+  note?: string;
   /** The deploy run that says so. */
   run?: number;
 }
 
-/** Whether all of it is in use in production, as far as GitHub tells. */
+/** Who uses what is deployed to a product, and whether that is several. */
+const USERS: Record<string, [who: string, several: boolean]> = {
+  brain: ["Brain's servers", true],
+  desktop: ["the Desktop app", false],
+  lite: ["Lite", false],
+};
+const usersOf = (product: string) => USERS[product] ?? [product, false];
+const first = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** Whether all of it is in use in production, as far as GitHub and `flows.json` tell. */
 export function reachOf(progress: PublishProgress, merged: boolean): Reach {
-  const there = progress.versions.map(
-    (v) => v.channels.find((c) => c.channel === "production")?.where,
-  );
-  const first = (at: NotIn["at"]) => there.find((w): w is NotIn => w?.at === at);
-  const failed = first("failed");
+  const { versions } = progress;
+  const there = versions.map((v) => v.channels.find((c) => c.channel === "production")?.where);
+  const at = (is: NotIn["at"]) => there.find((w): w is NotIn => w?.at === is);
+  const failed = at("failed");
   if (failed) {
     const run = failed.run === undefined ? {} : { run: failed.run };
-    return { is: "failed", says: "It did not go live.", why: failed.why, ...run };
+    return { is: "failed", says: "Its deploy failed.", why: failed.why, ...run };
   }
-  if (there.length && there.every((w) => w?.at === "active"))
-    return { is: "live", says: "It is live." };
-  if (first("deploying")) return { is: "going", says: "It is going live now." };
-  const unknown = first("unknown");
-  if (unknown)
-    return { is: "unknown", says: "Nobody can say whether it is live.", why: unknown.why };
-  const not = first("not-there");
+  if (there.length && there.every((w) => w?.at === "active")) {
+    const products = (reads: boolean | null) => [
+      ...new Set(versions.filter((v) => v.use.reads === reads).map((v) => v.product)),
+    ];
+    const not = products(false).map(usersOf);
+    const unknown = products(null).map(usersOf);
+    const said = not.map(
+      ([who, several]) => `${first(who)} ${several ? "don't" : "doesn't"} use it yet.`,
+    );
+    if (unknown.length) {
+      const who = unknown.map(([w]) => w).join(" or ");
+      const several = unknown.length > 1 || unknown.some(([, s]) => s);
+      said.push(`We can't tell whether ${who} ${several ? "use" : "uses"} it yet.`);
+    }
+    if (said.length) {
+      const note = versions.find((v) => v.use.reads === false && v.use.note)?.use.note;
+      const is = not.length ? "published" : "published-unknown";
+      return { is, says: "Published.", why: said.join(" "), ...(note ? { note } : {}) };
+    }
+    const [one, ...more] = versions;
+    return {
+      is: "live",
+      says: one && !more.length ? `It is live: version ${one.version}.` : "It is live.",
+    };
+  }
+  if (at("deploying")) return { is: "going", says: "It is being deployed now." };
+  const unsure = at("unknown");
+  if (unsure)
+    return { is: "unknown", says: "Nobody can say whether it is deployed.", why: unsure.why };
+  const not = at("not-there");
   const says = merged ? "It is published, and not in use." : "It is not live.";
   return { is: "waiting", says, why: not?.why ?? "" };
 }
@@ -65,7 +102,15 @@ function ChannelCell(props: {
   const run = "run" in where ? where.run : undefined;
   return (
     <td data-testid={`where-${v.id}-${s.channel}`} data-at={where.at}>
-      <strong>{WHERE[where.at]}</strong>
+      <strong>
+        {where.at !== "active"
+          ? WHERE[where.at]
+          : v.use.reads === true
+            ? "In use"
+            : v.use.reads === false
+              ? "Deployed, not used yet"
+              : "Deployed"}
+      </strong>
       {"why" in where ? <div>{where.why}</div> : null}
       {run !== undefined ? (
         <button type="button" className="link" onClick={() => onRun(run)}>
@@ -74,12 +119,12 @@ function ChannelCell(props: {
       ) : null}
       <div className="muted small">
         {active === undefined
-          ? "The version in use is not known"
+          ? "The deployed version is not known"
           : active === null
-            ? "No version is in use"
+            ? "No version is deployed"
             : active === v.version
               ? null
-              : `In use: ${active}`}
+              : `Deployed: ${active}`}
       </div>
       {last ? (
         <div className="muted small">

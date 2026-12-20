@@ -156,7 +156,9 @@ export function Confirm(props: {
         </div>
       ) : null}
       <Others of={plan.others} onPull={props.onPull} />
-      {plan.pushed ? <p>It is on GitHub already, and only has to go live.</p> : null}
+      {plan.pushed ? (
+        <p>It is on GitHub already. It is published by itself once the checks there are green.</p>
+      ) : null}
       {versions.map((v, i) => (
         <What key={v.file} of={v} named={several} first={plan.before[i] === null} />
       ))}
@@ -178,6 +180,12 @@ export function Confirm(props: {
               <strong>{review.name} reviewed it, and found nothing that must be fixed.</strong>
             </p>
           )}
+          {review.personal ? (
+            <p className="muted small" data-testid="personal">
+              {review.name ?? "The agent"} also follows instructions of your own, set for it on this
+              computer. They may change what it finds. The editor does not read them.
+            </p>
+          ) : null}
           {review.findings.length ? (
             <ul className="findings">
               {musts.map(finding)}
@@ -199,7 +207,7 @@ export function Confirm(props: {
       )}
       <p data-testid="sends">
         {holds && !anyway ? "Nothing has been sent yet. Publishing" : "Publishing"} sends it to
-        GitHub as <strong>{plan.account}</strong>. It then goes live by itself, as soon as the
+        GitHub as <strong>{plan.account}</strong>. It is then published by itself, as soon as the
         checks there are green.
       </p>
       <Details>
@@ -287,6 +295,15 @@ function Plan(props: { plan: PublishPlan; versions: readonly JobVersion[] }) {
       {review.model ? (
         <Row name="Reviewed by">
           {review.name}, {review.model}
+        </Row>
+      ) : null}
+      {review.details.length ? (
+        <Row name="What the agent wrote">
+          <p className="muted small">It stays on this computer. Look before you share it.</p>
+          {/* biome-ignore lint/a11y/noNoninteractiveTabindex: a long text is scrolled by keyboard */}
+          <pre tabIndex={0} data-testid="review-details">
+            {review.details.join("\n")}
+          </pre>
         </Row>
       ) : null}
     </dl>

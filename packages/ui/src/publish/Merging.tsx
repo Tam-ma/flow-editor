@@ -7,7 +7,7 @@ import { Details, Row, Stages, sentence } from "./parts.tsx";
 import type { PublishedVersion } from "./progress.ts";
 import { type Looked, type PublishSession, useProgress } from "./session.ts";
 
-const CHECK = { yes: "passed", no: "failed", "not-yet": "is running" };
+const CHECK = { yes: "passed", no: "failed", "not-yet": "is running", skipped: "was skipped" };
 
 /** What came of a version that is published, and where it is in use. */
 export function Published(props: {
@@ -29,7 +29,10 @@ function Reach(props: { looked: Looked; host: Host; merge?: PublishMerge; onClos
     void host.publisher.open(what, n).catch(() => {});
   return (
     <>
-      {reach?.is === "live" || merged ? (
+      {reach?.is === "published" || reach?.is === "published-unknown" ? (
+        // Done, and not live: nothing is wrong, and nothing is waited for.
+        <Stages at="Publishing" is="done" />
+      ) : reach?.is === "live" || merged ? (
         <Stages
           at="Live"
           is={reach?.is === "live" ? "done" : reach?.is === "failed" ? "wrong" : "now"}
@@ -41,23 +44,26 @@ function Reach(props: { looked: Looked; host: Host; merge?: PublishMerge; onClos
         </p>
       ) : null}
       <ProgressView looked={looked} host={host.publisher} />
-      {pull || merge ? (
+      {pull || merge || reach?.note ? (
         <Details>
           <dl className="publish-plan">
-            <Row name="Pull request">
-              <button
-                type="button"
-                className="link"
-                onClick={() => open("pull", (pull?.number ?? merge?.pull) as number)}
-              >
-                #{pull?.number ?? merge?.pull}
-              </button>
-            </Row>
-            {merge?.stage === "merged" ? (
-              <Row name="Merged as">
-                <code>{merge.commit}</code>
+            {pull || merge ? (
+              <Row name="Pull request">
+                <button
+                  type="button"
+                  className="link"
+                  onClick={() => open("pull", (pull?.number ?? merge?.pull) as number)}
+                >
+                  #{pull?.number ?? merge?.pull}
+                </button>
               </Row>
             ) : null}
+            {merge?.stage === "merged" ? (
+              <Row name="Merged as">
+                <code>{merge.merged}</code>
+              </Row>
+            ) : null}
+            {reach?.note ? <Row name="The flows repository says">{reach.note}</Row> : null}
           </dl>
         </Details>
       ) : null}
@@ -184,7 +190,7 @@ export function Merging(props: {
               ? "GitHub is taking it in."
               : "It is on GitHub, and waits for the checks there."}
           </strong>{" "}
-          It goes live by itself when they are green. You can close this window. If you quit the
+          It is published by itself when they are green. You can close this window. If you quit the
           app, it goes on when you open it again.
         </p>
       )}

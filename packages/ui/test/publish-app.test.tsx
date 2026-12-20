@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import stub from "../../source-desktop/contract/action-catalog.stub.json" with { type: "json" };
 import type { MemoryHost } from "../src/memoryHost.ts";
+import { cleanReview } from "../src/publish/memoryPublisher.ts";
 import { EVERY_MS } from "../src/publish/session.ts";
 import {
   click,
@@ -56,7 +57,7 @@ const write = async (text = note, id = "sample.one") =>
 async function checked(host = withDraft()) {
   await dialog(host);
   await write();
-  await waitFor(() => expect(button("Check it").disabled).toBe(false));
+  await waitFor(() => expect(button("Check and review it").disabled).toBe(false));
   click("publish-check");
   await until("confirm");
   return host;
@@ -81,30 +82,41 @@ describe("publishing a draft", () => {
           version: "1.0.1",
           text: draft(),
           note,
+          changes: [
+            'title changed from "List the sample repositories" to "Find the sample repositories"',
+          ],
         },
       ],
+      // These flows have no Desktop checkout to judge them with.
+      reference: [],
     });
     const plan = screen.getByTestId("plan").textContent;
     for (const s of [
       "Tam-ma/flows",
-      "someone",
       "flow/local-sample.one-1.0.1",
       "local/sample.one@1.0.1: folds twice",
       note,
     ]) {
       expect(plan).toContain(s);
     }
+    // Plain words first: which account it goes as, and that it goes on by itself.
+    const sends = screen.getByTestId("sends").textContent;
+    expect(sends).toContain("as someone");
+    expect(sends).toContain("published by itself");
+    expect(screen.getByTestId("plan").closest("details")?.open).toBe(false);
     expect(host.publisher.calls.some((c) => c.startsWith("confirm"))).toBe(false);
     click("publish-yes");
     await until("opened");
     expect(host.publisher.calls).toContain("confirm 1");
-    expect(await screen.findByTestId("pull")).toHaveProperty("dataset.state", "open");
-    expect(screen.getByTestId("where-sample.one-production").dataset.at).toBe("not-there");
-    fireEvent.click(button("Pull request #7"));
+    const merging = await screen.findByTestId("merging");
+    expect(merging.textContent).toContain("published by itself when they are green");
+    // Where it is on GitHub is only for those who look.
+    expect(screen.getByTestId("merge-details").closest("details")?.open).toBe(false);
+    fireEvent.click(button("#7"));
     expect(host.publisher.calls).toContain("open pull 7");
     fireEvent.click(button("Close"));
     expect(screen.queryByTestId("publish")).toBe(null);
-    expect(label()).toBe("Publish…");
+    expect(label()).toBe("Publishing…");
   });
 
   it("asks again when main has moved", async () => {
@@ -143,7 +155,7 @@ describe("publishing a draft", () => {
     await dialog(seeded({ files: { [`${LOCAL}/1.0.1.json`]: JSON.stringify(doc) } }));
     const said = await screen.findByTestId("publish-problems-sample.one");
     expect(said.textContent).toContain("major");
-    expect(button("Check it").disabled).toBe(true);
+    expect(button("Check and review it").disabled).toBe(true);
   });
 
   it("needs a note, and every change saved", async () => {
@@ -160,9 +172,9 @@ describe("publishing a draft", () => {
     cleanup();
     await dialog(withDraft());
     await write(" ");
-    expect(button("Check it").disabled).toBe(true);
+    expect(button("Check and review it").disabled).toBe(true);
     await write();
-    expect(button("Check it").disabled).toBe(false);
+    expect(button("Check and review it").disabled).toBe(false);
   });
 
   it("takes other drafts along, each with its note", async () => {
@@ -172,7 +184,7 @@ describe("publishing a draft", () => {
     await write();
     fireEvent.click(screen.getByTestId("publish-also-sample.two"));
     // It has no note of its own.
-    expect(button("Check it").disabled).toBe(true);
+    expect(button("Check and review it").disabled).toBe(true);
     await write("It is new.", "sample.two");
     click("publish-check");
     await until("confirm");
@@ -188,7 +200,7 @@ describe("publishing a draft", () => {
     await dialog(host);
     await write();
     expect((await screen.findByTestId("held")).textContent).toContain("Not before the fair.");
-    expect(button("Check it").disabled).toBe(true);
+    expect(button("Check and review it").disabled).toBe(true);
     cleanup();
     // One on hold cannot go along either.
     const other = withDraft();
@@ -228,14 +240,14 @@ describe("publishing a draft", () => {
     expect(screen.getByTestId("publish-failed").textContent).toContain("2 problems");
     expect(screen.getByTestId("publish-missing").textContent).toContain("Node.js");
     const files = screen.getAllByTestId("publish-file").map((e) => e.textContent);
-    expect(files).toEqual(["local/sample.one/1.0.1.jsonis too bright", "something else"]);
+    expect(files).toEqual(["sample.one 1.0.1is too bright", "something else"]);
     expect(screen.getByText("Tam-ma/x (main): not run")).toBeTruthy();
     // What a check writes may quote a flow.
     expect(screen.getByTestId("publish-log").textContent).toContain(
       "may contain text of your flows",
     );
-    fireEvent.click(button("Back"));
-    await until("draft");
+    fireEvent.click(button("Back to the flow"));
+    expect(screen.queryByTestId("publish")).toBe(null);
   });
 
   it("is cancelled while it still starts", async () => {
@@ -296,9 +308,9 @@ describe("publishing a draft", () => {
     await waitFor(() => expect(label()).toBe("Unfinished…"));
     click("publish-open");
     await screen.findByTestId("unfinished");
-    fireEvent.click(button("Open its pull request"));
+    fireEvent.click(button("Finish it"));
     await until("confirm");
-    expect(screen.getByTestId("publish").textContent).toContain("is in the repository already");
+    expect(screen.getByTestId("publish").textContent).toContain("It is on GitHub already");
     click("publish-yes");
     await until("opened");
     expect(next.publisher.calls).toContain("finish open");
@@ -313,7 +325,7 @@ describe("publishing a draft", () => {
     click("publish-yes");
     await until("failed");
     fireEvent.click(
-      await within(await screen.findByTestId("unfinished")).findByText("Remove the branch"),
+      await within(await screen.findByTestId("unfinished")).findByText("Take it back"),
     );
     await until("cancelled");
     expect(host.publisher.calls).toContain("finish remove");
@@ -338,10 +350,99 @@ describe("publishing a draft", () => {
     };
     await dialog(host);
     await write();
-    expect((await screen.findByTestId("has-pull")).textContent).toContain("#5");
-    expect(button("Check it").disabled).toBe(true);
+    expect((await screen.findByTestId("has-pull")).textContent).toContain("published already");
+    expect(button("Check and review it").disabled).toBe(true);
     fireEvent.click(button("See where it is"));
-    expect(await screen.findByTestId("pull")).toHaveProperty("dataset.state", "merged");
+    // The pull request is under Details.
+    fireEvent.click(
+      await within(screen.getByTestId("publish")).findByRole("button", { name: "#5" }),
+    );
+    expect(host.publisher.calls).toContain("open pull 5");
+  });
+});
+
+describe("the review", () => {
+  const FILE = "local/sample.one/1.0.1.json";
+  const must = {
+    file: FILE,
+    pointer: "/title",
+    severity: "must_fix" as const,
+    message: "The title says nothing of what it finds.",
+    change: "Name what it looks for.",
+    earlier: false,
+  };
+  const aside = { ...must, severity: "note" as const, message: "A step could be shorter." };
+
+  it("names what must be fixed, leads to it, and lets it out only with a reason", async () => {
+    const host = withDraft();
+    host.publisher.found = { ...cleanReview(), findings: [must, aside] };
+    await checked(host);
+    const review = screen.getByTestId("review").textContent;
+    expect(review).toContain("Claude Code 1.2.3 found one thing that must be fixed");
+    expect(screen.getAllByTestId("finding").map((f) => f.textContent)).toEqual([
+      expect.stringContaining("Must be fixed"),
+      expect.stringContaining("Note"),
+    ]);
+    // The one button that fixes it, and nothing is sent by it.
+    expect(button("Fix it").className).toContain("primary");
+    expect(screen.queryByTestId("publish-yes")).toBe(null);
+    click("publish-anyway");
+    const reason = await screen.findByTestId("finding-reason");
+    expect(button("Publish anyway").disabled).toBe(true);
+    fireEvent.change(reason, { target: { value: "The owner wants it so." } });
+    expect(button("Publish anyway").disabled).toBe(false);
+    click("publish-anyway");
+    await until("opened");
+    expect(host.publisher.answers).toEqual({
+      kept: [{ finding: 0, reason: "The owner wants it so." }],
+      skipped: null,
+    });
+  });
+
+  it("says that nobody reviewed it, keeps what the agent wrote under Details, and asks again", async () => {
+    const host = withDraft();
+    host.publisher.found = {
+      ...cleanReview(),
+      agent: null,
+      name: null,
+      model: null,
+      why: "Claude Code: it ended with an error",
+      details: ["error: a made-up complaint"],
+    };
+    await checked(host);
+    expect(screen.getByTestId("review").textContent).toContain("Nobody has reviewed it.");
+    const details = screen.getByTestId("review-details");
+    expect(details.textContent).toBe("error: a made-up complaint");
+    expect(details.closest("details")?.open).toBe(false);
+    host.publisher.found = cleanReview();
+    click("publish-review");
+    await waitFor(() =>
+      expect(screen.getByTestId("review").textContent).toContain(
+        "found nothing that must be fixed",
+      ),
+    );
+    expect(host.publisher.calls).toContain("review 1 claude");
+  });
+
+  it("says when the agent follows instructions of the person's own", async () => {
+    const host = withDraft();
+    host.publisher.found = { ...cleanReview("codex"), personal: true };
+    await checked(host);
+    expect(screen.getByTestId("personal").textContent).toContain(
+      "Codex 1.2.3 also follows instructions of your own",
+    );
+  });
+
+  it("says there is nobody to review it, and why each one cannot", async () => {
+    const host = withDraft();
+    host.publisher.reviewers = host.publisher.reviewers.map((a) => ({
+      ...a,
+      why: `${a.name} is not installed`,
+    }));
+    await dialog(host);
+    const none = await screen.findByTestId("no-agent");
+    expect(none.textContent).toContain("Codex is not installed");
+    expect(none.textContent).toContain("say why it goes out without a review");
   });
 });
 
@@ -384,7 +485,7 @@ describe("callers that a version leaves behind", () => {
     expect(also).toHaveProperty("checked", true);
     expect(JSON.parse(host.files.get(path)!).stages[0].range).toBe("^2.0");
     await waitFor(() => expect(behind().queryByTestId("publish-caller-sample.digest")).toBe(null));
-    await waitFor(() => expect(button("Check it").disabled).toBe(false));
+    await waitFor(() => expect(button("Check and review it").disabled).toBe(false));
     click("publish-check");
     await until("confirm");
     expect(host.publisher.request?.flows.map((f) => [f.file, f.note])).toEqual([
@@ -397,7 +498,7 @@ describe("callers that a version leaves behind", () => {
     const host = history();
     const before = new Map(host.files);
     await publishTidy(host);
-    await waitFor(() => expect(button("Check it").disabled).toBe(false));
+    await waitFor(() => expect(button("Check and review it").disabled).toBe(false));
     click("publish-check");
     await until("confirm");
     expect(host.publisher.request?.flows.map((f) => f.id)).toEqual(["sample.tidy"]);
@@ -446,7 +547,7 @@ it("catches in a Lite pack what the flows repository would refuse", async () => 
   click("part-quick-card");
   await waitFor(() => expect(screen.getByTestId("publish-open")).toHaveProperty("disabled", false));
   click("publish-open");
-  await waitFor(() => expect(button("Check it").disabled).toBe(false));
+  await waitFor(() => expect(button("Check and review it").disabled).toBe(false));
 });
 
 describe("a published version", () => {
@@ -497,7 +598,7 @@ describe("a published version", () => {
     expect(screen.getByTestId("where-sample.one-staging").dataset.at).toBe("active");
     const production = screen.getByTestId("where-sample.one-production");
     expect(production.dataset.at).toBe("deploying");
-    expect(production.textContent).toContain("In use: 0.9.0");
+    expect(production.textContent).toContain("Deployed: 0.9.0");
     expect(asked()).toBe(1);
     await pass(EVERY_MS.deploying - 100);
     expect(asked()).toBe(1);
