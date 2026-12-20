@@ -388,16 +388,59 @@ pub fn read_small(file: &Path, name: &Path) -> Result<String, HostError> {
 pub enum WriteMode {
     /// A new file: refused when one exists.
     Create,
-    /// The file, replaced whole (written aside, then renamed over it), or created. Refused when
+    /// The file, replaced whole (written aside, then moved over it), or created. Refused when
     /// it is published, or when nobody can say.
     Replace,
     /// The same, when nobody can say whether it is published and the owner, told so, goes ahead.
     ReplaceUnchecked,
 }
 
+/// The folder of the checkout that a file is written in before it is moved to its place. No source
+/// folder can be it, for none starts with a dot; being in the checkout, it is on the same disk.
+const ASIDE: &str = ".flow-editor";
+
+/// A file in [`ASIDE`], removed when dropped.
+struct Aside(PathBuf);
+impl Aside {
+    fn write(root: &Path, text: &str) -> Result<Self, HostError> {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = folder_inside(root, Path::new(ASIDE), true)?;
+        // git is to see nothing of it, nor of what a crash leaves in it.
+        let ignore = dir.join(".gitignore");
+        match write_new(&ignore, "*\n") {
+            Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(io_error(e, &ignore)),
+            _ => {}
+        }
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = dir.join(format!("{}-{n}.tmp", std::process::id()));
+        // One of this name is from a process that ended without removing it.
+        let _ = fs::remove_file(&path);
+        write_new(&path, text).map_err(|e| io_error(e, &path))?;
+        Ok(Aside(path))
+    }
+
+    /// Makes `file` of it, whole, and never in place of another file.
+    fn create(&self, file: &Path, text: &str) -> io::Result<()> {
+        match fs::hard_link(&self.0, file) {
+            Err(e) if e.kind() != io::ErrorKind::AlreadyExists => {
+                // Not every disk has hard links.
+                write_new(file, text)
+            }
+            done => done,
+        }
+    }
+}
+impl Drop for Aside {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
 /// Writes a definition's text, byte for byte, making its folders. `relative` is the file from the
 /// root (canonical). `last` is asked just before the file is made or replaced, and its refusal
-/// leaves everything as it was. Returns the file's path.
+/// leaves everything as it was. The text is written elsewhere first ([`ASIDE`]): whatever else is
+/// in the definition's folder fails the checks of it. Returns the file's path.
 pub fn write_file(
     root: &Path,
     relative: &Path,
@@ -412,55 +455,53 @@ pub fn write_file(
             format!("{} would be larger than 4 MiB", relative.display()),
         ));
     }
-    let dir = folder_inside(root, dir, true)?;
-    let file = dir.join(name);
-    match fs::symlink_metadata(&file) {
-        Ok(_) if mode == WriteMode::Create => {
-            return Err(HostError::new(
-                ErrorKind::Exists,
-                format!("{} already exists", file.display()),
-            ));
-        }
-        Ok(meta) => {
-            no_link(root, &file)?;
-            if !meta.is_file() {
-                return Err(HostError::new(
-                    ErrorKind::Io,
-                    format!("{} is not a file", file.display()),
-                ));
-            }
-        }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-        Err(e) => return Err(io_error(e, &file)),
+    match folder_inside(root, dir, false) {
+        Ok(dir) => may_be_written(root, &dir.join(name), mode)?,
+        Err(e) if e.kind == ErrorKind::Missing => {}
+        Err(e) => return Err(e),
     }
+    let aside = Aside::write(root, text)?;
+    last()?;
+    let file = folder_inside(root, dir, true)?.join(name);
     match mode {
-        WriteMode::Create => {
-            last()?;
-            write_new(&file, text).map_err(|e| {
-                if e.kind() == io::ErrorKind::AlreadyExists {
-                    HostError::new(
-                        ErrorKind::Exists,
-                        format!("{} already exists", file.display()),
-                    )
-                } else {
-                    io_error(e, &file)
-                }
-            })?;
-        }
+        WriteMode::Create => aside.create(&file, text).map_err(|e| {
+            if e.kind() == io::ErrorKind::AlreadyExists {
+                exists(&file)
+            } else {
+                io_error(e, &file)
+            }
+        })?,
         WriteMode::Replace | WriteMode::ReplaceUnchecked => {
-            let name = name.to_string_lossy();
-            let temp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
-            let _ = fs::remove_file(&temp);
-            write_new(&temp, text)
-                .map_err(|e| io_error(e, &file))
-                .and_then(|()| last())
-                .and_then(|()| fs::rename(&temp, &file).map_err(|e| io_error(e, &file)))
-                .inspect_err(|_| {
-                    let _ = fs::remove_file(&temp);
-                })?;
+            fs::rename(&aside.0, &file).map_err(|e| io_error(e, &file))?;
         }
     }
     Ok(file)
+}
+
+fn exists(file: &Path) -> HostError {
+    HostError::new(
+        ErrorKind::Exists,
+        format!("{} already exists", file.display()),
+    )
+}
+
+/// Refuses what is at `file`, if anything, when it is not a file that `mode` replaces.
+fn may_be_written(root: &Path, file: &Path, mode: WriteMode) -> Result<(), HostError> {
+    match fs::symlink_metadata(file) {
+        Ok(_) if mode == WriteMode::Create => Err(exists(file)),
+        Ok(meta) => {
+            no_link(root, file)?;
+            if meta.is_file() {
+                return Ok(());
+            }
+            Err(HostError::new(
+                ErrorKind::Io,
+                format!("{} is not a file", file.display()),
+            ))
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(io_error(e, file)),
+    }
 }
 
 /// Creates `path` (never replacing a file) with `text`, flushed to disk; removed again if the

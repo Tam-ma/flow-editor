@@ -6,6 +6,7 @@ use crate::layout::{is_flow_id, Layout};
 use crate::{legacy, published};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashSet};
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -175,6 +176,16 @@ fn in_flows(source: &str, layout: &Layout) -> Place {
     }
 }
 
+/// The names in a folder, and what each is; a link is one, whatever it leads to.
+fn entries(dir: &Path) -> Result<Vec<(OsString, fs::FileType)>, HostError> {
+    fs::read_dir(dir)
+        .and_then(|all| {
+            all.map(|e| e.and_then(|e| Ok((e.file_name(), e.file_type()?))))
+                .collect()
+        })
+        .map_err(|e| flows::io_error(e, dir))
+}
+
 /// A flow found in a folder: its version files, as version and file name.
 struct Found {
     id: String,
@@ -223,6 +234,52 @@ impl Place {
             }
         }
         out.sort_by(|a, b| a.id.cmp(&b.id).then(a.folder.cmp(&b.folder)));
+        Ok(out)
+    }
+
+    /// What is in Lite's folder of the flows checkout and should not be, by name. A link, or
+    /// another file among the packs, and `tamma-brain-flows --packs` checks none of them.
+    fn strays(&self) -> Result<Vec<String>, HostError> {
+        let mut out = vec![];
+        if self.kind != Kind::Flows || self.source != "lite" {
+            return Ok(out);
+        }
+        for folder in &self.folders {
+            let dir = match flows::folder_inside(&self.root, &folder.path, false) {
+                Ok(dir) => dir,
+                Err(e) if e.kind == ErrorKind::Missing => continue,
+                Err(e) => return Err(e),
+            };
+            let mut stray = |name: &Path| {
+                out.push(format!(
+                    "{} is out of place: this folder holds only <pack id>/<version>.json files, \
+                     and no links",
+                    published::slashed(&folder.path.join(name)),
+                ));
+            };
+            for (name, kind) in entries(&dir)? {
+                let (path, shown) = (Path::new(&name), name.to_string_lossy());
+                if kind.is_dir() {
+                    if shown.starts_with('.') {
+                        continue;
+                    }
+                    if !is_flow_id(&shown) {
+                        stray(path);
+                        continue;
+                    }
+                    for (inner, kind) in entries(&dir.join(path))? {
+                        let name = inner.to_string_lossy();
+                        let version = name.strip_suffix(".json").filter(|_| kind.is_file());
+                        if !version.is_some_and(|v| self.is_version(v)) {
+                            stray(&path.join(&inner));
+                        }
+                    }
+                } else if kind.is_symlink() || shown.to_ascii_lowercase().ends_with(".json") {
+                    stray(path);
+                }
+            }
+        }
+        out.sort();
         Ok(out)
     }
 
@@ -318,7 +375,7 @@ impl Place {
 
     pub fn list(&self) -> Result<Listing, HostError> {
         let main = self.on_main();
-        let mut problems = vec![];
+        let mut problems = self.strays()?;
         let mut entries: Vec<FlowEntry> = vec![];
         for found in self.scan()? {
             let folder = &self.folders[found.folder];
