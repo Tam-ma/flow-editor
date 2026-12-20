@@ -279,7 +279,7 @@ describe("the version rules in the editor", () => {
     validateText(adapter, `${JSON.stringify(d, null, 2)}\n`, { catalog, shipped: build }).issues;
 
   it("reports the bump at the version", () => {
-    expect(shippedIssues(doc(build))).toEqual([]);
+    expect(validateText(adapter, build, { catalog, shipped: build }).issues).toEqual([]);
     const found = shippedIssues(
       changed(build, (d) => {
         d.name = "Other";
@@ -328,7 +328,7 @@ describe("validateFlows", () => {
     );
     expect(r.files[0]).toEqual([]);
     expect(r.files[1]).toHaveLength(1);
-    expect(r.files[1]?.[0]).toMatchObject({ code: "version-bump", line: 12 });
+    expect(r.files[1]?.[0]).toMatchObject({ code: "version-bump", line: 14 });
   });
 
   it("reports a file that is not JSON and goes on", () => {

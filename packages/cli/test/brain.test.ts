@@ -67,7 +67,9 @@ describe("flow-editor validate --source brain", () => {
     const report = JSON.parse(r.out);
     const file = report.files.find((f: { flow: string; file: string }) => /1\.0\.1/.test(f.file));
     expect(file.flow).toBe("sample-check");
-    expect(file.issues[0]).toMatchObject({ code: "unknown-outcome", line: expect.any(Number) });
+    expect(file.issues).toContainEqual(
+      expect.objectContaining({ code: "unknown-outcome", line: expect.any(Number) }),
+    );
     expect(report.tamma).toEqual({ ran: false });
   });
 

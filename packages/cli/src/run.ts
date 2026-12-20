@@ -21,6 +21,7 @@ import {
   validatePacks,
 } from "@flow-editor/source-lite";
 import { readLiteContract } from "@flow-editor/source-lite/node";
+import { validateBrain } from "./brain.ts";
 import { defaultExec, type Exec, UsageError } from "./exec.ts";
 import { type Place, placeOf, publishedFiles } from "./published.ts";
 import { runTammaBrain, type ToolFinding } from "./tamma.ts";
@@ -35,8 +36,11 @@ export interface CliIO {
   exec?: Exec;
 }
 
-const USAGE = `usage: flow-editor validate [--source desktop|lite] [--engine N] [--shipped <file>] [--json]
+const USAGE = `usage: flow-editor validate [--source desktop|lite|brain] [--engine N] [--shipped <file>] [--json]
                           [--checkout <tamma-brain> [--flows-bin <path>]] [--base <rev>] <file|folder>...
+       flow-editor validate --source brain [--checkout <tamma>] [--flows <folder>] [--base <rev>]
+                          [--tamma-check [--dotnet <path>]] [--engine N] [--shipped <file>] [--json]
+                          [<file|folder>...]
 
 Checks flow definitions: schema, actions, reachability, outcomes, code floors, version and engine
 rules. A folder is searched for *.json definitions (schema and catalog files are skipped).
@@ -59,6 +63,20 @@ contents, and each version against the earlier ones of its pack.
                      of it, \`tamma-brain-flows validate\` and \`versions --base <rev>\`
                      (cargo run -p tamma-brain-flows, or --flows-bin), next to the editor's.
                      <rev> is --base, or origin/main.
+
+Brain (--source brain): a file is one version of a flow, <flows folder>/<id>/<version>.json. The flows
+folder and the product checkout are separate, and may be in different repositories.
+  --flows <folder>   the flows folder. Every version in it is known to the checks; without a file
+                     named, all of them are checked. Left out, it is the folder the files are in.
+  --checkout <dir>   a Tamma checkout: read the flow schema and the activity catalog from it.
+                     Without it the bundled copies are used, which list only the shared activities.
+  --base <rev>       what git revision <rev> holds in the flows folder is published (origin/main,
+                     once flows have a repository of their own): still there, unchanged, and older
+                     than every new version. A published.lock.json in the flows folder, or beside
+                     it, says the same by hash, and is used when it is there.
+  --tamma-check      also run Tamma's own tests of its flow files, in the checkout (it builds there,
+                     with the .NET 8 SDK; --dotnet <path> names another dotnet). They only look at
+                     the checkout's own flows. A run that did not check everything is an error.
 
 Exit code 1 when any definition has an error, 2 on a wrong call.`;
 
@@ -162,6 +180,9 @@ function validate(argv: string[], io: CliIO): number {
   let checkout: string | undefined;
   let base: string | undefined;
   let flowsBin: string | undefined;
+  let flows: string | undefined;
+  let dotnet: string | undefined;
+  let tammaCheck = false;
   const paths: string[] = [];
   /** The value after option `i`: never another option, and never missing. */
   const flagValue = (i: number): string => {
@@ -179,6 +200,9 @@ function validate(argv: string[], io: CliIO): number {
     else if (a === "--checkout") checkout = flagValue(i++);
     else if (a === "--base") base = flagValue(i++);
     else if (a === "--flows-bin") flowsBin = flagValue(i++);
+    else if (a === "--flows") flows = flagValue(i++);
+    else if (a === "--dotnet") dotnet = flagValue(i++);
+    else if (a === "--tamma-check") tammaCheck = true;
     else if (a === "--engine") {
       const raw = flagValue(i++);
       const n = /^[1-9]\d*$/.test(raw) ? Number(raw) : Number.NaN;
@@ -192,9 +216,20 @@ function validate(argv: string[], io: CliIO): number {
       return 2;
     } else paths.push(a);
   }
+  if (source === "brain") {
+    if (flowsBin !== undefined) throw new UsageError("--flows-bin is for --source lite");
+    return validateBrain(
+      { paths, flows, checkout, base, shipped, engine, json, tammaCheck, dotnet },
+      { ...io, exec: io.exec ?? defaultExec },
+      USAGE,
+    );
+  }
+  if (flows !== undefined || dotnet !== undefined || tammaCheck) {
+    throw new UsageError("--flows, --tamma-check and --dotnet are for --source brain");
+  }
   const chosen = SOURCES[source];
   if (!chosen) {
-    io.err(`unknown source ${source} (known: ${Object.keys(SOURCES).join(", ")})`);
+    io.err(`unknown source ${source} (known: ${Object.keys(SOURCES).join(", ")}, brain)`);
     return 2;
   }
   if (

@@ -124,8 +124,11 @@ export interface FlowGraph {
   expectedOutcomes: { outcome: string; pointer: string }[];
   /** What the flow declares it needs to run: `engine` as written, such as `">=2"`. */
   requires?: { engine?: string; pointer: string };
-  /** Flows this one calls, by id, with the range each call pins. */
-  calls: { flow: string; range?: string; nodeId: string }[];
+  /**
+   * Flows this one calls, by id, with the range each call pins. A source that pins ranges for the
+   * flow as a whole (Brain) says where with `pointer`, and names the step only when it knows it.
+   */
+  calls: { flow: string; range?: string; nodeId?: string; pointer?: string }[];
 }
 
 /**
@@ -159,6 +162,11 @@ export interface Floor {
   chars?: string;
   /** `unbounded`: the number 0 means no bound, and is always allowed. */
   zero?: "unbounded";
+  /**
+   * Numbers under this one mean "not set" (the source's own default applies, or no bound), and
+   * are always allowed.
+   */
+  unset?: { below: number };
   /** Where the bound applies, in the source's own terms (such as `workflows[].limits.run_ttl_ms`). */
   path?: string;
   note?: string;
@@ -167,9 +175,10 @@ export interface Floor {
 export interface CatalogAction {
   id: string;
   title: string;
-  /** The level from the decide matrix (0 = never asks). */
-  level: number;
-  mutating: boolean;
+  /** The level from the decide matrix (0 = never asks); left out by a source that has none. */
+  level?: number;
+  /** Whether it changes things; left out when the source does not say. */
+  mutating?: boolean;
   /** JSON Schema of the parameters the action takes. */
   inputs: Record<string, unknown>;
   /** Outcomes a step running this action can end with. */
@@ -229,6 +238,7 @@ export type IssueCode =
   | "unknown-outcome"
   | "unbounded-loop"
   | "unbounded-cycle"
+  | "invalid-loop"
   | "unjoined-parallel"
   | "loosened-floor"
   | "bad-params"
