@@ -14,7 +14,7 @@ pub mod settings;
 
 use flows::{ErrorKind, HostError, WriteMode};
 use layout::Layout;
-use place::Place;
+use place::{FlowVersionFile, Opened, Place};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -57,20 +57,18 @@ impl Checkouts {
         place::of(source, flows.as_deref(), product.as_deref())
     }
 
-    /// The source's place, when it still is in the `checkout` the page opened the flow from. The
-    /// page only names what it means: the path written to is always made from the root kept here.
-    fn bound(&self, source: &str, checkout: &str) -> Result<Place, HostError> {
+    /// The source's place, when it still has the file the page `opened`: the same checkout, and
+    /// the same folder of it. The page only names what it means: the path written to is always
+    /// made from the root kept here.
+    fn bound(
+        &self,
+        source: &str,
+        opened: &Opened,
+        folder: Option<&str>,
+    ) -> Result<Place, HostError> {
         let place = self.place(source)?;
-        if text(&place.root) == checkout {
-            return Ok(place);
-        }
-        Err(HostError::new(
-            ErrorKind::CheckoutChanged,
-            format!(
-                "the flows are now in {}, and this was opened from {checkout}",
-                place.root.display()
-            ),
-        ))
+        place.still_has(opened, folder)?;
+        Ok(place)
     }
 }
 
@@ -206,39 +204,64 @@ fn flow_path(
     id: String,
     version: String,
     folder: Option<String>,
-) -> Result<place::FlowVersionFile, HostError> {
+) -> Result<FlowVersionFile, HostError> {
     checkouts
         .place(&source)?
         .path(&id, &version, folder.as_deref())
 }
 
+/// A flow version's text; refused when it is not `file` now, the one a listing named.
 #[tauri::command(async)]
 fn read_flow(
     checkouts: State<Checkouts>,
     source: String,
     id: String,
     version: String,
+    file: Option<String>,
 ) -> Result<String, HostError> {
-    checkouts.place(&source)?.read(&id, &version)
+    let place = checkouts.place(&source)?;
+    if let Some(file) = file {
+        let opened = Opened {
+            checkout: text(&place.root),
+            id: id.clone(),
+            version: version.clone(),
+            file,
+        };
+        place.still_has(&opened, None)?;
+    }
+    place.read(&id, &version)
 }
 
-/// Writes a flow version in `checkout`, the root it was opened from; refused when the source's
-/// flows are in another one now, and when the version is published.
+/// A published version's text, at the commit a listing named.
+#[tauri::command(async)]
+fn read_published(
+    checkouts: State<Checkouts>,
+    source: String,
+    id: String,
+    version: String,
+    revision: String,
+) -> Result<String, HostError> {
+    checkouts
+        .place(&source)?
+        .read_published(&id, &version, &revision)
+}
+
+/// Writes a flow version next to `opened`, the file it was opened from, or over it; refused when
+/// that is another file now, and when the version is published.
 #[tauri::command(async)]
 #[allow(clippy::too_many_arguments)]
 fn write_flow(
     checkouts: State<Checkouts>,
     source: String,
-    checkout: String,
+    opened: Opened,
     id: String,
     version: String,
     text: String,
     mode: WriteMode,
     folder: Option<String>,
-) -> Result<String, HostError> {
-    let place = checkouts.bound(&source, &checkout)?;
-    let path = place.write(&id, &version, &text, mode, folder.as_deref())?;
-    Ok(self::text(&path))
+) -> Result<FlowVersionFile, HostError> {
+    let place = checkouts.bound(&source, &opened, folder.as_deref())?;
+    place.write(&id, &version, &text, mode, folder.as_deref())
 }
 
 // The dialogs block until the owner answers, so these run off the main thread (async).
@@ -323,6 +346,7 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             list_flows,
             flow_path,
             read_flow,
+            read_published,
             write_flow,
             pick_folder,
             import_file,
@@ -410,7 +434,15 @@ mod ipc_tests {
             ),
             (
                 "write_flow",
-                json!({ "source": "desktop", "checkout": "/x", "id": "project.x", "version": "1.0.0", "text": "{}", "mode": "create" }),
+                json!({
+                    "source": "desktop",
+                    "opened": { "checkout": "/x", "id": "project.x", "version": "1.0.0", "file": "x" },
+                    "id": "project.x", "version": "1.0.0", "text": "{}", "mode": "create"
+                }),
+            ),
+            (
+                "read_published",
+                json!({ "source": "desktop", "id": "project.x", "version": "1.0.0", "revision": "0" }),
             ),
         ] {
             let e = invoke(&w, cmd, body).unwrap_err();
@@ -434,13 +466,18 @@ mod ipc_tests {
             roots.products.insert("desktop".into(), root.to_owned());
         };
         is_now(&old);
-        let opened_from = text(&old);
-        let bound = checkouts.bound("desktop", &opened_from).unwrap();
+        let from = |checkout: &Path| Opened {
+            checkout: text(checkout),
+            id: "project.x".into(),
+            version: "1.0.0".into(),
+            file: "crates/tamma-workflows/flows/project.x/1.0.0.json".into(),
+        };
+        let bound = checkouts.bound("desktop", &from(&old), None).unwrap();
         assert_eq!(bound.root, old);
         is_now(&new);
-        let e = checkouts.bound("desktop", &opened_from).unwrap_err();
+        let e = checkouts.bound("desktop", &from(&old), None).unwrap_err();
         assert_eq!(e.kind, ErrorKind::CheckoutChanged);
-        assert!(e.message.contains(&opened_from), "{e}");
+        assert!(e.message.contains(&text(&old)), "{e}");
         assert_eq!(
             serde_json::to_value(e.kind).unwrap(),
             json!("checkout-changed")
@@ -451,7 +488,7 @@ mod ipc_tests {
         let layout = json!({ "layout_version": 1, "sources": { "local": { "path": "local" } } });
         std::fs::write(flows.join("flows.json"), layout.to_string()).unwrap();
         checkouts.0.lock().unwrap().flows = Some(flows);
-        let e = checkouts.bound("desktop", &text(&new)).unwrap_err();
+        let e = checkouts.bound("desktop", &from(&new), None).unwrap_err();
         assert_eq!(e.kind, ErrorKind::CheckoutChanged);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -466,7 +503,7 @@ mod ipc_tests {
         let mut s = json!({ "checkouts": { "desktop": kept, "lite": "/nowhere" } });
         adopt(&checkouts, &mut s);
         let named = s["checkouts"]["desktop"].as_str().unwrap();
-        assert!(checkouts.bound("desktop", named).is_ok(), "{named}");
+        assert_eq!(named, text(&checkouts.place("desktop").unwrap().root));
         assert_eq!(s["checkouts"]["lite"], "/nowhere");
         // The checkout from before there was a flows checkout is Desktop's product checkout now.
         assert!(checkouts.product_checkout("desktop").is_ok());

@@ -26,10 +26,10 @@ async function readVersion(
   host: Host,
   adapter: AnyAdapter,
   id: string,
-  { version, published }: FlowEntry["versions"][number],
+  { version, published, file }: FlowEntry["versions"][number],
 ): Promise<ReadVersion> {
   try {
-    const text = await host.readFlow(adapter.source, id, version);
+    const text = await host.readFlow(adapter.source, id, version, file);
     const { doc } = adapter.parse(text);
     return { version, published, doc, text, ...(doc === null ? { why: "it does not parse" } : {}) };
   } catch (e) {

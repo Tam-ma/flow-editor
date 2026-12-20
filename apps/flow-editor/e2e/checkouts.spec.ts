@@ -58,7 +58,11 @@ for (const size of [
       await expect(page.getByTestId("place")).toHaveText("Flows from lite");
       const steps = page.getByTestId("step-list").locator("li");
       await expect(steps).toHaveCount(5);
-      await expect(page.getByTestId("issue-counts")).toContainText("0 errors");
+      // The whole pack is checked, and saved: the one issue is in its other playbook.
+      const issues = page.getByTestId("issues").locator(".issue");
+      await expect(issues).toHaveCount(1);
+      await expect(issues).toContainText("requires-missing");
+      await expect(issues.locator(".where")).toHaveText("paper-plane");
       await page.getByTestId("tab-split").click();
       // The JSON is at the playbook, not at the top of its pack.
       await expect(page.locator(".cm-content")).toContainText('"workflow_id": "quick-card"');
@@ -104,6 +108,29 @@ for (const size of [
       expect(await stored(page, `${PACK}/1.1.0.json`)).toBe(before);
     });
 
+    test("keeps two drafts of a flow apart, and offers both", async ({ page }) => {
+      await openPlaybook(page, "quick-card");
+      const versions = page.getByTestId("version-select");
+      for (const [made, title] of [
+        ["1.1.2", "First draft"],
+        ["1.1.3", "Second draft"],
+      ] as const) {
+        await versions.selectOption("1.1.0");
+        await page.getByTestId("new-version").click();
+        await expect(versions).toHaveValue(made);
+        await page.getByLabel("Title").fill(title);
+      }
+      await expect(page.getByTestId("flow-id")).toContainText("quick-card");
+      await expectNotCut(page, ["version-select"]);
+      await versions.selectOption("1.1.2");
+      await expect(page.getByLabel("Title")).toHaveValue("First draft");
+      await page.getByTestId("part-paper-plane").click();
+      await expect(versions).toHaveValue("1.1.2");
+      await versions.selectOption("1.1.3");
+      await page.getByTestId("part-quick-card").click();
+      await expect(page.getByLabel("Title")).toHaveValue("Second draft");
+    });
+
     test("asks, with the reason, before it replaces what may be published", async ({ page }) => {
       await page.goto("/");
       await nobodyKnows(page);
@@ -116,15 +143,22 @@ for (const size of [
       await expect(dialog.getByRole("button", { name: "Save as a new version" })).toBeFocused();
       // Nothing behind it takes a key or the focus.
       await page.keyboard.press("ControlOrMeta+z");
-      for (let i = 0; i < 4; i++) {
+      const focused = page.locator(":focus");
+      const round = ["Cancel", "Replace this file", "Save as a new version"];
+      for (const name of round) {
         await page.keyboard.press("Tab");
-        expect(
-          await page.evaluate(() => {
-            const at = document.activeElement;
-            return at === document.body || !!at?.closest('[role="dialog"]');
-          }),
-        ).toBe(true);
+        await expect(focused).toHaveText(name);
       }
+      for (const name of ["Replace this file", "Cancel", "Save as a new version"]) {
+        await page.keyboard.press("Shift+Tab");
+        await expect(focused).toHaveText(name);
+      }
+      // Cancelled, the focus is where it was, and nothing is lost.
+      await page.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0);
+      await expect(page.getByLabel("Title")).toBeFocused();
+      await expect(page.getByLabel("Title")).toHaveValue("Changed");
+      await page.keyboard.press("ControlOrMeta+s");
       await dialog.getByRole("button", { name: "Save as a new version" }).click();
       await expect(page.getByTestId("note")).toContainText("as a new file");
       await expect(page.getByTestId("flow-version")).toHaveText("v1.0.1");

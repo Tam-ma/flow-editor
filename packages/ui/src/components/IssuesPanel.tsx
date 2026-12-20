@@ -1,4 +1,9 @@
 import { type FlowGraph, issueNodeId, type LocatedIssue } from "@flow-editor/core";
+import type { FilePart } from "../sources.ts";
+
+/** The flow of the file an issue is in; none when it is about the file. */
+export const partOf = (parts: readonly FilePart[], issue: LocatedIssue): number =>
+  parts.findIndex((p) => issue.pointer === p.pointer || issue.pointer?.startsWith(`${p.pointer}/`));
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
@@ -7,6 +12,8 @@ export function IssuesPanel(props: {
   issues: LocatedIssue[];
   graph: FlowGraph | null;
   stale: boolean;
+  /** The flows the file holds, when it holds several: each issue says which one it is in. */
+  parts?: readonly FilePart[];
   onPick: (issue: LocatedIssue) => void;
 }) {
   const errors = props.issues.filter((i) => i.severity === "error").length;
@@ -34,6 +41,7 @@ export function IssuesPanel(props: {
         <ul className="issue-list">
           {props.issues.map((issue, n) => {
             const node = issueNodeId(issue, props.graph);
+            const part = props.parts?.[partOf(props.parts, issue)]?.id;
             const place = issue.line !== undefined ? `${issue.line}:${issue.column ?? 1}` : "";
             return (
               // biome-ignore lint/suspicious/noArrayIndexKey: issues have no identity
@@ -41,13 +49,13 @@ export function IssuesPanel(props: {
                 <button
                   type="button"
                   className={`issue ${issue.severity}`}
-                  aria-label={`Issue ${issue.code}${place ? ` at line ${place}` : ""}: ${issue.message}`}
+                  aria-label={`Issue ${issue.code}${part ? ` in ${part}` : ""}${place ? ` at line ${place}` : ""}: ${issue.message}`}
                   onClick={() => props.onPick(issue)}
                 >
                   <span className={`sev ${issue.severity}`} aria-hidden />
                   <span className="code">{issue.code}</span>
                   <span className="msg">{issue.message}</span>
-                  <span className="where mono">{node ?? ""}</span>
+                  <span className="where mono">{[part, node].filter(Boolean).join(" · ")}</span>
                   <span className="place mono">{place}</span>
                 </button>
               </li>

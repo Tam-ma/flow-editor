@@ -179,14 +179,20 @@ export class EditorStore<Doc = unknown> {
     fallback: Good<Doc>,
   ): Pick<EditorState<Doc>, "doc" | "graph" | "issues" | "stale"> {
     let v: { doc: Doc | null; graph: FlowGraph | null; issues: LocatedIssue[] };
+    const ctx = {
+      catalog: this.catalog,
+      ...(this.knownFlows ? { knownFlows: this.knownFlows } : {}),
+      ...(this.shipped !== undefined ? { shipped: this.shipped } : {}),
+      ...(this.engine !== undefined ? { engine: this.engine } : {}),
+      ...(this.file !== undefined ? { file: this.file } : {}),
+    };
     try {
-      v = validateText(this.adapter, text, {
-        catalog: this.catalog,
-        ...(this.knownFlows ? { knownFlows: this.knownFlows } : {}),
-        ...(this.shipped !== undefined ? { shipped: this.shipped } : {}),
-        ...(this.engine !== undefined ? { engine: this.engine } : {}),
-        ...(this.file !== undefined ? { file: this.file } : {}),
-      });
+      if (this.adapter.validateWhole) {
+        // The file holds more flows than the one shown, and a save writes them all.
+        const { doc } = this.adapter.parse(text);
+        const graph = doc === null ? null : this.adapter.toGraph(doc, this.catalog);
+        v = { doc, graph, issues: this.adapter.validateWhole(text, ctx) };
+      } else v = validateText(this.adapter, text, ctx);
     } catch (e) {
       v = {
         doc: null,
@@ -316,7 +322,8 @@ export class EditorStore<Doc = unknown> {
       if ("select" in opts) this.select(opts.select ?? null);
       return true;
     }
-    this.record(opts.merge);
+    // The same field of two flows of one file is two fields.
+    this.record(opts.merge && `${this.state.graph?.id ?? ""} ${opts.merge}`);
     const good = this.good();
     const derived = this.derive(text, good);
     const selected = "select" in opts ? (opts.select ?? null) : this.state.selected;
@@ -382,6 +389,11 @@ export class EditorStore<Doc = unknown> {
       this.shippedRead = { text: this.shipped, doc: this.adapter.parse(this.shipped).doc };
     }
     return this.shippedRead.doc;
+  }
+
+  /** Whether the file, as it was read or last saved, has this text, whatever its line endings. */
+  hasSaved(text: string): boolean {
+    return this.savedText === normalize(text);
   }
 
   /** The text of a copy of this flow under a new id; throws with a reason. */

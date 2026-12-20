@@ -11,6 +11,7 @@ import {
   type LitePack,
   liteAdapter,
   liteCheckoutContract,
+  type PackHistory,
   raisePack,
 } from "@flow-editor/source-lite";
 
@@ -70,13 +71,15 @@ export interface SourceDef {
   callsFlows: boolean;
   /**
    * The document with the smallest versions its changes since `before` allow, above every version
-   * in `taken`; null when it has them.
+   * in `taken`; null when it has them. `history` is its other versions, for a source whose files
+   * hold several flows.
    */
   raise?(
     doc: unknown,
     before: unknown,
     catalog: ActionCatalog,
     taken: readonly string[],
+    history: PackHistory,
   ): Raised | null;
 }
 
@@ -136,8 +139,8 @@ export const SOURCES: readonly SourceDef[] = [
     },
     // A pack's playbooks start only each other, which its own checks cover.
     callsFlows: false,
-    raise: (doc, before, catalog, taken) =>
-      raisePack(doc as LitePack, before as LitePack, catalog, taken),
+    raise: (doc, before, catalog, taken, history) =>
+      raisePack(doc as LitePack, before as LitePack, catalog, taken, history),
   },
   {
     id: "brain",

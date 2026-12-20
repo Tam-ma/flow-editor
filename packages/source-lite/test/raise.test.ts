@@ -49,4 +49,58 @@ describe("raising a pack's versions", () => {
     expect(versions(r.doc)).toEqual(versions(shipped));
     expect(r.version).toBe("1.1.2");
   });
+
+  describe("with the pack's other versions", () => {
+    const first = shipped.workflows[0]!.workflow_id;
+    const last = shipped.workflows[1]!.workflow_id;
+    const worded = (title: string, id = first) => setWorkflowField(shipped, id, ["title"], title);
+    const among = (doc: LitePack, drafts: LitePack[], published: LitePack[] = [shipped]) =>
+      raisePack(doc, shipped, pinnedCatalog, ["1.1.1"], { published, drafts });
+    const at = (doc: LitePack, id: string, version: string) =>
+      setWorkflowField(doc, id, ["version"], version);
+
+    it("takes no playbook version another draft has for other content", () => {
+      const theirs = at(worded("Theirs"), first, "1.1.2");
+      expect(versions(among(worded("Mine"), [theirs])!.doc)[first]).toBe("1.1.3");
+      // Also when it was raised to it before the other draft was.
+      const mine = { ...at(worded("Mine"), first, "1.1.2"), version: "1.1.2" };
+      const r = among(mine, [theirs])!;
+      expect(versions(r.doc)[first]).toBe("1.1.3");
+      expect(r.version).toBe("1.1.2");
+      expect(r.reasons.join()).toContain("1.1.2");
+    });
+
+    it("keeps the version when the content is the same", () => {
+      const same = { ...at(worded("Both"), first, "1.1.2"), version: "1.1.2" };
+      expect(among(same, [{ ...same, version: "1.1.3" }])).toBeNull();
+    });
+
+    it("counts versions an older published pack had", () => {
+      const older = { ...at(worded("Old"), first, "1.4.0"), version: "1.0.5" };
+      expect(versions(among(worded("Mine"), [], [older, shipped])!.doc)[first]).toBe("1.4.1");
+    });
+
+    it("gives a playbook that comes back a version after its last", () => {
+      const gone: LitePack = { ...shipped, workflows: [shipped.workflows[1]!] };
+      const back = worded("Back again");
+      const r = raisePack(back, gone, pinnedCatalog, ["1.1.1"], {
+        published: [shipped, gone],
+        drafts: [],
+      })!;
+      expect(versions(r.doc)).toEqual({ [first]: "1.1.2", [last]: versions(shipped)[last] });
+    });
+  });
+
+  it("goes on from a pre-release, as Lite orders them", () => {
+    const rc = { ...shipped, version: "2.0.0-rc.1" };
+    const worded = setWorkflowField(rc, rc.workflows[0]!.workflow_id, ["title"], "Other words");
+    expect(raisePack(worded, rc, pinnedCatalog, ["1.1.1", "2.0.0-rc.1"])?.version).toBe("2.0.1");
+    const above = raisePack(
+      setWorkflowField(shipped, shipped.workflows[0]!.workflow_id, ["title"], "Other words"),
+      shipped,
+      pinnedCatalog,
+      ["1.1.1", "1.1.2-rc.1"],
+    );
+    expect(above?.version).toBe("1.1.2");
+  });
 });

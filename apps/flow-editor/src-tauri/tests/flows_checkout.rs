@@ -5,9 +5,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use tamma_flow_editor_lib::flows::{ErrorKind, HostError, WriteMode};
+use tamma_flow_editor_lib::flows::{self, ErrorKind, HostError, WriteMode};
 use tamma_flow_editor_lib::layout::Layout;
-use tamma_flow_editor_lib::place::{self, Kind, Place};
+use tamma_flow_editor_lib::place::{self, Kind, Opened, Place};
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
@@ -165,6 +165,13 @@ fn refuses_folders_that_leave_the_checkout() {
         "C:lite",
         "c:/lite",
         "\\\\server\\share",
+        "//server/share",
+        "\\\\?\\UNC\\server\\share",
+        "\\\\.\\C:\\lite",
+        "/etc/../lite",
+        "C:/",
+        "lite/..",
+        "~/lite",
         "a\\b",
         ".git",
         "lite/.hidden",
@@ -260,7 +267,7 @@ fn lists_only_files_of_the_layout() {
 fn desktop_has_its_local_and_the_shared_flows_each_once() {
     let t = TempDir::new();
     let root = flows_checkout(&t, &layout());
-    put(&root.join("shared/sample.greet/1.0.0.json"), "shared");
+    put(&root.join("shared/sample.common/1.0.0.json"), "shared");
     put(&root.join("local/sample.note/1.0.0.json"), "local");
     put(&root.join("lite/sample-pack/1.0.0.json"), "lite");
     let p = place::of("desktop", Some(&root), None).unwrap();
@@ -270,14 +277,14 @@ fn desktop_has_its_local_and_the_shared_flows_each_once() {
         .iter()
         .map(|f| (f.id.as_str(), f.folder.as_deref().unwrap()))
         .collect();
-    assert_eq!(got, [("sample.greet", "shared"), ("sample.note", "local")]);
+    assert_eq!(got, [("sample.common", "shared"), ("sample.note", "local")]);
     assert!(listed.problems.is_empty());
-    assert_eq!(p.read("sample.greet", "1.0.0").unwrap(), "shared");
+    assert_eq!(p.read("sample.common", "1.0.0").unwrap(), "shared");
 
     // A new version goes next to the others of its flow; a new flow where the page says.
-    p.write("sample.greet", "1.1.0", "{}", WriteMode::Create, None)
+    p.write("sample.common", "1.1.0", "{}", WriteMode::Create, None)
         .unwrap();
-    assert!(root.join("shared/sample.greet/1.1.0.json").is_file());
+    assert!(root.join("shared/sample.common/1.1.0.json").is_file());
     p.write("sample.new", "1.0.0", "{}", WriteMode::Create, None)
         .unwrap();
     assert!(root.join("local/sample.new/1.0.0.json").is_file());
@@ -310,11 +317,11 @@ fn desktop_has_its_local_and_the_shared_flows_each_once() {
 fn a_shared_id_is_used_in_no_other_folder() {
     let t = TempDir::new();
     let root = flows_checkout(&t, &layout());
-    put(&root.join("shared/sample.greet/1.0.0.json"), "shared");
+    put(&root.join("shared/sample.common/1.0.0.json"), "shared");
     put(&root.join("lite/sample-pack/1.0.0.json"), "lite");
     let p = lite(&root);
     let e = p
-        .write("sample.greet", "1.0.0", "{}", WriteMode::Create, None)
+        .write("sample.common", "1.0.0", "{}", WriteMode::Create, None)
         .unwrap_err();
     assert_eq!(e.kind, ErrorKind::Invalid);
     assert!(e.message.contains("shared"), "{e}");
@@ -331,12 +338,12 @@ fn a_shared_id_is_used_in_no_other_folder() {
     assert_eq!(e.kind, ErrorKind::Invalid);
 
     // One that is in both anyway is listed once, with the problem named.
-    put(&root.join("local/sample.greet/2.0.0.json"), "local");
+    put(&root.join("local/sample.common/2.0.0.json"), "local");
     let listed = desktop.list().unwrap();
     assert_eq!(listed.flows.len(), 1);
     assert_eq!(listed.flows[0].folder.as_deref(), Some("local"));
     assert_eq!(listed.problems.len(), 1);
-    assert!(listed.problems[0].contains("sample.greet"));
+    assert!(listed.problems[0].contains("sample.common"));
 }
 
 #[test]
@@ -436,7 +443,7 @@ fn uses_the_old_folder_only_while_the_flows_checkout_has_none() {
     assert_eq!(listed.flows[0].folder, None);
 
     // One flow of either Desktop folder, and the old one is left alone.
-    put(&flows.join("shared/sample.greet/1.0.0.json"), "{}");
+    put(&flows.join("shared/sample.common/1.0.0.json"), "{}");
     let p = of(Some(&flows), Some(&product)).unwrap();
     assert_eq!(p.kind, Kind::Flows);
     assert_eq!(p.list().unwrap().flows.len(), 1);
@@ -488,6 +495,26 @@ fn keeps_lites_old_packs_working() {
         .write("sample-pack", "1.0.0", "{}", WriteMode::Create, None)
         .unwrap_err();
     assert_eq!(e.kind, ErrorKind::Exists);
+}
+
+#[test]
+fn a_tamma_brain_without_packs_is_normal() {
+    let t = TempDir::new();
+    let product = t.0.join("tamma-brain");
+    let core = product.join("crates").join("tamma-brain-core");
+    put(&core.join("Cargo.toml"), "[package]");
+    flows::open_checkout("lite", &product).unwrap();
+    let empty = flows_checkout(&t, &layout());
+    for root in [None, Some(empty.as_path())] {
+        let listed = place::of("lite", root, Some(&product))
+            .and_then(|p| p.list())
+            .unwrap();
+        assert!(listed.flows.is_empty() && listed.problems.is_empty());
+    }
+    put(&empty.join("lite/sample-pack/1.0.0.json"), "{}");
+    let p = place::of("lite", Some(&empty), Some(&product)).unwrap();
+    assert_eq!(p.kind, Kind::Flows);
+    assert_eq!(p.read("sample-pack", "1.0.0").unwrap(), "{}");
 }
 
 // --- published ---------------------------------------------------------------------------------
@@ -679,4 +706,341 @@ fn refuses_a_flows_json_that_links_out() {
     put(&t.0.join("real.json"), &layout().to_string());
     std::os::unix::fs::symlink(t.0.join("real.json"), root.join("flows.json")).unwrap();
     assert!(Layout::open(&root).is_err());
+}
+
+/// A folder of `flows.json` that is reached through a link, at any depth.
+#[test]
+fn refuses_a_source_folder_below_a_link() {
+    let t = TempDir::new();
+    let mut l = layout();
+    l["sources"]["lite"]["path"] = json!("tiers/lite");
+    let root = flows_checkout(&t, &l);
+    let outside = t.0.join("outside");
+    put(&outside.join("lite/sample-pack/1.0.0.json"), "secret");
+    link_dir(&outside, &root.join("tiers"));
+    let e = place::of("lite", Some(&root), None).and_then(|p| p.list());
+    assert_eq!(kind(e), ErrorKind::Outside);
+    // Nor when the folder it leads to has no flows yet, so there is something to write.
+    fs::remove_dir_all(outside.join("lite")).unwrap();
+    let written = place::of("lite", Some(&root), None)
+        .and_then(|p| p.write("sample-new", "1.0.0", "x", WriteMode::Create, None));
+    assert_eq!(kind(written), ErrorKind::Outside);
+    assert!(fs::read_dir(&outside).unwrap().next().is_none());
+}
+
+// --- the file a flow was opened from ------------------------------------------------------------
+
+#[test]
+fn knows_when_a_flow_is_not_in_the_file_it_was_opened_from() {
+    let t = TempDir::new();
+    let root = flows_checkout(&t, &layout());
+    put(&root.join("lite/sample-pack/1.0.0.json"), "mine");
+    let p = lite(&root);
+    let file = p.list().unwrap().flows[0].versions[0].file.clone();
+    let opened = Opened {
+        checkout: root.to_string_lossy().into_owned(),
+        id: "sample-pack".into(),
+        version: "1.0.0".into(),
+        file,
+    };
+    p.still_has(&opened, None).unwrap();
+
+    // Another folder of the same checkout, with a file of the same id and version.
+    let mut l = layout();
+    l["sources"]["lite"]["path"] = json!("next");
+    put(&root.join("flows.json"), &l.to_string());
+    put(&root.join("next/sample-pack/1.0.0.json"), "theirs");
+    let e = lite(&root).still_has(&opened, None).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::CheckoutChanged);
+    assert!(e.message.contains("next/sample-pack"), "{e}");
+    assert!(e.message.contains("lite/sample-pack"), "{e}");
+
+    let other = Opened {
+        checkout: "/elsewhere".into(),
+        ..opened
+    };
+    let e = p.still_has(&other, None).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::CheckoutChanged);
+    assert!(e.message.contains("/elsewhere"), "{e}");
+}
+
+// --- the published text -------------------------------------------------------------------------
+
+/// A checkout with two published versions: one changed since, one no longer there.
+fn published_twice(t: &TempDir) -> PathBuf {
+    let root = flows_checkout(t, &layout());
+    let dir = root.join("lite/sample-pack");
+    put(&dir.join("1.0.0.json"), "first\r\n");
+    put(&dir.join("1.1.0.json"), "second\n");
+    put(&root.join("lite/sample-gone/1.0.0.json"), "gone\n");
+    publish(&root);
+    put(&dir.join("1.0.0.json"), "changed here\n");
+    fs::remove_file(dir.join("1.1.0.json")).unwrap();
+    fs::remove_dir_all(root.join("lite/sample-gone")).unwrap();
+    root
+}
+
+#[test]
+fn reads_the_published_text_and_not_the_file() {
+    let t = TempDir::new();
+    let root = published_twice(&t);
+    let p = lite(&root);
+    let listed = p.list().unwrap();
+    let at = listed.published.revision.expect("the revision listed");
+    let read = |id: &str, v: &str| p.read_published(id, v, &at);
+    assert_eq!(read("sample-pack", "1.0.0").unwrap(), "first\r\n");
+    assert_eq!(read("sample-pack", "1.1.0").unwrap(), "second\n");
+    assert_eq!(kind(read("sample-pack", "2.0.0")), ErrorKind::Missing);
+    assert_eq!(kind(read("../sample-pack", "1.0.0")), ErrorKind::Invalid);
+
+    // A flow that is only on origin/main is known, with no version here.
+    let gone = listed.flows.iter().find(|f| f.id == "sample-gone").unwrap();
+    assert!(gone.versions.is_empty());
+    assert_eq!(gone.ahead, ["1.0.0"]);
+    assert_eq!(gone.folder.as_deref(), Some("lite"));
+    assert_eq!(read("sample-gone", "1.0.0").unwrap(), "gone\n");
+
+    // The revision that was listed is the one read, also after a fetch.
+    put(&root.join("lite/sample-pack/1.0.0.json"), "rewritten\n");
+    publish(&root);
+    assert_eq!(read("sample-pack", "1.0.0").unwrap(), "first\r\n");
+    for bad in ["HEAD", "", "--help", "refs/remotes/origin/main", "00"] {
+        let e = p.read_published("sample-pack", "1.0.0", bad);
+        assert_eq!(kind(e), ErrorKind::Invalid, "{bad}");
+    }
+}
+
+#[test]
+fn refuses_published_text_over_the_limit() {
+    let t = TempDir::new();
+    let root = flows_checkout(&t, &layout());
+    let big = " ".repeat(4 * 1024 * 1024 + 1);
+    put(&root.join("lite/sample-pack/1.0.0.json"), &big);
+    publish(&root);
+    let p = lite(&root);
+    let at = p.list().unwrap().published.revision.unwrap();
+    let e = p.read_published("sample-pack", "1.0.0", &at).unwrap_err();
+    assert!(e.message.contains("4 MiB"), "{e}");
+}
+
+// --- Lite's old folder --------------------------------------------------------------------------
+
+#[test]
+fn opens_the_pre_releases_of_lites_old_packs() {
+    let t = TempDir::new();
+    let product = t.0.join("tamma-brain");
+    let core = product.join("crates").join("tamma-brain-core");
+    let pack = core.join("packs").join("sample-pack");
+    put(&pack.join("pack.json"), "{\"version\": \"1.0.0-rc.1\"}");
+    for v in ["2.0.0", "2.0.0-rc.10", "2.0.0-rc.9", "2.0.0-beta"] {
+        put(&pack.join(format!("pack-{v}.json")), v);
+    }
+    // No version of Lite's: told, and not listed as one that cannot be opened.
+    put(&pack.join("pack-2.0.0-rc.01.json"), "{}");
+    put(&pack.join("pack-next.json"), "{}");
+    let p = place::of("lite", None, Some(&product)).unwrap();
+    let listed = p.list().unwrap();
+    let versions: Vec<_> = listed.flows[0]
+        .versions
+        .iter()
+        .map(|v| v.version.as_str())
+        .collect();
+    let want = [
+        "1.0.0-rc.1",
+        "2.0.0-beta",
+        "2.0.0-rc.9",
+        "2.0.0-rc.10",
+        "2.0.0",
+    ];
+    assert_eq!(versions, want);
+    for v in versions {
+        p.read("sample-pack", v).unwrap();
+        p.path("sample-pack", v, None).unwrap();
+    }
+    assert_eq!(listed.problems.len(), 2, "{:?}", listed.problems);
+    assert!(listed.problems.iter().any(|p| p.contains("pack-next.json")));
+    p.write("sample-pack", "2.1.0-rc.1", "x", WriteMode::Create, None)
+        .unwrap();
+    assert!(pack.join("pack-2.1.0-rc.1.json").is_file());
+    for bad in [
+        "2.0.0-",
+        "2.0.0-rc..1",
+        "2.0.0-rc/1",
+        "2.0.0+1",
+        "2.0.0-rc.01",
+    ] {
+        let e = p.write("sample-pack", bad, "x", WriteMode::Create, None);
+        assert_eq!(kind(e), ErrorKind::Invalid, "{bad}");
+    }
+
+    // The flows checkout takes releases only.
+    let root = flows_checkout(&t, &layout());
+    let e = lite(&root).write("sample-pack", "2.0.0-rc.1", "x", WriteMode::Create, None);
+    assert_eq!(kind(e), ErrorKind::Invalid);
+}
+
+/// The first packs say their version only inside, also when the checkout no longer has them.
+#[test]
+fn knows_the_published_version_of_lites_first_pack() {
+    let t = TempDir::new();
+    let product = t.0.join("tamma-brain");
+    let pack = product.join("crates/tamma-brain-core/packs/sample-pack");
+    put(&pack.join("pack.json"), "{\"version\": \"1.0.0\"}");
+    put(&pack.join("pack-1.1.0.json"), "{}");
+    publish(&product);
+    fs::remove_file(pack.join("pack.json")).unwrap();
+    let p = place::of("lite", None, Some(&product)).unwrap();
+    let listed = p.list().unwrap();
+    assert_eq!(listed.flows[0].ahead, ["1.0.0"]);
+    let at = listed.published.revision.unwrap();
+    let text = p.read_published("sample-pack", "1.0.0", &at).unwrap();
+    assert!(text.contains("1.0.0"));
+    let e = p.write("sample-pack", "1.0.0", "x", WriteMode::Create, None);
+    assert_eq!(kind(e), ErrorKind::Published);
+}
+
+// --- git ----------------------------------------------------------------------------------------
+
+/// The checkout's own git config is whatever its author wrote: nothing it names is run.
+#[test]
+fn runs_no_program_the_checkout_names() {
+    let t = TempDir::new();
+    let root = flows_checkout(&t, &layout());
+    put(&root.join("lite/sample-pack/1.0.0.json"), "old\n");
+    put(&root.join(".gitattributes"), "*.json diff=x filter=x\n");
+    publish(&root);
+    put(&root.join("lite/sample-pack/1.1.0.json"), "new\n");
+    let marker = t.0.join("ran");
+    let run = format!("echo ran >> '{}'", plain(&marker).replace('\\', "/"));
+    let hooks = t.0.join("hooks");
+    for hook in ["post-index-change", "reference-transaction", "pre-auto-gc"] {
+        let path = hooks.join(hook);
+        put(&path, &format!("#!/bin/sh\n{run}\n"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+    let shell = format!("sh -c \"{run}\"");
+    let alias = format!("!{run}");
+    let hooks = plain(&hooks).replace('\\', "/");
+    for (key, value) in [
+        ("core.fsmonitor", shell.as_str()),
+        ("core.hooksPath", &hooks),
+        ("core.pager", &shell),
+        ("pager.ls-tree", &shell),
+        ("pager.cat-file", &shell),
+        ("pager.rev-parse", &shell),
+        ("core.sshCommand", &shell),
+        ("core.askPass", &shell),
+        ("credential.helper", &alias),
+        ("diff.x.textconv", &shell),
+        ("diff.x.command", &shell),
+        ("diff.external", &shell),
+        ("filter.x.smudge", &shell),
+        ("filter.x.clean", &shell),
+        ("filter.x.required", "true"),
+        ("alias.ls-tree", &alias),
+        ("alias.cat-file", &alias),
+        ("alias.rev-parse", &alias),
+    ] {
+        git(&root, &["config", key, value]);
+    }
+    // They do run when git is left to it.
+    let _ = Command::new("git")
+        .args(["status"])
+        .current_dir(plain(&root))
+        .output();
+    assert!(marker.exists(), "the config names programs git runs");
+    fs::remove_file(&marker).unwrap();
+
+    let p = lite(&root);
+    let listed = p.list().unwrap();
+    assert_eq!(listed.published.why, None);
+    let at = listed.published.revision.unwrap();
+    assert_eq!(
+        p.read_published("sample-pack", "1.0.0", &at).unwrap(),
+        "old\n"
+    );
+    p.write("sample-pack", "1.1.0", "newer", WriteMode::Replace, None)
+        .unwrap();
+    assert!(!marker.exists(), "a program of the checkout ran");
+}
+
+/// A partial clone lacks files, and git would fetch them, with what the checkout's config says.
+#[test]
+fn fetches_nothing_a_partial_clone_lacks() {
+    let t = TempDir::new();
+    let root = flows_checkout(&t, &layout());
+    put(&root.join("lite/sample-pack/1.0.0.json"), "not here\n");
+    publish(&root);
+    let marker = t.0.join("ran");
+    let sh = t.0.join("remote.sh");
+    let to = plain(&marker).replace('\\', "/");
+    put(&sh, &format!("echo ran >> '{to}'\n"));
+    let url = format!("ext::sh {}", plain(&sh).replace('\\', "/"));
+    for (key, value) in [
+        ("core.repositoryFormatVersion", "1"),
+        ("extensions.partialClone", "origin"),
+        ("remote.origin.promisor", "true"),
+        ("remote.origin.url", &url),
+        ("protocol.ext.allow", "always"),
+        ("protocol.allow", "always"),
+    ] {
+        git(&root, &["config", key, value]);
+    }
+    let out = Command::new("git")
+        .args(["rev-parse", "HEAD:lite/sample-pack/1.0.0.json"])
+        .current_dir(plain(&root))
+        .output()
+        .unwrap();
+    let blob = String::from_utf8(out.stdout).unwrap();
+    let (dir, rest) = blob.trim().split_at(2);
+    let object = root.join(".git/objects").join(dir).join(rest);
+    let mut perms = fs::metadata(&object).unwrap().permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    perms.set_readonly(false);
+    fs::set_permissions(&object, perms).unwrap();
+    fs::remove_file(&object).unwrap();
+    let show = ["cat-file", "blob", "HEAD:lite/sample-pack/1.0.0.json"];
+    let _ = Command::new("git")
+        .args(show)
+        .current_dir(plain(&root))
+        .output();
+    assert!(marker.exists(), "git fetches what is missing");
+    fs::remove_file(&marker).unwrap();
+
+    let p = lite(&root);
+    let at = p.list().unwrap().published.revision.unwrap();
+    assert!(p.read_published("sample-pack", "1.0.0", &at).is_err());
+    assert!(!marker.exists(), "something was fetched");
+}
+
+/// Run again by the test below, with no git to be found.
+#[test]
+fn without_git_child() {
+    let Some(root) = std::env::var_os("FLOW_EDITOR_TEST_NO_GIT") else {
+        return;
+    };
+    unknown(Path::new(&root), "git is not installed");
+}
+
+#[test]
+fn published_is_unknown_without_git() {
+    let t = TempDir::new();
+    let root = flows_checkout(&t, &layout());
+    put(&root.join("lite/sample-pack/1.0.0.json"), "old");
+    publish(&root);
+    let empty = t.0.join("empty");
+    fs::create_dir_all(&empty).unwrap();
+    let out = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "without_git_child", "--nocapture"])
+        .env("FLOW_EDITOR_TEST_NO_GIT", &root)
+        .env("PATH", plain(&empty))
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{said}");
+    assert!(said.contains("1 passed"), "{said}");
 }

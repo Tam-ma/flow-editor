@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-read-published"
+description = "Enables the read_published command without any pre-configured scope."
+commands.allow = ["read_published"]
+
+[[permission]]
+identifier = "deny-read-published"
+description = "Denies the read_published command without any pre-configured scope."
+commands.deny = ["read_published"]

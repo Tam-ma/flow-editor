@@ -1,0 +1,40 @@
+import { type KeyboardEvent, useEffect, useRef } from "react";
+
+/**
+ * Gives the focus back when a dialog closes: to what had it when `open` became true, or, when
+ * that can no longer take it, to the element called `fallback`.
+ */
+export function useFocusBack(open: boolean, fallback: string): void {
+  const from = useRef<Element | null>(null);
+  const was = useRef(false);
+  // While it is drawn: once it is there, the dialog has the focus.
+  if (open && !was.current) from.current = document.activeElement;
+  was.current = open;
+  useEffect(() => {
+    const back = from.current;
+    if (open || !back) return;
+    from.current = null;
+    // Something else took it on purpose.
+    if (document.activeElement && document.activeElement !== document.body) return;
+    if (back instanceof HTMLElement && back !== document.body) back.focus();
+    if (document.activeElement !== back) document.getElementById(fallback)?.focus();
+  }, [open, fallback]);
+}
+
+const FOCUSABLE = "button, input, select, textarea, a[href], [tabindex]";
+
+/** Tab goes round inside a dialog: from its last control to its first, and back. */
+export function trapTab(e: KeyboardEvent<HTMLElement>): void {
+  if (e.key !== "Tab") return;
+  const all = [...e.currentTarget.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
+    (el) => el.tabIndex >= 0 && !(el as HTMLButtonElement).disabled,
+  );
+  const [first, last] = [all[0], all.at(-1)];
+  if (!first || !last) return;
+  const at = document.activeElement;
+  const inside = e.currentTarget.contains(at);
+  if (e.shiftKey ? at === first || !inside : at === last || !inside) {
+    e.preventDefault();
+    (e.shiftKey ? last : first).focus();
+  }
+}

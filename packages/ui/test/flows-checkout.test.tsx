@@ -1,94 +1,30 @@
 // @vitest-environment jsdom
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { App } from "../src/App.tsx";
-import { MemoryHost, type MemoryHostSeed } from "../src/memoryHost.ts";
+import {
+  click,
+  fileShown,
+  fillJsdom,
+  flow,
+  json,
+  LAYOUT,
+  LOCAL,
+  lite,
+  note,
+  open,
+  openPart,
+  PACK,
+  packText,
+  ROOT,
+  saveButton,
+  seeded,
+  setTitle,
+  start,
+} from "./flows-app.tsx";
 
-// jsdom replaces URL, so build the path from this file's own path.
-const here = dirname(fileURLToPath(import.meta.url));
-const flowText = readFileSync(
-  join(here, "../../source-desktop/fixtures/flows/sample.repos.list/1.0.0.json"),
-  "utf8",
-);
-const packText = (name: string) =>
-  readFileSync(join(here, "../../source-lite/fixtures/packs/sample-pack", name), "utf8");
-
-const ROOT = "/m/flows";
-const LAYOUT = JSON.stringify({
-  layout_version: 1,
-  sources: {
-    shared: { path: "shared" },
-    local: { path: "local" },
-    brain: { path: "brain" },
-    lite: { path: "lite" },
-  },
-});
-const flow = (id: string, version = "1.0.0") =>
-  flowText
-    .replace('"id": "sample.repos.list"', `"id": "${id}"`)
-    .replace('"version": "1.0.0"', `"version": "${version}"`);
-const LOCAL = `${ROOT}/local/sample.one`;
-const PACK = `${ROOT}/lite/sample-pack`;
-
-function seeded(seed: MemoryHostSeed = {}): MemoryHost {
-  return new MemoryHost({
-    settings: { flows: ROOT, checkouts: {} },
-    published: [`${LOCAL}/1.0.0.json`, `${PACK}/1.0.0.json`, `${PACK}/1.1.0.json`],
-    ...seed,
-    files: {
-      [`${ROOT}/flows.json`]: LAYOUT,
-      [`${LOCAL}/1.0.0.json`]: flow("sample.one"),
-      [`${ROOT}/shared/sample.common/1.0.0.json`]: flow("sample.common"),
-      [`${PACK}/1.0.0.json`]: packText("pack.json"),
-      [`${PACK}/1.1.0.json`]: packText("pack-1.1.0.json"),
-      [`${PACK}/1.1.1.json`]: packText("pack-1.1.1.json"),
-      ...seed.files,
-    },
-  });
-}
-
-beforeAll(() => {
-  globalThis.ResizeObserver ??= class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  } as unknown as typeof ResizeObserver;
-  Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
-  Range.prototype.getBoundingClientRect ??= () => new DOMRect();
-});
+beforeAll(fillJsdom);
 afterEach(cleanup);
-
-async function start(host = seeded()) {
-  render(<App host={host} initialTab="json" />);
-  await screen.findByTestId("flow-sample.one");
-  return host;
-}
-const fileShown = () =>
-  (screen.getByTestId("version-select") as HTMLSelectElement).selectedOptions[0]?.textContent;
-const click = (id: string) => fireEvent.click(screen.getByTestId(id));
-const saveButton = () => screen.getByTestId("save") as HTMLButtonElement;
-const note = () => screen.queryByTestId("note")?.textContent ?? "";
-const setTitle = (v: string) =>
-  fireEvent.change(screen.getByLabelText("Title"), { target: { value: v } });
-const open = async (id: string) => {
-  click(`flow-${id}`);
-  await waitFor(() => expect(screen.getByTestId("flow-id").textContent).toBe(id));
-};
-const json = (host: MemoryHost, path: string) => JSON.parse(host.files.get(path) ?? "null");
-
-async function lite(host = seeded()) {
-  await start(host);
-  click("source-lite");
-  await screen.findByTestId("part-quick-card");
-  return host;
-}
-const openPart = async (id: string) => {
-  click(`part-${id}`);
-  await waitFor(() => expect(screen.getByTestId("flow-id").textContent).toContain(id));
-};
 
 describe("a published version", () => {
   it("cannot be edited or saved, and says to make a new version", async () => {
@@ -128,6 +64,7 @@ describe("a published version", () => {
   it("is above a version that is published but not in the checkout", async () => {
     const host = seeded({
       published: [`${LOCAL}/1.0.0.json`, `${LOCAL}/1.0.1.json`],
+      publishedTexts: { [`${LOCAL}/1.0.1.json`]: flow("sample.one", "1.0.1") },
     });
     await start(host);
     await open("sample.one");

@@ -55,9 +55,20 @@ const minus = (a: Iterable<string>, b: Iterable<string>) => {
   return sorted(a).filter((x) => !bs.has(x));
 };
 
-/** A workflow's content: all but what may differ between versions without being a change. */
-export const workflowContent = (w: Json | undefined): string =>
-  w ? canonicalSource(w, ["version", "changelog"]) : "null";
+const contents = new WeakMap<object, string>();
+
+/**
+ * A workflow's content: all but what may differ between versions without being a change. Worked
+ * out once for each workflow object: edits make new ones.
+ */
+export function workflowContent(w: Json | undefined): string {
+  if (!w) return "null";
+  const known = contents.get(w);
+  if (known !== undefined) return known;
+  const text = canonicalSource(w, ["version", "changelog"]);
+  contents.set(w, text);
+  return text;
+}
 
 export const packContent = (p: unknown): string =>
   [

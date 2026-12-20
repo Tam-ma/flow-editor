@@ -64,8 +64,18 @@ apps/flow-editor         (PR 2) the Tauri app: one window, three source sections
   words, is left out. Widths are measured in the font the window draws. Every port and route names
   itself in full on hover and on keyboard focus, and the inspector shows a branch's whole
   conditions.
+- **The main path goes straight down** (`layout.ts`, with no layout library): each step's main next
+  step is right below it, the good outcome first, and the steps off that path stand in columns
+  beside it. Routes run between the rows and the columns, never over a step. The routes a step takes
+  back to itself are a ↻ on it, with their outcomes on hover and focus. The routes to the end share
+  one lane with one label per outcome; only the main path goes to the end by itself.
+- **A route's colour is what it means**, the same for every source (`tones.ts`): the good path
+  (pass, approved, next) green, a failure or a refusal red, doing it again purple, a limit that was
+  reached (exhausted, timeout) amber, and one way of several, such as a case, blue. The words stay:
+  no meaning is in the colour alone.
 - **A step shows less as it gets smaller:** everything; its name with what fits beside it; its name
-  only; then a plain shape in the colour of its kind, with its name on hover and focus. A flow too
+  only; then a plain shape in the colour of its kind, with its name on hover and focus. The end does
+  the same. A flow too
   long to read in one window is an overview, and zooming in gives the words back.
 - **Every port has its own area to press**, never wider than halfway to the next one. Where that is
   too small to hit, the port takes no drag and says so: the person zooms in, or uses the inspector.
@@ -134,14 +144,23 @@ One checkout holds the definitions of every source. `flows.json` at its root mak
 
 **Checkouts.** The person chooses the flows checkout once. Each source also has a product checkout,
 used only for its schema, catalog and runner; without one the bundled copies are used and the stub
-banner says so. The host confines both the same way, and a write names the checkout the flow was
-opened from, so it can never land in another one.
+banner says so. The host confines both the same way. A write names the checkout and the file the
+flow was opened from, and the host refuses it when either is no longer what that id and version
+stand for, as after a change of `flows.json`. So it can never land in another checkout or file.
+
+**Open drafts** are kept per version, also several of one flow: each is listed under its flow until
+it is saved, and a save never takes the version of another open one.
 
 **What is published** is what `origin/main` has; there is no lock file. The host asks git, with
 fixed arguments, no shell and a time limit (`published.rs`), and reads the last fetched state: it
 does not fetch.
 
-- A published version is read-only in the app, and the host refuses to write it.
+- A published version is read-only in the app, and the host refuses to write it. It looks again at
+  the revision just before it replaces a file, so a fetch in between is noticed. When a draft's
+  version has been published meanwhile, the app offers to save the draft as a new version.
+- What a version is compared with is its text in git at that revision, not the file in the checkout,
+  which may be changed or missing. It is read as stored: no filter, textconv or hook of the checkout
+  runs, and nothing is fetched.
 - **New version** copies the text into a new file, at the smallest version that the changes since
   the newest published one allow, above every version there is. As the changes grow, a note says
   when a larger bump is needed, and raises it on a click. In a pack this covers the pack's version
@@ -153,7 +172,8 @@ does not fetch.
 
 **The old folders.** `legacy.rs` still knows where Desktop and Lite kept their definitions in the
 product checkouts. A source uses its old folder only when no flows checkout is chosen or that has no
-flows for it, and the sidebar says which one is in use. Delete that module when every source has
+flows for it, and the sidebar says which one is in use. Lite's old pre-releases (`1.2.0-rc.1`) open
+there, by Lite's own version rules; the flows checkout has none. Delete that module when every source has
 moved.
 
 ## Versions
@@ -246,8 +266,8 @@ has `id`, `title`, `level`, `mutating`, `inputs`, `outcomes`, `roles` and
   2020-12 says. Formats are checked, which Ajv does only with a plugin.
 - A parameter without a default gets its value when the flow starts. The step's other parameters are
   still checked; only what could depend on the unknown value is left out.
-- The host writes a flow only to the checkout it was opened from. The page names that checkout with
-  each write, and the host refuses when it has another one by then. While the checkout is being
+- The host writes a flow only to the checkout and the file it was opened from. The page names both
+  with each write, and the host refuses when it has another one by then. While the checkout is being
   changed nothing can be edited or saved.
 - The command line still uses the bundled copies.
 
@@ -324,7 +344,7 @@ workflow:
 
 **Lite in the app.** The sidebar lists the packs, and under each its playbooks. The graph and the
 inspector show one playbook; the JSON view, the issues, saving, versions, import and export are the
-pack's. Its contract comes from the `tamma-brain` checkout when one is chosen
+pack's. The issues name the playbook they are in, because saving writes them all. Its contract comes from the `tamma-brain` checkout when one is chosen
 (`liteCheckoutContract`): the schema, the catalog, the two `Cargo.toml` that give the gateway's
 version, and the release manifests as they are in the working tree.
 

@@ -22,6 +22,12 @@ export interface FlowListItem {
   parts: FilePart[];
 }
 
+/** A flow of a file: by its id, and by its place in the list it was picked from. */
+export interface PartAt {
+  id: string;
+  at: number;
+}
+
 const cap = (word: string) => `${word.charAt(0).toUpperCase()}${word.slice(1)}`;
 
 /** One flow of the list, or a pack with its playbooks under it. */
@@ -29,7 +35,7 @@ function FlowRow(props: {
   item: FlowListItem;
   open: boolean;
   openPart: number | null;
-  onOpen: (id: string, part?: number) => void;
+  onOpen: (id: string, part?: PartAt) => void;
 }) {
   const { item: x, open } = props;
   const status = x.isNew ? "new" : x.draft ? "not published" : "";
@@ -64,7 +70,7 @@ function FlowRow(props: {
                 type="button"
                 className={open && props.openPart === i ? "part-item open" : "part-item"}
                 aria-current={open && props.openPart === i ? "true" : undefined}
-                onClick={() => props.onOpen(x.id, i)}
+                onClick={() => props.onOpen(x.id, { id: p.id, at: i })}
                 title={p.title}
                 data-testid={`part-${p.id}`}
               >
@@ -95,7 +101,7 @@ export function Sidebar(props: {
   /** Nothing here can be used for now. */
   inert?: boolean;
   onChangeCheckout: (what: CheckoutOf) => void;
-  onOpen: (id: string, part?: number) => void;
+  onOpen: (id: string, part?: PartAt) => void;
   // biome-ignore lint/suspicious/noExplicitAny: any source's document
   store: EditorStore<any> | null;
   hidden?: boolean;

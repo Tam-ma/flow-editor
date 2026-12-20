@@ -160,6 +160,7 @@ export function liteAdapter(
         concerns(doc, i, at),
       );
     },
+    validateWhole: (text, ctx) => inOrder([...broken, ...wholePack(text, ctx, which)]),
     readsVersion: (version) => parseLiteVersion(version) !== null,
     editor: liteEditor(which, catalog),
     versions: liteVersions,
@@ -226,15 +227,15 @@ function packIssues(text: string, ctx: ValidationContext): LocatedIssue[] {
   if (parsed.doc === null) return parsed.issues.map(place);
   const doc = parsed.doc;
   const { shipped: _, ...rest } = ctx;
+  const found = checkPack(doc, rest);
   // The pack as a whole, whatever of it makes a graph; each workflow's own issues come below.
-  const issues = [
-    ...parsed.issues,
-    ...checkPack(doc, rest).filter((i) => concerns(doc, i, -1)),
-  ].map(place);
+  const issues = [...parsed.issues, ...found.filter((i) => concerns(doc, i, -1))].map(place);
   for (const { index } of workflowsOf(doc)) {
+    // Read and checked once for them all.
     const adapter: SourceAdapter<LitePack> = {
       ...liteAdapter(index),
-      validateSource: (d, c) => checkPack(d, c).filter((i) => concerns(d, i, index)),
+      parse: () => ({ doc, issues: parsed.issues }),
+      validateSource: () => found.filter((i) => concerns(doc, i, index)),
     };
     issues.push(...validateText(adapter, text, rest).issues);
   }
@@ -244,6 +245,18 @@ function packIssues(text: string, ctx: ValidationContext): LocatedIssue[] {
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
+  });
+}
+
+/** {@link validatePack} as workflow `which` shows it: another workflow's issue is at no step. */
+function wholePack(text: string, ctx: ValidationContext, which: WorkflowSelector): LocatedIssue[] {
+  const issues = validatePack(text, ctx);
+  const own = selectWorkflow(liteAdapter(0).parse(text).doc, which)?.index;
+  return issues.map((i) => {
+    const at = /^\/workflows\/(\d+)(\/|$)/.exec(i.pointer ?? "")?.[1];
+    if (at === undefined || Number(at) === own) return i;
+    const { nodeId: _, ...rest } = i;
+    return rest;
   });
 }
 
