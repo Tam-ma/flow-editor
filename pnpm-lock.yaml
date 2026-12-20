@@ -69,6 +69,9 @@ importers:
       '@flow-editor/core':
         specifier: workspace:*
         version: link:../core
+      '@flow-editor/source-brain':
+        specifier: workspace:*
+        version: link:../source-brain
       '@flow-editor/source-desktop':
         specifier: workspace:*
         version: link:../source-desktop
@@ -94,6 +97,12 @@ importers:
       ajv:
         specifier: 8.20.0
         version: 8.20.0
+
+  packages/source-brain:
+    dependencies:
+      '@flow-editor/core':
+        specifier: workspace:*
+        version: link:../core
 
   packages/source-desktop:
     dependencies:

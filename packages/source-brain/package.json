@@ -1,0 +1,8 @@
+{
+  "name": "@flow-editor/source-brain",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./src/index.ts", "./node": "./src/node.ts" },
+  "dependencies": { "@flow-editor/core": "workspace:*" }
+}
