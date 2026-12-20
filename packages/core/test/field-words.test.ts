@@ -6,6 +6,8 @@ import {
   END,
   fieldTitle,
   fieldValue,
+  inFieldWords,
+  namesShown,
   rawWords,
 } from "../src/index.ts";
 import { catalog, graph, next, node } from "./helpers.ts";
@@ -88,5 +90,67 @@ describe("the words for a field in a problem", () => {
     expect(rawWords("Wait time limit, 3 days, is longer than the run time limit, 2 hours")).toEqual(
       [],
     );
+  });
+});
+
+describe("the names a problem shows", () => {
+  const doc = {
+    stage_id: "look_around",
+    template: "Read {{issue.body}} first",
+    action: "repos.find",
+    limits: { wait_ttl_ms: 1000 },
+  };
+  const schema = { properties: { stage_id: {}, template_file: {}, format: {} }, required: ["kind"] };
+
+  it("are the file's own names, with dots or in capitals, and a field's name in quotes", () => {
+    expect(namesShown("step look_around has both template and template_file", doc, schema)).toEqual(
+      ["template_file"],
+    );
+    expect(namesShown("takes a variable and does not say which (value.id)", doc)).toEqual([
+      "value.id",
+    ]);
+    expect(namesShown("does not say which flow it starts (CALLEE)", doc)).toEqual(["(CALLEE)"]);
+    expect(namesShown('set "format": 2', doc, schema)).toEqual(['"format"']);
+    expect(namesShown('missing field "kind"', doc, schema)).toEqual(['"kind"']);
+    expect(namesShown("Wait time limit, 1500 ms, is too short", doc)).toEqual(["1500 ms"]);
+  });
+
+  it("leave out what the file holds as a value, what is quoted as one, and template words", () => {
+    expect(namesShown("step look_around runs repos.find", doc, schema)).toEqual([]);
+    expect(namesShown('write it as ">=2", or one of "desktop", "saas"', doc, schema)).toEqual([]);
+    expect(namesShown("{{issue.body}} is filled by nothing: use {{prior.status_line}}", doc)).toEqual(
+      [],
+    );
+  });
+});
+
+describe("a problem the schema finds, in the field's words", () => {
+  const worded = (message: string, pointer = "/stages/0") =>
+    inFieldWords({ code: "schema", severity: "error", message, pointer }).message;
+
+  it("names a field by its title", () => {
+    expect(worded('missing field "stage_id"')).toBe("Stage id is missing");
+    expect(worded('unknown field "template_file"')).toBe("Template file is not a field here");
+    expect(worded("must have property on_fail when property on_pass is present")).toBe(
+      "On fail must be given with On pass",
+    );
+    expect(worded("must have properties gate_id, max_turns when property type is present")).toBe(
+      "Gate id and Max turns must be given with Type",
+    );
+  });
+
+  it("gives a bound in the field's unit, and kinds of value in words", () => {
+    expect(worded("must be >= 1000", "/limits/step_ttl_ms")).toBe("must be at least 1 second");
+    expect(worded("must be <= 86400", "/limits/waitSeconds")).toBe("must be at most 1 day");
+    expect(worded("must be > 0", "/limits/max_steps")).toBe("must be more than 0");
+    expect(worded("must be < 10", "/limits/max_steps")).toBe("must be less than 10");
+    expect(worded("must be integer")).toBe("must be a whole number");
+    expect(worded("must be string,null")).toBe("must be text or nothing");
+    expect(worded("must be one of \"a\", \"b\"")).toBe('must be one of "a", "b"');
+  });
+
+  it("leaves every other problem as it is", () => {
+    const other = { code: "unknown-target" as const, severity: "error" as const, message: "x" };
+    expect(inFieldWords(other)).toBe(other);
   });
 });
