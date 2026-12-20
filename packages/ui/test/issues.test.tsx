@@ -5,15 +5,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { IssuesPanel } from "../src/components/IssuesPanel.tsx";
 
 const graph = {
-  nodes: [{ id: "find", kind: "action", pointer: "/stages/0" }],
+  nodes: [{ id: "scan", kind: "action", pointer: "/stages/0" }],
 } as unknown as FlowGraph;
 
 const issues: LocatedIssue[] = [
   {
     code: "loosened-floor",
     severity: "error",
-    message: "step find's max_depth is 9, above the code ceiling of 6",
-    nodeId: "find",
+    message: "step scan's max_depth is 9, above the code ceiling of 6",
+    nodeId: "scan",
     pointer: "/stages/0/params/max_depth",
     line: 21,
     column: 22,
@@ -44,9 +44,9 @@ describe("the issues panel", () => {
     const rows = screen.getAllByRole("button", { name: /issue/i });
     expect(rows).toHaveLength(3);
     expect(rows[0]?.textContent).toMatch(/loosened-floor/);
-    expect(rows[0]?.textContent).toMatch(/find/);
+    expect(rows[0]?.textContent).toMatch(/scan/);
     expect(rows[0]?.textContent).toMatch(/21:22/);
-    expect(rows[1]?.textContent).toMatch(/find/);
+    expect(rows[1]?.textContent).toMatch(/scan/);
     expect(screen.getByTestId("issue-counts").textContent).toMatch(/2 errors.*1 warning/);
   });
 

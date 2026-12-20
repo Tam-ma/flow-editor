@@ -8,6 +8,7 @@
     "allow-load-settings",
     "allow-check-checkout",
     "allow-set-checkout",
+    "allow-save-panels",
     "allow-read-contract",
     "allow-list-flows",
     "allow-flow-path",

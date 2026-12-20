@@ -13,7 +13,15 @@ import {
 import { useId, useState } from "react";
 import type { EditorStore } from "../store.ts";
 import { useEditorState } from "../useStore.ts";
-import { Field, IdInput, JsonInput, ListInput, NumberInput, TextInput } from "./controls.tsx";
+import {
+  ConditionInput,
+  Field,
+  IdInput,
+  JsonInput,
+  ListInput,
+  NumberInput,
+  TextInput,
+} from "./controls.tsx";
 import { KindBadge } from "./kinds.tsx";
 import { FloorNote, ParamsForm } from "./ParamsForm.tsx";
 
@@ -64,7 +72,6 @@ export function Inspector(props: InspectorProps) {
             doc={state.doc}
             graph={state.graph}
             issues={state.issues}
-            error={state.error}
           />
         ) : (
           <FlowPanel {...props} doc={state.doc} graph={state.graph} />
@@ -97,7 +104,6 @@ function StepInspector(
     step: Record<string, unknown>;
     graph: FlowGraph | null;
     issues: LocatedIssue[];
-    error: string | null;
   },
 ) {
   const { store, editor, id, doc } = props;
@@ -142,11 +148,6 @@ function StepInspector(
           Remove
         </button>
       </div>
-      {props.error ? (
-        <div className="error-note" role="alert">
-          {props.error}
-        </div>
-      ) : null}
       <StepIssues issues={mine} />
       <Field id={`${base}-id`} label="Id" hint="renaming updates every route to it">
         <IdInput id={`${base}-id`} value={id} onCommit={(to) => store.renameStep(id, to.trim())} />
@@ -233,6 +234,18 @@ function StepFieldEditor(
             value={str(value)}
             multiline={c.multiline}
             placeholder={c.placeholder}
+            optional={!field.required}
+            onChange={(v) => set(v)}
+          />
+        </Field>
+      );
+    case "condition":
+      return (
+        <Field id={fid} label={field.label} hint={field.hint}>
+          <ConditionInput
+            id={fid}
+            value={str(value)}
+            placeholder="condition"
             optional={!field.required}
             onChange={(v) => set(v)}
           />
@@ -350,11 +363,10 @@ function StepFieldEditor(
             return (
               // biome-ignore lint/suspicious/noArrayIndexKey: cases are positional
               <div key={i} className="case-row">
-                <TextInput
+                <ConditionInput
                   id={`${fid}-${i}-when`}
                   label={`case ${i + 1} when`}
                   value={str(cs.when)}
-                  mono
                   placeholder="condition"
                   onChange={(v) => edit(i, { when: v ?? "" })}
                 />

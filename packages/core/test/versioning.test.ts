@@ -4,8 +4,8 @@ import { catalog, graph, next, node } from "./helpers.ts";
 
 const base = () =>
   graph(
-    [node("find", { params: { max_depth: 3 } }), node("report", { action: "repos.report" })],
-    [next("find", "report"), next("report", END)],
+    [node("scan", { params: { max_depth: 3 } }), node("share", { action: "repos.report" })],
+    [next("scan", "share"), next("share", END)],
     { params: { depth: { type: "integer", default: 3 } }, triggers: ["person-request"] },
   );
 
@@ -14,7 +14,7 @@ describe("contractOf", () => {
     const c = contractOf(base(), catalog);
     expect(c.inputs).toEqual({ depth: { type: "integer", required: false } });
     expect([...c.outcomes].sort()).toEqual(["changed", "failed", "unchanged"]);
-    expect(c.steps).toEqual({ find: "action:repos.find", report: "action:repos.report" });
+    expect(c.steps).toEqual({ scan: "action:repos.find", share: "action:repos.report" });
     expect(c.triggers).toEqual(["person-request"]);
   });
 });
@@ -51,7 +51,7 @@ describe("requiredBump", () => {
     renamed.nodes[0]!.id = "search";
     const r = requiredBump(a, canon(a), renamed, canon(renamed), catalog);
     expect(r.bump).toBe("major");
-    expect(r.reasons.join(" ")).toContain("find");
+    expect(r.reasons.join(" ")).toContain("scan");
 
     const required = base();
     required.params.must = { type: "string" };

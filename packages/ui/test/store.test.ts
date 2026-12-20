@@ -10,14 +10,14 @@ const fixture = (name: string) =>
     fileURLToPath(new URL(`../../source-desktop/fixtures/flows/${name}`, import.meta.url)),
     "utf8",
   );
-const discover = fixture("project.repos.discover/1.0.0.json");
-const sample = fixture("project.review.sample/1.2.0.json");
+const listing = fixture("sample.repos.list/1.0.0.json");
+const sample = fixture("sample.review/1.2.0.json");
 
-function make(text = discover, clock = { now: 0 }) {
+function make(text = listing, clock = { now: 0 }) {
   const store = new EditorStore({
     adapter: desktopAdapter,
     catalog: desktopCatalog,
-    knownFlows: new Map([["project.repos.discover", ["1.0.0"]]]),
+    knownFlows: new Map([["sample.repos.list", ["1.0.0"]]]),
     // The format-2 sample needs the assumed engine 2.
     engine: 2,
     now: () => clock.now,
@@ -32,8 +32,8 @@ const stage = (doc: unknown, id: string) =>
 describe("opening a flow", () => {
   it("derives the document, graph and issues from the text", () => {
     const { s } = make();
-    expect(s().text).toBe(discover);
-    expect(s().graph?.nodes.map((n) => n.id)).toEqual(["find", "record", "report"]);
+    expect(s().text).toBe(listing);
+    expect(s().graph?.nodes.map((n) => n.id)).toEqual(["scan", "note", "share"]);
     expect(s().issues).toEqual([]);
     expect(s().stale).toBe(false);
     expect(s().dirty).toBe(false);
@@ -41,12 +41,12 @@ describe("opening a flow", () => {
   });
 
   it("keeps a CRLF file's line endings and BOM for writing, and edits on LF text", () => {
-    const crlf = `\ufeff${discover.replaceAll("\n", "\r\n")}`;
+    const crlf = `\ufeff${listing.replaceAll("\n", "\r\n")}`;
     const { store, s } = make(crlf);
-    expect(s().text).toBe(discover);
+    expect(s().text).toBe(listing);
     expect(s().dirty).toBe(false);
     expect(store.fileText()).toBe(crlf);
-    store.setStepField("find", ["params", "max_depth"], 2);
+    store.setStepField("scan", ["params", "max_depth"], 2);
     const out = store.fileText();
     expect(out.charCodeAt(0)).toBe(0xfeff);
     expect(out).toContain('"max_depth": 2,\r\n');
@@ -54,15 +54,15 @@ describe("opening a flow", () => {
   });
 
   it("writes the original bytes back when the document is unchanged", () => {
-    const odd = discover.replace('"version": "1.0.0"', '"version":   "1.0.0"');
+    const odd = listing.replace('"version": "1.0.0"', '"version":   "1.0.0"');
     const { store } = make(odd);
-    store.setStepField("find", ["params", "max_depth"], 2);
-    store.setStepField("find", ["params", "max_depth"], 3);
+    store.setStepField("scan", ["params", "max_depth"], 2);
+    store.setStepField("scan", ["params", "max_depth"], 1);
     expect(store.fileText()).toBe(odd);
   });
 
   it("writes typed text as typed, in the file's line endings", () => {
-    const { store, s } = make(discover.replaceAll("\n", "\r\n"));
+    const { store, s } = make(listing.replaceAll("\n", "\r\n"));
     store.setText(s().text.replace('"title": "', '"title":  "X'));
     expect(store.fileText()).toContain('"title":  "X');
     expect(store.fileText()).toContain("\r\n");
@@ -76,7 +76,7 @@ describe("opening a flow", () => {
 
   it("marks a new file dirty until saved", () => {
     const { store, s } = make();
-    store.open({ path: "/c/flows/y.json", text: discover, isNew: true });
+    store.open({ path: "/c/flows/y.json", text: listing, isNew: true });
     expect(s().dirty).toBe(true);
     store.markSaved(store.savePoint());
     expect(s().dirty).toBe(false);
@@ -87,7 +87,7 @@ describe("opening a flow", () => {
 describe("edits", () => {
   it("set a parameter and rewrite the JSON", () => {
     const { store, s } = make();
-    store.setStepField("find", ["params", "max_depth"], 5);
+    store.setStepField("scan", ["params", "max_depth"], 5);
     expect(s().text).toContain('"max_depth": 5');
     expect(s().dirty).toBe(true);
     expect(s().issues).toEqual([]);
@@ -95,9 +95,9 @@ describe("edits", () => {
 
   it("show a loosened floor at once", () => {
     const { store, s } = make();
-    store.setStepField("find", ["params", "max_depth"], 9);
+    store.setStepField("scan", ["params", "max_depth"], 9);
     const issue = s().issues.find((i) => i.code === "loosened-floor");
-    expect(issue).toMatchObject({ nodeId: "find", pointer: "/stages/0/params/max_depth" });
+    expect(issue).toMatchObject({ nodeId: "scan", pointer: "/stages/0/params/max_depth" });
     expect(issue?.line).toBe(
       s()
         .text.split("\n")
@@ -107,35 +107,35 @@ describe("edits", () => {
 
   it("add a step of a kind after the selected one, and select it", () => {
     const { store, s } = make();
-    store.select("find");
+    store.select("scan");
     store.addStep("action");
-    expect(ids(s().doc)).toEqual(["find", "action_1", "record", "report"]);
+    expect(ids(s().doc)).toEqual(["scan", "action_1", "note", "share"]);
     expect(s().selected).toBe("action_1");
     store.select(null);
     store.addStep("action");
-    expect(ids(s().doc)).toEqual(["find", "action_1", "record", "report", "action_2"]);
+    expect(ids(s().doc)).toEqual(["scan", "action_1", "note", "share", "action_2"]);
   });
 
   it("remove, reorder and rename steps", () => {
     const { store, s } = make();
-    store.select("record");
-    store.removeStep("record");
-    expect(ids(s().doc)).toEqual(["find", "report"]);
+    store.select("note");
+    store.removeStep("note");
+    expect(ids(s().doc)).toEqual(["scan", "share"]);
     expect(s().selected).toBe(null);
-    store.moveStep("report", 0);
-    expect(ids(s().doc)).toEqual(["report", "find"]);
-    store.select("find");
-    store.renameStep("find", "look");
-    expect(ids(s().doc)).toEqual(["report", "look"]);
+    store.moveStep("share", 0);
+    expect(ids(s().doc)).toEqual(["share", "scan"]);
+    store.select("scan");
+    store.renameStep("scan", "look");
+    expect(ids(s().doc)).toEqual(["share", "look"]);
     expect(s().selected).toBe("look");
   });
 
   it("connect a route slot to a step", () => {
     const { store, s } = make(sample);
-    store.connect("find", "on:found", "ask");
-    expect(stage(s().doc, "find").on).toEqual({ failed: "rejected", found: "ask" });
+    store.connect("scan", "on:found", "ask");
+    expect(stage(s().doc, "scan").on).toEqual({ failed: "rejected", found: "ask" });
     expect(s().graph?.edges).toContainEqual({
-      from: "find",
+      from: "scan",
       to: "ask",
       kind: "on",
       label: "found",
@@ -153,7 +153,7 @@ describe("edits", () => {
   it("report an edit that cannot be made, and change nothing", () => {
     const { store, s } = make();
     const before = s().text;
-    expect(store.renameStep("find", "record")).toBe(false);
+    expect(store.renameStep("scan", "note")).toBe(false);
     expect(s().error).toMatch(/already used/);
     expect(s().text).toBe(before);
     expect(s().canUndo).toBe(false);
@@ -163,9 +163,9 @@ describe("edits", () => {
 
   it("make a duplicate under a new id", () => {
     const { store } = make(sample);
-    const text = store.duplicateText("project.review.copy");
+    const text = store.duplicateText("sample.copy");
     const doc = JSON.parse(text) as DesktopDoc;
-    expect(doc.id).toBe("project.review.copy");
+    expect(doc.id).toBe("sample.copy");
     expect(doc.version).toBe("1.0.0");
   });
 });
@@ -176,9 +176,9 @@ describe("undo and redo", () => {
     const texts = [s().text];
     store.addStep("outcome");
     texts.push(s().text);
-    store.moveStep("report", 0);
+    store.moveStep("share", 0);
     texts.push(s().text);
-    store.renameStep("record", "keep");
+    store.renameStep("note", "keep");
     texts.push(s().text);
     store.setField(["title"], "T");
     texts.push(s().text);
@@ -206,38 +206,38 @@ describe("undo and redo", () => {
 
   it("merge quick edits of the same field into one step", () => {
     const { store, s, clock } = make();
-    store.setStepField("find", ["params", "max_depth"], 4, "find.max_depth");
+    store.setStepField("scan", ["params", "max_depth"], 4, "scan.max_depth");
     clock.now = 300;
-    store.setStepField("find", ["params", "max_depth"], 5, "find.max_depth");
+    store.setStepField("scan", ["params", "max_depth"], 5, "scan.max_depth");
     clock.now = 5000;
-    store.setStepField("find", ["params", "max_depth"], 2, "find.max_depth");
+    store.setStepField("scan", ["params", "max_depth"], 2, "scan.max_depth");
     store.undo();
     expect(s().text).toContain('"max_depth": 5');
     store.undo();
-    expect(s().text).toBe(discover);
+    expect(s().text).toBe(listing);
   });
 
   it("restore the selection with the text", () => {
     const { store, s } = make();
-    store.select("record");
-    store.removeStep("record");
+    store.select("note");
+    store.removeStep("note");
     store.undo();
-    expect(s().selected).toBe("record");
+    expect(s().selected).toBe("note");
   });
 });
 
 describe("the JSON text", () => {
   it("re-derives the graph from typed text", () => {
     const { store, s } = make();
-    store.setText(s().text.replace('"stage_id": "record"', '"stage_id": "keep"'));
-    expect(s().graph?.nodes.map((n) => n.id)).toEqual(["find", "keep", "report"]);
+    store.setText(s().text.replace('"stage_id": "note"', '"stage_id": "keep"'));
+    expect(s().graph?.nodes.map((n) => n.id)).toEqual(["scan", "keep", "share"]);
     expect(s().stale).toBe(false);
   });
 
   it("keeps the last good graph while the text does not parse, and shows the error", () => {
     const { store, s } = make();
     const good = s().graph;
-    store.setText(s().text.replace('"stage_id": "record"', '"stage_id": "keep'));
+    store.setText(s().text.replace('"stage_id": "note"', '"stage_id": "keep'));
     expect(s().stale).toBe(true);
     expect(s().graph).toBe(good);
     expect(s().issues).toHaveLength(1);
@@ -245,7 +245,7 @@ describe("the JSON text", () => {
     expect(s().issues[0]?.line).toBeGreaterThan(1);
     store.setText(s().text.replace('"stage_id": "keep', '"stage_id": "keep"'));
     expect(s().stale).toBe(false);
-    expect(s().graph?.nodes.map((n) => n.id)).toEqual(["find", "keep", "report"]);
+    expect(s().graph?.nodes.map((n) => n.id)).toEqual(["scan", "keep", "share"]);
   });
 
   it("refuses structured edits while the text does not parse, keeping the text", () => {
@@ -254,9 +254,9 @@ describe("the JSON text", () => {
     store.setText(broken);
     expect(s().stale).toBe(true);
     expect(store.setField(["title"], "Fixed")).toBe(false);
-    expect(store.setStepField("find", ["title"], "x")).toBe(false);
+    expect(store.setStepField("scan", ["title"], "x")).toBe(false);
     expect(store.addStep("action")).toBe(false);
-    expect(store.removeStep("find")).toBe(false);
+    expect(store.removeStep("scan")).toBe(false);
     expect(s().text).toBe(broken);
     expect(s().stale).toBe(true);
     expect(s().error).toMatch(/does not parse/);
@@ -279,17 +279,17 @@ describe("the JSON text", () => {
 
   it("coalesces typing into one undo step", () => {
     const { store, s, clock } = make();
-    store.setText(`${discover} `);
+    store.setText(`${listing} `);
     clock.now = 200;
-    store.setText(`${discover}  `);
+    store.setText(`${listing}  `);
     store.undo();
-    expect(s().text).toBe(discover);
+    expect(s().text).toBe(listing);
   });
 
   it("keeps the selection only while the step exists", () => {
     const { store, s } = make();
-    store.select("record");
-    store.setText(s().text.replace('"stage_id": "record"', '"stage_id": "keep"'));
+    store.select("note");
+    store.setText(s().text.replace('"stage_id": "note"', '"stage_id": "keep"'));
     expect(s().selected).toBe(null);
   });
 });
@@ -297,10 +297,10 @@ describe("the JSON text", () => {
 describe("issues", () => {
   it("pick an issue: select its step and reveal its line", () => {
     const { store, s } = make();
-    store.setStepField("find", ["params", "max_depth"], 9);
+    store.setStepField("scan", ["params", "max_depth"], 9);
     const issue = s().issues[0]!;
     store.revealIssue(issue);
-    expect(s().selected).toBe("find");
+    expect(s().selected).toBe("scan");
     expect(s().reveal).toMatchObject({ line: issue.line, column: issue.column });
     const seq = s().reveal?.seq ?? 0;
     store.revealIssue(issue);
@@ -310,19 +310,19 @@ describe("issues", () => {
   it("select the step a place in the JSON is inside, and nothing while the text is broken", () => {
     const { store, s } = make();
     store.selectPointer("/stages/1/params/on_gone");
-    expect(s().selected).toBe("record");
+    expect(s().selected).toBe("note");
     store.selectPointer("/title");
-    expect(s().selected).toBe("record");
+    expect(s().selected).toBe("note");
     store.setText(`${s().text}}`);
     store.selectPointer("/stages/0");
-    expect(s().selected).toBe("record");
+    expect(s().selected).toBe("note");
   });
 
   it("check against the engine chosen, and the file's place in the checkout", () => {
     const store = new EditorStore({
       adapter: desktopAdapter,
       catalog: desktopCatalog,
-      file: "crates/tamma-workflows/flows/project.review.sample/1.2.0.json",
+      file: "crates/tamma-workflows/flows/sample.review/1.2.0.json",
     });
     store.open({ path: "/c/x.json", text: sample });
     expect(store.getState().issues.map((i) => i.code)).toEqual(["needs-newer-engine"]);
@@ -343,7 +343,7 @@ describe("issues", () => {
     const { store } = make();
     let calls = 0;
     const off = store.subscribe(() => calls++);
-    store.select("find");
+    store.select("scan");
     store.setField(["title"], "x");
     off();
     store.select(null);
@@ -368,12 +368,12 @@ describe("saving", () => {
 
   it("starts a new undo step after each save", () => {
     const { store, s, clock } = make();
-    store.setText(`${discover} `);
+    store.setText(`${listing} `);
     store.markSaved(store.savePoint());
     clock.now = 100;
-    store.setText(`${discover}  `);
+    store.setText(`${listing}  `);
     store.undo();
-    expect(s().text).toBe(`${discover} `);
+    expect(s().text).toBe(`${listing} `);
   });
 
   it("refuses to save text that does not parse", () => {
@@ -383,20 +383,20 @@ describe("saving", () => {
   });
 
   it("does not reuse the file's bytes when they had duplicate keys", () => {
-    const withDuplicate = discover.replace(
-      '"title": "Find the project\'s repositories",',
-      '"title": "Old title",\n  "title": "Find the project\'s repositories",',
+    const withDuplicate = listing.replace(
+      '"title": "List the sample repositories",',
+      '"title": "Old title",\n  "title": "List the sample repositories",',
     );
-    expect(withDuplicate).not.toBe(discover);
+    expect(withDuplicate).not.toBe(listing);
     const { store } = make(withDuplicate);
     const bytes = store.savePoint().bytes;
     expect(bytes).not.toBe(withDuplicate);
     expect(bytes.match(/"title"/g)).toHaveLength(1);
-    expect(JSON.parse(bytes).title).toBe("Find the project's repositories");
+    expect(JSON.parse(bytes).title).toBe("List the sample repositories");
   });
 
   it("reuses the file's bytes when nothing changed and they parse cleanly", () => {
-    const crlf = discover.replace(/\n/g, "\r\n");
+    const crlf = listing.replace(/\n/g, "\r\n");
     const { store } = make(crlf);
     expect(store.savePoint().bytes).toBe(crlf);
   });
@@ -405,11 +405,11 @@ describe("saving", () => {
     const { store, s } = make();
     store.setField(["version"], "1.1.0");
     expect(s().issues.some((i) => i.code === "path-mismatch")).toBe(false);
-    store.setFile("crates/tamma-workflows/flows/project.repos.discover/1.0.0.json");
+    store.setFile("crates/tamma-workflows/flows/sample.repos.list/1.0.0.json");
     expect(s().issues.some((i) => i.code === "path-mismatch")).toBe(true);
-    store.markSaved(store.savePoint(), "/c/flows/project.repos.discover/1.1.0.json");
-    store.setFile("crates/tamma-workflows/flows/project.repos.discover/1.1.0.json");
-    expect(s().path).toBe("/c/flows/project.repos.discover/1.1.0.json");
+    store.markSaved(store.savePoint(), "/c/flows/sample.repos.list/1.1.0.json");
+    store.setFile("crates/tamma-workflows/flows/sample.repos.list/1.1.0.json");
+    expect(s().path).toBe("/c/flows/sample.repos.list/1.1.0.json");
     expect(s().issues.some((i) => i.code === "path-mismatch")).toBe(false);
   });
 });

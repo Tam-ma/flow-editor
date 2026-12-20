@@ -151,7 +151,7 @@ function stepFields(kind: NodeKind): StepField[] {
           control: { type: "integer", min: 1 },
           required: true,
         },
-        { path: ["until"], label: "Until", control: { type: "text", placeholder: "condition" } },
+        { path: ["until"], label: "Until", control: { type: "condition" } },
         next,
       ];
     case "wait":
