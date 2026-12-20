@@ -357,7 +357,7 @@ export function brainEditor(catalog: ActionCatalog): SourceEditor<BrainFlow> {
     const now = view(next, s);
     if (field === "action" || (field === "type" && name === undefined)) {
       const entry = info.activities.get(String(value));
-      if (!entry) throw new Error(`${String(value)} is not in the activity catalog`);
+      if (!entry) throw new Error(`${String(value)} is not in the list of Brain activities`);
       s.type = entry.type;
       if (s.version !== entry.version) s.version = entry.version;
       return next;
@@ -422,7 +422,7 @@ export function brainEditor(catalog: ActionCatalog): SourceEditor<BrainFlow> {
   /** An activity to start a step of a kind from, with the inputs it cannot do without. */
   function newStep(kind: NodeKind, id: string, cat: ActionCatalog): BrainActivity {
     const entry = [...brainInfo(cat).activities.values()].find((e) => kindOf(e) === kind);
-    if (!entry) throw new Error(`the Brain catalog has no activity for a ${kind} step`);
+    if (!entry) throw new Error(`the list of Brain activities has none for a ${kind} step`);
     const literal = (name: string, value: unknown) => {
       const input = entry.inputs.find((i) => i.name === name);
       return input
@@ -552,7 +552,7 @@ export function brainEditor(catalog: ActionCatalog): SourceEditor<BrainFlow> {
     stepFields(kind): StepField[] {
       return [
         { path: ["name"], label: "Name", control: { type: "text" } },
-        { path: ["action"], label: "Activity", control: { type: "action" }, required: true },
+        { path: ["action"], label: "Action", control: { type: "action" }, required: true },
         {
           path: ["params"],
           label: "Inputs",

@@ -139,7 +139,7 @@ pub fn of(source: &str, flows: Option<&Path>, product: Option<&Path>) -> Result<
     let old = || product.map(old).transpose().map(Option::flatten);
     let Some(flows) = flows else {
         return old()?.ok_or_else(|| {
-            HostError::new(ErrorKind::NotACheckout, "choose the flows checkout first")
+            HostError::new(ErrorKind::NotACheckout, "choose the flows folder first")
         });
     };
     let place = in_flows(source, &Layout::open(flows)?);

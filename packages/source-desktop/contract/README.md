@@ -7,6 +7,6 @@
 The app reads the schemas and the catalog from the configured tamma-desktop checkout
 (`shared-flow.schema.json`, `flow-definition.v2.schema.json` and `flow-catalog.v1.json` in
 `crates/tamma-workflows/flows/`). It uses one of these copies only when the checkout has no such
-file, and then names it in the "stub contract" banner; a file that is there but cannot be used is
+file, and then names it in Settings while a flow it checks is open; a file that is there but cannot be used is
 an error. Tests and `pnpm validate` use these copies, pinned to the commits named above. When #947
 merges or #962 W0 lands, refresh these copies from tamma-desktop main.

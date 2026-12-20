@@ -1,4 +1,10 @@
-import type { ActionCatalog, ContractFile, SourceAdapter, SourceId } from "@flow-editor/core";
+import type {
+  ActionCatalog,
+  ContractFile,
+  OwnCopy,
+  SourceAdapter,
+  SourceId,
+} from "@flow-editor/core";
 import {
   BRAIN_CATALOG_PATH,
   BRAIN_CONTRACT_FILES,
@@ -22,8 +28,10 @@ export interface SourceContract {
   // biome-ignore lint/suspicious/noExplicitAny: each source has its own document type
   adapter(part: number): SourceAdapter<any>;
   catalog: ActionCatalog;
-  /** Names the bundled copies that stand in for files the checkout does not have. */
-  stubNote?: string;
+  /** The files the product's folder does not have, for which the editor's own copies are used. */
+  ownCopies: OwnCopy[];
+  /** No folder of the product is chosen: every file is the editor's own copy. */
+  noFolder?: boolean;
   /** The contract files in the checkout that cannot be used, and why. */
   errors: { file: string; message: string }[];
 }
@@ -106,13 +114,8 @@ export const SOURCES: readonly SourceDef[] = [
     contractFiles: LITE_CONTRACT_FILES,
     judgedBy: { schemas: () => [LITE_SCHEMA_PATH], catalog: LITE_CATALOG_PATH },
     contract(files) {
-      const { catalog, errors, stubNote } = liteCheckoutContract(files);
-      return {
-        adapter: (part) => liteAdapter(part, catalog, errors),
-        catalog,
-        errors,
-        ...(stubNote ? { stubNote } : {}),
-      };
+      const { catalog, errors, ownCopies } = liteCheckoutContract(files);
+      return { adapter: (part) => liteAdapter(part, catalog, errors), catalog, errors, ownCopies };
     },
     head(doc) {
       const o = obj(doc);

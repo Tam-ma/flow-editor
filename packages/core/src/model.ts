@@ -297,6 +297,19 @@ export type ContractFile =
   | { state: "missing"; name: string }
   | { state: "unreadable"; name: string; message: string };
 
+/**
+ * A file of a product's folder that the editor uses its own copy of, as the folder has none. The
+ * flows are then checked by that copy, which the product may not agree with.
+ */
+export interface OwnCopy {
+  /** The file's name in the product's folder. */
+  file: string;
+  /** What it holds, in plain words. */
+  what: string;
+  /** The format of flow it matters to; to every flow when left out. */
+  format?: number;
+}
+
 /** Everything a check may look at besides the document itself. */
 export interface ValidationContext {
   catalog: ActionCatalog;

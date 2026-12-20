@@ -160,7 +160,7 @@ fn built(checkout: &Path, target_dir: Option<OsString>) -> Result<PathBuf, Strin
         (Some((_, file)), _) => Ok(file),
         (None, Some(why)) => Err(why),
         (None, None) => Err(
-            "The checkout's `tamma` is not built. Run `cargo build -p tamma-cli` in it, or choose the program.".into(),
+            "The Desktop folder's `tamma` program is not built. Run `cargo build -p tamma-cli` in it, or choose the program.".into(),
         ),
     }
 }
@@ -1117,7 +1117,7 @@ mod tests {
         fs::remove_dir_all(checkout.join("target")).unwrap();
         symlink(&outside, checkout.join("target")).unwrap();
         let e = built(&checkout, None).unwrap_err();
-        assert!(e.contains("outside the checkout"), "{e}");
+        assert!(e.contains("outside the folder"), "{e}");
         let _ = fs::remove_dir_all(&dir);
     }
 

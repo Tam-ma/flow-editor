@@ -24,7 +24,7 @@ pub struct Layout {
 fn refuse(root: &Path, why: impl std::fmt::Display) -> HostError {
     HostError::new(
         ErrorKind::NotACheckout,
-        format!("{} is not a flows checkout: {why}", root.display()),
+        format!("{} is not a flows folder: {why}", root.display()),
     )
 }
 
@@ -122,7 +122,7 @@ fn inner(source: &str, path: &str) -> Result<PathBuf, HostError> {
     }
     Err(HostError::new(
         ErrorKind::Outside,
-        format!("flows.json puts {source} in {path:?}, which is not a folder inside the checkout"),
+        format!("flows.json puts {source} in {path:?}, which is not a folder inside the flows folder"),
     ))
 }
 

@@ -2,7 +2,7 @@
  * The Lite contract from a checkout's files as the app's host read them: the schema, the catalog,
  * the release manifests and the gateway it builds. The Node side reads the same in `node.ts`.
  */
-import { type ContractFile, jsonOf, readSchema } from "@flow-editor/core";
+import { type ContractFile, jsonOf, type OwnCopy, readSchema } from "@flow-editor/core";
 import { GATEWAY_CRATE, readBuild, WORKSPACE_MANIFEST } from "./build.ts";
 import {
   LITE_CATALOG_PATH,
@@ -31,8 +31,8 @@ export const LITE_CONTRACT_FILES = [
 
 export interface LiteCheckoutContract {
   catalog: LiteActionCatalog;
-  /** Which bundled copies stand in for files the checkout does not have. */
-  stubNote?: string;
+  /** The files the folder does not have, for which the editor's own copies are used. */
+  ownCopies: OwnCopy[];
   /** The files it has that cannot be used. */
   errors: { file: string; message: string }[];
 }
@@ -59,6 +59,12 @@ function readLiteCatalog(text: string): LiteCatalogFile {
   }
   return c as LiteCatalogFile;
 }
+
+/** What the schema and the catalog hold, in plain words. */
+const HOLDS: Record<string, string> = {
+  [LITE_SCHEMA_PATH]: "the rules for packs and their playbooks",
+  [LITE_CATALOG_PATH]: "the list of the kinds of stages a playbook can use",
+};
 
 /**
  * The contract of a checkout, from {@link LITE_CONTRACT_FILES} and its release manifests. The
@@ -97,11 +103,7 @@ export function liteCheckoutContract(files: readonly ContractFile[]): LiteChecko
     return {
       catalog: liteCatalog(pinnedContract),
       errors,
-      ...(missing.length
-        ? {
-            stubNote: `Not in this checkout: ${missing.join(" and ")}. Using the editor's bundled copies of the Lite schema and catalog.`,
-          }
-        : {}),
+      ownCopies: missing.map((file) => ({ file, what: HOLDS[file] ?? file })),
     };
   }
 
@@ -121,7 +123,7 @@ export function liteCheckoutContract(files: readonly ContractFile[]): LiteChecko
     problems.push({
       file: GATEWAY_CRATE,
       message:
-        "the version of the gateway this checkout builds cannot be read, so the gateway a playbook needs cannot be checked",
+        "the version of the gateway this Lite folder builds cannot be read, so the gateway a playbook needs cannot be checked",
     });
   }
   const contract: LiteContract = {
@@ -132,5 +134,5 @@ export function liteCheckoutContract(files: readonly ContractFile[]): LiteChecko
     ...(problems.length ? { releaseProblems: problems } : {}),
     origin: "exported",
   };
-  return { catalog: liteCatalog(contract), errors: [...errors, ...problems] };
+  return { catalog: liteCatalog(contract), errors: [...errors, ...problems], ownCopies: [] };
 }

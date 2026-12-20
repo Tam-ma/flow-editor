@@ -427,7 +427,7 @@ fn whose(shell: &Shell, setup: &Setup) -> Result<String, End> {
             &origin
         };
         return Err(
-            format!("the flows checkout is not a clone of {FLOWS}: its origin is {is}").into(),
+            format!("the flows folder is not a copy of {FLOWS}: it comes from {is}").into(),
         );
     }
     let author = set("author.name")?;

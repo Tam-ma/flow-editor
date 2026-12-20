@@ -1,0 +1,204 @@
+import type { OwnCopy } from "@flow-editor/core";
+import { type EngineChoice, engineLabel } from "../engines.ts";
+import { trapTab } from "../focus.ts";
+import type { CheckoutOf, Listing, Mode, Settings } from "../host.ts";
+import type { SourceDef } from "../sources.ts";
+
+const MODES: [Mode, string][] = [
+  ["system", "As the system"],
+  ["light", "Light"],
+  ["dark", "Dark"],
+];
+
+/** Where the source's flows are read from, in words. */
+function readFrom(source: SourceDef, settings: Settings, listing: Listing | null): string | null {
+  if (!listing) return null;
+  const { place } = listing;
+  const name = source.displayName;
+  if (place.kind === "flows") return `${name} flows are read from ${place.folders.join(" and ")}.`;
+  const why = settings.flows
+    ? `the flows folder has no ${name} flows yet`
+    : "no flows folder is chosen";
+  return `${name} flows are read from the ${name} folder itself, as ${why}.`;
+}
+
+/** The files of the product's folder that the open flow is checked by the editor's own copy of. */
+function OwnCopies(props: { source: SourceDef; copies: OwnCopy[]; noFolder: boolean }) {
+  const { source, copies } = props;
+  if (!copies.length) return null;
+  const name = source.displayName;
+  return (
+    <div className="own-copies" role="note" data-testid="own-copies">
+      <p>
+        {props.noFolder
+          ? `No ${name} folder is chosen, so the open flow is checked by the editor's own copy of:`
+          : `The ${name} folder does not have these files, so the open flow is checked by the editor's own copy of them:`}
+      </p>
+      <ul>
+        {copies.map((c) => (
+          <li key={c.file}>
+            {c.what} (<code>{c.file}</code>)
+          </li>
+        ))}
+      </ul>
+      <p className="muted small">{name} may refuse what passes here.</p>
+    </div>
+  );
+}
+
+/** A folder, in full, with what it is for and a way to choose another. */
+function Folder(props: {
+  id: "flows" | "product";
+  label: string;
+  path: string | undefined;
+  about: string;
+  disabled: boolean;
+  onChange: () => void;
+}) {
+  return (
+    <div className="setting-folder">
+      <div className="setting-row">
+        <span className="setting-label">{props.label}</span>
+        <button
+          type="button"
+          onClick={props.onChange}
+          disabled={props.disabled}
+          aria-label={`${props.path ? "Change" : "Choose"} the ${props.label.toLowerCase()}`}
+          data-testid={`change-${props.id}`}
+        >
+          {props.path ? "Change…" : "Choose…"}
+        </button>
+      </div>
+      <div
+        className={props.path ? "setting-path mono" : "setting-path muted"}
+        data-testid={`${props.id}-path`}
+      >
+        {props.path ?? "Not chosen"}
+      </div>
+      <p className="muted small">{props.about}</p>
+    </div>
+  );
+}
+
+/** The folders, the colours and the engine: what is set once and holds for every flow. */
+export function SettingsDialog(props: {
+  source: SourceDef;
+  settings: Settings | null;
+  listing: Listing | null;
+  /** The editor's own copies that the flow that is open is checked by; none when none is open. */
+  ownCopies: OwnCopy[];
+  /** No folder of the product is chosen. */
+  noFolder: boolean;
+  engines: EngineChoice[];
+  engine: number;
+  onEngine: (v: number) => void;
+  mode: Mode;
+  onMode: (mode: Mode) => void;
+  onChange: (what: CheckoutOf) => void;
+  /** A folder is being changed. */
+  busy: boolean;
+  /** Something else is asked first. */
+  inert?: boolean;
+  onClose: () => void;
+}) {
+  const { source } = props;
+  const settings = props.settings ?? { checkouts: {} };
+  const name = source.displayName;
+  const from = readFrom(source, settings, props.listing);
+  return (
+    <div className="dialog-backdrop" inert={props.inert}>
+      <div
+        className="dialog settings"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="settings-title"
+        onKeyDown={(e) => {
+          trapTab(e);
+          if (e.key !== "Escape" || e.nativeEvent.isComposing) return;
+          e.preventDefault();
+          props.onClose();
+        }}
+      >
+        <h2 id="settings-title">Settings</h2>
+        <section aria-labelledby="settings-folders">
+          <h3 id="settings-folders">Folders</h3>
+          <Folder
+            id="flows"
+            label="Flows folder"
+            path={settings.flows}
+            about="The folder of the flows repository, with its flows.json: the flows of every product are read from it and saved to it."
+            disabled={props.busy}
+            onChange={() => props.onChange("flows")}
+          />
+          <Folder
+            id="product"
+            label={`${name} folder`}
+            path={settings.checkouts[source.id]}
+            about={`${name}'s own repository: its rules for checking flows, and the program that runs them.`}
+            disabled={props.busy}
+            onChange={() => props.onChange(source.id)}
+          />
+          {from ? (
+            <p className="setting-place" data-testid="place" data-kind={props.listing?.place.kind}>
+              {from}
+            </p>
+          ) : null}
+          <OwnCopies source={source} copies={props.ownCopies} noFolder={props.noFolder} />
+        </section>
+        {props.engines.length ? (
+          <section aria-labelledby="settings-engine">
+            <h3 id="settings-engine">Engine</h3>
+            <label className="setting-row" htmlFor="settings-engine-pick">
+              <span className="setting-label">Check flows for</span>
+              <select
+                id="settings-engine-pick"
+                value={props.engine}
+                onChange={(e) => props.onEngine(Number(e.target.value))}
+                data-testid="engine"
+              >
+                {props.engines.map((e) => (
+                  <option key={e.version} value={e.version}>
+                    {engineLabel(e)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <p className="muted small">
+              Flows are checked for what this version of {name}'s engine can run. Pick one that is
+              not released yet to get a flow ready for it.
+            </p>
+          </section>
+        ) : null}
+        <section aria-labelledby="settings-colours">
+          <h3 id="settings-colours">Colours</h3>
+          <label className="setting-row" htmlFor="settings-mode">
+            <span className="setting-label">Light or dark</span>
+            <select
+              id="settings-mode"
+              value={props.mode}
+              onChange={(e) => props.onMode(e.target.value as Mode)}
+              data-testid="mode"
+            >
+              {MODES.map(([m, text]) => (
+                <option key={m} value={m}>
+                  {text}
+                </option>
+              ))}
+            </select>
+          </label>
+        </section>
+        <div className="dialog-actions">
+          <button
+            type="button"
+            className="primary"
+            // biome-ignore lint/a11y/noAutofocus: the dialog is closed from here
+            autoFocus
+            onClick={props.onClose}
+          >
+            Done
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

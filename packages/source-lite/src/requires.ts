@@ -96,7 +96,7 @@ export function checkRequires(
         code: "requires-unverified",
         pack,
         workflow: id,
-        message: `the gateway this checkout builds is not known, so the lowest one with engine ${engine} cannot be worked out`,
+        message: `the gateway this Lite folder builds is not known, so the lowest one with engine ${engine} cannot be worked out`,
         pointer: at("gateway"),
       });
     }

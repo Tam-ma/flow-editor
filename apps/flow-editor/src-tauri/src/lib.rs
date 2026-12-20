@@ -48,7 +48,7 @@ impl Checkouts {
         roots.products.get(source).cloned().ok_or_else(|| {
             HostError::new(
                 ErrorKind::NotACheckout,
-                format!("choose a {source} checkout first"),
+                format!("choose the {} folder first", display_name(source)),
             )
         })
     }
@@ -283,7 +283,7 @@ async fn pick_folder<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>, Ho
     let picked = app
         .dialog()
         .file()
-        .set_title("Choose a checkout")
+        .set_title("Choose a folder")
         .blocking_pick_folder();
     picked
         .map(|p| {
@@ -419,6 +419,14 @@ pub fn run() {
             app.state::<runner::Runner>().stop();
         }
     });
+}
+
+/// A source's name as the window shows it.
+fn display_name(source: &str) -> String {
+    let mut c = source.chars();
+    c.next()
+        .map(|f| f.to_uppercase().chain(c).collect())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]

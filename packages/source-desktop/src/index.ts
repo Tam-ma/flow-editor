@@ -10,6 +10,7 @@ import {
   type Issue,
   joinPointer,
   type NodeKind,
+  type OwnCopy,
   parseJson,
   type SourceAdapter,
   stableStringify,
@@ -410,8 +411,8 @@ export const desktopAdapter = desktopAdapterFor(desktopSchemas);
 export interface DesktopContract {
   adapter: SourceAdapter<DesktopDoc>;
   catalog: ActionCatalog;
-  /** Which bundled copies stand in for files the checkout does not have. */
-  stubNote?: string;
+  /** The files the folder does not have, for which the editor's own copies are used. */
+  ownCopies: OwnCopy[];
   /** The files it has that cannot be used. */
   errors: ContractError[];
 }

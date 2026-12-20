@@ -14,6 +14,7 @@ import {
   type StageRun,
 } from "@flow-editor/runner";
 import { type ReactNode, useEffect, useId, useState } from "react";
+import { engineLabel } from "../engines.ts";
 import type { Host } from "../host.ts";
 import type { EditorStore } from "../store.ts";
 import { useEditorState } from "../useStore.ts";
@@ -32,7 +33,7 @@ import { misfit, useRunSession } from "./useRunSession.ts";
 const MODES: Record<RunMode, { name: string; says: string }> = {
   "dry-run": {
     name: "Dry run",
-    says: "Against a project you choose, with every action stubbed: nothing is changed.",
+    says: "Against a project you choose, with no action done for real: nothing is changed.",
   },
   sandbox: {
     name: "Sandbox",
@@ -175,7 +176,7 @@ function RunnerNote(props: {
         ) : null}
         {status.state === "missing" && status.picked !== undefined ? (
           <button type="button" onClick={() => onPick("checkout")} data-testid="forget-runner">
-            Use the checkout's
+            Use the folder's
           </button>
         ) : null}
       </div>
@@ -279,7 +280,7 @@ function RunForm(
               <button
                 type="button"
                 onClick={() => void session.pickRunner(source, "checkout")}
-                title="Use the program built in the checkout"
+                title="Use the program built in the product folder"
                 data-testid="forget-runner"
               >
                 Reset
@@ -335,7 +336,7 @@ function RunForm(
                 ? `. ${count(recorded.malformed, "line")} of it cannot be read.`
                 : ""}
               {pinned !== undefined && !flow.versions.includes(pinned)
-                ? ` Version ${pinned} is not in this checkout.`
+                ? ` Version ${pinned} is not in this folder.`
                 : ""}
             </p>
           ) : null}
@@ -388,7 +389,7 @@ function RunForm(
           >
             {props.engines.map((e) => (
               <option key={e.version} value={e.version}>
-                {e.version} · {e.note}
+                {engineLabel(e)}
               </option>
             ))}
           </select>

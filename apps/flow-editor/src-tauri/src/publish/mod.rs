@@ -364,7 +364,7 @@ fn flows_of(root: &Path, request: &Request) -> Result<Vec<Flow>, HostError> {
             .find(|(_, path)| *file == format!("{}/{id}/{version}.json", slashed(path)));
         let Some((folder, _)) = folder else {
             return Err(invalid(format!(
-                "{name} is not in a folder of the flows checkout"
+                "{name} is not in a folder of the flows folder"
             )));
         };
         if let Some(why) = hold(folder) {

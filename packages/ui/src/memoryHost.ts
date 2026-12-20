@@ -17,7 +17,7 @@ import {
   type WriteMode,
 } from "./host.ts";
 import { MemoryRunner } from "./run/memoryRunner.ts";
-import { SOURCES } from "./sources.ts";
+import { SOURCES, sourceOf } from "./sources.ts";
 
 /** Each source's old folder in its product checkout, as the Tauri host's `legacy` has them. */
 const OLD_FOLDER: Partial<Record<SourceId, string>> = {
@@ -197,7 +197,7 @@ export class MemoryHost implements Host {
     if (![...this.files.keys()].some((p) => p.startsWith(prefix))) {
       throw new HostError(
         "not-a-checkout",
-        `${root} is not a checkout: it has no ${marker} folder`,
+        `${root} is not the right folder: it has no ${marker} folder`,
       );
     }
     return root;
@@ -205,7 +205,11 @@ export class MemoryHost implements Host {
 
   private root(source: SourceId): string {
     const root = this.roots.get(source);
-    if (!root) throw new HostError("not-a-checkout", `choose a ${source} checkout first`);
+    if (!root)
+      throw new HostError(
+        "not-a-checkout",
+        `choose the ${sourceOf(source).displayName} folder first`,
+      );
     return root;
   }
 
@@ -214,10 +218,7 @@ export class MemoryHost implements Host {
     const root = trimSlashes(folder);
     const text = this.files.get(`${root}/flows.json`);
     if (text === undefined) {
-      throw new HostError(
-        "not-a-checkout",
-        `${root} is not a flows checkout: it has no flows.json`,
-      );
+      throw new HostError("not-a-checkout", `${root} is not a flows folder: it has no flows.json`);
     }
     const json = JSON.parse(text) as {
       layout_version?: unknown;
@@ -245,7 +246,7 @@ export class MemoryHost implements Host {
         : null;
     if (!this.settings.flows) {
       if (old) return old;
-      throw new HostError("not-a-checkout", "choose the flows checkout first");
+      throw new HostError("not-a-checkout", "choose the flows folder first");
     }
     const { root, folders } = this.layout(this.settings.flows);
     const all = [...folders].map(([name, path]) => ({ name, path }));
@@ -486,7 +487,7 @@ export class MemoryHost implements Host {
         },
         published: {
           known: this.published !== null,
-          why: this.published === null ? "git cannot read origin/main of this checkout" : null,
+          why: this.published === null ? "git cannot read what is published" : null,
           revision: this.published === null ? null : this.revision,
         },
         flows,
@@ -555,7 +556,7 @@ export class MemoryHost implements Host {
       if (this.published === null && mode === "replace") {
         throw new HostError(
           "published-unknown",
-          `whether ${id} ${version} is published is unknown: git cannot read origin/main of this checkout`,
+          `whether ${id} ${version} is published is unknown: git cannot read what is published`,
         );
       }
       if (mode === "create" && this.files.has(path)) {

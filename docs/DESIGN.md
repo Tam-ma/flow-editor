@@ -317,8 +317,8 @@ approval level it uses) and `outcome_descriptions`, and the file's
 and the catalog still counts. `inputs`, `outcomes` or `floors` on an action with `callable: false`
 are ignored.
 
-- A file the checkout does not have is replaced by the bundled copy, and the stub banner names
-  exactly those.
+- A file the checkout does not have is replaced by the bundled copy. Settings names exactly
+  those, and only the ones the open flow is checked by; nothing is said on the screen itself.
 - A file that is there but cannot be read, parsed or used (a broken schema, a catalog without what
   the editor needs, a link out of the checkout) is an error: a banner says why, and every flow
   carries a `contract` error. The bundled copy only keeps the views working; it never replaces

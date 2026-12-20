@@ -72,7 +72,7 @@ export function createBrainAdapter(
     (e): Issue => ({
       code: "contract",
       severity: "error",
-      message: `the checkout's ${e.file} cannot be used: ${e.message}`,
+      message: `${e.file} in the Brain folder cannot be used, so the editor's own copy is used: ${e.message}`,
       pointer: "",
     }),
   );

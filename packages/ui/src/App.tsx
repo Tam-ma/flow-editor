@@ -27,9 +27,11 @@ import { Inspector } from "./components/Inspector.tsx";
 import { IssuesPanel, partOf } from "./components/IssuesPanel.tsx";
 import { JsonView } from "./components/JsonView.tsx";
 import { MessageBar, MessageList, PROBLEMS } from "./components/Messages.tsx";
+import { SettingsDialog } from "./components/SettingsDialog.tsx";
 import { type FlowListItem, type PartAt, Sidebar } from "./components/Sidebar.tsx";
 import { AddStepMenu, TopBar, type VersionChoice } from "./components/TopBar.tsx";
 import { versionMessages } from "./components/VersionNotes.tsx";
+import type { EngineChoice } from "./engines.ts";
 import { leaveField, useFocusBack, useFocusInView, writeField } from "./focus.ts";
 import type { View } from "./geometry.ts";
 import {
@@ -154,7 +156,7 @@ export function enginesOf(catalog: ActionCatalog): { version: number; note: stri
     .sort((a, b) => a - b)
     .map((version) => ({
       version,
-      note: version === current ? "current" : version > current ? "assumed" : "older",
+      note: version === current ? "in use today" : version > current ? "not released yet" : "older",
     }));
 }
 
@@ -177,12 +179,7 @@ async function contractOf(host: Host, source: SourceDef): Promise<SourceContract
     if (e instanceof HostError && e.kind === "not-a-checkout") {
       // No product checkout, so no file of it.
       const bundled = source.contract?.([]);
-      return bundled
-        ? {
-            ...bundled,
-            stubNote: `No ${source.displayName} checkout is chosen, so these flows are checked against the editor's bundled copies of its schema and catalog.`,
-          }
-        : null;
+      return bundled ? { ...bundled, noFolder: true } : null;
     }
     const message = failure(e);
     const files = source.contractFiles.map(
@@ -386,7 +383,9 @@ export function App(props: {
 
   /** A dialog of the Versions view. */
   const [dialog, setDialog] = useState<ReactNode>(null);
-  const asking = question !== null || dupOpen || dialog !== null;
+  /** The settings are open: folders, engine and colours. */
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const asking = question !== null || dupOpen || dialog !== null || settingsOpen;
   useFocusBack(asking, "main");
   useFocusInView();
   const askSeq = useRef(0);
@@ -439,7 +438,7 @@ export function App(props: {
       const known = knownOf(s.source);
       const adapter = known?.contract.adapter(s.part);
       if (!known || !adapter?.versions) {
-        throw new Error("the schema and catalog have not been read yet");
+        throw new Error("the rules in the folder have not been read yet");
       }
       const { listing, contract } = known;
       const entry = listing.flows.find((e) => e.id === id);
@@ -662,7 +661,7 @@ export function App(props: {
       } catch (e) {
         if (seq !== openSeq.current || at !== epoch.current) return;
         if (e instanceof HostError && (e.kind === "missing" || e.kind === "checkout-changed")) {
-          error(`${flowId} ${version} is no longer in the checkout`, "open");
+          error(`${flowId} ${version} is no longer in the folder`, "open");
           setListTick((n) => n + 1);
         } else {
           error(`Could not read ${flowId} ${version}: ${failure(e)}`, "open");
@@ -695,7 +694,7 @@ export function App(props: {
       }
       show(s);
     },
-    [host, sourceId, newStore, show, showPart, place, error],
+    [host, sourceId, newStore, show, showPart, place, error, say],
   );
 
   /** The session a flow of the list stands for: the one shown, or else its unsaved one seen last. */
@@ -939,7 +938,7 @@ export function App(props: {
           : `Saved ${to.id} ${to.version}`;
       const doubt =
         context.current.sourceId === s.source && context.current.contract?.errors.length
-          ? "not checked: this checkout's contract cannot be used"
+          ? "not checked: the rules in the folder cannot be read"
           : checked.unread.length
             ? `but whether that version is enough is not certain: ${listed(checked.unread)}`
             : null;
@@ -995,7 +994,7 @@ export function App(props: {
         const why =
           moved === "source"
             ? "another source is shown now"
-            : `the checkout ${locked.current ? "is being" : "was"} changed`;
+            : `the folder ${locked.current ? "is being" : "was"} changed`;
         return `${label} ${why}, so nothing was opened`;
       };
       const over = gone();
@@ -1014,7 +1013,7 @@ export function App(props: {
       const folder =
         opts.folder ?? (there?.versions.length ? undefined : (there?.folder ?? undefined));
       if (there?.versions.some((v) => v.version === version)) {
-        return `${id} ${version} is already in the checkout: give it another id or version first`;
+        return `${id} ${version} is already in the folder: give it another id or version first`;
       }
       let file: FlowVersionFile;
       try {
@@ -1029,7 +1028,7 @@ export function App(props: {
       const { path } = file;
       if (sessions.current.has(path)) return `${id} ${version} is already open`;
       const st = newStore(path, part);
-      if (!st) return `${label}: the checkout's schema and catalog have not been read yet`;
+      if (!st) return `${label}: the rules in the folder have not been read yet`;
       st.open({ path, text, isNew: true });
       const s: Session = {
         source: sourceId,
@@ -1053,7 +1052,7 @@ export function App(props: {
       }
       openSeq.current++;
       show(s);
-      say("add", "ok", `${label} ${id} ${version}: save to write it to the checkout`);
+      say("add", "ok", `${label} ${id} ${version}: save to write it to the folder`);
       return null;
     },
     [host, newStore, place, show, sinceNow, source, sourceId, say],
@@ -1197,7 +1196,7 @@ export function App(props: {
         addNote(dropNotes(all, ["folder", "list", "open", "add", "save"]), {
           about: "folder",
           level: "ok",
-          text: `${name} checkout: ${root}`,
+          text: `${name} folder: ${root}`,
         }),
       );
     },
@@ -1264,6 +1263,11 @@ export function App(props: {
   // Keyboard: the side panels, with or without a flow open.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (isShortcut(e) && e.key === ",") {
+        e.preventDefault();
+        if (!question && !dupOpen && !dialog) setSettingsOpen(true);
+        return;
+      }
       if (!isShortcut(e) || e.key.toLowerCase() !== "b") return;
       // Also from the JSON editor, which must not act on the key itself.
       e.preventDefault();
@@ -1273,7 +1277,7 @@ export function App(props: {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [togglePanel, inVersions]);
+  }, [togglePanel, inVersions, question, dupOpen, dialog]);
 
   // Keyboard: undo, redo, save, delete the selected step. From the moment a flow is drawn: a later
   // effect would let a key pressed at once act on the flow that was here before.
@@ -1449,6 +1453,23 @@ export function App(props: {
   }, [gone, last, showPart]);
 
   const storeError = useStoreError(store);
+  /** The editor's own copies that what is open is checked by. */
+  const ownCopies = (() => {
+    const doc = now?.doc;
+    if (!contract || !open || doc === null || doc === undefined) return [];
+    const by = [...source.judgedBy.schemas(doc), source.judgedBy.catalog];
+    return contract.ownCopies.filter((c) => by.includes(c.file));
+  })();
+  /** A folder that is missing or cannot be read, in a word for the sidebar. */
+  const folderWord = !chosenAny
+    ? settings
+      ? { word: "No flows folder", first: true }
+      : null
+    : notes.some((n) => n.about === "list" && n.level === "error")
+      ? { word: "Flows folder unreadable", first: false }
+      : contract?.errors.length
+        ? { word: `${source.displayName} folder unreadable`, first: false }
+        : null;
   /** All the window has to say now: the most serious shows above the work. */
   const messages: Message[] = [
     ...(contract?.errors.length
@@ -1461,7 +1482,8 @@ export function App(props: {
               <>
                 {contract.errors.map((e) => (
                   <span key={e.file} className="contract-file">
-                    <code>{e.file}</code> in this folder cannot be used: {e.message}
+                    <code>{e.file}</code> in the {source.displayName} folder cannot be used:{" "}
+                    {e.message}
                   </span>
                 ))}
                 <span className="contract-file">
@@ -1479,6 +1501,9 @@ export function App(props: {
           },
         ]
       : []),
+    ...(listing?.problems ?? []).map(
+      (text, i): Message => ({ key: `place ${i}`, level: "warn", testId: "place-problem", text }),
+    ),
     ...(storeError && store
       ? [
           {
@@ -1544,19 +1569,15 @@ export function App(props: {
         inert={!!switching || asking}
         sources={SOURCES}
         active={sourceId}
-        settings={settings}
-        listing={listing}
+        folder={folderWord}
         flows={flowItems}
         openId={open?.flowId ?? null}
         openPart={open?.part ?? null}
         words={source.words}
-        problems={listing?.problems ?? []}
         onSource={showSource}
         loading={loading}
-        onChangeCheckout={(what) => void changeCheckout(what)}
+        onSettings={() => setSettingsOpen(true)}
         onOpen={openFlow}
-        mode={mode ?? "system"}
-        onMode={pickMode}
         store={store}
         hidden={!panels.sidebar}
       />
@@ -1579,9 +1600,6 @@ export function App(props: {
             setDupOpen(true);
           }}
           canImport={!!checkout && !switching}
-          engines={engines}
-          engine={engine}
-          onEngine={setChosen}
           panels={panels}
           onPanel={togglePanel}
           noInspector={inVersions}
@@ -1615,6 +1633,11 @@ export function App(props: {
                     />
                   }
                   messages={messages}
+                  checkedFor={
+                    engine === catalog.engine?.current
+                      ? undefined
+                      : engines.find((e) => e.version === engine)
+                  }
                   versions={
                     open && contract && listing ? (
                       <VersionsView
@@ -1643,15 +1666,34 @@ export function App(props: {
               </div>
             ) : (
               <div className="center-empty">
+                {checkout ? (
+                  <div className="empty-card">
+                    <h2>{`Pick a ${source.words.file}`}</h2>
+                    <p className="muted">
+                      {`Choose a ${source.words.file} on the left to see its graph and JSON. They are read from ${listing?.place.folders.join(" and ")}.`}
+                    </p>
+                  </div>
+                ) : !chosenAny && settings ? (
+                  <div className="empty-card">
+                    <h2>Choose your flows folder</h2>
+                    <p className="muted">
+                      It is the folder of the flows repository, with a flows.json in it. Every flow
+                      is read from it and saved to it.
+                    </p>
+                    <button
+                      type="button"
+                      className="primary"
+                      onClick={() => void changeCheckout("flows")}
+                      disabled={!!switching}
+                      data-testid="choose-flows"
+                    >
+                      Choose folder…
+                    </button>
+                  </div>
+                ) : (
+                  <div />
+                )}
                 <MessageList messages={messages} />
-                <div className="empty-card">
-                  <h2>{checkout ? `Pick a ${source.words.file}` : "Choose the flows checkout"}</h2>
-                  <p className="muted">
-                    {checkout
-                      ? `Choose a ${source.words.file} on the left to see its graph and JSON. Definitions live in ${listing?.place.folders.join(" and ")}.`
-                      : "Pick the folder of the flows repository: it has a flows.json."}
-                  </p>
-                </div>
               </div>
             )}
           </div>
@@ -1752,6 +1794,28 @@ export function App(props: {
           }}
         />
       ) : null}
+      {settingsOpen ? (
+        <SettingsDialog
+          source={source}
+          settings={settings}
+          listing={listing}
+          ownCopies={ownCopies}
+          noFolder={contract?.noFolder ?? false}
+          engines={engines}
+          engine={engine}
+          onEngine={setChosen}
+          mode={mode ?? "system"}
+          onMode={pickMode}
+          onChange={(what) => {
+            // The folder is picked in the system's own dialog; what comes of it shows in the window.
+            setSettingsOpen(false);
+            void changeCheckout(what);
+          }}
+          busy={!!switching}
+          inert={question !== null}
+          onClose={() => setSettingsOpen(false)}
+        />
+      ) : null}
       {dialog}
       {question ? <QuestionDialog key={question.id} question={question} /> : null}
     </div>
@@ -1773,6 +1837,8 @@ function Center(props: {
   versions: ReactNode;
   /** What the window has to say: the first is above the work, the others in the problems list. */
   messages: readonly Message[];
+  /** The engine flows are checked for, when it is not the one in use today. */
+  checkedFor?: EngineChoice;
   /** The run that is going, for where the Run panel is not there. */
   going: ReactNode;
 }) {
@@ -1848,6 +1914,7 @@ function Center(props: {
             stale={state.stale}
             parts={props.parts}
             messages={props.messages}
+            checkedFor={props.checkedFor}
             onPick={(issue) => {
               const at = partOf(props.parts, issue);
               if (at >= 0) props.onPart(at);

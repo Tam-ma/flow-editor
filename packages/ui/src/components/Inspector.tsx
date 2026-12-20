@@ -6,6 +6,7 @@ import {
   type FlowGraph,
   inputFields,
   issueNodeId,
+  issueWords,
   type LocatedIssue,
   requiredEngine,
   type SourceEditor,
@@ -21,6 +22,8 @@ import {
   JsonInput,
   ListInput,
   NumberInput,
+  nameWords,
+  RawName,
   TextInput,
 } from "./controls.tsx";
 import { KindBadge } from "./kinds.tsx";
@@ -106,7 +109,10 @@ function StepIssues(props: { issues: LocatedIssue[] }) {
     <ul className="step-issues">
       {props.issues.map((i) => (
         <li key={`${i.code}:${i.pointer ?? ""}:${i.message}`} className={i.severity}>
-          <span className="code">{i.code}</span> {i.message}
+          <strong className="what" title={i.code}>
+            {issueWords(i)}
+          </strong>{" "}
+          {i.message}
         </li>
       ))}
     </ul>
@@ -515,7 +521,7 @@ function StepFieldEditor(
             current ? (
               <span>{aboutAction(current)}</span>
             ) : (
-              <span className="warn-text">not in the catalog</span>
+              <span className="warn-text">not in the list of actions</span>
             )
           }
         >
@@ -650,8 +656,9 @@ function Limits(props: {
           <Field
             key={name}
             id={`${base}-l-${name}`}
-            label={name}
+            label={nameWords(name)}
             aside={<FloorNote name={name} floor={floor} value={value} />}
+            hint={<RawName name={name} />}
           >
             <NumberInput
               id={`${base}-l-${name}`}
@@ -769,7 +776,11 @@ function FlowPanel(
           onChange={(v) => set(["description"], v)}
         />
       </Field>
-      <Field id={`${base}-version`} label="Version" hint="semver: major.minor.patch">
+      <Field
+        id={`${base}-version`}
+        label="Version"
+        hint="Three numbers, such as 1.4.0: the first for a change that breaks what calls it"
+      >
         <TextInput
           id={`${base}-version`}
           mono

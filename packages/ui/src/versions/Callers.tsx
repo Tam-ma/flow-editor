@@ -139,11 +139,11 @@ export function Callers(props: CallersProps) {
         const { id } = first;
         const entry = listing.flows.find((e) => e.id === id);
         const flow = flows.find((f) => f.source === source && f.id === id);
-        if (!entry || !flow) throw new Error(`${id} is no longer in the checkout`);
+        if (!entry || !flow) throw new Error(`${id} is no longer in the folder`);
         const files = await readVersions(reader, adapter, entry, listing.published);
         // What was read may be of another checkout by now.
         if (since() === "checkout") {
-          throw new Error(`the checkout was changed before ${id} could be`);
+          throw new Error(`the folder was changed before ${id} could be`);
         }
         const behindNow = calls.filter((c) => behind.has(c));
         const next = updateRanges<unknown>({ ...flow, files }, behindNow, version, { catalog });
@@ -232,7 +232,7 @@ export function Callers(props: CallersProps) {
         <p className="v-lead">
           {unread.length
             ? `No call of ${part ?? flowId} was found, but not everything could be read.`
-            : `No flow here calls ${part ?? flowId}. The newest version of every source's flows was read, in the checkout and on its origin/main, and every text that is open.`}
+            : `No flow here calls ${part ?? flowId}. The newest version of every source's flows was read, in the folder and as published, and every text that is open.`}
         </p>
       )}
       {error ? (
@@ -259,7 +259,7 @@ export function Callers(props: CallersProps) {
                     {publishedWords(first.published)}
                   </span>
                 )}
-                {first.away ? <span className="v-tag warn">not in this checkout</span> : null}
+                {first.away ? <span className="v-tag warn">not in this folder</span> : null}
                 <span className="spacer" />
                 {mine.length && !why ? (
                   first.within ? (

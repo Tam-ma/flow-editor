@@ -6,7 +6,15 @@ import {
   inputFields,
 } from "@flow-editor/core";
 import { useId, useMemo } from "react";
-import { Field, JsonInput, LinesInput, NumberInput, TextInput } from "./controls.tsx";
+import {
+  Field,
+  JsonInput,
+  LinesInput,
+  NumberInput,
+  nameWords,
+  RawName,
+  TextInput,
+} from "./controls.tsx";
 
 type Schema = Record<string, unknown>;
 
@@ -141,7 +149,9 @@ function ParamControl(props: {
       }
       return <JsonInput id={id} value={value} onChange={props.onChange} />;
     default:
-      return <JsonInput id={id} value={value} onChange={props.onChange} label={name} />;
+      return (
+        <JsonInput id={id} value={value} onChange={props.onChange} label={titleOf(schema, name)} />
+      );
   }
 }
 
@@ -150,6 +160,10 @@ function ParamControl(props: {
  * and a value that loosens a floor (directly or through a flow parameter's default) is flagged
  * as it is typed.
  */
+/** An input's title: the one its schema gives, or its name in words. */
+const titleOf = (schema: { title?: unknown } | undefined, name: string): string =>
+  typeof schema?.title === "string" && schema.title.trim() ? schema.title : nameWords(name);
+
 export function ParamsForm(props: {
   action: CatalogAction;
   params: Record<string, unknown>;
@@ -178,9 +192,10 @@ export function ParamsForm(props: {
             <Field
               key={name}
               id={id}
-              label={name}
+              label={titleOf(properties[name], name)}
               invalid={!p || (floor ? loosens(floor, resolved) !== null : false)}
               aside={<FloorNote name={name} floor={floor} value={resolved} />}
+              hint={<RawName name={name} />}
             >
               <div className="param-ref" data-testid={`param-ref-${name}`}>
                 <span id={id}>
@@ -204,13 +219,16 @@ export function ParamsForm(props: {
           <Field
             key={name}
             id={id}
-            label={required.has(name) ? name : `${name}`}
+            label={titleOf(properties[name], name)}
             invalid={why !== null}
             aside={<FloorNote name={name} floor={floor} value={raw} />}
             hint={
-              raw === undefined && required.has(name) ? (
-                <span className="warn-text">required: not set</span>
-              ) : undefined
+              <>
+                <RawName name={name} />
+                {raw === undefined && required.has(name) ? (
+                  <span className="warn-text"> · required: not set</span>
+                ) : null}
+              </>
             }
           >
             <ParamControl

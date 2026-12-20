@@ -20,6 +20,34 @@ function useDraft<T>(
   return [draft, setDraft] as const;
 }
 
+/** Short words that are written in capitals. */
+const CAPITALS: Readonly<Record<string, string>> = {
+  json: "JSON",
+  id: "ID",
+  url: "URL",
+  ttl: "TTL",
+};
+
+/** A name as a flow's JSON has it, such as `max_depth` or `stateJson`, in words: "Max depth". */
+export function nameWords(name: string): string {
+  const words = name
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .split(/[_\-\s.]+/)
+    .filter(Boolean)
+    .map((w) => CAPITALS[w.toLowerCase()] ?? w.toLowerCase());
+  const text = words.join(" ");
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) : name;
+}
+
+/** The name the flow's JSON has, under a field that is named in words. */
+export function RawName(props: { name: string }) {
+  return (
+    <span className="raw-name mono" title="The name in the flow's JSON">
+      {props.name}
+    </span>
+  );
+}
+
 export function Field(props: {
   label: string;
   id: string;

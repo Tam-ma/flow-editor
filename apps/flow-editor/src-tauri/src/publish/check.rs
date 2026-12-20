@@ -75,7 +75,7 @@ impl Bench<'_> {
                 .map(|(_, p)| format!("{}/{}/{}.json", slashed(p), c.id, c.version));
             if there.as_ref() != Some(&c.file) {
                 return Err(format!(
-                    "{} is not where main keeps {} flows now: update the checkout",
+                    "{} is not where main keeps {} flows now: update the flows folder",
                     c.file, f.folder
                 )
                 .into());
