@@ -1,15 +1,8 @@
 /** The versions that a publish may take, read and checked. */
-import { useEffect, useState } from "react";
-import {
-  compareSemver,
-  type FlowEntry,
-  type FlowVersionFile,
-  failure,
-  type Host,
-  type Listing,
-} from "../host.ts";
-import { parsed, type SourceContract, type SourceDef } from "../sources.ts";
-import { newest } from "../versions.ts";
+import { useEffect, useRef, useState } from "react";
+import { type FlowEntry, type FlowVersionFile, failure, type Listing } from "../host.ts";
+import type { SourceContract, SourceDef } from "../sources.ts";
+import { type OpenText, type Reader, readVersions } from "../versions/read.ts";
 import { type Candidate, type PublishRules, rulesOf } from "./rules.ts";
 
 /** A version that is not published, as the dialog lists it. */
@@ -27,19 +20,23 @@ export interface PublishSource {
   source: SourceDef;
   contract: SourceContract;
   listing: Listing;
+  reader: Reader;
+  /** The texts of every source that are open and not saved. */
+  drafts: readonly OpenText[];
   /** Whether the file, by its path, is open with changes that are not saved. */
   unsaved(path: string): boolean;
+  /** Lists the flows again, after one was saved here. */
+  onSaved(): void;
 }
 
 async function read(
-  host: Host,
   from: PublishSource,
   rules: PublishRules,
   entry: FlowEntry,
   file: FlowVersionFile,
 ): Promise<Choice> {
-  const { source, listing } = from;
-  const { revision, known, why } = listing.published;
+  const { source, contract, listing, reader } = from;
+  const { known, why } = listing.published;
   const choice: Choice = {
     folder: entry.folder ?? "",
     id: entry.id,
@@ -50,33 +47,18 @@ async function read(
     problems: [],
   };
   try {
-    choice.text = await host.readFlow(source.id, entry.id, file.version, file.file);
-    if (!known || revision === null) {
-      return { ...choice, problems: [`nobody can say what is published: ${why}`] };
+    const files = await readVersions(reader, contract.adapter(0), entry, listing.published);
+    const own = files.find((f) => f.version === file.version);
+    if (own?.text == null) {
+      return { ...choice, problems: [`it cannot be read: ${own?.why ?? "it is gone"}`] };
     }
-    const published = [
-      ...entry.versions.filter((v) => v.published).map((v) => v.version),
-      ...entry.ahead,
-    ].sort(compareSemver);
-    const base = newest(published);
-    const wanted = source.parts ? published : base === undefined ? [] : [base];
-    const texts = new Map(
-      await Promise.all(
-        wanted.map(
-          async (v) =>
-            [v, await host.readPublished(source.id, entry.id, v, revision)] as [string, string],
-        ),
-      ),
-    );
-    const shipped = base === undefined ? undefined : texts.get(base);
+    choice.text = own.text;
+    if (!known) return { ...choice, problems: [`nobody can say what is published: ${why}`] };
     const candidate: Candidate = {
-      id: entry.id,
       version: file.version,
       text: choice.text,
       file: `flows/${entry.id}/${file.version}.json`,
-      published,
-      ...(shipped === undefined ? {} : { base: shipped }),
-      earlier: source.parts ? [...texts.values()].map(parsed) : [],
+      published: files.filter((f) => f.published),
       ...(source.callsFlows
         ? {
             knownFlows: new Map(
@@ -113,26 +95,24 @@ export function draftsOf(listing: Listing, id: string, version: string) {
   return files.sort(([a], [b]) => Number(b.id === id) - Number(a.id === id));
 }
 
-/** The choices, read once when this is first drawn; null until then. */
-export function useChoices(
-  host: Host,
-  from: PublishSource,
-  id: string,
-  version: string,
-): Choice[] | null {
+/** The choices, read again when the flows are listed again; null until they have been read once. */
+export function useChoices(from: PublishSource, id: string, version: string): Choice[] | null {
   const [choices, setChoices] = useState<Choice[] | null>(null);
-  const [start] = useState(from);
+  const now = useRef(from);
+  now.current = from;
+  const { listing } = from;
   useEffect(() => {
     let live = true;
+    const start = { ...now.current, listing };
     const rules = rulesOf(start.source, start.contract);
-    void Promise.all(
-      draftsOf(start.listing, id, version).map(([e, f]) => read(host, start, rules, e, f)),
-    ).then((all) => {
-      if (live) setChoices(all);
-    });
+    void Promise.all(draftsOf(listing, id, version).map(([e, f]) => read(start, rules, e, f))).then(
+      (all) => {
+        if (live) setChoices(all);
+      },
+    );
     return () => {
       live = false;
     };
-  }, [host, start, id, version]);
+  }, [listing, id, version]);
   return choices;
 }

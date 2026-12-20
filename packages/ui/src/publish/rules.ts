@@ -1,25 +1,29 @@
 /**
  * What must be right in a version before anything is run to publish it, and what its changelog
- * note says. The dialog knows only {@link PublishRules}.
+ * note says. The dialog knows only {@link PublishRules}. The rules themselves are the editor's
+ * and the Versions view's: this asks them with what is published, and nothing else.
  */
-import { type ActionCatalog, validateText } from "@flow-editor/core";
-import { checkRequires, type LitePack } from "@flow-editor/source-lite";
-import { compareSemver } from "../host.ts";
-import { parsed, type SourceContract, type SourceDef } from "../sources.ts";
+import { newestFile, type VersionFile, validateText } from "@flow-editor/core";
+import type { SourceContract, SourceDef } from "../sources.ts";
+
+/** A published version, with the text it has on origin/main. */
+// biome-ignore lint/suspicious/noExplicitAny: each source has its own document type
+export interface Shipped extends VersionFile<any> {
+  text: string | null;
+  why?: string;
+}
 
 /** A version, with what it is measured against. */
 export interface Candidate {
-  id: string;
   version: string;
   text: string;
   /** Its place in a layout, for the checks of a path. */
   file?: string;
-  /** Every published version of the flow. */
-  published: string[];
-  /** The text of the newest of them. */
-  base?: string;
-  /** The published versions as documents, for a source whose files hold several flows. */
-  earlier: unknown[];
+  /**
+   * Every published version of the flow. Other drafts do not count: they are not there when this
+   * one is.
+   */
+  published: readonly Shipped[];
   knownFlows?: ReadonlyMap<string, readonly string[]>;
 }
 
@@ -30,57 +34,34 @@ export interface PublishRules {
   note(c: Candidate): string;
 }
 
-const obj = (v: unknown): Record<string, unknown> | undefined =>
-  v !== null && typeof v === "object" && !Array.isArray(v)
-    ? (v as Record<string, unknown>)
-    : undefined;
-const str = (v: unknown) => (typeof v === "string" ? v : "");
-
-/** The playbooks of a pack. */
-const playbooks = (doc: unknown) => {
-  const all = obj(doc)?.workflows;
-  return (Array.isArray(all) ? all : []).map((w) => ({
-    id: str(obj(w)?.workflow_id),
-    version: str(obj(w)?.version),
-    note: str(obj(w)?.changelog).trim(),
-  }));
-};
-
-const key = (w: { id: string; version: string }) => `${w.id}@${w.version}`;
-
-/** The playbooks whose version no published pack has. */
-function changed(c: Candidate) {
-  const before = new Set(c.earlier.flatMap(playbooks).map(key));
-  return { before, now: playbooks(parsed(c.text)).filter((w) => !before.has(key(w))) };
-}
-
-/** What the flows repository asks of each new playbook version, whatever the pack is compared to. */
-function liteProblems(c: Candidate, catalog: ActionCatalog): string[] {
-  const { before, now } = changed(c);
-  const requires = checkRequires(parsed(c.text) as LitePack, before, catalog);
-  return [
-    ...now.filter((w) => w.note === "").map((w) => `${w.id} ${w.version} has no changelog note`),
-    ...requires.map((f) => `${f.workflow}: ${f.message}`),
-  ];
-}
-
 export function rulesOf(source: SourceDef, contract: SourceContract): PublishRules {
   const { catalog } = contract;
-  return {
+  const adapter = contract.adapter(0);
+  const { versions } = adapter;
+  if (!versions) throw new Error(`the versions of ${source.displayName} are not known`);
+  const rules: PublishRules = {
     problems(c) {
-      if (c.published.includes(c.version)) {
+      const { published } = c;
+      if (published.some((f) => f.version === c.version)) {
         return ["it is published already, and never changes: make a new version"];
       }
       const out: string[] = [];
-      const newer = c.published.filter((v) => compareSemver(v, c.version) > 0);
+      const newer = published
+        .map((f) => f.version)
+        .filter((v) => versions.reads(v) && versions.reads(c.version))
+        .filter((v) => versions.compare(v, c.version) > 0);
       if (newer.length) out.push(`${newer.join(", ")} is published, and newer`);
+      for (const f of published) {
+        if (f.doc === null) out.push(`${f.version} is published, and cannot be read: ${f.why}`);
+      }
       for (const e of contract.errors) {
         out.push(`${e.file} of the ${source.displayName} checkout cannot be used: ${e.message}`);
       }
-      const adapter = contract.adapter(0);
+      const base = newestFile(versions, published) as Shipped | undefined;
       const ctx = {
         catalog,
-        ...(c.base === undefined ? {} : { shipped: c.base }),
+        ...(typeof base?.text === "string" ? { shipped: base.text } : {}),
+        published: published.flatMap((f) => (f.doc === null ? [] : [f.doc])),
         ...(c.file === undefined ? {} : { file: c.file }),
         ...(c.knownFlows ? { knownFlows: c.knownFlows } : {}),
       };
@@ -95,18 +76,36 @@ export function rulesOf(source: SourceDef, contract: SourceContract): PublishRul
       } catch (e) {
         out.push(`it cannot be checked: ${e instanceof Error ? e.message : e}`);
       }
-      // Said by the version rules too, unless there is no version to compare with.
-      if (source.id === "lite" && !out.length) out.push(...liteProblems(c, catalog));
+      const { doc } = adapter.parse(c.text);
+      // A pack's version rules ask this of each playbook.
+      const takes = doc !== null && !versions.parts && (versions.takesNote?.(doc) ?? true);
+      if (takes && !rules.note(c)) out.push("it has no changelog note of its own");
       return out;
     },
     note(c) {
-      if (!source.parts) return str(obj(parsed(c.text))?.changelog).trim();
-      const notes = changed(c).now.filter((w) => w.note !== "");
+      const { doc } = adapter.parse(c.text);
+      if (doc === null) return "";
+      const before = c.published.flatMap((f) => (f.doc === null ? [] : [f.doc]));
+      const noteIn = (d: unknown, part?: string) =>
+        (versions.head(d, catalog, part)?.note ?? "").trim();
+      if (!versions.parts) {
+        const base = newestFile(versions, c.published);
+        const note = noteIn(doc);
+        // One that was not changed tells of the version before this one.
+        return base?.doc && noteIn(base.doc) === note ? "" : note;
+      }
+      const notes = versions.parts(doc).flatMap((part) => {
+        const version = versions.versionOf(doc, part);
+        const known = before.some((d) => versions.versionOf(d, part) === version);
+        const text = known ? "" : noteIn(doc, part);
+        return text ? [{ part, text }] : [];
+      });
       const [only] = notes;
-      if (only && notes.length === 1) return only.note;
-      return notes.map((w) => `- ${w.id}: ${w.note}`).join("\n");
+      if (only && notes.length === 1) return only.text;
+      return notes.map((n) => `- ${n.part}: ${n.text}`).join("\n");
     },
   };
+  return rules;
 }
 
 /** What changes, in a line for the title: how the note begins. */

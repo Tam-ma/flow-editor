@@ -1355,6 +1355,13 @@ export function App(props: {
       : entry?.versions.some((v) => v.version === version)
         ? "here"
         : null;
+  const adapter = useMemo(() => contract?.adapter(0), [contract]);
+  const read = open?.versions?.files ?? null;
+  // The texts of every source that are open and not saved.
+  const changed = useSame([...sessions.current.values()].filter((s) => s.store.getState().dirty));
+  const texts = useSame(changed.map((s) => s.store.getState()));
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a draft is made of its store's state
+  const drafts = useMemo(() => changed.map(draftOf), [changed, texts]);
   // Only a file of the flows checkout goes to the flows repository.
   const toPublish =
     open && entry?.folder && !isNew && contract && listing && state
@@ -1363,6 +1370,9 @@ export function App(props: {
             source,
             contract,
             listing,
+            reader,
+            drafts,
+            onSaved: () => setListTick((n) => n + 1),
             unsaved: (path: string) => sessions.current.get(path)?.store.getState().dirty ?? false,
           },
           open: {
@@ -1374,13 +1384,6 @@ export function App(props: {
           },
         }
       : null;
-  const adapter = useMemo(() => contract?.adapter(0), [contract]);
-  const read = open?.versions?.files ?? null;
-  // The texts of every source that are open and not saved.
-  const changed = useSame([...sessions.current.values()].filter((s) => s.store.getState().dirty));
-  const texts = useSame(changed.map((s) => s.store.getState()));
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a draft is made of its store's state
-  const drafts = useMemo(() => changed.map(draftOf), [changed, texts]);
   const openId = open?.flowId;
   const openAt = open?.path;
   const raise = useMemo(() => {

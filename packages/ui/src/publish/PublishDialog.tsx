@@ -3,6 +3,7 @@ import { trapTab } from "../focus.ts";
 import { failure, type Host } from "../host.ts";
 import { type Choice, type PublishSource, useChoices } from "./candidates.ts";
 import type { OtherPull, PublishFailure, PublishInfo, PublishPlan, PublishStep } from "./host.ts";
+import { LeftBehind } from "./LeftBehind.tsx";
 import { ProgressView } from "./ProgressView.tsx";
 import type { PublishedVersion } from "./progress.ts";
 import { summaryOf } from "./rules.ts";
@@ -246,7 +247,7 @@ function Draft(props: {
   onClose: () => void;
 }) {
   const { host, session, from, open } = props;
-  const choices = useChoices(host, from, open.id, open.version);
+  const choices = useChoices(from, open.id, open.version);
   const there = useProgress(host.publisher, [open], false);
   const [info, setInfo] = useState<PublishInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -402,6 +403,12 @@ function Draft(props: {
           })}
         </fieldset>
       ) : null}
+      <LeftBehind
+        host={host}
+        from={from}
+        chosen={chosen}
+        onMade={(file) => setAlso((was) => new Set(was).add(file))}
+      />
       <Others
         of={same.map(({ number, title }) => ({ number, title, sure: true }))}
         onPull={(number) => void host.publisher.open("pull", number).catch(() => {})}
