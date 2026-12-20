@@ -14,9 +14,10 @@ import {
 } from "./flows.ts";
 import {
   act,
+  brainPublished,
   deployFailed,
   deploying,
-  desktopDeployed,
+  desktopPublished,
   findings,
   live,
   liveUnknown,
@@ -1128,9 +1129,23 @@ export const SCENES: Scene[] = [
     says: "Published, and the Desktop app doesn't use it yet: neither an error nor a wait.",
     go: async (page) => {
       await page.goto("/?seed=versions");
-      await act(page, desktopDeployed);
+      await act(page, desktopPublished);
       await page.getByTestId("flow-sample.digest").click();
       await expect(page.getByTestId("flow-id")).toHaveText("sample.digest");
+      await page.getByTestId("publish-open").click();
+      await reach(page, "published");
+    },
+  },
+  {
+    name: "publish-not-used-brain",
+    says: "Published, and Brain's servers don't use it yet: it has no deploy of its own either.",
+    go: async (page) => {
+      await page.goto("/");
+      await act(page, brainPublished);
+      await page.getByTestId("source-brain").click();
+      await page.getByTestId("flow-sample-build").click();
+      await page.getByTestId("version-select").selectOption("1.0.0");
+      await expect(page.getByTestId("flow-version")).toHaveText("v1.0.0");
       await page.getByTestId("publish-open").click();
       await reach(page, "published");
     },

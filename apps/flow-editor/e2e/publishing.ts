@@ -189,8 +189,11 @@ export const live = {
 /** The same, when `flows.json` of `main` could not be read. */
 export const liveUnknown = deployed;
 
-/** The made-up Desktop flow of `?seed=versions` that calls the shared one, published and deployed. */
-export const desktopDeployed = {
+/**
+ * A made-up version that is on `main`, merged with pull request 9, for a product that has no deploy
+ * and does not read the store yet.
+ */
+const onMain = (product: string, path: string) => ({
   answer: {
     main: {
       history: {
@@ -204,7 +207,7 @@ export const desktopDeployed = {
                   url: "https://example.invalid/pull/9",
                   state: "MERGED",
                   mergeCommit: { oid: "c".repeat(40) },
-                  files: { nodes: [{ path: "local/sample.digest/1.1.0.json" }] },
+                  files: { nodes: [{ path }] },
                 },
               ],
             },
@@ -212,36 +215,15 @@ export const desktopDeployed = {
         ],
       },
     },
-    ...Object.fromEntries(
-      ["staging", "production"].map((channel) => [
-        `desktop_${channel}`,
-        {
-          pageInfo: { hasNextPage: false },
-          nodes: [
-            {
-              createdAt: "2026-12-20T10:00:00Z",
-              commitOid: "c".repeat(40),
-              payload: {
-                schema: "tamma.flow-deployment.v1",
-                run_id: 3,
-                run_attempt: 1,
-                target: "desktop",
-                channel,
-                active: { "sample.digest": "1.1.0" },
-              },
-              latestStatus: { state: "SUCCESS" },
-            },
-          ],
-        },
-      ]),
-    ),
-    ...readBy("desktop", false, NOT_READ),
+    ...readBy(product, false, NOT_READ),
   },
-  deployAnswer: {
-    run: { id: 3, run_attempt: 1, status: "completed", conclusion: "success" },
-    report: null,
-  },
-};
+});
+
+/** The made-up Desktop flow of `?seed=versions` that calls the shared one, published. */
+export const desktopPublished = onMain("desktop", "local/sample.digest/1.1.0.json");
+
+/** The made-up Brain flow, published. */
+export const brainPublished = onMain("brain", "brain/sample-build/1.0.0.json");
 
 const FINDING = {
   file: "lite/sample-pack/1.1.1.json",
