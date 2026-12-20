@@ -24,6 +24,14 @@ const flow = (id: string, stages: object[]) => ({
   stages,
 });
 
+/** Draws the window in a font with wide letters, such as Linux may have. */
+export const wideLetters = (page: Page) =>
+  page.addInitScript(() => {
+    document.addEventListener("readystatechange", () =>
+      document.documentElement.style.setProperty("--sans", "Verdana, 'DejaVu Sans', sans-serif"),
+    );
+  });
+
 /** One branch with 14 cases, so that its ports crowd the step's edge. */
 export const crowded = flow("sample.crowded", [
   {

@@ -105,10 +105,15 @@ export function keepInside(v: View, box: Rect, width: number, height: number, pa
   };
 }
 
-/** Whether the whole of a box is in the pane. */
-export const isInside = (v: View, box: Rect, width: number, height: number) => {
-  const at = keepInside(v, box, width, height, 0);
-  return at.x === v.x && at.y === v.y;
+/** Whether the whole of a box is in the pane, at least `clear` pixels from its edges. */
+export const isInside = (v: View, box: Rect, width: number, height: number, clear = 0) => {
+  const [x, y] = [box.x * v.zoom + v.x, box.y * v.zoom + v.y];
+  return (
+    x >= clear &&
+    y >= clear &&
+    x + box.width * v.zoom <= width - clear &&
+    y + box.height * v.zoom <= height - clear
+  );
 };
 
 export interface Port {

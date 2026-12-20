@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
-import { SCENES } from "./scenes.ts";
+import { wideLetters } from "./flows.ts";
+import { SCENES, type Scene } from "./scenes.ts";
 import { faint, hovered, LEAST, type Seen, tooFew } from "./seen.ts";
 
 type Mode = "light" | "dark";
@@ -33,39 +34,62 @@ class Report {
   }
 }
 
-test.describe("everything can be seen, in both modes", () => {
-  for (const scene of SCENES) {
-    test(scene.name, async ({ page }) => {
-      const report = new Report();
-      // The page follows the system while it is open.
-      const change = async (mode: Mode) => {
-        await page.emulateMedia({ colorScheme: mode });
-        await expect(page.locator("html")).toHaveAttribute("data-theme", mode);
-      };
-      await page.emulateMedia({ colorScheme: "light" });
-      await scene.go(page);
-      await change("light");
-      report.add("light", await faint(page));
-      await change("dark");
-      report.add("dark", await faint(page));
-      // The pointer and the focus last, as they move what the scene shows.
-      await report.point(page, "dark");
-      await change("light");
-      await report.point(page, "light");
-      report.add("light", await faint(page, true));
-      await change("dark");
-      report.add("dark", await faint(page, true));
-      expect([...report.lines]).toEqual([]);
+async function measured(page: Page, scene: Scene) {
+  const report = new Report();
+  // The page follows the system while it is open.
+  const change = async (mode: Mode) => {
+    await page.emulateMedia({ colorScheme: mode });
+    await expect(page.locator("html")).toHaveAttribute("data-theme", mode);
+  };
+  await page.emulateMedia({ colorScheme: "light" });
+  await scene.go(page);
+  await change("light");
+  report.add("light", await faint(page));
+  await change("dark");
+  report.add("dark", await faint(page));
+  // The pointer and the focus last, as they move what the scene shows.
+  await report.point(page, "dark");
+  await change("light");
+  await report.point(page, "light");
+  // Nothing is dragged while the keyboard is used.
+  await page.mouse.up();
+  report.add("light", await faint(page, true));
+  await change("dark");
+  report.add("dark", await faint(page, true));
+  expect([...report.lines]).toEqual([]);
 
-      const { least } = report;
-      const enough = Object.fromEntries(
-        Object.entries(least).map(([kind, n]) => [kind, Math.ceil(n * 0.7)]),
-      );
-      const line = `"${scene.name}": ${JSON.stringify(enough)},`;
-      expect(LEAST[scene.name], `add to seen.least.json: ${line}`).toBeDefined();
-      expect(tooFew(scene.name, least), `measured: ${line}`).toEqual([]);
+  const { least } = report;
+  const enough = Object.fromEntries(
+    Object.entries(least).map(([kind, n]) => [kind, Math.ceil(n * 0.7)]),
+  );
+  const line = `"${scene.name}": ${JSON.stringify(enough)},`;
+  expect(LEAST[scene.name], `add to seen.least.json: ${line}`).toBeDefined();
+  expect(tooFew(scene.name, least), `measured: ${line}`).toEqual([]);
+}
+
+test.describe("everything can be seen, in both modes", () => {
+  for (const scene of SCENES) test(scene.name, ({ page }) => measured(page, scene));
+});
+
+/** Scenes with the most that depends on how wide the letters are, which each system has its own. */
+const WIDE = [
+  "graph",
+  "split",
+  "lite-playbook",
+  "lite-step",
+  "versions-compare-graph",
+  "exported",
+  "tip-hover",
+  "new-version",
+  "run-graph",
+];
+
+test.describe("the same in wide letters, as another system may have", () => {
+  for (const scene of SCENES.filter((s) => WIDE.includes(s.name)))
+    test(scene.name, async ({ page }) => {
+      await wideLetters(page);
+      await measured(page, scene);
     });
-  }
 });
 
 test.describe("the colours chosen", () => {

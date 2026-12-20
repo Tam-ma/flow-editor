@@ -60,3 +60,33 @@ export function trapTab(e: KeyboardEvent<HTMLElement>): void {
     (e.shiftKey ? last : first).focus();
   }
 }
+
+/**
+ * Keeps what the keyboard goes to whole in view, with the ring around it. The browser scrolls a
+ * field of several lines only as far as its cursor, and may leave the rest of it cut off.
+ * Under the pointer nothing moves, and the graph and the JSON view follow the focus themselves.
+ */
+export function useFocusInView(): void {
+  useEffect(() => {
+    let byKey = false;
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      byKey = e.key === "Tab";
+    };
+    const onPointer = () => {
+      byKey = false;
+    };
+    const onFocus = ({ target }: FocusEvent) => {
+      if (!byKey || !(target instanceof HTMLElement)) return;
+      if (target.closest(".react-flow, .cm-editor")) return;
+      target.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    };
+    document.addEventListener("keydown", onKey, true);
+    document.addEventListener("pointerdown", onPointer, true);
+    document.addEventListener("focusin", onFocus);
+    return () => {
+      document.removeEventListener("keydown", onKey, true);
+      document.removeEventListener("pointerdown", onPointer, true);
+      document.removeEventListener("focusin", onFocus);
+    };
+  }, []);
+}

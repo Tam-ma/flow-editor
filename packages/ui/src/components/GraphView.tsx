@@ -101,6 +101,9 @@ const MAX_ZOOM = 1.6;
 /** The room kept around a fitted flow, on screen. */
 const PAD = 22;
 
+/** The room that the ring around what has the focus takes. */
+const RING = 5;
+
 function subtitleOf(n: FlowNode, step: Record<string, unknown> | undefined): string {
   switch (n.kind) {
     case "action":
@@ -657,12 +660,12 @@ export function FlowCanvas(props: FlowCanvasProps) {
     else go(view);
   }, [positions, ports, width, height, rf, held, fit, flow]);
 
-  /** Brings a step that is not whole in the pane to its middle. */
+  /** Brings a step that is not whole in the pane, with its ring, to the pane's middle. */
   const bring = (id: string) => {
     const b = positions.get(id);
     if (!b || !width || !height) return;
     const view = held.current ?? rf.getViewport();
-    if (isInside(view, b, width, height)) return;
+    if (isInside(view, b, width, height, RING)) return;
     const { zoom } = view;
     const x = width / 2 - (b.x + b.width / 2) * zoom;
     const y = height / 2 - (b.y + b.height / 2) * zoom;

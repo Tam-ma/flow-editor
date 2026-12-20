@@ -34,10 +34,18 @@ export const tooFew = (scene: string, counted: Record<string, number>) =>
  * something (edges of controls, routes, ports, marks, what is selected or has the focus) at 3:1.
  * What is behind is worked out from the elements under the point, as a person would see them, and
  * what is see-through, or in something that is, is measured as it looks then.
- * With `focus`, each thing the keyboard reaches gets the focus too, and shows it.
+ * With `focus`, each thing the keyboard reaches gets the focus too, as the keyboard gives it: what
+ * is out of view is brought into it, and the whole ring shows.
  */
 export function faint(page: Page, focus = false): Promise<Seen> {
-  return page.evaluate((withFocus) => {
+  return page.evaluate(async (withFocus) => {
+    const frame = () => new Promise((done) => requestAnimationFrame(done));
+    // A graph shows its steps once it has measured them: what it draws is measured then.
+    for (let n = 0; n < 60; n++) {
+      const nodes = [...document.querySelectorAll(".react-flow__node")];
+      if (nodes.every((el) => getComputedStyle(el).visibility !== "hidden")) break;
+      await frame();
+    }
     type Rgba = [number, number, number, number];
     /** A colour, and the element it is drawn by. */
     interface Layer {
@@ -294,6 +302,34 @@ export function faint(page: Page, focus = false): Promise<Seen> {
       for (const part of parts) check(kind, part, 3, inksOf(part), behind(x, y, el, true));
     }
 
+    /**
+     * Whether the names of a step's ports have room, as they are drawn: 10 px on screen at least,
+     * cut at 84, beside each other under the step, and clear of the step's own name.
+     */
+    const haveRoom = (step: Element, names: Element[]) => {
+      if (step.matches(".shape")) return false;
+      const box = step.getBoundingClientRect();
+      const zoom = box.width / (step as HTMLElement).offsetWidth;
+      const size = Math.max(1, zoom);
+      ctx.font = `600 10px ${getComputedStyle(document.body).fontFamily}`;
+      const at = names.map((el) => {
+        const name = (el.getAttribute("aria-label") ?? "").split(": ").slice(1).join(": ");
+        const half = ((Math.min(84, ctx.measureText(name).width) + 12) * size) / 2;
+        const port = el.parentElement?.getBoundingClientRect().left ?? 0;
+        return { left: port - half, right: port + half };
+      });
+      const reach = 18 * zoom;
+      const title = step.querySelector(".step-id") as Element;
+      const words = Number.parseFloat(getComputedStyle(title).fontSize) * 1.3 * zoom;
+      return (
+        at.every((p, i) => p.right < (at[i + 1]?.left ?? Number.POSITIVE_INFINITY)) &&
+        (at[0]?.left ?? 0) >= box.left - reach &&
+        (at.at(-1)?.right ?? 0) <= box.right + reach &&
+        // The step's edge and padding, its name, then the names of its ports.
+        8 * zoom + words + 16 * size <= 78 * zoom
+      );
+    };
+
     // The graph: steps, routes, ports and marks, on the canvas and on a step.
     for (const graph of document.querySelectorAll(".react-flow")) {
       if (!visible(graph)) continue;
@@ -323,8 +359,19 @@ export function faint(page: Page, focus = false): Promise<Seen> {
         check("port", el, 3, [rgba(getComputedStyle(el, "::after").backgroundColor)], both);
       for (const el of seenIn(graph, ".step:not(.shape) .in-handle"))
         check("port", el, 3, [rgba(getComputedStyle(el).backgroundColor)], both);
-      for (const el of seenIn(graph, ".port-label"))
-        check("edge of a port", el, 3, [rgba(getComputedStyle(el).borderTopColor)], both);
+      // How many ports have room for their name depends on the letters: each port counts, by its
+      // name or by the reason why there is only its dot.
+      for (const step of seenIn(graph, ".step")) {
+        const names = seenIn(step, ".port-button");
+        for (const el of names)
+          if (el.matches(".port-label"))
+            check("edge of a port", el, 3, [rgba(getComputedStyle(el).borderTopColor)], both);
+          else {
+            count("edge of a port");
+            if (haveRoom(step, names))
+              tell("edge of a port", el, 0, 3, "no name, though it has room");
+          }
+      }
       for (const el of seenIn(graph, ".breakpoint span")) {
         const s = getComputedStyle(el);
         const set = !!el.closest(".set");
@@ -401,21 +448,61 @@ export function faint(page: Page, focus = false): Promise<Seen> {
         clip({ left: 0, top: 0, right: innerWidth, bottom: innerHeight });
         return [...cut];
       };
+      /** The sides of it that something else lies over, `at` its ring where that is inside. */
+      const covered = (el: Element, part: Element, at: number) => {
+        const r = el.getBoundingClientRect();
+        const inset = Math.max(3, at * (r.width / ((el as HTMLElement).offsetWidth || r.width)));
+        const [x, y] = middle(el);
+        const sides = { left: [r.left + inset, y], top: [x, r.top + inset] } as Record<
+          string,
+          number[]
+        >;
+        Object.assign(sides, { right: [r.right - inset, y], bottom: [x, r.bottom - inset] });
+        return Object.entries(sides).flatMap(([side, [a, b]]) =>
+          shown(part, a as number, b as number) ? [] : [side],
+        );
+      };
+      /** The graph brings what has the focus into view, which takes it a moment. */
+      const settle = async (view: HTMLElement) => {
+        for (let same = 0, was = "", n = 0; same < 5 && n < 60; n++) {
+          await frame();
+          same = view.style.transform === was ? same + 1 : 0;
+          was = view.style.transform;
+        }
+      };
       const before = document.activeElement as HTMLElement | null;
+      // From here on the focus is the keyboard's.
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }));
       const stops = "button, input, select, textarea, summary, [tabindex='0'], .cm-content";
       for (const el of document.querySelectorAll<HTMLElement>(stops)) {
         if (!visible(el) && !el.matches(".mode-pick select")) continue;
         if (el.matches(":disabled") || el.tabIndex < 0) continue;
         (document.activeElement as HTMLElement | null)?.blur();
-        el.focus({ preventScroll: true, focusVisible: true } as FocusOptions);
+        el.focus({ focusVisible: true } as FocusOptions);
         if (document.activeElement !== el) continue;
         const holder = el.closest(".mode-pick, .cm-editor") ?? el;
         const s = getComputedStyle(holder);
-        const [x, y] = middle(holder);
-        if (!shown(holder, x, y)) continue;
         const width = Number.parseFloat(s.outlineWidth);
         const offset = Number.parseFloat(s.outlineOffset);
+        // The dot of a port and the top of the end lie over their own buttons.
+        const part = el.closest(".port, .end-node") ?? holder;
+        const missing = () => {
+          const over = covered(holder, part, -offset);
+          if (!shown(part, ...middle(holder))) return "out of view";
+          const cut = cutOff(holder, offset + width);
+          if (cut.length) return `cut off: ${cut.join(", ")}`;
+          return over.length ? `covered: ${over.join(", ")}` : "";
+        };
+        let wrong = missing();
+        const view = el.closest<HTMLElement>(".react-flow__viewport");
+        if (wrong && view) {
+          await settle(view);
+          wrong = missing();
+        }
+        if (wrong) tell("focus", holder, 0, 3, wrong);
+        if (wrong === "out of view") continue;
         const ring = s.outlineStyle === "solid" && width >= 2;
+        const [x, y] = middle(holder);
         // Inside, the ring is on the element's own fill; outside, on what is around it.
         check(
           "focus",
@@ -424,8 +511,6 @@ export function faint(page: Page, focus = false): Promise<Seen> {
           ring ? [rgba(s.outlineColor)] : [],
           offset < 0 ? behind(x, y, holder, true) : around(holder.closest(".end-node") ?? holder),
         );
-        const cut = cutOff(holder, offset + width);
-        if (cut.length) tell("focus", holder, 0, 3, `cut off: ${cut.join(", ")}`);
       }
       before?.focus?.({ preventScroll: true });
     }
