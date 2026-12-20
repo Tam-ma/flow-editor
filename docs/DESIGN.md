@@ -343,45 +343,68 @@ orders. `packages/runner` (no DOM) holds what differs:
 
 | File | What |
 | --- | --- |
+| `clients/` | one file per source: its field names, its lines for each order, its exit codes, its stand-ins file, and how its lines and flows are known |
 | `events.ts` | reads a JSON line into one event, by the source's own field names |
-| `state.ts` | the state of a run, from its events and the orders sent |
+| `state.ts` | the state of a run, from its events, the orders given and its runner's end |
+| `recording.ts` | reads a recording in batches, so that the window stays usable |
 | `diff.ts` | a replay against its recording, or two versions against each other, step by step |
-| `control.ts` | the line for each order, and what an exit code means |
-| `standins.ts` | stand-in results, their file, and the file each runner takes |
+| `control.ts`, `standins.ts` | the orders and the stand-in results, the same for every source |
 | `runner.ts` | `RunnerHost`, what the app gives the page, and what a runner declares it can do |
 | `simulated.ts` | the simulated runner |
 
-- A runner declares what it supports (`RunnerSupports`): kinds of run, orders, a project, an engine
-  target, stand-in results, its own validation. The panel hides the rest. `validate` has a place in
-  the interface and is not built: Desktop's checks move there with #963.
+- A runner declares what it supports (`RunnerSupports`), for each kind of run: orders, a project,
+  stand-in results and how it takes them, two versions in one run (Brain), and a script of what
+  starts the flow and what it is answered (Brain's sandbox). A request has a type per source:
+  Lite's names the playbook in its pack. The panel hides what a runner does not have. `validate`
+  has a place in the interface and is not built: Desktop's checks move there with #963.
 - A line of a type the editor does not know is shown and changes nothing. One that is not a JSON
   object is shown as unreadable, and the run goes on.
-- The panel asks the runner and waits for its answer: the buttons stay off until the runner confirms
-  a pause, a double click sends one order, and an abort goes ahead of any other.
-- A replay is compared only where the recording says what happened. A step an incomplete recording
-  does not settle is `unknown`, never "same".
+- **A run is over when its runner is gone**, not when the flow says it finished. Until then Abort
+  stays, and a code that does not fit the flow's end is a failure.
+- **A run can be given up from the first moment.** The page takes a place at the host before
+  anything else, and the host looks at it once more, under its lock, when it starts the program.
+  Changing the checkout stops the run and waits for it; so does a run that can no longer be read.
+- **An order counts once it is written.** The host answers after the write. One that fails leaves
+  the state, and the breakpoints, as they last were. Resume and Step are off until the runner
+  confirms a pause, and for 0.4 s more, since the second click of a double click may come after it.
+- **Results belong to the text that ran.** The graph shows them only on the same checkout, flow and
+  text (however it is written) as the version chosen in the panel; otherwise the panel says why not.
+- **A comparison says what it does not know.** A step that a cut-off, partly unreadable or
+  too long run does not settle is `unknown`, and then it reads "Comparison incomplete", never "No
+  difference". Two versions are compared with each other, not by what each one's runner says about
+  the recording. The whole run comes first, the first difference stands out, and steps only one of
+  them reached are quieter, since they mostly follow from it.
 - A source without a runner says so, and why: Desktop names `Tam-ma/tamma-desktop#963`; a runner may
   also be there and not run on this system.
 
 **Stand-in results** make a step report something else than its usual made-up result, to try a
-failure or a "no": an outcome, outputs, or a person's answer, on every visit or visit by visit. Only
-runners that declare them get them. They are saved in a file of the editor's own,
-`flow-editor.stand-ins.v1`, and `toRunnerFile` writes each runner's format: Lite's
-`tamma.flow-receipts.v1` (visit by visit only) and Brain's `--stubs`. A field the file should not
-have is an error, since a typing error would otherwise do nothing. When a stubbed step has no
-declared result, the runner says so (`stub.undeclared`) and the step is marked "not declared".
+failure or a "no". A step's results and a person's answers are lists of their own, each the same on
+every visit or visit by visit. They are saved in a file of the editor's own,
+`flow-editor.stand-ins.v1`, and each client writes its runner's format: Desktop's `--results`
+(`{ "<stageId>": { "outcome", "output" } }`, one whole result for each step, for a dry run only),
+Lite's `tamma.flow-receipts.v1` (visit by visit only) and Brain's `--stubs`. A field the file should
+not have is an error, since a typing error would otherwise do nothing, and outputs that are not a
+JSON object are neither run nor saved. When a stubbed step has no declared result, the runner says
+so (`stub.undeclared`) and the step is marked "not declared".
 
 **The simulated runner** acts out a flow with made-up outcomes, so that the panel can be built and
-tested before a source has a runner. It is never taken for a real one: every line it writes has
-`"simulated": true` and the schema `flow-editor.simulated-run.v1`, and the panel carries a banner for
-as long as such a run, or a recording of one, is shown. The browser build and the tests use it. In
-the app it exists only in a development build started with `FLOW_EDITOR_SIMULATED_RUNNER=1`; a
-release build has no code for it.
+tested before a source has a runner. It is never taken for a real one: the host says that a run is
+simulated when it starts it, every line has `"simulated": true` and the schema
+`flow-editor.simulated-run.v1`, and both the panel and the graph say so wherever such results, or a
+recording of them, are shown. The browser build and the tests use it. It is part of the page, so a
+release build's files have it too, but only the in-memory host of the browser build calls it: in the
+app every run goes through the host, which starts it only in a development build with
+`FLOW_EDITOR_SIMULATED_RUNNER=1`.
 
 **The host starts the program, and the page cannot say which.**
 
-- The program is fixed per source and found in its product checkout. The arguments are a list the
-  host makes; there is no shell. Only order lines go to its stdin.
+- The program is the newest `tamma` in `debug` or `release` of the product checkout's `target`
+  folder, or of `CARGO_TARGET_DIR`. It must be a regular file that can be run, reached through no
+  link. The owner may pick another in a file dialog; the host keeps its path, and the page only
+  gets to show it. Either one is a runner when `tamma flow --version` ends with 0.
+- The program gets PATH, HOME and TMPDIR of the editor's environment (on Windows PATH, USERPROFILE,
+  LOCALAPPDATA, TEMP and SYSTEMROOT) and nothing else, so no credentials.
+- The arguments are a list the host makes; there is no shell. Only order lines go to its stdin.
 - The definition goes into a temp file, so unsaved edits run. The run's folder is private to the user
   and removed with the run.
 - A dry run's project and a replay's recording are picked in a dialog. The page gets an id for the
@@ -392,13 +415,19 @@ release build has no code for it.
 - Output is bounded: 1 MiB a line (a longer one is reported, not passed on), 8 MiB waiting to be
   read, 128 MiB a run. A recording is at most 64 MiB.
 
-**Assumed until #963 lands**, each in one place:
+**What every runner must do: stop when the editor is gone.** When its stdin ends, or a write to its
+stdout fails, it cancels the run, ends all it started and exits (Desktop with code 2; Lite does it
+already). Windows ends the job with the editor in any case; on macOS nothing else would. As a second
+line, the host notes each run in its data folder (who runs it, the process id, its program and its
+start time), and the next start of the editor stops a run whose editor is gone, when the process is
+still the same one.
 
-- a checkout has a runner when it has `docs/spec/flow-runner-events.md` (`runner.rs`), and the
-  program is the newest of `target/{release,debug}/tamma`;
-- the stage's field names, and what its exit codes say (`events.ts`, `control.ts`);
-- a space between the steps of a `breakpoints` line (Lite's is a comma);
-- no stand-in results, and no `pause` order.
+**Desktop's contract** is settled with #963: the program and its probe, the environment, `stageId`,
+the exit codes (0 the run ended, whatever its outcome; 1 a replay with differences; 2 it could not
+run, or was stopped), and the orders, one JSON object a line: `{"control":"pause"}`,
+`{"control":"resume"}` and `{"control":"breakpoints","stageIds":[…]}`, which replaces them all.
+**Still assumed** until its pull request is there, both in `clients/desktop.ts` and `runner.rs`:
+`step` and `abort` have the same form, and a result without outputs is given as `"output": {}`.
 
 Lite's and Brain's runners are not started by the app yet; their lines, orders and files are covered
 by tests with made-up flows.

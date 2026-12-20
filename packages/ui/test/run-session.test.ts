@@ -281,6 +281,14 @@ describe("a run session", () => {
     expect(state(session).status).toBe("aborted");
   });
 
+  it("names the flow of the file to a runner whose files hold several", async () => {
+    const { runner, session } = await setup();
+    await session.start(
+      sandbox({ source: "lite", flowId: "sample_pack/greet", workflow: "greet" }),
+    );
+    expect(runner.requests[0]).toMatchObject({ source: "lite", workflow: "greet" });
+  });
+
   it("is simulated from its start, also when it ends before its first event", async () => {
     const { runner, session } = await setup();
     runner.silent = true;
