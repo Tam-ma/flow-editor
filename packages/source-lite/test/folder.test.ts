@@ -41,16 +41,19 @@ describe("agreement with tamma-brain-flows validate --packs", () => {
         makeFolder(dir, c);
         const theirs = pinned.cases[c.name]!;
         const { files, problems } = readPackFolder(dir);
-        const issues = validatePacks(
-          files.map((f) => ({ text: readFileSync(f.path, "utf8"), file: f.file })),
-          { catalog },
-        );
+        // Each by itself: the version rules are not what is compared here.
         const ours = Object.fromEntries(
-          files.map((f, i) => [f.file, (issues[i] ?? []).filter((x) => x.severity === "error")]),
+          files.map(({ path, file }) => {
+            const pack = { text: readFileSync(path, "utf8"), file };
+            const [issues] = validatePacks([pack], { catalog });
+            return [file, issues!.filter((x) => x.severity === "error")];
+          }),
         );
         if (typeof theirs.refused === "string") {
           // It names the first one, and the editor each.
-          expect(problems.map((p) => `${p.file}: ${p.message}`).join("\n")).toContain(theirs.refused);
+          expect(problems.map((p) => `${p.file}: ${p.message}`).join("\n")).toContain(
+            theirs.refused,
+          );
           return;
         }
         expect(problems).toEqual([]);
