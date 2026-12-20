@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type DesktopDoc, desktopAdapter, desktopCatalog } from "@flow-editor/source-desktop";
+import { liteAdapter, pinnedCatalog } from "@flow-editor/source-lite";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -187,6 +188,55 @@ describe("the step inspector", () => {
     const { store } = setup(listing, "scan");
     act(() => store.setStepField("scan", ["params", "max_depth"], 2));
     expect(screen.getByLabelText("max_depth")).toHaveProperty("value", "2");
+  });
+});
+
+describe("a Lite stage", () => {
+  const pack = readFileSync(
+    join(here, "../../source-lite/fixtures/packs/sample-pack/pack-1.1.1.json"),
+    "utf8",
+  );
+  const setup = (change: (stage: Record<string, unknown>) => void = () => {}) => {
+    const doc = JSON.parse(pack);
+    change(doc.workflows[1].stages[0]);
+    const store = new EditorStore({
+      adapter: liteAdapter(1, pinnedCatalog),
+      catalog: pinnedCatalog,
+    });
+    store.open({ path: "/c/x.json", text: JSON.stringify(doc, null, 2) });
+    store.select("draw");
+    render(<Inspector store={store} catalog={pinnedCatalog} />);
+    const stage = () => JSON.parse(store.getState().text).workflows[1].stages[0];
+    return { stage, was: doc.workflows[1].stages[0] };
+  };
+
+  it("sets its stage kind where Lite keeps it, and adds no parameters", () => {
+    const { stage, was } = setup();
+    fireEvent.change(screen.getByLabelText("Stage kind"), { target: { value: "verify" } });
+    expect(stage()).toEqual({ ...was, kind: "verify" });
+  });
+
+  it("shows a role that is missing, or that nobody has, as what it is", () => {
+    const role = () => screen.getByLabelText("Role") as HTMLSelectElement;
+    const shown = () => role().selectedOptions[0]?.textContent;
+    const { stage } = setup((s) => {
+      delete s.role;
+    });
+    expect(role().value).toBe("");
+    expect(shown()).toMatch(/missing/);
+    fireEvent.change(role(), { target: { value: role().options[1]!.value } });
+    expect(stage().role).toBe(role().value);
+    expect(shown()).not.toMatch(/missing/);
+    cleanup();
+    setup((s) => {
+      s.role = "juggler";
+    });
+    expect(shown()).toBe("juggler (not one of these)");
+  });
+
+  it("makes up no level for its kind", () => {
+    setup();
+    expect(screen.getByTestId("inspector").textContent).not.toMatch(/level 0/);
   });
 });
 

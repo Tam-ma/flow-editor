@@ -20,9 +20,26 @@ describe("versionState", () => {
     const e = entry({ "1.0.0": true, "1.2.0": true, "1.10.0": true, "2.0.0": false }, ["1.11.0"]);
     expect(versionState(e, "2.0.0", true)).toEqual({
       published: false,
-      base: "1.10.0",
+      base: "1.11.0",
       above: ["1.0.0", "1.2.0", "1.10.0", "1.11.0"],
     });
+  });
+
+  it("knows a version that is published but not in the checkout", () => {
+    const e = entry({ "1.0.0": true }, ["1.0.1"]);
+    expect(versionState(e, "1.0.1", true)).toEqual({ published: true, above: [] });
+    expect(versionState(entry({}, ["1.0.0"]), "1.1.0", true)).toMatchObject({ base: "1.0.0" });
+  });
+
+  it("orders Lite's pre-releases before their release", () => {
+    expect(newest(["2.0.0-rc.1", "1.9.0", "2.0.0-rc.10", "2.0.0-rc.9"])).toBe("2.0.0-rc.10");
+    expect(newest(["2.0.0-rc.1", "2.0.0"])).toBe("2.0.0");
+    const e = entry({ "1.0.0": true, "2.0.0-rc.1": true, "2.0.0-rc.2": false });
+    expect(versionState(e, "2.0.0-rc.2", true)).toMatchObject({
+      base: "2.0.0-rc.1",
+      above: ["1.0.0", "2.0.0-rc.1"],
+    });
+    expect(versionState(e, "1.0.0", true).draft).toBe("2.0.0-rc.2");
   });
 
   it("says a published version is, and which newer one can still change", () => {

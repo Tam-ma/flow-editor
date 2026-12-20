@@ -57,6 +57,28 @@ describe("the issues panel", () => {
     expect(onPick).toHaveBeenCalledWith(issues[1]);
   });
 
+  it("names the playbook an issue is in, when the file holds several", () => {
+    const parts = [
+      { id: "first-play", title: "", pointer: "/workflows/0" },
+      { id: "tenth-play", title: "", pointer: "/workflows/10" },
+    ];
+    const at = (pointer: string) => ({ ...issues[1]!, pointer });
+    render(
+      <IssuesPanel
+        issues={[at("/workflows/10/stages/0"), at("/workflows/0/title"), at("/version")]}
+        graph={graph}
+        stale={false}
+        parts={parts}
+        onPick={() => {}}
+      />,
+    );
+    const rows = screen.getAllByRole("button", { name: /issue/i });
+    expect(rows[0]?.textContent).toContain("tenth-play");
+    expect(rows[0]?.getAttribute("aria-label")).toContain("in tenth-play");
+    expect(rows[1]?.textContent).toContain("first-play");
+    expect(rows[2]?.textContent).not.toMatch(/-play/);
+  });
+
   it("says when there is nothing to fix", () => {
     render(<IssuesPanel issues={[]} graph={graph} stale={false} onPick={() => {}} />);
     expect(screen.getByText(/no issues/i)).toBeTruthy();
