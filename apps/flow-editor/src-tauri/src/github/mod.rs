@@ -1400,6 +1400,43 @@ mod tests {
     }
 
     #[test]
+    fn a_runner_found_changed_stays_offered_again_while_it_cannot_be_put_out_of_use() {
+        let Some(system) = tools::system() else {
+            return;
+        };
+        let api = Arc::new(tools::tests::MemoryApi::default());
+        let (g, config, data) = with_tools("tools-busy", api.clone());
+        let brain = tools::tests::tooling("sample-org/brain");
+        let archive = tools::tests::archive_for(system);
+        tools::tests::published_for(&api, &brain, &archive, &tools::sha256_of(&archive), system);
+        g.check_tools(&config, &data).unwrap();
+        g.get_runner(&config, &data, "brain", &shown(&brain, archive.len()))
+            .unwrap();
+        let program = g.runner(&data, "brain").unwrap().program;
+        tools::tests::spoil_same_size(&program.with_file_name("lib").join("sample.dll"));
+        // Someone else is fetching: the version cannot be put out of use now.
+        let busy = copy::Lock::take(&tooling_dir(&data).join("brain/runner/fetch")).unwrap();
+        assert!(g.runner(&data, "brain").is_none());
+        assert!(!matches!(
+            state_of(&g.tools(&data), "brain", "runner"),
+            FetchedState::Kept { .. }
+        ));
+        drop(busy);
+    }
+
+    #[test]
+    fn what_a_crash_left_is_cleared_when_the_tools_are_first_looked_at() {
+        let api = Arc::new(tools::tests::MemoryApi::default());
+        let (g, _config, data) = with_tools("tools-crash", api);
+        let left = tooling_dir(&data)
+            .join("brain/runner")
+            .join(format!("{}.abc", tools::tests::COMMIT));
+        std::fs::create_dir_all(left.join("half")).unwrap();
+        g.tools(&data);
+        assert!(!left.exists());
+    }
+
+    #[test]
     fn a_runner_that_was_not_the_file_expected_is_said_so_with_its_checksum() {
         let Some(system) = tools::system() else {
             return;

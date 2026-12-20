@@ -3231,6 +3231,164 @@ pub mod tests {
         assert!(!held.exists(), "and goes once it is let go");
     }
 
+    // ----- what the final check of #35 found: each fails on the code before it -----
+
+    /// The runner fetched for `t` from a made-up release, its version folder, and the folder it
+    /// is kept in.
+    fn kept_runner_for(root: &Path, api: &MemoryApi, t: &Tooling) -> (PathBuf, PathBuf) {
+        let archive = good_archive();
+        published(api, t, &archive, &sha256_of(&archive));
+        run_fetch(api, root, "brain", t, SYSTEM, &started()).unwrap();
+        let parent = root.join("brain/runner");
+        (in_use(&parent), parent)
+    }
+
+    /// The same commit uploaded again as asset 18, and downloaded: a new version takes the place
+    /// of the one in use.
+    fn replaced(root: &Path, api: &MemoryApi, t: &Tooling) {
+        let archive = good_archive();
+        let name = format!("{}.tar.gz", folder_of(SYSTEM));
+        api.has(
+            &format!("repos/{}/releases/tags/{}", t.repository, t.tag()),
+            serde_json::json!({"assets": [
+                {"id": 7, "name": "SHA256SUMS", "size": 200},
+                {"id": 18, "name": name, "size": archive.len()}
+            ]})
+            .to_string(),
+        );
+        api.has(
+            &format!("repos/{}/releases/assets/18", t.repository),
+            archive.clone(),
+        );
+        let shown = Asset {
+            id: 18,
+            name,
+            size: archive.len() as u64,
+        };
+        fetch_runner(api, root, "brain", t, SYSTEM, &shown, &started(), &LIMITS).unwrap();
+    }
+
+    /// Another program holding `file` shared until it is killed: another instance of the app.
+    #[cfg(unix)]
+    fn held_elsewhere(file: &Path) -> Option<std::process::Child> {
+        let ready = file.with_extension("ready");
+        let child = Command::new("python3")
+            .args([
+                "-c",
+                "import fcntl,sys,time\nf=open(sys.argv[1],'a')\nfcntl.flock(f,fcntl.LOCK_SH)\nopen(sys.argv[2],'w').close()\ntime.sleep(60)",
+            ])
+            .arg(file)
+            .arg(&ready)
+            .spawn()
+            .ok()?;
+        let until = Instant::now() + Duration::from_secs(10);
+        while !ready.exists() {
+            assert!(Instant::now() < until, "the other program did not take it");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Some(child)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_version_another_instance_runs_is_not_removed() {
+        let root = temp("other-instance");
+        let api = MemoryApi::default();
+        let t = tooling("sample-org/brain");
+        let (first, _) = kept_runner_for(&root, &api, &t);
+        let lease = first.with_extension(format!(
+            "{}.lease",
+            first.extension().unwrap().to_string_lossy()
+        ));
+        let Some(mut other) = held_elsewhere(&lease) else {
+            eprintln!("no python3 here: skipped");
+            return;
+        };
+        replaced(&root, &api, &t);
+        let still = first.is_dir();
+        let _ = other.kill();
+        let _ = other.wait();
+        assert!(still, "the version the other instance runs is still there");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_cannot_be_read_now_is_no_reason_to_drop_the_version() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = temp("unreadable");
+        let api = MemoryApi::default();
+        let t = tooling("sample-org/brain");
+        let (dir, parent) = kept_runner_for(&root, &api, &t);
+        let dll = dir.join(folder_of(SYSTEM)).join("lib/sample.dll");
+        fs::set_permissions(&dll, fs::Permissions::from_mode(0o000)).unwrap();
+        assert!(launchable(&root, "brain", &t).is_none());
+        fs::set_permissions(&dll, fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(current(&parent, COMMIT), Some(dir.clone()), "still in use");
+        assert!(launchable(&root, "brain", &t).is_some());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pointer_that_cannot_be_read_now_stops_every_cleanup() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = temp("pointer");
+        let api = MemoryApi::default();
+        let t = tooling("sample-org/brain");
+        let (dir, parent) = kept_runner_for(&root, &api, &t);
+        let p = pointer(&parent, COMMIT);
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o000)).unwrap();
+        {
+            let _lock = locked(&parent).unwrap();
+            sweep(&parent, COMMIT);
+        }
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(dir.is_dir(), "the version in use was kept");
+    }
+
+    #[test]
+    fn a_version_let_go_is_removed_without_being_asked() {
+        let root = temp("let-go");
+        let api = MemoryApi::default();
+        let t = tooling("sample-org/brain");
+        let (first, _) = kept_runner_for(&root, &api, &t);
+        let held = launchable(&root, "brain", &t).unwrap();
+        replaced(&root, &api, &t);
+        assert!(first.is_dir());
+        drop(held);
+        assert!(!first.exists(), "it goes when the run lets go");
+    }
+
+    #[test]
+    fn folders_that_differ_only_in_case_are_one_folder() {
+        let top = folder_of(SYSTEM);
+        let at = temp("case-folders");
+        let archive = targz(&[
+            (&format!("{top}/Lib/a.dll"), tar::EntryType::Regular, b"x"),
+            (&format!("{top}/lib/b.dll"), tar::EntryType::Regular, b"y"),
+        ]);
+        fs::write(at.join("a.tar.gz"), archive).unwrap();
+        assert!(unpack_at(&at.join("a.tar.gz"), &at.join("into"), &top).is_err());
+    }
+
+    #[test]
+    fn a_commit_file_longer_than_a_commit_is_refused() {
+        let top = folder_of(SYSTEM);
+        let long = format!("{COMMIT}{}x", "\n".repeat(120));
+        let archive = targz(&[
+            (&format!("{top}/{PROGRAM}"), tar::EntryType::Regular, b"x"),
+            (
+                &format!("{top}/COMMIT"),
+                tar::EntryType::Regular,
+                long.as_bytes(),
+            ),
+        ]);
+        let api = MemoryApi::default();
+        let t = tooling("sample-org/brain");
+        published(&api, &t, &archive, &sha256_of(&archive));
+        let e = fails_and_keeps_nothing(&api, &t, &started());
+        assert_eq!(e.why(), "was not the file expected");
+    }
+
     /// Against GitHub itself, read-only, signed in as `gh` is: Brain's rules and runner at the
     /// commit the flows name. Run by hand only: `FLOW_EDITOR_LIVE=1 cargo test -- --ignored live`.
     #[test]
