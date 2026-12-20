@@ -165,7 +165,8 @@ pub fn tooling_of(
 // Asking GitHub
 // ---------------------------------------------------------------------------------------------
 
-/// Why GitHub's answer was not had.
+/// Why GitHub's answer was not had. Each kind is said in this app's own words: nothing GitHub
+/// or `gh` wrote reaches the page, or anywhere else.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ApiError {
     Offline,
@@ -173,8 +174,8 @@ pub enum ApiError {
     TooBig,
     /// Said in this app's own words.
     Other(String),
-    /// GitHub, or `gh`, said something else: what it said, made safe to show under Details.
-    Unclear(String),
+    /// GitHub answered with an error: its HTTP status, when it is known.
+    Answered(Option<u16>),
 }
 
 impl ApiError {
@@ -184,48 +185,17 @@ impl ApiError {
             ApiError::NoAccess => format!("this account cannot open {repository}"),
             ApiError::TooBig => "it was larger than it should be".into(),
             ApiError::Other(why) => why.clone(),
-            ApiError::Unclear(_) => "GitHub answered with an error".into(),
+            ApiError::Answered(_) => "GitHub answered with an error".into(),
         }
     }
 
     fn detail(&self) -> Option<String> {
         match self {
-            ApiError::Unclear(said) => Some(said.clone()),
+            ApiError::Answered(Some(code)) => Some(format!("GitHub answered {code}")),
+            ApiError::Answered(None) => Some("gh ended with an error it did not explain".into()),
             _ => None,
         }
     }
-}
-
-/// One line of what a program wrote, safe to show: no control characters, nothing that looks
-/// like a token or comes after a word that names one, and short.
-pub fn shown(said: &str) -> String {
-    let line = said
-        .lines()
-        .map(str::trim)
-        .find(|l| !l.is_empty())
-        .unwrap_or("");
-    let mut out = vec![];
-    let mut hide_next = false;
-    for word in line.split_whitespace() {
-        let clean: String = word.chars().filter(|c| !c.is_control()).collect();
-        let lower = clean.to_ascii_lowercase();
-        let secret_like = hide_next
-            || ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"]
-                .iter()
-                .any(|p| lower.starts_with(p))
-            || (clean.len() >= 20
-                && clean
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'));
-        hide_next =
-            ["token", "bearer", "token:", "password", "password:"].contains(&lower.as_str());
-        out.push(if secret_like {
-            "[hidden]".to_owned()
-        } else {
-            clean
-        });
-    }
-    out.join(" ").chars().take(200).collect()
 }
 
 pub const JSON: &str = "application/vnd.github+json";
@@ -348,7 +318,7 @@ impl Api for TokenApi {
             200..=299 => {}
             404 => return Ok(false),
             401 | 403 => return Err(ApiError::NoAccess),
-            s => return Err(ApiError::Unclear(format!("GitHub answered {s}"))),
+            s => return Err(ApiError::Answered(Some(s))),
         }
         copy_most(&mut answer.body_mut().with_config().reader(), most, to)?;
         Ok(true)
@@ -372,16 +342,26 @@ const GH_UNSET: [&str; 8] = [
     "GITHUB_ENTERPRISE_TOKEN",
 ];
 
-/// What `gh api` wrote to say why it failed: `Ok(false)` when there is no such thing.
+/// The HTTP status `gh` names, as in `gh: Not Found (HTTP 404)`.
+fn http_status(said: &str) -> Option<u16> {
+    let (_, after) = said.rsplit_once("(HTTP ")?;
+    let code = after.get(..3)?;
+    after[3..]
+        .starts_with(')')
+        .then(|| code.parse().ok())
+        .flatten()
+}
+
+/// What `gh api` wrote to say why it failed, sorted into a kind: `Ok(false)` when there is no
+/// such thing. Its words are only read here.
 pub fn gh_failed(said: &str) -> Result<bool, ApiError> {
-    if said.contains("(HTTP 404)") {
-        return Ok(false);
+    match http_status(said) {
+        Some(404) => return Ok(false),
+        Some(401 | 403) => return Err(ApiError::NoAccess),
+        Some(code) => return Err(ApiError::Answered(Some(code))),
+        None => {}
     }
-    if said.contains("(HTTP 401)")
-        || said.contains("(HTTP 403)")
-        || said.contains("gh auth login")
-        || said.contains("not logged in")
-    {
+    if said.contains("gh auth login") || said.contains("not logged in") {
         return Err(ApiError::NoAccess);
     }
     let lower = said.to_ascii_lowercase();
@@ -398,7 +378,7 @@ pub fn gh_failed(said: &str) -> Result<bool, ApiError> {
     {
         return Err(ApiError::Offline);
     }
-    Err(ApiError::Unclear(shown(said)))
+    Err(ApiError::Answered(None))
 }
 
 impl Api for GhApi {
@@ -410,6 +390,8 @@ impl Api for GhApi {
         at_most: Duration,
         to: &mut dyn Write,
     ) -> Result<bool, ApiError> {
+        let until = Instant::now() + at_most;
+        let left = || until.saturating_duration_since(Instant::now());
         let mut command = Command::new(&self.0);
         command
             .args([
@@ -429,11 +411,18 @@ impl Api for GhApi {
         for name in GH_UNSET {
             command.env_remove(name);
         }
-        // The head of its own tree: what it leaves running is stopped with it.
+        // The head of its own tree, waited for as a tree: when it ends, or when its time is up,
+        // what it left running is stopped with it.
         let (mut child, tree) = tree::spawn(&mut command)
             .map_err(|e| ApiError::Other(format!("gh could not start: {e}")))?;
+        let tree = Arc::new(tree);
         let mut out = child.stdout.take().expect("piped");
         let mut err = child.stderr.take().expect("piped");
+        let (ended_tx, ended_rx) = mpsc::channel();
+        let waits = tree.clone();
+        std::thread::spawn(move || {
+            let _ = ended_tx.send(waits.wait(&mut child));
+        });
         let (said_tx, said_rx) = mpsc::channel();
         std::thread::spawn(move || {
             let mut said = vec![];
@@ -453,10 +442,12 @@ impl Api for GhApi {
                 return;
             }
         });
-        let until = Instant::now() + at_most;
-        let left = || until.saturating_duration_since(Instant::now());
         let mut n = 0u64;
         let read = loop {
+            // The time is checked on its own: more may always be waiting.
+            if left().is_zero() {
+                break Err(ApiError::Offline);
+            }
             match rx.recv_timeout(left()) {
                 Ok(Ok(b)) if b.is_empty() => break Ok(()),
                 Ok(Ok(b)) => {
@@ -473,30 +464,23 @@ impl Api for GhApi {
             }
         };
         drop(rx);
-        // It ends by its time too, even once it has closed what it writes to.
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(s)) if read.is_ok() => break Some(s),
-                Ok(None) if read.is_ok() && !left().is_zero() => {
-                    std::thread::sleep(Duration::from_millis(20))
-                }
-                Ok(Some(_)) => break None,
-                _ => {
-                    tree.kill();
-                    let _ = child.wait();
-                    break None;
-                }
-            }
+        let ended = match &read {
+            Ok(()) => ended_rx.recv_timeout(left()).ok(),
+            Err(_) => None,
         };
+        if ended.is_none() {
+            tree.kill();
+            let _ = ended_rx.recv_timeout(Duration::from_secs(5));
+        }
         let said = said_rx
             .recv_timeout(Duration::from_secs(2))
             .unwrap_or_default();
         let said = String::from_utf8_lossy(&said).into_owned();
         read?;
-        match status {
-            Some(s) if s.success() => Ok(true),
-            Some(_) => gh_failed(&said),
-            None => Err(ApiError::Offline),
+        match ended {
+            Some(Ok(s)) if s.success() => Ok(true),
+            Some(Ok(_)) => gh_failed(&said),
+            Some(Err(_)) | None => Err(ApiError::Offline),
         }
     }
 }
@@ -577,6 +561,9 @@ struct KeptLink {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct KeptArchive {
+    /// The release's asset it was downloaded as.
+    #[serde(default)]
+    asset: u64,
     name: String,
     sha256: String,
     size: u64,
@@ -592,8 +579,37 @@ pub(crate) fn sha256_of(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
 }
 
+/// A name each system reads as itself: no character Windows reserves or reads as a separator, a
+/// drive or a stream, no control character, no name Windows keeps for a device, and no dot or
+/// space at the end, which Windows drops.
+fn plain_name(s: &str) -> bool {
+    const DEVICES: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];
+    let stem = s
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end()
+        .to_ascii_uppercase();
+    let numbered = |p: &str| {
+        stem.strip_prefix(p).is_some_and(|d| {
+            d.len() == 1 && d.chars().all(|c| c.is_ascii_digit() || "¹²³".contains(c))
+        }) || stem
+            .strip_prefix(p)
+            .is_some_and(|d| ["¹", "²", "³"].contains(&d))
+    };
+    !s.is_empty()
+        && !s
+            .chars()
+            .any(|c| c.is_control() || "<>:\"|?*\\".contains(c))
+        && !s.ends_with('.')
+        && !s.ends_with(' ')
+        && !DEVICES.contains(&stem.as_str())
+        && !numbered("COM")
+        && !numbered("LPT")
+}
+
 /// A path in an archive or a repository, made of plain names only: never absolute, never `..`,
-/// and nothing Windows would read as a drive, a stream or a separator.
+/// and nothing any system would read as another name ([`plain_name`]).
 fn plain(path: &Path) -> Option<PathBuf> {
     let mut out = PathBuf::new();
     for c in path.components() {
@@ -601,7 +617,7 @@ fn plain(path: &Path) -> Option<PathBuf> {
             Component::CurDir => {}
             Component::Normal(n) => {
                 let s = n.to_str()?;
-                if s.contains(':') || s.contains('\\') {
+                if !plain_name(s) {
                     return None;
                 }
                 out.push(s);
@@ -645,9 +661,70 @@ thread_local! {
     pub static FAIL_SWITCH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Puts `made` in use for `commit`: moved next to what is in use under a name of its own, then
-/// the pointer is replaced in one step. Until then what was in use stays in use; when anything
-/// fails it still is, and `made` is gone. What is no longer in use is removed after.
+/// The versions a launch is using: no cleanup removes them until it lets go.
+static LEASES: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+/// A version held while a run uses it: what is no longer in use is removed only once no lease
+/// holds it. Held across the launch and the whole run.
+#[derive(Debug)]
+pub struct Lease(PathBuf);
+
+impl Lease {
+    fn take(dir: &Path) -> Lease {
+        LEASES.lock().unwrap().push(dir.to_path_buf());
+        Lease(dir.to_path_buf())
+    }
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        let mut held = LEASES.lock().unwrap();
+        if let Some(i) = held.iter().position(|d| *d == self.0) {
+            held.swap_remove(i);
+        }
+    }
+}
+
+fn leased(dir: &Path) -> bool {
+    LEASES.lock().unwrap().iter().any(|d| d == dir)
+}
+
+/// Removes the versions of `commit` that are not in use and that no run holds. Called with the
+/// lock held.
+fn sweep(parent: &Path, commit: &str) {
+    let in_use = current(parent, commit);
+    let Ok(entries) = fs::read_dir(parent) else {
+        return;
+    };
+    let prefix = format!("{commit}.");
+    for e in entries.flatten() {
+        let n = e.file_name().to_string_lossy().into_owned();
+        let dir = e.path();
+        if n.starts_with(&prefix)
+            && !n.ends_with(".current")
+            && in_use.as_deref() != Some(dir.as_path())
+            && !leased(&dir)
+        {
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+}
+
+/// Takes `dir` out of use for `commit`, when it still is: the next check offers a download of it
+/// again. Called when it was found changed.
+fn put_out_of_use(parent: &Path, commit: &str, dir: &Path) {
+    if let Ok(_lock) = locked(parent) {
+        if current(parent, commit).as_deref() == Some(dir) {
+            let _ = fs::remove_file(pointer(parent, commit));
+        }
+        sweep(parent, commit);
+    }
+}
+
+/// Puts `made`, checked already, in use for `commit`: moved next to what is in use under a name
+/// of its own, then the pointer is replaced in one step. Until then what was in use stays in use;
+/// when anything fails it still is, and `made` is gone. What is no longer in use is removed
+/// after, unless a run holds it. Called with the lock held.
 fn switch_to(made: &Path, parent: &Path, commit: &str) -> io::Result<PathBuf> {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -669,15 +746,7 @@ fn switch_to(made: &Path, parent: &Path, commit: &str) -> io::Result<PathBuf> {
         let _ = fs::remove_dir_all(&dir);
         return Err(e);
     }
-    if let Ok(entries) = fs::read_dir(parent) {
-        let prefix = format!("{commit}.");
-        for e in entries.flatten() {
-            let n = e.file_name().to_string_lossy().into_owned();
-            if n != name && n.starts_with(&prefix) && !n.ends_with(".current") {
-                let _ = fs::remove_dir_all(e.path());
-            }
-        }
-    }
+    sweep(parent, commit);
     Ok(dir)
 }
 
@@ -799,7 +868,16 @@ fn rules_order(source: &str, kept: &Kept) -> Option<Vec<(String, String)>> {
 /// The rules kept for `t`, read and checked: every file that was fetched, unchanged, and nothing
 /// else there.
 pub fn kept_rules(root: &Path, source: &str, t: &Tooling) -> Option<Rules> {
-    let dir = current(&kept_in(root, source, "rules"), &t.commit)?;
+    rules_at(
+        &current(&kept_in(root, source, "rules"), &t.commit)?,
+        source,
+        t,
+    )
+}
+
+/// The rules in `dir`, read and checked.
+fn rules_at(dir: &Path, source: &str, t: &Tooling) -> Option<Rules> {
+    let dir = dir.to_path_buf();
     let kept: Kept = serde_json::from_slice(&fs::read(dir.join(KEPT)).ok()?).ok()?;
     if kept.repository != t.repository || kept.commit != t.commit || kept.archive.is_some() {
         return None;
@@ -915,9 +993,11 @@ pub fn fetch_rules(
     kept.missing.retain(|m| fixed.iter().any(|&(_, p)| p == m));
     let text = serde_json::to_vec_pretty(&kept).expect("serializes");
     fs::write(made.0.join(KEPT), text).map_err(io_fail)?;
-    switch_to(&made.0, &parent, &t.commit).map_err(io_fail)?;
-    kept_rules(root, source, t)
-        .ok_or_else(|| Failure::failed("the rules kept could not be read back"))
+    // Checked as they will be read, before they take the place of what is in use.
+    let rules = rules_at(&made.0, source, t)
+        .ok_or_else(|| Failure::failed("the rules could not be read back"))?;
+    let dir = switch_to(&made.0, &parent, &t.commit).map_err(io_fail)?;
+    Ok(Rules { dir, ..rules })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1102,6 +1182,33 @@ fn path_of(bytes: &[u8]) -> Result<PathBuf, String> {
         .map_err(|_| "the archive has a name that is not text".to_owned())
 }
 
+/// What a PAX record is for here.
+enum Pax {
+    Path,
+    Link,
+    /// What is about the file but changes nothing written: times, owners, attributes.
+    Ignored,
+    Refused,
+}
+
+/// What a PAX record `key` is for, wherever it is: a name or a link's target only for the entry
+/// it is before, never for all of them; what is about owners, times and attributes is left out;
+/// anything else, such as another size or a sparse file, is refused.
+fn pax_use(key: &str, global: bool) -> Pax {
+    match key {
+        "path" if !global => Pax::Path,
+        "linkpath" if !global => Pax::Link,
+        "mtime" | "atime" | "ctime" | "uid" | "gid" | "uname" | "gname" | "comment" => Pax::Ignored,
+        k if ["SCHILY.xattr.", "LIBARCHIVE.xattr."]
+            .iter()
+            .any(|p| k.starts_with(p)) =>
+        {
+            Pax::Ignored
+        }
+        _ => Pax::Refused,
+    }
+}
+
 /// What was unpacked: every file with its SHA-256, and every link.
 struct Unpacked {
     files: Vec<KeptFile>,
@@ -1126,6 +1233,7 @@ fn unpack(archive: impl Read, into: &Path, top: &str, limits: &Limits) -> Result
     let mut count = 0;
     let unreadable = |e: io::Error| format!("the archive could not be read: {e}");
     let (mut long_path, mut long_link): (Option<Vec<u8>>, Option<Vec<u8>>) = (None, None);
+    let mut seen: HashMap<String, (String, bool)> = HashMap::new();
     // The tar crate reads long names and metadata into memory itself unless it is told not to:
     // here they are read only once their size is known to be within the limit.
     for entry in tar.entries().map_err(unreadable)?.raw(true) {
@@ -1155,21 +1263,21 @@ fn unpack(archive: impl Read, into: &Path, top: &str, limits: &Limits) -> Result
             long_link = Some(meta(&mut entry)?);
             continue;
         }
-        if kind.is_pax_global_extensions() {
-            meta(&mut entry)?;
-            continue;
-        }
-        if kind.is_pax_local_extensions() {
+        if kind.is_pax_global_extensions() || kind.is_pax_local_extensions() {
+            let global = kind.is_pax_global_extensions();
             let data = meta(&mut entry)?;
             for ext in tar::PaxExtensions::new(&data) {
                 let ext = ext.map_err(unreadable)?;
-                match ext.key() {
-                    Ok("path") => long_path = Some(ext.value_bytes().to_vec()),
-                    Ok("linkpath") => long_link = Some(ext.value_bytes().to_vec()),
-                    Ok(k) if k == "size" || k.starts_with("GNU.sparse") => {
-                        return Err(format!("the archive has metadata not read here: {k}"))
+                let key = ext
+                    .key()
+                    .map_err(|_| "the archive has metadata that is not text")?;
+                match pax_use(key, global) {
+                    Pax::Path => long_path = Some(ext.value_bytes().to_vec()),
+                    Pax::Link => long_link = Some(ext.value_bytes().to_vec()),
+                    Pax::Ignored => {}
+                    Pax::Refused => {
+                        return Err(format!("the archive has metadata not read here: {key}"))
                     }
-                    _ => {}
                 }
             }
             continue;
@@ -1206,6 +1314,16 @@ fn unpack(archive: impl Read, into: &Path, top: &str, limits: &Limits) -> Result
                     "the archive writes through a link: {}",
                     raw.display()
                 ));
+            }
+        }
+        // Two names that differ only in case are one file where case is not told apart.
+        let folded = slashed(&rel).to_lowercase();
+        match seen.get(&folded) {
+            Some((was, dir)) if !(*dir && kind.is_dir() && *was == slashed(&rel)) => {
+                return Err(format!("the archive has two entries for {}", raw.display()))
+            }
+            _ => {
+                seen.insert(folded, (slashed(&rel), kind.is_dir()));
             }
         }
         let dest = into.join(&rel);
@@ -1354,12 +1472,17 @@ pub fn kept_runner(
     deep: bool,
 ) -> Option<(PathBuf, String)> {
     let dir = current(&kept_in(root, source, "runner"), &t.commit)?;
+    runner_at(&dir, t, deep).map(|(program, a)| (program, a.sha256))
+}
+
+/// The runner in `dir`, checked as [`kept_runner`] says.
+fn runner_at(dir: &Path, t: &Tooling, deep: bool) -> Option<(PathBuf, KeptArchive)> {
     let kept: Kept = serde_json::from_slice(&fs::read(dir.join(KEPT)).ok()?).ok()?;
     if kept.repository != t.repository || kept.commit != t.commit {
         return None;
     }
     let archive = kept.archive?;
-    let (files, links) = walk(&dir)?;
+    let (files, links) = walk(dir)?;
     if files.len() != kept.files.len() || links.len() != kept.links.len() {
         return None;
     }
@@ -1395,7 +1518,48 @@ pub fn kept_runner(
         return None;
     }
     let program = dir.join(plain(Path::new(&archive.program))?);
-    Some((program, archive.sha256))
+    Some((program, archive))
+}
+
+/// The runner kept for `t`, every file checked, as it is to be launched: its program, and a lease
+/// to hold across the launch and the whole run. One found changed is taken out of use, so that
+/// the page offers it again.
+///
+/// What this checks is the app's own folder in the person's app data, which only the person's own
+/// programs can change: it finds what changed there by accident, such as a broken disk or a stray
+/// program, before a run starts. It cannot keep a program of the person's from changing a file
+/// between this check and the launch; nothing short of the system's own code signing could.
+pub fn launchable(root: &Path, source: &str, t: &Tooling) -> Option<(PathBuf, Lease)> {
+    let parent = kept_in(root, source, "runner");
+    let dir = current(&parent, &t.commit)?;
+    let lease = Lease::take(&dir);
+    match runner_at(&dir, t, true) {
+        Some((program, _)) => Some((program, lease)),
+        None => {
+            drop(lease);
+            put_out_of_use(&parent, &t.commit, &dir);
+            None
+        }
+    }
+}
+
+/// Whether the runner kept for `t` is there with every file as it was unpacked; one that is not
+/// is taken out of use, so that the page offers it again.
+pub fn checked(root: &Path, source: &str, t: &Tooling) -> bool {
+    launchable(root, source, t).is_some()
+}
+
+/// The runner kept for `t`, every file checked, if it came as `shown`.
+fn kept_as_shown(
+    root: &Path,
+    source: &str,
+    t: &Tooling,
+    shown: &Asset,
+) -> Option<(PathBuf, String)> {
+    let dir = current(&kept_in(root, source, "runner"), &t.commit)?;
+    let (program, a) = runner_at(&dir, t, true)?;
+    (a.asset == shown.id && a.name == shown.name && a.size == shown.size)
+        .then_some((program, a.sha256))
 }
 
 /// Downloads `source`'s runner for `system`, unless it is kept already: its program, and the
@@ -1413,12 +1577,12 @@ pub fn fetch_runner(
     start: &dyn Fn(&Path) -> Result<(), String>,
     limits: &Limits,
 ) -> Result<(PathBuf, String), Failure> {
-    if let Some(kept) = kept_runner(root, source, t, true) {
+    if let Some(kept) = kept_as_shown(root, source, t, shown) {
         return Ok(kept);
     }
     let parent = kept_in(root, source, "runner");
     let _lock = locked(&parent)?;
-    if let Some(kept) = kept_runner(root, source, t, true) {
+    if let Some(kept) = kept_as_shown(root, source, t, shown) {
         return Ok(kept);
     }
     let rel = release(api, t, system)?;
@@ -1489,7 +1653,10 @@ pub fn fetch_runner(
     let unpacked = work.0.join("unpacked");
     let made = unpack(&mut file, &unpacked, &top, limits).map_err(Failure::not_expected)?;
     drop(file);
-    let says = fs::read_to_string(unpacked.join(&top).join("COMMIT")).unwrap_or_default();
+    let mut says = String::new();
+    if let Ok(f) = fs::File::open(unpacked.join(&top).join("COMMIT")) {
+        let _ = f.take(128).read_to_string(&mut says);
+    }
     let says = says.trim();
     if says != t.commit {
         return Err(Failure::not_expected(format!(
@@ -1514,6 +1681,7 @@ pub fn fetch_runner(
         links: made.links,
         missing: vec![],
         archive: Some(KeptArchive {
+            asset: rel.archive.id,
             name: rel.archive.name.clone(),
             sha256: got,
             size: rel.archive.size,
@@ -1525,10 +1693,16 @@ pub fn fetch_runner(
         serde_json::to_vec_pretty(&kept).expect("serializes"),
     )
     .map_err(io_fail)?;
-    switch_to(&unpacked, &parent, &t.commit).map_err(io_fail)?;
-    // What it was tried as may have changed since: it is checked again as it is kept.
-    kept_runner(root, source, t, true)
-        .ok_or_else(|| Failure::failed("the runner kept could not be read back"))
+    // Its trial may have changed it: every file is checked again before it takes the place of
+    // what is in use, which stays until then.
+    if runner_at(&unpacked, t, true).is_none() {
+        return Err(Failure::not_expected(
+            "it changed its own files when it was tried",
+        ));
+    }
+    let dir = switch_to(&unpacked, &parent, &t.commit).map_err(io_fail)?;
+    let sha = kept.archive.map(|a| a.sha256).unwrap_or_default();
+    Ok((dir.join(&top).join(PROGRAM), sha))
 }
 
 fn asset_path(t: &Tooling, a: &Asset) -> String {
@@ -2223,7 +2397,7 @@ pub mod tests {
         );
         assert_eq!(
             gh_failed("gh: Server Error (HTTP 502)\n"),
-            Err(ApiError::Unclear("gh: Server Error (HTTP 502)".into()))
+            Err(ApiError::Answered(Some(502)))
         );
     }
 
@@ -2781,13 +2955,11 @@ pub mod tests {
     }
 
     #[test]
-    fn what_gh_says_is_shown_without_what_looks_like_a_secret() {
-        assert_eq!(
-            shown("gh: Bearer abc refused github_pat_11AAAA for x\n"),
-            "gh: Bearer [hidden] refused [hidden] for x"
-        );
-        assert_eq!(shown("\u{1b}[31mred\u{1b}[0m"), "[31mred[0m");
-        assert_eq!(shown(&"word ".repeat(100)).len(), 200);
+    fn gh_is_read_for_its_status_alone() {
+        assert_eq!(http_status("gh: Server Error (HTTP 502)"), Some(502));
+        assert_eq!(http_status("gh: odd (HTTP 5xx)"), None);
+        assert_eq!(http_status("nothing"), None);
+        assert_eq!(gh_failed("gh: odd words"), Err(ApiError::Answered(None)));
     }
 
     // ----- what the re-check of #35 found: each fails on the code before it -----
@@ -3006,6 +3178,57 @@ pub mod tests {
         ]);
         fs::write(at.join("a.tar.gz"), archive).unwrap();
         assert!(unpack_at(&at.join("a.tar.gz"), &at.join("into"), &top).is_err());
+    }
+
+    #[test]
+    fn a_version_a_run_holds_outlives_its_replacement_until_it_lets_go() {
+        let root = temp("lease");
+        let api = MemoryApi::default();
+        let t = tooling("sample-org/brain");
+        let archive = good_archive();
+        published(&api, &t, &archive, &sha256_of(&archive));
+        run_fetch(&api, &root, "brain", &t, SYSTEM, &started()).unwrap();
+        let (program, lease) = launchable(&root, "brain", &t).unwrap();
+        let held = in_use(&root.join("brain/runner"));
+
+        // The same commit is uploaded again, and downloaded while the run goes on.
+        let name = format!("{}.tar.gz", folder_of(SYSTEM));
+        api.has(
+            &format!("repos/{}/releases/tags/{}", t.repository, t.tag()),
+            serde_json::json!({"assets": [
+                {"id": 7, "name": "SHA256SUMS", "size": 200},
+                {"id": 18, "name": name, "size": archive.len()}
+            ]})
+            .to_string(),
+        );
+        api.has(
+            &format!("repos/{}/releases/assets/18", t.repository),
+            archive.clone(),
+        );
+        let shown = Asset {
+            id: 18,
+            name,
+            size: archive.len() as u64,
+        };
+        fetch_runner(
+            &api,
+            &root,
+            "brain",
+            &t,
+            SYSTEM,
+            &shown,
+            &started(),
+            &LIMITS,
+        )
+        .unwrap();
+        assert_ne!(in_use(&root.join("brain/runner")), held);
+        assert!(program.is_file(), "the run's version is still there");
+
+        drop(lease);
+        let parent = root.join("brain/runner");
+        let _lock = locked(&parent).unwrap();
+        sweep(&parent, COMMIT);
+        assert!(!held.exists(), "and goes once it is let go");
     }
 
     /// Against GitHub itself, read-only, signed in as `gh` is: Brain's rules and runner at the

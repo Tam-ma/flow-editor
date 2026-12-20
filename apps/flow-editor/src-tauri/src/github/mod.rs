@@ -612,10 +612,8 @@ impl GitHub {
                 Err(f) => f.into(),
             };
             self.remember(source, "rules", &t, rules);
-            if let (None, Some(system)) = (
-                tools::kept_runner(&root, source, &t, false),
-                tools::system(),
-            ) {
+            // Every file is checked: one found changed is taken out of use and offered again.
+            if let (false, Some(system)) = (tools::checked(&root, source, &t), tools::system()) {
                 let runner = match tools::release(api.as_ref(), &t, system) {
                     Ok(r) => FetchedState::Available {
                         asset: r.archive.id,
@@ -691,12 +689,24 @@ impl GitHub {
         tools::kept_rules(&tooling_dir(data), source, &t).map(|r| r.files)
     }
 
-    /// `source`'s runner program, for the version the flows name, with every file checked: to be
-    /// called before every launch.
-    pub fn runner(&self, data: &Path, source: &str) -> Option<PathBuf> {
+    /// `source`'s runner, for the version the flows name, with every file checked, as it is to be
+    /// launched: the Brain runner client is to call this before every launch, and hold what it
+    /// gives until the run ends, so that the version is not removed under it. (`runner.rs` starts
+    /// the runner from a folder the person chose; this is where it takes this one instead.) One
+    /// found changed is taken out of use, and the page offers it again. See
+    /// [`tools::launchable`] for what this check can and cannot find.
+    pub fn runner(&self, data: &Path, source: &str) -> Option<RunnerLease> {
         let t = self.tooling(data).remove(source)?.ok()??;
-        tools::kept_runner(&tooling_dir(data), source, &t, true).map(|(program, _)| program)
+        tools::launchable(&tooling_dir(data), source, &t)
+            .map(|(program, lease)| RunnerLease { program, lease })
     }
+}
+
+/// A runner checked for a launch, and its version held until this is dropped.
+#[derive(Debug)]
+pub struct RunnerLease {
+    pub program: PathBuf,
+    pub lease: tools::Lease,
 }
 
 /// The runner the page showed, which it asks for.
@@ -1273,7 +1283,7 @@ mod tests {
             "nothing downloaded yet"
         );
         assert!(g.rules(&data, "brain").is_some());
-        assert_eq!(g.runner(&data, "brain"), None);
+        assert!(g.runner(&data, "brain").is_none());
 
         let list = g
             .get_runner(&config, &data, "brain", &shown(&brain, archive.len()))
@@ -1282,7 +1292,7 @@ mod tests {
             state_of(&list, "brain", "runner"),
             &FetchedState::Kept { sha256: sum }
         );
-        assert!(g.runner(&data, "brain").unwrap().is_file());
+        assert!(g.runner(&data, "brain").unwrap().program.is_file());
         let e = g
             .get_runner(&config, &data, "lite", &shown(&lite, 1))
             .unwrap_err();
@@ -1365,7 +1375,7 @@ mod tests {
         g.check_tools(&config, &data).unwrap();
         g.get_runner(&config, &data, "brain", &shown(&brain, archive.len()))
             .unwrap();
-        let program = g.runner(&data, "brain").unwrap();
+        let program = g.runner(&data, "brain").unwrap().program;
         tools::tests::spoil_same_size(&program.with_file_name("lib").join("sample.dll"));
 
         assert!(
