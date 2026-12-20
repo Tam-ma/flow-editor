@@ -3,7 +3,7 @@
  * field shows them. The name and number the file has are for the details.
  */
 
-import type { Floor } from "./model.ts";
+import type { Floor, Issue } from "./model.ts";
 import { exactIn, type StoredUnit, timeIn, timeText, timeTitle } from "./times.ts";
 import { NAME_MAX, sentenceOf, wordsOf } from "./words.ts";
 
@@ -65,4 +65,97 @@ export function rawWords(text: string): string[] {
   const raw =
     /\b\d[\d,.]*\s?ms\b|\b[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+\b|\b[a-z]+[A-Z][A-Za-z0-9]*\b/g;
   return [...text.matchAll(raw)].map((m) => m[0]);
+}
+
+/** Every text a value holds, and every name a field has, in a file and in its schema. */
+function namesIn(doc: unknown, schema: unknown) {
+  const values: string[] = [];
+  const names = new Set<string>();
+  const walk = (v: unknown, inSchema: boolean) => {
+    if (typeof v === "string") {
+      if (!inSchema) values.push(v);
+    } else if (Array.isArray(v)) for (const x of v) walk(x, inSchema);
+    else if (v && typeof v === "object") {
+      for (const [k, x] of Object.entries(v)) {
+        if (!inSchema) names.add(k);
+        else if (k === "properties" && x && typeof x === "object" && !Array.isArray(x))
+          for (const n of Object.keys(x)) names.add(n);
+        else if (k === "required" && Array.isArray(x))
+          for (const n of x) if (typeof n === "string") names.add(n);
+        walk(x, inSchema);
+      }
+    }
+  };
+  walk(doc, false);
+  walk(schema, true);
+  return { values, names };
+}
+
+const escaped = (w: string) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * What a problem shows that only the file says, as `rawWords` finds it and also a name with dots
+ * or in capitals (`value.id`, `(CALLEE)`) and a field's name in quotes. What the file holds as a
+ * value (a step's id, a flow it calls), a value quoted as one is written (`">=2"`), and the words
+ * of a template (`{{issue.body}}`) are the person's own, and are left out.
+ */
+export function namesShown(message: string, doc: unknown, schema?: unknown): string[] {
+  const { values, names } = namesIn(doc, schema);
+  const held = (w: string) =>
+    values.some((v) => new RegExp(`(^|[^A-Za-z0-9_.])${escaped(w)}($|[^A-Za-z0-9_])`).test(v));
+  const out: string[] = [];
+  const quoted = /"([^"]*)"/g;
+  for (const m of message.matchAll(quoted)) {
+    const w = m[1] ?? "";
+    if (names.has(w) && !held(w)) out.push(m[0]);
+  }
+  const plain = message.replace(quoted, " ").replace(/\{\{[^}]*\}\}/g, " ");
+  const named = /\b[a-z][A-Za-z0-9_]*(?:\.[a-z][A-Za-z0-9_]*)+\b|\([A-Z][A-Z0-9_]+\)/g;
+  for (const w of [...rawWords(plain), ...[...plain.matchAll(named)].map((m) => m[0])]) {
+    if (!held(w.replace(/^\(|\)$/g, "")) && !out.includes(w)) out.push(w);
+  }
+  return out;
+}
+
+const KINDS: Record<string, string> = {
+  integer: "a whole number",
+  number: "a number",
+  string: "text",
+  boolean: "true or false",
+  array: "a list",
+  object: "a set of fields",
+  null: "nothing",
+};
+
+const listed = (words: string[]) =>
+  words.length < 2 ? (words[0] ?? "") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
+
+/**
+ * A problem the schema found, in the words of the fields: a field by its title, a bound in the
+ * field's unit, a kind of value in words. Any other problem is returned as it is.
+ */
+export function inFieldWords(issue: Issue): Issue {
+  if (issue.code !== "schema" && issue.code !== "bad-params") return issue;
+  const m = issue.message;
+  const field = (issue.pointer ?? "").split("/").at(-1) ?? "";
+  const unit = timeIn(field);
+  const said = (n: string) => (Number.isFinite(Number(n)) ? amountText(Number(n), unit) : n);
+  let message: string | undefined;
+  let found: RegExpMatchArray | null;
+  if ((found = m.match(/^(.*)missing field "([^"]+)"$/s)))
+    message = `${found[1]}${fieldTitle(found[2] ?? "")} is missing`;
+  else if ((found = m.match(/^(.*)unknown field "([^"]+)"$/s)))
+    message = `${found[1]}${fieldTitle(found[2] ?? "")} is not a field here`;
+  else if ((found = m.match(/^(.*)must have propert(?:y|ies) (.+) when property (.+) is present$/s)))
+    message = `${found[1]}${listed((found[2] ?? "").split(", ").map(fieldTitle))} must be given with ${fieldTitle(found[3] ?? "")}`;
+  else if ((found = m.match(/^(.*)must be (>=|<=|>|<) (\S+)$/s))) {
+    const how = { ">=": "at least", "<=": "at most", ">": "more than", "<": "less than" }[
+      found[2] as ">=" | "<=" | ">" | "<"
+    ];
+    message = `${found[1]}must be ${how} ${said(found[3] ?? "")}`;
+  } else if ((found = m.match(/^(.*)must be ([a-z]+(?:,[a-z]+)*)$/s))) {
+    const kinds = (found[2] ?? "").split(",");
+    if (kinds.every((k) => KINDS[k])) message = `${found[1]}must be ${kinds.map((k) => KINDS[k]).join(" or ")}`;
+  }
+  return message === undefined || message === m ? issue : { ...issue, message };
 }
