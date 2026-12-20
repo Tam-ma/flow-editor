@@ -1,5 +1,7 @@
 import { type FlowGraph, issueNodeId, type LocatedIssue } from "@flow-editor/core";
+import type { Message } from "../messages.ts";
 import type { FilePart } from "../sources.ts";
+import { MessageRows, PROBLEMS } from "./Messages.tsx";
 
 /** The flow of the file an issue is in; none when it is about the file. */
 export const partOf = (parts: readonly FilePart[], issue: LocatedIssue): number =>
@@ -14,8 +16,11 @@ export function IssuesPanel(props: {
   stale: boolean;
   /** The flows the file holds, when it holds several: each issue says which one it is in. */
   parts?: readonly FilePart[];
+  /** What the window has to say: the first is above the work, the others head the list. */
+  messages?: readonly Message[];
   onPick: (issue: LocatedIssue) => void;
 }) {
+  const said = (props.messages?.length ?? 0) > 1;
   const errors = props.issues.filter((i) => i.severity === "error").length;
   const warnings = props.issues.filter((i) => i.severity === "warning").length;
   return (
@@ -23,6 +28,8 @@ export function IssuesPanel(props: {
       className={props.issues.length ? "issues" : "issues none"}
       aria-label="Issues"
       data-testid="issues"
+      id={PROBLEMS}
+      tabIndex={-1}
     >
       <header className="issues-head">
         <h3>Issues</h3>
@@ -35,10 +42,11 @@ export function IssuesPanel(props: {
           </span>
         ) : null}
       </header>
-      {props.issues.length === 0 ? (
+      {props.issues.length === 0 && !said ? (
         <div className="issues-empty">No issues: every check passes.</div>
       ) : (
         <ul className="issue-list">
+          {said ? <MessageRows messages={props.messages ?? []} /> : null}
           {props.issues.map((issue, n) => {
             const node = issueNodeId(issue, props.graph);
             const part = props.parts?.[partOf(props.parts, issue)]?.id;

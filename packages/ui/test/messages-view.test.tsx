@@ -1,0 +1,74 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { IssuesPanel } from "../src/components/IssuesPanel.tsx";
+import { MessageBar, MessageList } from "../src/components/Messages.tsx";
+import type { Message } from "../src/messages.ts";
+
+afterEach(cleanup);
+
+const read = vi.fn();
+const close = vi.fn();
+const messages: Message[] = [
+  { key: "published", level: "info", text: "sample.review 1.2.0 is published", testId: "pub" },
+  {
+    key: "save",
+    level: "error",
+    text: "Not saved: the disk is full",
+    testId: "note",
+    onClose: close,
+  },
+  {
+    key: "rules",
+    level: "warn",
+    text: "The rules of this folder cannot be read",
+    testId: "rules",
+    action: { label: "Read again", run: read },
+  },
+];
+
+describe("messages", () => {
+  it("shows the most serious one above the work, and says how many more there are", () => {
+    const onMore = vi.fn();
+    render(<MessageBar messages={messages} onMore={onMore} />);
+    const bar = screen.getByTestId("note");
+    expect(bar.textContent).toContain("Not saved: the disk is full");
+    expect(screen.queryByTestId("pub")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "2 more below" }));
+    expect(onMore).toHaveBeenCalled();
+    fireEvent.click(within(bar).getByRole("button", { name: "Put this message away" }));
+    expect(close).toHaveBeenCalled();
+  });
+
+  it("says nothing more when there is only one", () => {
+    render(<MessageBar messages={[messages[0] as Message]} onMore={() => {}} />);
+    expect(screen.getByTestId("pub")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /more below/ })).toBeNull();
+  });
+
+  it("puts the others at the top of the problems list, the most serious first, each with what can be done", () => {
+    render(
+      <IssuesPanel
+        issues={[]}
+        graph={null}
+        stale={false}
+        messages={messages.slice(1).concat(messages[0] as Message)}
+        onPick={() => {}}
+      />,
+    );
+    const rows = screen.getAllByTestId(/^(rules|pub)$/);
+    expect(rows.map((r) => r.dataset.testid)).toEqual(["rules", "pub"]);
+    fireEvent.click(within(rows[0] as HTMLElement).getByRole("button", { name: "Read again" }));
+    expect(read).toHaveBeenCalled();
+    // The first is above the work, not twice.
+    expect(screen.queryByTestId("note")).toBeNull();
+  });
+
+  it("has a list of its own where no flow is open", () => {
+    render(<MessageList messages={messages} />);
+    expect(screen.getAllByTestId(/^(rules|pub)$/)).toHaveLength(2);
+    expect(screen.queryByTestId("note")).toBeNull();
+    render(<MessageList messages={messages.slice(0, 1)} />);
+    expect(screen.queryAllByTestId("problems-more")).toHaveLength(1);
+  });
+});
