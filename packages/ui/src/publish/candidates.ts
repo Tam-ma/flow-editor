@@ -1,5 +1,5 @@
 /** The versions that a publish may take, read and checked. */
-import { diffVersions, newestFile, type SourceId } from "@flow-editor/core";
+import { diffVersions, newestFile } from "@flow-editor/core";
 import { useEffect, useRef, useState } from "react";
 import {
   type FlowEntry,
@@ -9,7 +9,7 @@ import {
   HostError,
   type Listing,
 } from "../host.ts";
-import { type SourceContract, type SourceDef, sourceOf } from "../sources.ts";
+import type { SourceContract, SourceDef } from "../sources.ts";
 import { type AnyAdapter, type Reader, type ReadVersion, readVersions } from "../versions/read.ts";
 import type { PublishRequest } from "./host.ts";
 import { referenceOf } from "./reference.ts";
@@ -67,23 +67,29 @@ function changesOf(
 /** What the host is asked to publish, with what a review needs to judge it. */
 export async function requestOf(
   host: Host,
-  source: SourceId,
+  source: SourceDef,
   summary: string,
   choices: readonly Choice[],
 ): Promise<PublishRequest> {
-  // Without a checkout of the source there is nothing to judge with but the flows themselves.
-  const files = await host.readContract(source).catch((e: unknown) => {
+  // Without a checkout of the source, the checks use the editor's copies, and so does the review.
+  const files = await host.readContract(source.id).catch((e: unknown) => {
     if (e instanceof HostError && e.kind === "not-a-checkout") return [];
     throw e;
   });
+  const reference = referenceOf(
+    source,
+    files,
+    choices.map((c) => c.text),
+  );
+  if (!reference) {
+    throw new Error(
+      `The review needs ${source.displayName}'s schema and catalog, and neither this computer's checkout nor the editor has them. Choose a ${source.displayName} checkout that has them.`,
+    );
+  }
   return {
     summary,
     flows: choices.map(({ folder: _, problems: __, title: ___, ...flow }) => flow),
-    reference: referenceOf(
-      sourceOf(source),
-      files,
-      choices.map((c) => c.text),
-    ),
+    reference,
   };
 }
 

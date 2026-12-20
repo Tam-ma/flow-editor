@@ -30,20 +30,35 @@ function namedIn(words: ReadonlySet<string>, catalog: unknown): unknown {
   );
 }
 
-/** The schemas of the flows' own formats, and what they name of the catalog. */
+/** What a name of the reference starts with when it is the editor's own copy. */
+export const BUNDLED = "bundled/";
+
+/**
+ * The schemas of the flows' own formats, and what they name of the catalog: each as the checkout
+ * has it, or else as the editor's bundled copy, which the checks used too. Null when a source has
+ * neither.
+ */
 export function referenceOf(
   source: SourceDef,
   files: readonly ContractFile[],
   texts: readonly string[],
-): PublishRequest["reference"] {
+): PublishRequest["reference"] | null {
   const docs = texts.map(parsed);
   const words = new Set<string>();
   for (const doc of docs) wordsOf(doc, words);
   const { schemas, catalog } = source.judgedBy;
-  const wanted = new Set([...docs.flatMap(schemas), catalog]);
-  return files.flatMap((f) => {
-    const value = f.state === "present" && wanted.has(f.name) ? parsed(f.text) : undefined;
-    if (value === undefined) return [];
-    return [[f.name, JSON.stringify(f.name === catalog ? namedIn(words, value) : value)]];
-  });
+  const valueIn = (all: readonly ContractFile[], name: string) => {
+    const f = all.find((x) => x.name === name);
+    return f?.state === "present" ? parsed(f.text) : undefined;
+  };
+  const out: PublishRequest["reference"] = [];
+  for (const name of new Set([...docs.flatMap(schemas), catalog])) {
+    const own = valueIn(files, name);
+    const copy = own === undefined ? valueIn(source.bundled, name) : undefined;
+    const value = own ?? copy;
+    if (value === undefined) return null;
+    const shown = name === catalog ? namedIn(words, value) : value;
+    out.push([own === undefined ? `${BUNDLED}${name}` : name, JSON.stringify(shown)]);
+  }
+  return out;
 }

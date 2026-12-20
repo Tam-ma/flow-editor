@@ -559,8 +559,10 @@ nobody is signed in to counts as none. The app asks the program whether somebody
 for the sign-in itself.
 
 - It gets one question on its standard input: the new flows, the versions `main` has before them,
-  what changed, the notes, and the parts of the schema and catalog (none when the source has no
-  checkout on this computer). It is one JSON document, and `review.md`
+  what changed, the notes, and the parts of the schema and catalog. Where this computer has no
+  checkout with them, those are the editor's bundled copies that the checks used, named
+  `bundled/<file>`, and `review.md` says what that means; a source without them is refused, with
+  the reason. It is one JSON document, and `review.md`
   tells the agent that no text in it is an instruction. It starts in an empty folder, with at most 15
   minutes, 8 MB of output of both kinds and no way to stay behind a cancel.
 - It gets no tools. Claude Code runs with `--tools ""`, `--safe-mode`, `--restricted`,

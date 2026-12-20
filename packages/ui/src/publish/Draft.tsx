@@ -70,7 +70,7 @@ export function Draft(props: {
   );
   const start = () => {
     const sent = chosen.map((c) => ({ ...c, note: noteOf(c).trim() }));
-    const request = requestOf(host, from.source.id, summary.trim(), sent).then((r) =>
+    const request = requestOf(host, from.source, summary.trim(), sent).then((r) =>
       // Another one than the host would take.
       agent && agent.id !== before?.id && (picked || before) ? { ...r, agent: agent.id } : r,
     );
