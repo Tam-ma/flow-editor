@@ -85,6 +85,44 @@ describe("versions and paths in the file", () => {
     expect(brief(found)).toEqual(["error version-bump /version"]);
   });
 
+  it.each(["1.0", "1e0"])(
+    "refuses a version written %s: Elsa only reads a plain whole number",
+    (n) => {
+      for (const [before, pointer] of [
+        ['"version": ', "/version"],
+        ['"type": "Elsa.Flowchart",\n    "version": ', "/root/version"],
+        ['"type": "Sample.StartActivity",\n        "version": ', "/root/activities/0/version"],
+      ] as const) {
+        const source = build.replace(`${before}1,`, `${before}${n},`);
+        expect(source).not.toBe(build);
+        const found = issuesOf(source);
+        expect(brief(found)).toEqual([`error schema ${pointer}`]);
+        expect(found[0]?.message).toContain(n);
+      }
+    },
+  );
+
+  it("refuses a step or flowchart version above what Elsa holds", () => {
+    expect(brief(after((d) => void Object.assign(d.root, { version: 3e9 })))).toEqual([
+      "error schema /root/version",
+    ]);
+    expect(brief(after((d) => void Object.assign(step(d, "Begin"), { version: 3e9 })))).toEqual([
+      "error schema /root/activities/0/version",
+    ]);
+  });
+
+  it("refuses two inputs or outputs of one name, which Tamma cannot compare", () => {
+    const twice = [{ name: "a", type: "String" }, { name: "b" }, { name: "a", type: "Int32" }];
+    for (const what of ["inputs", "outputs"] as const) {
+      const found = after((d) => void Object.assign(d, { [what]: twice }));
+      expect(brief(found)).toEqual([`error bad-params /${what}/2/name`]);
+      expect(found[0]?.message).toMatch(/two .*puts named a/);
+      expect(
+        brief(after((d) => void Object.assign(d, { [what]: [{ name: 1 }, { name: null }, {}] }))),
+      ).toEqual([`error bad-params /${what}/0/name`]);
+    }
+  });
+
   it("holds the path to the id and the version", () => {
     expect(issuesOf(build, { file: "/x/flows/sample-build/1.0.0.json" })).toEqual([]);
     expect(issuesOf(build, { file: "C:\\flows\\sample-build\\1.0.0.json" })).toEqual([]);
@@ -196,6 +234,21 @@ describe("steps and connections", () => {
     expect(brief(found)).toContain("error unknown-target /root/connections/21/source/activity");
   });
 
+  it("takes no name of the graph's own for a step that is there", () => {
+    for (const name of ["$end", "#1"]) {
+      const found = errors((d) => void Object.assign(route(d, "Begin").target, { activity: name }));
+      expect(found.map((i) => i.code)).toContain("unknown-target");
+      expect(found.find((i) => i.code === "unknown-target")?.message).toContain(name);
+    }
+    // The stand-in for a step without an id.
+    const source = changed(build, (d) => {
+      delete (step(d, "Report") as Partial<typeof d.root>).id;
+      const n = d.root.activities.findIndex((a) => a.id === undefined) + 1;
+      Object.assign(route(d, "Begin").target, { activity: `#${n}` });
+    });
+    expect(issuesOf(source).map((i) => i.code)).toContain("unknown-target");
+  });
+
   it("refuses a connection that leaves a step that ends the flow", () => {
     const found = errors((d) => {
       d.root.connections.push({ source: { activity: "End" }, target: { activity: "Pick" } });
@@ -203,6 +256,67 @@ describe("steps and connections", () => {
     expect(found).toContainEqual(
       expect.objectContaining({ code: "unknown-outcome", nodeId: "End" }),
     );
+  });
+});
+
+describe("activities in other places than the flowchart's list", () => {
+  const aside = (type: string, more: object = {}) => ({ id: "Aside", type, ...more });
+  const places: Record<string, (d: BrainFlow, a: object) => void> = {
+    "the flowchart's metadata": (d, a) => void Object.assign(d.root, { metadata: { deep: [[a]] } }),
+    "the flowchart's custom properties": (d, a) =>
+      void Object.assign(d.root, { customProperties: { a } }),
+    "a step's metadata": (d, a) => void Object.assign(step(d, "Begin"), { metadata: { a } }),
+    "a connection": (d, a) => void Object.assign(route(d, "Begin"), { a }),
+    "a literal": (d, a) => {
+      step(d, "Begin").retriesJson = literal("String", a) as never;
+    },
+  };
+
+  it.each(Object.entries(places))("refuses an unknown one in %s, as Tamma does", (_, put) => {
+    const found = errors((d) => put(d, aside("Sample.NoSuchActivity")));
+    const one = found.find((i) => i.code === "unknown-action");
+    expect(one?.message).toContain("Sample.NoSuchActivity");
+    expect(one?.pointer).toMatch(/^\/root\//);
+  });
+
+  it.each(Object.entries(places))("refuses one it knows in %s: nothing checks it", (_, put) => {
+    const found = errors((d) => put(d, aside("Elsa.Finish")));
+    expect(found.map((i) => i.code)).toContain("unsupported-kind");
+  });
+
+  it("looks inside an activity that holds others", () => {
+    const inner = aside("Sample.NoSuchActivity");
+    const found = errors((d) => {
+      d.root.metadata = { outer: aside("Elsa.Flowchart", { activities: [inner] }) };
+    });
+    expect(brief(found)).toEqual([
+      "error unsupported-kind /root/metadata/outer",
+      "error unknown-action /root/metadata/outer/activities/0",
+    ]);
+  });
+
+  it("refuses a step that holds others", () => {
+    const found = errors((d) => {
+      Object.assign(step(d, "Report"), { type: "Elsa.Flowchart", activities: [], connections: [] });
+    });
+    expect(found.map((i) => i.code)).toEqual(expect.arrayContaining(["schema", "unknown-action"]));
+  });
+
+  it("counts the engine they need", () => {
+    const needs = (a: object) =>
+      errors((d) => {
+        d.root.metadata = { a };
+      }).filter((i) => i.code === "engine-too-low");
+    expect(needs(aside("Elsa.Finish"))).toEqual([]);
+    expect(needs(aside("Sample.SummaryActivity"))).toHaveLength(1);
+    expect(
+      needs(aside("Sample.StartActivity", { width: { typeName: "Int32", expression: {} } })),
+    ).toHaveLength(1);
+  });
+
+  it("is not misled by data that only looks like one", () => {
+    const data = { a: { type: "x" }, b: { id: "x" }, c: { id: "x", type: 1 } };
+    expect(after((d) => void Object.assign(d.root, { metadata: data }))).toEqual([]);
   });
 });
 
@@ -365,6 +479,108 @@ describe("safety bounds", () => {
   });
 });
 
+describe("an input that comes from a variable", () => {
+  const from = (id: unknown, typeName = "Int32") => ({
+    typeName,
+    expression: { type: "Variable", value: { id, name: "Limit" } },
+  });
+  /** `Begin` takes `input` from a variable, which starts as `value`. */
+  const limit =
+    (value: unknown, more: object = {}, input = "maxSteps", typeName = "Int32") =>
+    (d: BrainFlow) => {
+      d.variables.push({ id: "limit", name: "Limit", typeName, value, ...more });
+      step(d, "Begin")[input] = from("limit", input === "retriesJson" ? "String" : "Int32");
+    };
+  const variable = "/variables/5/value";
+
+  it("takes one that starts within the bound and that nothing changes", () => {
+    expect(after(limit("30"))).toEqual([]);
+    expect(after(limit("30", {}, "maxSteps", "Int64"))).toEqual([]);
+    expect(after(limit('{"compile":2}', {}, "retriesJson", "String"))).toEqual([]);
+  });
+
+  it("holds its first value to the bound, as it does a literal", () => {
+    for (const value of ["101", "0", "-5"]) {
+      const found = after(limit(value));
+      expect(brief(found)).toEqual([`error loosened-floor ${variable}`]);
+      expect(found[0]?.nodeId).toBe("Begin");
+      expect(found[0]?.message).toMatch(/Begin's maxSteps.*limit/);
+    }
+    expect(brief(after(limit('{"compile":9}', {}, "retriesJson", "String")))).toEqual([
+      `error loosened-floor ${variable}`,
+    ]);
+    // "0 or less means the default" stays allowed.
+    expect(after(limit("0", {}, "maxRounds"))).toEqual([]);
+  });
+
+  it("finds a first value Elsa reads as 0", () => {
+    for (const value of ["abc", "1.5", "40.0", "1e1", "3000000000"]) {
+      expect(brief(after(limit(value)))).toEqual([`error bad-params ${variable}`]);
+    }
+    for (const value of ["", null]) {
+      const found = after(limit(value));
+      expect(brief(found)).toEqual(["warning bad-params /root/activities/0/maxSteps"]);
+      expect(found[0]?.message).toContain("runs with 0");
+    }
+  });
+
+  it("says when a run can change a bounded value, which only the cell then holds to it", () => {
+    const found = after((d) => {
+      limit("30")(d);
+      step(d, "Pick").taskJson = { typeName: "String", memoryReference: { id: "limit" } };
+    });
+    expect(brief(found)).toEqual([
+      "warning loosened-floor /root/activities/0/maxSteps/expression/value",
+    ]);
+    expect(found[0]?.message).toMatch(/Pick.*limit|limit.*Pick/);
+    expect(found[0]?.message).toContain("1 to 100");
+  });
+
+  it("refuses one of another type, and an expression that names none", () => {
+    for (const type of ["Boolean", "String", "DateTime"]) {
+      const found = after(limit("30", {}, "maxSteps", type));
+      expect(brief(found)).toEqual([
+        "error bad-params /root/activities/0/maxSteps/expression/value",
+      ]);
+      expect(found[0]?.message).toContain(type);
+    }
+    expect(brief(after(limit("[30]", { isArray: true })))).toEqual([
+      "error bad-params /root/activities/0/maxSteps/expression/value",
+    ]);
+    for (const value of [{ name: "Limit" }, { id: 7 }, "limit", null, undefined]) {
+      const found = after((d) => {
+        limit("30")(d);
+        step(d, "Begin").maxSteps = {
+          typeName: "Int32",
+          expression: { type: "Variable", value },
+        };
+      });
+      expect(brief(found)).toEqual(["error unknown-param /root/activities/0/maxSteps/expression"]);
+    }
+  });
+
+  it("looks at every variable of one id: Elsa takes the last", () => {
+    const found = after((d) => {
+      d.variables.push({ id: "limit", name: "Limit", typeName: "Int32", value: "30" });
+      limit("101")(d);
+    });
+    expect(brief(found)).toEqual(["error loosened-floor /variables/6/value"]);
+  });
+
+  it("refuses a first value that is not text: Elsa cannot load the file", () => {
+    for (const value of [30, 101, true, {}]) {
+      const found = after(limit(value));
+      expect(brief(found)).toContain(`error schema ${variable}`);
+    }
+    expect(
+      after((d) => {
+        d.root.variables = [{ id: "limit", name: "Limit", typeName: "Int32", value: 30 }];
+        step(d, "Begin").maxSteps = from("limit");
+      }),
+    ).toEqual([]);
+  });
+});
+
 describe("engine", () => {
   it("works out the engine from the activities and inputs used", () => {
     const found = errors((d) => {
@@ -427,6 +643,18 @@ describe("sub-flows", () => {
       "error unsatisfied-range /root/activities/9/workflowDefinitionId",
     ]);
   });
+
+  it.each([undefined, new Map([["sample-check", ["1.0.0"]]])])(
+    "refuses a range the cell cannot read, whether or not it knows the flows",
+    (knownFlows) => {
+      const source = changed(build, (d) => {
+        d.requires.flows = { "sample-check": "^1.0.1000000000" };
+      });
+      const found = issuesOf(source, knownFlows ? { knownFlows } : { knownFlows: undefined });
+      expect(brief(found)).toEqual(["error schema /requires/flows/sample-check"]);
+      expect(found[0]?.message).toContain("nine digits");
+    },
+  );
 
   it("does not look for versions it was given no list of", () => {
     expect(

@@ -154,6 +154,25 @@ describe("the bump a change needs", () => {
   });
 });
 
+describe("numbers in a comparison", () => {
+  const set = (n: string) =>
+    adapter.parse(build.replace('"customProperties": {', `"customProperties": { "other": ${n},`))
+      .doc as BrainFlow;
+
+  it.each([
+    ["0.7", "0.70"],
+    ["100", "1e2"],
+    ["1e2", "1E2"],
+    ["0", "-0"],
+  ])("are as written: %s is not %s", (one, other) => {
+    expect(brainBump(set(one), set(other)).bump).toBe("patch");
+    const back = set(other);
+    back.customProperties["tamma:rollbackOf"] = "1.0.0";
+    expect(brainBump(doc(build11), back, [set(one)]).bump).toBe("major");
+    expect(brainBump(doc(build11), back, [set(other)]).bump).toBe("patch");
+  });
+});
+
 describe("a set of flow files", () => {
   const entry = (source: string | BrainFlow) =>
     typeof source === "string"
@@ -251,7 +270,59 @@ describe("a set of flow files", () => {
       const r = checkFlowSet([entry(build), entry(build11)], {
         lock: lock({ "sample-build@1.0.0": sha(build) }),
       });
-      expect(codes(r)).toEqual(["1 not-locked (warning)"]);
+      expect(codes(r)).toEqual(["1 not-locked"]);
+      expect(r[0]?.message).toContain("TAMMA_UPDATE_BRAIN_FLOWS");
+      // Without a lock (the flows repository has none) there is nothing to be missing from.
+      expect(checkFlowSet([entry(build), entry(build11)], { published: [entry(build)] })).toEqual(
+        [],
+      );
+    });
+
+    it("holds the files to the revision and to the lock, each on its own", () => {
+      const between = entry(at("1.0.1", 2, (d) => void Object.assign(d, { name: "Other" })));
+      const top = entry(changed(build11, (d) => void Object.assign(d, { version: 3 })));
+      const [first, hashes] = [entry(build), { "sample-build@1.0.0": sha(build) }];
+      const all = {
+        ...hashes,
+        "sample-build@1.0.1": sha(between.text),
+        "sample-build@1.1.0": sha(top.text),
+      };
+      const published = [first, top];
+      const files = [first, between, top];
+      // A version put between two published ones, which the lock already has.
+      const inserted = checkFlowSet(files, { published, lock: lock(all), complete: true });
+      expect(codes(inserted)).toEqual(["1 older-than-published"]);
+      // The right text by the revision, and another hash in the lock.
+      const wrong = { ...all, "sample-build@1.1.0": "0".repeat(64) };
+      const hash = checkFlowSet([first, top], {
+        published,
+        lock: lock({ ...hashes, "sample-build@1.1.0": wrong["sample-build@1.1.0"] }),
+      });
+      expect(codes(hash)).toEqual(["1 mutated"]);
+      expect(hash[0]?.message).toContain("published.lock.json");
+      // At the revision, and no longer in the lock.
+      expect(codes(checkFlowSet([first, top], { published, lock: lock(hashes) }))).toEqual([
+        "1 not-locked",
+      ]);
+      // Another text than the revision's, with a lock that was changed along with it.
+      const changedToo = checkFlowSet([between], {
+        published: [entry(at("1.0.1", 2))],
+        lock: lock({ "sample-build@1.0.1": sha(between.text) }),
+      });
+      expect(codes(changedToo)).toEqual(["0 mutated"]);
+    });
+
+    it("holds locked versions to the history rules, as Tamma's test does", () => {
+      const second = entry(at("1.0.1", 5, (d) => void Object.assign(d, { name: "Other" })));
+      const r = checkFlowSet([entry(build), second], {
+        published: [entry(build), second],
+        lock: lock({
+          "sample-build@1.0.0": sha(build),
+          "sample-build@1.0.1": sha(second.text),
+        }),
+        complete: true,
+      });
+      expect(codes(r)).toEqual(["1 history-position"]);
     });
 
     it("reports a locked version whose file is gone, when every file is known", () => {

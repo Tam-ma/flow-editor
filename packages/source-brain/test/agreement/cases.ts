@@ -32,12 +32,24 @@ export interface SetCase {
   files: { path: string; text: string }[];
   lock: Record<string, string>;
 }
+/** A file whose activities are listed as Tamma's tests walk them. */
+export interface WalkCase {
+  name: string;
+  text: string;
+}
+/** A variable, and an expression that gives it to an input that is a whole number. */
+export interface NumberCase {
+  variable: Record<string, unknown>;
+  expression: Record<string, unknown>;
+}
 export interface Cases {
   files: FileCase[];
   bumps: BumpCase[];
   ranges: RangeCase[];
   graphs: GraphCase[];
   sets: SetCase[];
+  walks: WalkCase[];
+  numbers: NumberCase[];
 }
 
 type Change = (d: BrainFlow) => void;
@@ -72,6 +84,10 @@ const FILE_CHANGES: Record<string, Change> = {
   "sub-flow with capitals": (d) =>
     void Object.assign(d.requires, { flows: { Sample_Check: "^1.0.0" } }),
   "no custom properties": (d) => void delete loose(d).customProperties,
+  "sub-flow range with ten digits": (d) =>
+    void Object.assign(d.requires, { flows: { "sample-check": "^1.0.1000000000" } }),
+  "sub-flow range with nine digits": (d) =>
+    void Object.assign(d.requires, { flows: { "sample-check": "^1.0.100000000" } }),
   "more custom properties": (d) => void Object.assign(props(d), { other: { a: 1 } }),
   "no flow version": (d) => void delete props(d)["tamma:flowVersion"],
   "flow version 1.0": (d) => {
@@ -113,6 +129,16 @@ const FILE_CHANGES: Record<string, Change> = {
   "version as text": (d) => void Object.assign(d, { version: "1" }),
   "version above what Elsa holds": (d) => void Object.assign(d, { version: 3_000_000_000 }),
   "no variables": (d) => void delete loose(d).variables,
+  "variable that starts as a number": (d) => void Object.assign(d.variables[0]!, { value: 5 }),
+  "variable that starts as text": (d) => void Object.assign(d.variables[0]!, { value: "5" }),
+  "variable that starts as null": (d) => void Object.assign(d.variables[0]!, { value: null }),
+  "variable that starts as a list": (d) => void Object.assign(d.variables[0]!, { value: [] }),
+  "variable without a first value": (d) => void delete d.variables[0]!.value,
+  "the flowchart's variable that starts as a number": (d) => {
+    d.root.variables = [{ id: "more", name: "More", typeName: "Int32", value: 5 }];
+  },
+  "two inputs of one name": (d) =>
+    void Object.assign(d, { inputs: [{ name: "a", type: "String" }, { name: "a" }] }),
   "variable without a type": (d) => void delete loose(d.variables[0] as never).typeName,
   "unknown field on top": (d) => void Object.assign(d, { somethingNew: [1, { a: null }] }),
   "no inputs or outputs": (d) => {
@@ -127,6 +153,10 @@ const FILE_CHANGES: Record<string, Change> = {
   "step id with a dash": (d) => void Object.assign(step(d, "Report"), { id: "re-port" }),
   "step id with a digit first": (d) => void Object.assign(step(d, "Report"), { id: "1st" }),
   "step without a type": (d) => void delete loose(step(d, "Report") as never).type,
+  "step version above what Elsa holds": (d) =>
+    void Object.assign(step(d, "Report"), { version: 3_000_000_000 }),
+  "flowchart version above what Elsa holds": (d) =>
+    void Object.assign(d.root, { version: 3_000_000_000 }),
   "step version 0": (d) => void Object.assign(step(d, "Report"), { version: 0 }),
   "input that is a number": (d) => {
     step(d, "Begin").maxSteps = 3 as never;
@@ -159,6 +189,7 @@ const FILE_CHANGES: Record<string, Change> = {
   "the flowchart's id on a step": (d) => void Object.assign(d.root, { id: "Report" }),
   "connection to a step that is not there": (d) =>
     void Object.assign(route(d, "Begin").target, { activity: "Gone" }),
+  "connection to $end": (d) => void Object.assign(route(d, "Begin").target, { activity: "$end" }),
   "connection from a step that is not there": (d) =>
     void d.root.connections.push({ source: { activity: "Gone" }, target: { activity: "Pick" } }),
   ...Object.fromEntries(
@@ -227,6 +258,18 @@ const BUMP_CHANGES: Record<string, Change> = {
   "no range": (d) => void delete d.requires.flows,
   "a variable added": (d) =>
     void d.variables.push({ id: "more", name: "More", typeName: "String" }),
+  "two inputs of one name": (d) =>
+    void Object.assign(d, { inputs: ["String", "Int32"].map((type) => ({ name: "a", type })) }),
+  "two outputs of one name": (d) =>
+    void Object.assign(d, { outputs: ["String", "String"].map((type) => ({ name: "a", type })) }),
+  "an input with a number for a name": (d) =>
+    void Object.assign(d, { inputs: [{ name: 1, type: "String" }] }),
+  "an input without a name": (d) =>
+    void Object.assign(d, { inputs: [{ type: "String" }, { name: null, type: "String" }] }),
+  "an outcome twice": (d) => void Object.assign(d, { outcomes: ["Shipped", "Shipped"] }),
+  "a step in the flowchart's metadata": (d) => {
+    d.root.metadata = { kept: [{ id: "Aside", type: "Elsa.Finish" }] };
+  },
   "a custom property": (d) => void Object.assign(props(d), { other: 1 }),
   "a rollback mark alone": (d) => {
     props(d)["tamma:rollbackOf"] = "1.0.0";
@@ -269,6 +312,31 @@ function bumpCases(): BumpCase[] {
     // As written: 40.0 and 40 are the same number and not the same text.
     { name: "40.0 as 40", before: build, after: base, earlier: [] },
   );
+  // The same value in another spelling, in a change and in a rollback.
+  const spelled = (source: string, value: string) =>
+    source.replace('"customProperties": {', `"customProperties": {\n    "other": ${value},`);
+  for (const [one, other] of [
+    ["0.7", "0.70"],
+    ["100", "1e2"],
+    ["1e2", "1E2"],
+    ["1e2", "1e+2"],
+    ["0", "-0"],
+    ["12345678901234567890123", "12345678901234567890124"],
+    ['"\u00b7"', '"\\u00b7"'],
+    ['"a/b"', '"a\\/b"'],
+    ['{ "a": 1, "b": 2 }', '{"b":2,"a":1}'],
+  ] as const) {
+    const [was, now] = [spelled(base, one), spelled(base, other)];
+    out.push(
+      { name: `${one} as ${other}`, before: was, after: now, earlier: [] },
+      {
+        name: `rollback with ${one} as ${other}`,
+        before: eleven,
+        after: spelled(back(), other),
+        earlier: [was],
+      },
+    );
+  }
   return out;
 }
 
@@ -325,7 +393,8 @@ function setCases(): SetCase[] {
     return { path: `${d.definitionId}/${version}.json`, text: text(d) };
   };
   const named = (name: string) => (d: BrainFlow) => void Object.assign(d, { name });
-  const one = { path: FILES.build, text: build };
+  // Written as `at` writes, so that a version made from it can have its very content.
+  const one = at(build, "1.0.0", 1);
   const two = { path: FILES.build11, text: build11 };
   const check = { path: FILES.check, text: sampleCheck };
   const LOCKED = "\u0000hash"; // replaced by the file's own hash
@@ -381,6 +450,12 @@ function setCases(): SetCase[] {
       files: [at(build, "1.0.0", 1, named("New")), check],
       lock: { ...lock(check), "sample-build@1.0.0": "0".repeat(64) },
     },
+    {
+      name: "not locked, between two that are",
+      files: [one, at(build, "1.0.1", 2, named("B")), at(build11, "1.1.0", 3), check],
+      lock: lock(one, two, check),
+    },
+    { name: "nothing locked", files: [one, two, check], lock: {} },
     { name: "no sub-flow", files: [one], lock: lock(one) },
     all("a sub-flow out of range", [
       at(
@@ -391,6 +466,77 @@ function setCases(): SetCase[] {
       ),
       check,
     ]),
+  ];
+}
+
+/** Places below the root where an object with an id and a type can be. */
+function walkCases(): WalkCase[] {
+  const aside = {
+    id: "Aside",
+    type: "Sample.SummaryActivity",
+    stateJson: { typeName: "String", expression: { type: "Literal", value: "" } },
+  };
+  const places: Record<string, Change> = {
+    nowhere: () => {},
+    "the flowchart's metadata": (d) =>
+      void Object.assign(d.root, { metadata: { deep: [[aside]] } }),
+    "the flowchart's custom properties": (d) =>
+      void Object.assign(d.root, { customProperties: { aside } }),
+    "a step's metadata": (d) => void Object.assign(step(d, "Report"), { metadata: { aside } }),
+    "a step's own field": (d) => void Object.assign(step(d, "Report"), { body: aside }),
+    "a literal": (d) =>
+      void Object.assign(step(d, "Report"), {
+        channel: { typeName: "String", expression: { type: "Literal", value: aside } },
+      }),
+    "a connection": (d) => void Object.assign(route(d, "Begin"), { aside }),
+    "the flow's custom properties": (d) => void Object.assign(props(d), { aside }),
+    "another activity": (d) =>
+      void Object.assign(d.root, {
+        metadata: { outer: { id: 1, type: "Elsa.Sequence", activities: [aside] } },
+      }),
+    "a type without an id": (d) => void Object.assign(d.root, { metadata: { type: "x" } }),
+    "an id of null": (d) => void Object.assign(d.root, { metadata: { type: "x", id: null } }),
+    "a type that is a number": (d) =>
+      void Object.assign(d.root, { metadata: { type: 1, id: "x" } }),
+    "an expression with an id": (d) =>
+      void Object.assign(step(d, "Report"), {
+        channel: { typeName: "String", expression: { type: "Literal", value: "", id: "x" } },
+      }),
+  };
+  return Object.entries(places).map(([name, change]) => ({
+    name,
+    text: text(changed(build, change)),
+  }));
+}
+
+/** What a variable can start as, and the ways an expression can name it. */
+function numberCases(): NumberCase[] {
+  const by = { type: "Variable", value: { id: "v", name: "v" } };
+  const starts = (typeName: string, ...values: unknown[]): NumberCase[] =>
+    values.map((value) => ({ variable: { id: "v", name: "v", typeName, value }, expression: by }));
+  const five = { id: "v", name: "v", typeName: "Int32", value: "5" };
+  return [
+    ...starts("Int32", "101", " 7 ", "-3", "+3", "abc", "1.5", "40.0", "1e1", "3000000000"),
+    ...starts("Int32", "", null, 101, 1.5, {}),
+    ...starts("Int32?", "101"),
+    ...starts("System.Int32", "101"),
+    ...starts("Int64", "101"),
+    ...starts("Double", "7", "1.5"),
+    ...starts("Decimal", "7"),
+    ...starts("String", "7", "abc"),
+    ...starts("Boolean", "true"),
+    ...starts("Object", "5", "abc"),
+    ...starts("Nope", "5"),
+    { variable: { ...five, isArray: true, value: "[1]" }, expression: by },
+    { variable: five, expression: { type: "Variable", value: { name: "v" } } },
+    { variable: five, expression: { type: "Variable", value: { id: "w", name: "v" } } },
+    { variable: five, expression: { type: "Variable", value: "v" } },
+    { variable: five, expression: { type: "Variable", value: null } },
+    { variable: five, expression: { type: "Variable" } },
+    ...[30, "30", "40.0", "1e1", "abc"].map((value) => ({
+      variable: five,
+      expression: { type: "Literal", value },
+    })),
   ];
 }
 
@@ -406,6 +552,23 @@ export const cases = (): Cases => ({
     { name: "Windows line endings", path: FILES.build, text: build.replaceAll("\n", "\r\n") },
     { name: "in another folder", path: "sample-other/1.0.0.json", text: build },
     { name: "with another name", path: "sample-build/1.0.0-a.json", text: build },
+    ...["1.0", "1e0", "10e-1", "-0"].flatMap((n) => [
+      {
+        name: `version written ${n}`,
+        path: FILES.build,
+        text: build.replace('"version": 1,', `"version": ${n},`),
+      },
+      {
+        name: `a step's version written ${n}`,
+        path: FILES.build,
+        text: build.replace(/("type": "Sample\.StartActivity",\s*"version": )1/, `$1${n}`),
+      },
+      {
+        name: `the flowchart's version written ${n}`,
+        path: FILES.build,
+        text: build.replace(/("type": "Elsa\.Flowchart",\s*"version": )1/, `$1${n}`),
+      },
+    ]),
     {
       name: "a key twice",
       path: FILES.build,
@@ -418,4 +581,6 @@ export const cases = (): Cases => ({
   ),
   graphs: graphCases(400),
   sets: setCases(),
+  walks: walkCases(),
+  numbers: numberCases(),
 });

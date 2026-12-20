@@ -135,6 +135,52 @@ describe("flow-editor validate --source brain", () => {
     expect(r.out).toContain("not newer than the published 1.0.1");
   });
 
+  it("does not let --shipped stand in for --base or the lock", () => {
+    const dir = flows();
+    commit(dir);
+    const one = join(dir, "sample-check", "1.0.1.json");
+    const shipped = ["--shipped", join(dir, "sample-check", "1.0.0.json")];
+    for (const rev of ["HEAD", "no-such-rev"]) {
+      const r = cli(brain("--checkout", product, ...shipped, "--base", rev, one), dir);
+      expect(r.code).toBe(2);
+      expect(r.err).toMatch(/--shipped.*--base/);
+    }
+    const with_ = (...more: string[]) =>
+      cli(brain("--checkout", product, ...shipped, ...more, one), dir);
+    expect(with_()).toMatchObject({ code: 0 });
+    writeFileSync(one, read("sample-check/1.0.1.json").replace("900", "800"));
+    for (const r of [with_(), with_("--flows", dir)]) {
+      expect(r.code).toBe(1);
+      expect(r.out).toMatch(/error \[version-bump\] .*published\.lock\.json/);
+    }
+  });
+
+  it("holds files to --base and to the lock, each on its own", () => {
+    const dir = flows();
+    commit(dir);
+    expect(cli(brain(...dirs(dir), "--base", "HEAD"), dir).code).toBe(0);
+    const lock = JSON.parse(readFileSync(join(dir, "published.lock.json"), "utf8"));
+    lock["sample-check@1.0.1"] = "0".repeat(64);
+    writeFileSync(join(dir, "published.lock.json"), JSON.stringify(lock));
+    const r = cli(brain(...dirs(dir), "--base", "HEAD"), dir);
+    expect(r.code).toBe(1);
+    expect(r.out).toMatch(/1\.0\.1\.json:.*error \[version-bump\] .*published\.lock\.json/);
+  });
+
+  it("refuses a new version the lock beside it does not have, as Tamma's test does", () => {
+    const dir = flows();
+    const next = read("sample-check/1.0.1.json")
+      .replace('"tamma:flowVersion": "1.0.1"', '"tamma:flowVersion": "1.0.2"')
+      .replace('"version": 2', '"version": 3')
+      .replace("900", "800");
+    writeFileSync(join(dir, "sample-check", "1.0.2.json"), next);
+    const r = cli(brain(...dirs(dir)), dir);
+    expect(r.code).toBe(1);
+    expect(r.out).toMatch(/1\.0\.2\.json:.*error \[version-bump\] .*not in published\.lock\.json/);
+    rmSync(join(dir, "published.lock.json"));
+    expect(cli(brain(...dirs(dir)), dir).code).toBe(0);
+  });
+
   it("says when it used the bundled contract, which lists only the shared activities", () => {
     const r = cli(brain("--flows", samples), fixtures);
     expect(r.out).toMatch(/bundled.*--checkout/);
@@ -187,6 +233,23 @@ describe("--tamma-check", () => {
   const WHOLE = [
     "Each_flow_history_is_linear_and_every_change_has_the_bump_it_needs",
     "Published_versions_are_immutable",
+    "Every_flow_the_bridge_starts_has_a_definition_file",
+    "The_cell_embeds_exactly_the_files_in_the_source_tree",
+    "The_activity_catalog_is_current",
+    "The_release_manifest_is_current",
+    "The_catalog_lists_every_activity_the_files_use_with_typed_inputs_and_outcomes",
+    "Every_safety_bound_names_a_real_input",
+    "The_seeder_stamps_every_row_with_its_file_version_and_engine",
+    "The_seeder_loads_every_version_never_republishes_an_older_one_and_skips_versions_for_a_newer_engine",
+    "A_forced_seed_from_an_older_cell_never_publishes_below_a_newer_version",
+    "A_start_never_runs_an_unpublished_studio_draft",
+    "Only_the_versions_that_list_a_pool_are_seeded_in_it",
+    "The_parked_run_sweep_leaves_a_run_whose_child_needs_a_newer_cell",
+    "A_run_reports_its_flow_id_and_version_on_directives_and_events",
+    "A_run_keeps_its_version_and_its_sub_flow_pins_after_a_newer_version_is_published",
+    "A_run_pinned_to_a_version_that_needs_a_newer_cell_is_refused_untouched_and_resumes_on_one",
+    "A_start_skips_a_published_version_this_cell_cannot_run",
+    "The_release_manifest_lists_every_shipped_flow_version",
   ];
   const all = [...KEYS.flatMap((k) => PER_FILE.map((t) => `${t}(${k})`)), ...WHOLE];
   type Result = [name: string, outcome: string, message?: string];
@@ -307,6 +370,24 @@ describe("--tamma-check", () => {
     expect(r.out).toMatch(/Tamma's own check did not run in full/);
     expect(r.out).toMatch(why);
     expect(r.out).not.toMatch(/test\(s\) passed/);
+  });
+
+  it.each(WHOLE)("is an error, not a pass, when this test is missing or skipped: %s", (name) => {
+    for (const results of [
+      passed.filter((p) => p[0] !== name),
+      passed.map((p): Result => (p[0] === name ? [name, "NotExecuted"] : p)),
+    ]) {
+      const r = run(dotnet(trx(results)));
+      expect(r.code).toBe(1);
+      expect(r.out).toContain("did not run in full");
+      expect(r.out).toContain(name);
+    }
+  });
+
+  it("is an error when any other test it matched was skipped", () => {
+    const r = run(dotnet(trx([...passed, ["Some_later_test(a: 1)", "NotExecuted"]])));
+    expect(r.code).toBe(1);
+    expect(r.out).toMatch(/did not run in full.*Some_later_test/);
   });
 
   it("says that it does not look at flows outside the checkout", () => {

@@ -1,15 +1,31 @@
 // Asks Tamma's own code (and the Elsa it uses) about the agreement cases:
 //   dotnet run -p:TammaRoot=<tamma> -- <tamma> <cases.json> <answers.json>
-// The history and lock rules live in Tamma's tests (BrainFlowDefinitionFileTests), which cannot be
-// called from here, so the two marked methods repeat them.
+// The history and lock rules, and the walk over a file's activities, live in Tamma's tests
+// (BrainFlowDefinitionFileTests), which cannot be called from here, so the marked methods repeat them.
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Elsa.Extensions;
 using Elsa.Workflows;
 using Elsa.Workflows.Activities;
 using Elsa.Workflows.Activities.Flowchart.Models;
+using Elsa.Workflows.Attributes;
+using Elsa.Workflows.Management;
+using Elsa.Workflows.Models;
+using Elsa.Workflows.Runtime;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using NJsonSchema;
 using Tamma.ElsaServer.BrainFlows;
+
+/// <summary>Keeps the number Elsa gives it.</summary>
+[Activity("Probe", "Probe")]
+public class NumberProbe : CodeActivity
+{
+    public Input<int> Number { get; set; } = default!;
+    public static int? Read;
+    protected override void Execute(ActivityExecutionContext context) => Read = context.Get(Number);
+}
 
 public static class Harness
 {
@@ -35,9 +51,9 @@ public static class Harness
         foreach (var c in cases["bumps"]!.AsArray())
         {
             BrainFlowFile Flow(JsonNode? n) => Parse(Text(n), null);
-            bumps[Text(c!["name"])] = FlowBumpRules
+            bumps[Text(c!["name"])] = Try(() => FlowBumpRules
                 .Required(Flow(c["before"]), Flow(c["after"]), c["earlier"]!.AsArray().Select(Flow).ToList())
-                .Required.ToString().ToLowerInvariant();
+                .Required.ToString().ToLowerInvariant()) ?? "throws";
         }
 
         var ranges = new JsonArray();
@@ -76,7 +92,19 @@ public static class Harness
             };
         }
 
-        var answers = new JsonObject { ["files"] = files, ["bumps"] = bumps, ["ranges"] = ranges, ["graphs"] = graphs, ["sets"] = sets };
+        var walks = new JsonObject();
+        foreach (var c in cases["walks"]!.AsArray())
+        {
+            var found = new List<string>();
+            Walk(JsonNode.Parse(Text(c!["text"]))?["root"], found);
+            walks[Text(c["name"])] = new JsonArray(found.Order(StringComparer.Ordinal).Select(x => (JsonNode)x).ToArray());
+        }
+
+        var answers = new JsonObject
+        {
+            ["files"] = files, ["bumps"] = bumps, ["ranges"] = ranges, ["graphs"] = graphs, ["sets"] = sets,
+            ["walks"] = walks, ["numbers"] = await Numbers(cases["numbers"]!.AsArray()),
+        };
         var options = new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
         await File.WriteAllTextAsync(args[2], answers.ToJsonString(options));
         return 0;
@@ -88,6 +116,62 @@ public static class Harness
     {
         try { return f(); }
         catch (Exception) { return null; }
+    }
+
+    /// <summary>What an Int32 input reads from a variable, by running Elsa: a number, or null when the run stops or the file does not load.</summary>
+    private static async Task<JsonArray> Numbers(JsonArray cases)
+    {
+        var collection = new ServiceCollection();
+        collection.AddLogging();
+        collection.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
+        collection.AddElsa(elsa =>
+        {
+            elsa.UseWorkflowManagement();
+            elsa.UseWorkflowRuntime();
+            elsa.AddActivitiesFrom<NumberProbe>();
+        });
+        await using var services = collection.BuildServiceProvider();
+        await services.GetRequiredService<IRegistriesPopulator>().PopulateAsync(CancellationToken.None);
+        var read = new JsonArray();
+        foreach (var c in cases)
+        {
+            var flow = new JsonObject
+            {
+                ["definitionId"] = "p", ["name"] = "p", ["version"] = 1,
+                ["variables"] = new JsonArray(c!["variable"]!.DeepClone()),
+                ["root"] = new JsonObject
+                {
+                    ["id"] = "C", ["nodeId"] = "C", ["type"] = "Elsa.Flowchart", ["version"] = 1, ["connections"] = new JsonArray(),
+                    ["activities"] = new JsonArray(new JsonObject
+                    {
+                        ["id"] = "A", ["nodeId"] = "C:A", ["type"] = "Probe.NumberProbe", ["version"] = 1,
+                        ["number"] = new JsonObject { ["typeName"] = "Int32", ["expression"] = c["expression"]!.DeepClone() },
+                    }),
+                },
+            };
+            NumberProbe.Read = null;
+            using var scope = services.CreateScope();
+            var workflow = Try(() => scope.ServiceProvider.GetRequiredService<IWorkflowSerializer>().Deserialize(flow.ToJsonString()));
+            if (workflow is not null) await scope.ServiceProvider.GetRequiredService<IWorkflowRunner>().RunAsync(workflow);
+            read.Add(NumberProbe.Read);
+        }
+        return read;
+    }
+
+    // BrainFlowDefinitionFileTests.ActivitiesWithInputs, each as "<type> <input>,<input>"
+    private static void Walk(JsonNode? node, List<string> found)
+    {
+        switch (node)
+        {
+            case JsonObject o:
+                if (o["type"] is JsonValue t && t.TryGetValue<string>(out var type) && o.ContainsKey("id"))
+                    found.Add($"{type} {string.Join(",", o.Where(kv => kv.Value is JsonObject v && v.ContainsKey("expression")).Select(kv => kv.Key))}");
+                foreach (var (_, child) in o) Walk(child, found);
+                break;
+            case JsonArray a:
+                foreach (var child in a) Walk(child, found);
+                break;
+        }
     }
 
     // Each_flow_history_is_linear_and_every_change_has_the_bump_it_needs
