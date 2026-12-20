@@ -189,4 +189,19 @@ describe("the sidebar", () => {
     fireEvent.click(within(card).getByRole("button", { name: "Open settings" }));
     expect(settings()).toBeTruthy();
   });
+
+  it("keeps the failure to list the flows until they are listed: it cannot be put away", async () => {
+    const host = seeded();
+    host.failNext.listFlows = new HostError("io", "permission denied");
+    render(<App host={host} initialTab="json" />);
+    const failed = await screen.findByTestId("list-error");
+    expect(failed.textContent).toContain("permission denied");
+    expect(within(failed).queryByRole("button", { name: "Put this message away" })).toBeNull();
+    expect(screen.getByTestId("unlisted")).toBeTruthy();
+    // Read again, it works: the failure goes.
+    fireEvent.click(within(failed).getByRole("button", { name: "Read again" }));
+    await screen.findByTestId("flow-sample.repos.list");
+    expect(screen.queryByTestId("list-error")).toBeNull();
+    expect(screen.queryByTestId("unlisted")).toBeNull();
+  });
 });
