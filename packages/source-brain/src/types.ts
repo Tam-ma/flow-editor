@@ -1,4 +1,4 @@
-import { joinPointer } from "@flow-editor/core";
+import { cloneTracked as clone, joinPointer } from "@flow-editor/core";
 
 /**
  * A Brain flow file: an Elsa 3 workflow definition, as Elsa Studio exports it, whose root is a
@@ -192,6 +192,12 @@ export function declarationsOf(doc: unknown): Map<string, Declaration[]> {
 /** The variables a flow declares, by id; the first of one declared twice. */
 export const variablesOf = (doc: unknown): Map<string, Record<string, unknown>> =>
   new Map([...declarationsOf(doc)].map(([id, all]) => [id, (all[0] as Declaration).v]));
+
+/** A declaration as Studio copies it into an input that takes the variable. */
+export function copyOf(v: Record<string, unknown>): Record<string, unknown> {
+  const { isArray, ...rest } = v;
+  return clone(isArray === true ? v : rest);
+}
 
 /** What an input of a step holds. */
 export type Held =
