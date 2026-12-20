@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
+import { DESKTOP_CONTRACT_FILES } from "@flow-editor/source-desktop";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import stub from "../../source-desktop/contract/action-catalog.stub.json" with { type: "json" };
 import type { MemoryHost } from "../src/memoryHost.ts";
 import { EVERY_MS } from "../src/publish/session.ts";
 import {
@@ -18,7 +20,7 @@ import {
   setTitle,
   start,
 } from "./flows-app.tsx";
-import { ROOT as HISTORY, seeded as history, tidy } from "./versions-app.tsx";
+import { ROOT as HISTORY, seeded as madeUp, tidy } from "./versions-app.tsx";
 
 beforeAll(fillJsdom);
 afterEach(() => {
@@ -344,6 +346,15 @@ describe("publishing a draft", () => {
 });
 
 describe("callers that a version leaves behind", () => {
+  /** The made-up flows with a history, for a Desktop that runs their engine. */
+  const history = () => {
+    const catalog = { ...stub, engine: { ...stub.engine, current: 2 } };
+    const files = {
+      [`/m/desktop/crates/tamma-workflows/flows/${DESKTOP_CONTRACT_FILES.catalog}`]:
+        JSON.stringify(catalog),
+    };
+    return madeUp({ files, settings: { flows: HISTORY, checkouts: { desktop: "/m/desktop" } } });
+  };
   const behind = () => within(screen.getByTestId("publish-behind"));
   const caller = (id: string) => behind().getByTestId(`publish-caller-${id}`);
 
@@ -398,8 +409,7 @@ describe("callers that a version leaves behind", () => {
     await tidy(host);
     click("flow-sample.monday");
     await waitFor(() => expect(screen.getByTestId("flow-id").textContent).toBe("sample.monday"));
-    await waitFor(() => expect(screen.getByLabelText("Title")).toHaveProperty("disabled", true));
-    fireEvent.click(screen.getByRole("button", { name: "New version" }));
+    click("new-version");
     await waitFor(() => expect(screen.getByLabelText("Title")).toHaveProperty("disabled", false));
     click("flow-sample.tidy");
     await waitFor(() => expect(screen.getByTestId("flow-id").textContent).toBe("sample.tidy"));

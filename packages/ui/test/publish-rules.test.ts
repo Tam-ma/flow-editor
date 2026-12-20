@@ -62,11 +62,12 @@ describe("a Lite pack", () => {
   it("measures each playbook from the last version it had, not only from the newest pack", () => {
     // Gone in 1.1.0, and back as it was, but under another version.
     const without = JSON.parse(OLD[1]!.text);
-    const [back] = without.workflows.splice(1, 1);
+    without.workflows.splice(1, 1);
+    const back = JSON.parse(OLD[0]!.text).workflows[1];
     const c = ready();
     const doc = JSON.parse(c.text);
     doc.version = "1.2.0";
-    doc.workflows[1] = { ...back, version: "7.0.0", changelog: "Is back", requires: NEEDS };
+    doc.workflows[1] = { ...back, version: "7.0.0", changelog: "Is back" };
     const published = [OLD[0]!, shipped("1.1.0", JSON.stringify(without))];
     const said = packRules.problems({ version: "1.2.0", text: JSON.stringify(doc), published });
     expect(said.join("\n")).toContain("unchanged since");
@@ -121,6 +122,10 @@ describe("any version", () => {
       flowRules.note({ version: "1.0.1", text: noted("1.0.1", changelog), published });
     expect(note("Starts.")).toBe("");
     expect(note(" Lists more. ")).toBe("Lists more.");
+    const said = (changelog: string) =>
+      flowRules.problems({ version: "1.0.1", text: noted("1.0.1", changelog), published }).join();
+    expect(said("Starts.")).toContain("no changelog note of its own");
+    expect(said("Lists more.")).not.toContain("changelog");
   });
 
   it("is refused with each error the editor shows", () => {
