@@ -1182,7 +1182,7 @@ export const SCENES: Scene[] = [
   },
   {
     name: "publish-unfinished",
-    says: "Publish: sent to GitHub and left without a pull request; take it back, or finish it.",
+    says: "Publish: sent to GitHub and left without a pull request, in one sentence; finish publishing, or take it back.",
     go: async (page) => {
       await asked(page, { leaves: true });
       await page.getByTestId("publish-yes").click();

@@ -149,6 +149,8 @@ export function PublishDialog(props: Props) {
     onClose();
   };
   if (nothing) return null;
+  const damaged = left.filter((p) => p.broken !== null);
+  const unfinished = over ? left.filter((p) => p.broken === null) : [];
   const done = state === "published" || state === "opened" || !named;
   return (
     <div className="dialog-backdrop">
@@ -175,7 +177,7 @@ export function PublishDialog(props: Props) {
           </div>
         ) : null}
         {over && !merge
-          ? left.map((plan) => <Unfinished key={plan.commit} plan={plan} session={session} />)
+          ? damaged.map((plan) => <Damaged key={plan.commit} plan={plan} session={session} />)
           : null}
         {others.map((m) => (
           <OnItsWay key={m.pull} merge={m} onSee={() => setOther(m.pull)} />
@@ -194,6 +196,17 @@ export function PublishDialog(props: Props) {
             }}
             onClose={close}
           />
+        ) : unfinished.length ? (
+          // What was left is the whole story: what the failure that left it said is under Details.
+          unfinished.map((plan, i) => (
+            <Unfinished
+              key={plan.commit}
+              plan={plan}
+              session={session}
+              failure={job?.state.state === "failed" ? job.state : null}
+              onClose={i === unfinished.length - 1 ? close : undefined}
+            />
+          ))
         ) : (
           <Part {...props} job={job} left={left.length > 0} agents={agents} onClose={close} />
         )}
@@ -328,40 +341,62 @@ function whereIs(
   return [of, step ? `Step ${step}` : null].filter(Boolean).join(", ") || null;
 }
 
-/** A branch that a publish left without a pull request, as far as is known here. */
-function Unfinished(props: { plan: PublishPlan; session: PublishSession }) {
+/** A record of a publish that cannot be read. */
+function Damaged(props: { plan: PublishPlan; session: PublishSession }) {
   const { plan, session } = props;
-  if (plan.broken !== null) {
-    return (
-      <div className="banner-note warn" role="note" data-testid="unfinished">
-        <strong>The record of a publish on this computer is damaged,</strong> so nobody can say what
-        it was. Look at GitHub for a branch it may have left.
-        <Details>
-          {sentence(plan.broken)} The record is of commit <code>{plan.commit}</code>.
-        </Details>
-        <div className="dialog-actions">
-          <button type="button" onClick={() => void session.finish(plan, "remove")}>
-            Forget this record
-          </button>
-        </div>
-      </div>
-    );
-  }
   return (
     <div className="banner-note warn" role="note" data-testid="unfinished">
-      <strong>A publish was not finished:</strong>{" "}
-      {plan.files.map((f) => nameOf(versionOf(f))).join(", ")}. It was sent to GitHub, and nothing
-      more has come of it.
+      <strong>The record of a publish on this computer is damaged,</strong> so nobody can say what
+      it was. Look at GitHub for a branch it may have left.
       <Details>
-        The branch <code>{plan.branch}</code> in {plan.repository}, without a pull request that is
-        known here.
+        {sentence(plan.broken ?? "")} The record is of commit <code>{plan.commit}</code>.
+      </Details>
+      <div className="dialog-actions">
+        <button type="button" onClick={() => void session.finish(plan, "remove")}>
+          Forget this record
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** A branch that a publish left without a pull request, as far as is known here: one sentence and
+ * one main button. What went wrong when it was sent is under Details. */
+function Unfinished(props: {
+  plan: PublishPlan;
+  session: PublishSession;
+  failure: PublishFailure | null;
+  onClose?: () => void;
+}) {
+  const { plan, session, failure } = props;
+  return (
+    <div data-testid="unfinished">
+      <p>
+        {plan.files.map((f) => nameOf(versionOf(f))).join(", ")} was sent to GitHub but not
+        finished.
+      </p>
+      <Details>
+        <p>
+          The branch <code>{plan.branch}</code> in {plan.repository}, without a pull request that is
+          known here.
+        </p>
+        {failure ? (
+          <p data-testid="unfinished-why">
+            {FAILED[failure.step]} {STEPS[failure.step][1]}: {failure.message}
+          </p>
+        ) : null}
       </Details>
       <div className="dialog-actions">
         <button type="button" onClick={() => void session.finish(plan, "remove")}>
           Take it back
         </button>
-        <button type="button" onClick={() => void session.finish(plan, "open")}>
-          Finish it
+        {props.onClose ? (
+          <button type="button" onClick={props.onClose}>
+            Close
+          </button>
+        ) : null}
+        <button type="button" className="primary" onClick={() => void session.finish(plan, "open")}>
+          Finish publishing
         </button>
       </div>
     </div>

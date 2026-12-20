@@ -746,8 +746,9 @@ changelog field, and the note was read from just that field of just that flow or
 note starts as that field and stays it: writing in either changes both, as one undo step. Nothing
 is saved by itself. When the open flow has changes, the one button is "Save and check it": it saves
 as Save does, reads the files again, and checks only when what it read is what was saved. A publish left unfinished is
-"Finish publishing…" in the top bar. Each state has one button
-that goes on, and a scene of its own in `e2e/scenes.ts`, pictured in both modes. Below the drafts are the callers that the version
+"Finish publishing…" in the top bar, and in the window it is the whole story: one sentence of what
+happened, "Finish publishing" as its button, "Take it back" and Close, and the failure that left it
+under Details. Each state has one button that goes on, and a scene of its own in `e2e/scenes.ts`, pictured in both modes. Below the drafts are the callers that the version
 leaves behind. Each can come along in the new version that the Callers page makes for it, which is
 saved in the checkout first, like any other draft.
 
