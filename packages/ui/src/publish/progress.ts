@@ -109,6 +109,8 @@ export interface VersionProgress extends PublishedVersion {
   product: string;
   channels: ChannelStatus[];
   use: Use;
+  /** It is on `main`: published, whether or not anything deploys it. */
+  merged: boolean;
 }
 
 export interface PublishProgress {
@@ -433,7 +435,8 @@ export function readProgress(
         last: last ? { at: last.at, state: last.state } : null,
       };
     });
-    return { ...v, product, channels, use: useOf(answer, product) };
+    const merged = (origins[i]?.commit ?? null) !== null;
+    return { ...v, product, channels, use: useOf(answer, product), merged };
   });
   const waiting = out.some((v) => v.channels.some((c) => c.where.at === "deploying"));
   const { pull = null, commit = null } = origins[0] ?? {};

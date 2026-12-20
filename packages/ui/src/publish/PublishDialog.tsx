@@ -4,7 +4,7 @@ import type { Host } from "../host.ts";
 import type { SourceContract, SourceDef } from "../sources.ts";
 import { sameText } from "../store.ts";
 import { Confirm, nameOf } from "./Confirm.tsx";
-import { Draft } from "./Draft.tsx";
+import { type Changelog, Draft } from "./Draft.tsx";
 import type {
   PublishFailure,
   PublishMerge,
@@ -53,10 +53,10 @@ export function publishLabel(
     case "confirm":
       return "Confirm…";
     case "failed":
-      return "Not published…";
+      return left ? "Finish publishing…" : "Not published…";
   }
   if (merges.some(held)) return "Not live yet…";
-  if (left) return "Unfinished…";
+  if (left) return "Finish publishing…";
   if (merges.some(goes)) return "Publishing…";
   return published || job?.state.state === "opened" ? "Deploys…" : "Publish…";
 }
@@ -65,6 +65,8 @@ export function publishLabel(
 export interface PublishTarget {
   from: WithCallers;
   open: PublishedVersion & { published: boolean; title?: string };
+  /** The open flow's own changelog field, where it has one: edited here as in the flow. */
+  changelog?: Changelog;
 }
 
 interface Props {

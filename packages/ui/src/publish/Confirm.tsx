@@ -182,8 +182,8 @@ export function Confirm(props: {
           )}
           {review.personal ? (
             <p className="muted small" data-testid="personal">
-              {review.name ?? "The agent"} also follows instructions of your own, set for it on this
-              computer. They may change what it finds. The editor does not read them.
+              {agents?.find((a) => a.id === review.agent)?.name ?? "The agent"} also uses your own
+              settings on this computer, which may change what it finds.
             </p>
           ) : null}
           {review.findings.length ? (
@@ -207,8 +207,8 @@ export function Confirm(props: {
       )}
       <p data-testid="sends">
         {holds && !anyway ? "Nothing has been sent yet. Publishing" : "Publishing"} sends it to
-        GitHub as <strong>{plan.account}</strong>. It is then published by itself, as soon as the
-        checks there are green.
+        GitHub as {plan.account ? <strong>{plan.account}</strong> : "your GitHub account"}. It is
+        then published by itself, as soon as the checks there are green.
       </p>
       <Details>
         <Plan plan={plan} versions={versions} />

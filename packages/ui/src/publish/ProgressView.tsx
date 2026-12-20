@@ -37,19 +37,22 @@ const first = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 /** Whether all of it is in use in production, as far as GitHub and `flows.json` tell. */
 export function reachOf(progress: PublishProgress, merged: boolean): Reach {
   const { versions } = progress;
-  const there = versions.map((v) => v.channels.find((c) => c.channel === "production")?.where);
+  // A product that does not read what is published has it once it is on main, deployed or not.
+  const notUsed = versions.filter((v) => v.use.reads === false && v.merged);
+  const rest = versions.filter((v) => !notUsed.includes(v));
+  const there = rest.map((v) => v.channels.find((c) => c.channel === "production")?.where);
   const at = (is: NotIn["at"]) => there.find((w): w is NotIn => w?.at === is);
   const failed = at("failed");
   if (failed) {
     const run = failed.run === undefined ? {} : { run: failed.run };
     return { is: "failed", says: "Its deploy failed.", why: failed.why, ...run };
   }
-  if (there.length && there.every((w) => w?.at === "active")) {
-    const products = (reads: boolean | null) => [
-      ...new Set(versions.filter((v) => v.use.reads === reads).map((v) => v.product)),
+  if (versions.length && there.every((w) => w?.at === "active")) {
+    const products = (of: readonly (typeof versions)[number][]) => [
+      ...new Set(of.map((v) => v.product)),
     ];
-    const not = products(false).map(usersOf);
-    const unknown = products(null).map(usersOf);
+    const not = products(notUsed).map(usersOf);
+    const unknown = products(rest.filter((v) => v.use.reads === null)).map(usersOf);
     const said = not.map(
       ([who, several]) => `${first(who)} ${several ? "don't" : "doesn't"} use it yet.`,
     );
@@ -59,7 +62,7 @@ export function reachOf(progress: PublishProgress, merged: boolean): Reach {
       said.push(`We can't tell whether ${who} ${several ? "use" : "uses"} it yet.`);
     }
     if (said.length) {
-      const note = versions.find((v) => v.use.reads === false && v.use.note)?.use.note;
+      const note = notUsed.find((v) => v.use.note)?.use.note;
       const is = not.length ? "published" : "published-unknown";
       return { is, says: "Published.", why: said.join(" "), ...(note ? { note } : {}) };
     }
@@ -142,6 +145,31 @@ function ChannelCell(props: {
   );
 }
 
+/**
+ * Whether a version's row has a cell for each channel. A product that does not read what is
+ * published has a channel only where something was really deployed to it.
+ */
+const byChannel = (v: VersionProgress) =>
+  v.use.reads !== false || v.channels.some((c) => c.last !== null);
+
+/** Where a version is, in one cell, for a product that has no deploy of it. */
+function Published(props: { version: VersionProgress }) {
+  const { version: v } = props;
+  const where = v.channels.find((c) => c.channel === "production")?.where;
+  return (
+    <td colSpan={CHANNELS.length} data-testid={`where-${v.id}`}>
+      {v.merged || !where ? (
+        <strong>Published, not used yet</strong>
+      ) : (
+        <>
+          <strong>{WHERE[where.at]}</strong>
+          {"why" in where ? <div>{where.why}</div> : null}
+        </>
+      )}
+    </td>
+  );
+}
+
 /** Which version each product uses, in staging and in production. */
 export function ProgressView(props: { looked: Looked; host: PublishHost }) {
   const { progress, error, at } = props.looked;
@@ -162,9 +190,11 @@ export function ProgressView(props: { looked: Looked; host: PublishHost }) {
           <thead>
             <tr>
               <th>Version</th>
-              {CHANNELS.map((c) => (
-                <th key={c}>{c === "staging" ? "Staging" : "Production"}</th>
-              ))}
+              {progress.versions.some(byChannel) ? (
+                CHANNELS.map((c) => <th key={c}>{c === "staging" ? "Staging" : "Production"}</th>)
+              ) : (
+                <th colSpan={CHANNELS.length}>Where it is</th>
+              )}
             </tr>
           </thead>
           <tbody>
@@ -176,14 +206,24 @@ export function ProgressView(props: { looked: Looked; host: PublishHost }) {
                   </span>
                   <div className="muted small">{PRODUCT_NAME[v.product] ?? v.product}</div>
                 </th>
-                {v.channels.map((s) => (
-                  <ChannelCell
-                    key={s.channel}
-                    version={v}
-                    status={s}
-                    onRun={(run) => void props.host.open("run", run).catch(() => {})}
-                  />
-                ))}
+                {!byChannel(v) ? (
+                  <Published version={v} />
+                ) : (
+                  v.channels.map((s) =>
+                    v.use.reads === false && s.last === null ? (
+                      <td key={s.channel} data-testid={`where-${v.id}-${s.channel}`}>
+                        No deploy here
+                      </td>
+                    ) : (
+                      <ChannelCell
+                        key={s.channel}
+                        version={v}
+                        status={s}
+                        onRun={(run) => void props.host.open("run", run).catch(() => {})}
+                      />
+                    ),
+                  )
+                )}
               </tr>
             ))}
           </tbody>

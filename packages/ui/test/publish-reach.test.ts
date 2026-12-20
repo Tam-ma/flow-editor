@@ -146,7 +146,7 @@ describe("what is said once it is deployed", () => {
 
   it("goes on saying what holds it before it is deployed", () => {
     const deploying: Where = { at: "deploying", why: "the deploy is running" };
-    const reach = reachOf(progress(["brain", deploying, { reads: false, note: NOTE }]), true);
+    const reach = reachOf(progress(["lite", deploying, { reads: true, note: null }]), true);
     expect(reach.is).toBe("going");
     const failed: Where = { at: "failed", why: "the deploy failed", run: 4 };
     expect(reachOf(progress(["lite", failed, { reads: true, note: null }]), true).is).toBe(

@@ -959,6 +959,31 @@ export function App(props: {
     return s.saving;
   }, [open, saveNow]);
 
+  /** A note being written in the publish dialog, saved once the typing pauses. */
+  const noteEdit = useRef<{ session: Session; timer: ReturnType<typeof setTimeout> } | null>(null);
+  /**
+   * Writes the open flow's changelog from the publish dialog: one edit of the field, as the
+   * Inspector's, and saved when nothing else was unsaved, for a publish takes what is saved.
+   */
+  const writeNote = useCallback(
+    (text: string) => {
+      const s = open;
+      if (!s) return;
+      const was = noteEdit.current;
+      const clean = !s.store.getState().dirty || was?.session === s;
+      s.store.setField(["changelog"], text, "flow:changelog");
+      if (was) clearTimeout(was.timer);
+      noteEdit.current = null;
+      if (!clean || locked.current) return;
+      const timer = setTimeout(() => {
+        noteEdit.current = null;
+        s.saving = s.saving.then(() => saveNow(s));
+      }, 400);
+      noteEdit.current = { session: s, timer };
+    },
+    [open, saveNow],
+  );
+
   /** Tells, later on, what is no longer as it is now: the checkout, or what is shown of it. */
   const sinceNow = useCallback(() => {
     const was = { at: epoch.current, seq: openSeq.current, ...context.current };
@@ -1404,6 +1429,23 @@ export function App(props: {
   // biome-ignore lint/correctness/useExhaustiveDependencies: a draft is made of its store's state
   const drafts = useMemo(() => changed.map(draftOf), [changed, texts]);
   const { title } = source.head(now?.doc ?? null);
+  // The open flow's changelog, where its format has one.
+  const flowDoc = now?.doc == null ? null : (store?.editor?.flow?.(now.doc) ?? now.doc);
+  const takesNote = !!now?.doc && (adapter?.versions?.takesNote?.(now.doc) ?? true);
+  const noteIn = (doc: unknown) => {
+    const flow = doc == null ? null : (store?.editor?.flow?.(doc) ?? doc);
+    const note =
+      flow && typeof flow === "object" ? (flow as Record<string, unknown>).changelog : "";
+    return typeof note === "string" ? note : "";
+  };
+  const changelog =
+    takesNote && flowDoc && typeof flowDoc === "object"
+      ? {
+          value: noteIn(now?.doc),
+          in: (text: string) => noteIn(adapter?.parse(text).doc ?? null),
+          set: writeNote,
+        }
+      : null;
   // Only a file of the flows checkout goes to the flows repository.
   const toPublish =
     open && entry?.folder && !isNew && contract && listing && state
@@ -1425,6 +1467,7 @@ export function App(props: {
             file: entry.versions.find((v) => v.version === open.version)?.file ?? "",
             published: state.published === true,
           },
+          ...(changelog ? { changelog } : {}),
         }
       : null;
   // What a review found is shown beside the steps it is about.

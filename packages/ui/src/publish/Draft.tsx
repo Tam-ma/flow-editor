@@ -12,6 +12,15 @@ import { type PublishSession, useProgress } from "./session.ts";
 
 const keyOf = (c: Choice) => c.file;
 
+/** The changelog of the flow that is open, as the editor has it now. */
+export interface Changelog {
+  value: string;
+  /** The changelog as a text of the flow's file has it, which may be older than the editor's. */
+  in(text: string): string;
+  /** Changes it in the flow, as an edit of its own field would, and saves it. */
+  set(text: string): void;
+}
+
 /** What to publish, and the words for it. */
 export function Draft(props: {
   host: Host;
@@ -19,10 +28,23 @@ export function Draft(props: {
   from: WithCallers;
   open: PublishedVersion;
   agents: readonly ReviewAgent[] | null;
+  changelog?: Changelog;
   onClose: () => void;
 }) {
-  const { host, session, from, open } = props;
+  const { host, session, from, open, changelog } = props;
   const choices = useChoices(from, open.id, open.version);
+  // The note is the flow's changelog when the note was read from just that field; it is decided
+  // once, so that it does not come and go while the two are being written.
+  const first = choices?.[0];
+  const [bound, setBound] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (bound !== null || !first) return;
+    setBound(
+      !!changelog &&
+        first.file === open.file &&
+        first.note.trim() === changelog.in(first.text).trim(),
+    );
+  }, [bound, first, changelog, open.file]);
   const there = useProgress(host.publisher, [open], false);
   const [info, setInfo] = useState<PublishInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -52,9 +74,11 @@ export function Draft(props: {
   const pull = found && found.state !== "closed" ? found : null;
   if (pull && look) return <Published host={host} versions={[open]} onClose={props.onClose} />;
   const [main, ...others] = choices ?? [];
+  const isBound = (c: Choice) => !!bound && !!changelog && c === main;
   const holdOf = (folder: string) => info?.holds.find((h) => h.folder === folder)?.why;
   const held = holdOf(open.folder);
-  const noteOf = (c: Choice) => notes[keyOf(c)] ?? c.note;
+  const noteOf = (c: Choice) =>
+    isBound(c) && changelog ? changelog.value : (notes[keyOf(c)] ?? c.note);
   const chosen = main ? [main, ...others.filter((c) => also.has(keyOf(c)))] : [];
   const summary = line ?? summaryOf(main ? noteOf(main) : "");
   const ready =
@@ -86,7 +110,11 @@ export function Draft(props: {
       <textarea
         rows={3}
         value={noteOf(c)}
-        onChange={(e) => setNotes({ ...notes, [keyOf(c)]: e.target.value })}
+        onChange={(e) =>
+          isBound(c) && changelog
+            ? changelog.set(e.target.value)
+            : setNotes({ ...notes, [keyOf(c)]: e.target.value })
+        }
         data-testid={`publish-note-${c.id}`}
       />
     </label>

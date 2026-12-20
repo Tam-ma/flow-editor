@@ -55,6 +55,8 @@ export class MemoryPublisher implements PublishHost {
   moves = false;
   /** Asks again after the first yes, as when this account is signed in by then. */
   switches: string | null = null;
+  /** Who is signed in to GitHub: made up. Empty when that is not known. */
+  account = "sample-publisher";
   /** Leaves its branch behind instead of a pull request. */
   leaves = false;
   left: PublishPlan[] = [];
@@ -102,7 +104,7 @@ export class MemoryPublisher implements PublishHost {
     const folder = first?.file.split("/")[0] ?? "";
     return {
       ask: 0,
-      account: "someone",
+      account: this.account,
       was: null,
       repository: "Tam-ma/flows",
       author: "Some One <some.one@example.invalid>",

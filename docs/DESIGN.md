@@ -681,7 +681,9 @@ read it yet: "Published. Brain's servers don't use it yet." (or the Desktop app)
 a wait, and the note under Details. Nothing says: "Published. We can't tell whether … uses it yet."
 A target without the field goes by one small table in `progress.ts` (Lite yes, the others no); a
 `flows.json` that cannot be read, or that says it another way, is "not known", never live. Before
-the merge, the dialog says "published", not "live".
+the merge, the dialog says "published", not "live". In the table, a target the product does not
+read says "Published, not used yet" once it is on `main`, and shows a channel and its last deploy
+only where it has one: Desktop and Brain have no deploy of their own.
 
 The tests publish to bare repositories in a folder, with a made-up `gh`, a made-up check and made-up
 agents (`src-tauri/tests/publish`). They never reach GitHub or a model. A few more, which only run
@@ -696,7 +698,11 @@ to, and afterwards where the version is in use. Plain words come first: which fl
 changed, the account it goes out as and anything unusual (another account than last time, other
 pull requests with the same files). The repository, branch, commit, files and checks are under
 Details, closed at first, and so is what an agent wrote when it failed. A review by an agent that
-has personal instructions of the person's says so, without reading them. Each state has one button
+has personal instructions of the person's says so, without reading them. The account is the one
+`gh` says the merge will use, or "your GitHub account" when that is not known. Where the flow has a
+changelog field, the note starts as that field and stays it: writing in either changes both, as one
+undo step, and the flow is saved, since a publish takes what is saved. A publish left unfinished is
+"Finish publishing…" in the top bar. Each state has one button
 that goes on, and a scene of its own in `e2e/scenes.ts`, pictured in both modes. Below the drafts are the callers that the version
 leaves behind. Each can come along in the new version that the Callers page makes for it, which is
 saved in the checkout first, like any other draft.
