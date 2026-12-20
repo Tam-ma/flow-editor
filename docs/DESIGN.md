@@ -147,6 +147,8 @@ reports per stage where outcomes differ. The sandbox can never be a real project
 format will be `docs/spec/flow-runner-events.md` in the #963 PR. The editor's run/debug UI builds
 against a fake runner that speaks this protocol, so it works before #963 lands.
 
+**Lite contract:** see [contracts/lite.md](contracts/lite.md) (tamma-brain P1–P4). It has no `level`, outcomes belong to stage kinds, floors are compiler bounds, and the runner takes no `--project`.
+
 **CLI:** `flow-editor validate` checks each `<id>/<version>.json` against the highest earlier
 version in the same folder, and sub-flow calls against the definitions it was given.
 
@@ -176,8 +178,8 @@ report. Review and merge-when-green happen there as usual; the editor never merg
 
 - No secrets in code, logs or PRs. `gh` and git use the owner's existing sign-in.
 - Desktop sandbox runs never point at a real project folder (a floor in #963). Lite runs use
-  tamma-brain's offline workerd path, never a Cloudflare deploy. Brain runs use a local Elsa on a
-  local Postgres, never the live cells.
+  tamma-brain's offline workerd path, never a Cloudflare deploy. Brain runs use a local Elsa with an
+  in-memory or SQLite store (no Docker: Docker on this machine is the owner's), never the live cells.
 
 ## PR plan (stacked)
 
@@ -195,7 +197,7 @@ report. Review and merge-when-green happen there as usual; the editor never merg
    macOS and Windows built in CI.
 6. **Across sources:** workspace index, cross-source search, where-used, tier view.
 7. **Lite source:** pack adapter, catalog, offline workerd runner, publish to `tamma-brain`.
-8. **Brain source:** Elsa adapter, local Elsa + Postgres runner, publish to `tamma` (needs the
+8. **Brain source:** Elsa adapter, local Elsa runner (in-memory or SQLite, no Docker), publish to `tamma` (needs the
    JSON definitions and headless runner on the Tamma side).
 
 Each PR: tests first, one review by a different model, fixes, merge when every check is green on a
