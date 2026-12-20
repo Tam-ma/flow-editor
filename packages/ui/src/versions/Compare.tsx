@@ -1,9 +1,14 @@
 import { bumpCovers, bumpTaken, diffVersions, type VersionDiff } from "@flow-editor/core";
 import { useMemo, useState } from "react";
 import { Changes } from "./Changes.tsx";
+import { DiffGraph } from "./DiffGraph.tsx";
+import type { AnyAdapter } from "./read.ts";
 import { at, keyOf, nameOf, OPEN, type Subject, type Version } from "./scope.ts";
 import { TextDiff } from "./TextDiff.tsx";
 import { plural } from "./words.ts";
+
+const MODES = { graph: "Graph", side: "Side by side", inline: "Inline" };
+type Mode = keyof typeof MODES;
 
 export interface Pair {
   before: string;
@@ -50,12 +55,14 @@ const unread = (v: Version) =>
 /** Any two versions, or the open text and a version: what changed, and the two texts. */
 export function Compare(props: {
   subject: Subject;
+  adapter: AnyAdapter;
   pair: Pair | null;
   onPair: (pair: Pair) => void;
 }) {
   const { subject } = props;
   const { versions, catalog, part, rows } = subject;
-  const [mode, setMode] = useState<"side" | "inline">("side");
+  const [chosen, setMode] = useState<Mode>("graph");
+  const [step, setStep] = useState<string | null>(null);
   const pair = props.pair ?? defaultPair(subject);
   const before = pair && at(subject, pair.before);
   const after = pair && at(subject, pair.after);
@@ -95,6 +102,9 @@ export function Compare(props: {
       </select>
     </label>
   );
+  const graph = diff?.graph ?? null;
+  const modes: Mode[] = graph ? ["graph", "side", "inline"] : ["side", "inline"];
+  const mode = modes.includes(chosen) ? chosen : "side";
   const bad = [before, after].filter((v) => v.doc === null).map(unread);
   return (
     <div className="v-compare" data-testid="compare">
@@ -110,7 +120,7 @@ export function Compare(props: {
         </button>
         <span className="spacer" />
         <div className="tabs" role="tablist" aria-label="Show the difference">
-          {(["side", "inline"] as const).map((m) => (
+          {modes.map((m) => (
             <button
               key={m}
               type="button"
@@ -120,7 +130,7 @@ export function Compare(props: {
               onClick={() => setMode(m)}
               data-testid={`compare-${m}`}
             >
-              {m === "side" ? "Text side by side" : "Text inline"}
+              {MODES[m]}
             </button>
           ))}
         </div>
@@ -135,10 +145,27 @@ export function Compare(props: {
               ? verdict(subject, before, after, diff)
               : `${bad.join(", and ")}: what changed cannot be told.`}
           </p>
-          {diff ? <Changes changes={diff.changes} stamps={diff.stamps} /> : null}
+          {diff ? (
+            <Changes
+              changes={diff.changes}
+              stamps={diff.stamps}
+              {...(mode === "graph" ? { selected: step, onPick: setStep } : {})}
+            />
+          ) : null}
         </div>
         <div className="v-right">
-          {was !== null && now !== null ? (
+          {mode === "graph" && graph ? (
+            <DiffGraph
+              key={`${pair.before} ${pair.after}`}
+              diff={graph}
+              adapter={props.adapter}
+              catalog={catalog}
+              before={a}
+              after={b}
+              selected={step}
+              onSelect={setStep}
+            />
+          ) : was !== null && now !== null && mode !== "graph" ? (
             <TextDiff key={`${pair.before} ${pair.after}`} before={was} after={now} mode={mode} />
           ) : null}
         </div>

@@ -171,7 +171,7 @@ function Body(props: VersionsProps & { page: Page; onPage: (page: Page) => void 
           onRollback={goBack}
         />
       ) : page === "compare" ? (
-        <Compare subject={subject} pair={pair} onPair={setPair} />
+        <Compare subject={subject} adapter={adapter} pair={pair} onPair={setPair} />
       ) : page === "callers" ? (
         <Callers
           host={host}

@@ -144,6 +144,12 @@ for (const size of [...SIZES, SMALLEST]) {
       await still(page, "history");
       await page.getByRole("button", { name: "What changed in 2.0.0" }).click();
       await expect(page.getByTestId("verdict")).toContainText("major");
+      await still(page, "compare-graph");
+      await page.getByTestId("compare-before").selectOption("1.0.0");
+      await still(page, "compare-graph-far");
+      await page.getByTestId("compare-before").selectOption("1.1.1");
+      await page.getByRole("button", { name: /Step note was removed/ }).click();
+      await still(page, "compare-graph-step");
       await page.getByTestId("compare-side").click();
       await still(page, "compare-side");
       await page.getByTestId("compare-inline").click();

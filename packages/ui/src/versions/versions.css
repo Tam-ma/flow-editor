@@ -347,6 +347,103 @@
   overflow-wrap: anywhere;
 }
 
+.v-graph {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.v-graph .graph {
+  flex: 1;
+  height: auto;
+}
+
+.v-key {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.v-key-items {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+}
+
+.v-key-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+/* A step of two versions: its mark hangs on its top edge, and its border says the same. */
+.step-mark {
+  position: absolute;
+  right: 8px;
+  bottom: 100%;
+  transform: translateY(45%);
+  padding: 0 0.5em;
+  border-radius: 0.8em;
+  background: var(--mc);
+  color: #fff;
+  font-weight: 700;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+
+.step.m-added {
+  --mc: #15803d;
+}
+
+.step.m-removed {
+  --mc: var(--danger);
+}
+
+.step.m-changed,
+.step.m-moved {
+  --mc: var(--warn);
+}
+
+.step[data-mark]:not(.selected) {
+  box-shadow: 0 0 0 calc(2px * var(--grow)) var(--mc);
+}
+
+.step.m-removed:not(.selected) {
+  box-shadow: none;
+  outline: calc(2px * var(--grow)) dashed var(--mc);
+}
+
+.step.m-removed {
+  border-style: dashed;
+  border-color: var(--mc);
+  background: var(--danger-soft);
+}
+
+.step.m-removed .step-id {
+  text-decoration: line-through;
+}
+
+/* The colours of ports mean what a route does; here they would read as a change. */
+.graph.diff .port-button {
+  color: var(--muted);
+  border-color: var(--line-strong);
+  background: #fff;
+}
+
+.graph.diff .port .out-handle {
+  cursor: default;
+}
+
+.graph.diff .port .out-handle::after {
+  background: #8a94a6;
+}
+
 /* ---------- text ---------- */
 
 .text-diff {

@@ -14,6 +14,27 @@ test("compares two versions, and marks what breaks callers", async ({ page }) =>
   await expect(page.getByTestId("changes")).toContainText("Step share was added");
 });
 
+test("draws both versions in one graph, told apart without colours", async ({ page }) => {
+  await openTidy(page);
+  await versionsPage(page, "history");
+  await page.getByRole("button", { name: "What changed in 2.0.0" }).click();
+  const graph = page.getByTestId("graph-diff");
+  const gone = graph.getByTestId("node-note");
+  await expect(gone.locator(".step-mark")).toContainText("−");
+  await expect(gone).toHaveCSS("border-top-style", "dashed");
+  await expect(graph.locator(".route-label").filter({ hasText: /^−/ }).first()).toBeVisible();
+  // So is the way to the end it took, when nothing else goes there with it.
+  await expect(graph.locator('[data-id="end-lane"] path').first()).toHaveCSS(
+    "stroke-dasharray",
+    "6px, 4px",
+  );
+  await page.getByRole("button", { name: /Step note was removed/ }).click();
+  await expect(gone).toHaveClass(/selected/);
+  // The graph of the flow itself keeps its own choice and has no marks.
+  await page.getByTestId("tab-graph").click();
+  await expect(page.locator(".step-mark")).toHaveCount(0);
+});
+
 test("goes back as a new version, and writes it on save only", async ({ page }) => {
   await openTidy(page);
   await versionsPage(page, "history");
