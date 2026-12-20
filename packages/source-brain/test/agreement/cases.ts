@@ -30,9 +30,8 @@ export interface GraphCase {
 export interface SetCase {
   name: string;
   files: { path: string; text: string }[];
-  lock: Record<string, string>;
 }
-/** A file whose activities are listed as Tamma's tests walk them. */
+/** A file whose activities are listed as Tamma's validator walks them. */
 export interface WalkCase {
   name: string;
   text: string;
@@ -42,6 +41,16 @@ export interface NumberCase {
   variable: Record<string, unknown>;
   expression: Record<string, unknown>;
 }
+/**
+ * An input with a safety bound, as a file writes it, where MIN, MAX, UNDER and OVER stand for the
+ * ends of the bound and the numbers just past them. `kind` is what sort of bound it is: the harness
+ * takes one of Tamma's of that sort, and the editor one of the sample catalog's.
+ */
+export interface BoundCase {
+  kind: BoundKind;
+  input: string;
+}
+export type BoundKind = "plain" | "zero or less" | "below zero" | "each number";
 export interface Cases {
   files: FileCase[];
   bumps: BumpCase[];
@@ -50,6 +59,8 @@ export interface Cases {
   sets: SetCase[];
   walks: WalkCase[];
   numbers: NumberCase[];
+  bounds: BoundCase[];
+  engines: string[];
 }
 
 type Change = (d: BrainFlow) => void;
@@ -70,6 +81,14 @@ const FILE_CHANGES: Record<string, Change> = {
   "engine 0": (d) => void Object.assign(d.requires, { engine: ">=0" }),
   "engine 01": (d) => void Object.assign(d.requires, { engine: ">=01" }),
   "engine with a space": (d) => void Object.assign(d.requires, { engine: ">= 1" }),
+  "engine 1.0": (d) => void Object.assign(d.requires, { engine: ">=1.0" }),
+  "engine 1.1": (d) => void Object.assign(d.requires, { engine: ">=1.1" }),
+  "engine 0.1": (d) => void Object.assign(d.requires, { engine: ">=0.1" }),
+  "engine 1.": (d) => void Object.assign(d.requires, { engine: ">=1." }),
+  "engine 1.x": (d) => void Object.assign(d.requires, { engine: ">=1.x" }),
+  "engine too large": (d) => void Object.assign(d.requires, { engine: ">=2147483648" }),
+  "engine with a part too large": (d) =>
+    void Object.assign(d.requires, { engine: ">=1.2147483648" }),
   "engine as a number": (d) => void Object.assign(d.requires, { engine: 1 }),
   "unknown field in requires": (d) => void Object.assign(d.requires, { cell: "x" }),
   "sub-flows as a list": (d) => void Object.assign(d.requires, { flows: [] }),
@@ -248,6 +267,8 @@ const BUMP_CHANGES: Record<string, Change> = {
   "an output added": (d) => void Object.assign(d, { outputs: [{ name: "a", type: "String" }] }),
   "an outcome added": (d) => void Object.assign(d, { outcomes: ["Shipped"] }),
   "a higher engine": (d) => void Object.assign(d.requires, { engine: ">=2" }),
+  "the same engine as 1.0": (d) => void Object.assign(d.requires, { engine: ">=1.0" }),
+  "a higher engine as 1.1": (d) => void Object.assign(d.requires, { engine: ">=1.1" }),
   "other pools": (d) => {
     props(d)["tamma:pools"] = ["saas"];
   },
@@ -397,14 +418,7 @@ function setCases(): SetCase[] {
   const one = at(build, "1.0.0", 1);
   const two = { path: FILES.build11, text: build11 };
   const check = { path: FILES.check, text: sampleCheck };
-  const LOCKED = "\u0000hash"; // replaced by the file's own hash
-  const lock = (...files: { path: string }[]) =>
-    Object.fromEntries(files.map((f) => [f.path.replace("/", "@").replace(/\.json$/, ""), LOCKED]));
-  const all = (name: string, files: SetCase["files"]): SetCase => ({
-    name,
-    files,
-    lock: lock(...files),
-  });
+  const all = (name: string, files: SetCase["files"]): SetCase => ({ name, files });
   return [
     all("as published", [one, two, check]),
     all("too small a bump", [one, at(build11, "1.0.1", 2), check]),
@@ -443,20 +457,8 @@ function setCases(): SetCase[] {
       at(build, "1.0.10", 4, named("D")),
       check,
     ]),
-    { name: "not locked yet", files: [one, two, check], lock: lock(one, check) },
-    { name: "a locked file is gone", files: [one, check], lock: lock(one, two, check) },
-    {
-      name: "a locked file changed",
-      files: [at(build, "1.0.0", 1, named("New")), check],
-      lock: { ...lock(check), "sample-build@1.0.0": "0".repeat(64) },
-    },
-    {
-      name: "not locked, between two that are",
-      files: [one, at(build, "1.0.1", 2, named("B")), at(build11, "1.1.0", 3), check],
-      lock: lock(one, two, check),
-    },
-    { name: "nothing locked", files: [one, two, check], lock: {} },
-    { name: "no sub-flow", files: [one], lock: lock(one) },
+    all("a version without the one before", [two, check]),
+    all("no sub-flow", [one]),
     all("a sub-flow out of range", [
       at(
         build,
@@ -542,6 +544,71 @@ function numberCases(): NumberCase[] {
   ];
 }
 
+/** Ways to write an input with a safety bound. */
+function boundCases(): BoundCase[] {
+  const literal = (typeName: string, value: string) =>
+    `{"typeName":"${typeName}","expression":{"type":"Literal","value":${value}}}`;
+  const numbers = ["MIN", "MAX", "UNDER", "OVER", "0", "-1", "-7", "-0"];
+  const written = [
+    "MIN.0",
+    "1e1",
+    "1.5",
+    '"MAX"',
+    '" MAX "',
+    '"+MAX"',
+    '"OVER"',
+    '"MAX.0"',
+    '"1e1"',
+  ];
+  const none = ["null", '""', '"abc"', "true", "[MAX]", "{}", "99999999999"];
+  const by = `{"typeName":"Int32","expression":{"type":"Variable","value":{"id":"v","name":"v"}}}`;
+  const bare = '{"typeName":"Int32","expression":{"type":"Literal"}}';
+  const each = ["MIN", "MAX", "UNDER", "OVER", "MAX.0", "1e0", '"1"', "null", "true"].map(
+    (n) => `{"a":MIN,"b":${n}}`,
+  );
+  const texts = [
+    ...each,
+    "",
+    " ",
+    "{}",
+    "[]",
+    "[1]",
+    "{",
+    "null",
+    '"x"',
+    '{"a":1,"a":2}',
+    ' {"a":1} ',
+    "MAX",
+  ];
+  return [
+    ...(["plain", "zero or less", "below zero"] as const).flatMap((kind) =>
+      [...[...numbers, ...written, ...none].map((v) => literal("Int32", v)), by, bare].map(
+        (input) => ({ kind, input }),
+      ),
+    ),
+    ...[...texts.map((t) => literal("String", JSON.stringify(t))), literal("String", "null")].map(
+      (input): BoundCase => ({ kind: "each number", input }),
+    ),
+    { kind: "each number", input: by.replace("Int32", "String") },
+    { kind: "each number", input: bare.replace("Int32", "String") },
+  ];
+}
+
+const ENGINES = [
+  ...[">=1", ">=2", ">=1.0", ">=1.0.0", ">=1.1", ">=1.0.1", ">=1.00", ">=2147483647"],
+  ...[
+    ">=2147483647.1",
+    ">=2147483648",
+    ">=1.2147483648",
+    ">=1.",
+    ">=1..0",
+    ">=1.x",
+    ">= 1",
+    "1",
+    "",
+  ],
+];
+
 export const cases = (): Cases => ({
   files: [
     ...Object.entries(FILE_CHANGES).map(([name, change]) => ({
@@ -585,4 +652,6 @@ export const cases = (): Cases => ({
   sets: setCases(),
   walks: walkCases(),
   numbers: numberCases(),
+  bounds: boundCases(),
+  engines: ENGINES,
 });

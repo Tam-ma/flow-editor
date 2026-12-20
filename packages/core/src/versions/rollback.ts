@@ -78,10 +78,10 @@ export function neededVersion<Doc>(
   doc: Doc,
   options: RaiseOptions<Doc>,
 ): VersionStep | null {
-  const { files, catalog, next = false } = options;
+  const { files, catalog, next = false, last: onTop = false } = options;
   const saved = files.filter((f) => !f.unsaved);
   const taken = new Set([...files.map((f) => f.version), ...(options.taken ?? [])]);
-  const top = newestFile(versions, saved, (f) => f.published === true);
+  const top = newestFile(versions, saved, (f) => onTop || f.published === true);
   const measured = new Map<VersionFile<Doc>, { bump: Bump; reasons: string[] }>();
   const needFrom = (base: VersionFile<Doc>) => {
     const known = measured.get(base);
