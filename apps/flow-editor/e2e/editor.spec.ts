@@ -36,9 +36,9 @@ const stepOrder = (page: Page) =>
 
 test("shows the three sources, with Lite and Brain not yet available", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByRole("button", { name: /Desktop/ })).toBeEnabled();
-  await expect(page.getByRole("button", { name: /Lite/ })).toBeDisabled();
-  await expect(page.getByRole("button", { name: /Brain/ })).toBeDisabled();
+  await expect(page.getByRole("button", { name: /^Desktop/ })).toBeEnabled();
+  await expect(page.getByRole("button", { name: /^Lite/ })).toBeDisabled();
+  await expect(page.getByRole("button", { name: /^Brain/ })).toBeDisabled();
   await expect(page.getByTestId("stub-banner")).toContainText("Stub contract");
   await expect(page.getByTestId("product-path")).toHaveText("/memory/tamma-desktop");
 });
