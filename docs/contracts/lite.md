@@ -1,6 +1,6 @@
 # Lite source contract (tamma-brain)
 
-From the tamma-brain orchestrator, 2026-12-20. Its PRs, in order: P1 (schema and catalog),
+From the tamma-brain orchestrator, 2026-12-20. Its PRs, in order: P1 (schema and catalog, https://github.com/Tam-ma/tamma-brain/pull/48; docs `docs/FLOWS.md`),
 P2 (versioning), P3 (gateway and engine requirements), P4 (offline workerd runner). Links will
 be added as they open.
 
@@ -24,7 +24,7 @@ be added as they open.
   - `work` and `verify`: pass, fail, revise, blocked, exhausted;
   - `review`: the same, plus review_approval_unknown;
   - `fanout`: pass, fail, depth_limit;
-  - `deliver`: pass, fail, needs_approval, denied, checks_failed, exhausted.
+  - `deliver`: pass, fail, needs_approval, denied, checks_failed, exhausted, blocked (escalates).
 - **Floors are bounds** the compiler enforces, not tighten-only parameters:
   `floors[] {path, min|max|min_items|max_items|min_chars|max_chars, zero?: "unbounded"}`.
   The one per-call bound is `provider_turn.max_turns` (1..500), plus a maximum of 64 tools.
