@@ -163,9 +163,12 @@ has `id`, `title`, `level`, `mutating`, `inputs`, `outcomes`, `roles` and
   `$schema` says so. `$ref` works inside one file.
 - A schema that would check less than it says cannot be used: a value its draft's metaschema does
   not allow, an unknown or misspelled keyword, a keyword of another draft, a `format` the interpreter
-  cannot check (such as `uint32`), `$dynamicRef`, or a reference that leads back to itself without
+  cannot check, `$dynamicRef`, or a reference that leads back to itself without
   looking at any part of the value. Annotations are fine: `title`, `description`, `default`,
   `examples`, `$comment` and the like, and any `x-` keyword.
+- Rust's schema generator writes number formats. The integer ones (`int8` to `int64`, `uint8` to
+  `uint64`, `int` and `uint`) are checked as ranges; `float` and `double` are any number. JSON
+  numbers are read as doubles, so above 2^53 a value next to a bound may pass as the bound.
 - Tests hold the interpreter to Ajv's issues. Three differences are kept on purpose: `multipleOf` is
   decimal, so 0.3 is a multiple of 0.1; in draft-07 whatever stands beside a `$ref` is ignored, as
   that draft says; and `unevaluatedItems` lets through only the items `contains` matched, as

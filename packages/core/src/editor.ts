@@ -123,8 +123,10 @@ export function defaultValue(schema: unknown, floor?: Floor): unknown {
     case "integer":
     case "number": {
       if (floor?.max !== undefined) return floor.max;
-      if (typeof s.minimum === "number") return s.minimum;
-      return floor?.min ?? 0;
+      // The number nearest to 0 that is in bounds.
+      const bound = (v: unknown, none: number) => (typeof v === "number" ? v : none);
+      const least = Math.max(bound(s.minimum, -Infinity), bound(floor?.min, -Infinity));
+      return Math.max(least, Math.min(0, bound(s.maximum, 0)));
     }
     case "boolean":
       return false;
