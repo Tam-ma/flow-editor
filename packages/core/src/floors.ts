@@ -69,6 +69,9 @@ export function floorOn(floors: readonly Floor[], param: string): Floor | undefi
     out.chars ??= f.chars;
     // 0 is free of every bound only when each one says so.
     if (f.zero === undefined) delete out.zero;
+    // The same for "not set"; the fewest numbers any floor lets through.
+    if (f.unset === undefined) delete out.unset;
+    else if (out.unset) out.unset = { below: Math.min(out.unset.below, f.unset.below) };
   }
   return out;
 }
@@ -181,6 +184,7 @@ export function checkBound(
     return fail(`${what} must be a number: a code floor applies to it`);
   }
   if (value === 0 && f.zero === "unbounded") return null;
+  if (f.unset !== undefined && value < f.unset.below) return null;
   if (f.max !== undefined && value > f.max) {
     return fail(
       `${what} is ${value}, above the code ceiling of ${f.max}: a flow can tighten a floor, never loosen it`,

@@ -1,0 +1,294 @@
+import { END, edgeHandles } from "@flow-editor/core";
+import { describe, expect, it } from "vitest";
+import { type BrainFlow, toGraph, writeFlow } from "../src/index.ts";
+import { adapter, build, catalog, issuesOf, step } from "./helpers.ts";
+
+const editor = adapter.editor!;
+const open = (text = build) => adapter.parse(text).doc as BrainFlow;
+/** The lines an edit took out of and put into the text. */
+function diff(doc: BrainFlow, from = build) {
+  const a = from.split("\n");
+  const b = adapter.serialize(doc).split("\n");
+  let start = 0;
+  while (start < a.length && a[start] === b[start]) start++;
+  let end = 0;
+  while (end < Math.min(a.length, b.length) - start && a.at(-1 - end) === b.at(-1 - end)) end++;
+  return { out: a.slice(start, a.length - end), in: b.slice(start, b.length - end) };
+}
+const trim = (lines: string[]) => lines.map((l) => l.trim());
+const routes = (doc: BrainFlow, id: string) =>
+  toGraph(doc, catalog)
+    .edges.filter((e) => e.from === id)
+    .map((e) => `${e.label ?? "-"}>${e.to}`);
+
+describe("writing a flow back", () => {
+  it("gives the same bytes when nothing changed", () => {
+    expect(adapter.serialize(open())).toBe(build);
+    const odd = build
+      .replace('"value": 30', '"value": 3.0e1')
+      .replace("Sample Build", "Sample \\u00b7 Build")
+      .replace(
+        '"outcomes": [],',
+        '"outcomes" : [ ],\n  "somethingNew": {"big": 9007199254740993},',
+      );
+    expect(adapter.serialize(open(odd))).toBe(odd);
+    const crlf = `\uFEFF${build.replaceAll("\n", "\r\n")}`;
+    expect(writeFlow(crlf, open(crlf))).toBe(crlf);
+  });
+
+  it("changes only the value that was set, and never the document it was given", () => {
+    const doc = open();
+    const next = editor.setStepField(doc, "Begin", ["params", "maxSteps"], 12);
+    expect(diff(next)).toEqual({
+      out: ['            "value": 30'],
+      in: ['            "value": 12'],
+    });
+    expect(adapter.serialize(doc)).toBe(build);
+  });
+
+  it("keeps fields it does not know", () => {
+    const text = build.replace(
+      '"type": "Sample.PickActivity",',
+      '"type": "Sample.PickActivity",\n        "fromTheFuture": null,',
+    );
+    const next = editor.renameStep(open(text), "Pick", "Choose");
+    expect(adapter.serialize(next)).toContain('"fromTheFuture": null,');
+  });
+});
+
+describe("inputs", () => {
+  it("shows a step with its values, variables and routes", () => {
+    const s = editor.step(open(), "Pick");
+    expect(s).toMatchObject({
+      id: "Pick",
+      name: "Pick the next task",
+      action: "Sample.PickActivity",
+      params: { stateJson: { $variable: "stateVariable" } },
+      outputs: { taskJson: "taskVariable", question: "questionVariable" },
+      on: { Run: "RunTask", Ask: "AskPerson", End: "Split" },
+    });
+    expect(editor.step(open(), "Begin")).toMatchObject({
+      params: { maxSteps: 30, waitSeconds: -1, dryRun: false },
+      on: { Done: "Pick" },
+    });
+    expect(editor.step(open(), "nobody")).toBeUndefined();
+  });
+
+  it("takes a variable, with a copy of its declaration as Elsa writes one", () => {
+    const next = editor.setStepField(open(), "WriteDocs", ["params", "taskJson"], {
+      $variable: "taskVariable",
+    });
+    expect(step(next, "WriteDocs").taskJson).toEqual(step(open(), "RunTask").taskJson);
+    expect(issuesOf(adapter.serialize(next))).toEqual([]);
+    expect(() =>
+      editor.setStepField(open(), "WriteDocs", ["params", "taskJson"], { $variable: "nope" }),
+    ).toThrow(/nope/);
+  });
+
+  it("adds an input with the catalog's type, and takes one away", () => {
+    const added = editor.setStepField(open(), "Begin", ["params", "width"], 2);
+    expect(step(added, "Begin").width).toEqual({
+      typeName: "Int32",
+      expression: { type: "Literal", value: 2 },
+    });
+    const gone = editor.setStepField(added, "Begin", ["params", "width"], undefined);
+    expect(adapter.serialize(gone)).toBe(build);
+    expect(() => editor.setStepField(open(), "Begin", ["params", "wdith"], 2)).toThrow(/wdith/);
+  });
+
+  it("writes only what differs when all inputs are set at once", () => {
+    const params = editor.step(open(), "Begin")?.params as Record<string, unknown>;
+    expect(adapter.serialize(editor.setStepField(open(), "Begin", ["params"], params))).toBe(build);
+    const next = editor.setStepField(open(), "Begin", ["params"], { ...params, maxRounds: 5 });
+    expect(diff(next).in).toHaveLength(1);
+  });
+
+  it("points an output at a variable", () => {
+    const next = editor.setStepField(
+      open(),
+      "MakePackage",
+      ["outputs", "resultJson"],
+      "resultVariable",
+    );
+    expect(step(next, "MakePackage").resultJson).toEqual({
+      typeName: "String",
+      memoryReference: { id: "resultVariable" },
+    });
+  });
+
+  it("gives a step another activity, with that one's version", () => {
+    const next = editor.setStepField(open(), "Report", ["action"], "Sample.SummaryActivity");
+    expect(trim(diff(next).in)).toEqual(['"type": "Sample.SummaryActivity",']);
+  });
+
+  it("refuses a whole number it could not write exactly, and names that are not fields", () => {
+    expect(() => editor.setStepField(open(), "Begin", ["params", "maxSteps"], 2 ** 53)).toThrow(
+      /too large/,
+    );
+    expect(() => editor.setStepField(open(), "Begin", ["id"], "x")).toThrow(/rename/);
+    expect(() => editor.setStepField(open(), "Begin", ["metadata", "__proto__", "x"], 1)).toThrow(
+      /not a field/,
+    );
+  });
+});
+
+describe("steps", () => {
+  it("adds a new step of each kind the catalog has, without a route", () => {
+    for (const kind of editor.stepKinds) {
+      const s = editor.newStep(kind, "New", catalog);
+      const next = editor.addStep(open(), s, "Pick");
+      expect(editor.stepIds(next).indexOf("New")).toBe(2);
+      expect(step(next, "New").nodeId).toBe("Workflow1:BuildChart:New");
+      expect(toGraph(next, catalog).nodes.find((n) => n.id === "New")?.kind).toBe(
+        kind === "call" ? "action" : kind,
+      );
+      expect(diff(next).out).toEqual([]);
+    }
+    expect(() => editor.newStep("gate", "x", catalog)).toThrow(/gate/);
+  });
+
+  it("refuses an id that is taken or that Tamma would not read", () => {
+    const s = editor.newStep("action", "Pick", catalog);
+    expect(() => editor.addStep(open(), s, null)).toThrow(/Pick/);
+    expect(() => editor.renameStep(open(), "Pick", "Record")).toThrow(/already/);
+    expect(() => editor.renameStep(open(), "Pick", "BuildChart")).toThrow(/already/);
+    expect(() => editor.renameStep(open(), "Pick", "pick-one")).toThrow(/letters/);
+  });
+
+  it("removes a step and leads what led to it to the step after it", () => {
+    const next = editor.removeStep(open(), "Record");
+    expect(routes(next, "RunTask")).toEqual(["Succeeded>Pick", "Failed>Pick", "Expired>Pick"]);
+    expect(editor.stepIds(next)).not.toContain("Record");
+    expect(issuesOf(adapter.serialize(next))).toEqual([]);
+  });
+
+  it("leaves routes open when the removed step led to several", () => {
+    const next = editor.removeStep(open(), "Pick");
+    expect(routes(next, "Begin")).toEqual([]);
+    expect(routes(next, "Record")).toEqual([]);
+    expect(next.root.connections.some((c) => c.source.activity === "Pick")).toBe(false);
+  });
+
+  it("renames a step in its connections and its node id, and nothing else", () => {
+    const next = editor.renameStep(open(), "Record", "Keep");
+    expect(step(next, "Keep").nodeId).toBe("Workflow1:BuildChart:Keep");
+    expect(routes(next, "RunTask")).toEqual(["Succeeded>Keep", "Failed>Keep", "Expired>Keep"]);
+    const text = adapter.serialize(next);
+    expect(text.replaceAll('"Keep"', '"Record"').replaceAll(":Keep", ":Record")).toBe(build);
+  });
+
+  it("moves a step in the list, its text with it", () => {
+    const next = editor.moveStep(open(), "End", 1);
+    expect(editor.stepIds(next)[1]).toBe("End");
+    expect(adapter.serialize(editor.moveStep(next, "End", 99))).toBe(build);
+  });
+
+  it("refuses an id two steps share", () => {
+    const text = build.replace('"id": "Report"', '"id": "Record"');
+    expect(() => editor.removeStep(open(text), "Record")).toThrow(/2 steps/);
+  });
+});
+
+describe("routes", () => {
+  it("has a slot for each outcome", () => {
+    const slots = (id: string) => editor.routeSlots(open(), id, catalog).map((s) => s.handle);
+    expect(slots("Pick")).toEqual(["on:Run", "on:Ask", "on:End"]);
+    expect(slots("Begin")).toEqual(["next"]);
+    expect(slots("Meet")).toEqual(["next"]);
+    expect(slots("Split")).toEqual(["on:docs", "on:package"]);
+    expect(slots("End")).toEqual([]);
+    const g = toGraph(open(), catalog);
+    edgeHandles(g.edges).forEach((h, i) => {
+      expect(slots(g.edges[i]!.from)).toContain(h);
+    });
+  });
+
+  it("leads an outcome to another step and changes only that name", () => {
+    const next = editor.connect(open(), "RunTask", "on:Failed", "AskPerson");
+    expect(trim(diff(next).in)).toEqual(['"activity": "AskPerson"']);
+  });
+
+  it("drops the bends of a line that now goes elsewhere", () => {
+    const next = editor.connect(open(), "Pick", "on:End", "Report");
+    expect(next.root.connections[3]).toMatchObject({
+      target: { activity: "Report" },
+      vertices: [],
+    });
+    expect(adapter.serialize(editor.connect(open(), "Pick", "on:End", "Split"))).toBe(build);
+  });
+
+  it("adds a connection where there was none, as the file writes them", () => {
+    const cut = editor.setStepField(open(), "Report", ["on", "Done"], undefined);
+    expect(routes(cut, "Report")).toEqual([]);
+    const next = editor.connect(cut, "Report", "next", "End");
+    expect(next.root.connections.at(-1)).toEqual({
+      source: { activity: "Report" },
+      target: { activity: "End" },
+      vertices: [],
+    });
+    expect(adapter.serialize(next)).toBe(build);
+  });
+
+  it("leads to the end through the step that finishes the flow", () => {
+    expect(routes(editor.connect(open(), "Record", "next", END), "Record")).toEqual(["->End"]);
+    const none = editor.removeStep(open(), "End");
+    expect(() => editor.connect(none, "Record", "next", END)).toThrow(/Finish/);
+  });
+
+  it("refuses an outcome the activity does not have, and a step that is not there", () => {
+    expect(() => editor.connect(open(), "Pick", "on:Stop", "End")).toThrow(/Stop/);
+    expect(() => editor.connect(open(), "Pick", "on:Run", "Nobody")).toThrow(/Nobody/);
+  });
+
+  it("sets several steps that run side by side", () => {
+    const next = editor.setStepField(open(), "Record", ["on", "Done"], ["Pick", "Report"]);
+    expect(routes(next, "Record")).toEqual(["->Pick", "->Report"]);
+    expect(editor.step(next, "Record")?.on).toEqual({ Done: ["Pick", "Report"] });
+    expect(() => editor.connect(next, "Record", "next", "End")).toThrow(/several/);
+  });
+});
+
+describe("layout", () => {
+  it("moves a step on the canvas as Studio stores it", () => {
+    const next = editor.setStepField(open(), "Begin", ["metadata", "designer", "position"], {
+      x: 10,
+      y: 0,
+    });
+    expect(trim(diff(next).in)).toEqual(['"x": 10,']);
+    const first = editor.setStepField(open(), "End", ["metadata", "designer", "position", "x"], 4);
+    expect(step(first, "End").metadata).toEqual({ designer: { position: { x: 4 } } });
+  });
+});
+
+describe("the flow itself", () => {
+  it("sets its version, title and engine where Brain keeps them", () => {
+    let d = editor.setField(open(), ["version"], "1.0.1");
+    d = editor.setField(d, ["elsaVersion"], 2);
+    d = editor.setField(d, ["title"], "Other");
+    d = editor.setField(d, ["requires", "flows", "sample-check"], "~1.0.0");
+    expect(d).toMatchObject({
+      version: 2,
+      name: "Other",
+      customProperties: { "tamma:flowVersion": "1.0.1" },
+      requires: { engine: ">=1", flows: { "sample-check": "~1.0.0" } },
+    });
+  });
+
+  it("leaves steps and connections to their own edits", () => {
+    expect(() => editor.setField(open(), ["root", "activities"], [])).toThrow(/step/);
+    expect(() => editor.setField(open(), ["root"], {})).toThrow(/step/);
+  });
+
+  it("copies a flow under a new id, at its first version", () => {
+    const back = open(
+      build.replace('"tamma:pools"', '"tamma:rollbackOf": "0.9.0",\n    "tamma:pools"'),
+    );
+    const copy = editor.duplicate(back, "sample-copy");
+    expect(copy).toMatchObject({ definitionId: "sample-copy", version: 1 });
+    expect(copy.customProperties).toEqual({
+      "tamma:flowVersion": "1.0.0",
+      "tamma:pools": ["desktop"],
+    });
+    expect(() => editor.duplicate(open(), "Sample Copy")).toThrow(/id/);
+  });
+});

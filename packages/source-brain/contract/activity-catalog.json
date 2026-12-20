@@ -1,0 +1,212 @@
+{
+  "catalog_version": 1,
+  "engine_version": 1,
+  "engines": [
+    {
+      "engine": 1,
+      "protocol_versions": [
+        "v1",
+        "v2",
+        "v3"
+      ],
+      "activities_added": [
+        "Elsa.Finish",
+        "Elsa.Flowchart",
+        "Tamma.BrainCell.WaitForDesktopStepActivity",
+        "Tamma.BrainCell.WaitForHumanResponseActivity"
+      ],
+      "inputs_added": []
+    }
+  ],
+  "activities": [
+    {
+      "type": "Elsa.Finish",
+      "version": 1,
+      "since_engine": 1,
+      "category": "Primitives",
+      "display_name": "Finish",
+      "kind": "Action",
+      "inputs": [],
+      "outputs": [],
+      "outcomes": [],
+      "suspends": false,
+      "description": "Mark the workflow as finished."
+    },
+    {
+      "type": "Elsa.Flowchart",
+      "version": 1,
+      "since_engine": 1,
+      "category": "Flow",
+      "display_name": "Flowchart",
+      "kind": "Action",
+      "inputs": [],
+      "outputs": [],
+      "outcomes": [
+        "Done"
+      ],
+      "suspends": false,
+      "description": "A flowchart is a collection of activities and connections between them."
+    },
+    {
+      "type": "Tamma.BrainCell.WaitForDesktopStepActivity",
+      "version": 1,
+      "since_engine": 1,
+      "category": "Wait For Desktop Step",
+      "display_name": "Wait for Desktop Step Activity",
+      "kind": "Action",
+      "inputs": [
+        {
+          "name": "awaitAll",
+          "type": "Boolean",
+          "since_engine": 1,
+          "description": "Fan-in waits for every child"
+        },
+        {
+          "name": "fanOutJson",
+          "type": "String",
+          "since_engine": 1,
+          "description": "JSON array of DesktopChildRequest (fan-out mode). Takes precedence over StepJson when non-empty."
+        },
+        {
+          "name": "stageId",
+          "type": "String",
+          "since_engine": 1,
+          "description": "Stage id of the step (e.g. plan, implement, verify, review)"
+        },
+        {
+          "name": "stepJson",
+          "type": "String",
+          "since_engine": 1,
+          "description": "Wire InternalStep JSON (execute mode)"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "childResultsJson",
+          "type": "String",
+          "description": "JSON array of DesktopChildResult delivered at fan-in"
+        },
+        {
+          "name": "outcome",
+          "type": "String",
+          "description": "The routed outcome (Succeeded | NeedsRevision | Failed | Blocked)"
+        },
+        {
+          "name": "receiptJson",
+          "type": "String",
+          "description": "The receipt JSON delivered on resume"
+        }
+      ],
+      "outcomes": [
+        "Succeeded",
+        "NeedsRevision",
+        "Failed",
+        "Blocked",
+        "NeedsApproval",
+        "Denied",
+        "Expired"
+      ],
+      "suspends": true,
+      "description": "Emit one step for a tamma-brain client, then suspend on a durable bookmark until its receipt arrives"
+    },
+    {
+      "type": "Tamma.BrainCell.WaitForHumanResponseActivity",
+      "version": 1,
+      "since_engine": 1,
+      "category": "Wait For Human Response",
+      "display_name": "Wait for Human Response Activity",
+      "kind": "Action",
+      "inputs": [
+        {
+          "name": "actionKey",
+          "type": "String",
+          "since_engine": 1,
+          "description": "Optional action key when pausing for per-action approval"
+        },
+        {
+          "name": "assumed",
+          "type": "Boolean",
+          "since_engine": 1,
+          "description": "Optional flag indicating the document went ahead on stated assumptions"
+        },
+        {
+          "name": "assumptionReason",
+          "type": "String",
+          "since_engine": 1,
+          "description": "Optional reason why the document went ahead on stated assumptions"
+        },
+        {
+          "name": "optionsJson",
+          "type": "String",
+          "since_engine": 1,
+          "description": "JSON array of allowed choice objects ([{\"id\":\"approve\",\"label\":\"Approve\"}])"
+        },
+        {
+          "name": "question",
+          "type": "String",
+          "since_engine": 1,
+          "description": "Prompt shown to the user"
+        },
+        {
+          "name": "questionsJson",
+          "type": "String",
+          "since_engine": 1,
+          "description": "Optional JSON array of open questions ([{\"id\":\"q1\",\"text\":\"...\",\"options\":[\"...\"]}])"
+        },
+        {
+          "name": "reasonCode",
+          "type": "String",
+          "since_engine": 1,
+          "description": "Optional machine-readable reason code explaining why the run paused"
+        },
+        {
+          "name": "stageId",
+          "type": "String",
+          "since_engine": 1,
+          "description": "Stage id currently paused for human input"
+        },
+        {
+          "name": "timeoutSeconds",
+          "type": "Int32",
+          "since_engine": 1,
+          "description": "Wait timeout in seconds before automatic expiry (default 3600)"
+        },
+        {
+          "name": "waitId",
+          "type": "String",
+          "since_engine": 1,
+          "description": "Unique identifier for this wait prompt"
+        },
+        {
+          "name": "waitKind",
+          "type": "String",
+          "since_engine": 1,
+          "description": "Kind of human wait: question | plan_decision | action_approval | escalation"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "answer",
+          "type": "String",
+          "description": "Optional short user answer or guidance"
+        },
+        {
+          "name": "choice",
+          "type": "String",
+          "description": "Choice selected by the user (null if expired)"
+        },
+        {
+          "name": "timedOut",
+          "type": "Boolean",
+          "description": "True when the wait expired without a timely response"
+        }
+      ],
+      "outcomes": [
+        "Responded",
+        "Expired"
+      ],
+      "suspends": true,
+      "description": "Suspend on a durable bookmark for a user decision or approval, with an automatic expiry timer"
+    }
+  ]
+}

@@ -17,6 +17,7 @@ export interface Call {
   cmd: string;
   args: string[];
   cwd: string;
+  env?: Record<string, string>;
 }
 
 export function sh(cmd: string, args: string[], cwd: string): ExecResult {
@@ -50,7 +51,7 @@ export function cli(
     err: (l) => err.push(l),
     cwd,
     exec: (cmd, args, opts) => {
-      const c = { cmd, args, cwd: opts.cwd };
+      const c: Call = { cmd, args, cwd: opts.cwd, ...(opts.env ? { env: opts.env } : {}) };
       calls.push(c);
       if (cmd === "git") return sh(cmd, args, opts.cwd);
       return {
