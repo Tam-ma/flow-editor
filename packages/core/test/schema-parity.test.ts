@@ -169,7 +169,7 @@ describe("a schema that cannot be used", () => {
   it("says it did not check, rather than passing the value", () => {
     const issues = checkSchema({ type: "strnig" }, 1, "/params");
     expect(issues).toHaveLength(1);
-    expect(issues[0]).toMatchObject({ code: "schema", severity: "warning", pointer: "/params" });
+    expect(issues[0]).toMatchObject({ code: "schema", severity: "error", pointer: "/params" });
     expect(issues[0]?.message).toContain("could not check this schema");
   });
 });

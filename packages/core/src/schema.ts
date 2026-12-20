@@ -187,7 +187,8 @@ function withRange(s: Schema): void {
   const range = INTEGERS.get(s.format);
   if (!range) return;
   const [minimum, maximum] = range.map(Number);
-  const whole = s.type === "integer" ? {} : { multipleOf: 1 };
+  const types = [s.type ?? "number"].flat();
+  const whole = types.includes("number") ? { multipleOf: 1 } : {};
   s.allOf = [...(s.allOf ?? []), { format: s.format, minimum, maximum, ...whole }];
   delete s.format;
 }
@@ -763,7 +764,7 @@ function findings(c: Compiled, value: unknown, units: OutputUnit[], holes: strin
 /**
  * Checks `value` against a JSON Schema (draft 2020-12, or draft-07 when it says so). Each issue
  * carries the pointer of the value it is about, prefixed with `base`. A schema that cannot be
- * used gives one warning: `value` was not checked. `unknown` holds pointers to the parts of
+ * used fails what it was to check, with one error. `unknown` holds pointers to the parts of
  * `value` that are not known yet (any JSON value stands there): only what is wrong whatever they
  * turn out to be is reported.
  */
@@ -777,7 +778,7 @@ export function checkSchema(
   const c = compiled(schema);
   if (c.problems.length) {
     const message = `could not check this schema: ${listed(c.problems)}`;
-    return [{ code, severity: "warning", message, pointer: base }];
+    return [{ code, severity: "error", message, pointer: base }];
   }
   let all: Finding[];
   try {

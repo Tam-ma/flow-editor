@@ -1,0 +1,346 @@
+{
+  "tool": "tamma-brain-flows versions --json",
+  "commit": "f6c1de1468c046a5b9686d9bf0a64f1c9f655289",
+  "cases": {
+    "nothing changed but the pack version": [
+      {
+        "code": "needless-bump",
+        "pack": "reference@1.1.1",
+        "message": "nothing changed since reference@1.1.0; publish no new version"
+      }
+    ],
+    "a stricter receipt rule": [
+      {
+        "code": "bump-too-small",
+        "pack": "reference@1.1.1",
+        "workflow": "issue-to-pr",
+        "message": "1.1.0 -> 1.1.1: needs a major bump (stage 'plan' now requires tests_pass), got patch"
+      },
+      {
+        "code": "bump-too-small",
+        "pack": "reference@1.1.1",
+        "message": "1.1.0 -> 1.1.1: needs a major bump (issue-to-pr: stage 'plan' now requires tests_pass), got patch"
+      }
+    ],
+    "a new required document": [
+      {
+        "code": "bump-too-small",
+        "pack": "reference@1.1.1",
+        "workflow": "issue-to-pr",
+        "message": "1.1.0 -> 1.1.1: needs a major bump (stage 'plan' now requires document summary), got patch"
+      },
+      {
+        "code": "bump-too-small",
+        "pack": "reference@1.1.1",
+        "message": "1.1.0 -> 1.1.1: needs a major bump (issue-to-pr: stage 'plan' now requires document summary), got patch"
+      }
+    ],
+    "a looser receipt rule": [
+      {
+        "code": "bump-too-small",
+        "pack": "reference@1.1.1",
+        "workflow": "issue-to-pr",
+        "message": "1.1.0 -> 1.1.1: needs a minor bump (stage 'verify' no longer requires lint_pass), got patch"
+      },
+      {
+        "code": "bump-too-small",
+        "pack": "reference@1.1.1",
+        "message": "1.1.0 -> 1.1.1: needs a minor bump (issue-to-pr: stage 'verify' no longer requires lint_pass), got patch"
+      }
+    ],
+    "an accepted document dropped": [
+      {
+        "code": "bump-too-small",
+        "pack": "reference@1.1.1",
+        "workflow": "issue-to-pr",
+        "message": "1.1.0 -> 1.1.1: needs a major bump (stage 'clarify' no longer accepts summary in place of plan), got patch"
+      },
+      {
+        "code": "bump-too-small",
+        "pack": "reference@1.1.1",
+        "message": "1.1.0 -> 1.1.1: needs a major bump (issue-to-pr: stage 'clarify' no longer accepts summary in place of plan), got patch"
+      }
+    ],
+    "an accepted document added": [
+      {
+        "code": "bump-too-small",
+        "pack": "reference@1.1.1",
+        "workflow": "issue-to-pr",
+        "message": "1.1.0 -> 1.1.1: needs a minor bump (stage 'plan' now accepts summary in place of plan), got patch"
+      },
+      {
+        "code": "bump-too-small",
+        "pack": "reference@1.1.1",
+        "message": "1.1.0 -> 1.1.1: needs a minor bump (issue-to-pr: stage 'plan' now accepts summary in place of plan), got patch"
+      }
+    ],
+    "on_exhausted is not a way to end": [],
+    "a workflow brought back unchanged": [],
+    "a workflow brought back changed, keeping its version": [
+      {
+        "code": "workflow-version-reused",
+        "pack": "reference@1.0.0",
+        "workflow": "subtask",
+        "message": "subtask@1.0.0 differs from the one in reference@1.2.0; a changed playbook needs a new version"
+      },
+      {
+        "code": "bump-too-small",
+        "pack": "reference@1.2.0",
+        "workflow": "subtask",
+        "message": "1.0.0 -> 1.0.0: needs a patch bump (behaviour or wording changed), got none"
+      }
+    ],
+    "a pre-release": [],
+    "a correct patch": [],
+    "changed workflow without a changelog": [
+      {
+        "code": "changelog-missing",
+        "pack": "reference@1.1.1",
+        "workflow": "issue-to-pr",
+        "message": "a changed workflow needs a new changelog note"
+      }
+    ],
+    "changed workflow keeping its version": [
+      {
+        "code": "workflow-version-reused",
+        "pack": "reference@1.1.1",
+        "workflow": "issue-to-pr",
+        "message": "issue-to-pr@1.1.0 differs from the one in reference@1.1.0; a changed playbook needs a new version"
+      },
+      {
+        "code": "bump-too-small",
+        "pack": "reference@1.1.1",
+        "workflow": "issue-to-pr",
+        "message": "1.1.0 -> 1.1.0: needs a patch bump (behaviour or wording changed), got none"
+      }
+    ],
+    "stage removed with a patch bump": [
+      {
+        "code": "bump-too-small",
+        "pack": "reference@1.1.1",
+        "workflow": "issue-to-pr",
+        "message": "1.1.0 -> 1.1.1: needs a major bump (stage 'repair' removed), got patch"
+      },
+      {
+        "code": "bump-too-small",
+        "pack": "reference@1.1.1",
+        "message": "1.1.0 -> 1.1.1: needs a major bump (issue-to-pr: stage 'repair' removed), got patch"
+      }
+    ],
+    "stage removed with a major bump": [],
+    "stage added with a patch bump": [
+      {
+        "code": "bump-too-small",
+        "pack": "reference@1.1.1",
+        "workflow": "issue-to-pr",
+        "message": "1.1.0 -> 1.1.1: needs a minor bump (stage 'plan_again' added), got patch"
+      },
+      {
+        "code": "bump-too-small",
+        "pack": "reference@1.1.1",
+        "message": "1.1.0 -> 1.1.1: needs a minor bump (issue-to-pr: stage 'plan_again' added), got patch"
+      }
+    ],
+    "stage added with a minor bump": [],
+    "role changed": [
+      {
+        "code": "bump-too-small",
+        "pack": "reference@1.1.1",
+        "workflow": "issue-to-pr",
+        "message": "1.1.0 -> 1.1.1: needs a major bump (stage 'plan' role changed), got patch"
+      },
+      {
+        "code": "bump-too-small",
+        "pack": "reference@1.1.1",
+        "message": "1.1.0 -> 1.1.1: needs a major bump (issue-to-pr: stage 'plan' role changed), got patch"
+      }
+    ],
+    "kind changed": [
+      {
+        "code": "bump-too-small",
+        "pack": "reference@1.1.1",
+        "workflow": "issue-to-pr",
+        "message": "1.1.0 -> 1.1.1: needs a major bump (stage 'repair' kind changed), got patch"
+      },
+      {
+        "code": "bump-too-small",
+        "pack": "reference@1.1.1",
+        "message": "1.1.0 -> 1.1.1: needs a major bump (issue-to-pr: stage 'repair' kind changed), got patch"
+      }
+    ],
+    "entry changed": [
+      {
+        "code": "bump-too-small",
+        "pack": "reference@1.1.1",
+        "workflow": "issue-to-pr",
+        "message": "1.1.0 -> 1.1.1: needs a major bump (entry stage changed), got patch"
+      },
+      {
+        "code": "bump-too-small",
+        "pack": "reference@1.1.1",
+        "message": "1.1.0 -> 1.1.1: needs a major bump (issue-to-pr: entry stage changed), got patch"
+      }
+    ],
+    "child_only set": [
+      {
+        "code": "bump-too-small",
+        "pack": "reference@1.1.1",
+        "workflow": "bugfix-fast",
+        "message": "1.1.0 -> 1.1.1: needs a major bump (child_only set (no longer startable directly)), got patch"
+      },
+      {
+        "code": "bump-too-small",
+        "pack": "reference@1.1.1",
+        "message": "1.1.0 -> 1.1.1: needs a major bump (issue-to-pr: behaviour or wording changed; bugfix-fast: child_only set (no longer startable directly)), got patch"
+      }
+    ],
+    "a way to end removed": [
+      {
+        "code": "bump-too-small",
+        "pack": "reference@1.1.1",
+        "workflow": "issue-to-pr",
+        "message": "1.1.0 -> 1.1.1: needs a major bump (a run can no longer end not_delivered), got patch"
+      },
+      {
+        "code": "bump-too-small",
+        "pack": "reference@1.1.1",
+        "message": "1.1.0 -> 1.1.1: needs a major bump (issue-to-pr: a run can no longer end not_delivered), got patch"
+      }
+    ],
+    "a way to end added": [
+      {
+        "code": "bump-too-small",
+        "pack": "reference@1.1.1",
+        "workflow": "issue-to-pr",
+        "message": "1.1.0 -> 1.1.1: needs a minor bump (a run can now end halted), got patch"
+      },
+      {
+        "code": "bump-too-small",
+        "pack": "reference@1.1.1",
+        "message": "1.1.0 -> 1.1.1: needs a minor bump (issue-to-pr: a run can now end halted), got patch"
+      }
+    ],
+    "a git action added": [
+      {
+        "code": "bump-too-small",
+        "pack": "reference@1.1.1",
+        "workflow": "issue-to-pr",
+        "message": "1.1.0 -> 1.1.1: needs a minor bump (stage 'implement' adds git_action:commit), got patch"
+      },
+      {
+        "code": "bump-too-small",
+        "pack": "reference@1.1.1",
+        "message": "1.1.0 -> 1.1.1: needs a minor bump (issue-to-pr: stage 'implement' adds git_action:commit), got patch"
+      }
+    ],
+    "a stage's default calls written out": [],
+    "a tool added to a stage's default calls": [
+      {
+        "code": "bump-too-small",
+        "pack": "reference@1.1.1",
+        "workflow": "issue-to-pr",
+        "message": "1.1.0 -> 1.1.1: needs a minor bump (stage 'clarify' adds tool:web_search), got patch"
+      },
+      {
+        "code": "bump-too-small",
+        "pack": "reference@1.1.1",
+        "message": "1.1.0 -> 1.1.1: needs a minor bump (issue-to-pr: stage 'clarify' adds tool:web_search), got patch"
+      }
+    ],
+    "unchanged workflow bumped": [
+      {
+        "code": "needless-bump",
+        "pack": "reference@1.1.1",
+        "workflow": "bugfix-fast",
+        "message": "unchanged since reference@1.1.0; keep version 1.1.0"
+      }
+    ],
+    "pack version older than published": [
+      {
+        "code": "older-than-published",
+        "pack": "reference@1.0.5",
+        "message": "1.0.5 is not newer than the published 1.1.0; a rollback is a new, higher version"
+      },
+      {
+        "code": "changelog-missing",
+        "pack": "reference@1.0.5",
+        "workflow": "bugfix-fast",
+        "message": "a changed workflow needs a new changelog note"
+      },
+      {
+        "code": "bump-too-small",
+        "pack": "reference@1.0.5",
+        "workflow": "bugfix-fast",
+        "message": "1.0.0 -> 1.1.0: needs a major bump (min_protocol raised to 2 (older clients lose it); stage 'merge_local' added; stage 'open_pr' added; stage 'push' added; a run can now end not_delivered), got minor"
+      },
+      {
+        "code": "bump-too-small",
+        "pack": "reference@1.0.5",
+        "workflow": "issue-to-pr",
+        "message": "1.0.0 -> 1.1.1: needs a major bump (stage 'clarify' now requires document plan; min_protocol raised to 2 (older clients lose it); stage 'clarify' no longer requires document summary; stage 'clarify' now accepts summary in place of plan; stage 'implement' adds git_action:diff_stat; stage 'implement' adds git_action:status; stage 'review' adds git_action:diff_stat; stage 'merge_local' added; stage 'open_pr' added; stage 'push' added; a run can now end not_delivered), got minor"
+      },
+      {
+        "code": "bump-too-small",
+        "pack": "reference@1.0.5",
+        "message": "1.0.0 -> 1.0.5: needs a major bump (bugfix-fast: min_protocol raised to 2 (older clients lose it); bugfix-fast: stage 'merge_local' added; bugfix-fast: stage 'open_pr' added; bugfix-fast: stage 'push' added; bugfix-fast: a run can now end not_delivered; issue-to-pr: stage 'clarify' now requires document plan; issue-to-pr: min_protocol raised to 2 (older clients lose it); issue-to-pr: stage 'clarify' no longer requires document summary; issue-to-pr: stage 'clarify' now accepts summary in place of plan; issue-to-pr: stage 'implement' adds git_action:diff_stat; issue-to-pr: stage 'implement' adds git_action:status; issue-to-pr: stage 'review' adds git_action:diff_stat; issue-to-pr: stage 'merge_local' added; issue-to-pr: stage 'open_pr' added; issue-to-pr: stage 'push' added; issue-to-pr: a run can now end not_delivered; workflow 'parallel-feature' removed; workflow 'subtask' removed; workflow 'recursive-decompose' removed), got patch"
+      }
+    ],
+    "pack version not semver": [
+      {
+        "code": "not-semver",
+        "pack": "reference@1.2",
+        "message": "pack version must be major.minor.patch"
+      }
+    ],
+    "workflow added without a changelog": [
+      {
+        "code": "changelog-missing",
+        "pack": "reference@1.1.1",
+        "workflow": "bugfix-slow",
+        "message": "a new workflow needs a changelog note"
+      },
+      {
+        "code": "bump-too-small",
+        "pack": "reference@1.1.1",
+        "message": "1.1.0 -> 1.1.1: needs a minor bump (issue-to-pr: behaviour or wording changed; workflow 'bugfix-slow' added), got patch"
+      }
+    ],
+    "workflow added with a minor bump": [],
+    "workflow removed": [
+      {
+        "code": "bump-too-small",
+        "pack": "reference@1.2.0",
+        "message": "1.1.0 -> 1.2.0: needs a major bump (issue-to-pr: behaviour or wording changed; workflow 'bugfix-fast' removed), got minor"
+      }
+    ],
+    "fan-outs added, spawns without ranges": [
+      {
+        "code": "range-missing",
+        "pack": "reference@1.2.0",
+        "workflow": "parallel-feature",
+        "message": "stage 'delegate' spawns 'subtask' without a version range (such as \"^1.0\")"
+      },
+      {
+        "code": "range-missing",
+        "pack": "reference@1.2.0",
+        "workflow": "parallel-feature",
+        "message": "stage 'delegate' spawns 'subtask' without a version range (such as \"^1.0\")"
+      }
+    ],
+    "fan-outs added, spawns with ranges": [
+      {
+        "code": "workflow-version-reused",
+        "pack": "reference@1.0.0",
+        "workflow": "parallel-feature",
+        "message": "parallel-feature@1.0.0 differs from the one in reference@1.2.0; a changed playbook needs a new version"
+      },
+      {
+        "code": "bump-too-small",
+        "pack": "reference@1.2.0",
+        "workflow": "parallel-feature",
+        "message": "1.0.0 -> 1.0.0: needs a patch bump (behaviour or wording changed), got none"
+      }
+    ],
+    "pack settings changed": []
+  }
+}

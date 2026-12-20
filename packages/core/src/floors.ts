@@ -53,26 +53,69 @@ export function resolveParams(value: unknown, g: FlowGraph, standIn: unknown = R
   return { value: walk(value, ""), missing, runtime };
 }
 
+/** The bounds a floor can have, from below and from above. */
+const LEAST = ["min", "minItems", "minChars", "minBytes"] as const;
+const MOST = ["max", "maxItems", "maxChars", "maxBytes"] as const;
+
 /** The floor on a parameter: every bound the list gives it, the tightest of each. */
 export function floorOn(floors: readonly Floor[], param: string): Floor | undefined {
-  const mine = floors.filter((f) => f.param === param);
-  if (!mine.length) return undefined;
-  const mins = mine.flatMap((f) => f.min ?? []);
-  const maxes = mine.flatMap((f) => f.max ?? []);
-  const note = mine.find((f) => f.note !== undefined)?.note;
-  return {
-    param,
-    ...(maxes.length ? { max: Math.min(...maxes) } : {}),
-    ...(mins.length ? { min: Math.max(...mins) } : {}),
-    ...(note === undefined ? {} : { note }),
+  const [first, ...more] = floors.filter((f) => f.param === param);
+  if (!first || !more.length) return first;
+  const out: Floor = { ...first };
+  for (const f of more) {
+    for (const k of LEAST) if (f[k] !== undefined) out[k] = Math.max(f[k], out[k] ?? f[k]);
+    for (const k of MOST) if (f[k] !== undefined) out[k] = Math.min(f[k], out[k] ?? f[k]);
+    out.note ??= f.note;
+    out.chars ??= f.chars;
+    // 0 is free of every bound only when each one says so.
+    if (f.zero === undefined) delete out.zero;
+  }
+  return out;
+}
+
+/** Why a list of floors cannot be used: one that bounds nothing, or that nothing can keep to. */
+export function floorProblems(floors: readonly Floor[], what: (param: string) => string): string[] {
+  const unbound = floors.filter(
+    (f) => f.chars === undefined && [...LEAST, ...MOST].every((k) => f[k] === undefined),
+  );
+  const out = unbound.map((f) => `${what(f.param)} sets no bound (max or min)`);
+  for (const param of new Set(floors.map((f) => f.param))) {
+    const f = floorOn(floors, param)!;
+    LEAST.forEach((least, i) => {
+      const most = MOST[i]!;
+      const [lo, hi] = [f[least], f[most]];
+      if (lo === undefined || hi === undefined || lo <= hi) return;
+      out.push(`${what(param)} allows nothing: its ${least} ${lo} is above its ${most} ${hi}`);
+    });
+  }
+  return out;
+}
+
+/** The characters a floor's `chars` allows, as a test of one character. */
+function charTest(chars: string): (c: string) => boolean {
+  const ranges: [number, number][] = [];
+  for (const token of chars.split(" ").filter(Boolean)) {
+    if (/^.-.$/u.test(token) && token.length === 3) {
+      ranges.push([token.charCodeAt(0), token.charCodeAt(2)]);
+    } else {
+      for (const c of token) ranges.push([c.codePointAt(0) as number, c.codePointAt(0) as number]);
+    }
+  }
+  return (c) => {
+    const code = c.codePointAt(0) as number;
+    return ranges.some(([lo, hi]) => code >= lo && code <= hi);
   };
 }
 
-/** Each parameter with a floor, once, with {@link floorOn}'s bounds. */
-export const floorsOf = (floors: readonly Floor[]): Floor[] =>
-  [...new Set(floors.map((f) => f.param))].map((param) => floorOn(floors, param)!);
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
-function floorIssue(
+/**
+ * Whether `value` keeps within floor `f`: null when it does, else the issue (at `pointer`, about
+ * `what`). A number is held to `min` and `max` (0 always passes where zero means unbounded), a
+ * list to its item count, text to its length and characters. A value given at run time
+ * ({@link RUNTIME}) is not known here, and passes.
+ */
+export function checkBound(
   f: Floor,
   value: unknown,
   pointer: string,
@@ -86,20 +129,67 @@ function floorIssue(
     pointer,
     ...(n ? { nodeId: n.id } : {}),
   };
-  if (typeof value !== "number" || Number.isNaN(value)) {
-    return { ...base, message: `${what} must be a number: a code floor applies to it` };
+  const fail = (message: string): Issue => ({ ...base, message });
+  const items = f.minItems !== undefined || f.maxItems !== undefined;
+  const text =
+    f.minChars !== undefined ||
+    f.maxChars !== undefined ||
+    f.minBytes !== undefined ||
+    f.maxBytes !== undefined ||
+    f.chars !== undefined;
+  if (items) {
+    if (!Array.isArray(value)) return fail(`${what} must be a list: a code floor applies to it`);
+    if (f.maxItems !== undefined && value.length > f.maxItems)
+      return fail(
+        `${what} has ${plural(value.length, "item")}; the code allows at most ${f.maxItems}`,
+      );
+    if (f.minItems !== undefined && value.length < f.minItems)
+      return fail(
+        `${what} has ${plural(value.length, "item")}; the code needs at least ${f.minItems}`,
+      );
+    return null;
   }
+  if (text) {
+    if (typeof value !== "string") return fail(`${what} must be text: a code floor applies to it`);
+    const chars = [...value].length;
+    if (f.maxChars !== undefined && chars > f.maxChars)
+      return fail(
+        `${what} has ${plural(chars, "character")}; the code allows at most ${f.maxChars} characters`,
+      );
+    if (f.minChars !== undefined && chars < f.minChars)
+      return fail(
+        `${what} has ${plural(chars, "character")}; the code needs at least ${plural(f.minChars, "character")}`,
+      );
+    const bytes = new TextEncoder().encode(value).length;
+    if (f.maxBytes !== undefined && bytes > f.maxBytes)
+      return fail(
+        `${what} is ${plural(bytes, "byte")} long; the code allows at most ${f.maxBytes} bytes`,
+      );
+    if (f.minBytes !== undefined && bytes < f.minBytes)
+      return fail(
+        `${what} is ${plural(bytes, "byte")} long; the code needs at least ${plural(f.minBytes, "byte")}`,
+      );
+    if (f.chars !== undefined) {
+      const ok = charTest(f.chars);
+      const bad = [...value].find((c) => !ok(c));
+      if (bad !== undefined)
+        return fail(`${what} has ${JSON.stringify(bad)}; the code allows only ${f.chars}`);
+    }
+    return null;
+  }
+  if (typeof value !== "number" || Number.isNaN(value)) {
+    return fail(`${what} must be a number: a code floor applies to it`);
+  }
+  if (value === 0 && f.zero === "unbounded") return null;
   if (f.max !== undefined && value > f.max) {
-    return {
-      ...base,
-      message: `${what} is ${value}, above the code ceiling of ${f.max}: a flow can tighten a floor, never loosen it`,
-    };
+    return fail(
+      `${what} is ${value}, above the code ceiling of ${f.max}: a flow can tighten a floor, never loosen it`,
+    );
   }
   if (f.min !== undefined && value < f.min) {
-    return {
-      ...base,
-      message: `${what} is ${value}, below the code floor of ${f.min}: a flow can tighten a floor, never loosen it`,
-    };
+    return fail(
+      `${what} is ${value}, below the code floor of ${f.min}${f.zero === "unbounded" ? " (0 means no bound)" : ""}: a flow can tighten a floor, never loosen it`,
+    );
   }
   return null;
 }
@@ -111,12 +201,12 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
 /** Every value a code floor applies to tightens it, never loosens it; every reference is declared. */
 export function checkFloors(g: FlowGraph, catalog: ActionCatalog): Issue[] {
   const issues: Issue[] = [];
-  for (const f of floorsOf(catalog.flowFloors)) {
+  for (const f of catalog.flowFloors) {
     if (f.param in g.limits) {
-      const issue = floorIssue(
+      const issue = checkBound(
         f,
         g.limits[f.param],
-        joinPointer("/limits", f.param),
+        joinPointer(g.limitsPointer ?? "/limits", f.param),
         `limit ${f.param}`,
       );
       if (issue) issues.push(issue);
@@ -125,7 +215,7 @@ export function checkFloors(g: FlowGraph, catalog: ActionCatalog): Issue[] {
   const loopFloor = floorOn(catalog.flowFloors, "max_iterations");
   for (const n of g.nodes) {
     if (n.kind === "loop" && loopFloor && n.maxIterations !== undefined) {
-      const issue = floorIssue(
+      const issue = checkBound(
         loopFloor,
         n.maxIterations,
         joinPointer(n.pointer, "max_iterations"),
@@ -148,9 +238,9 @@ export function checkFloors(g: FlowGraph, catalog: ActionCatalog): Issue[] {
     const action = n.kind === "action" ? actionOf(catalog, n.action) : undefined;
     if (!action || resolved.missing.length || !isObject(resolved.value)) continue;
     const values = resolved.value;
-    for (const f of floorsOf(action.floors)) {
+    for (const f of action.floors) {
       if (!(f.param in values)) continue;
-      const issue = floorIssue(
+      const issue = checkBound(
         f,
         values[f.param],
         joinPointer(paramsPointer(n), f.param),

@@ -86,6 +86,18 @@ describe("a catalog from a checkout", () => {
     expect(floorOf(a, "e")).toBeUndefined();
   });
 
+  it("keeps every kind of bound, the tightest of each", () => {
+    const a = action({
+      floors: [
+        { param: "t", maxChars: 9, zero: "unbounded" },
+        { param: "t", maxChars: 5, minChars: 1 },
+        { param: "one", maxItems: 2, path: "x.one" },
+      ],
+    });
+    expect(floorOf(a, "t")).toEqual({ param: "t", minChars: 1, maxChars: 5 });
+    expect(floorOf(a, "one")).toEqual({ param: "one", maxItems: 2, path: "x.one" });
+  });
+
   it("never throws", () => {
     for (const text of ["", "[]", "null", "{", `${"[".repeat(20000)}`]) {
       expect(readCatalog(text, "desktop")).toEqual({ error: expect.any(String) });

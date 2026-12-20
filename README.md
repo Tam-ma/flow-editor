@@ -43,6 +43,7 @@ pnpm test          # vitest
 pnpm typecheck     # tsc
 pnpm lint          # biome
 pnpm validate <file-or-folder>   # check definitions from the command line
+pnpm validate --source lite [--checkout <tamma-brain>] <pack-file-or-folder>   # Lite packs
 pnpm dev           # the editor in a browser, on an in-memory checkout with the sample flows
 pnpm e2e           # Playwright against the Vite build (in-memory host)
 pnpm screenshots   # full-window screenshots into docs/screenshots
