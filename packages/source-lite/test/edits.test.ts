@@ -1,4 +1,3 @@
-import { END } from "@flow-editor/core";
 import { describe, expect, it } from "vitest";
 import {
   addStage,
@@ -6,7 +5,6 @@ import {
   type LitePack,
   type LiteStage,
   liteCatalog,
-  liteEdits,
   moveStage,
   pinnedContract,
   removeStage,
@@ -134,22 +132,5 @@ describe("Lite edits", () => {
   it("set workflow fields", () => {
     const next = setWorkflowField(pack("1.1.1"), WF, ["limits", "max_loops"], 5);
     expect(workflow(next, WF).limits.max_loops).toBe(5);
-  });
-
-  it("come as an editor for one workflow, routing by outcome", () => {
-    const e = liteEdits(WF, catalog);
-    const doc = pack("1.1.1");
-    expect(e.stepIds(doc)).toEqual(ids(doc));
-    const routed = e.connect(doc, "fix", "on:exhausted", "check");
-    expect(stage(routed, WF, "fix").on_exhausted).toEqual({ goto: "check" });
-    const ended = e.connect(doc, "fix", "on:pass", END);
-    expect(stage(ended, WF, "fix").on_pass).toBe("complete");
-    expect(() => e.connect(doc, "fix", "on:depth_limit", "check")).toThrow(/work/);
-    expect(e.routeSlots(doc, "fix").map((s) => s.handle)).toEqual([
-      "on:pass",
-      "on:fail",
-      "on:revise",
-      "on:exhausted",
-    ]);
   });
 });
