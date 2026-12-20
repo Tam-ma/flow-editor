@@ -69,6 +69,13 @@ describe("the versions of a Brain flow", () => {
     ]);
   });
 
+  it("do not count which schema a file names, as Tamma does not", () => {
+    const other = `{ "$schema": "../other.json",${text(changed(build, (d) => delete d.$schema)).slice(1)}`;
+    const was = read(text(JSON.parse(build)));
+    const d = diffVersions(versions, was, read(other), { catalog, texts: [build, other] });
+    expect([d.changes, d.bump, d.formatting]).toEqual([[], "none", true]);
+  });
+
   it("say which variable an input takes", () => {
     const other = changed(build, (d) => {
       const docs = step(d, "WriteDocs");

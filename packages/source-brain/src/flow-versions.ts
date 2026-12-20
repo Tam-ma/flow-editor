@@ -67,7 +67,7 @@ function outline(doc: BrainFlow): Part[] {
       key: "flow",
       label: "",
       value: doc,
-      omit: ["definitionId", "version", "customProperties", "root"],
+      omit: ["$schema", "definitionId", "version", "customProperties", "root"],
     },
     ...(custom
       ? [{ key: "custom", label: "", value: custom, omit: [FLOW_VERSION, ROLLBACK_OF] }]
