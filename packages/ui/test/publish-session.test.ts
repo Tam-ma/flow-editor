@@ -3,7 +3,7 @@ import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MemoryHost } from "../src/memoryHost.ts";
 import { type PublishSource, requestOf, useChoices } from "../src/publish/candidates.ts";
-import type { PublishRequest, ReviewFinding } from "../src/publish/host.ts";
+import type { MergeStage, PublishRequest, ReviewFinding } from "../src/publish/host.ts";
 import { cleanReview, MemoryPublisher } from "../src/publish/memoryPublisher.ts";
 import { answersOf } from "../src/publish/review.ts";
 import { EVERY_MS, PublishSession, useMerges, useProgress } from "../src/publish/session.ts";
@@ -130,14 +130,13 @@ describe("a review", () => {
   it("holds the publish until each thing to fix has a reason, and no note does", async () => {
     const { host, s, state, until, start } = session();
     const findings = [finding("note"), finding("must_fix"), finding("must_fix", true)];
-    host.review = { ...cleanReview(), findings };
+    host.found = { ...cleanReview(), findings };
     await start();
     await until("confirm");
     await s.confirm(YES);
     expect(s.getState()?.refused).toContain("why");
     expect(state()?.state).toBe("confirm");
-    const answers = (...reasons: [number, string][]) =>
-      answersOf(host.review, new Map(reasons), "");
+    const answers = (...reasons: [number, string][]) => answersOf(host.found, new Map(reasons), "");
     expect(answers([1, "Meant."])).toBe(null);
     expect(answers([1, "Meant."], [2, "  "])).toBe(null);
     const all = answers([1, " Meant. "], [2, "Later."], [0, ""]);
@@ -155,19 +154,19 @@ describe("a review", () => {
 
   it("that there is none of needs a reason too, or another agent", async () => {
     const { host, s, state, until, start } = session();
-    host.review = { ...cleanReview(), agent: null, name: null, model: null, why: "not signed in" };
+    host.found = { ...cleanReview(), agent: null, name: null, model: null, why: "not signed in" };
     await start();
     await until("confirm");
-    expect(answersOf(host.review, new Map(), " ")).toBe(null);
-    expect(answersOf(host.review, new Map(), " Urgent. ")).toEqual({ kept: [], skipped: "Urgent." });
-    host.review = cleanReview("codex");
+    expect(answersOf(host.found, new Map(), " ")).toBe(null);
+    expect(answersOf(host.found, new Map(), " Urgent. ")).toEqual({ kept: [], skipped: "Urgent." });
+    host.found = cleanReview("codex");
     await s.review("codex");
     await until("confirm");
     expect(host.calls).toContain("review 1 codex");
     expect(state()).toMatchObject({ plan: { ask: 2, review: { agent: "codex", why: null } } });
     expect((await host.agents()).filter((a) => a.chosen).map((a) => a.id)).toEqual(["codex"]);
     // What is not asked for is not told.
-    expect(answersOf(host.review, new Map([[0, "x"]]), "Urgent.")).toEqual(YES);
+    expect(answersOf(host.found, new Map([[0, "x"]]), "Urgent.")).toEqual(YES);
     await s.confirm(YES);
     await until("opened");
   });
@@ -183,7 +182,7 @@ describe("a merge", () => {
     await all.until("opened");
     return all;
   }
-  const waiting = { stage: "waiting", why: "a check", blocked: false, checks: [] } as const;
+  const waiting: MergeStage = { stage: "waiting", why: "a check", blocked: false, checks: [] };
 
   it("is followed until it is there, also after the window was closed", async () => {
     const { host, s } = await opened([waiting, waiting, { stage: "merging" }]);
