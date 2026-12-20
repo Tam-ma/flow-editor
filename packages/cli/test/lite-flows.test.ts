@@ -261,7 +261,7 @@ describe("the first packs of a flows checkout", () => {
     const root = repo({ "old/any-name.json": TEXTS[0]!, "README.md": '"pack_id"' });
     put(root, {
       "flows.json": LAYOUT,
-      [`tiers/lite/new-pack/1.0.0.json`]: TEXTS[0]!.replaceAll('"sample-pack"', '"new-pack"'),
+      "tiers/lite/new-pack/1.0.0.json": TEXTS[0]!.replaceAll('"sample-pack"', '"new-pack"'),
     });
     const r = cli([...LITE, "--checkout", brain, join(root, "tiers", "lite")], root, tool());
     expect([r.code, r.err]).toEqual([2, expect.stringContaining("old/any-name.json")]);

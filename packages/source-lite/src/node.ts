@@ -2,6 +2,7 @@
 // Node (the CLI, tests). The app's Rust host reads the same two files and passes them in.
 import { type Dirent, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { jsonOf } from "@flow-editor/core";
 import { GATEWAY_CRATE, readBuild } from "./build.ts";
 import {
   LITE_CATALOG_PATH,
@@ -17,7 +18,7 @@ import {
   sortReleases,
 } from "./releases.ts";
 
-function readJson(checkout: string, rel: string): unknown {
+function readContractFile(checkout: string, rel: string): unknown {
   const file = join(checkout, ...rel.split("/"));
   let text: string;
   try {
@@ -26,9 +27,9 @@ function readJson(checkout: string, rel: string): unknown {
     throw new Error(`${rel} is not in the tamma-brain checkout at ${checkout}`);
   }
   try {
-    return JSON.parse(text);
+    return jsonOf(text);
   } catch (e) {
-    throw new Error(`${rel} in ${checkout} is not JSON: ${e instanceof Error ? e.message : e}`);
+    throw new Error(`${rel} in ${checkout} is ${e instanceof Error ? e.message : e}`);
   }
 }
 
@@ -66,8 +67,8 @@ export function readLiteReleases(checkout: string): {
  * manifests and the gateway it builds.
  */
 export function readLiteContract(checkout: string): LiteContract {
-  const schema = readJson(checkout, LITE_SCHEMA_PATH);
-  const catalog = readJson(checkout, LITE_CATALOG_PATH) as Partial<LiteCatalogFile>;
+  const schema = readContractFile(checkout, LITE_SCHEMA_PATH);
+  const catalog = readContractFile(checkout, LITE_CATALOG_PATH) as Partial<LiteCatalogFile>;
   if (!schema || typeof schema !== "object" || Array.isArray(schema)) {
     throw new Error(`${LITE_SCHEMA_PATH} in ${checkout} is not a JSON Schema`);
   }
@@ -110,6 +111,10 @@ export interface PackPlace {
   file: string;
 }
 
+/** What Finder and Explorer leave in any folder that was opened. Nobody can keep it away. */
+const isFileManagers = (name: string) =>
+  name.startsWith("._") || /^(\.ds_store|thumbs\.db|desktop\.ini)$/i.test(name);
+
 /**
  * The packs of a folder outside tamma-brain, `<folder>/<pack id>/<version>.json`, and what is out
  * of place there. As for `tamma-brain-flows --packs`, files and hidden folders beside the packs'
@@ -132,6 +137,8 @@ export function readPackFolder(folder: string): {
         problems.push({ file: e.name, message: "a pack belongs in <pack id>/<version>.json" });
     } else if (!e.name.startsWith(".")) {
       for (const f of entries(join(folder, e.name))) {
+        // A folder of such a name is one somebody made.
+        if (f.isFile() && isFileManagers(f.name)) continue;
         const file = `${e.name}/${f.name}`;
         if (f.isFile() && f.name.endsWith(".json"))
           files.push({ path: join(folder, e.name, f.name), file });

@@ -2,7 +2,7 @@
  * The Lite contract from a checkout's files as the app's host read them: the schema, the catalog,
  * the release manifests and the gateway it builds. The Node side reads the same in `node.ts`.
  */
-import { type ContractFile, readSchema } from "@flow-editor/core";
+import { type ContractFile, jsonOf, readSchema } from "@flow-editor/core";
 import { GATEWAY_CRATE, readBuild, WORKSPACE_MANIFEST } from "./build.ts";
 import {
   LITE_CATALOG_PATH,
@@ -41,7 +41,7 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** What a Lite catalog needs for the editor to read it. */
 function readLiteCatalog(text: string): LiteCatalogFile {
-  const c = obj(JSON.parse(text)) as Partial<LiteCatalogFile> | undefined;
+  const c = obj(jsonOf(text)) as Partial<LiteCatalogFile> | undefined;
   const engine = obj(c?.engine);
   const whole = (v: unknown) => Number.isInteger(v) && (v as number) >= 1;
   if (!c || !engine || !whole(engine.baseline) || !whole(engine.current) || !obj(engine.features)) {

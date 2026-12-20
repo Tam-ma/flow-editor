@@ -1,4 +1,10 @@
-import { parse as jsoncParse, type Node, type ParseError, parseTree } from "jsonc-parser";
+import {
+  parse as jsoncParse,
+  type Node,
+  type ParseError,
+  parseTree,
+  printParseErrorCode,
+} from "jsonc-parser";
 import { checkFloors, checkParams } from "./floors.ts";
 import { checkGraph } from "./graph.ts";
 import { locate, type Position, positionAt } from "./locate.ts";
@@ -85,21 +91,36 @@ export function parseJson(text: string): { value: unknown; issues: Issue[] } {
   let value: unknown;
   try {
     value = JSON.parse(body);
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
+  } catch {
+    // The engine's own message may quote the text, and a report may end in a public log.
     const errors: ParseError[] = [];
     try {
       jsoncParse(body, errors, { allowTrailingComma: false, disallowComments: true });
     } catch {
       // too deep to read: no position
     }
-    const offset = (errors[0]?.offset ?? body.length) + bom;
-    return {
-      value: undefined,
-      issues: [{ code: "parse", severity: "error", message: `not valid JSON: ${msg}`, offset }],
-    };
+    const [first] = errors;
+    const kind = first
+      ? printParseErrorCode(first.error)
+          .replace(/\B[A-Z]/g, " $&")
+          .toLowerCase()
+      : "it cannot be read";
+    const message = `not valid JSON: ${kind}`;
+    const offset = (first?.offset ?? body.length) + bom;
+    return { value: undefined, issues: [{ code: "parse", severity: "error", message, offset }] };
   }
   return { value, issues: duplicateKeys(body, bom) };
+}
+
+/** The value of a JSON text. An error says what is wrong and where, and nothing of the text. */
+export function jsonOf(text: string): unknown {
+  const { value, issues } = parseJson(text);
+  const [first] = issues;
+  if (value === undefined && first) {
+    const { line, column } = positionAt(text, first.offset ?? 0);
+    throw new Error(`${first.message} at line ${line}, column ${column}`);
+  }
+  return value;
 }
 
 function duplicateKeys(body: string, shift: number): Issue[] {

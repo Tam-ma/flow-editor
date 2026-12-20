@@ -125,10 +125,14 @@ describe("reading a folder of packs", () => {
       const names = [".DS_Store", "._1.0.0.json", "Thumbs.db", "thumbs.DB", "desktop.ini"];
       const others = [".DS_Store.txt", "_1.0.0", "x.ini"];
       const all = [...names, ...others].map((n) => [`sample-pack/${n}`, "x"] as const);
-      makeFolder(dir, { name: "", files: Object.fromEntries(all) });
+      const folders = ["other-pack/Thumbs.db"];
+      makeFolder(dir, { name: "", files: Object.fromEntries(all), folders });
       const { files, problems } = readPackFolder(dir);
       expect(files.map((f) => f.file)).toEqual(["sample-pack/1.0.0.json"]);
-      expect(problems.map((p) => p.file)).toEqual(others.map((n) => `sample-pack/${n}`));
+      expect(problems.map((p) => p.file)).toEqual([
+        ...folders,
+        ...others.map((n) => `sample-pack/${n}`),
+      ]);
     }));
 
   it("refuses a folder that is not there, or is a file", () =>

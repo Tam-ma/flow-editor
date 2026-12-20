@@ -28,7 +28,7 @@ import {
 import { readLiteContract } from "@flow-editor/source-lite/node";
 import { validateBrain } from "./brain.ts";
 import { defaultExec, type Exec, UsageError } from "./exec.ts";
-import { type PackFolder, packFolderOf, readPacks, refuseRenamed } from "./packs.ts";
+import { type PackFolder, packFolderOf, readPacks, refuseMoved } from "./packs.ts";
 import { type Place, placeOf, publishedFiles } from "./published.ts";
 import { runTammaBrain, type ToolFinding } from "./tamma.ts";
 
@@ -70,7 +70,8 @@ contents, and each version against the earlier ones of its pack.
                      checked. Left out, a file in a flows checkout is found by its flows.json.
                      <rev> is then a revision of the flows repository, the published packs are the
                      folder's, and tamma-brain's checks are of that folder (--packs), not of its
-                     own checkout. A folder renamed since <rev> is refused.
+                     own checkout. A <rev> whose flows.json has the packs in another folder is
+                     refused: they would lose their history.
   --checkout <dir>   a tamma-brain checkout: read the Lite schema, catalog and release
                      manifests from it, take its packs at <rev> as the published ones, and also
                      run its own checks over all of it, \`tamma-brain-flows validate\`,
@@ -333,7 +334,7 @@ function validate(argv: string[], io: CliIO): number {
         ? undefined
         : publishedPacks(exec, rev, root, loaded, chosen.adapter, packs?.folder);
     first = packs !== undefined && published?.length === 0;
-    if (packs && rev !== undefined && first) refuseRenamed(exec, rev, packs);
+    if (packs && rev !== undefined) refuseMoved(exec, rev, packs, first);
     // Only a pack in a flows folder is held to its place. The others' issues are left out below.
     const places = packs && [...packs.files, ...packs.others];
     issues = validatePacks(
@@ -370,7 +371,11 @@ function validate(argv: string[], io: CliIO): number {
           !packs && liteInfo(catalog).declaresEngine
             ? `${LITE_RELEASES_PATH}/${liteInfo(catalog).contract.build?.gateway ?? "?"}.json`
             : undefined,
-          packs && { folder: packs.folder, first },
+          packs && {
+            folder: packs.folder,
+            all: [...packs.files, ...packs.others].map((f) => f.path),
+            first,
+          },
         )
       : undefined;
   const unmatched = tools?.other ?? [];
