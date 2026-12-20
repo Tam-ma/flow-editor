@@ -76,37 +76,124 @@
   overflow-wrap: anywhere;
 }
 
-.publish-steps {
+/* Where it is of four: what is done, what goes on, waits for the person or went wrong. */
+.publish-stages {
   margin: 0;
   padding: 0;
   list-style: none;
-  display: grid;
-  gap: 4px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  font-size: 12px;
 }
 
-.publish-steps li::before {
+.publish-stages li::before {
   display: inline-block;
-  width: 20px;
+  width: 16px;
   content: "○";
   color: var(--muted);
 }
 
-.publish-steps li[data-is="later"] {
+.publish-stages li[data-is="later"] {
   color: var(--muted);
 }
 
-.publish-steps li[data-is="now"] {
+.publish-stages li:is([data-is="now"], [data-is="asks"], [data-is="wrong"]) {
   font-weight: 600;
 }
 
-.publish-steps li[data-is="now"]::before {
+.publish-stages li[data-is="now"]::before,
+.publish-stages li[data-is="asks"]::before {
   content: "●";
   color: var(--accent);
 }
 
-.publish-steps li[data-is="done"]::before {
+.publish-stages li[data-is="wrong"]::before {
+  content: "!";
+  color: var(--danger-text);
+}
+
+.publish-stages li[data-is="done"]::before {
   content: "✓";
-  color: var(--ok);
+  color: var(--ok-text);
+}
+
+.dialog.publish p {
+  margin: 0;
+}
+
+.publish-what,
+.publish-review,
+.finding {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.publish-review {
+  gap: 8px;
+}
+
+.publish-what h3 {
+  margin: 0;
+  font-size: 13px;
+}
+
+.publish-what .note {
+  font-weight: 500;
+}
+
+.publish-clean {
+  color: var(--ok-text);
+}
+
+.dialog.publish ul.findings {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.finding {
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--line-strong);
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+
+.finding.must {
+  border-left-color: var(--danger);
+}
+
+.finding-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+
+.finding-kind {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.finding.must .finding-kind {
+  color: var(--danger-text);
+}
+
+.publish-details > div {
+  margin-top: 8px;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.publish-file strong {
+  display: block;
 }
 
 .dialog.publish .said {

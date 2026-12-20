@@ -122,7 +122,10 @@ export class MemoryPublisher implements PublishHost {
         status: "passed",
       })),
       review: this.reviewed(request),
-      before: request.flows.map(() => null),
+      // A version with changes has one before it; the hash is made up.
+      before: request.flows.map((f) =>
+        f.changes?.length ? { path: f.file, sha256: "1".repeat(64) } : null,
+      ),
       others: this.others,
       moved,
       pushed: false,
