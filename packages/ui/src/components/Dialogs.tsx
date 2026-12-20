@@ -86,7 +86,7 @@ export function DuplicateDialog(props: {
         aria-labelledby="dup-title"
         onKeyDown={(e) => {
           trapTab(e);
-          if (e.key === "Escape") props.onCancel();
+          if (e.key === "Escape" && !e.nativeEvent.isComposing) props.onCancel();
         }}
         onSubmit={async (e) => {
           e.preventDefault();
