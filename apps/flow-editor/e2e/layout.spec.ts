@@ -670,7 +670,7 @@ for (const [width, height] of [
   [1100, 680],
   [1201, 800],
   // The smallest with every command in the bar.
-  [1431, 900],
+  [1561, 900],
 ] as const) {
   test(`the title and the version picker have room at ${width}x${height} in wide letters`, async ({
     page,
@@ -684,9 +684,36 @@ for (const [width, height] of [
     await page.getByLabel("Title").fill("A plane with a longer name than any other plane has");
     await expectTitleWhole(page, ["new file", "unsaved"]);
   });
+
+  test(`they have room next to the longest buttons at ${width}x${height} in wide letters`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await wideLetters(page);
+    await openPlaybook(page);
+    await page.getByTestId("version-select").selectOption("1.1.0");
+    await page.getByTestId("new-version").click();
+    await page.getByLabel("Title").fill("A plane with a longer name than any other plane has");
+    // A change that breaks: the next version is a major one.
+    await page.getByTestId("node-measure").click();
+    const role = page.getByLabel("Role", { exact: true });
+    const is = await role.inputValue();
+    await role.selectOption(is === "reviewer" ? "implementer" : "reviewer");
+    await page.getByRole("button", { name: "Raise them" }).click();
+    await expect(page.getByTestId("save")).toHaveText(/^Save as \d+\.\d+\.\d+$/);
+    for (const label of ["Not published…", "Confirm…", "Pull request…", "Unfinished…"]) {
+      await page.getByTestId("publish-open").evaluate((e, text) => {
+        e.textContent = text;
+      }, label);
+      await expectTitleWhole(page, ["new file", "unsaved"]);
+    }
+    const save = (await page.getByTestId("save").boundingBox())!;
+    expect(save.height).toBeLessThan(40);
+  });
 }
 
 test("the file commands fold into one menu in a small window", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
   await openPlaybook(page);
   const menu = page.getByRole("button", { name: "File", exact: true });
   const command = (name: string) => page.getByRole("button", { name: `${name}…`, exact: true });

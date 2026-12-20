@@ -127,7 +127,7 @@ describe("publishing a draft", () => {
     await checked(host);
     fireEvent.keyDown(screen.getByTestId("publish"), { key: "Escape" });
     expect(screen.queryByTestId("publish")).toBe(null);
-    expect(label()).toBe("Confirm publish…");
+    expect(label()).toBe("Confirm…");
     await open("sample.common");
     click("publish-open");
     expect(screen.getByTestId("publish").textContent).toContain("local/sample.one@1.0.1");
@@ -293,7 +293,7 @@ describe("publishing a draft", () => {
     const next = withDraft();
     next.publisher.left = host.publisher.left;
     await start(next);
-    await waitFor(() => expect(label()).toBe("Unfinished publish…"));
+    await waitFor(() => expect(label()).toBe("Unfinished…"));
     click("publish-open");
     await screen.findByTestId("unfinished");
     fireEvent.click(button("Open its pull request"));
@@ -303,7 +303,7 @@ describe("publishing a draft", () => {
     await until("opened");
     expect(next.publisher.calls).toContain("finish open");
     fireEvent.click(button("Close"));
-    await waitFor(() => expect(label()).not.toBe("Unfinished publish…"));
+    await waitFor(() => expect(label()).not.toBe("Unfinished…"));
   });
 
   it("removes the branch that was left", async () => {

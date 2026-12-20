@@ -41,7 +41,7 @@ test("the whole dialog is worked with the keyboard, and Escape leaves a publish 
   await expect(page.getByTestId("publish-yes")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(dialog(page)).toHaveCount(0);
-  await expect(page.getByTestId("publish-open")).toHaveText("Confirm publish…");
+  await expect(page.getByTestId("publish-open")).toHaveText("Confirm…");
   await page.getByTestId("publish-open").click();
   await dialog(page).getByRole("button", { name: "Cancel" }).click();
   await expect(page.getByTestId("cancelled")).toBeVisible();
