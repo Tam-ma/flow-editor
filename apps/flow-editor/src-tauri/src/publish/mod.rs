@@ -14,7 +14,7 @@ mod left;
 pub mod merge;
 pub mod progress;
 pub mod review;
-mod shell;
+pub(crate) mod shell;
 mod strict;
 pub mod tools;
 
