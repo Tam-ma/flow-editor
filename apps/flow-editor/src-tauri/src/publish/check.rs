@@ -10,7 +10,7 @@ use crate::layout::{Layout, FILE};
 use crate::published::{is_revision, slashed};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -38,8 +38,8 @@ struct CheckedFlow {
     sha256: String,
 }
 
-pub fn sha256(text: &str) -> String {
-    let digest = Sha256::digest(text.as_bytes());
+pub fn sha256(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
     digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -49,6 +49,8 @@ pub struct Bench<'a> {
     pub target: &'a Target,
     pub flows: &'a [Flow],
     pub copy: Copy<'a>,
+    /// The branch it is for, whose name says what may be in it.
+    pub branch: &'a str,
     /// Tells the folders of one go from those of another.
     pub tag: String,
     /// Is told what goes on.
@@ -98,34 +100,11 @@ impl Bench<'_> {
 
     /// Whether `changes` are the chosen files, each added, and `commit` has their very text.
     pub fn added(&self, changes: &str, commit: &str) -> Result<bool, End> {
-        let args = ["diff", "--no-renames", "--name-status", "-z", changes, "--"];
-        let has = self.git("git", &args)?;
-        let has: Vec<&str> = has.split('\0').filter(|s| !s.is_empty()).collect();
-        let is: BTreeSet<(&str, &str)> = has
-            .chunks(2)
-            .map(|c| (c[0], c.get(1).copied().unwrap_or_default()))
+        let texts = self.flows.iter().map(|f| &f.chosen);
+        let want = texts
+            .map(|c| (&*c.file, sha256(c.text.as_bytes())))
             .collect();
-        let want = self.flows.iter().map(|f| ("A", &*f.chosen.file)).collect();
-        if is != want {
-            return Ok(false);
-        }
-        for f in self.flows {
-            let object = format!("{commit}:{}", f.chosen.file);
-            let kept = self.bytes(&["cat-file", "blob", &object], &[], b"")?;
-            if kept != f.chosen.text.as_bytes() {
-                return Ok(false);
-            }
-        }
-        Ok(true)
-    }
-
-    pub fn bytes(
-        &self,
-        args: &[&str],
-        more: &[(&str, &str)],
-        input: &[u8],
-    ) -> Result<Vec<u8>, End> {
-        self.shell.bytes(&self.copy.dir, args, more, input)
+        self.copy.adds(changes, commit, &want)
     }
 
     /// Writes the new files.
@@ -183,6 +162,39 @@ impl Bench<'_> {
         Ok(out)
     }
 
+    /// Whether the check on main can look at the name of the branch too.
+    fn takes_branch(&self) -> bool {
+        let script = self.copy.dir.join("tools/check.py");
+        let args = [script.as_os_str(), OsStr::new("--help")];
+        let run = Run {
+            dir: &self.copy.dir,
+            env: vec![("PYTHONDONTWRITEBYTECODE".into(), "1".into())],
+            ..Run::default()
+        };
+        let said = self
+            .shell
+            .run(self.shell.tools.get(Need::Python), &args, &run);
+        said.is_ok_and(|s| s.ok() && s.out.contains("--branch"))
+    }
+
+    /// The newest version of each flow that main has before the one that is chosen: its path and
+    /// its text.
+    pub fn before(&self, base: &str) -> Result<Vec<Option<(String, String)>>, End> {
+        let mut out = vec![];
+        for f in self.flows {
+            let c = &f.chosen;
+            let before = self.copy.around(base, &c.file)?.0;
+            out.push(match before {
+                None => None,
+                Some(path) => {
+                    let text = self.copy.blob(base, &path)?;
+                    Some((path, String::from_utf8_lossy(&text).into_owned()))
+                }
+            });
+        }
+        Ok(out)
+    }
+
     /// Runs the flows repository's own check, as it is on main.
     pub fn check(&self) -> Result<Vec<ProductCheck>, End> {
         let products = self.products()?;
@@ -198,6 +210,9 @@ impl Bench<'_> {
                 "--tooling".into(),
                 format!("{source}={}", p.copy.dir.display()),
             ]);
+        }
+        if self.takes_branch() {
+            args.push(format!("--branch={}", self.branch));
         }
         let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
         // The git it starts has the settings of this publish too, and clones from here.
@@ -222,6 +237,7 @@ impl Bench<'_> {
                 env,
                 at_most: CHECK,
                 line: &|line| (self.said)(line),
+                ..Run::default()
             },
         )?;
         let fail = |message: String, report: Option<Report>| -> End {
@@ -255,7 +271,7 @@ impl Bench<'_> {
         let ours: BTreeMap<&str, String> = self
             .flows
             .iter()
-            .map(|f| (&*f.chosen.file, sha256(&f.chosen.text)))
+            .map(|f| (&*f.chosen.file, sha256(f.chosen.text.as_bytes())))
             .collect();
         let new: BTreeMap<&str, String> = c
             .flows

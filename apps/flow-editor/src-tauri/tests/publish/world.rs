@@ -296,7 +296,11 @@ impl World {
     }
 
     pub fn until(&self, job: u32, good: impl Fn(&State) -> bool) -> State {
-        let end = Instant::now() + Duration::from_secs(60);
+        self.within(Duration::from_secs(60), job, good)
+    }
+
+    pub fn within(&self, at_most: Duration, job: u32, good: impl Fn(&State) -> bool) -> State {
+        let end = Instant::now() + at_most;
         loop {
             let now = self.publisher.read(job).unwrap();
             if good(&now) {
@@ -315,7 +319,7 @@ impl World {
 
     pub fn plan(&self, job: u32) -> Plan {
         match self.rest(job) {
-            State::Confirm { plan } => plan,
+            State::Confirm { plan } => *plan,
             other => panic!("{other:?}"),
         }
     }

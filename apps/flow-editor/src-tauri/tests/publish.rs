@@ -455,7 +455,13 @@ fn asks_anew_when_another_account_is_signed_in() {
         (&*again.account, again.was.as_deref(), again.pushed),
         ("another", Some("someone"), false)
     );
-    assert_eq!((w.branches(), &again.commit), ("main".into(), &plan.commit));
+    assert_eq!(w.branches(), "main");
+    // The commit is theirs now, by the address of their account.
+    assert_eq!(
+        again.author,
+        "Some One <2+another@users.noreply.github.com>"
+    );
+    assert_ne!(again.commit, plan.commit);
     // The yes was for the other account, also when it comes twice.
     assert!(w
         .publisher
@@ -560,6 +566,28 @@ fn offers_to_finish_what_a_failure_left() {
     assert!(matches!(w.yes(job, &again), State::Opened { .. }));
     assert_eq!(w.opened()["body"], json!(plan.body));
     assert!(w.publisher.unfinished().is_empty());
+
+    // Its pull request is there already, and this editor does not know: it is asked about the
+    // merge, and follows it.
+    let w = World::new("finish-open");
+    w.noted(&w.publisher);
+    fs::write(w.gh("refuses"), "").unwrap();
+    w.hub(&["config", "receive.denyDeletes", "true"]);
+    assert!(matches!(w.confirmed(), State::Failed { .. }));
+    let [plan] = &w.publisher.unfinished()[..] else {
+        panic!();
+    };
+    let there = json!([{ "number": 7, "html_url": "u", "head": { "sha": plan.commit } }]);
+    fs::write(w.gh("pulls"), there.to_string()).unwrap();
+    let job = w
+        .publisher
+        .finish(w.setup(), &plan.commit, Finish::Open)
+        .unwrap();
+    assert!(w.publisher.merges().is_empty());
+    let again = w.plan(job);
+    let state = w.yes(job, &again);
+    assert!(matches!(state, State::Opened { already: true, .. }));
+    assert_eq!(w.publisher.merges().len(), 1);
 
     // Or the branch is removed: only the one that was pushed.
     for moved in [false, true] {
@@ -812,6 +840,7 @@ fn asks_the_real_repository_and_sends_nothing() {
         version: parts[2].trim_end_matches(".json").into(),
         text: fs::read_to_string(flows.join(&file)).unwrap(),
         note: "A made-up note.".into(),
+        changes: vec![],
     };
     let setup = Setup {
         target: Target::github(),
@@ -821,6 +850,8 @@ fn asks_the_real_repository_and_sends_nothing() {
     };
     let request = Request {
         summary: "a made-up change".into(),
+        agent: std::env::var("AGENT").ok(),
+        reference: vec![],
         flows: vec![chosen],
     };
     let begun = Instant::now();

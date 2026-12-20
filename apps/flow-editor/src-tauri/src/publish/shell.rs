@@ -1,7 +1,7 @@
 //! Runs the programs of a publish, one at a time, each to its end or until the publish is
 //! cancelled.
 
-use super::tools::{Need, Tool, Tools, ENVIRONMENT};
+use super::tools::{Finder, Need, Tool, Tools, ENVIRONMENT};
 use super::Failure;
 use crate::flows::HostError;
 use crate::runner::process::{Limits, Output, Process, Spec, LIMITS};
@@ -161,6 +161,23 @@ pub struct Run<'a> {
     pub at_most: Duration,
     /// Is told each line the program writes for a person.
     pub line: &'a dyn Fn(&str),
+    /// How much it may answer, in bytes.
+    pub most: usize,
+    /// A file that it reads on stdin.
+    pub input: Option<&'a Path>,
+}
+
+impl Default for Run<'_> {
+    fn default() -> Self {
+        Run {
+            dir: Path::new("."),
+            env: vec![],
+            at_most: SHORT,
+            line: &|_| {},
+            most: 64 * 1024 * 1024,
+            input: None,
+        }
+    }
 }
 
 pub const SHORT: Duration = Duration::from_secs(60);
@@ -197,6 +214,35 @@ fn pair(name: &str, value: impl Into<OsString>) -> (OsString, OsString) {
 const FIRST: [&str; 2] = ["--no-pager", "--literal-pathspecs"];
 
 impl Shell {
+    /// A folder of its own, and the programs needed, or all that are missing.
+    pub fn open(
+        finder: &Finder,
+        needs: &[Need],
+        protocol: &'static str,
+        network: Duration,
+        marks: Option<PathBuf>,
+        stop: Arc<Stop>,
+    ) -> Result<Shell, End> {
+        let mut shell = Shell {
+            files: Files::new().map_err(|e| format!("no temporary folder could be made: {e}"))?,
+            network,
+            marks,
+            stop,
+            tools: Tools::none(finder),
+            protocol,
+        };
+        let found = finder.find(needs, &|tool, args| shell.answer(tool, args));
+        if shell.stop.asked() {
+            return Err(End::Cancelled);
+        }
+        shell.tools = found.map_err(|missing| Failure {
+            message: "some programs that publishing needs are missing".into(),
+            missing,
+            ..Failure::default()
+        })?;
+        Ok(shell)
+    }
+
     pub fn run(&self, tool: &Tool, args: &[&OsStr], run: &Run) -> Result<Said, End> {
         let name = tool.program.display().to_string();
         let mut env: Vec<(OsString, OsString)> = ENVIRONMENT
@@ -216,6 +262,7 @@ impl Shell {
                 .collect(),
             dir: run.dir.to_owned(),
             env,
+            input: run.input.map(Path::to_owned),
         };
         let process = {
             // Held until the process is there to be stopped.
@@ -241,6 +288,17 @@ impl Shell {
         said
     }
 
+    /// What a program answers to a short question, when it does.
+    pub fn answer(&self, tool: &Tool, args: &[&str]) -> Option<String> {
+        let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
+        let run = Run {
+            dir: &self.files.dir,
+            ..Run::default()
+        };
+        let said = self.run(tool, &args, &run).ok()?;
+        said.ok().then_some(said.out)
+    }
+
     fn follow(&self, process: &Process, name: &str, run: &Run) -> Result<Said, End> {
         let until = Instant::now() + run.at_most;
         let mut said = Said::default();
@@ -254,6 +312,10 @@ impl Shell {
                     Output::Line { text } => {
                         said.out.push_str(&text);
                         said.out.push('\n');
+                        if said.out.len() > run.most {
+                            process.stop();
+                            return Err(format!("{name} wrote more than was expected").into());
+                        }
                     }
                     Output::Stderr { text } => {
                         // Kept and shown without any sign-in.
@@ -331,7 +393,7 @@ impl Shell {
                 dir,
                 env,
                 at_most,
-                line: &|_| {},
+                ..Run::default()
             },
         )
     }
@@ -364,7 +426,7 @@ impl Shell {
                 dir,
                 env,
                 at_most: SHORT,
-                line: &|_| {},
+                ..Run::default()
             },
         )?;
         said.out = hidden(&said.out);
@@ -441,7 +503,7 @@ impl Shell {
                 dir: &self.files.dir,
                 env,
                 at_most,
-                line: &|_| {},
+                ..Run::default()
             },
         )
     }

@@ -6,6 +6,21 @@ use super::Plan;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// Writes a note, whole or not at all, in a folder that only this user can read.
+pub fn write(file: &Path, text: &[u8]) -> std::io::Result<()> {
+    let dir = file.parent().unwrap_or(Path::new("."));
+    if let Some(up) = dir.parent() {
+        fs::create_dir_all(up)?;
+    }
+    match crate::runner::make_private(dir) {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e),
+        _ => {}
+    }
+    let next = file.with_extension("next");
+    fs::write(&next, text)?;
+    fs::rename(next, file)
+}
+
 /// The folder of the notes; none in a publish that keeps none.
 #[derive(Debug, Clone, Default)]
 pub struct Notes(pub Option<PathBuf>);
@@ -17,21 +32,22 @@ impl Notes {
 
     /// Notes what is about to be sent. It may hold text of the flows, so only this user can read it.
     pub fn keep(&self, plan: &Plan) -> std::io::Result<()> {
-        let Some(file) = self.file(&plan.commit) else {
-            return Ok(());
-        };
-        let dir = file.parent().unwrap_or(Path::new("."));
-        if let Some(up) = dir.parent() {
-            fs::create_dir_all(up)?;
+        match self.file(&plan.commit) {
+            Some(file) => write(&file, &serde_json::to_vec(plan)?),
+            None => Ok(()),
         }
-        match crate::runner::make_private(dir) {
-            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e),
-            _ => {}
+    }
+
+    /// The account that the last publish was sent with.
+    pub fn account(&self) -> Option<String> {
+        fs::read_to_string(self.0.as_ref()?.join("account")).ok()
+    }
+
+    pub fn signed(&self, account: &str) {
+        if let Some(dir) = &self.0 {
+            // Only a word to the person hangs on it.
+            let _ = write(&dir.join("account"), account.as_bytes());
         }
-        // Whole or not at all.
-        let next = file.with_extension("next");
-        fs::write(&next, serde_json::to_vec(plan)?)?;
-        fs::rename(next, file)
     }
 
     pub fn drop(&self, commit: &str) {

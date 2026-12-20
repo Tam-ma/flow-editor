@@ -65,7 +65,7 @@ elif args[:2] == ["api", "graphql"] and "pullRequest(number" in args[3]:
             "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "reviewDecision": None,
             "mergeCommit": merged and {"oid": merged}, "reviewThreads": {"nodes": []},
             "commits": {"nodes": [{"commit": {"oid": head, "statusCheckRollup": rollup}}]}}
-    print(json.dumps({"data": {"repository": {"pullRequest": {**pull, **read("pull", {})}}}}))
+    print(json.dumps({"data": {"repository": {"main": {"target": {"oid": hub("rev-parse", "main")}}, "pullRequest": {**pull, **read("pull", {})}}}}))
 elif args[0] == "api" and args[1].startswith(REPO + "/rules/branches/main"):
     if (home / "rules").exists() and (home / "rules").read_text("utf-8") == "no":
         fail("gh: Not Found (HTTP 404)")
