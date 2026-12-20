@@ -203,6 +203,21 @@ describe("a comparison", () => {
     ]);
   });
 
+  it("shows both versions in one graph, and the step a change is about", async () => {
+    await tidy();
+    await versions("compare");
+    expect(screen.getByTestId("compare-graph").getAttribute("aria-selected")).toBe("true");
+    const graph = within(screen.getByTestId("graph-diff"));
+    const gone = await graph.findByTestId("node-note");
+    expect(gone.getAttribute("data-mark")).toBe("removed");
+    expect(textOf(gone)).toContain("removed");
+    expect(graph.getByTestId("node-scan").getAttribute("data-mark")).toBeNull();
+    // It is for looking at: nothing in it can be routed.
+    expect(document.querySelector(".graph .out-handle.connectable")).toBeNull();
+    pressed(/Step note was removed/);
+    await waitFor(() => expect(screen.getByTestId("node-note").className).toContain("selected"));
+  });
+
   it("shows the text inline and side by side, with signs and line numbers", async () => {
     await tidy();
     setTitle("Tidy more");
@@ -269,6 +284,9 @@ describe("a comparison", () => {
     pressed("What changed in 1.1.0");
     await screen.findByTestId("compare");
     expect(textOf(screen.getByTestId("changes"))).toContain("one-sheet");
+    // Each playbook has a graph of its own; the pack has none.
+    expect(screen.queryByTestId("compare-graph")).toBeNull();
+    expect(screen.getByTestId("text-diff")).toBeTruthy();
     expect(changes().join("\n")).toContain("Step press was added");
   });
 
