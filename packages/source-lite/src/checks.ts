@@ -9,6 +9,7 @@ import {
 } from "@flow-editor/core";
 import { liteInfo, stageFloors } from "./contract.ts";
 import { featuresOf, heldToKind, templateVars } from "./graph.ts";
+import { checkDeclared } from "./requires.ts";
 import { liteSatisfies, parseLiteRange, parseLiteVersion } from "./semver.ts";
 import { list, obj, ROUTE_FIELDS, stageId, stagesOf, str, targetOf, workflowsOf } from "./types.ts";
 
@@ -408,6 +409,8 @@ function checkWorkflow(
       pointer: joinPointer(W, "stages"),
     });
   }
+
+  issues.push(...checkDeclared(w, W, ctx.catalog));
 
   // The engine the workflow runs on: the one a test run targets, else the newest.
   const running = ctx.engine ?? ctx.catalog.engine?.current;

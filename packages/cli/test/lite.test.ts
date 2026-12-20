@@ -2,18 +2,31 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { type Call, checkout, cli, isTool, originOf, read, reference } from "./lite-helpers.ts";
+import { type Call, checkout, cli, isTool, originOf, read, samples } from "./lite-helpers.ts";
 
 describe("flow-editor validate --source lite", () => {
-  it("passes a reference pack checked against the version before it", () => {
-    const r = cli(
-      ["validate", "--source", "lite", "--shipped", "pack-1.1.0.json", "pack-1.1.1.json"],
-      reference,
+  it("checks a pack against the version before it", () => {
+    const dir = mkdtempSync(join(tmpdir(), "fe-lite-"));
+    const shipped = ["--shipped", join(samples, "pack-1.1.0.json"), "pack.json"];
+    const go = (body: string) => {
+      writeFileSync(join(dir, "pack.json"), body);
+      return cli(["validate", "--source", "lite", ...shipped], dir);
+    };
+    const r = go(read("pack-1.1.1.json"));
+    expect(r.out).toContain(
+      'requires-missing: a new version declares requires: {"engine": ">=3", "gateway": ">=0.2.0"} or higher',
     );
-    expect(r.err).toBe("");
-    expect(r.out).toContain("ok  pack-1.1.1.json");
-    expect(r.code).toBe(0);
-    expect(r.calls).toEqual([]);
+    expect(r.code).toBe(1);
+    const declared = go(
+      read("pack-1.1.1.json").replace(
+        '"workflow_id": "paper-plane",',
+        '"workflow_id": "paper-plane", "requires": {"engine": ">=3", "gateway": ">=0.2.0"},',
+      ),
+    );
+    expect(declared.err).toBe("");
+    expect(declared.out).toContain("ok  pack.json");
+    expect(declared.code).toBe(0);
+    expect(declared.calls).toEqual([]);
   });
 
   it("reports an error with file:line:column and the flow it is in", () => {
@@ -25,14 +38,14 @@ describe("flow-editor validate --source lite", () => {
     const r = cli(["validate", "--source", "lite", "--json", "."], dir);
     expect(r.code).toBe(1);
     const report = JSON.parse(r.out);
-    expect(report.files[0].flow).toBe("reference");
-    expect(report.files[0].issues[0]).toMatchObject({ code: "loosened-floor", line: 113 });
+    expect(report.files[0].flow).toBe("sample-pack");
+    expect(report.files[0].issues[0]).toMatchObject({ code: "loosened-floor", line: 81 });
   });
 
   it("checks every version in a folder against the one before it", () => {
-    // reference@1.1.0 raised min_protocol over 1.0.0 with a minor bump, before versions were
+    // sample-pack@1.1.0 raised min_protocol over 1.0.0 with a minor bump, before versions were
     // checked; tamma-brain lets it stand because it was published (see --base).
-    const r = cli(["validate", "--source", "lite", "."], reference);
+    const r = cli(["validate", "--source", "lite", "."], samples);
     expect(r.code).toBe(1);
     expect(r.out).toMatch(/pack-1\.1\.0\.json:\d+:\d+: error \[version-bump\] bump-too-small/);
     expect(r.out).not.toMatch(/pack-1\.1\.1\.json:\d+/);
@@ -76,11 +89,11 @@ describe("flow-editor validate --source lite --checkout", () => {
             stdout: JSON.stringify([
               {
                 code: "needless-bump",
-                pack: "reference@1.1.1",
-                workflow: "bugfix-fast",
-                message: "unchanged since reference@1.1.0; keep version 1.1.0",
+                pack: "sample-pack@1.1.1",
+                workflow: "quick-card",
+                message: "unchanged since sample-pack@1.1.0; keep version 1.1.0",
               },
-              { code: "removed", pack: "reference@0.9.0", message: "published version removed" },
+              { code: "removed", pack: "sample-pack@0.9.0", message: "published version removed" },
             ]),
           };
         }
@@ -90,6 +103,7 @@ describe("flow-editor validate --source lite --checkout", () => {
     expect(r.code).toBe(1);
     const tools = r.calls.filter((c: Call) => c.cmd !== "git");
     expect(tools.map((c) => [c.cmd, c.cwd])).toEqual([
+      ["cargo", root],
       ["cargo", root],
       ["cargo", root],
     ]);
@@ -103,6 +117,7 @@ describe("flow-editor validate --source lite --checkout", () => {
       "--json",
     ]);
     expect(tools[1]?.args.slice(5)).toEqual(["versions", "--base", "origin/main", "--json"]);
+    expect(tools[2]?.args.slice(5)).toEqual(["release", "--check"]);
     const report = JSON.parse(r.out);
     expect(report.errors).toBe(3);
     expect(report.files[0].issues).toEqual([]);
@@ -111,15 +126,15 @@ describe("flow-editor validate --source lite --checkout", () => {
       {
         check: "versions",
         code: "needless-bump",
-        workflow: "bugfix-fast",
-        message: "unchanged since reference@1.1.0; keep version 1.1.0",
+        workflow: "quick-card",
+        message: "unchanged since sample-pack@1.1.0; keep version 1.1.0",
       },
     ]);
     expect(report.tammaBrain).toEqual([
       {
         check: "versions",
         code: "removed",
-        pack: "reference@0.9.0",
+        pack: "sample-pack@0.9.0",
         message: "published version removed",
       },
     ]);
@@ -144,6 +159,7 @@ describe("flow-editor validate --source lite --checkout", () => {
     expect(r.calls.filter((c: Call) => c.cmd !== "git").map((c) => [c.cmd, c.args[0]])).toEqual([
       ["/opt/tbf", "validate"],
       ["/opt/tbf", "versions"],
+      ["/opt/tbf", "release"],
     ]);
     expect(r.out).toMatch(/pack-1\.1\.1\.json: error \[tamma-brain-flows validate: schema\] bad/);
     expect(r.code).toBe(1);

@@ -141,11 +141,20 @@ export function renameStage(doc: LitePack, wf: WorkflowSelector, id: string, to:
 /** Keys that would reach an object's prototype rather than one of its fields. */
 const NOT_FIELDS = new Set(["__proto__", "constructor", "prototype"]);
 
+const has = (holder: unknown, path: readonly string[]): boolean =>
+  path.length === 0 ||
+  (typeof holder === "object" &&
+    holder !== null &&
+    Object.hasOwn(holder, path[0] as string) &&
+    has((holder as Record<string, unknown>)[path[0] as string], path.slice(1)));
+
 function setPath(holder: Record<string, unknown>, path: string[], value: unknown): void {
   const [key, ...rest] = path;
   if (key === undefined) throw new Error("no field named");
   const bad = path.find((k) => NOT_FIELDS.has(k));
   if (bad !== undefined) throw new Error(`${bad} is not a field`);
+  // Removing what is not there changes nothing: no empty holder is made for it.
+  if (value === undefined && !has(holder, path)) return;
   const old = Object.hasOwn(holder, key) ? holder[key] : undefined;
   let next: unknown;
   if (rest.length) {

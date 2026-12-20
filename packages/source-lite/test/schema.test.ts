@@ -19,7 +19,7 @@ describe("the pinned Lite schema", () => {
     for (const a of [...actions, ...lite.calls]) expect(schemaProblems(a.inputs), a.id).toEqual([]);
   });
 
-  it("takes every reference pack, and names a field it does not know", () => {
+  it("takes every sample pack, and names a field it does not know", () => {
     for (const text of Object.values(packText)) {
       expect(checkSchema(pinnedContract.schema, JSON.parse(text))).toEqual([]);
     }
@@ -29,7 +29,7 @@ describe("the pinned Lite schema", () => {
     ]);
   });
 
-  it("gives Ajv's issues for every pack one change away from a reference pack", () => {
+  it("gives Ajv's issues for every pack one change away from a sample pack", () => {
     const whole = pack("1.1.1");
     const small = { ...whole, workflows: whole.workflows.slice(0, 1) };
     small.workflows[0]!.stages = small.workflows[0]!.stages.slice(0, 3);

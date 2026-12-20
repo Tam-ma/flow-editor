@@ -4,7 +4,7 @@ import { type Exec, type ExecResult, whyFailed } from "./exec.ts";
 
 /** A finding of tamma-brain's own checks, as the report shows it. */
 export interface ToolFinding {
-  check: "validate" | "versions";
+  check: "validate" | "versions" | "release";
   code: string;
   message: string;
   pack?: string;
@@ -78,10 +78,11 @@ function real(path: string): string {
 
 /**
  * Runs tamma-brain's own checks in its checkout `root` and puts each finding on the file it is
- * about. `validate` runs over the whole checkout, because only then does it check the signed
+ * about. `validate` runs over the whole checkout, because only then does it check the
  * bundles and that each is a source pack; files outside the checkout's packs are checked by name
- * as well. Returns each file's findings, then those about no file given, with any check that
- * did not run.
+ * as well. `release --check`, whether the release manifest (at `manifest`) is this build's, runs
+ * when there is one to check: a checkout from before `requires` has neither. Returns each file's
+ * findings, then those about no file given, with any check that did not run.
  */
 export function runTammaBrain(
   exec: Exec,
@@ -89,6 +90,7 @@ export function runTammaBrain(
   rev: string,
   flowsBin: string | undefined,
   files: readonly { file: string; tag: string }[],
+  manifest: string | undefined,
 ): { byFile: ToolFinding[][]; other: ToolFinding[] } {
   const byFile: ToolFinding[][] = files.map(() => []);
   const other: ToolFinding[] = [];
@@ -153,6 +155,19 @@ export function runTammaBrain(
       const i = files.findIndex((x) => x.tag === e.pack);
       if (i >= 0) byFile[i]?.push(f);
       else other.push({ ...f, pack: e.pack });
+    }
+  }
+
+  if (manifest !== undefined) {
+    // It has no JSON report: one line says yes, and exit code 1 comes with the reason.
+    const r = tool(["release", "--check"]);
+    const why = r.stderr.trim();
+    if (r.error || (r.status !== 0 && r.status !== 1) || (r.status === 1 && !why)) {
+      failed("release", whyFailed(r));
+    } else if (r.status === 1) {
+      other.push({ check: "release", code: "release-stale", message: why, pack: manifest });
+    } else if (!r.stdout.includes("up to date")) {
+      failed("release", "it did not say that the manifest is up to date");
     }
   }
   return { byFile, other };

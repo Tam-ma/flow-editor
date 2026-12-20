@@ -286,6 +286,12 @@ export interface SourceAdapter<Doc = unknown> {
    */
   readsVersion?(version: string): boolean;
   /**
+   * Set when the source checks what a flow declares it needs (`requires`) itself, because it
+   * declares more than an engine, or only new versions have to (Lite). The shared checks then
+   * only refuse a step kind no engine runs, and a flow that needs a newer engine.
+   */
+  checksRequires?: boolean;
+  /**
    * The source's own version rules, run in place of the shared ones when the context has a
    * shipped version (Lite follows tamma-brain's).
    */

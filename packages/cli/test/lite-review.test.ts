@@ -12,7 +12,7 @@ import {
   originOf,
   put,
   read,
-  reference,
+  samples,
   sh,
 } from "./lite-helpers.ts";
 
@@ -39,7 +39,7 @@ describe("what was published", () => {
     put(root, { [originOf("pack-1.1.1.json")]: changed });
     const file = join(packs, "pack-1.1.1.json");
     for (const against of [
-      ["--shipped", join(reference, "pack-1.1.1.json")],
+      ["--shipped", join(samples, "pack-1.1.1.json")],
       ["--base", "HEAD"],
     ]) {
       const r = cli([...LITE, ...against, file], root);
@@ -170,7 +170,7 @@ describe("a --base that cannot be read", () => {
 
 describe("options without a value", () => {
   it("are refused, at the end or before another option", () => {
-    const file = join(reference, "pack-1.1.1.json");
+    const file = join(samples, "pack-1.1.1.json");
     for (const flag of [
       "--checkout",
       "--base",
@@ -183,12 +183,12 @@ describe("options without a value", () => {
         [...LITE, file, flag],
         [...LITE, flag, "--json", file],
       ]) {
-        const r = cli(argv, reference);
+        const r = cli(argv, samples);
         expect(r.code, argv.join(" ")).toBe(2);
         expect(r.err, argv.join(" ")).toContain(`${flag} needs a value`);
       }
     }
-    const r = cli([...LITE, "--flows-bin", "/opt/tbf", file], reference);
+    const r = cli([...LITE, "--flows-bin", "/opt/tbf", file], samples);
     expect(r.code).toBe(2);
     expect(r.err).toContain("--flows-bin goes with --checkout");
   });
@@ -202,7 +202,7 @@ describe("tamma-brain's own checks", () => {
 
   it("run over the whole checkout, so its bundles are checked too", () => {
     const { root, packs } = checkout();
-    const bundle = "deploy/lite/r2/packs/reference/1.1.0/bundle.json#pack.json";
+    const bundle = "deploy/lite/r2/packs/sample-pack/1.1.0/bundle.json#pack.json";
     const r = cli(
       [...LITE, "--checkout", root, "--json", join(packs, "pack-1.1.1.json")],
       root,
