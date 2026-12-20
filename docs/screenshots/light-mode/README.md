@@ -106,6 +106,7 @@ Every screen, dialog and state at 1440×900, with made-up flows. Runs are simula
 - [publish-deploy-failed.png](publish-deploy-failed.png): Published, and its deploy failed: why, and the one button to the run.
 - [publish-live.png](publish-live.png): Published, and live: Lite reads it, and the deploy that waits for the gateway ended well.
 - [publish-not-used.png](publish-not-used.png): Published, and the Desktop app doesn't use it yet: neither an error nor a wait.
+- [publish-not-used-brain.png](publish-not-used-brain.png): Published, and Brain's servers don't use it yet: it has no deploy of its own either.
 - [publish-use-unknown.png](publish-use-unknown.png): Published, and nobody can tell yet whether the product uses it.
 
 Not pictured:
