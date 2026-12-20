@@ -12,7 +12,8 @@ pub mod copy;
 pub mod device;
 pub mod secret;
 
-use crate::publish::tools::{Finder, Need};
+use crate::publish::tools::Finder;
+use crate::publish::tools::Need;
 use crate::settings::{self, SignedIn};
 use copy::{Auth, Copy, Reach};
 use secret::{Keychain, Token};
@@ -73,26 +74,31 @@ pub struct Status {
 /// What is known between calls.
 #[derive(Default)]
 struct Known {
-    /// The `gh` account, once asked: `Some(None)` when nobody is signed in to `gh`.
-    gh_login: Option<Option<String>>,
-    /// The app's own account, once GitHub said its name.
-    app_login: Option<String>,
+    /// The account `gh` says on this computer, read from its own settings without asking GitHub:
+    /// `Some(None)` when there is none.
+    gh_offer: Option<Option<String>>,
     reach: Option<Reach>,
     problem: Option<String>,
     copying: bool,
 }
 
-/// The sign-in and the copy, for the commands. Tests give it a keychain and folders of their own.
+/// The sign-in and the copy, for the commands. Tests give it a keychain and a `gh` of their own.
 pub struct GitHub {
     keychain: Box<dyn Keychain>,
     known: Mutex<Known>,
+    /// Where git and `gh` are looked for.
+    finder: Finder,
     /// Where `gh` is: found once.
     gh: Mutex<Option<Option<PathBuf>>>,
+    /// The number of the app's sign-in under way. A new one, the `gh` sign-in and signing out
+    /// each move it on; a sign-in that is no longer the current one saves nothing. Held while a
+    /// sign-in is saved, so that none of those can come in between.
+    attempt: Mutex<u64>,
 }
 
 impl Default for GitHub {
     fn default() -> Self {
-        GitHub::new(Box::new(secret::System))
+        GitHub::new(Box::new(secret::System), Finder::system())
     }
 }
 
@@ -136,11 +142,13 @@ fn login_of(said: &str) -> Option<String> {
 }
 
 impl GitHub {
-    pub fn new(keychain: Box<dyn Keychain>) -> GitHub {
+    pub fn new(keychain: Box<dyn Keychain>, finder: Finder) -> GitHub {
         GitHub {
             keychain,
             known: Mutex::default(),
+            finder,
             gh: Mutex::default(),
+            attempt: Mutex::new(0),
         }
     }
 
@@ -149,7 +157,7 @@ impl GitHub {
             .lock()
             .unwrap()
             .get_or_insert_with(|| {
-                Finder::system()
+                self.finder
                     .find(&[Need::Gh], &|_, _| None)
                     .ok()
                     .map(|t| t.get(Need::Gh).program.clone())
@@ -157,57 +165,38 @@ impl GitHub {
             .clone()
     }
 
-    /// Who `gh` is signed in as; asked once, and again after `forget_gh`.
-    fn gh_login(&self) -> Option<String> {
-        if let Some(known) = self.known.lock().unwrap().gh_login.clone() {
+    /// The account `gh` has on this computer, from its own settings: GitHub is not asked, for
+    /// the person has not said yet that the app may use it.
+    fn gh_offer(&self) -> Option<String> {
+        if let Some(known) = self.known.lock().unwrap().gh_offer.clone() {
             return known;
         }
         let login = self.gh().and_then(|gh| {
-            ask(&gh, &["api", "user", "--jq", ".login"], GH_AT_MOST).and_then(|s| login_of(&s))
+            ask(
+                &gh,
+                &["config", "get", "user", "-h", "github.com"],
+                GH_AT_MOST,
+            )
+            .and_then(|s| login_of(&s))
         });
-        self.known.lock().unwrap().gh_login = Some(login.clone());
+        self.known.lock().unwrap().gh_offer = Some(login.clone());
         login
     }
 
-    /// How git signs in, as the settings say; none when signed out.
-    fn auth_parts(&self, via: Option<SignedIn>) -> Result<AuthParts, String> {
-        match via {
-            Some(SignedIn::Gh) => self
-                .gh()
-                .map(AuthParts::Gh)
-                .ok_or_else(|| "the GitHub command-line tool (gh) is not on this computer".into()),
-            Some(SignedIn::App) => {
-                self.keychain.get()?.map(AuthParts::Token).ok_or_else(|| {
-                    "the sign-in is not in the keychain any more: sign in again".into()
-                })
-            }
-            None => Err("sign in to GitHub first".into()),
-        }
+    /// The copy, with git and `gh` looked for where this host looks.
+    fn copy(&self, data: &Path) -> Copy {
+        let mut copy = Copy::new(copy_dir(data), url());
+        copy.finder = self.finder.clone();
+        copy
     }
 
-    /// Everything the page shows about GitHub. It asks `gh` once, and GitHub not at all.
+    /// Everything the page shows about GitHub. It asks GitHub nothing.
     pub fn status(&self, config: &Path, data: &Path) -> Status {
         let s = settings::load(config).unwrap_or_default();
-        let via = settings::signed_in(&s);
-        let gh_login = self.gh_login();
+        let gh_login = self.gh_offer();
+        let account = settings::sign_in(&s).map(|(via, login)| Account { login, via });
         let known = self.known.lock().unwrap();
-        let account = match via {
-            Some(SignedIn::Gh) => gh_login.clone().map(|login| Account {
-                login,
-                via: SignedIn::Gh,
-            }),
-            // Kept in the settings with the sign-in: a name, never the token.
-            Some(SignedIn::App) => known
-                .app_login
-                .clone()
-                .or_else(|| s["github_login"].as_str().and_then(login_of))
-                .map(|login| Account {
-                    login,
-                    via: SignedIn::App,
-                }),
-            None => None,
-        };
-        let copy = Copy::new(copy_dir(data), url());
+        let copy = self.copy(data);
         let state = if known.copying {
             CopyState::Copying
         } else if copy.exists() {
@@ -233,54 +222,98 @@ impl GitHub {
         }
     }
 
-    /// The person said yes to the `gh` sign-in.
-    pub fn sign_in_with_gh(&self, config: &Path) -> Result<(), String> {
-        self.known.lock().unwrap().gh_login = None;
-        if self.gh_login().is_none() {
-            return Err(
-                "nobody is signed in to the GitHub command-line tool on this computer".into(),
-            );
+    /// Deletes the app's own token, and makes sure it is gone.
+    fn forget_token(&self) -> Result<(), String> {
+        self.keychain.delete()?;
+        match self.keychain.get()? {
+            None => Ok(()),
+            Some(_) => Err("the sign-in could not be removed from the keychain".into()),
         }
-        settings::save_signed_in(config, Some(SignedIn::Gh)).map_err(|e| e.to_string())
+    }
+
+    /// Starts a sign-in of the app's own, ending any under way; its number.
+    fn begin_attempt(&self) -> u64 {
+        let mut now = self.attempt.lock().unwrap();
+        *now += 1;
+        *now
+    }
+
+    fn live(&self, attempt: u64) -> bool {
+        *self.attempt.lock().unwrap() == attempt
+    }
+
+    /// The person said yes to the `gh` sign-in: only now is GitHub asked whose it is. A sign-in
+    /// of the app's own, under way or done, ends, and its token is deleted.
+    pub fn sign_in_with_gh(&self, config: &Path) -> Result<(), String> {
+        let mut now = self.attempt.lock().unwrap();
+        *now += 1;
+        let login = self
+            .gh()
+            .and_then(|gh| ask(&gh, &["api", "user", "--jq", ".login"], GH_AT_MOST))
+            .and_then(|s| login_of(&s))
+            .ok_or("nobody is signed in to the GitHub command-line tool on this computer, or GitHub cannot be reached")?;
+        self.forget_token()?;
+        settings::save_sign_in(config, Some((SignedIn::Gh, &login))).map_err(|e| e.to_string())
     }
 
     /// The app's own sign-in, approved: the token goes to the keychain, and never anywhere else.
+    /// Nothing is saved when another sign-in, or a sign-out, came meanwhile; and the keychain is
+    /// put back when the settings cannot be written.
     pub fn signed_in_with_app(
         &self,
         config: &Path,
+        attempt: u64,
         token: Token,
         login: String,
     ) -> Result<(), String> {
+        let now = self.attempt.lock().unwrap();
+        if *now != attempt {
+            return Err("another sign-in, or a sign-out, took its place".into());
+        }
         self.keychain.set(&token)?;
-        settings::save_signed_in(config, Some(SignedIn::App)).map_err(|e| e.to_string())?;
-        settings::save_login(config, Some(&login)).map_err(|e| e.to_string())?;
-        self.known.lock().unwrap().app_login = Some(login);
+        if let Err(e) = settings::save_sign_in(config, Some((SignedIn::App, &login))) {
+            let _ = self.keychain.delete();
+            return Err(e.to_string());
+        }
+        drop(now);
         Ok(())
     }
 
-    /// Signs out: the app's own token is deleted from the keychain; `gh` is left signed in, for it
-    /// is the person's.
+    /// Signs out: any sign-in under way ends, the app's own token is deleted from the keychain
+    /// (and is checked to be gone), and the settings forget the account. `gh` is left signed in,
+    /// for that sign-in is the person's.
     pub fn sign_out(&self, config: &Path) -> Result<(), String> {
-        self.keychain.delete()?;
-        self.known.lock().unwrap().app_login = None;
-        settings::save_login(config, None).map_err(|e| e.to_string())?;
-        settings::save_signed_in(config, None).map_err(|e| e.to_string())
+        let mut now = self.attempt.lock().unwrap();
+        *now += 1;
+        self.forget_token()?;
+        settings::save_sign_in(config, None).map_err(|e| e.to_string())
     }
 
     /// Makes the copy when there is none, or asks GitHub for its changes. The copy stays readable
     /// whatever happens; a failure is kept for the page to say.
     pub fn check(&self, config: &Path, data: &Path) -> Result<(), String> {
-        let via = settings::signed_in(&settings::load(config).unwrap_or_default());
-        let parts = self.auth_parts(via)?;
-        let copy = Copy::new(copy_dir(data), url());
+        let via = settings::sign_in(&settings::load(config).unwrap_or_default()).map(|(v, _)| v);
+        let token =
+            match via {
+                Some(SignedIn::Gh) => None,
+                Some(SignedIn::App) => Some(self.keychain.get()?.ok_or(
+                    "the sign-in is not in the keychain any more: sign in again".to_owned(),
+                )?),
+                None => return Err("sign in to GitHub first".into()),
+            };
+        let auth = match &token {
+            Some(t) => Auth::Token(t),
+            None => Auth::Gh,
+        };
+        let copy = self.copy(data);
         let made = copy.exists();
         if !made {
             self.known.lock().unwrap().copying = true;
         }
         let done = if made {
-            copy.fetch(&parts.auth())
+            copy.fetch(&auth)
         } else {
-            copy.clone_from(&parts.auth())
+            copy.clone_from(&auth)
         };
         let mut known = self.known.lock().unwrap();
         known.copying = false;
@@ -305,25 +338,7 @@ impl GitHub {
 
     /// Takes the changes fetched last.
     pub fn update(&self, data: &Path) -> Result<(), String> {
-        Copy::new(copy_dir(data), url())
-            .update()
-            .map(drop)
-            .map_err(|f| f.why)
-    }
-}
-
-/// How git signs in, owned for the length of one call.
-enum AuthParts {
-    Gh(PathBuf),
-    Token(Token),
-}
-
-impl AuthParts {
-    fn auth(&self) -> Auth<'_> {
-        match self {
-            AuthParts::Gh(p) => Auth::Gh(p),
-            AuthParts::Token(t) => Auth::Token(t),
-        }
+        self.copy(data).update().map(drop).map_err(|f| f.why)
     }
 }
 
@@ -336,7 +351,8 @@ fn url() -> String {
     format!("https://github.com/{}.git", repository())
 }
 
-/// A sign-in under way: the page is given the code, and a thread asks GitHub until it ends.
+/// A sign-in under way: the page is given the code, and a thread asks GitHub until it ends, is
+/// replaced, or the person signs out.
 pub fn start_sign_in(
     github: Arc<GitHub>,
     config: PathBuf,
@@ -345,26 +361,25 @@ pub fn start_sign_in(
     let id = device::client_id().ok_or_else(|| {
         "this build has no GitHub app to sign in with: use the GitHub command-line tool".to_owned()
     })?;
+    let attempt = github.begin_attempt();
     let started = device::start(id)?;
     let shown = started.shown.clone();
     std::thread::spawn(move || {
-        let end = Instant::now() + started.expires_in;
-        let mut every = started.interval;
-        let result = loop {
-            std::thread::sleep(every);
-            if Instant::now() > end {
-                break Err("the code expired: sign in again".to_owned());
-            }
-            match device::poll(id, &started) {
-                device::Poll::Wait => {}
-                device::Poll::SlowDown(more) => every += more,
-                device::Poll::Ended(why) => break Err(why),
-                device::Poll::Done(token) => {
-                    let login = app_login(&token).unwrap_or_default();
-                    break github.signed_in_with_app(&config, token, login);
-                }
-            }
-        };
+        let approved = device::wait_for(
+            started.interval,
+            started.expires_in,
+            &mut || device::poll(id, &started),
+            &mut std::thread::sleep,
+            &|| github.live(attempt),
+        );
+        let result = approved.and_then(|token| {
+            // Signed in only once GitHub said whose the token is.
+            let login = (0..3).find_map(|_| app_login(&token)).ok_or(
+                "GitHub approved the sign-in, but did not say whose it is: sign in again"
+                    .to_owned(),
+            )?;
+            github.signed_in_with_app(&config, attempt, token, login)
+        });
         on_end(result);
     });
     Ok(shown)
@@ -390,20 +405,81 @@ fn app_login(token: &Token) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::publish::tools::Tool;
     use serde_json::json;
+    use std::collections::HashMap;
 
     fn dirs(name: &str) -> (PathBuf, PathBuf) {
         let root =
             std::env::temp_dir().join(format!("flow-editor-github-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
         (root.join("config"), root.join("data"))
     }
 
-    /// A `gh` that says nobody is signed in, and no keychain but memory.
+    /// No `gh` at all, and no keychain but memory.
     fn nobody() -> GitHub {
-        let g = GitHub::new(Box::<secret::Memory>::default());
-        g.known.lock().unwrap().gh_login = Some(None);
-        g
+        let finder = Finder {
+            dirs: vec![],
+            given: HashMap::new(),
+        };
+        GitHub::new(Box::<secret::Memory>::default(), finder)
+    }
+
+    /// A made-up `gh` that notes every call it gets, and says it is signed in as sample-owner.
+    #[cfg(unix)]
+    fn fake_gh(root: &Path) -> (GitHub, PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let log = root.join("gh-calls");
+        let gh = root.join("gh");
+        std::fs::write(
+            &gh,
+            format!(
+                "#!/bin/sh\necho \"$*\" >> '{}'\necho sample-owner\n",
+                log.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut given = HashMap::new();
+        given.insert(
+            Need::Gh,
+            Tool {
+                program: gh,
+                first: vec![],
+            },
+        );
+        let finder = Finder {
+            dirs: vec![],
+            given,
+        };
+        (GitHub::new(Box::<secret::Memory>::default(), finder), log)
+    }
+
+    /// A keychain whose writes fail, or whose deletes do nothing.
+    struct Broken {
+        set_fails: bool,
+        kept: Mutex<Option<String>>,
+    }
+
+    impl Keychain for Broken {
+        fn get(&self) -> Result<Option<Token>, String> {
+            Ok(self.kept.lock().unwrap().clone().and_then(Token::new))
+        }
+        fn set(&self, t: &Token) -> Result<(), String> {
+            if self.set_fails {
+                return Err("the keychain refused it".into());
+            }
+            *self.kept.lock().unwrap() = Some(t.reveal().to_owned());
+            Ok(())
+        }
+        fn delete(&self) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    fn token(text: &str) -> Token {
+        Token::new(text.into()).unwrap()
     }
 
     #[test]
@@ -419,21 +495,30 @@ mod tests {
         let (config, data) = dirs("first");
         let s = nobody().status(&config, &data);
         assert_eq!(s.account, None);
+        assert_eq!(s.gh_login, None);
         assert_eq!(s.copy, CopyState::None);
         assert_eq!(s.reach, Reach::Online);
         assert_eq!(s.repository, repository());
         assert!(s.place.ends_with("flows"));
     }
 
+    #[cfg(unix)]
     #[test]
-    fn gh_is_used_only_once_the_person_said_yes() {
+    fn gh_is_offered_without_asking_github_and_asked_only_after_yes() {
         let (config, data) = dirs("gh");
-        let g = nobody();
-        g.known.lock().unwrap().gh_login = Some(Some("sample-owner".into()));
+        let (g, log) = fake_gh(config.parent().unwrap());
         let s = g.status(&config, &data);
         assert_eq!(s.gh_login.as_deref(), Some("sample-owner"));
         assert_eq!(s.account, None, "offered, not used");
-        settings::save_signed_in(&config, Some(SignedIn::Gh)).unwrap();
+        let calls = std::fs::read_to_string(&log).unwrap();
+        assert_eq!(
+            calls, "config get user -h github.com\n",
+            "GitHub was asked: {calls}"
+        );
+
+        g.sign_in_with_gh(&config).unwrap();
+        let calls = std::fs::read_to_string(&log).unwrap();
+        assert!(calls.ends_with("api user --jq .login\n"), "{calls}");
         assert_eq!(
             g.status(&config, &data).account,
             Some(Account {
@@ -443,13 +528,27 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn the_gh_sign_in_deletes_the_app_token_it_replaces() {
+        let (config, _) = dirs("gh-replaces");
+        let (g, _) = fake_gh(config.parent().unwrap());
+        let a = g.begin_attempt();
+        g.signed_in_with_app(&config, a, token("sample-secret"), "sample-owner".into())
+            .unwrap();
+        g.sign_in_with_gh(&config).unwrap();
+        assert!(g.keychain.get().unwrap().is_none());
+    }
+
     #[test]
     fn the_app_sign_in_keeps_its_token_in_the_keychain_alone() {
         let (config, data) = dirs("app");
         let g = nobody();
+        let a = g.begin_attempt();
         g.signed_in_with_app(
             &config,
-            Token::new("sample-secret-token".into()).unwrap(),
+            a,
+            token("sample-secret-token"),
             "sample-owner".into(),
         )
         .unwrap();
@@ -461,17 +560,86 @@ mod tests {
         assert!(!kept.contains("sample-secret"), "{kept}");
         let s = g.status(&config, &data);
         assert!(!serde_json::to_string(&s).unwrap().contains("sample-secret"));
-        assert_eq!(s.account.unwrap().via, SignedIn::App);
-        // After a restart the name is still known.
-        g.known.lock().unwrap().app_login = None;
         assert_eq!(
-            g.status(&config, &data).account.unwrap().login,
-            "sample-owner"
+            s.account,
+            Some(Account {
+                login: "sample-owner".into(),
+                via: SignedIn::App
+            })
         );
-
         g.sign_out(&config).unwrap();
         assert!(g.keychain.get().unwrap().is_none());
         assert_eq!(g.status(&config, &data).account, None);
+    }
+
+    #[test]
+    fn a_sign_in_that_ends_after_a_sign_out_saves_nothing() {
+        let (config, data) = dirs("late");
+        let g = nobody();
+        let a = g.begin_attempt();
+        g.sign_out(&config).unwrap();
+        assert!(g
+            .signed_in_with_app(&config, a, token("sample-secret"), "sample-owner".into())
+            .is_err());
+        assert!(g.keychain.get().unwrap().is_none());
+        assert_eq!(g.status(&config, &data).account, None);
+    }
+
+    #[test]
+    fn of_two_sign_ins_only_the_newest_is_saved() {
+        let (config, data) = dirs("two");
+        let g = nobody();
+        let first = g.begin_attempt();
+        let second = g.begin_attempt();
+        g.signed_in_with_app(&config, second, token("sample-new"), "sample-new".into())
+            .unwrap();
+        assert!(g
+            .signed_in_with_app(&config, first, token("sample-old"), "sample-old".into())
+            .is_err());
+        assert_eq!(g.keychain.get().unwrap().unwrap().reveal(), "sample-new");
+        assert_eq!(
+            g.status(&config, &data).account.unwrap().login,
+            "sample-new"
+        );
+    }
+
+    #[test]
+    fn a_keychain_that_refuses_leaves_the_person_signed_out() {
+        let (config, data) = dirs("refused");
+        let finder = Finder::default();
+        let g = GitHub::new(
+            Box::new(Broken {
+                set_fails: true,
+                kept: Mutex::default(),
+            }),
+            finder,
+        );
+        let a = g.begin_attempt();
+        assert!(g
+            .signed_in_with_app(&config, a, token("sample-secret"), "sample-owner".into())
+            .is_err());
+        assert_eq!(g.status(&config, &data).account, None);
+    }
+
+    #[test]
+    fn signing_out_fails_when_the_token_is_still_in_the_keychain() {
+        let (config, data) = dirs("kept");
+        let g = GitHub::new(
+            Box::new(Broken {
+                set_fails: false,
+                kept: Mutex::default(),
+            }),
+            Finder::default(),
+        );
+        let a = g.begin_attempt();
+        g.signed_in_with_app(&config, a, token("sample-secret"), "sample-owner".into())
+            .unwrap();
+        let e = g.sign_out(&config).unwrap_err();
+        assert!(e.contains("could not be removed"), "{e}");
+        assert!(
+            g.status(&config, &data).account.is_some(),
+            "not said to be signed out"
+        );
     }
 
     #[test]

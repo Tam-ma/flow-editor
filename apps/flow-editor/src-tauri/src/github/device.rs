@@ -42,8 +42,8 @@ pub struct Shown {
 #[derive(Debug)]
 pub enum Poll {
     Wait,
-    /// Ask less often: by this much more.
-    SlowDown(Duration),
+    /// Ask less often: every so long, when GitHub says how long.
+    SlowDown(Option<Duration>),
     Done(Token),
     /// It will not be approved: expired, denied, or refused.
     Ended(String),
@@ -81,9 +81,12 @@ pub fn poll_of(answer: &Value) -> Poll {
     }
     match answer.get("error").and_then(Value::as_str) {
         Some("authorization_pending") => Poll::Wait,
-        Some("slow_down") => Poll::SlowDown(Duration::from_secs(
-            answer.get("interval").and_then(Value::as_u64).unwrap_or(10),
-        )),
+        Some("slow_down") => Poll::SlowDown(
+            answer
+                .get("interval")
+                .and_then(Value::as_u64)
+                .map(Duration::from_secs),
+        ),
         _ => Poll::Ended(ended(answer).unwrap_or_else(|| "GitHub said nothing".to_owned())),
     }
 }
@@ -145,6 +148,40 @@ pub fn poll(client_id: &str, started: &Started) -> Poll {
     }
 }
 
+/// How long to wait before asking again, once GitHub said to slow down: as long as it says, or
+/// five seconds more than before when it does not say (as the device flow asks).
+pub fn next_interval(now: Duration, said: Option<Duration>) -> Duration {
+    said.unwrap_or(now + Duration::from_secs(5))
+}
+
+/// Asks until the code is approved, it expires, the sign-in ends, or it is no longer `live` (a
+/// new sign-in or a sign-out came). The clock is the time slept, so a test can give its own.
+pub fn wait_for(
+    interval: Duration,
+    expires_in: Duration,
+    poll: &mut dyn FnMut() -> Poll,
+    sleep: &mut dyn FnMut(Duration),
+    live: &dyn Fn() -> bool,
+) -> Result<Token, String> {
+    let (mut every, mut waited) = (interval, Duration::ZERO);
+    loop {
+        sleep(every);
+        waited += every;
+        if !live() {
+            return Err("another sign-in, or a sign-out, took its place".into());
+        }
+        if waited > expires_in {
+            return Err("the code expired: sign in again".into());
+        }
+        match poll() {
+            Poll::Wait => {}
+            Poll::SlowDown(said) => every = next_interval(every, said),
+            Poll::Ended(why) => return Err(why),
+            Poll::Done(token) => return Ok(token),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -193,7 +230,11 @@ mod tests {
         ));
         assert!(matches!(
             poll_of(&json!({"error": "slow_down", "interval": 10})),
-            Poll::SlowDown(d) if d == Duration::from_secs(10)
+            Poll::SlowDown(Some(d)) if d == Duration::from_secs(10)
+        ));
+        assert!(matches!(
+            poll_of(&json!({"error": "slow_down"})),
+            Poll::SlowDown(None)
         ));
         match poll_of(&json!({"error": "expired_token"})) {
             Poll::Ended(why) => assert!(why.contains("expired")),
@@ -203,5 +244,54 @@ mod tests {
             Poll::Done(t) => assert_eq!(t.reveal(), "sample-token"),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn slowing_down_takes_the_interval_github_says_or_five_seconds_more() {
+        let secs = Duration::from_secs;
+        let mut answers = vec![
+            Poll::SlowDown(Some(secs(10))),
+            Poll::Wait,
+            Poll::SlowDown(None),
+            Poll::Done(Token::new("sample".into()).unwrap()),
+        ]
+        .into_iter();
+        let mut slept = vec![];
+        let token = wait_for(
+            secs(5),
+            secs(900),
+            &mut || answers.next().unwrap(),
+            &mut |d| slept.push(d.as_secs()),
+            &|| true,
+        )
+        .unwrap();
+        assert_eq!(token.reveal(), "sample");
+        assert_eq!(slept, [5, 10, 10, 15]);
+    }
+
+    #[test]
+    fn a_sign_in_replaced_meanwhile_ends_without_a_token() {
+        let e = wait_for(
+            Duration::from_secs(5),
+            Duration::from_secs(900),
+            &mut || Poll::Done(Token::new("sample".into()).unwrap()),
+            &mut |_| {},
+            &|| false,
+        )
+        .unwrap_err();
+        assert!(e.contains("took its place"), "{e}");
+    }
+
+    #[test]
+    fn a_code_expires_on_the_given_clock() {
+        let e = wait_for(
+            Duration::from_secs(5),
+            Duration::from_secs(12),
+            &mut || Poll::Wait,
+            &mut |_| {},
+            &|| true,
+        )
+        .unwrap_err();
+        assert!(e.contains("expired"), "{e}");
     }
 }
