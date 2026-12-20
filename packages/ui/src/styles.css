@@ -1395,6 +1395,7 @@ textarea.bad {
 }
 
 .step-id:focus-visible,
+.end-node button:focus-visible,
 .loop-mark:focus-visible,
 .port-button:focus-visible,
 .route-label:focus-visible {
@@ -1436,6 +1437,19 @@ textarea.bad {
   font-size: 12px;
   letter-spacing: 0.04em;
   line-height: 1;
+}
+
+.end-node button {
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: none;
+  border-radius: inherit;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  cursor: inherit;
 }
 
 /* Too small for its word: a plain shape, like the steps. */

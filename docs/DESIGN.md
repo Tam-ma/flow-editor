@@ -68,7 +68,8 @@ apps/flow-editor         (PR 2) the Tauri app: one window, three source sections
   step is right below it, the good outcome first, and the steps off that path stand in columns
   beside it. Routes run between the rows and the columns, never over a step. The routes a step takes
   back to itself are a ↻ on it, with their outcomes on hover and focus. The routes to the end share
-  one lane with one label per outcome; only the main path goes to the end by itself.
+  one lane with one label per outcome, around the end where the lane has no room; the end lists them
+  all on hover and focus. Only the main path goes to the end by itself.
 - **A route's colour is what it means**, the same for every source (`tones.ts`): the good path
   (pass, approved, next) green, a failure or a refusal red, doing it again purple, a limit that was
   reached (exhausted, timeout) amber, and one way of several, such as a case, blue. The words stay:
