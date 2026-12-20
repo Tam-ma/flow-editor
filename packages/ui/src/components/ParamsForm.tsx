@@ -112,6 +112,9 @@ function isPlain(schema: Schema): boolean {
   return ["string", "integer", "number", "boolean"].includes(String(schema.type));
 }
 
+/** Whether a plain control says itself that it is not set, and what it then has. */
+const saysUnset = (schema: Schema) => Array.isArray(schema.enum) || schema.type !== "array";
+
 /** What is said under an input: what is wrong or special first, then its own words. */
 function hintOf(name: string, schema: Schema, first?: ReactNode): ReactNode {
   const about = typeof schema.description === "string" ? schema.description : undefined;
@@ -496,7 +499,7 @@ export function ParamsForm(props: {
           schema,
           raw === undefined && required.has(name) ? (
             <span className="warn-text">required: not set</span>
-          ) : props.given && raw === undefined ? (
+          ) : props.given && raw === undefined && !(plain && saysUnset(schema)) ? (
             WORDS.notGiven(fallback === undefined ? undefined : shownValue(fallback))
           ) : plain && !showsPlain(schema, raw) ? (
             WORDS.raw
