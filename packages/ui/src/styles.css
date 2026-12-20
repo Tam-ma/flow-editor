@@ -344,6 +344,9 @@ textarea.bad {
 
 .brand-name {
   flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -3184,7 +3187,7 @@ textarea.condition {
   place-items: center;
   width: 28px;
   height: 28px;
-  margin-right: -6px;
+  margin-right: -2px;
   padding: 0;
   border: 1px solid transparent;
   border-radius: 6px;
