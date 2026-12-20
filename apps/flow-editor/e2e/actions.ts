@@ -1,4 +1,5 @@
 import { expect, type Page } from "@playwright/test";
+import { openBuild } from "./brain.ts";
 import { openFlow } from "./flows.ts";
 import type { Scene } from "./scenes.ts";
 
@@ -570,11 +571,10 @@ export const ACTION_SCENES: Scene[] = (
       name: "brain",
       says: "Brain: its actions, by category.",
       go: async (page) => {
-        await page.goto("/?seed=brain");
-        await page.getByTestId("source-brain").click();
+        await openBuild(page);
         await page.getByTestId("actions").click();
         await page.getByTestId("action-step:Sample.AskActivity").click();
-        await expect(page.getByTestId("used-by-sample-build")).toBeVisible();
+        await expect(page.getByTestId("used-by-sample-build").first()).toBeVisible();
       },
     },
     {

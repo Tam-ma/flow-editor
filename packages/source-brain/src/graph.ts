@@ -6,6 +6,7 @@ import {
   type FlowNode,
   joinPointer,
   type NodeKind,
+  readValue,
 } from "@flow-editor/core";
 import {
   type BrainActionCatalog,
@@ -42,7 +43,7 @@ export function namesIn(input: unknown): string[] | null {
   let value = held.value;
   if (typeof value === "string") {
     try {
-      value = JSON.parse(value);
+      value = readValue(value);
     } catch {
       return null;
     }

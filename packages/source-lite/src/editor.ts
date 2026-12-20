@@ -9,6 +9,7 @@ import {
   END,
   type NodeKind,
   parseEngineRequirement,
+  perDocument,
   type RouteSlot,
   type SourceEditor,
   type StepField,
@@ -90,9 +91,15 @@ export function liteEditor(
     return w ? stagesOf(w).map((x) => x.s as unknown as LiteStage) : [];
   };
   const find = (doc: LitePack, id: string) => stages(doc).find((s) => s.stage_id === id);
+  /** The stages by id, for what is asked of each of them. */
+  const byId = perDocument((doc: LitePack) => {
+    const out = new Map<string, LiteStage>();
+    for (const s of stages(doc)) if (!out.has(s.stage_id)) out.set(s.stage_id, s);
+    return out;
+  });
 
   function routeSlots(doc: LitePack, id: string, cat: ActionCatalog): RouteSlot[] {
-    const s = find(doc, id);
+    const s = byId(doc).get(id);
     if (!s) return [];
     const kind = liteInfo(cat).stageKinds.find((k) => k.id === s.kind);
     const outcomes = (kind?.outcomes ?? []).filter((o) => o.route !== undefined);
@@ -251,7 +258,7 @@ export function liteEditor(
     flowFields: FLOW_FIELDS,
     duplicate,
     stepIds: (doc) => stages(doc).map((s) => s.stage_id),
-    step: (doc, id) => find(doc, id) as Record<string, unknown> | undefined,
+    step: (doc, id) => byId(doc).get(id) as Record<string, unknown> | undefined,
     stepFields,
     routeSlots,
   };

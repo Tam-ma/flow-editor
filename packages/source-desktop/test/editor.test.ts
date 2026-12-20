@@ -275,3 +275,26 @@ describe("a step added after another", () => {
     expect(() => ed.newStep("action", "x", desktopCatalog, "no.such")).toThrow(/no\.such/);
   });
 });
+
+describe("a large flow", () => {
+  it("has its steps and their ports found without a look through all of them for each", () => {
+    const size = 400;
+    const doc = load(LISTING);
+    let read = 0;
+    const all = Array.from({ length: size }, (_, i) => ({
+      ...structuredClone(doc.stages[0]!),
+      stage_id: `s${i}`,
+    }));
+    doc.stages = new Proxy(all, {
+      get(target, key, self) {
+        if (typeof key === "string" && /^\d+$/.test(key)) read++;
+        return Reflect.get(target, key, self);
+      },
+    });
+    for (const { stage_id } of all) {
+      expect(ed.step(doc, stage_id)).toBe(all.find((s) => s.stage_id === stage_id));
+      ed.routeSlots(doc, stage_id, desktopCatalog);
+    }
+    expect(read).toBeLessThanOrEqual(4 * size);
+  });
+});

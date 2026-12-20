@@ -319,14 +319,20 @@ export function faint(page: Page, focus = false): Promise<Seen> {
         return { left: port - half, right: port + half };
       });
       const reach = 18 * zoom;
+      // The step's edge, its padding of 5 px when the names of its ports are shown (a step with its
+      // name alone has none, as the name is in the middle then), and the line of its name. The
+      // names of the ports end 70 px below the step's inside top, as styles.css puts them, and are
+      // their letters' line and two edges of 1 px tall.
+      const edge = Number.parseFloat(getComputedStyle(step).borderTopWidth);
       const title = step.querySelector(".step-id") as Element;
-      const words = Number.parseFloat(getComputedStyle(title).fontSize) * 1.3 * zoom;
+      const line = Number.parseFloat(getComputedStyle(title).lineHeight);
+      const name = (edge + 5 + line) * zoom;
+      const portNames = (edge + 70 - 2) * zoom - 10 * 1.35 * size;
       return (
         at.every((p, i) => p.right < (at[i + 1]?.left ?? Number.POSITIVE_INFINITY)) &&
         (at[0]?.left ?? 0) >= box.left - reach &&
         (at.at(-1)?.right ?? 0) <= box.right + reach &&
-        // The step's edge and padding, its name, then the names of its ports.
-        8 * zoom + words + 16 * size <= 78 * zoom
+        name <= portNames
       );
     };
 
