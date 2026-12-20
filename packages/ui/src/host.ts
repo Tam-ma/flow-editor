@@ -1,4 +1,5 @@
 import type { ContractFile, SourceId } from "@flow-editor/core";
+import type { RunnerHost } from "@flow-editor/runner";
 
 /** One version of a flow, as a file in the source's checkout. */
 export interface FlowVersionFile {
@@ -32,7 +33,15 @@ export interface ImportedFile {
 
 /** Why a host call failed: the Tauri host's `flows::ErrorKind`, kebab-case. */
 export type HostErrorKind =
-  "not-a-checkout" | "checkout-changed" | "invalid" | "missing" | "exists" | "outside" | "io";
+  | "not-a-checkout"
+  | "checkout-changed"
+  | "invalid"
+  | "missing"
+  | "exists"
+  | "outside"
+  | "busy"
+  | "no-runner"
+  | "io";
 
 export class HostError extends Error {
   constructor(
@@ -55,6 +64,8 @@ export type WriteMode = "create" | "replace";
  */
 export interface Host {
   readonly kind: "memory" | "tauri";
+  /** Runs flows, where their source has a runner. */
+  readonly runner: RunnerHost;
   /** The settings; each kept checkout that still is one becomes its source's checkout. */
   loadSettings(): Promise<Settings>;
   /** The folder as the source's checkout would be kept, if it is one; changes nothing. */

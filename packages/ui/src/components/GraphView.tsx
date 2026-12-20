@@ -46,6 +46,7 @@ import {
   type View,
 } from "../geometry.ts";
 import { type Box, layoutFlow, type Point } from "../layout.ts";
+import { StepRunMarks, useStepMark } from "../run/marks.tsx";
 import type { EditorStore } from "../store.ts";
 import { useEditorState } from "../useStore.ts";
 import { EDGE_COLORS, KIND_INFO } from "./kinds.tsx";
@@ -111,6 +112,7 @@ const StepNode = memo(function StepNode({ data }: NodeProps<StepNodeType>) {
   const { detail, labels } = view;
   const name = node.title ? node.title : node.id;
   const sub = node.title ? `${node.id} · ${subtitle}` : subtitle;
+  const ran = useStepMark(node.id);
   const tip = useTipProps();
   const about = `${name} (${node.kind})\n${sub}`;
   const onName = tip(about);
@@ -133,7 +135,7 @@ const StepNode = memo(function StepNode({ data }: NodeProps<StepNodeType>) {
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: hover only, the name has the focus
     <div
-      className={`step ${detail} k-${node.kind} ${status} ${selected ? "selected" : ""}`}
+      className={`step ${detail} k-${node.kind} ${status} ${selected ? "selected" : ""} ${ran.className}`}
       data-testid={`node-${node.id}`}
       data-issues={errors + warnings}
       onMouseEnter={onName.onMouseEnter}
@@ -171,6 +173,7 @@ const StepNode = memo(function StepNode({ data }: NodeProps<StepNodeType>) {
         {view.mark ? flag : null}
       </div>
       {view.subtitle ? <div className="step-sub">{sub}</div> : null}
+      <StepRunMarks stage={node.id} />
       {ports.map((p) => {
         const area = portArea(p, zoom);
         const whole = labels && p.text === p.label;

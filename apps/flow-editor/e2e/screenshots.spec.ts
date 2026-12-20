@@ -1,6 +1,15 @@
 import { fileURLToPath } from "node:url";
 import { expect, type Page, test } from "@playwright/test";
-import { crowded, long, openFlow, seed } from "./flows.ts";
+import {
+  changedReview,
+  crowded,
+  long,
+  openFlow,
+  openRunPanel,
+  recordRun,
+  seed,
+  setNext,
+} from "./flows.ts";
 
 /**
  * Full-window screenshots for the pull request (`pnpm screenshots`), at the two window sizes
@@ -25,7 +34,9 @@ async function open(page: Page, id: string, engine = 1) {
 async function shot(page: Page, name: string, folder: string) {
   const { width, height } = page.viewportSize() ?? { width: 0, height: 0 };
   // Show the inspector from its top, not wherever the last edit scrolled it.
-  await page.getByTestId("inspector").evaluate((el) => el.scrollTo(0, 0));
+  for (const el of await page.getByTestId("inspector").all()) {
+    await el.evaluate((e) => e.scrollTo(0, 0));
+  }
   await page.mouse.move(0, height - 1);
   await page.waitForTimeout(400);
   await page.screenshot({ path: `${OUT}${folder}/${name}-${width}x${height}.png` });
@@ -83,6 +94,71 @@ for (const size of [...SIZES, SMALLEST]) {
       await openFlow(page, crowded.id);
       await page.getByRole("button", { name: "Dismiss" }).click();
       await shot(page, "crowded-branch", "layout-polish");
+    });
+  });
+}
+
+for (const size of SIZES) {
+  test.describe(`runs at ${size.width}x${size.height}`, () => {
+    test.use({ viewport: size });
+    const folder = "run-debug";
+
+    const start = async (page: Page) => {
+      await seed(page, changedReview);
+      await openFlow(page, "sample.review");
+      await page.getByTestId("version-select").selectOption("1.2.0");
+      await expect(page.getByTestId("flow-version")).toHaveText("v1.2.0");
+      await page.getByRole("button", { name: "Dismiss" }).click();
+      await openRunPanel(page);
+    };
+
+    test("paused at a breakpoint, and finished", async ({ page }) => {
+      await start(page);
+      await setNext(page, { project: "/Users/owner/projects/sample-project" });
+      await page.getByTestId("pick-project").click();
+      await page.getByTestId("breakpoint-note").click();
+      await shot(page, "ready", folder);
+      await page.getByTestId("run").click();
+      await expect(page.getByTestId("run-status")).toHaveText("Paused");
+      await shot(page, "paused", folder);
+      await page.getByTestId("order-resume").click();
+      await expect(page.getByTestId("run-status")).toHaveText("Finished");
+      await page.getByTestId("ran-share-2").click();
+      await shot(page, "finished", folder);
+      await page.getByTestId("run-tab-events").click();
+      await shot(page, "events", folder);
+    });
+
+    test("a replay compared", async ({ page }) => {
+      await start(page);
+      await setNext(page, {
+        recording: { path: "/Users/owner/recordings/sample-review.jsonl", text: await recordRun() },
+      });
+      await page.getByTestId("mode-replay").click();
+      await page.getByTestId("pick-recording").click();
+      await page.getByTestId("replay-against").selectOption("1.3.0");
+      await shot(page, "replay-ready", folder);
+      await page.getByTestId("run").click();
+      await expect(page.getByTestId("diff-summary")).toContainText("differences");
+      await shot(page, "replay-comparison", folder);
+    });
+
+    test("no runner in the checkout", async ({ page }) => {
+      await start(page);
+      await page.evaluate(() => {
+        const { __memoryHost: host } = window as unknown as {
+          __memoryHost: { runner: { status: unknown } };
+        };
+        host.runner.status = {
+          state: "missing",
+          why: "This Desktop checkout has no flow runner yet. Flows can be edited and checked, but not run.",
+          issue: "Tam-ma/tamma-desktop#963",
+        };
+      });
+      await page.getByTestId("side-inspector").click();
+      await page.getByTestId("side-run").click();
+      await expect(page.getByTestId("no-runner")).toBeVisible();
+      await shot(page, "no-runner", folder);
     });
   });
 }

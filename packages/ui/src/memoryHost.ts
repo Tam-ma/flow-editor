@@ -9,6 +9,7 @@ import {
   type Settings,
   type WriteMode,
 } from "./host.ts";
+import { MemoryRunner } from "./run/memoryRunner.ts";
 import { SOURCES } from "./sources.ts";
 
 /** Where each source keeps its definitions inside its checkout. */
@@ -56,6 +57,8 @@ export interface MemoryHostSeed {
   settings?: Settings;
   /** Path (with `/`) to file text. */
   files?: Record<string, string>;
+  /** How long a step of a simulated run seems to take, in ms. */
+  stepMs?: number;
 }
 
 /**
@@ -66,6 +69,7 @@ export interface MemoryHostSeed {
  */
 export class MemoryHost implements Host {
   readonly kind = "memory" as const;
+  readonly runner: MemoryRunner;
   readonly files = new Map<string, string>();
   /** Files that are there but cannot be read: path to the reason. */
   readonly unreadable = new Map<string, string>();
@@ -82,6 +86,7 @@ export class MemoryHost implements Host {
   private readonly holds = new Map<MemoryOp, Promise<void>[]>();
 
   constructor(seed: MemoryHostSeed = {}) {
+    this.runner = new MemoryRunner(seed.stepMs);
     this.settings = structuredClone(seed.settings ?? { checkouts: {} });
     for (const [p, t] of Object.entries(seed.files ?? {})) this.files.set(p, t);
     this.adoptCheckouts();

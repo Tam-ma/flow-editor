@@ -23,6 +23,10 @@ import {
   type Settings,
 } from "./host.ts";
 import { isShortcut } from "./keys.ts";
+import { RunMarksContext } from "./run/marks.tsx";
+import { RunPanel } from "./run/RunPanel.tsx";
+import { RunSession } from "./run/session.ts";
+import { useRunMarks } from "./run/useRunSession.ts";
 import { SOURCES, type SourceContract, type SourceDef } from "./sources.ts";
 import { EditorStore } from "./store.ts";
 import { useEditorState } from "./useStore.ts";
@@ -173,6 +177,9 @@ export function App(props: {
   const engine = engines.some((e) => e.version === chosen)
     ? (chosen as number)
     : (catalog.engine?.current ?? 1);
+  const [runs] = useState(() => new RunSession(host.runner));
+  /** What the panel beside the graph shows. */
+  const [side, setSide] = useState<"inspector" | "run">("inspector");
   const [note, setNote] = useState<Note | null>(null);
   const [dupOpen, setDupOpen] = useState(false);
   const [question, setQuestion] = useState<Question | null>(null);
@@ -188,6 +195,13 @@ export function App(props: {
   const locked = useRef(false);
   const open = openPath && !switching?.to ? (sessions.current.get(openPath) ?? null) : null;
   const store = open?.store ?? null;
+  const running = panels.inspector && side === "run";
+  const marks = useRunMarks(runs, open?.flowId, running);
+  // Whether there is a runner depends on the checkout, and it may have been built meanwhile.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another checkout may have another
+  useEffect(() => {
+    if (running) void runs.look(sourceId);
+  }, [running, runs, sourceId, checkout]);
   /** Bumped when the checkout changes: answers asked for before then are dropped. */
   const epoch = useRef(0);
   /** Bumped by each open: an open overtaken by a later one is dropped. */
@@ -751,10 +765,16 @@ export function App(props: {
             </button>
           </div>
         ) : null}
-        <div className={panels.inspector ? "workspace" : "workspace no-inspector"}>
+        <div
+          className={
+            !panels.inspector ? "workspace no-inspector" : running ? "workspace run" : "workspace"
+          }
+        >
           <div className="center">
             {store ? (
-              <Center store={store} tab={tab} setTab={setTab} kinds={kinds} catalog={catalog} />
+              <RunMarksContext value={marks}>
+                <Center store={store} tab={tab} setTab={setTab} kinds={kinds} catalog={catalog} />
+              </RunMarksContext>
             ) : switching?.to ? (
               <div className="center-empty" role="status" data-testid="switching">
                 <p className="muted">Switching to {switching.to}…</p>
@@ -778,7 +798,41 @@ export function App(props: {
             data-testid="inspector-panel"
             hidden={!panels.inspector}
           >
-            {store ? (
+            <div className="side-tabs" role="tablist" aria-label="Side panel">
+              {(["inspector", "run"] as const).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  role="tab"
+                  aria-selected={side === t}
+                  className={side === t ? "active" : ""}
+                  onClick={() => setSide(t)}
+                  data-testid={`side-${t}`}
+                >
+                  {t === "inspector" ? "Inspector" : "Run"}
+                </button>
+              ))}
+            </div>
+            {side === "run" ? (
+              <RunPanel
+                host={host}
+                session={runs}
+                source={sourceId}
+                flow={
+                  open
+                    ? {
+                        store: open.store,
+                        flowId: open.flowId,
+                        version: open.version,
+                        versions: entry?.versions.map((v) => v.version) ?? [],
+                      }
+                    : null
+                }
+                engines={engines}
+                engine={engine}
+                onEngine={setChosen}
+              />
+            ) : store ? (
               <Inspector store={store} catalog={catalog} flowIds={entries.map((e) => e.id)} />
             ) : (
               <aside className="inspector">
