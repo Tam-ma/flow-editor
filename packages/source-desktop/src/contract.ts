@@ -129,7 +129,7 @@ export function readContractFiles(files: readonly ContractFile[]): DesktopContra
   const v1 = use("schemaV1", { value: schemaV1 as object }, schema).value;
   const v2 = use("schemaV2", { value: schemaV2 as object }, schema).value;
   const catalog = use("catalog", { value: desktopCatalog }, (text) => {
-    const r = readCatalog(text, "desktop");
+    const r = readCatalog(text, "desktop", ["desktop", "tamma-desktop"]);
     if ("error" in r) return r;
     const looser = looserThanCode(r.catalog);
     return looser.length ? { error: looser.join("; ") } : { value: r.catalog };
