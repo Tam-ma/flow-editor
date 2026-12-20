@@ -4,30 +4,27 @@
  */
 import {
   type ActionCatalog,
-  type BumpFinding,
   cloneTracked,
   type FlowCall,
   joinPointer,
   type Need,
-  nextVersion,
   type Part,
   type ProductRelease,
   type SourceVersions,
-  type StampOptions,
-  type VersionFile,
-  versionFor,
 } from "@flow-editor/core";
 import { liteInfo } from "./contract.ts";
 import { selectWorkflow, toGraph, workflowIds } from "./graph.ts";
 import { sortReleases } from "./releases.ts";
-import { featuresNeed } from "./requires.ts";
+import { featuresNeed, minimumRequires, olderGateway } from "./requires.ts";
 import {
   compareLiteVersions,
   formatLiteVersion,
   type LiteVersion,
   liteSatisfies,
+  nextLiteVersion,
   parseLiteVersion,
 } from "./semver.ts";
+import { settlePack } from "./settle.ts";
 import {
   type LitePack,
   list,
@@ -39,69 +36,95 @@ import {
   str,
   workflowsOf,
 } from "./types.ts";
-import { packContent, workflowContent, workflowFindings } from "./versions.ts";
+import { packContent, packFindings, workflowContent, workflowsById } from "./versions.ts";
 
 type Json = Record<string, unknown>;
 
-const workflowOf = (doc: unknown, id: string) => selectWorkflow(doc, id)?.w;
+const workflowOf = (doc: unknown, id: string) => workflowsById(doc).get(id);
 const reads = (v: string) => parseLiteVersion(v) !== null;
 const compare = (a: string, b: string) =>
   compareLiteVersions(parseLiteVersion(a) as LiteVersion, parseLiteVersion(b) as LiteVersion);
-/** Without its pre-release: what comes after one is counted from the release it leads to. */
-const release = (v: string) => v.split("-")[0] as string;
 
-/** The engine and gateway a playbook declares, or else the lowest its features need. */
+/**
+ * The engine and gateway a playbook declares. Where it declares none, what cannot be read, or less
+ * than its features need, it is the lowest that has those, and says why it is in doubt.
+ */
 function needsOf(w: Json, catalog: ActionCatalog): Need[] {
-  const declared = parseRequires(w.requires);
-  if (declared) {
-    return [
-      { name: "engine", least: String(declared.engine), declared: true },
-      { name: "gateway", least: formatLiteVersion(declared.gateway), declared: true },
-    ];
-  }
-  const { engine, gateway } = featuresNeed(w, catalog);
+  const known = needs.get(w);
+  if (known?.catalog === catalog) return known.needs;
+  const found = workOutNeeds(w, catalog);
+  needs.set(w, { catalog, needs: found });
+  return found;
+}
+
+/** Worked out once for each playbook, as its content is: a pack may have a thousand. */
+const needs = new WeakMap<object, { catalog: ActionCatalog; needs: Need[] }>();
+
+function workOutNeeds(w: Json, catalog: ActionCatalog): Need[] {
+  const { requires } = w;
+  const worked = (least: ReturnType<typeof featuresNeed>): Need[] => [
+    { name: "engine", least: String(least.engine), declared: false },
+    { name: "gateway", least: least.gateway ?? null, declared: false },
+  ];
+  if (requires === undefined) return worked(featuresNeed(w, catalog));
+  const told = obj(requires);
+  // Each is read next to one that is right.
+  const engine = parseRequires({ engine: told?.engine, gateway: ">=0.0.0" })?.engine;
+  const gateway = parseRequires({ engine: ">=1", gateway: told?.gateway })?.gateway;
+  const least = minimumRequires(w, catalog, engine);
+  const uses = least.because.length <= 3 ? ` (it uses ${least.because.join(", ")})` : "";
+  const unread = (key: string) =>
+    `Its requires.${key} is ${JSON.stringify(told?.[key]) ?? "missing"}, which cannot be read`;
+  const engineDoubt =
+    engine === undefined
+      ? unread("engine")
+      : engine < least.engine
+        ? `It says engine ${engine}, but what it uses needs engine ${least.engine}${uses}`
+        : undefined;
+  const low = gateway !== undefined && olderGateway(gateway, least.gateway);
+  const gatewayDoubt =
+    gateway === undefined
+      ? unread("gateway")
+      : low
+        ? `It says gateway ${formatLiteVersion(gateway)}, but what it uses needs ${least.gateway}`
+        : undefined;
   return [
-    { name: "engine", least: String(engine), declared: false },
-    ...(gateway === undefined ? [] : [{ name: "gateway", least: gateway, declared: false }]),
+    {
+      name: "engine",
+      least: String(Math.max(engine ?? 0, least.engine)),
+      declared: true,
+      ...(engineDoubt ? { doubt: engineDoubt } : {}),
+    },
+    {
+      name: "gateway",
+      least: gateway && !low ? formatLiteVersion(gateway) : (least.gateway ?? null),
+      declared: true,
+      ...(gatewayDoubt ? { doubt: gatewayDoubt } : {}),
+    },
   ];
 }
 
-/** What all of them need together: the highest of each. */
-function together(needs: readonly (readonly Need[])[]): Need[] {
+/** What all of them need together: the highest of each, and every doubt. */
+function together(all: readonly { id: string; needs: readonly Need[] }[]): Need[] {
   const out = new Map<string, Need>();
-  for (const n of needs.flat()) {
-    const top = out.get(n.name);
-    const higher =
-      !top ||
-      (n.name === "engine" ? Number(n.least) > Number(top.least) : compare(n.least, top.least) > 0);
-    if (higher) out.set(n.name, n);
+  for (const { id, needs } of all) {
+    for (const { doubt, ...n } of needs) {
+      const top = out.get(n.name);
+      const higher =
+        !top ||
+        (top.least !== null &&
+          (n.least === null ||
+            (n.name === "engine"
+              ? Number(n.least) > Number(top.least)
+              : compare(n.least, top.least) > 0)));
+      const doubts = [top?.doubt, doubt && `${id}: ${doubt}`].filter((d) => d !== undefined);
+      out.set(n.name, {
+        ...(higher ? n : top),
+        ...(doubts.length ? { doubt: doubts.join("; ") } : {}),
+      });
+    }
   }
   return [...out.values()];
-}
-
-function findings(
-  before: unknown,
-  after: unknown,
-  catalog: ActionCatalog,
-  part?: string,
-): BumpFinding[] {
-  if (part !== undefined) {
-    const [a, b] = [workflowOf(before, part), workflowOf(after, part)];
-    const at = `part:${part}`;
-    if (a && b) return workflowFindings(a, b, catalog);
-    if (b) return [{ bump: "minor", reason: `workflow '${part}' added`, at }];
-    return a ? [{ bump: "major", reason: `workflow '${part}' removed`, at }] : [];
-  }
-  const ids = new Set([...workflowIds(after), ...workflowIds(before)]);
-  const out = [...ids].flatMap((id) =>
-    findings(before, after, catalog, id).map((f) =>
-      f.at === `part:${id}` ? f : { ...f, reason: `${id}: ${f.reason}` },
-    ),
-  );
-  if (!out.length && packContent(before) !== packContent(after)) {
-    out.push({ bump: "patch", reason: "pack settings changed" });
-  }
-  return out;
 }
 
 const PACK_STAMPS = ["pack_id", "version", "workflows"];
@@ -150,53 +173,6 @@ const calls = (doc: LitePack): FlowCall[] =>
     ),
   );
 
-/** Each version of a playbook in the packs there are, with the first pack's content. */
-function historyOfPart(files: readonly VersionFile<LitePack>[], id: string): VersionFile<Json>[] {
-  const out = new Map<string, VersionFile<Json>>();
-  for (const f of files) {
-    const doc = workflowOf(f.doc, id);
-    const version = str(doc?.version);
-    if (!doc || version === undefined || f.unsaved) continue;
-    const there = out.get(version);
-    const published = there?.published || f.published;
-    out.set(version, { version, published, doc: there?.doc ?? doc });
-  }
-  return [...out.values()];
-}
-
-/** Gives a playbook of a new pack the version and note it has to have. */
-function stampPart(w: Json, options: StampOptions<LitePack>): string | null {
-  const id = str(w.workflow_id) ?? "";
-  const files = historyOfPart(options.files, id).filter((f) => reads(f.version));
-  const newest = files.reduce<VersionFile<Json> | undefined>(
-    (m, f) => (!m || compare(f.version, m.version) > 0 ? f : m),
-    undefined,
-  );
-  const next =
-    newest &&
-    versionFor<Json>(
-      {
-        reads,
-        compare,
-        findings: (a, b, catalog) => workflowFindings(a, b, catalog),
-        nextVersion: liteVersions.nextVersion,
-      },
-      w,
-      { files, catalog: options.catalog },
-    );
-  if (newest?.doc && !next) {
-    // As it was: the version it has, with the note of that version.
-    w.version = newest.version;
-    const note = newest.doc.changelog;
-    if (note === undefined) delete w.changelog;
-    else w.changelog = note;
-    return null;
-  }
-  if (next) w.version = next.version;
-  w.changelog = options.note;
-  return `${id} ${str(w.version) ?? ""}`;
-}
-
 export const liteVersions: SourceVersions<LitePack> = {
   numbers: "value",
   reads,
@@ -230,31 +206,49 @@ export const liteVersions: SourceVersions<LitePack> = {
     return {
       version: str(obj(doc)?.version) ?? "",
       ...(notes.length ? { note: notes.join("; ") } : {}),
-      needs: together(all.map((w) => needsOf(w, catalog))),
+      // Looked up when it is asked for: a comparison has no use for it.
+      get needs() {
+        return together(
+          all.map((w) => ({ id: str(w.workflow_id) ?? "", needs: needsOf(w, catalog) })),
+        );
+      },
     };
   },
   content: (doc, part) =>
     part === undefined ? packContent(doc) : workflowContent(workflowOf(doc, part)),
   graph: (doc, catalog, part) => toGraph(doc, part ?? 0, catalog),
-  findings: (before, after, catalog, part) => findings(before, after, catalog, part),
+  findings: (before, after, catalog, part, earlier) =>
+    packFindings(before, after, catalog, earlier, part),
   outline: (doc, _catalog, part) => outline(doc, part),
   calls,
   withRange(doc, call, range) {
+    // Where it was is where it is only while the pack is the same.
+    const place = call.place?.join();
+    const there = calls(doc).some(
+      (c) =>
+        c.place?.join() === place &&
+        c.part === call.part &&
+        c.flow === call.flow &&
+        c.range === call.range,
+    );
     const next = cloneTracked(doc);
     const [w, s, k] = (call.place ?? []) as [number, number, number];
     const spawn = next.workflows[w]?.stages[s]?.spawn?.[k];
-    if (!spawn) throw new Error(`no spawn of ${call.flow}`);
+    if (!there || !spawn) {
+      const how = call.range === undefined ? "without a range" : `with ${call.range}`;
+      throw new Error(`${call.part ?? doc.pack_id} does not spawn ${call.flow} there ${how}`);
+    }
     spawn.version = range;
     return next;
   },
-  nextVersion: (from, bump, taken) => nextVersion(release(from), bump, taken.map(release)),
-  stamp(content, options) {
-    const next = versionFor(liteVersions, content, options);
-    if (!next) return null;
-    const doc = cloneTracked(content);
-    const raised = workflowsOf(doc).flatMap(({ w }) => stampPart(w, options) ?? []);
-    doc.version = next.version;
-    return { ...next, doc, raised: [`${doc.pack_id} ${next.version}`, ...raised] };
+  nextVersion: nextLiteVersion,
+  stamp: (content, options) => settlePack(liteVersions, content, { ...options, fresh: true }),
+  raise: (doc, { files, catalog, taken }) =>
+    settlePack(liteVersions, doc, { files, catalog, ...(taken ? { taken } : {}), fresh: false }),
+  amend(doc, options) {
+    const settled = settlePack(liteVersions, doc, { ...options, fresh: false });
+    if (!settled) throw new Error("a pack with a note is always settled");
+    return settled;
   },
   withPart(doc, from, part) {
     const next = cloneTracked(doc);

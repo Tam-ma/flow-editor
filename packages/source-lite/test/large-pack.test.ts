@@ -48,13 +48,18 @@ it("compares two versions of a large pack within its budget", () => {
     const d = diffVersions(versions, a, b, { catalog });
     expect(d.changes).toHaveLength(20);
   });
-  expect(took).toBeLessThan(300);
+  expect(took).toBeLessThan(250);
 });
 
 it("gives the history and a rollback of a large pack within their budget", () => {
-  const files = rounds.slice(0, 1).flatMap(({ a, b }) => [file(a), file(b)]);
-  const history = quickest(() => historyOf(versions, files, { catalog }));
-  expect(history).toBeLessThan(300);
-  const back = quickest(() => rollback(versions, files, { to: "1.0.0", catalog }));
-  expect(back).toBeLessThan(600);
+  const history = quickest((i) => {
+    const files = [file(rounds[i]!.a), file(rounds[i]!.b)];
+    historyOf(versions, files, { catalog });
+  });
+  expect(history).toBeLessThan(250);
+  const back = quickest((i) => {
+    const files = [file(rounds[i]!.a), file(rounds[i]!.b)];
+    rollback(versions, files, { to: "1.0.0", catalog });
+  });
+  expect(back).toBeLessThan(400);
 });

@@ -270,6 +270,11 @@ export interface ValidationContext {
   catalog: ActionCatalog;
   /** The shipped (main branch) text of the same flow, for the version rules. */
   shipped?: string;
+  /**
+   * Every published version of the flow there is, when they are known, `shipped` among them: for
+   * rules that look further back than the last one.
+   */
+  published?: readonly unknown[];
   /** The engine to check against (a test run may target one); defaults to the catalog's current. */
   engine?: number;
   /** The file's path, for sources whose layout ties a path to the id and version. */

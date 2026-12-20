@@ -48,7 +48,6 @@ export {
   workflowIds,
 } from "./graph.ts";
 export { liteVersions } from "./pack-versions.ts";
-export * from "./raise.ts";
 export * from "./releases.ts";
 export {
   checkRequires,
@@ -156,8 +155,8 @@ export function liteAdapter(
     },
     checkVersion(doc, shipped, ctx) {
       const at = index(doc);
-      return versionIssues(checkVersions(doc, [shipped], ctx.catalog)).filter((i) =>
-        concerns(doc, i, at),
+      return versionIssues(checkVersions(doc, ctx.published ?? [shipped], ctx.catalog)).filter(
+        (i) => concerns(doc, i, at),
       );
     },
     validateWhole: (text, ctx) => inOrder([...broken, ...wholePack(text, ctx, which)]),
@@ -198,7 +197,8 @@ export interface PackValidationOptions {
   /**
    * Every published version of the pack, newer ones included: the version rules run against
    * them. An empty list says that nothing was published, so the pack is new; leaving it out says
-   * that it is not known. `ctx.shipped`, when given, is taken as the one published version.
+   * that it is not known. `ctx.published` with `ctx.shipped` says the same, and `ctx.shipped`
+   * alone is taken as the one published version.
    */
   history?: readonly unknown[];
 }
@@ -270,7 +270,7 @@ export function validatePack(
   options: PackValidationOptions = {},
 ): LocatedIssue[] {
   const before = ctx.shipped === undefined ? null : liteAdapter(0).parse(ctx.shipped).doc;
-  const base = options.history ?? (before ? [before] : undefined);
+  const base = options.history ?? (before ? (ctx.published ?? [before]) : undefined);
   return validatePacks([{ text }], ctx, base ? { base } : {})[0] ?? [];
 }
 

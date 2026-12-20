@@ -231,6 +231,9 @@ describe("the versions of a Brain flow", () => {
     const earlier = earlierDocs(versions, all, "1.1.0", { catalog });
     const d = diffVersions(versions, files[1]!.doc!, back.doc, { catalog, earlier });
     expect(d).toMatchObject({ bump: "patch", reasons: ["rollback to 1.0.0"] });
+    const published = files.map((f) => f.doc);
+    const issues = adapter.checkVersion?.(back.doc, files[1]!.doc!, { catalog, published });
+    expect(issues).toEqual([]);
   });
 
   it("can be raised to the version their changes need", () => {

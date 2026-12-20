@@ -50,7 +50,10 @@ export function featuresNeed(w: unknown, catalog: ActionCatalog, engine = 0): Mi
 }
 
 /** Whether gateway `a` (undefined: not known) is older than `b`. */
-const olderGateway = (a: ReturnType<typeof parseLiteVersion>, b: string | undefined): boolean => {
+export const olderGateway = (
+  a: ReturnType<typeof parseLiteVersion>,
+  b: string | undefined,
+): boolean => {
   const vb = parseLiteVersion(b);
   return a !== null && vb !== null && compareLiteVersions(a, vb) < 0;
 };

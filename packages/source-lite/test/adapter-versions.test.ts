@@ -229,12 +229,14 @@ describe("the versions of a Lite pack", () => {
       Object.assign(workflow(p, "quick-card"), { version: "1.1.1", title: "New", changelog: "t" });
     });
     const all = [...files, file(read(text(newer)), false)];
-    const r = rollback(versions, all, { to: "1.1.0", part: "paper-plane", catalog });
+    const r = rollback(versions, all, { to: "1.1.0", part: "paper-plane", catalog: full });
     expect(r.version).toBe("1.1.3");
-    expect(r.doc.workflows.map((w) => [w.workflow_id, w.version])).toEqual([
-      ["paper-plane", "1.1.2"],
-      ["quick-card", "1.1.1"],
+    // The other one is not published and does not say what it needs, as a new pack has to.
+    expect(r.doc.workflows.map((w) => [w.workflow_id, w.version, w.changelog])).toEqual([
+      ["paper-plane", "1.1.2", "Goes back to 1.1.0"],
+      ["quick-card", "1.1.2", "Says which engine and gateway it needs"],
     ]);
+    expect(found(r.doc, [v111, read(text(newer))])).toEqual([]);
     expect(r.doc.workflows[0]?.stages).toEqual(v11.workflows[0]?.stages);
     expect(() => rollback(versions, all, { to: "1.1.1", part: "paper-plane", catalog })).toThrow(
       "1.1.1 is what the newest version has already",
@@ -320,7 +322,7 @@ describe("the versions of a Lite pack", () => {
   it("change a range only where the call still is", () => {
     const at = versions.calls(v10)[0]!;
     const other = changed("1.0.0", (p) => {
-      p.workflows.reverse();
+      p.workflows.shift();
     });
     expect(() => versions.withRange(other, at, "^2.0")).toThrow("does not spawn");
   });
@@ -350,6 +352,12 @@ describe("the versions of a Lite pack", () => {
     expect(row).toMatchObject({ took: "minor", needed: "major", enough: false });
     const codes = checkPackSet([back], [v111, gone], catalog).map((f) => f.code);
     expect(codes).toContain("bump-too-small");
+    const shown = liteAdapter(0, catalog).validateWhole?.(text(back), {
+      catalog,
+      shipped: text(gone),
+      published: [v111, gone],
+    });
+    expect(shown?.map((i) => i.message).join()).toContain("needs a major bump");
     const d = diffVersions(versions, gone, back, {
       catalog,
       earlier: earlierDocs(versions, all, "2.0.0", { catalog }),

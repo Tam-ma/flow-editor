@@ -448,12 +448,16 @@ export function versionIssues(findings: readonly VersionFinding[]): Issue[] {
  * The flow being edited against the last published version. It may still have that version's
  * number: the issue then says which one the change needs.
  */
-export function checkAgainst(doc: unknown, shipped: unknown): Issue[] {
+export function checkAgainst(
+  doc: unknown,
+  shipped: unknown,
+  earlier: readonly unknown[] = [],
+): Issue[] {
   const version = flowTag(doc).version;
   const was = flowTag(shipped).version;
   const [now, then] = [parseBrainVersion(version), parseBrainVersion(was)];
   if (!now || !then) return [];
-  const { bump, reasons } = brainBump(shipped, doc);
+  const { bump, reasons } = brainBump(shipped, doc, earlier);
   const order = compareBrainVersions(now, then);
   const at = (
     message: string,

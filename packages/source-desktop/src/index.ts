@@ -35,7 +35,6 @@ export {
 export { desktopEditor } from "./editor.ts";
 export * from "./edits.ts";
 export * from "./expressions.ts";
-export * from "./raise.ts";
 export { desktopVersions } from "./versions.ts";
 
 import { desktopEditor } from "./editor.ts";
