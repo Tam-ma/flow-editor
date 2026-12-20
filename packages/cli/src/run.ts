@@ -12,6 +12,7 @@ import {
   validateText,
 } from "@flow-editor/core";
 import { desktopAdapter, desktopCatalog, pathParts } from "@flow-editor/source-desktop";
+import { readDesktopContract } from "@flow-editor/source-desktop/node";
 import {
   LITE_PACKS_PATH,
   LITE_RELEASES_PATH,
@@ -42,9 +43,11 @@ export interface CliIO {
   exec?: Exec;
 }
 
-const USAGE = `usage: flow-editor validate [--source desktop|lite|brain] [--engine N] [--shipped <file>] [--json]
-                          [--checkout <tamma-brain> [--flows-bin <path>]] [--base <rev>]
-                          [--flows <folder>] <file|folder>...
+const USAGE = `usage: flow-editor validate [--source desktop] [--checkout <tamma-desktop>] [--engine N]
+                          [--shipped <file>] [--json] <file|folder>...
+       flow-editor validate --source lite [--checkout <tamma-brain> [--flows-bin <path>]]
+                          [--base <rev>] [--flows <folder>] [--engine N] [--shipped <file>] [--json]
+                          [<file|folder>...]
        flow-editor validate --source brain [--checkout <tamma>] [--flows <folder>] [--base <rev>]
                           [--tamma-check [--dotnet <path>]] [--engine N] [--shipped <file>] [--json]
                           [<file|folder>...]
@@ -57,6 +60,12 @@ given in the same folder (<id>/<version>.json). --shipped <file> gives the basel
 one flow (it must name the same flow id). Sub-flow calls are checked against the definitions
 given. --engine N checks against engine N instead of the one the source runs today. A Desktop
 flow with any version that fails would be turned off by the runtime, and the report says so.
+
+Desktop (--source desktop, or none): a file found in a folder, or named as a version, has to be
+<id>/<version>.json for the id and the version it says.
+  --checkout <dir>   a tamma-desktop checkout: read the flow schemas and the action catalog from it.
+                     Without it the editor's bundled copies are used, and the report says so: they
+                     are not what any one Desktop has. \`tamma flow check\` is not run.
 
 Lite (--source lite): a file is a pack; each of its workflows is a flow, <pack_id>/<workflow_id>.
 The files given are checked together: no version in two files, no workflow version with two
@@ -111,6 +120,8 @@ interface Loaded {
   doc: unknown;
   id?: string;
   version?: string;
+  /** The path it is checked at, when that is not its own. */
+  place?: string;
 }
 
 interface Source {
@@ -118,6 +129,16 @@ interface Source {
   /** The id and version a document declares. */
   identify(doc: unknown): { id?: string; version?: string };
   flowOf(x: Loaded): string | undefined;
+}
+
+/**
+ * Where a Desktop definition has to be, `<id>/<version>.json` in a folder of flows, as the path its
+ * check looks at. A file given on its own under another name, such as an export, has no such place.
+ */
+function desktopPlace(file: string, walked: boolean): string {
+  const [id, name] = [basename(dirname(file)), basename(file)];
+  const held = walked || parseVersion(name.replace(/\.json$/, "")) !== null;
+  return held && id ? `flows/${id}/${name}` : file;
 }
 
 const SOURCES: Record<string, Source> = {
@@ -131,7 +152,7 @@ const SOURCES: Record<string, Source> = {
       };
     },
     // The flow a file belongs to: its folder's id in Desktop's layout, else the id it declares.
-    flowOf: (x) => pathParts(x.file)?.id ?? x.id,
+    flowOf: (x) => pathParts(x.place ?? x.file)?.id ?? x.id,
   },
   lite: {
     adapter: liteAdapter(0) as SourceAdapter<unknown>,
@@ -245,17 +266,13 @@ function validate(argv: string[], io: CliIO): number {
   if (flows !== undefined && source !== "lite") {
     throw new UsageError("--flows is for --source lite and --source brain");
   }
-  const chosen = SOURCES[source];
+  let chosen = SOURCES[source];
   if (!chosen) {
     io.err(`unknown source ${source} (known: ${Object.keys(SOURCES).join(", ")}, brain)`);
     return 2;
   }
-  if (
-    source !== "lite" &&
-    (checkout !== undefined || base !== undefined || flowsBin !== undefined)
-  ) {
-    io.err("--checkout, --base and --flows-bin are for --source lite");
-    return 2;
+  if (source !== "lite" && (base !== undefined || flowsBin !== undefined)) {
+    throw new UsageError("--base and --flows-bin are for --source lite");
   }
   if (flowsBin !== undefined && checkout === undefined) {
     io.err("--flows-bin goes with --checkout");
@@ -266,7 +283,19 @@ function validate(argv: string[], io: CliIO): number {
     return 2;
   }
   const exec = io.exec ?? defaultExec;
-  const root = checkout !== undefined ? resolve(io.cwd, checkout) : undefined;
+  /** What a Desktop definition is checked against, when that is not all the checkout's own. */
+  let contractNote: string | undefined;
+  let catalog: ActionCatalog = desktopCatalog;
+  if (source === "desktop" && checkout !== undefined) {
+    const contract = desktopOf(resolve(io.cwd, checkout));
+    chosen = { ...chosen, adapter: contract.adapter as SourceAdapter<unknown> };
+    catalog = contract.catalog;
+    contractNote = contract.stubNote;
+  } else if (source === "desktop") {
+    contractNote =
+      "Checked against the editor's bundled copies of Desktop's schemas and catalog: give --checkout <tamma-desktop> for what a checkout has.";
+  }
+  const root = source === "lite" && checkout !== undefined ? resolve(io.cwd, checkout) : undefined;
   const rev = base ?? (root !== undefined ? "origin/main" : undefined);
   const named = paths.map((p) => resolve(io.cwd, p));
   let packs: PackFolder | undefined;
@@ -275,7 +304,6 @@ function validate(argv: string[], io: CliIO): number {
       flows !== undefined ? resolve(io.cwd, flows) : named.map(packFolderOf).find((f) => f);
     if (folder !== undefined) packs = readPacks(folder, named);
   }
-  let catalog: ActionCatalog = desktopCatalog;
   let releaseProblems: ReleaseProblem[] = [];
   if (source === "lite") {
     let contract = pinnedContract;
@@ -293,9 +321,15 @@ function validate(argv: string[], io: CliIO): number {
     }
     catalog = liteCatalog(contract);
   }
+  const { adapter } = chosen;
+  const from = chosen;
   const files = packs ? packs.files.map((f) => f.path) : named.flatMap(definitionFiles);
-  const loaded = files.map((f) => load(chosen, f));
-  const others = (packs?.others ?? []).map((f) => load(chosen, f.path));
+  const given = new Set(named);
+  const loaded = files.map((f): Loaded => {
+    const x = load(from, f);
+    return source === "desktop" ? { ...x, place: desktopPlace(f, !given.has(f)) } : x;
+  });
+  const others = (packs?.others ?? []).map((f) => load(from, f.path));
 
   let baseline: Loaded | undefined;
   if (shipped !== undefined) {
@@ -330,7 +364,7 @@ function validate(argv: string[], io: CliIO): number {
     const published =
       rev === undefined
         ? undefined
-        : publishedPacks(exec, rev, root, loaded, chosen.adapter, packs?.folder);
+        : publishedPacks(exec, rev, root, loaded, adapter, packs?.folder);
     first = packs !== undefined && published?.length === 0;
     if (packs && rev !== undefined) refuseMoved(exec, rev, packs, first);
     // Only a pack in a flows folder is held to its place. The others' issues are left out below.
@@ -348,9 +382,9 @@ function validate(argv: string[], io: CliIO): number {
   } else {
     issues = loaded.map((x) => {
       const prev = baseline ?? previousVersion(x, loaded);
-      return validateText(chosen.adapter, x.text, {
+      return validateText(adapter, x.text, {
         ...ctx,
-        file: x.file,
+        file: x.place ?? x.file,
         ...(prev ? { shipped: prev.text } : {}),
       }).issues;
     });
@@ -378,7 +412,7 @@ function validate(argv: string[], io: CliIO): number {
       : undefined;
   const unmatched = tools?.other ?? [];
   const report = loaded.map((x, i): FileReport => {
-    const flow = chosen.flowOf(x);
+    const flow = from.flowOf(x);
     const found = tools?.byFile[i] ?? [];
     return {
       file: relative(io.cwd, x.file) || basename(x.file),
@@ -397,17 +431,16 @@ function validate(argv: string[], io: CliIO): number {
     (n, r) => n + r.issues.filter((i) => i.severity === "error").length,
     toolCount,
   );
+  const fails = (i: LocatedIssue, version = "") =>
+    i.severity === "error" &&
+    (LOAD_FAILURES.has(i.code) || (i.code === "version-bump" && !parseVersion(version)));
   const off =
     source === "desktop"
       ? [
           ...new Set(
-            report
-              .filter(
-                (r) =>
-                  r.flow &&
-                  r.issues.some((i) => i.severity === "error" && LOAD_FAILURES.has(i.code)),
-              )
-              .map((r) => r.flow as string),
+            report.flatMap(({ flow, issues }, n) =>
+              flow && issues.some((i) => fails(i, loaded[n]?.version)) ? [flow] : [],
+            ),
           ),
         ].sort()
       : [];
@@ -419,7 +452,8 @@ function validate(argv: string[], io: CliIO): number {
           off,
           files: report,
           ...(packs ? { folder: misplaced } : {}),
-          ...(checkout !== undefined ? { tammaBrain: unmatched, releases: releaseProblems } : {}),
+          ...(contractNote ? { contract: contractNote } : {}),
+          ...(root !== undefined ? { tammaBrain: unmatched, releases: releaseProblems } : {}),
         },
         null,
         2,
@@ -447,9 +481,18 @@ function validate(argv: string[], io: CliIO): number {
         );
     }
     for (const id of off) io.out(`flow ${id} would be turned off: a version fails to load`);
+    if (contractNote) io.out(contractNote);
     io.out(`${files.length} definition(s), ${errors} error(s)`);
   }
   return errors > 0 ? 1 : 0;
+}
+
+function desktopOf(checkout: string) {
+  try {
+    return readDesktopContract(checkout);
+  } catch (e) {
+    throw new UsageError(e instanceof Error ? e.message : String(e));
+  }
 }
 
 /**
@@ -493,7 +536,7 @@ function publishedReleases(exec: Exec, rev: string, root: string): LiteRelease[]
 /**
  * Issues the runtime loader refuses a definition for (which turn the whole flow off). Others, such
  * as a version bump that is too small or a range no version is in, need the files around it, which
- * the loader does not look at.
+ * the loader does not look at. A version it cannot read at all is one too (see `fails`).
  */
 const LOAD_FAILURES = new Set<IssueCode>([
   "parse",
@@ -512,4 +555,5 @@ const LOAD_FAILURES = new Set<IssueCode>([
   "unknown-param",
   "unknown-trigger",
   "requires-flows",
+  "built-in-id",
 ]);

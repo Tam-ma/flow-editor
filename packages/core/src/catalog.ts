@@ -1,6 +1,7 @@
 import { floorProblems, LEAST, MOST } from "./floors.ts";
 import type { ActionCatalog, CatalogAction, OtherAction, SourceId } from "./model.ts";
 import { checkSchema, listed, schemaProblems } from "./schema.ts";
+import { trackSource, writtenNumber } from "./source-text.ts";
 import { parseJson } from "./validate.ts";
 
 const ENGINE = { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER - 1 };
@@ -155,6 +156,11 @@ export function readCatalog(
     version: string | number;
     actions: (CatalogAction | OtherAction)[];
   };
+  // As it is written: JavaScript reads 1.99999999999999999 as 2.
+  const version = writtenNumber(trackSource(text, file), "version");
+  if (version !== undefined && !/^\d+$/.test(version)) {
+    return { error: "/version: must be a whole number, written plainly" };
+  }
   const actions: CatalogAction[] = [];
   const notCallable: OtherAction[] = [];
   for (const [i, a] of file.actions.entries()) {

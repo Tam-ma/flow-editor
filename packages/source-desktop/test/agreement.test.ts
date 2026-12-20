@@ -1,5 +1,6 @@
-// What `tamma flow check` and Desktop's loader refuse, the editor refuses: a made-up flow for each
-// of Desktop's finding codes (docs/spec/FLOW-TOOLING.md in tamma-desktop #985).
+// The editor's own answers for flows that Desktop refuses or takes, as its code and docs/spec/
+// FLOW-TOOLING.md read in tamma-desktop #985 at 420034295. Nothing here runs Desktop: the finding
+// code of each case says which of its rules the case was written for, and is not checked.
 import { validateText } from "@flow-editor/core";
 import { describe, expect, it } from "vitest";
 import { type DesktopDoc, desktopContract } from "../src/index.ts";
@@ -45,7 +46,7 @@ it("the made-up contract can be used, and its flow is right", () => {
 const DEPTH = "/stages/0/params/depth";
 const nested = (n: number) => `{"sample.deep": ${"[".repeat(n)}${"]".repeat(n)}}`;
 
-/** Desktop's code, what is wrong, the text, then the editor's code and its place. */
+/** The Desktop rule it is for, what is wrong, the text, then the editor's code and its place. */
 const CASES: [desktop: string, what: string, text: string, code: string, at?: string][] = [
   ["path", "another id", changed((f) => (f.id = "sample.else")), "path-mismatch", "/id"],
   ["path", "another version", changed((f) => (f.version = "1.0.1")), "path-mismatch", "/version"],
@@ -226,13 +227,13 @@ const CASES: [desktop: string, what: string, text: string, code: string, at?: st
     "unreadable",
     "a range over 32 bits",
     changed((f) => (f.requires.flows["sample.child"] = "^1.4294967296")),
-    "unsatisfied-range",
+    "schema",
     "/requires/flows/sample.child",
   ],
 ];
 
-describe("what Desktop refuses in one file", () => {
-  it.each(CASES)("%s: %s", (_desktop, _what, text, code, at) => {
+describe("the editor refuses, for the Desktop rule", () => {
+  it.each(CASES)("%s: %s", (_rule, _what, text, code, at) => {
     const found = check(text);
     expect(found.map(([c]) => c)).toContain(code);
     if (at !== undefined) expect(found).toContainEqual([code, at]);
@@ -355,7 +356,7 @@ describe("the engine a flow needs", () => {
   });
 });
 
-describe("what Desktop takes", () => {
+describe("the editor takes", () => {
   it.each([
     ["2.0 where any number goes", written('"depth": 2', '"depth": 2, "ratio": 2.0')],
     [
@@ -392,7 +393,7 @@ describe("what Desktop takes", () => {
   });
 });
 
-describe("what Desktop refuses next to the published versions", () => {
+describe("the editor's version rules next to the published versions", () => {
   const shipped = (change: Change = () => {}) =>
     changed((f) => {
       f.version = "1.1.0";
@@ -454,14 +455,14 @@ describe("what Desktop refuses next to the published versions", () => {
     const little = { patch: undefined, minor: "1.1.9", major: "1.9.9" }[bump];
     expect(against(enough, change3, before)).toEqual([]);
     if (little) expect(against(little, change3, before)).toEqual([["version-bump", "/version"]]);
-    // The version offered for a save, a rollback or a new version follows the same rules.
+    // The version offered for a save or a new version is the same one.
     const doc = (text: string) => contract.adapter.parse(text).doc as DesktopDoc;
-    const findings = contract.adapter.versions!.findings(
-      doc(shipped(before)),
-      doc(changed(change3)),
-      contract.catalog,
-    );
-    expect(findings.map((f) => f.bump)).toContain(bump);
+    const was = { version: "1.1.0", published: true, doc: doc(shipped(before)) };
+    const now = { ...doc(changed(change3)), version: "1.1.0" };
+    const offered = { files: [was], catalog: contract.catalog };
+    const { versions } = contract.adapter;
+    expect(versions!.raise(now, offered)?.version).toBe(enough);
+    expect(versions!.raise(now, { ...offered, next: true })?.version).toBe(enough);
   });
 });
 
@@ -471,6 +472,7 @@ describe("a newer catalog", () => {
     next.triggers.push({ id: "sample-new", title: "New" });
     Object.assign(next.engine.features, { "trigger:sample-new": 1, "action:sample.more": 1 });
     next.actions.push({ ...next.actions[2]!, id: "sample.more", outcomes: ["more"] });
+    Object.assign(next.actions[0]!, { floors: [{ param: "depth", max: 1 }] });
     const text = changed((f) => {
       f.triggers["sample-new"] = { skip_if_completed_within_secs: 1, outcomes: ["more"] };
       delete f.triggers["sample-opened"];
@@ -479,7 +481,10 @@ describe("a newer catalog", () => {
     const c = desktopContract(checkout({ catalog: next }));
     expect(c.errors).toEqual([]);
     const ctx = { catalog: c.catalog, knownFlows: known };
-    expect(validateText(c.adapter, text, ctx).issues).toEqual([]);
+    const codes = (text: string) => validateText(c.adapter, text, ctx).issues.map((i) => i.code);
+    // The floor is lower now, so the flow's depth of 2 is too much.
+    expect(codes(text)).toEqual(["loosened-floor"]);
+    expect(codes(text.replace('"depth": 2', '"depth": 1'))).toEqual([]);
     expect(
       check(text)
         .map(([c]) => c)

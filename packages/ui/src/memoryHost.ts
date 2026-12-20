@@ -66,7 +66,10 @@ function trimSlashes(folder: string): string {
 }
 
 const plainSegment = (s: string) => s !== "" && s !== "." && s !== ".." && /^[a-z0-9._-]+$/.test(s);
-const isFlowId = (s: string) => /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/.test(s);
+/** Desktop's own pattern also takes `--`, and a `-` at the end of a word. */
+const isFlowId = (source: SourceId, s: string) =>
+  /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/.test(s) ||
+  (source === "desktop" && /^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$/.test(s));
 const isSemver = (s: string) => /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(s);
 
 /** What the in-memory host does, by name: what a test can hold, fail or count. */
@@ -269,7 +272,7 @@ export class MemoryHost implements Host {
         if (parts.length !== 2) continue;
         const [id, name] = parts as [string, string];
         const version = this.versionOf(place, file, name);
-        if (version === null || (place.kind === "flows" && !isFlowId(id))) continue;
+        if (version === null || (place.kind === "flows" && !isFlowId(place.source, id))) continue;
         if (!this.isVersion(place, version)) continue;
         out.push({ id, folder, version, file: file.slice(place.root.length + 1) });
       }
@@ -337,7 +340,7 @@ export class MemoryHost implements Host {
 
   /** The version file, from the place's root. */
   private file(place: Place, id: string, version: string, asked?: string): string {
-    if (!(place.kind === "flows" ? isFlowId(id) : plainSegment(id))) {
+    if (!(place.kind === "flows" ? isFlowId(place.source, id) : plainSegment(id))) {
       throw new HostError("invalid", `"${id}" is not a flow id`);
     }
     if (!this.isVersion(place, version)) {

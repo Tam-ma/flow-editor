@@ -13,6 +13,9 @@ interface Origin {
 }
 
 const origins = new WeakMap<object, Origin>();
+/** The numbers of an object that are written anew, by key, though they are equal to the old ones. */
+const respelled = new WeakMap<object, ReadonlySet<string>>();
+const isRespelled = (v: object, key: string) => respelled.get(v)?.has(key) === true;
 
 const isContainer = (v: unknown): v is object => typeof v === "object" && v !== null;
 const rawOf = (o: Origin, n: Node) => o.text.slice(n.offset, n.offset + n.length);
@@ -64,7 +67,19 @@ export function cloneTracked<T>(value: T): T {
     : Object.fromEntries(Object.entries(value).map(([k, v]) => [k, cloneTracked(v)]));
   const o = origins.get(value);
   if (o) origins.set(copy, o);
+  const anew = respelled.get(value);
+  if (anew) respelled.set(copy, anew);
   return copy as T;
+}
+
+/**
+ * Gives a whole number that a person set the plain spelling, also when the file has the same one
+ * written as a decimal (`2.0`), which would otherwise stay as it was.
+ */
+export function writePlainly(parent: object, key: string): void {
+  const v: unknown = Reflect.get(parent, key);
+  if (!Number.isSafeInteger(v) || writtenNumber(parent, key) === String(v)) return;
+  respelled.set(parent, new Set([...(respelled.get(parent) ?? []), key]));
 }
 
 const same = (a: unknown, b: unknown): boolean => {
@@ -204,8 +219,8 @@ function rewrite(v: object, o: Origin, at: Layout): string {
   const there = (n: Node): Layout =>
     inner.indent === null ? inner : { ...inner, indent: indentAt(text, n.offset) };
   /** One value in the place of `was`: the old text when it has not changed. */
-  const value = (x: unknown, was: Node): string => {
-    if (isContainer(x) || was.children) return write(x, there(was));
+  const value = (x: unknown, was: Node, anew = false): string => {
+    if (anew || isContainer(x) || was.children) return write(x, there(was));
     const raw = rawOf(o, was);
     return Object.is(JSON.parse(raw), x) ? raw : write(x, there(was));
   };
@@ -243,7 +258,7 @@ function rewrite(v: object, o: Origin, at: Layout): string {
       if (!was || !rest.has(key)) return;
       const s =
         kept.get(key) === was
-          ? text.slice(p.offset, was.offset) + value(rest.get(key), was)
+          ? text.slice(p.offset, was.offset) + value(rest.get(key), was, isRespelled(v, key))
           : rawOf(o, p); // an earlier copy of a repeated key
       out.push({ s, was: i });
     });
@@ -326,7 +341,10 @@ export function writtenNumber(parent: object, key: string | number): string | un
   if (typeof v !== "number") return undefined;
   const o = originOf(parent);
   const n = o && (Array.isArray(parent) ? o.node.children?.[+key] : members(o.node).get(`${key}`));
-  return spelling(v, o && n && !n.children ? rawOf(o, n) : undefined);
+  return spelling(
+    v,
+    o && n && !n.children && !isRespelled(parent, `${key}`) ? rawOf(o, n) : undefined,
+  );
 }
 
 /**
@@ -389,7 +407,9 @@ export function canonicalSource(
     const entries = Object.entries(v)
       .filter(([k, x]) => x !== undefined && !skip.includes(k))
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .map(([k, x]) => `${JSON.stringify(k)}:${child(x, at?.get(k))}`);
+      .map(
+        ([k, x]) => `${JSON.stringify(k)}:${child(x, isRespelled(v, k) ? undefined : at?.get(k))}`,
+      );
     return `{${entries.join(",")}}`;
   };
   return visit(value, undefined, omit);

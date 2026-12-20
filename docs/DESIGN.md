@@ -119,12 +119,14 @@ Shared checks (`packages/core`), run on every edit:
 | The version bump is at least what the change needs                                                                   | `version-bump`                                           |
 | `requires.engine` is at least what the flow's features need; every step kind is one the engine runs                  | `engine-too-low`, `unsupported-kind`                     |
 
-Source checks (Desktop), so that what its loader and `tamma flow check` refuse, the editor refuses
-(`checks.ts`; `agreement.test.ts` has a made-up flow for each of Desktop's finding codes):
+Source checks (Desktop), written after its loader and `tamma flow check` as tamma-desktop #985 has
+them (`checks.ts`; `agreement.test.ts` has a made-up flow for each rule, and runs nothing of
+Desktop's). Where the two differ, `tamma flow check` decides:
 
 | Check                                                                                                          | Code                                                  |
 | -------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
 | The schema of its format; format-2 features only in format 2, and format 2 only where it is offered             | `schema`, `format`                                    |
+| An id has a dot and lower-case words, and is not one of the catalog's `built_in`                                 | `schema`, `built-in-id`                               |
 | A step id is used once                                                                                         | `duplicate-step`                                      |
 | Every trigger is one the catalog lists                                                                         | `unknown-trigger`                                     |
 | `requires.flows` lists the flows that steps start (`params.flow`) and no other                                  | `requires-flows`                                      |
@@ -133,7 +135,11 @@ Source checks (Desktop), so that what its loader and `tamma flow check` refuse, 
 | Desktop's JSON reader takes the file: no byte order mark or half characters, at most 4 MiB and 127 levels deep | `parse`                                               |
 
 Its version rules add to the shared ones: kept steps in another order are major; a higher
-`requires.engine`, or any change of `requires.flows`, is minor.
+`requires.engine`, or any change of `requires.flows`, is minor. Numbers are compared as they are
+written. Ranges have one rule per source, its `SourceVersions.satisfies`, for every check and the
+Callers view: Desktop's `^0.0.3` takes 0.0.5. A step called `end` is taken in a file, as Desktop's
+schema does, but no edit makes one: as a route, `end` is the end of the flow, so nothing could lead
+to that step.
 
 ## The flows checkout
 
@@ -156,7 +162,10 @@ One checkout holds the definitions of every source. `flows.json` at its root mak
 - Desktop shows `local` and `shared`, under those headings. A shared flow is listed once, and its id
   is used in no other folder. Lite shows `lite`, with each pack's playbooks under it.
 - Lite's folder holds nothing but packs: tamma-brain's checks stop at a link, and at any other file
-  in a pack's folder. The app names those above the list.
+  in a pack's folder. The app names those above the list. It does the same for Desktop's two folders,
+  as `tamma flow check` refuses a file there that is no version of a flow.
+- A folder's name has to be a flow id: lower-case words joined by single `.`, `_` or `-`. In Desktop's
+  folders it can also be what its schema's own pattern takes, such as `sample.foo--bar`.
 - A `layout_version` the editor does not know is refused, with a message. So is a folder that is
   absolute, has `..`, overlaps another, or is or passes through a link.
 - An empty or missing source folder means no flows yet. It is not an error.
@@ -201,7 +210,15 @@ does not fetch.
 - **Save** refuses a version that is too small for its changes, in every source, and offers the
   right one. An unpublished version's own file can be written over while its version is enough; a
   published version and any other file that is there cannot. The checks count the checkout's other
-  unpublished versions as well, so the issues and Save say the same.
+  unpublished versions as well, so the issues and Save say the same. That is the version before, and
+  the one after: a change of an earlier draft can make the next one's number too small, and the
+  number offered is then past that one.
+- **Unfinished work can always be saved.** Publishing is what refuses errors. A save of a Desktop flow
+  with problems says how many have to be fixed before Desktop can run it.
+- **The editor makes no broken version itself.** An import, a copy, a new version, an update of a caller and
+  a rollback are refused when the checkout's Desktop does not offer the flow's format, or could not
+  load its id (`SourceVersions.refuses`). A rollback is also refused, with the reason, when the open
+  catalog refuses the old content.
 - Without git, a repository or `origin/main`, the state is **unknown**, never "new". The app says
   why, and saving over an existing file then asks every time. **Save as a new version** is the
   default answer.
@@ -306,11 +323,16 @@ confirmed on 2026-12-20 (facts from #947, and rulings for #962 and #963):
   (`unsupported-kind`) and the editor does not offer it. Desktop lists no `parallel`/`join`: no
   local flow needs them.
 
-**Format 2 is used only where it is offered.** The catalog's `definitionFormat` says so. When a
-catalog says nothing, or cannot be used, a usable format-2 schema in the checkout does. Only a checkout
-with no catalog at all gets the bundled stand-in. Elsewhere the fields and step kinds that need
-format 2 are off, with the reason, no edit or rollback makes a flow format 2, and a file of format 2
-has an error.
+**Format 2 is used only where it is offered.** The catalog's `definitionFormat` says so, whatever
+schemas are there. Only a checkout with no catalog at all gets the bundled stand-in. Elsewhere the
+fields and step kinds that need format 2 are off, with the reason, and nothing makes a flow format 2.
+A file that is format 2 already has an error, and is read-only in the form and the graph, with one
+reason: its JSON can be edited, and it can be opened, exported and compared.
+
+**Format 2 comes in waves, so each part of it is offered on its own** (`offers.ts`). A kind of step needs its
+`kind:<name>` in `engine.features`, and `role`, `retry`, `on`, `next`, `params` and `limits` their
+`field:<name>`. Desktop has no plan for step titles, `parallel` or `join`: those, and `changelog`,
+also need the checkout's own format-2 schema to have them.
 
 **The checkout's contract.** The app reads these files from `crates/tamma-workflows/flows/` in the
 Desktop checkout, by fixed name, confined to it like a definition:
@@ -324,7 +346,10 @@ Desktop checkout, by fixed name, confined to it like a definition:
 Desktop confirmed the names, and what the catalog holds: `source`, `version`, `actions`,
 `flowFloors` and `engine`. `definitionFormat` and `triggers: [{id, title}]` are read when they are
 there, and checked, because checks rest on them; without `triggers`, the `trigger:<id>` names in
-`engine.features` count. Any other field is ignored. `source` is `tamma-desktop` (or `desktop`)
+`engine.features` count. So is `built_in`, the ids of the workflows built into Tamma, which no flow
+can have: any text, as some of those ids have no dot. `param:<name>` in `engine.features` is used by a
+step with that parameter. A feature the editor does not know gives a warning, because it cannot tell
+whether the flow says the engine it needs. Any other field is ignored. `source` is `tamma-desktop` (or `desktop`)
 and `version` text, or a whole number from 0 up to the largest JavaScript counts exactly. Every engine value is an integer. An action
 has `id`, `title`, `level`, `mutating`, `inputs`, `outcomes`, `roles` and
 `floors: [{param, max|min}]`; the editor does without `roles`, which the stub lacks.
@@ -369,7 +394,10 @@ are ignored.
 - The host writes a flow only to the checkout and the file it was opened from. The page names both
   with each write, and the host refuses when it has another one by then. While the checkout is being
   changed nothing can be edited or saved.
-- The command line still uses the bundled copies.
+- The command line reads the same files with `--checkout <tamma-desktop>`. Without it, it uses the
+  bundled copies and says so.
+- A byte order mark, which Desktop cannot read, goes with the next change of the file. The 4 MiB
+  limit counts the bytes that would be written.
 
 **#947's format (final at `319d1d797`, not merged yet; the copies here are test fixtures pinned to that commit, and the app reads the checkout's own files):** `version` is strict `major.minor.patch`; `requires` is
 `{"engine": ">=N"}` exactly (no spaces, no leading zeros) and Desktop runs engine 1; a file's id and
@@ -475,7 +503,10 @@ real flow uses left out.
 **CLI:** `flow-editor validate` checks each `<id>/<version>.json` against the highest earlier
 version in the same folder, and sub-flow calls against the definitions it was given; `--engine N`
 checks against a chosen engine, and the report names flows the runtime would turn off.
-An option that takes a value is refused without one.
+An option that takes a value is refused without one. For Desktop, `--checkout <tamma-desktop>` reads
+the schemas and the catalog from there; without it the report says that the bundled copies were
+used. A Desktop file found in a folder, or named as a version, has to be at `<id>/<version>.json`,
+whatever the folder above is called.
 
 `--source lite` takes pack files and checks them together, as `versions` does: no version in two
 files, no workflow version with two contents, and each version against the earlier ones of its

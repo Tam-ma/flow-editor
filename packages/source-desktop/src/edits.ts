@@ -1,4 +1,4 @@
-import { adoptSource, cloneTracked as clone } from "@flow-editor/core";
+import { adoptSource, cloneTracked as clone, writePlainly } from "@flow-editor/core";
 import { conditions, renameInExpression } from "./expressions.ts";
 import type { DesktopDoc, Stage } from "./index.ts";
 import { END_TARGET, needsFormat2 } from "./index.ts";
@@ -73,8 +73,14 @@ export function setKey(holder: Record<string, unknown>, key: string, value: unkn
   const next = clone(value);
   adoptSource(next, holder[key], identify);
   holder[key] = next;
+  // Desktop reads 2.0 as a decimal, so the person who sets 2 over it means another number.
+  if (typeof next === "number") writePlainly(holder, key);
 }
 
+/**
+ * Desktop's schema takes a step called `end`, and so does the check of a file that has one. No edit
+ * makes one, though: as a route, `end` is the end of the flow, so no route could reach that step.
+ */
 function refuseReserved(id: string): void {
   if (id === END_TARGET)
     throw new Error(`step id ${END_TARGET} is reserved for the end of the flow`);

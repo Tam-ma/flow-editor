@@ -3,6 +3,7 @@ import {
   type ActionCatalog,
   adoptSource,
   bumpFindings,
+  canonicalSource,
   cloneTracked,
   compareVersions,
   engineNeeds,
@@ -12,10 +13,9 @@ import {
   type Part,
   parseVersion,
   type SourceVersions,
-  stableStringify,
   versionFor,
 } from "@flow-editor/core";
-import { engineDoubt, inRange, moreBumpFindings, startedBy } from "./checks.ts";
+import { engineDoubt, idProblem, inRange, moreBumpFindings, startedBy } from "./checks.ts";
 import { type DesktopDoc, desktopGraph } from "./index.ts";
 import { ALL_OFFERED, NO_FORMAT_2, type Offers } from "./offers.ts";
 
@@ -40,7 +40,7 @@ const ROUTES = [
 
 const content = (doc: DesktopDoc): string => {
   const { version: _v, changelog: _c, ...rest } = doc;
-  return stableStringify(rest);
+  return canonicalSource(rest);
 };
 
 const stagesOf = (doc: DesktopDoc): Json[] =>
@@ -122,12 +122,29 @@ function restamped(doc: DesktopDoc, version: string, note?: string): DesktopDoc 
   return next;
 }
 
-/** The versions for what a checkout offers: none is made of content that needs format 2 without it. */
-export function versionsFor(offers: Offers): SourceVersions<DesktopDoc> {
+/**
+ * The versions for what a checkout offers: none is made of content that needs format 2 without it,
+ * or of an id no flow can have. `wrong` says why Desktop refuses a definition, to go back to none
+ * that it does not take.
+ */
+export function versionsFor(
+  offers: Offers,
+  wrong?: (doc: DesktopDoc, catalog: ActionCatalog) => string | undefined,
+): SourceVersions<DesktopDoc> {
   /** The schema of format 1 refuses a note. */
   const takesNote = (doc: DesktopDoc) =>
     doc.format === 2 && offers.fieldOff("changelog") === undefined;
+  const refuses = (doc: DesktopDoc): string | undefined =>
+    doc.format === 2 && !offers.format2
+      ? `this version cannot be used: ${NO_FORMAT_2}`
+      : typeof doc.id === "string"
+        ? idProblem(doc.id, offers.builtIn)
+        : undefined;
+  const hold = (why: string | undefined) => {
+    if (why !== undefined) throw new Error(why);
+  };
   const versions: SourceVersions<DesktopDoc> = {
+    refuses,
     numbers: "value",
     reads: (v) => parseVersion(v) !== null,
     compare: compareVersions,
@@ -179,8 +196,10 @@ export function versionsFor(offers: Offers): SourceVersions<DesktopDoc> {
     },
     nextVersion,
     stamp(doc, options) {
-      if (doc.format === 2 && !offers.format2) {
-        throw new Error(`this version cannot be used: ${NO_FORMAT_2}`);
+      hold(refuses(doc));
+      if (options.rollbackOf !== undefined) {
+        const why = wrong?.(doc, options.catalog);
+        hold(why && `Desktop would refuse ${options.rollbackOf} now: ${why}`);
       }
       const next = versionFor(versions, doc, options);
       if (!next) return null;
@@ -189,6 +208,8 @@ export function versionsFor(offers: Offers): SourceVersions<DesktopDoc> {
       return { ...next, doc: restamped(doc, next.version, note), raised };
     },
     raise(doc, options) {
+      // A version that is there can always be saved; another one is not made.
+      if (options.next) hold(refuses(doc));
       const next = neededVersion(versions, doc, options);
       if (!next) return null;
       const raised = [`${doc.id} ${next.version}`];

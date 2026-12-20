@@ -70,7 +70,15 @@ export function Inspector(props: InspectorProps) {
           </button>
         </div>
       ) : null}
-      <fieldset className="inspector-body" disabled={state.stale || state.readOnly !== null}>
+      {state.locked !== null ? (
+        <div className="stale-banner" role="note" data-testid="locked-banner">
+          <p>{state.locked}</p>
+        </div>
+      ) : null}
+      <fieldset
+        className="inspector-body"
+        disabled={state.stale || state.readOnly !== null || state.locked !== null}
+      >
         {state.doc === null ? (
           <div className="empty">Open a flow to inspect it.</div>
         ) : !editor ? (

@@ -9,5 +9,6 @@ The app reads the schemas and the catalog from the configured tamma-desktop chec
 `crates/tamma-workflows/flows/`). It uses one of these copies only when the checkout has no such
 file, and then names it in the "stub contract" banner (the format-2 stub only when the checkout has no
 catalog, or one that offers format 2); a file that is there but cannot be used is
-an error. Tests and `pnpm validate` use these copies, pinned to the commits named above. When #947
+an error. `pnpm validate` does the same with `--checkout <tamma-desktop>`. Without it, and in tests,
+these copies are used, pinned to the commits named above. When #947
 merges or #962 W0 lands, refresh these copies from tamma-desktop main.

@@ -40,7 +40,7 @@ describe("opening a flow", () => {
     expect(s().canUndo).toBe(false);
   });
 
-  it("keeps a CRLF file's line endings and BOM for writing, and edits on LF text", () => {
+  it("keeps a CRLF file's line endings for writing, and edits on LF text", () => {
     const crlf = `\ufeff${listing.replaceAll("\n", "\r\n")}`;
     const { store, s } = make(crlf);
     expect(s().text).toBe(listing);
@@ -48,12 +48,51 @@ describe("opening a flow", () => {
     expect(store.fileText()).toBe(crlf);
     store.setStepField("scan", ["params", "max_depth"], 2);
     const out = store.fileText();
-    expect(out.charCodeAt(0)).toBe(0xfeff);
+    // Desktop cannot read the byte order mark, so it goes with the first change.
+    expect(out.charCodeAt(0)).not.toBe(0xfeff);
     expect(out).toContain('"max_depth": 2,\r\n');
     expect(out.replaceAll("\r\n", "")).not.toContain("\n");
+    store.undo();
+    expect(store.fileText()).toBe(crlf);
+    expect(s().issues.map((i) => i.code)).toEqual(["parse"]);
+    store.redo();
+    expect(s().issues).toEqual([]);
+    store.markSaved(store.savePoint());
+    store.undo();
+    expect(store.fileText()).toBe(listing.replaceAll("\n", "\r\n"));
   });
 
-  it("checks the byte order mark a save would keep, with every place where it is", () => {
+  it("keeps the byte order mark of a source that can read one", () => {
+    const { noByteOrderMark: _, ...adapter } = desktopAdapter;
+    const store = new EditorStore({ adapter, catalog: desktopCatalog });
+    store.open({ path: "/c/flows/x.json", text: `\ufeff${listing}` });
+    store.setStepField("scan", ["params", "max_depth"], 2);
+    expect(store.fileText().charCodeAt(0)).toBe(0xfeff);
+  });
+
+  it("counts the size in the bytes that are written", () => {
+    const lines = "\n".repeat((4 << 20) - listing.length);
+    expect(make(listing + lines).s().issues).toEqual([]);
+    const { s } = make((listing + lines).replaceAll("\n", "\r\n"));
+    expect(s().issues.map((i) => i.message)).toEqual([expect.stringContaining("4 MiB")]);
+  });
+
+  it("only shows a flow its source locks, except for its text and its version", () => {
+    const editor = { ...desktopAdapter.editor!, locked: () => "only its JSON here" };
+    const store = new EditorStore({
+      adapter: { ...desktopAdapter, editor },
+      catalog: desktopCatalog,
+    });
+    store.open({ path: "/c/flows/x.json", text: listing });
+    expect(store.getState().locked).toBe("only its JSON here");
+    expect(store.setField(["title"], "Other")).toBe(false);
+    expect(store.getState().error).toBe("only its JSON here");
+    expect(store.edit((d) => ({ ...d, version: "1.0.1" }), { always: true })).toBe(true);
+    store.setText(store.getState().text.replace("1.0.1", "1.0.2"));
+    expect(store.getState().text).toContain('"version": "1.0.2"');
+  });
+
+  it("checks the byte order mark of the file, with every place where it is", () => {
     const text = listing.replace('"max_depth": 1', '"max_depth": 9');
     const { store, s } = make(`\ufeff${text}`);
     const places = () => s().issues.map((i) => [i.code, i.line]);
@@ -63,7 +102,7 @@ describe("opening a flow", () => {
       ["loosened-floor", line],
     ]);
     store.setStepField("scan", ["params", "max_depth"], 2);
-    expect(places()).toEqual([["parse", 1]]);
+    expect(places()).toEqual([]);
     expect(
       make(text)
         .s()

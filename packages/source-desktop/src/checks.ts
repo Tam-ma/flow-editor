@@ -53,7 +53,9 @@ export function jsonIssues(text: string, value: unknown): { issues: Issue[]; dee
       ...(pointer === undefined ? { offset: 0 } : { pointer }),
     });
   if (text.charCodeAt(0) === 0xfeff) {
-    say("the file starts with a byte order mark, which Desktop cannot read: save it without one");
+    say(
+      "the file starts with a byte order mark, which Desktop cannot read: save it without one, as the editor does with the next change",
+    );
   }
   // No text has more bytes than three for each of its units.
   if (text.length * 3 > MAX_BYTES && new TextEncoder().encode(text).length > MAX_BYTES) {
@@ -222,7 +224,8 @@ export function requiredFlowIssues(doc: object, known: ValidationContext["knownF
     if (typeof range !== "string" || !/^\^\d+\.\d+(\.\d+)?$/.test(range)) continue;
     if (!caret(range) || !validRange(range)) {
       const message = `the range ${range} of ${flow} has a number above ${U32_MAX}, which Desktop cannot read`;
-      issues.push(error("unsatisfied-range", message, at));
+      // Its shape is wrong to the loader, whatever versions there are.
+      issues.push(error("schema", message, at));
       continue;
     }
     if (!known) continue;

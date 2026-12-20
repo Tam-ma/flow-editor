@@ -320,6 +320,8 @@ export interface ValidationContext {
   file?: string;
   /** Flows known in the workspace, by id, with every version kept, for sub-flow calls. */
   knownFlows?: ReadonlyMap<string, readonly string[]>;
+  /** Whether a version is in a range, as the source's runtime reads one; set for every check. */
+  satisfies?(version: string, range: string): boolean;
 }
 
 /** What a source adapter gives the core. */
@@ -353,6 +355,11 @@ export interface SourceAdapter<Doc = unknown> {
    */
   checkVersion?(doc: Doc, shipped: Doc, ctx: ValidationContext): Issue[];
   /**
+   * The version rules next to the versions that are not published (`ctx.unpublished`), for a source
+   * that does not look at them itself. `shipped` is the newest published one, when there is one.
+   */
+  checkDrafts?(doc: Doc, shipped: Doc | undefined, ctx: ValidationContext): Issue[];
+  /**
    * Every issue of the file, once each, for a source whose file holds more than the flow this
    * adapter is for (the other playbooks of a Lite pack): a save writes them all. Issues of
    * another flow name no step of this one's, only their place.
@@ -364,6 +371,8 @@ export interface SourceAdapter<Doc = unknown> {
     after: Doc,
     catalog: ActionCatalog,
   ): { bump: "none" | "patch" | "minor" | "major"; reasons: string[] };
+  /** The source cannot read a byte order mark, so a file that is changed is written without one. */
+  noByteOrderMark?: true;
   /** Structured edits, for the graph view and the inspector; a source without it is read-only. */
   editor?: SourceEditor<Doc>;
   /** What the history, the comparisons, rollbacks and callers need of the source's files. */

@@ -51,6 +51,14 @@ describe.each(OFF)("with %s", (_what, files) => {
     for (const [what, edit] of edits) expect(edit, what).toThrow(REASON);
   });
 
+  it("a flow that is format 2 already is in the form to read, and is not copied", () => {
+    const old = { ...doc, format: 2, changelog: "New." } as DesktopDoc;
+    expect(ed.locked?.(old)).toMatch(REASON);
+    expect(() => ed.duplicate(old, "sample.copy")).toThrow(REASON);
+    const among = { files: [{ version: "1.0.0", published: true, doc: old }], catalog: read };
+    expect(() => adapter.versions!.raise(old, { ...among, next: true })).toThrow(REASON);
+  });
+
   it("says which fields are off, and offers no other kind of step", () => {
     const off = (kind: NodeKind) =>
       ed

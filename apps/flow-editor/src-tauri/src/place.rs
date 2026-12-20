@@ -2,7 +2,7 @@
 //! Every read and write of a definition goes through here, and stays in those folders.
 
 use crate::flows::{self, ErrorKind, HostError, WriteMode};
-use crate::layout::{is_flow_id, Layout};
+use crate::layout::{is_desktop_id, is_flow_id, Layout};
 use crate::{legacy, published};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashSet};
@@ -228,7 +228,7 @@ impl Place {
                 let Some(id) = entry.file_name().to_str().map(str::to_owned) else {
                     continue;
                 };
-                if self.kind == Kind::Flows && !is_flow_id(&id) {
+                if self.kind == Kind::Flows && !self.is_id(&id) {
                     continue;
                 }
                 let (versions, odd) = self.versions_in(&entry.path())?;
@@ -246,13 +246,16 @@ impl Place {
         Ok(out)
     }
 
-    /// What is in Lite's folder of the flows checkout and should not be, by name. A link, or
-    /// another file among the packs, and `tamma-brain-flows --packs` checks none of them.
+    /// What is in Lite's or Desktop's folders of the flows checkout and should not be, by name. A
+    /// link, or another file among the packs, and `tamma-brain-flows --packs` checks none of them;
+    /// `tamma flow check` refuses a folder with another file in it.
     fn strays(&self) -> Result<Vec<String>, HostError> {
         let mut out = vec![];
-        if self.kind != Kind::Flows || self.source != "lite" {
-            return Ok(out);
-        }
+        let what = match (self.kind, self.source.as_str()) {
+            (Kind::Flows, "lite") => "pack",
+            (Kind::Flows, "desktop") => "flow",
+            _ => return Ok(out),
+        };
         for folder in &self.folders {
             let dir = match flows::folder_inside(&self.root, &folder.path, false) {
                 Ok(dir) => dir,
@@ -261,7 +264,7 @@ impl Place {
             };
             let mut stray = |name: &Path| {
                 out.push(format!(
-                    "{} is out of place: this folder holds only <pack id>/<version>.json files, \
+                    "{} is out of place: this folder holds only <{what} id>/<version>.json files, \
                      and no links",
                     published::slashed(&folder.path.join(name)),
                 ));
@@ -272,7 +275,7 @@ impl Place {
                     if shown.starts_with('.') {
                         continue;
                     }
-                    if !is_flow_id(&shown) {
+                    if !self.is_id(&shown) {
                         stray(path);
                         continue;
                     }
@@ -339,6 +342,7 @@ impl Place {
 
     fn is_id(&self, id: &str) -> bool {
         match self.kind {
+            Kind::Flows if self.source == "desktop" => is_desktop_id(id),
             Kind::Flows => is_flow_id(id),
             Kind::Old => flows::plain_segment(id),
         }

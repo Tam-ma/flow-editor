@@ -1,9 +1,12 @@
 import {
   type ActionCatalog,
+  bumpFindings,
+  bumpsEnough,
   type ContractFile,
   canonicalSource,
   checkSchema,
   checkVersion,
+  compareVersions,
   END,
   type FlowEdge,
   type FlowGraph,
@@ -12,12 +15,15 @@ import {
   type Issue,
   joinPointer,
   type NodeKind,
+  nextVersion,
   parseJson,
+  parseVersion,
   type SourceAdapter,
-  stableStringify,
   trackSource,
   type ValidationContext,
   type VersionedGraph,
+  validateText,
+  verdictOf,
   writeLike,
   writeTracked,
 } from "@flow-editor/core";
@@ -222,7 +228,7 @@ export function desktopGraph(doc: DesktopDoc): FlowGraph {
   const expectedOutcomes: FlowGraph["expectedOutcomes"] = [];
   // From entries, so that a name such as `__proto__` is a field like any other.
   const triggerRules = Object.fromEntries(
-    Object.entries(triggers).map(([name, rule]) => [name, stableStringify(rule ?? null)]),
+    Object.entries(triggers).map(([name, rule]) => [name, canonicalSource(rule ?? null)]),
   );
   for (const [name, rule] of Object.entries(triggers)) {
     const outcomes = obj(rule)?.outcomes;
@@ -390,6 +396,17 @@ function validateSource(
 }
 
 /**
+ * Errors that are not about what a version has: its number, its place, the checkout itself, and the
+ * engine that is chosen to check against.
+ */
+const NOT_CONTENT = new Set<Issue["code"]>([
+  "version-bump",
+  "path-mismatch",
+  "contract",
+  "needs-newer-engine",
+]);
+
+/**
  * The adapter checking against a checkout's own schemas. While the checkout has a contract file
  * that cannot be used, every definition carries an error for it: it was not checked against what
  * Desktop would check it against. `offers` is what of a flow the checkout has.
@@ -407,9 +424,10 @@ export function desktopAdapterFor(
       pointer: "",
     }),
   );
-  return {
+  const adapter: SourceAdapter<DesktopDoc> = {
     source: "desktop",
     displayName: "Desktop",
+    noByteOrderMark: true,
     parse(text) {
       const { value, issues } = parseJson(text);
       if (value === undefined) return { doc: null, issues };
@@ -437,17 +455,72 @@ export function desktopAdapterFor(
     toGraph: (doc) => desktopGraph(doc),
     validateSource: (doc, ctx) => [...broken, ...validateSource(doc, { schemas, offers }, ctx)],
     checkVersion(doc, shipped, ctx) {
-      const [now, was] = [doc, shipped].map((d) => ({
-        doc: d,
-        graph: desktopGraph(d),
-        canonical: canonicalSource(canonical(d)),
-      })) as [VersionedDoc, VersionedDoc];
+      const [now, was] = [asVersioned(doc), asVersioned(shipped)];
       return checkVersion(now, was, ctx.catalog, moreBumpFindings(was, now));
     },
+    checkDrafts: (doc, shipped, ctx) => draftIssues(doc, shipped, ctx),
     canonical,
     editor: offers === ALL_OFFERED ? desktopEditor : editorFor(offers),
-    versions: versionsFor(offers),
+    versions: versionsFor(offers, (doc, catalog) => {
+      const { issues } = validateText(adapter, adapter.serialize(doc), { catalog });
+      return issues.find((i) => i.severity === "error" && !NOT_CONTENT.has(i.code))?.message;
+    }),
   };
+  return adapter;
+}
+
+const asVersioned = (doc: DesktopDoc): VersionedDoc => ({
+  doc,
+  graph: desktopGraph(doc),
+  canonical: canonicalSource(canonical(doc)),
+});
+
+/** The least version after `was` for what changed since, when `now` is below it, with why. */
+function tooSmall(was: DesktopDoc, now: DesktopDoc, catalog: ActionCatalog) {
+  const [a, b] = [asVersioned(was), asVersioned(now)];
+  const { bump, reasons } = verdictOf([
+    ...bumpFindings(a.graph, a.canonical, b.graph, b.canonical, catalog),
+    ...moreBumpFindings(a, b),
+  ]);
+  if (bumpsEnough(was.version, now.version, bump)) return undefined;
+  const least = nextVersion(was.version, bump, []);
+  return { least: least ?? "a later one", why: reasons.join("; ") };
+}
+
+/** A version against the unpublished ones beside it: the one before it, and the one after. */
+function draftIssues(
+  doc: DesktopDoc,
+  shipped: DesktopDoc | undefined,
+  ctx: ValidationContext,
+): Issue[] {
+  const reads = (d: DesktopDoc | undefined): d is DesktopDoc =>
+    obj(d) !== undefined && parseVersion(d!.version) !== null;
+  if (!reads(doc)) return [];
+  const floor = reads(shipped) ? shipped.version : undefined;
+  const drafts = ((ctx.unpublished ?? []) as DesktopDoc[])
+    .filter((d) => reads(d) && (floor === undefined || compareVersions(d.version, floor) > 0))
+    .sort((a, b) => compareVersions(a.version, b.version));
+  const before = drafts.findLast((d) => compareVersions(d.version, doc.version) < 0);
+  const after = drafts.find((d) => compareVersions(d.version, doc.version) > 0);
+  const messages: string[] = [];
+  const own = before && tooSmall(before, doc, ctx.catalog);
+  if (own) {
+    messages.push(
+      `the version before it is ${before.version}, which is not published, and the change from that needs ${own.least} or later (now ${doc.version}): ${own.why}`,
+    );
+  }
+  const next = after && tooSmall(doc, after, ctx.catalog);
+  if (next) {
+    messages.push(
+      `with this, ${after.version}, the version after it, would have to be ${next.least} or later: ${next.why}`,
+    );
+  }
+  return messages.map((message) => ({
+    code: "version-bump",
+    severity: "error",
+    message,
+    pointer: "/version",
+  }));
 }
 
 type VersionedDoc = VersionedGraph & { doc: DesktopDoc };

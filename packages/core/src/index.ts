@@ -13,6 +13,7 @@ export {
   cloneTracked,
   numberText,
   trackSource,
+  writePlainly,
   writeTracked,
   writtenNumber,
 } from "./source-text.ts";

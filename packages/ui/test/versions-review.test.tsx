@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { desktopContract } from "@flow-editor/source-desktop";
+import * as core from "@flow-editor/core";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { TIDY as FLOWS, CRAFT as PACKS, versionsSeed } from "../fixtures/versions.ts";
@@ -30,6 +30,12 @@ import {
 beforeAll(fillJsdom);
 afterEach(cleanup);
 afterEach(() => vi.restoreAllMocks());
+
+// Each checkout's adapter has versions of its own: what counts is how often a rollback is worked out.
+vi.mock("@flow-editor/core", async (original) => {
+  const actual = await original<typeof core>();
+  return { ...actual, rollback: vi.fn(actual.rollback) };
+});
 
 // biome-ignore lint/suspicious/noExplicitAny: made-up JSON
 type Json = any;
@@ -425,9 +431,8 @@ describe("a rollback", () => {
   });
 
   it("works out the version once, not at each key of its note", async () => {
-    // The adapters share it, so this sees the App's calls.
-    const shared = desktopContract([]).adapter.versions!;
-    const stamp = vi.spyOn(shared, "stamp");
+    const stamp = vi.mocked(core.rollback);
+    stamp.mockClear();
     await tidy();
     await versions();
     pressed("Go back to 1.1.0");

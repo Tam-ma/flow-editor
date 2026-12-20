@@ -74,6 +74,19 @@ describe("a catalog from a checkout", () => {
     }
   });
 
+  it("has a version that is a whole number as it is written", () => {
+    const text = (v: string) =>
+      JSON.stringify(catalog({ version: 7 })).replace('"version":7', `"version":${v}`);
+    const said = (v: string) => {
+      const r = readCatalog(text(v), "desktop");
+      return "error" in r ? r.error : r.catalog.version;
+    };
+    expect(said("12")).toBe("12");
+    for (const v of ["1.99999999999999999", "1e-500", "1.0", "1e2", "-0"]) {
+      expect(said(v), v).toContain("/version");
+    }
+  });
+
   it("lists the ids that are built in as text of any shape, or not at all", () => {
     const ids = ["no-dot", "sample.core", "A b"];
     const r = readCatalog(JSON.stringify(catalog({ built_in: ids })), "desktop");

@@ -50,6 +50,8 @@ export interface EditorState<Doc> {
   canRedo: boolean;
   /** Why nothing here can be changed (the version is published), when that is so. */
   readOnly: string | null;
+  /** Why the form and the graph only show the flow; its text can be edited. */
+  locked: string | null;
   /** Why the last edit could not be made. */
   error: string | null;
   /** A place the JSON view should move to; `seq` changes on each request. */
@@ -119,6 +121,8 @@ export class EditorStore<Doc = unknown> {
   private mergeAt = 0;
   /** The file as read, bytes and all. */
   private original = "";
+  /** Its text, as the views show it. */
+  private originalText = "";
   /** The text of the last state that parsed, for going back to it. */
   private goodText = "";
   private savedText = "";
@@ -146,6 +150,7 @@ export class EditorStore<Doc = unknown> {
       canUndo: false,
       canRedo: false,
       readOnly: null,
+      locked: null,
       error: null,
       reveal: null,
     };
@@ -178,13 +183,23 @@ export class EditorStore<Doc = unknown> {
     for (const fn of this.listeners) fn();
   }
 
-  /** What `text` holds. It is checked as it would be written, with the byte order mark it has. */
+  /**
+   * The style `text` is written in. A source that cannot read a byte order mark gets none, unless
+   * the text is the file's own.
+   */
+  private styleFor(text: string): TextStyle {
+    if (text === this.originalText) return styleOf(this.original);
+    const { style } = this.state;
+    return style.bom && this.adapter.noByteOrderMark ? { ...style, bom: false } : style;
+  }
+
+  /** What `text` holds. It is checked as it would be written, in the style it has. */
   private derive(
     shown: string,
     fallback: Good<Doc>,
-    style = this.state.style,
-  ): Pick<EditorState<Doc>, "doc" | "graph" | "issues" | "stale"> {
-    const text = style.bom ? `\ufeff${shown}` : shown;
+    style = this.styleFor(shown),
+  ): Pick<EditorState<Doc>, "doc" | "graph" | "issues" | "stale" | "style" | "locked"> {
+    const text = applyStyle(shown, style);
     let v: { doc: Doc | null; graph: FlowGraph | null; issues: LocatedIssue[] };
     const ctx = {
       catalog: this.catalog,
@@ -210,9 +225,15 @@ export class EditorStore<Doc = unknown> {
       };
     }
     if (v.doc === null) {
-      return { doc: fallback.doc, graph: fallback.graph, issues: v.issues, stale: true };
+      const { doc, graph } = fallback;
+      return { doc, graph, issues: v.issues, stale: true, style, locked: this.lockOf(doc) };
     }
-    return { doc: v.doc, graph: v.graph, issues: v.issues, stale: false };
+    const { doc, graph, issues } = v;
+    return { doc, graph, issues, stale: false, style, locked: this.lockOf(doc) };
+  }
+
+  private lockOf(doc: Doc | null): string | null {
+    return doc === null ? null : (this.adapter.editor?.locked?.(doc) ?? null);
   }
 
   private good(): Good<Doc> {
@@ -239,6 +260,7 @@ export class EditorStore<Doc = unknown> {
     this.mergeKey = null;
     this.original = file.text;
     const text = normalize(file.text);
+    this.originalText = text;
     this.savedText = file.isNew ? "" : text;
     const derived = this.derive(text, { text: "", doc: null, graph: null }, styleOf(file.text));
     this.apply(
@@ -246,7 +268,6 @@ export class EditorStore<Doc = unknown> {
         path: file.path,
         isNew: file.isNew ?? false,
         text,
-        style: styleOf(file.text),
         ...derived,
         selected: null,
         error: null,
@@ -302,11 +323,12 @@ export class EditorStore<Doc = unknown> {
   /**
    * Applies a structured edit to the current document. Refused while the text does not parse:
    * the text being typed is never replaced behind the owner's back. False, with `error` set,
-   * when the edit cannot be made.
+   * when the edit cannot be made. `always` is for a change of the version alone, which a flow that
+   * is only shown takes too.
    */
   edit(
     fn: (doc: Doc, editor: SourceEditor<Doc>) => Doc,
-    opts: { merge?: string; select?: string | null } = {},
+    opts: { merge?: string; select?: string | null; always?: boolean } = {},
   ): boolean {
     const editor = this.adapter.editor;
     const doc = this.state.doc;
@@ -317,6 +339,10 @@ export class EditorStore<Doc = unknown> {
     if (this.refused()) return false;
     if (this.state.stale) {
       this.set({ error: STALE_EDIT });
+      return false;
+    }
+    if (this.state.locked !== null && !opts.always) {
+      this.set({ error: this.state.locked });
       return false;
     }
     let text: string;
@@ -544,7 +570,7 @@ export class EditorStore<Doc = unknown> {
   fileText(): string {
     const { text, doc, stale, style } = this.state;
     if (stale || doc === null) throw new Error("the text is not valid JSON: fix it before saving");
-    return text === normalize(this.original) ? this.original : applyStyle(text, style);
+    return text === this.originalText ? this.original : applyStyle(text, style);
   }
 
   /**
@@ -561,6 +587,7 @@ export class EditorStore<Doc = unknown> {
   /** The point was written (at `path`, when it moved). */
   markSaved(point: SavePoint, path?: string): void {
     this.original = point.bytes;
+    this.originalText = normalize(point.bytes);
     this.savedText = point.text;
     this.mergeKey = null;
     this.set({ isNew: false, ...(path ? { path } : {}), style: styleOf(point.bytes) });

@@ -1,6 +1,6 @@
 import { flowOutcomes, whyNotCallable } from "./graph.ts";
 import type { ActionCatalog, FlowGraph, FlowNode, Issue } from "./model.ts";
-import { type Bump, bumpVersion, compareVersions, parseVersion, U32_MAX } from "./semver.ts";
+import { type Bump, compareVersions, leastVersion, parseVersion, U32_MAX } from "./semver.ts";
 import { type BumpFinding, type Need, verdictOf } from "./versions/model.ts";
 
 /** What callers and runs depend on: a change here decides the size of a version bump. */
@@ -195,7 +195,7 @@ export function checkVersion(
     }
     return [];
   }
-  const needed = bumpVersion(was, bump);
+  const needed = leastVersion(was, bump);
   if (needed === null) {
     return [
       {

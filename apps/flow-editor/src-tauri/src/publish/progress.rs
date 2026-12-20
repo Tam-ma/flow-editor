@@ -5,7 +5,7 @@ use super::shell::{End, Said, Shell, LONG, SHORT};
 use super::tools::{Finder, Need};
 use super::{branch_of, hub, HOLDS};
 use crate::flows::{self, ErrorKind, HostError, LIMIT};
-use crate::layout::is_flow_id;
+use crate::layout::is_id_in;
 use crate::published::is_revision;
 use crate::runner::Files;
 use serde::Serialize;
@@ -114,7 +114,7 @@ pub fn ask(
     let known = HOLDS.iter().any(|(name, _)| *name == folder);
     let path = file.strip_suffix(&format!("/{id}/{version}.json"));
     let inside = path.is_some_and(|p| !p.split('/').any(|s| matches!(s, "" | "." | "..")));
-    if !known || !is_flow_id(id) || flows::semver(version).is_none() || !inside {
+    if !known || !is_id_in(folder, id) || flows::semver(version).is_none() || !inside {
         return Err(super::invalid(format!(
             "{id} {version} is no version of a flow"
         )));

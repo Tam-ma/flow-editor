@@ -392,6 +392,7 @@ function Graph(props: GraphViewProps) {
   const state = useEditorState(store);
   const { graph, doc, selected, issues, stale } = state;
   const editor = store.editor;
+  const fixed = state.locked !== null;
 
   const counts = useMemo(() => {
     const m = new Map<string, { errors: number; warnings: number }>();
@@ -411,10 +412,10 @@ function Graph(props: GraphViewProps) {
       new Map(
         (graph?.nodes ?? []).map((n) => [
           n.id,
-          portsOf(editor && doc !== null ? editor.routeSlots(doc, n.id, catalog) : []),
+          portsOf(editor && doc !== null && !fixed ? editor.routeSlots(doc, n.id, catalog) : []),
         ]),
       ),
-    [graph, editor, doc, catalog],
+    [graph, editor, doc, catalog, fixed],
   );
 
   const live = useMemo(() => new Set(graph ? liveEdges(graph, catalog) : []), [graph, catalog]);
@@ -436,7 +437,9 @@ function Graph(props: GraphViewProps) {
       selected={selected}
       onSelect={onSelect}
       onConnect={
-        editor && !stale ? (from, handle, to) => store.connect(from, handle, to) : undefined
+        editor && !stale && !fixed
+          ? (from, handle, to) => store.connect(from, handle, to)
+          : undefined
       }
       held={held}
       fit={fit}

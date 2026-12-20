@@ -60,6 +60,7 @@ import {
   sourceOf,
 } from "./sources.ts";
 import { EditorStore } from "./store.ts";
+import { leftToFix } from "./unfinished.ts";
 import { useEditorState } from "./useStore.ts";
 import {
   contentOf,
@@ -615,6 +616,13 @@ export function App(props: {
     });
   }, []);
 
+  /** Why no new file is made of a text here, whichever way it comes. */
+  const refusalOf = useCallback((text: string, part = 0) => {
+    const adapter = context.current.contract?.adapter(part);
+    const doc = adapter?.parse(text).doc ?? null;
+    return doc === null ? undefined : adapter?.versions?.refuses?.(doc);
+  }, []);
+
   /** Opens a version in the checkout, at the flow of it that `part` names. */
   const openVersion = useCallback(
     async (flowId: string, file: VersionFile, part?: PartAt) => {
@@ -761,7 +769,7 @@ export function App(props: {
         return { unread: [failure(e)] };
       }
       if (at !== epoch.current) return { unread };
-      if (!raised) return settle && s.store.edit(settle) ? "settled" : { unread };
+      if (!raised) return settle && s.store.edit(settle, { always: true }) ? "settled" : { unread };
       const { version, reasons } = raised;
       const why = reasons.length
         ? `${listed(reasons.slice(0, 3))}${reasons.length > 3 ? `, and ${reasons.length - 3} more` : ""}`
@@ -782,7 +790,9 @@ export function App(props: {
       const among = await amongFor(s, to.id);
       const { versions } = among;
       // With whatever was typed meanwhile.
-      const done = s.store.edit((now) => raiseOf(versions, now, s, among)?.doc ?? now);
+      const done = s.store.edit((now) => raiseOf(versions, now, s, among)?.doc ?? now, {
+        always: true,
+      });
       if (!done) error(`Not saved: ${s.store.getState().error}`);
       return done ? "raised" : "refused";
     },
@@ -922,7 +932,9 @@ export function App(props: {
           : checked.unread.length
             ? `but whether that version is enough is not certain: ${listed(checked.unread)}`
             : null;
-      setNote(doubt ? { kind: "warn", text: `${what}, ${doubt}` } : { kind: "ok", text: what });
+      const left = leftToFix(s.source, s.store.getState(), point.text);
+      const text = `${doubt ? `${what}, ${doubt}` : what}${left ? `. ${left}` : ""}`;
+      setNote({ kind: doubt || left ? "warn" : "ok", text });
       setListTick((n) => n + 1);
     },
     [host, ask, error, nextVersionOf, checkVersion, knownOf],
@@ -982,6 +994,8 @@ export function App(props: {
       const entries = listing?.flows ?? NO_FLOWS;
       const { id, version } = headOf(source, text);
       if (!id || !version || !checkout) return `${label}: the file has no id and version`;
+      const refused = refusalOf(text, part);
+      if (refused !== undefined) return `${id} ${version} is not opened: ${refused}`;
       const isOpen = [...sessions.current.values()].some(
         (s) => s.source === sourceId && isFor(s, id, version),
       );
@@ -1036,7 +1050,7 @@ export function App(props: {
       setNote({ kind: "ok", text: `${label} ${id} ${version}: save to write it to the checkout` });
       return null;
     },
-    [host, newStore, place, show, sinceNow, source, sourceId],
+    [host, newStore, place, show, sinceNow, source, sourceId, refusalOf],
   );
 
   /**
@@ -1086,6 +1100,11 @@ export function App(props: {
       return;
     }
     if (!file) return;
+    const refused = refusalOf(file.text);
+    if (refused !== undefined) {
+      error(`Not imported: ${refused}`);
+      return;
+    }
     const { id } = headOf(source, file.text);
     const names = listing?.place.names ?? [];
     let folder: string | undefined;
@@ -1103,7 +1122,7 @@ export function App(props: {
     }
     const why = await addNew(file.text, "Imported", folder ? { folder } : {});
     if (why) error(why);
-  }, [host, addNew, error, ask, source, listing, entries]);
+  }, [host, addNew, error, ask, source, listing, entries, refusalOf]);
 
   const doExport = useCallback(async () => {
     if (!open) return;
@@ -1495,7 +1514,7 @@ export function App(props: {
             onNewVersion={() => void newVersion()}
             onOpen={openChoice}
             onRaise={() => {
-              if (raise) open.store.edit(() => raise.doc);
+              if (raise) open.store.edit(() => raise.doc, { always: true });
             }}
           />
         ) : null}
@@ -1749,7 +1768,13 @@ function Center(props: {
           <AddStepMenu
             kinds={props.kinds}
             onAdd={(k) => store.addStep(k)}
-            disabled={!store.editor || state.doc === null || state.stale || state.readOnly !== null}
+            disabled={
+              !store.editor ||
+              state.doc === null ||
+              state.stale ||
+              state.readOnly !== null ||
+              state.locked !== null
+            }
           />
         )}
       </div>

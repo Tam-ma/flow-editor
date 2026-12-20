@@ -194,7 +194,7 @@ const at = (n: FlowNode, extra?: Partial<Issue>) => ({
  */
 export function checkGraph(
   g: FlowGraph,
-  ctx: Pick<ValidationContext, "catalog" | "knownFlows">,
+  ctx: Pick<ValidationContext, "catalog" | "knownFlows" | "satisfies">,
 ): Issue[] {
   const { catalog } = ctx;
   const issues: Issue[] = [];
@@ -304,7 +304,7 @@ export function checkGraph(
       }
     }
     if (n.kind === "call") {
-      issues.push(...checkCall(n, ctx.knownFlows));
+      issues.push(...checkCall(n, ctx));
     }
   }
 
@@ -357,7 +357,13 @@ function meetsJoin(
   return true;
 }
 
-function checkCall(n: FlowNode, known: ValidationContext["knownFlows"]): Issue[] {
+function checkCall(
+  n: FlowNode,
+  {
+    knownFlows: known,
+    satisfies: inRange = satisfies,
+  }: Pick<ValidationContext, "knownFlows" | "satisfies">,
+): Issue[] {
   if (!n.callee) {
     return [
       { code: "unknown-flow", severity: "error", message: `step ${n.id} calls no flow`, ...at(n) },
@@ -387,7 +393,7 @@ function checkCall(n: FlowNode, known: ValidationContext["knownFlows"]): Issue[]
   }
   if (n.calleeRange !== undefined) {
     const range = n.calleeRange;
-    if (!versions.some((v) => parseVersion(v) && satisfies(v, range))) {
+    if (!versions.some((v) => parseVersion(v) && inRange(v, range))) {
       return [
         {
           code: "unsatisfied-range",

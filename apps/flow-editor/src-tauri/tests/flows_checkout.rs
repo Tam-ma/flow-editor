@@ -352,6 +352,70 @@ fn desktop_has_its_local_and_the_shared_flows_each_once() {
     assert_eq!(e.kind, ErrorKind::Invalid, "{e}");
 }
 
+/// Desktop's schema takes `--` and a `-` at the end of a word; no other source does.
+#[test]
+fn desktop_ids_follow_its_own_pattern() {
+    let t = TempDir::new();
+    let root = flows_checkout(&t, &layout());
+    let p = place::of("desktop", Some(&root), None).unwrap();
+    for id in ["sample.foo--bar", "sample.foo-", "a-.b-"] {
+        p.write(id, "1.0.0", "{}", WriteMode::Create, None).unwrap();
+        assert_eq!(p.read(id, "1.0.0").unwrap(), "{}", "{id}");
+        let e = lite(&root)
+            .write(id, "1.0.0", "{}", WriteMode::Create, None)
+            .unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Invalid, "{id}");
+    }
+    let listed = p.list().unwrap();
+    let ids: Vec<_> = listed.flows.iter().map(|f| f.id.as_str()).collect();
+    assert_eq!(ids, ["a-.b-", "sample.foo-", "sample.foo--bar"]);
+    assert!(listed.problems.is_empty(), "{:?}", listed.problems);
+    for id in [
+        "sample..foo",
+        "-a.b",
+        "a.-b",
+        "a.b.",
+        "A.b",
+        "con.x-",
+        "a/b.c",
+    ] {
+        let e = p
+            .write(id, "1.0.0", "{}", WriteMode::Create, None)
+            .unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Invalid, "{id}");
+    }
+}
+
+#[test]
+fn desktop_names_what_is_out_of_place_in_its_folders() {
+    let t = TempDir::new();
+    let root = flows_checkout(&t, &layout());
+    put(&root.join("local/sample.note/1.0.0.json"), "local");
+    put(&root.join("local/sample.note/1.0.json"), "local");
+    put(&root.join("local/sample.note/notes.txt"), "local");
+    put(&root.join("local/stray.json"), "local");
+    put(&root.join("shared/Not An Id/1.0.0.json"), "shared");
+    let listed = place::of("desktop", Some(&root), None)
+        .unwrap()
+        .list()
+        .unwrap();
+    assert_eq!(listed.flows.len(), 1);
+    let named = [
+        "local/sample.note/1.0.json",
+        "local/sample.note/notes.txt",
+        "local/stray.json",
+        "shared/Not An Id",
+    ];
+    assert_eq!(listed.problems.len(), named.len(), "{:?}", listed.problems);
+    for (said, name) in listed.problems.iter().zip(named) {
+        assert!(
+            said.starts_with(&format!("{name} is out of place")),
+            "{said}"
+        );
+        assert!(said.contains("<flow id>/<version>.json"), "{said}");
+    }
+}
+
 #[test]
 fn a_shared_id_is_used_in_no_other_folder() {
     let t = TempDir::new();

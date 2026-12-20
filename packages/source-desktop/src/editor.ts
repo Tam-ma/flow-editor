@@ -20,7 +20,7 @@ import {
   toFormat2,
 } from "./edits.ts";
 import { type DesktopDoc, type Stage, V2_FIELDS } from "./index.ts";
-import { held, type Offers, V2_FLOW_FIELDS } from "./offers.ts";
+import { held, NO_FORMAT_2, type Offers, V2_FLOW_FIELDS } from "./offers.ts";
 
 const KINDS: readonly NodeKind[] = [
   "action",
@@ -380,7 +380,14 @@ export function editorFor(offers: Offers): SourceEditor<DesktopDoc> {
     setStepField: (doc, id, path, value) => hold(doc, setStepField(doc, id, path, value)),
     connect: (doc, from, handle, to) => hold(doc, connect(doc, from, handle, to)),
     setField: (doc, path, value) => hold(doc, setField(doc, path, value, builtIn)),
-    duplicate: (doc, id) => duplicate(doc, id, builtIn),
+    duplicate(doc, id) {
+      if (doc.format === 2 && !offers.format2) throw new Error(`no copy is made: ${NO_FORMAT_2}`);
+      return duplicate(doc, id, builtIn);
+    },
+    locked: (doc) =>
+      doc.format === 2 && !offers.format2
+        ? `This flow is read-only here: ${NO_FORMAT_2}. Its JSON can still be edited.`
+        : undefined,
     stepFields: (kind) =>
       stepFields(kind).map((f) => {
         const off = isV2(f.path[0]) ? reason(fieldOff(f.path[0] as string)) : undefined;
