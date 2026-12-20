@@ -106,10 +106,12 @@ export function Confirm(props: {
   /** The person wants it out as it is, and is asked why. */
   const [anyway, setAnyway] = useState(false);
   const unreviewed = !plan.pushed && review.why !== null;
+  /** What earlier reviews found was lost: only a review again can say what it was. */
+  const lost = !plan.pushed && !!review.history;
   const musts = plan.pushed ? [] : review.findings.filter((f) => f.severity === "must_fix");
   const notes = plan.pushed ? [] : review.findings.filter((f) => f.severity === "note");
   const [must] = musts;
-  const holds = unreviewed || musts.length > 0;
+  const holds = lost || unreviewed || musts.length > 0;
   const answers = plan.pushed ? { kept: [], skipped: null } : answersOf(review, reasons, without);
   const ready = agents?.find((a) => a.why === null && a.chosen) ?? agents?.find((a) => !a.why);
   const several = versions.length > 1;
@@ -164,6 +166,13 @@ export function Confirm(props: {
       ))}
       {plan.pushed ? null : (
         <section className="publish-review" data-testid="review" aria-label="The review">
+          {lost ? (
+            <div className="banner-note warn" data-testid="review-lost">
+              <strong>What earlier reviews found could not be read on this computer,</strong> so it
+              cannot be published until it is reviewed again.
+              <Details>{sentence(review.history ?? "")}</Details>
+            </div>
+          ) : null}
           {unreviewed ? (
             <div className="banner-note warn">
               <strong>Nobody has reviewed it.</strong> {sentence(review.why ?? "")}
@@ -217,7 +226,7 @@ export function Confirm(props: {
         <button type="button" onClick={props.onCancel} disabled={telling}>
           Cancel
         </button>
-        {holds ? (
+        {holds && !lost ? (
           <button
             type="button"
             onClick={() => (anyway && answers ? props.onYes(answers) : setAnyway(true))}
@@ -227,7 +236,17 @@ export function Confirm(props: {
             {anyway ? "Publish anyway" : "Publish anyway…"}
           </button>
         ) : null}
-        {must ? (
+        {lost ? (
+          <button
+            type="button"
+            className="primary"
+            onClick={() => props.onReview(ready?.id ?? agents?.[0]?.id ?? "claude")}
+            disabled={telling}
+            data-testid="publish-review"
+          >
+            Review it again
+          </button>
+        ) : must ? (
           <button
             type="button"
             className="primary"

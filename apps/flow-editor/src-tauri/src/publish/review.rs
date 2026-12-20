@@ -53,6 +53,9 @@ pub struct Found {
     #[serde(flatten)]
     pub finding: Finding,
     pub earlier: bool,
+    /// What must be fixed, by what it is: its file, its place and its words, as they were noted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
 }
 
 /// How the review of a publish stands.
@@ -75,6 +78,13 @@ pub struct Review {
     pub findings: Vec<Found>,
     /// What an earlier review found, and this one no longer, in a file that has changed since.
     pub fixed: Vec<Found>,
+    /// Why nothing goes out with it, whatever is said, until a review is done again: what the
+    /// reviews before it found could not be read.
+    #[serde(default)]
+    pub history: Option<String>,
+    /// How many times what was found was damaged on this computer, as this review saw it.
+    #[serde(default)]
+    pub damages: u64,
 }
 
 /// A finding that is published all the same.
@@ -141,6 +151,9 @@ impl Review {
         };
         let must = |f: &Found| f.finding.severity == Severity::MustFix;
         let skipped = answers.skipped.as_deref().and_then(reason);
+        if self.history.is_some() {
+            return Some("review it again: what earlier reviews found could not be read");
+        }
         if self.why.is_some() && skipped.is_none() {
             return Some("say in a short line why it is published without a review");
         }
@@ -381,6 +394,8 @@ const NOTE: &str = "findings.json";
 pub struct Past {
     dir: Option<PathBuf>,
     kept: Vec<Old>,
+    /// How many times the note was damaged, as it was read last.
+    damages: u64,
 }
 
 impl Past {
@@ -393,50 +408,56 @@ impl Past {
     /// review can tell that a changed file no longer has it. When what was found before cannot be
     /// read, this is no review: it is never taken for nothing to fix.
     pub(super) fn with(&mut self, review: Review, flows: &[Flow]) -> Review {
-        let personal = review.personal;
-        let review = match self.noted(|past| past.mix(review, flows)) {
-            Ok(review) => review,
-            Err(why) => {
-                return Review {
-                    personal,
-                    ..Review::none(why, flows)
+        let found = review.clone();
+        let mixed = self.noted(|past| {
+            let mut review = past.mix(review, flows);
+            review.damages = past.damages;
+            let Some(needed) = past.dir.as_ref().map(|d| d.join(NEEDED)) else {
+                return review;
+            };
+            if review.why.is_none() {
+                // A review was done again: what was lost is found anew from here on.
+                if let Err(e) = fs::remove_file(&needed).or_else(gone) {
+                    review.history = Some(format!("{LOST} ({e})"));
                 }
+            } else if needed.exists() {
+                review.history = Some(LOST.into());
             }
+            review
+        });
+        // What the agent found is shown all the same, and nothing goes out with it.
+        mixed.unwrap_or_else(|why| Review {
+            history: Some(why),
+            ..ided(found)
+        })
+    }
+
+    /// When a review is said yes to, that review again when it is not what is known now: another
+    /// editor found something in these contents meanwhile, or what was found was damaged since.
+    /// When that cannot be read, nothing goes out with it.
+    pub(super) fn again(&mut self, review: &Review, flows: Option<&[Flow]>) -> Option<Review> {
+        let blocked = |why: String| Review {
+            history: Some(why),
+            ..review.clone()
         };
-        let Some(needed) = self.dir.as_ref().map(|d| d.join(NEEDED)) else {
-            return review;
-        };
-        match &review.why {
-            // A review was done again: nothing is missing any more.
-            None => {
-                let _ = fs::remove_file(needed);
-                review
+        match self.noted(|past| {
+            let needed = past.dir.as_ref().is_some_and(|d| d.join(NEEDED).exists());
+            if needed || past.damages != review.damages {
+                return Some(blocked(LOST.into()));
             }
-            Some(why) if needed.exists() => Review {
-                why: Some(format!("{why}. {LOST}")),
-                ..review
-            },
-            Some(_) => review,
+            past.missing(review, flows)
+        }) {
+            Ok(again) => again,
+            Err(why) => Some(blocked(why)),
         }
     }
 
-    /// When a review is said yes to, what the reviews have found since that it does not show:
-    /// another editor may have found something in the same files meanwhile. Then that review with
-    /// it, to be asked again. When that cannot be read, it is asked again as one without a review;
-    /// a yes to that stands.
-    pub(super) fn again(&mut self, review: &Review, flows: &[Flow]) -> Option<Review> {
-        match self.noted(|past| past.missing(review, flows)) {
-            Ok(missing) => missing,
-            Err(_) if review.why.is_some() => None,
-            Err(why) => Some(Review {
-                personal: review.personal,
-                ..Review::none(why, flows)
-            }),
-        }
-    }
-
-    fn missing(&self, review: &Review, flows: &[Flow]) -> Option<Review> {
-        let shown: BTreeSet<_> = review.findings.iter().map(|f| key(&f.finding)).collect();
+    fn missing(&self, review: &Review, flows: Option<&[Flow]>) -> Option<Review> {
+        let shown: BTreeSet<&str> = review
+            .findings
+            .iter()
+            .filter_map(|f| f.id.as_deref())
+            .collect();
         let now: BTreeMap<&str, &str> = review
             .files
             .iter()
@@ -447,18 +468,10 @@ impl Past {
             .iter()
             .filter(|old| {
                 let hash = now.get(&*old.finding.file);
-                hash.is_some_and(|h| old.hashes.contains(*h)) && !shown.contains(&key(&old.finding))
+                hash.is_some_and(|h| old.hashes.contains(*h))
+                    && !shown.contains(&*ident(&old.finding))
             })
-            .map(|old| {
-                let flow = flows.iter().find(|x| x.chosen.file == old.finding.file);
-                let there = |p: &String| flow.is_some_and(|x| is_there(&x.chosen.text, p));
-                let mut finding = old.finding.clone();
-                finding.pointer = finding.pointer.filter(there);
-                Found {
-                    finding,
-                    earlier: true,
-                }
-            })
+            .map(|old| earlier(&old.finding, flows))
             .collect();
         if more.is_empty() {
             return None;
@@ -469,19 +482,26 @@ impl Past {
     }
 
     /// The person has said why each of these is as it is, and they are sent: what that review
-    /// showed is forgotten, and nothing that was found after it. When that cannot be noted, they
-    /// come back with the next publish of the same files: not one is lost.
+    /// showed is forgotten, by what it is and the contents it was found in, and nothing that was
+    /// found after it. When that cannot be noted, they come back with the next publish of the same
+    /// files: not one is lost.
     pub(super) fn forget(&mut self, review: &Review) -> Result<(), String> {
-        let shown: BTreeSet<(String, String)> = review
-            .findings
+        let ids = |all: &[Found]| -> BTreeSet<String> {
+            all.iter().filter_map(|f| f.id.clone()).collect()
+        };
+        let (shown, fixed) = (ids(&review.findings), ids(&review.fixed));
+        let now: BTreeMap<String, String> = review
+            .files
             .iter()
-            .chain(&review.fixed)
-            .map(|f| (f.finding.file.clone(), f.finding.message.clone()))
+            .map(|f| (f.path.clone(), f.sha256.clone()))
             .collect();
         self.noted(|past| {
             past.kept.retain(|old| {
-                let (file, message) = key(&old.finding);
-                !shown.contains(&(file.to_owned(), message.to_owned()))
+                let id = ident(&old.finding);
+                let here = now
+                    .get(&old.finding.file)
+                    .is_some_and(|h| old.hashes.contains(h));
+                !((here && shown.contains(&id)) || (old.fixed && fixed.contains(&id)))
             });
         })
     }
@@ -498,6 +518,7 @@ impl Past {
         };
         let _one = left::lock(&dir).map_err(failed)?;
         let file = dir.join(NOTE);
+        self.damages = damages(&dir).map_err(failed)?;
         self.kept = match fs::read(&file) {
             Ok(text) => {
                 let kept = left::read::<Vec<Old>>(&text);
@@ -505,8 +526,11 @@ impl Past {
                     Some(kept) => kept,
                     None => {
                         // Noted first: until a review is done again, it is known that one is
-                        // needed.
+                        // needed, and a yes to a review from before is not taken.
                         fs::write(dir.join(NEEDED), b"").map_err(failed)?;
+                        let count = (self.damages + 1).to_string();
+                        left::write(&dir.join(DAMAGES), count.as_bytes()).map_err(failed)?;
+                        self.damages += 1;
                         set_aside(&file).map_err(failed)?;
                         return Err(DAMAGED.into());
                     }
@@ -541,6 +565,7 @@ impl Past {
         let found = |finding: &Finding| Found {
             finding: finding.clone(),
             earlier: true,
+            id: Some(ident(finding)),
         };
         for old in &mut self.kept {
             let Some(hash) = now.get(&old.finding.file) else {
@@ -564,18 +589,14 @@ impl Past {
                 review.fixed.push(found(&old.finding));
                 continue;
             }
-            let mut left = found(&old.finding);
-            let flow = flows.iter().find(|x| x.chosen.file == old.finding.file);
-            let there = |p: &String| flow.is_some_and(|x| is_there(&x.chosen.text, p));
-            left.finding.pointer = left.finding.pointer.filter(there);
-            review.findings.push(left);
+            review.findings.push(earlier(&old.finding, Some(flows)));
         }
         self.kept.extend(new.into_iter().map(|finding| Old {
             hashes: [now[&finding.file].clone()].into(),
             fixed: false,
             finding,
         }));
-        review
+        ided(review)
     }
 }
 
@@ -587,9 +608,58 @@ const NEEDED: &str = "findings.review-needed";
 
 const LOST: &str = "What earlier reviews found was damaged on this computer, so it needs a review";
 
-/// A finding, wherever in its file it is.
-fn key(f: &Finding) -> (&str, &str) {
-    (&f.file, &f.message)
+/// How many times the note was damaged so far, beside it.
+const DAMAGES: &str = "findings.damages";
+
+fn damages(dir: &Path) -> io::Result<u64> {
+    match fs::read_to_string(dir.join(DAMAGES)) {
+        Ok(text) => text
+            .trim()
+            .parse()
+            .map_err(|_| io::Error::other("the count of damaged notes cannot be read")),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(0),
+        Err(e) => Err(e),
+    }
+}
+
+/// A file that is not there is as good as removed.
+fn gone(e: io::Error) -> io::Result<()> {
+    if e.kind() == io::ErrorKind::NotFound {
+        Ok(())
+    } else {
+        Err(e)
+    }
+}
+
+/// What must be fixed, by what it is: its file, its place and its words.
+fn ident(f: &Finding) -> String {
+    let place = f.pointer.as_deref().unwrap_or("");
+    sha256(format!("{}\0{place}\0{}", f.file, f.message).as_bytes())
+}
+
+/// What must be fixed in a review, each by what it is.
+fn ided(mut review: Review) -> Review {
+    for f in &mut review.findings {
+        if f.finding.severity == Severity::MustFix && f.id.is_none() {
+            f.id = Some(ident(&f.finding));
+        }
+    }
+    review
+}
+
+/// One that a review before found, at its place in the file now when it is still there.
+fn earlier(finding: &Finding, flows: Option<&[Flow]>) -> Found {
+    let mut shown = finding.clone();
+    if let Some(flows) = flows {
+        let flow = flows.iter().find(|x| x.chosen.file == finding.file);
+        let there = |p: &String| flow.is_some_and(|x| is_there(&x.chosen.text, p));
+        shown.pointer = shown.pointer.filter(there);
+    }
+    Found {
+        finding: shown,
+        earlier: true,
+        id: Some(ident(finding)),
+    }
 }
 
 /// Moves a note that cannot be read out of the way, where a person can still look at it: under a
@@ -659,9 +729,12 @@ pub(super) fn review(
                 .map(|finding| Found {
                     finding,
                     earlier: false,
+                    id: None,
                 })
                 .collect(),
             fixed: vec![],
+            history: None,
+            damages: 0,
         })
     })();
     if shell.stop.asked() {

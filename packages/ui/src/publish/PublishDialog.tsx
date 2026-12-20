@@ -173,7 +173,8 @@ export function PublishDialog(props: Props) {
         <h2 id="publish-title">{done ? shown : `Publish ${shown}`}</h2>
         {job?.refused ? (
           <div className="error-note" role="alert">
-            {sentence(job.refused)}
+            That was not done.
+            <Details>{sentence(job.refused)}</Details>
           </div>
         ) : null}
         {over && !merge

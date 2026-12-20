@@ -673,14 +673,18 @@ for the sign-in itself.
   requests, under the same lock and read just as strictly. Closing the app forgets none of it. Only
   the findings and the hashes of the files are in it, never a flow's text, and a finding of the
   whole file has no place rather than an empty one. A note that cannot be read is set aside under a
-  name of its own (`findings.damaged-1`, `-2`, …, none written over), and that review counts as
-  none: the person reviews again, and it is never taken for nothing to fix. Until a review is done
-  again, `findings.review-needed` says so, and a publish without a review says what was lost. What
-  would not read back is never written.
-- Two editors may review the same files. Before a yes is taken, the note is read again under the
-  lock: when another review has found something in these very contents since, the person is asked
-  again with it (and, when the note cannot be read then, as without a review). When the pull request
-  opens, only what that review showed is forgotten.
+  name of its own (`findings.damaged-1`, `-2`, …, none written over), and `findings.damages`
+  counts how many times that happened. What the agent found is shown all the same, and nothing goes
+  out with that review, whatever reason is given: only a review again can say what was lost. Until
+  one is done, `findings.review-needed` says so; both are written and removed only under the lock.
+  What would not read back is never written.
+- What must be fixed is known by its file, its place and its words, and by the contents it was
+  found in: a note in the same words is something else. Two editors may review the same files.
+  Before a yes is taken, the note is read again under the lock: when another review has found
+  something in these very contents since, or the note was damaged since that review, the person is
+  asked again. Finishing a publish that was left asks the same before its pull request is opened,
+  and when it is stale the publish has to be made again. When the pull request opens, only what
+  that review showed, in those contents, is forgotten.
 - What must be fixed holds the publish until the person says in a line why it goes out as it is, and
   so does having no review. Notes hold nothing.
 
@@ -714,9 +718,9 @@ person's `gh`, as a merge commit and only for the exact commit, when:
 - GitHub says that it can be merged, and the account is the one that said yes;
 - its source is not on hold.
 
-When somebody else merged it on GitHub from another commit, perhaps while the editor was closed, it
-counts as published only when `main` got the very files that were reviewed, by their hashes.
-Otherwise it says that it was merged by somebody else with other contents.
+Merged on GitHub, by this app or by somebody else, perhaps while the editor was closed, it counts as
+published only when it was merged into `main`, its merge is in `main`'s history, and that merge has
+the very files that were reviewed, by their hashes. Otherwise it says why it is not published.
 
 Several editors may be open. The records on the disk are the only ones: they are written by one at a
 time, under a lock that other programs heed too, and one editor of all goes on with the merges until
@@ -797,7 +801,9 @@ has personal instructions of the person's says so, without reading them. The acc
 changelog field, and the note was read from just that field of just that flow or playbook, the
 note starts as that field and stays it: writing in either changes both, as one undo step. Nothing
 is saved by itself. When the open flow has changes, the one button is "Save and check it": it saves
-as Save does, reads the files again, and checks only when what it read is what was saved. A publish left unfinished is
+as Save does, which never replaces a file that another program saved since it was opened here,
+reads the list and the files again, and checks the version the save made, only when what it read
+is what was saved. Closing the window while it saves starts nothing. A publish left unfinished is
 "Finish publishing…" in the top bar, and in the window it is the whole story: one sentence of what
 happened, "Finish publishing" as its button, "Take it back" and Close, and the failure that left it
 under Details. Each state has one button that goes on, and a scene of its own in `e2e/scenes.ts`, pictured in both modes. Below the drafts are the callers that the version

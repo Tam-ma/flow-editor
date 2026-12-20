@@ -309,10 +309,12 @@ function runOf(attempt: Attempt, deploys: Deploys): Run | undefined {
 
 /**
  * A deploy of Lite is in its store before the gateway has read it: the run that says so waits for
- * that, and the version is in use when such a run has ended well.
+ * that, and the version is in use when such a run has ended well. Only the run of that very attempt
+ * says so, by its id and its attempt.
  */
-function inGateway(own: Run | null | undefined, attempt: Attempt, deploys: Deploys): Where {
-  const runs = [own, runOf(attempt, deploys)].filter((r) => !!r) as Run[];
+function inGateway(attempt: Attempt, deploys: Deploys): Where {
+  const run = runOf(attempt, deploys);
+  const runs = run ? [run] : [];
   if (runs.some((r) => ended(r) && r.conclusion === "success")) return { at: "active" };
   const now = runs.find((r) => !ended(r));
   const link = (r: Run | undefined) => (r?.id === undefined ? {} : { run: r.id });
@@ -350,7 +352,7 @@ function whereOf(
   // Only the run of the deploy that put it there says whether the gateway has read it.
   if (using) {
     if (product !== "lite") return { at: "active" };
-    return inGateway(using.commit === commit ? run : undefined, using, deploys);
+    return inGateway(using, deploys);
   }
   if (!run) {
     const merged = Date.parse(pull?.mergedAt ?? "");

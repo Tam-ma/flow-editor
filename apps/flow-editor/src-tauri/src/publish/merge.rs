@@ -557,19 +557,21 @@ impl Look<'_> {
         }
     }
 
-    /// Whether it has ended on GitHub, as `over` tells. Merged from another commit than this app
-    /// sent, it is published only when main got the very files that were reviewed.
+    /// Whether it has ended on GitHub, as `over` tells. Merged, it is published only when its
+    /// merge is in main and has the very files that were reviewed, whoever merged it from where.
     fn ended(&mut self, shell: &Shell, seen: &Request) -> Result<Option<Stage>, End> {
         let stage = over(&mut self.merge, seen);
         let Some(Stage::Merged { merged }) = &stage else {
             return Ok(stage);
         };
-        let sent = [Some(&self.merge.commit), self.merge.next.as_ref()];
-        if sent.contains(&Some(&seen.head)) {
-            return Ok(stage);
-        }
         let copy = self.copy(shell)?;
-        copy.main(false)?;
+        let main = copy.main(false)?;
+        let all = copy.git("git", &["rev-list", &main])?;
+        if !all.lines().any(|c| c == merged) {
+            return Ok(Some(ends(
+                "GitHub says it was merged, and main does not have that merge, so it is not published",
+            )));
+        }
         for (path, sha256) in self.merge.want() {
             let there = ["ls-tree", "--name-only", merged, "--", path];
             if copy.git("git", &there)?.is_empty()
@@ -779,6 +781,12 @@ const BY_ANOTHER: &str = "it was merged on GitHub by somebody else, with other c
 /// Whether it has ended on GitHub, or is not what was sent any more.
 fn over(merge: &mut Merge, seen: &Request) -> Option<Stage> {
     if let Some(merged) = &seen.merged {
+        if seen.base != "main" {
+            return Some(ends(format!(
+                "it was merged on GitHub into {}, not into main, so it is not published",
+                seen.base
+            )));
+        }
         return Some(Stage::Merged {
             merged: merged.clone(),
         });

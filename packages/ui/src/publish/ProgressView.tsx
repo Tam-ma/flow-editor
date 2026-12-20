@@ -1,4 +1,5 @@
 import type { PublishHost } from "./host.ts";
+import { Details } from "./parts.tsx";
 import {
   CHANNELS,
   type ChannelStatus,
@@ -177,8 +178,9 @@ export function ProgressView(props: { looked: Looked; host: PublishHost }) {
     <div className="publish-progress">
       {error ? (
         <div className="error-note" role="alert">
-          {error}
+          Where it is could not be asked of GitHub.
           {progress ? ` What follows is from ${at?.toLocaleTimeString()}.` : null}
+          <Details>{error}</Details>
         </div>
       ) : null}
       {!progress ? (

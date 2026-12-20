@@ -270,7 +270,7 @@ impl Job {
                     }
                 };
                 // Another editor may have found something in these files meanwhile.
-                if let Some(review) = self.past.lock().unwrap().again(&plan.review, flows) {
+                if let Some(review) = self.past.lock().unwrap().again(&plan.review, Some(flows)) {
                     plan.review = review;
                     plan.body = words.with(&plan.review, &Answers::default());
                     continue;
@@ -379,6 +379,17 @@ impl Job {
             Finish::Open => {
                 // A no leaves it as it was: noted, and to be finished another time.
                 self.ask(&send.plan)?;
+                // What was said yes to is still all that is known of these files: no other editor
+                // found more in them since, and nothing that was found was damaged.
+                if self
+                    .past
+                    .lock()
+                    .unwrap()
+                    .again(&send.plan.review, None)
+                    .is_some()
+                {
+                    return Err(STALE.into());
+                }
                 self.stop.too_late()?;
                 match there {
                     // It is there already, and is only to be merged.
@@ -408,6 +419,10 @@ fn unedited(setup: &Setup, flows: &[Flow]) -> Result<(), End> {
     }
     Ok(())
 }
+
+const STALE: &str = "something was found in these files since it was said yes to, or what was \
+                     found was damaged on this computer. Take it back, and publish it again, with \
+                     a new review";
 
 fn not_ours(pull: &Pull) -> String {
     format!(

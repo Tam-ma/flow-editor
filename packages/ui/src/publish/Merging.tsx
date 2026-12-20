@@ -151,6 +151,29 @@ export function Merging(props: {
       Close
     </button>
   );
+  // A record that cannot be read says nothing that could be published again: it can be forgotten.
+  if (merge.stage === "stopped" && !merge.commit) {
+    return (
+      <>
+        <div className="error-note" role="alert" data-testid="stopped">
+          <strong>The record of this publish on this computer is damaged,</strong> so it is not
+          merged by itself. Its pull request may still be open on GitHub.
+        </div>
+        <Details>
+          <p>{sentence(merge.why)}</p>
+          <button type="button" className="link" onClick={onGitHub}>
+            #{pull}
+          </button>
+        </Details>
+        <div className="dialog-actions">
+          {close}
+          <button type="button" className="primary" onClick={() => tell("forget")}>
+            Forget this record
+          </button>
+        </div>
+      </>
+    );
+  }
   if (merge.stage === "stopped") {
     return (
       <>

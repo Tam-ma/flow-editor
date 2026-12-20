@@ -1,5 +1,5 @@
 /** What to publish, the words for it, and who reviews it. */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { failure, type Host } from "../host.ts";
 import { type Choice, readChoices, requestOf, UNSAVED, useChoices } from "./candidates.ts";
 import type { PublishInfo, ReviewAgent } from "./host.ts";
@@ -22,11 +22,21 @@ export interface Changelog {
 }
 
 /** The flow that is open, which is saved before it is checked, so that the check sees it. */
+/** A version as it was saved. */
+export interface Saved {
+  id: string;
+  version: string;
+  file: string;
+}
+
 export interface OpenFlow {
   /** It has changes that are not saved. */
   unsaved: boolean;
-  /** Saves it as Save does; whether nothing is left unsaved then. */
-  save(): Promise<boolean>;
+  /**
+   * Saves it as Save does: the version it was saved as, which the save may have raised, or null
+   * when something is left unsaved.
+   */
+  save(): Promise<Saved | null>;
   /** Whether a text is the one it was last saved as, with nothing changed since. */
   isSaved(text: string): boolean;
 }
@@ -45,8 +55,18 @@ export function Draft(props: {
   const { host, session, from, open, changelog, own } = props;
   const read = useChoices(from, open.id, open.version);
   /** As they were read again when the check was asked for. */
-  const [fresh, setFresh] = useState<Choice[] | null>(null);
-  const choices = fresh ?? read;
+  /** As they were read again when the check was asked for: for that list and that flow only. */
+  const [fresh, setFresh] = useState<{ of: unknown; target: string; all: Choice[] } | null>(null);
+  const target = `${open.id} ${open.version}`;
+  const choices = fresh?.of === from.listing && fresh.target === target ? fresh.all : read;
+  /** The check asked for last: closing the dialog, or asking again, leaves an earlier one. */
+  const attempt = useRef(0);
+  useEffect(
+    () => () => {
+      attempt.current++;
+    },
+    [],
+  );
   // The note is the flow's changelog when the note was read from just that field of just that
   // flow or playbook; it is decided once, so that it does not come and go while both are written.
   const first = choices?.[0];
@@ -121,28 +141,42 @@ export function Draft(props: {
    * is saved, and nothing else.
    */
   const start = async () => {
+    const my = ++attempt.current;
+    const live = () => attempt.current === my;
     setSaving(true);
     setUnsaved(null);
     let now: Choice[];
     try {
-      if (own?.unsaved && !(await own.save())) {
-        setUnsaved("It was not saved, so nothing was checked. Save it, and check it again.");
-        return;
+      let at: Saved = { id: open.id, version: open.version, file: open.file };
+      if (own?.unsaved) {
+        const saved = await own.save();
+        if (!live()) return;
+        if (!saved) {
+          setUnsaved("It was not saved, so nothing was checked. Save it, and check it again.");
+          return;
+        }
+        at = saved;
       }
-      const all = await readChoices(from, open.id, open.version);
-      setFresh(all);
+      // Read again as the checkout is now: the save may have made another version.
+      const listing = await host.listFlows(from.source.id);
+      if (!live()) return;
+      const all = await readChoices({ ...from, listing }, at.id, at.version);
+      if (!live()) return;
+      setFresh({ of: from.listing, target, all });
       const byFile = new Map(all.map((c) => [c.file, c]));
-      const again = chosen.map((c) => byFile.get(c.file));
-      const mine = again.find((c) => c?.file === open.file);
-      if (again.some((c) => !c || c.problems.length) || (own && mine && !own.isSaved(mine.text))) {
+      const mine = byFile.get(at.file);
+      const rest = chosen.slice(1).map((c) => byFile.get(c.file));
+      const bad = (c: Choice | undefined) => !c || c.problems.length > 0;
+      if (!mine || bad(mine) || rest.some(bad) || (own && !own.isSaved(mine.text))) {
         setUnsaved("It changed while it was saved, so nothing was checked. Check it again.");
         return;
       }
-      now = again as Choice[];
+      now = [mine, ...(rest as Choice[])];
     } finally {
-      setSaving(false);
+      if (live()) setSaving(false);
     }
-    const sent = now.map((c) => ({ ...c, note: noteOf(c).trim() }));
+    // What was written for the open flow is for the version it was saved as.
+    const sent = now.map((c, i) => ({ ...c, note: noteOf(i === 0 && main ? main : c).trim() }));
     const request = requestOf(host, from.source, summary.trim(), sent).then((r) =>
       // Another one than the host would take.
       agent && agent.id !== before?.id && (picked || before) ? { ...r, agent: agent.id } : r,
@@ -151,6 +185,7 @@ export function Draft(props: {
       ...{ folder, id, version, file, note, changes, text },
       ...(title ? { title } : {}),
     }));
+    if (!live()) return;
     void session.start(from.listing.place.checkout, request, versions, from.source.id);
   };
   const noteField = (c: Choice, label: string) => (
@@ -280,7 +315,14 @@ export function Draft(props: {
         onPull={(number) => void host.publisher.open("pull", number).catch(() => {})}
       />
       <div className="dialog-actions">
-        <button type="button" onClick={props.onClose}>
+        <button
+          type="button"
+          onClick={() => {
+            // A check that is still being saved for is not started any more.
+            attempt.current++;
+            props.onClose();
+          }}
+        >
           Cancel
         </button>
         <button type="submit" className="primary" disabled={!ready} data-testid="publish-check">

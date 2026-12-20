@@ -958,6 +958,16 @@ export function App(props: {
       const checked = await checkVersion(s, to);
       if (at !== epoch.current || checked === "refused") return;
       if (checked === "raised" || checked === "settled") return saveNow(s, times);
+      // What is replaced is what this editor saved or opened last: nobody else's, whenever it is
+      // asked again.
+      const there =
+        moved || state.isNew ? null : checked.seen?.files.find((f) => f.file === s.file);
+      if (there && there.text !== null && !s.store.hasSaved(there.text)) {
+        error(
+          `Not saved: ${to.id} ${to.version} was saved by another program since it was opened here. Your changes are still here: export them, and open the flow again to see the other ones`,
+        );
+        return;
+      }
       const again = async () => {
         if (times > 0) return saveNow(s, times - 1);
         error(`Not saved: the folder of ${to.id} keeps changing. Try again when it is still`);
@@ -1573,7 +1583,9 @@ export function App(props: {
         unsaved: !!now?.dirty,
         save: async () => {
           await save();
-          return sessions.current.get(open.path) === open && !open.store.getState().dirty;
+          // The save may have made another version of it, or put it in another file.
+          if (sessions.current.get(open.path) !== open || open.store.getState().dirty) return null;
+          return { id: open.flowId, version: open.version, file: open.file };
         },
         isSaved: (text: string) => !open.store.getState().dirty && open.store.hasSaved(text),
       }

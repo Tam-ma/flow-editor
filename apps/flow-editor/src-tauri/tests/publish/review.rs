@@ -902,7 +902,8 @@ fn what_must_be_fixed_is_still_there_after_a_restart() {
     ] {
         fs::write(&file, &bad).unwrap();
         let (job, plan) = w.asked();
-        let why = plan.review.why.clone().unwrap_or_default();
+        // What the agent found is shown, and nothing goes out with it.
+        let why = plan.review.history.clone().unwrap_or_default();
         assert!(why.contains("again"), "{bad}: {:?}", plan.review);
         assert!(w
             .publisher
@@ -916,7 +917,11 @@ fn what_must_be_fixed_is_still_there_after_a_restart() {
         ) else {
             panic!()
         };
-        assert_eq!(plan.review.why, None, "{bad}");
+        assert_eq!(
+            (&plan.review.why, &plan.review.history),
+            (&None, &None),
+            "{bad}"
+        );
         stop(&w, job);
     }
 }
@@ -1068,7 +1073,7 @@ fn a_damaged_note_of_findings_is_kept_aside_each_time_and_a_review_is_needed() {
     for (i, bad) in ["{ one", "{ two"].into_iter().enumerate() {
         fs::write(dir.join("findings.json"), bad).unwrap();
         let (job, plan) = w.asked();
-        assert!(plan.review.why.unwrap_or_default().contains("again"));
+        assert!(plan.review.history.unwrap_or_default().contains("again"));
         // Each damaged note is kept, under a name of its own: none is lost or written over.
         assert_eq!(aside().len(), i + 1);
         assert!(aside().contains(&bad.to_owned()));
@@ -1211,5 +1216,7 @@ fn finishing_a_publish_asks_for_a_new_one_when_something_was_found_since() {
         panic!("{state:?}")
     };
     assert!(message.contains("publish it again"), "{message}");
-    assert!(!a.gh("opened").exists());
+    // No pull request was opened, so there is nothing to merge.
+    assert!(a.publisher.merges().is_empty());
+    assert_eq!(a.publisher.unfinished().len(), 1);
 }

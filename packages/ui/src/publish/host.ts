@@ -89,6 +89,11 @@ export interface PublishReview {
   findings: ReviewFinding[];
   /** What an earlier review found, and this one no longer, in a file that has changed since. */
   fixed: ReviewFinding[];
+  /**
+   * Why nothing goes out with it, whatever is said, until it is reviewed again: what earlier
+   * reviews found could not be read.
+   */
+  history?: string | null;
 }
 
 /** What the person says of the review with their yes. */
