@@ -4,7 +4,7 @@ import {
   type SourceId,
   supportedKinds,
 } from "@flow-editor/core";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { GraphView } from "./components/GraphView.tsx";
 import { Inspector } from "./components/Inspector.tsx";
 import { IssuesPanel } from "./components/IssuesPanel.tsx";
@@ -102,8 +102,13 @@ function saveTarget(s: Session): { id: string; version: string; moved: boolean }
 }
 
 /** The whole window: sources and flows, the flow's graph and JSON, the inspector and issues. */
-export function App(props: { host: Host; initialTab?: Tab }) {
-  const { host } = props;
+export function App(props: {
+  host: Host;
+  initialTab?: Tab;
+  /** Called once the window is drawn with the loaded settings. */
+  onReady?: () => void;
+}) {
+  const { host, onReady } = props;
   const [sourceId] = useState<SourceId>("desktop");
   const source = SOURCES.find((s) => s.id === sourceId) ?? SOURCES[0]!;
   const catalog = source.catalog!;
@@ -188,6 +193,11 @@ export function App(props: { host: Host; initialTab?: Tab }) {
     host.loadSettings().then(setSettings, (e) => error(`Could not load settings: ${failure(e)}`));
   }, [host, error]);
 
+  const ready = settings !== null;
+  useEffect(() => {
+    if (ready) onReady?.();
+  }, [ready, onReady]);
+
   // biome-ignore lint/correctness/useExhaustiveDependencies: listTick asks for a fresh list
   useEffect(() => {
     void refresh();
@@ -264,8 +274,9 @@ export function App(props: { host: Host; initialTab?: Tab }) {
     [entries, openVersion],
   );
 
-  // Rerender the list when any open flow changes (its unsaved dot).
-  useEffect(() => {
+  // Rerender when any open flow changes (its unsaved dot, the Save button). A layout effect, so
+  // no edit can land between drawing a flow just opened and listening to it.
+  useLayoutEffect(() => {
     const offs = [...sessions.current.values()].map((s) =>
       s.store.subscribe(() => bump((n) => n + 1)),
     );
