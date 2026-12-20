@@ -24,6 +24,14 @@ const flow = (id: string, stages: object[]) => ({
   stages,
 });
 
+/** Draws the window in a font with wide letters, such as Linux may have. */
+export const wideLetters = (page: Page) =>
+  page.addInitScript(() => {
+    document.addEventListener("readystatechange", () =>
+      document.documentElement.style.setProperty("--sans", "Verdana, 'DejaVu Sans', sans-serif"),
+    );
+  });
+
 /** One branch with 14 cases, so that its ports crowd the step's edge. */
 export const crowded = flow("sample.crowded", [
   {
@@ -76,6 +84,25 @@ export const wordy = flow("sample.wordy", [
   { kind: "loop", stage_id: "again", body: "after", max_iterations: 3, next: "end" },
   wait("after", "end"),
 ]);
+
+/** Two versions of a branch: one of its conditions changed, and the long one beside it did not. */
+export const keptRoute = [0, 9].map((least, i) => ({
+  ...flow("sample.kept", [
+    wait("scan", "pick"),
+    {
+      kind: "branch",
+      stage_id: "pick",
+      cases: [
+        { when: "steps.scan.output.oldest_days > 30", goto: "archive" },
+        { when: `steps.scan.output.count > ${least}`, goto: "tidy" },
+      ],
+      else: "end",
+    },
+    wait("archive", "end"),
+    wait("tidy", "end"),
+  ]),
+  version: `1.${i}.0`,
+}));
 
 /** Adds the flows to the in-memory checkout and reads it again. */
 export async function seed(page: Page, ...flows: { id: string; version: string }[]) {

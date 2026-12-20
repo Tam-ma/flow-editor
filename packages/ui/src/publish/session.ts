@@ -3,11 +3,14 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { failure } from "../host.ts";
 import type {
   DeployAnswer,
+  MergeOrder,
   PublishFailure,
   PublishHost,
+  PublishMerge,
   PublishPlan,
   PublishRequest,
   PublishState,
+  ReviewAnswers,
 } from "./host.ts";
 import {
   type PublishedVersion,
@@ -29,6 +32,8 @@ export interface PublishJob {
 
 /** How long to wait between two looks at what the host is doing. */
 const PAUSE_MS = 500;
+/** And at what it knows of the merges: it asks GitHub in its own time. */
+const MERGES_MS = 2000;
 
 const failed = (message: string): PublishFailure => ({
   state: "failed",
@@ -53,6 +58,8 @@ export class PublishSession {
   private job: (PublishJob & { id: number | null }) | null = null;
   /** What earlier publishes left in the repository. */
   private left: PublishPlan[] = [];
+  /** What was published, and how far each has come. */
+  private merges: PublishMerge[] = [];
   private readonly listeners = new Set<() => void>();
 
   constructor(readonly host: PublishHost) {}
@@ -65,6 +72,7 @@ export class PublishSession {
   };
   readonly getState = (): PublishJob | null => this.job;
   readonly getLeft = (): PublishPlan[] => this.left;
+  readonly getMerges = (): PublishMerge[] => this.merges;
 
   private tellAll() {
     for (const f of this.listeners) f();
@@ -81,14 +89,40 @@ export class PublishSession {
     this.tellAll();
   }
 
+  /** Asks the host how far the merges have come; it goes on with them by itself. */
+  async lookAtMerges() {
+    try {
+      this.merges = await this.host.merges();
+    } catch {
+      return;
+    }
+    this.tellAll();
+  }
+
+  /** Why the host did not take it, or null. */
+  async tellMerge(pull: number, how: MergeOrder): Promise<string | null> {
+    let refused: string | null = null;
+    try {
+      await this.host.tellMerge(pull, how);
+    } catch (e) {
+      refused = failure(e);
+    }
+    await this.lookAtMerges();
+    return refused;
+  }
+
   private set(change: Partial<PublishJob & { id: number | null }>) {
     if (!this.job) return;
     this.job = { ...this.job, ...change };
     this.tellAll();
   }
 
-  start(checkout: string, request: PublishRequest, versions: PublishedVersion[]) {
-    return this.begin(versions, () => this.host.start(checkout, request));
+  start(
+    checkout: string,
+    request: PublishRequest | Promise<PublishRequest>,
+    versions: PublishedVersion[],
+  ) {
+    return this.begin(versions, async () => this.host.start(checkout, await request));
   }
 
   /** Opens the pull request of what was left, after another yes, or removes its branch. */
@@ -131,7 +165,7 @@ export class PublishSession {
       }
       if (this.job?.id !== id) return;
       this.set({ state });
-      if (isOver(state)) await this.lookForLeft();
+      if (isOver(state)) await Promise.all([this.lookForLeft(), this.lookAtMerges()]);
       if (state.state !== "working") return;
       await new Promise((r) => setTimeout(r, this.host.pauseMs ?? PAUSE_MS));
     }
@@ -150,11 +184,20 @@ export class PublishSession {
     await this.follow(id);
   }
 
-  /** The person's yes to the plan shown. */
-  confirm(): Promise<void> {
+  /** The person's yes to the plan shown, with what they say of its review. */
+  confirm(answers: ReviewAnswers): Promise<void> {
+    return this.reply((id, ask) => this.host.confirm(id, ask, answers));
+  }
+
+  /** Has the plan shown reviewed again, by this agent. */
+  review(agent: string): Promise<void> {
+    return this.reply((id, ask) => this.host.review(id, ask, agent));
+  }
+
+  private reply(what: (id: number, ask: number) => Promise<void>): Promise<void> {
     const state = this.job?.state;
     if (state?.state !== "confirm") return Promise.resolve();
-    return this.tell((id) => this.host.confirm(id, state.plan.ask));
+    return this.tell((id) => what(id, state.plan.ask));
   }
 
   cancel(): Promise<void> {
@@ -179,6 +222,22 @@ export const usePublishJob = (session: PublishSession) =>
 
 export const useLeft = (session: PublishSession) =>
   useSyncExternalStore(session.subscribe, session.getLeft, session.getLeft);
+
+const goesOn = (m: PublishMerge) => m.stage === "waiting" || m.stage === "merging";
+
+/** The merges, looked at again and again while one goes on and this is shown. */
+export function useMerges(session: PublishSession): PublishMerge[] {
+  const merges = useSyncExternalStore(session.subscribe, session.getMerges, session.getMerges);
+  useEffect(() => void session.lookAtMerges(), [session]);
+  const going = merges.some(goesOn);
+  useEffect(() => {
+    if (!going) return;
+    const every = session.host.pauseMs ?? MERGES_MS;
+    const timer = setInterval(() => void session.lookAtMerges(), every);
+    return () => clearInterval(timer);
+  }, [session, going]);
+  return merges;
+}
 
 /** How often GitHub is asked, while something can still change. */
 export const EVERY_MS = { open: 60_000, deploying: 20_000 };

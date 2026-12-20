@@ -29,7 +29,7 @@ import { JsonView } from "./components/JsonView.tsx";
 import { type FlowListItem, type PartAt, Sidebar } from "./components/Sidebar.tsx";
 import { AddStepMenu, TopBar, type VersionChoice } from "./components/TopBar.tsx";
 import { VersionNotes } from "./components/VersionNotes.tsx";
-import { leaveField, useFocusBack, writeField } from "./focus.ts";
+import { leaveField, useFocusBack, useFocusInView, writeField } from "./focus.ts";
 import type { View } from "./geometry.ts";
 import {
   type CheckoutOf,
@@ -318,7 +318,9 @@ export function App(props: {
   const panels = chosenPanels ?? settings?.panels ?? BOTH_OPEN;
   /** The colours as chosen here; as the settings have them until then. */
   const [chosenMode, setChosenMode] = useState<Mode | null>(null);
-  const mode = chosenMode ?? (settings ? (settings.mode ?? "system") : undefined);
+  /** The settings could not be read. */
+  const [unread, setUnread] = useState(false);
+  const mode = chosenMode ?? settings?.mode ?? (settings || unread ? "system" : undefined);
   useMode(mode);
   /** The checkout the source's flows are in. */
   const checkout = listing?.place.checkout;
@@ -384,6 +386,7 @@ export function App(props: {
   const [dialog, setDialog] = useState<ReactNode>(null);
   const asking = question !== null || dupOpen || dialog !== null;
   useFocusBack(asking, "main");
+  useFocusInView();
   const askSeq = useRef(0);
   const ask = useCallback(
     (title: string, body: string, choices: Choice[]) =>
@@ -541,7 +544,10 @@ export function App(props: {
   }, [host, source, sourceId, chosenAny, error]);
 
   useEffect(() => {
-    host.loadSettings().then(setSettings, (e) => error(`Could not load settings: ${failure(e)}`));
+    host.loadSettings().then(setSettings, (e) => {
+      setUnread(true);
+      error(`Could not load settings: ${failure(e)}`);
+    });
   }, [host, error]);
 
   const ready = settings !== null;

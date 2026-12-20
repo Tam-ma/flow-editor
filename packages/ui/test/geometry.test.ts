@@ -160,6 +160,11 @@ describe("keeping a step in the pane", () => {
     expect(keepInside({ x: -600, y: 0, zoom: 1 }, box, 600, 600, 20).x).toBe(-480);
     expect(isInside(v, box, 800, 600)).toBe(true);
     expect(isInside(v, box, 600, 600)).toBe(false);
+    // With room for the ring of the focus around it: a step just in the pane is not enough.
+    expect(isInside(v, box, 720, 600)).toBe(true);
+    expect(isInside(v, box, 720, 600, 5)).toBe(false);
+    expect(isInside(v, box, 725, 600, 5)).toBe(true);
+    expect(isInside({ ...v, y: -96 }, box, 800, 600, 5)).toBe(false);
     // Larger than the pane: its middle is in the middle.
     expect(keepInside(v, box, 100, 600, 20).x).toBe(50 - 610);
   });

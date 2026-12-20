@@ -11,6 +11,9 @@ export function useMode(mode: Mode | undefined): void {
   useLayoutEffect(() => {
     const page = document.documentElement;
     if (!mode) return;
+    // For `public/mode.js`, when this window reads the page again: what the window says then is
+    // what was chosen when it was made.
+    sessionStorage.setItem("mode", mode);
     if (mode !== "system") {
       page.dataset.theme = mode;
       return;

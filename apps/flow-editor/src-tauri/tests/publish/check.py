@@ -18,8 +18,10 @@ from pathlib import Path
 ap = argparse.ArgumentParser()
 ap.add_argument("--json", action="store_true")
 ap.add_argument("--tooling", action="append", default=[])
-a = ap.parse_args()
 root = Path(__file__).resolve().parent.parent
+if (root / "tools/knows-branch").exists():
+    ap.add_argument("--branch")
+a = ap.parse_args()
 
 
 def git(*args, at=root):
@@ -45,6 +47,8 @@ for path in git("ls-files", "-co", "--exclude-standard").split():
         texts += text
         if "REFUSE" in text:
             problems.append(f"{path}: refused, on purpose")
+if getattr(a, "branch", None):
+    problems.append(f"{a.branch} was looked at, on purpose")
 tooling = dict(t.partition("=")[::2] for t in a.tooling)
 layout = json.loads((root / "flows.json").read_text("utf-8"))
 changed = {f["source"] for f in flows if f["state"] == "new"}
