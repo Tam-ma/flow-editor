@@ -51,7 +51,8 @@ function child(node: Node, seg: string): Node | undefined {
 function nodeOf(text: string, pointer: string): Node | undefined {
   let node: Node | undefined;
   try {
-    node = parseTree(text);
+    // A byte order mark counts in the offsets, and the parser does not know it.
+    node = parseTree(text.replace(/^\ufeff/, " "));
   } catch {
     // too deeply nested to read
     return undefined;

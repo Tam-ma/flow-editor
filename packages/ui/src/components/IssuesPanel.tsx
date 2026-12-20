@@ -15,6 +15,8 @@ export function IssuesPanel(props: {
   /** The flows the file holds, when it holds several: each issue says which one it is in. */
   parts?: readonly FilePart[];
   onPick: (issue: LocatedIssue) => void;
+  /** Out of reach, behind a panel that is open over it. */
+  inert?: boolean;
 }) {
   const errors = props.issues.filter((i) => i.severity === "error").length;
   const warnings = props.issues.filter((i) => i.severity === "warning").length;
@@ -23,6 +25,7 @@ export function IssuesPanel(props: {
       className={props.issues.length ? "issues" : "issues none"}
       aria-label="Issues"
       data-testid="issues"
+      inert={props.inert}
     >
       <header className="issues-head">
         <h3>Issues</h3>

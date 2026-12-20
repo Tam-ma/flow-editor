@@ -24,6 +24,7 @@ const rearrangements = new WeakMap<object, { of: object; from: readonly (number 
 const itemPlaces = new WeakMap<object, readonly (number | undefined)[]>();
 /** The members of a container that were typed anew: they are written as they are now. */
 const fresh = new WeakMap<object, Set<string>>();
+const isTyped = (v: object, key: string | number) => fresh.get(v)?.has(String(key)) === true;
 
 const isContainer = (v: unknown): v is object => typeof v === "object" && v !== null;
 const rawOf = (o: Origin, n: Node) => o.text.slice(n.offset, n.offset + n.length);
@@ -104,6 +105,16 @@ export function typedAnew(container: object, key: string | number): void {
   fresh.set(container, typed);
 }
 
+/**
+ * Gives a whole number that a person set the plain spelling, also when the file has the same one
+ * written as a decimal (`2.0`), which would otherwise stay as it was.
+ */
+export function writePlainly(parent: object, key: string): void {
+  const v: unknown = Reflect.get(parent, key);
+  if (!Number.isSafeInteger(v) || writtenNumber(parent, key) === String(v)) return;
+  typedAnew(parent, key);
+}
+
 const same = (a: unknown, b: unknown): boolean => {
   if (!isContainer(a) || !isContainer(b)) return Object.is(a, b);
   if (Array.isArray(a) !== Array.isArray(b)) return false;
@@ -148,18 +159,35 @@ function pairItems(
 }
 
 /**
+ * A whole number too large for JavaScript to hold exactly: it cannot be told from the next one
+ * (9007199254740993 is read as 9007199254740992), so nothing writes it from a form.
+ */
+export function notExact(n: unknown): n is number {
+  return Number.isInteger(n) && !Number.isSafeInteger(n);
+}
+
+const tooLarge = (n: number | string) =>
+  `${n} is too large to write exactly: edit it in the JSON text`;
+
+/**
  * Gives a value that replaces `old` the text of the parts it has in common with it: a form hands
- * back a whole object of which the person changed one field. Throws on a whole number that is
- * new and too large for JavaScript to hold exactly, rather than write another number.
+ * back a whole object of which the person changed one field. Throws on a whole number too large
+ * for JavaScript to hold exactly, rather than write another number: one that is new inside the
+ * value, or the value itself, which nothing tells from the number there.
  */
 export function adoptSource(
   next: unknown,
   old: unknown,
   identify: (item: unknown) => unknown = () => undefined,
 ): void {
+  if (notExact(next)) throw new Error(tooLarge(next as number));
+  adoptInside(next, old, identify);
+}
+
+function adoptInside(next: unknown, old: unknown, identify: (item: unknown) => unknown): void {
   if (typeof next === "number") {
-    if (Number.isInteger(next) && !Number.isSafeInteger(next) && !Object.is(next, old)) {
-      throw new Error(`${next} is too large to write exactly: edit it in the JSON text`);
+    if (notExact(next) && !Object.is(next, old)) {
+      throw new Error(tooLarge(next));
     }
     return;
   }
@@ -183,11 +211,11 @@ export function adoptSource(
         ? moved.from.map((j) => (j === undefined ? undefined : (moved.of as unknown[])[j]))
         : pairItems(next, (from as unknown[] | undefined) ?? [], identify);
     next.forEach((x, i) => {
-      adoptSource(x, pairs[i], identify);
+      adoptInside(x, pairs[i], identify);
     });
   } else {
     for (const [k, x] of Object.entries(next)) {
-      adoptSource(x, from && Object.hasOwn(from, k) ? Reflect.get(from, k) : undefined, identify);
+      adoptInside(x, from && Object.hasOwn(from, k) ? Reflect.get(from, k) : undefined, identify);
     }
   }
 }
@@ -364,6 +392,38 @@ export function writeTracked(doc: unknown): string {
   return text.slice(0, node.offset) + body + text.slice(endOf(node));
 }
 
+/** A value on one line, with the numbers as its file writes them, such as 9007199254740993. */
+export function writtenValue(value: unknown): string {
+  return write(value, { indent: null, unit: "", gap: " " });
+}
+
+/**
+ * Why a JSON text cannot be taken as a value from a form: a whole number in it that JavaScript
+ * cannot hold exactly, and so cannot tell from another, such as 9007199254740993. Undefined when
+ * there is none.
+ */
+export function inexactIn(text: string): string | undefined {
+  // One pass, each character once: texts are passed over, and each number is read whole.
+  const digit = (i: number) =>
+    i < text.length && text.charCodeAt(i) >= 48 && text.charCodeAt(i) <= 57;
+  for (let i = 0; i < text.length; ) {
+    const c = text[i];
+    if (c === '"') {
+      for (i++; i < text.length && text[i] !== '"'; i++) if (text[i] === "\\") i++;
+      i++;
+    } else if (c === "-" || digit(i)) {
+      const start = i;
+      if (c === "-") i++;
+      while (digit(i)) i++;
+      const whole = text[i] !== "." && text[i] !== "e" && text[i] !== "E";
+      while (i < text.length && /[\d.eE+-]/.test(text[i] as string)) i++;
+      const t = text.slice(start, i);
+      if (whole && notExact(Number(t))) return tooLarge(t);
+    } else i++;
+  }
+  return undefined;
+}
+
 /**
  * A number as JSON tells them apart: 1 is not 1.0 (serde reads a whole number and a decimal),
  * 0.70 is 0.7, and whole numbers keep every digit up to 64 bits.
@@ -389,7 +449,28 @@ export function writtenNumber(parent: object, key: string | number): string | un
   if (typeof v !== "number") return undefined;
   const o = originOf(parent);
   const n = o && (Array.isArray(parent) ? o.node.children?.[+key] : members(o.node).get(`${key}`));
-  return spelling(v, o && n && !n.children ? rawOf(o, n) : undefined);
+  return spelling(v, o && n && !n.children && !isTyped(parent, `${key}`) ? rawOf(o, n) : undefined);
+}
+
+/**
+ * The whole numbers in a document that a reader of 64-bit integers does not take as one, each with
+ * its path and its text: `2.0`, `2e0` and `-0` are read as decimals, and so is one that is too
+ * large. JavaScript has them as whole numbers like any other.
+ */
+export function oddIntegers(value: unknown): { path: string[]; written: string }[] {
+  const out: { path: string[]; written: string }[] = [];
+  const visit = (v: object, path: string[]) => {
+    for (const [key, x] of Object.entries(v)) {
+      const at = [...path, key];
+      if (isContainer(x)) visit(x, at);
+      else if (Number.isInteger(x)) {
+        const written = writtenNumber(v, key) as string;
+        if (numberKey(written) !== written) out.push({ path: at, written });
+      }
+    }
+  };
+  if (isContainer(value)) visit(value, []);
+  return out;
 }
 
 /**
@@ -431,7 +512,7 @@ export function canonicalSource(
     const entries = Object.entries(v)
       .filter(([k, x]) => x !== undefined && !skip.includes(k))
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .map(([k, x]) => `${JSON.stringify(k)}:${child(x, at?.get(k))}`);
+      .map(([k, x]) => `${JSON.stringify(k)}:${child(x, isTyped(v, k) ? undefined : at?.get(k))}`);
     return `{${entries.join(",")}}`;
   };
   return visit(value, undefined, omit);

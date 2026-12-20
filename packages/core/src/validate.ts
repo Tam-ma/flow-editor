@@ -41,8 +41,10 @@ const RANK = { error: 0, warning: 1, info: 2 } as const;
 export function validateText<Doc>(
   adapter: SourceAdapter<Doc>,
   text: string,
-  ctx: ValidationContext,
+  given: ValidationContext,
 ): Validation<Doc> {
+  const satisfies = given.satisfies ?? adapter.versions?.satisfies;
+  const ctx: ValidationContext = satisfies ? { ...given, satisfies } : given;
   const parsed = adapter.parse(text);
   if (parsed.doc === null) {
     return { doc: null, graph: null, issues: parsed.issues.map((i) => place(text, i)) };
@@ -51,7 +53,7 @@ export function validateText<Doc>(
   const graph = adapter.toGraph(doc, ctx.catalog);
   const readable = adapter.readsVersion ?? ((v: string) => parseVersion(v) !== null);
   const gate = engineGate(graph, ctx, readable);
-  if (gate?.stop) return { doc, graph, issues: [place(text, gate.issue)] };
+  if (gate?.stop && !ctx.pastEngine) return { doc, graph, issues: [place(text, gate.issue)] };
   const issues: Issue[] = [
     ...parsed.issues,
     ...adapter.validateSource(doc, ctx),
@@ -63,8 +65,8 @@ export function validateText<Doc>(
     // A source that reads versions its own way reports the ones it cannot read itself.
     ...(adapter.readsVersion ? [] : versionRange(graph)),
   ];
-  if (ctx.shipped !== undefined) {
-    const shipped = adapter.parse(ctx.shipped);
+  const shipped = ctx.shipped === undefined ? undefined : adapter.parse(ctx.shipped);
+  if (shipped !== undefined) {
     if (shipped.doc !== null && adapter.checkVersion) {
       issues.push(...adapter.checkVersion(doc, shipped.doc, ctx));
     } else if (shipped.doc !== null) {
@@ -79,6 +81,9 @@ export function validateText<Doc>(
         ),
       );
     }
+  }
+  if (ctx.unpublished?.length && adapter.checkDrafts) {
+    issues.push(...adapter.checkDrafts(doc, shipped?.doc ?? undefined, ctx));
   }
   const located = issues.map((i) => place(text, i));
   located.sort((a, b) => RANK[a.severity] - RANK[b.severity] || (a.line ?? 0) - (b.line ?? 0));
