@@ -28,4 +28,5 @@ pnpm test          # vitest
 pnpm typecheck     # tsc
 pnpm lint          # biome
 pnpm validate <file-or-folder>   # check definitions from the command line
+pnpm validate --source lite [--checkout <tamma-brain>] <pack-file-or-folder>   # Lite packs
 ```

@@ -34,7 +34,7 @@ locally.
 ```
 packages/core            common flow model, every shared check, semver, versioning, diff
 packages/source-desktop  Desktop adapter: format 1 (#947), format 2 stub (#962), catalog stub, edits, runner client
-packages/source-lite     (later) Lite pack adapter
+packages/source-lite     Lite adapter: packs (P1, P2 of tamma-brain), catalog, checks, versions, edits
 packages/source-brain    (later) Elsa adapter
 packages/ui              (PR 2) React views: graph, JSON, inspector, issues, runs, versions, publish
 packages/cli             `flow-editor validate`, used by CI and by publish
@@ -158,11 +158,42 @@ format will be `docs/spec/flow-runner-events.md` in the #963 PR. Lite's runner u
 (`flow_id`, `flow_version`); the editor's runner client maps each source's envelope. The run/debug
 UI builds against a fake runner that speaks this protocol, so it works before #963 lands.
 
-**Lite contract:** see [contracts/lite.md](contracts/lite.md) (tamma-brain P1–P4). It has no `level`, outcomes belong to stage kinds, floors are compiler bounds, and the runner takes no `--project`.
+**Lite contract:** see [contracts/lite.md](contracts/lite.md) (tamma-brain P1–P4). It has no
+`level`, outcomes belong to stage kinds, floors are compiler bounds, and the runner takes no
+`--project`. P1 and P2 are merged. The editor's copies are test fixtures pinned to tamma-brain
+`f6c1de1`; the app and `--checkout` read the checkout's own files.
+
+**How a Lite flow is addressed:**
+
+- The document is the pack file, and edits and writes keep the whole pack. A pack file
+  round-trips byte for byte when nothing changed.
+- Each workflow in the pack is one graph, and its flow id is `<pack_id>/<workflow_id>`.
+- Spawns are calls to `<pack_id>/<child>`, checked against the same pack.
+- Issues are reported for the workflow they are in, plus the pack-level ones (ids, pack
+  version, history).
+
+**What Lite added to core:** all of it is optional and backward-compatible.
+
+- `Floor`: item, character and byte bounds, allowed characters, and "zero means unbounded".
+- `FlowEdge.target`: the source's own target name on a route.
+- `FlowGraph.limitsPointer` and `FlowGraph.cyclesAllowed`.
+- A draft-07 schema engine.
+- `SourceAdapter.checkVersion` and `requiredBump`, which let a source replace the version rules.
+  Lite uses them because its versions allow SemVer pre-releases, and core `parseVersion` stays
+  strict for Desktop.
 
 **CLI:** `flow-editor validate` checks each `<id>/<version>.json` against the highest earlier
 version in the same folder, and sub-flow calls against the definitions it was given; `--engine N`
 checks against a chosen engine, and the report names flows the runtime would turn off.
+`--source lite` takes pack files, and checks each pack against every earlier version of the same
+pack it was given. Three more flags are Lite-only:
+
+- `--base <rev>`: a pack whose bytes are the same at git revision `<rev>` is published, so its
+  own version rules are not checked again.
+- `--checkout <tamma-brain>`: reads the schema and the catalog from that checkout. It also runs
+  tamma-brain's own `tamma-brain-flows validate` and `versions --base <rev>` (`cargo run`), and
+  puts their findings in the report next to the editor's own.
+- `--flows-bin <path>`: runs a built `tamma-brain-flows` instead of `cargo run`.
 
 ## Publish
 
