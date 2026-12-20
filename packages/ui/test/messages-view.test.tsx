@@ -10,7 +10,13 @@ afterEach(cleanup);
 const read = vi.fn();
 const close = vi.fn();
 const messages: Message[] = [
-  { key: "published", level: "info", text: "sample.review 1.2.0 is published", testId: "pub" },
+  {
+    key: "published",
+    level: "info",
+    text: "sample.review 1.2.0 is published",
+    testId: "pub",
+    action: { label: "Make a new version", run: () => {} },
+  },
   {
     key: "save",
     level: "error",
@@ -72,12 +78,22 @@ describe("messages", () => {
     expect(screen.queryAllByTestId("problems-more")).toHaveLength(1);
   });
 
-  it("keeps a note that all went well out of the list: it shows above the work, when first", () => {
+  it("keeps notes with nothing to do out of the list: they show above the work, when first", () => {
     const ok: Message = { key: "folder", level: "ok", text: "Desktop folder: /x", testId: "ok" };
-    render(<MessageBar messages={[messages[2] as Message, ok]} onMore={() => {}} />);
+    const moved: Message = {
+      key: "moved",
+      level: "info",
+      text: "The version is now 1.3.0",
+      testId: "moved",
+    };
+    render(<MessageBar messages={[messages[2] as Message, ok, moved]} onMore={() => {}} />);
     expect(screen.queryByRole("button", { name: /more below/ })).toBeNull();
-    render(<MessageList messages={[messages[2] as Message, ok]} />);
+    render(<MessageList messages={[messages[2] as Message, ok, moved]} />);
     expect(screen.queryByTestId("problems-more")).toBeNull();
     expect(screen.queryByTestId("ok")).toBeNull();
+    expect(screen.queryByTestId("moved")).toBeNull();
+    cleanup();
+    render(<MessageBar messages={[ok]} onMore={() => {}} />);
+    expect(screen.getByTestId("ok").textContent).toContain("Desktop folder: /x");
   });
 });
