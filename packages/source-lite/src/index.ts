@@ -5,6 +5,7 @@ import {
   locate,
   parseJson,
   positionAt,
+  registerPrecompiled,
   type SourceAdapter,
   type ValidationContext,
   validateText,
@@ -12,12 +13,15 @@ import {
 } from "@flow-editor/core";
 import { checkPack } from "./checks.ts";
 import { liteInfo } from "./contract.ts";
+import { liteEditor } from "./editor.ts";
+import { precompiled } from "./generated/validators.ts";
 import { selectWorkflow, toGraph, type WorkflowSelector } from "./graph.ts";
 import type { LitePack } from "./types.ts";
 import { list, obj, str, workflowsOf } from "./types.ts";
 import { checkVersions, packBump, type VersionFinding, workflowBump } from "./versions.ts";
 
 export * from "./contract.ts";
+export { liteEditor } from "./editor.ts";
 export * from "./edits.ts";
 export {
   featuresOf,
@@ -31,6 +35,10 @@ export {
 export * from "./semver.ts";
 export * from "./types.ts";
 export * from "./versions.ts";
+
+// The pinned pack schema, compiled ahead of time: the app's CSP forbids compiling code at run
+// time. A checkout's schema that differs is compiled on first use where that is allowed (Node).
+registerPrecompiled(precompiled);
 
 /** Whether an issue is about workflow `index` or the pack as a whole (not another workflow). */
 function concerns(issue: Issue, index: number | undefined): boolean {
@@ -97,6 +105,7 @@ export function liteAdapter(which: WorkflowSelector): SourceAdapter<LitePack> {
         concerns(i, at),
       );
     },
+    editor: liteEditor(which),
     requiredBump(before, after, catalog) {
       const a = pick(before);
       const b = pick(after);

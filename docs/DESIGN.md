@@ -188,6 +188,17 @@ UI builds against a fake runner that speaks this protocol, so it works before #9
 - `SourceAdapter.checkVersion` and `requiredBump`, which let a source replace the version rules.
   Lite uses them because its versions allow SemVer pre-releases, and core `parseVersion` stays
   strict for Desktop.
+- A draft-07 engine for checking schemas. `pnpm gen:validators` also compiles the pinned Lite
+  schema ahead of time, as it does Desktop's.
+
+**Editing a Lite flow:** `liteAdapter(workflow).editor` is the core `SourceEditor` for one
+workflow:
+
+- Steps are stages, all of kind `action`, and their stage kind is the action.
+- A route slot is `on:<outcome>`, one for each outcome the stage kind routes. Connecting a slot to
+  the end writes `complete`.
+- Duplicating a workflow copies it within the same pack, under a new id, at `1.0.0`.
+- Turning Lite on in the app is a later PR.
 
 **CLI:** `flow-editor validate` checks each `<id>/<version>.json` against the highest earlier
 version in the same folder, and sub-flow calls against the definitions it was given; `--engine N`

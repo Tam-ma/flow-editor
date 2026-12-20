@@ -3,8 +3,6 @@
  * keep every state for undo and redo and re-derive the graph after each edit. Each works on one
  * workflow of the pack, named by its id.
  */
-import { type ActionCatalog, END } from "@flow-editor/core";
-import { liteInfo, pinnedCatalog } from "./contract.ts";
 import {
   type LitePack,
   type LiteStage,
@@ -179,56 +177,4 @@ export function connectRoute(
   }
   stage[field] = clone(target);
   return next;
-}
-
-/** A place a route leaves a stage from: one per outcome its kind routes. */
-export interface LiteRouteSlot {
-  handle: string;
-  kind: "on";
-  label: string;
-  field: RouteField;
-}
-
-/**
- * The edits for one workflow, in the shapes the editor uses for every source: steps are stages,
- * and a route slot is `on:<outcome>`.
- */
-export function liteEdits(wf: string, catalog: ActionCatalog = pinnedCatalog) {
-  const info = liteInfo(catalog);
-  const slots = (doc: LitePack, id: string): LiteRouteSlot[] => {
-    const w = workflowOf(doc, wf);
-    const s = w.stages[indexOf(w, id)] as LiteStage;
-    const kind = info.stageKinds.find((k) => k.id === s.kind);
-    return (kind?.outcomes ?? [])
-      .filter((o) => o.route !== undefined)
-      .map((o) => ({
-        handle: `on:${o.outcome}`,
-        kind: "on" as const,
-        label: o.outcome,
-        field: o.route as RouteField,
-      }));
-  };
-  return {
-    stepIds: (doc: LitePack) => workflowOf(doc, wf).stages.map((s) => s.stage_id),
-    step: (doc: LitePack, id: string) => workflowOf(doc, wf).stages.find((s) => s.stage_id === id),
-    addStep: (doc: LitePack, stage: LiteStage, after: string | null) =>
-      addStage(doc, wf, stage, after),
-    removeStep: (doc: LitePack, id: string) => removeStage(doc, wf, id),
-    moveStep: (doc: LitePack, id: string, to: number) => moveStage(doc, wf, id, to),
-    renameStep: (doc: LitePack, id: string, to: string) => renameStage(doc, wf, id, to),
-    setStepField: (doc: LitePack, id: string, path: string[], value: unknown) =>
-      setStageField(doc, wf, id, path, value),
-    setField: (doc: LitePack, path: string[], value: unknown) =>
-      setWorkflowField(doc, wf, path, value),
-    routeSlots: slots,
-    /** Routes slot `handle` of stage `from` to stage `to`, or to {@link END} (complete). */
-    connect(doc: LitePack, from: string, handle: string, to: string): LitePack {
-      const slot = slots(doc, from).find((s) => s.handle === handle);
-      if (!slot) {
-        const kind = workflowOf(doc, wf).stages.find((s) => s.stage_id === from)?.kind;
-        throw new Error(`a ${kind} stage has no route ${handle}`);
-      }
-      return connectRoute(doc, wf, from, slot.field, to === END ? "complete" : { goto: to });
-    },
-  };
 }

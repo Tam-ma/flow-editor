@@ -150,6 +150,9 @@ fixtures come from `f6c1de1` (see `packages/source-lite/contract/README.md`).
   - a recursive spawn without `on_depth_limit`, and spawn depth;
   - bounds, and which outcomes each stage kind routes;
   - the engine.
+- **Edits:** the core `SourceEditor` for one workflow, as pure functions on the pack. It can add,
+  remove, move and rename stages, set stage and workflow fields, route an outcome, and duplicate
+  a workflow.
 - **Versions:** a source hook checks the required bump and version rules as `versions` does,
   against the earlier versions the editor is given.
 - **Authority:** `flow-editor validate --source lite --checkout <tamma-brain>` also runs
