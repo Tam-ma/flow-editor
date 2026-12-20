@@ -70,6 +70,29 @@ describe("messages", () => {
     expect(screen.queryByTestId("note")).toBeNull();
   });
 
+  it("counts its rows of messages too, and keeps to its height when there are only those", () => {
+    const warn = (n: number): Message => ({ key: `w${n}`, level: "warn", text: `Misplaced ${n}` });
+    render(
+      <IssuesPanel
+        issues={[]}
+        graph={null}
+        stale={false}
+        messages={[
+          messages[1] as Message,
+          warn(1),
+          warn(2),
+          warn(3),
+          { ...warn(4), level: "error" },
+        ]}
+        onPick={() => {}}
+      />,
+    );
+    const panel = screen.getByTestId("issues");
+    expect(panel.className).toBe("issues messages-only");
+    expect(screen.getByTestId("issue-counts").textContent).toBe("1 error · 3 warnings");
+    expect(screen.queryByText("No problems: every check passes.")).toBeNull();
+  });
+
   it("has a list of its own where no flow is open", () => {
     render(<MessageList messages={messages} />);
     expect(screen.getAllByTestId(/^(rules|pub)$/)).toHaveLength(2);
