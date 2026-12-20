@@ -1,0 +1,644 @@
+{
+  "$schema": "../../schema/brain-flow.schema.json",
+  "definitionId": "sample-build",
+  "name": "Sample Build",
+  "description": "A made-up flow with every construct the editor draws",
+  "version": 1,
+  "requires": {
+    "engine": ">=1",
+    "flows": {
+      "sample-check": "^1.0.0"
+    }
+  },
+  "customProperties": {
+    "tamma:flowVersion": "1.0.0",
+    "tamma:pools": [
+      "desktop"
+    ]
+  },
+  "variables": [
+    {
+      "id": "stateVariable",
+      "name": "State",
+      "typeName": "String",
+      "isArray": false,
+      "value": "",
+      "storageDriverTypeName": "Elsa.Workflows.WorkflowInstanceStorageDriver, Elsa.Workflows.Core"
+    },
+    {
+      "id": "taskVariable",
+      "name": "Task",
+      "typeName": "String",
+      "isArray": false,
+      "value": "",
+      "storageDriverTypeName": "Elsa.Workflows.WorkflowInstanceStorageDriver, Elsa.Workflows.Core"
+    },
+    {
+      "id": "resultVariable",
+      "name": "Result",
+      "typeName": "String",
+      "isArray": false,
+      "value": "",
+      "storageDriverTypeName": "Elsa.Workflows.WorkflowInstanceStorageDriver, Elsa.Workflows.Core"
+    },
+    {
+      "id": "questionVariable",
+      "name": "Question",
+      "typeName": "String",
+      "isArray": false,
+      "value": "",
+      "storageDriverTypeName": "Elsa.Workflows.WorkflowInstanceStorageDriver, Elsa.Workflows.Core"
+    },
+    {
+      "id": "answerVariable",
+      "name": "Answer",
+      "typeName": "String",
+      "isArray": false,
+      "value": "",
+      "storageDriverTypeName": "Elsa.Workflows.WorkflowInstanceStorageDriver, Elsa.Workflows.Core"
+    }
+  ],
+  "inputs": [],
+  "outputs": [],
+  "outcomes": [],
+  "options": {
+    "autoUpdateConsumingWorkflows": false
+  },
+  "root": {
+    "id": "BuildChart",
+    "nodeId": "Workflow1:BuildChart",
+    "name": "Sample Build",
+    "type": "Elsa.Flowchart",
+    "version": 1,
+    "customProperties": {},
+    "metadata": {},
+    "activities": [
+      {
+        "maxSteps": {
+          "typeName": "Int32",
+          "expression": {
+            "type": "Literal",
+            "value": 30
+          }
+        },
+        "maxRounds": {
+          "typeName": "Int32",
+          "expression": {
+            "type": "Literal",
+            "value": 3
+          }
+        },
+        "maxProbes": {
+          "typeName": "Int32",
+          "expression": {
+            "type": "Literal",
+            "value": -1
+          }
+        },
+        "waitSeconds": {
+          "typeName": "Int32",
+          "expression": {
+            "type": "Literal",
+            "value": -1
+          }
+        },
+        "retriesJson": {
+          "typeName": "String",
+          "expression": {
+            "type": "Literal",
+            "value": "{\"compile\":2,\"test\":1}"
+          }
+        },
+        "dryRun": {
+          "typeName": "Boolean",
+          "expression": {
+            "type": "Literal",
+            "value": false
+          }
+        },
+        "stateJson": {
+          "typeName": "String",
+          "memoryReference": {
+            "id": "stateVariable"
+          }
+        },
+        "id": "Begin",
+        "nodeId": "Workflow1:BuildChart:Begin",
+        "name": "Begin",
+        "type": "Sample.StartActivity",
+        "version": 1,
+        "customProperties": {},
+        "metadata": {
+          "designer": {
+            "position": {
+              "x": 0,
+              "y": 0
+            }
+          }
+        }
+      },
+      {
+        "stateJson": {
+          "typeName": "String",
+          "expression": {
+            "type": "Variable",
+            "value": {
+              "id": "stateVariable",
+              "name": "State",
+              "typeName": "String",
+              "value": "",
+              "storageDriverTypeName": "Elsa.Workflows.WorkflowInstanceStorageDriver, Elsa.Workflows.Core"
+            }
+          }
+        },
+        "taskJson": {
+          "typeName": "String",
+          "memoryReference": {
+            "id": "taskVariable"
+          }
+        },
+        "question": {
+          "typeName": "String",
+          "memoryReference": {
+            "id": "questionVariable"
+          }
+        },
+        "id": "Pick",
+        "nodeId": "Workflow1:BuildChart:Pick",
+        "name": "Pick the next task",
+        "type": "Sample.PickActivity",
+        "version": 1,
+        "customProperties": {},
+        "metadata": {
+          "designer": {
+            "position": {
+              "x": 200,
+              "y": 0
+            }
+          }
+        }
+      },
+      {
+        "taskJson": {
+          "typeName": "String",
+          "expression": {
+            "type": "Variable",
+            "value": {
+              "id": "taskVariable",
+              "name": "Task",
+              "typeName": "String",
+              "value": "",
+              "storageDriverTypeName": "Elsa.Workflows.WorkflowInstanceStorageDriver, Elsa.Workflows.Core"
+            }
+          }
+        },
+        "strict": {
+          "typeName": "Boolean",
+          "expression": {
+            "type": "Literal",
+            "value": true
+          }
+        },
+        "resultJson": {
+          "typeName": "String",
+          "memoryReference": {
+            "id": "resultVariable"
+          }
+        },
+        "id": "RunTask",
+        "nodeId": "Workflow1:BuildChart:RunTask",
+        "name": "Run the task",
+        "type": "Sample.RunActivity",
+        "version": 1,
+        "customProperties": {},
+        "metadata": {}
+      },
+      {
+        "question": {
+          "typeName": "String",
+          "expression": {
+            "type": "Variable",
+            "value": {
+              "id": "questionVariable",
+              "name": "Question",
+              "typeName": "String",
+              "value": "",
+              "storageDriverTypeName": "Elsa.Workflows.WorkflowInstanceStorageDriver, Elsa.Workflows.Core"
+            }
+          }
+        },
+        "timeoutSeconds": {
+          "typeName": "Int32",
+          "expression": {
+            "type": "Literal",
+            "value": 3600
+          }
+        },
+        "answer": {
+          "typeName": "String",
+          "memoryReference": {
+            "id": "answerVariable"
+          }
+        },
+        "id": "AskPerson",
+        "nodeId": "Workflow1:BuildChart:AskPerson",
+        "name": "Ask a person",
+        "type": "Sample.AskActivity",
+        "version": 1,
+        "customProperties": {},
+        "metadata": {}
+      },
+      {
+        "stateJson": {
+          "typeName": "String",
+          "expression": {
+            "type": "Variable",
+            "value": {
+              "id": "stateVariable",
+              "name": "State",
+              "typeName": "String",
+              "value": "",
+              "storageDriverTypeName": "Elsa.Workflows.WorkflowInstanceStorageDriver, Elsa.Workflows.Core"
+            }
+          }
+        },
+        "resultJson": {
+          "typeName": "String",
+          "expression": {
+            "type": "Variable",
+            "value": {
+              "id": "resultVariable",
+              "name": "Result",
+              "typeName": "String",
+              "value": "",
+              "storageDriverTypeName": "Elsa.Workflows.WorkflowInstanceStorageDriver, Elsa.Workflows.Core"
+            }
+          }
+        },
+        "nextStateJson": {
+          "typeName": "String",
+          "memoryReference": {
+            "id": "stateVariable"
+          }
+        },
+        "id": "Record",
+        "nodeId": "Workflow1:BuildChart:Record",
+        "name": "Record the result",
+        "type": "Sample.RecordActivity",
+        "version": 1,
+        "customProperties": {},
+        "metadata": {}
+      },
+      {
+        "branches": {
+          "typeName": "String[]",
+          "expression": {
+            "type": "Literal",
+            "value": [
+              "docs",
+              "package"
+            ]
+          }
+        },
+        "id": "Split",
+        "nodeId": "Workflow1:BuildChart:Split",
+        "name": "Do both",
+        "type": "Elsa.FlowFork",
+        "version": 1,
+        "customProperties": {},
+        "metadata": {}
+      },
+      {
+        "taskJson": {
+          "typeName": "String",
+          "expression": {
+            "type": "Literal",
+            "value": "docs"
+          }
+        },
+        "strict": {
+          "typeName": "Boolean",
+          "expression": {
+            "type": "Literal"
+          }
+        },
+        "resultJson": null,
+        "id": "WriteDocs",
+        "nodeId": "Workflow1:BuildChart:WriteDocs",
+        "name": "Write the docs",
+        "type": "Sample.RunActivity",
+        "version": 1,
+        "customProperties": {},
+        "metadata": {}
+      },
+      {
+        "taskJson": {
+          "typeName": "String",
+          "expression": {
+            "type": "Literal",
+            "value": "package"
+          }
+        },
+        "strict": {
+          "typeName": "Boolean",
+          "expression": {
+            "type": "Literal",
+            "value": false
+          }
+        },
+        "resultJson": null,
+        "id": "MakePackage",
+        "nodeId": "Workflow1:BuildChart:MakePackage",
+        "name": "Make the package",
+        "type": "Sample.RunActivity",
+        "version": 1,
+        "customProperties": {},
+        "metadata": {}
+      },
+      {
+        "mode": {
+          "typeName": "FlowJoinMode",
+          "expression": {
+            "type": "Literal",
+            "value": "WaitAllActive"
+          }
+        },
+        "id": "Meet",
+        "nodeId": "Workflow1:BuildChart:Meet",
+        "name": "Both are done",
+        "type": "Elsa.FlowJoin",
+        "version": 1,
+        "customProperties": {},
+        "metadata": {}
+      },
+      {
+        "workflowDefinitionId": {
+          "typeName": "String",
+          "expression": {
+            "type": "Literal",
+            "value": "sample-check"
+          }
+        },
+        "waitForCompletion": {
+          "typeName": "Boolean",
+          "expression": {
+            "type": "Literal",
+            "value": true
+          }
+        },
+        "id": "CheckIt",
+        "nodeId": "Workflow1:BuildChart:CheckIt",
+        "name": "Check the package",
+        "type": "Elsa.DispatchWorkflow",
+        "version": 1,
+        "customProperties": {},
+        "metadata": {}
+      },
+      {
+        "stateJson": {
+          "typeName": "String",
+          "expression": {
+            "type": "Variable",
+            "value": {
+              "id": "stateVariable",
+              "name": "State",
+              "typeName": "String",
+              "value": "",
+              "storageDriverTypeName": "Elsa.Workflows.WorkflowInstanceStorageDriver, Elsa.Workflows.Core"
+            }
+          }
+        },
+        "id": "Report",
+        "nodeId": "Workflow1:BuildChart:Report",
+        "name": "Report",
+        "type": "Sample.ReportActivity",
+        "version": 1,
+        "customProperties": {},
+        "metadata": {}
+      },
+      {
+        "id": "End",
+        "nodeId": "Workflow1:BuildChart:End",
+        "name": "End",
+        "type": "Elsa.Finish",
+        "version": 1,
+        "customProperties": {},
+        "metadata": {}
+      }
+    ],
+    "variables": [],
+    "connections": [
+      {
+        "source": {
+          "activity": "Begin"
+        },
+        "target": {
+          "activity": "Pick"
+        },
+        "vertices": []
+      },
+      {
+        "source": {
+          "activity": "Pick",
+          "port": "Run"
+        },
+        "target": {
+          "activity": "RunTask"
+        },
+        "vertices": []
+      },
+      {
+        "source": {
+          "activity": "Pick",
+          "port": "Ask"
+        },
+        "target": {
+          "activity": "AskPerson"
+        },
+        "vertices": []
+      },
+      {
+        "source": {
+          "activity": "Pick",
+          "port": "End"
+        },
+        "target": {
+          "activity": "Split"
+        },
+        "vertices": [
+          {
+            "x": 320.5,
+            "y": 40.0
+          }
+        ]
+      },
+      {
+        "source": {
+          "activity": "RunTask",
+          "port": "Succeeded"
+        },
+        "target": {
+          "activity": "Record"
+        },
+        "vertices": []
+      },
+      {
+        "source": {
+          "activity": "RunTask",
+          "port": "Failed"
+        },
+        "target": {
+          "activity": "Record"
+        },
+        "vertices": []
+      },
+      {
+        "source": {
+          "activity": "RunTask",
+          "port": "Expired"
+        },
+        "target": {
+          "activity": "Record"
+        },
+        "vertices": []
+      },
+      {
+        "source": {
+          "activity": "AskPerson",
+          "port": "Answered"
+        },
+        "target": {
+          "activity": "Record"
+        },
+        "vertices": []
+      },
+      {
+        "source": {
+          "activity": "AskPerson",
+          "port": "Expired"
+        },
+        "target": {
+          "activity": "Record"
+        },
+        "vertices": []
+      },
+      {
+        "source": {
+          "activity": "Record"
+        },
+        "target": {
+          "activity": "Pick"
+        },
+        "vertices": []
+      },
+      {
+        "source": {
+          "activity": "Split",
+          "port": "docs"
+        },
+        "target": {
+          "activity": "WriteDocs"
+        },
+        "vertices": []
+      },
+      {
+        "source": {
+          "activity": "Split",
+          "port": "package"
+        },
+        "target": {
+          "activity": "MakePackage"
+        },
+        "vertices": []
+      },
+      {
+        "source": {
+          "activity": "WriteDocs",
+          "port": "Succeeded"
+        },
+        "target": {
+          "activity": "Meet"
+        },
+        "vertices": []
+      },
+      {
+        "source": {
+          "activity": "WriteDocs",
+          "port": "Failed"
+        },
+        "target": {
+          "activity": "Meet"
+        },
+        "vertices": []
+      },
+      {
+        "source": {
+          "activity": "WriteDocs",
+          "port": "Expired"
+        },
+        "target": {
+          "activity": "Meet"
+        },
+        "vertices": []
+      },
+      {
+        "source": {
+          "activity": "MakePackage",
+          "port": "Succeeded"
+        },
+        "target": {
+          "activity": "Meet"
+        },
+        "vertices": []
+      },
+      {
+        "source": {
+          "activity": "MakePackage",
+          "port": "Failed"
+        },
+        "target": {
+          "activity": "Meet"
+        },
+        "vertices": []
+      },
+      {
+        "source": {
+          "activity": "MakePackage",
+          "port": "Expired"
+        },
+        "target": {
+          "activity": "Meet"
+        },
+        "vertices": []
+      },
+      {
+        "source": {
+          "activity": "Meet",
+          "port": "Done"
+        },
+        "target": {
+          "activity": "CheckIt"
+        },
+        "vertices": []
+      },
+      {
+        "source": {
+          "activity": "CheckIt"
+        },
+        "target": {
+          "activity": "Report"
+        },
+        "vertices": []
+      },
+      {
+        "source": {
+          "activity": "Report"
+        },
+        "target": {
+          "activity": "End"
+        },
+        "vertices": []
+      }
+    ]
+  }
+}

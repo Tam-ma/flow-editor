@@ -1,0 +1,414 @@
+{
+  "catalog_version": 1,
+  "engine_version": 2,
+  "engines": [
+    {
+      "engine": 1,
+      "protocol_versions": [
+        "v1"
+      ],
+      "activities_added": [
+        "Elsa.DispatchWorkflow",
+        "Elsa.Finish",
+        "Elsa.FlowDecision",
+        "Elsa.FlowFork",
+        "Elsa.FlowJoin",
+        "Elsa.Flowchart",
+        "Sample.AskActivity",
+        "Sample.PickActivity",
+        "Sample.RecordActivity",
+        "Sample.ReportActivity",
+        "Sample.RunActivity",
+        "Sample.StartActivity"
+      ],
+      "inputs_added": []
+    },
+    {
+      "engine": 2,
+      "protocol_versions": [
+        "v1",
+        "v2"
+      ],
+      "activities_added": [
+        "Sample.SummaryActivity"
+      ],
+      "inputs_added": [
+        "Sample.ReportActivity.channel",
+        "Sample.StartActivity.width"
+      ]
+    }
+  ],
+  "activities": [
+    {
+      "type": "Elsa.DispatchWorkflow",
+      "version": 1,
+      "since_engine": 1,
+      "category": "Composition",
+      "display_name": "Dispatch Workflow",
+      "kind": "Action",
+      "inputs": [
+        {
+          "name": "waitForCompletion",
+          "type": "Boolean",
+          "since_engine": 1
+        },
+        {
+          "name": "workflowDefinitionId",
+          "type": "String",
+          "since_engine": 1
+        }
+      ],
+      "outputs": [],
+      "outcomes": [
+        "Done"
+      ],
+      "suspends": false
+    },
+    {
+      "type": "Elsa.Finish",
+      "version": 1,
+      "since_engine": 1,
+      "category": "Primitives",
+      "display_name": "Finish",
+      "kind": "Action",
+      "inputs": [],
+      "outputs": [],
+      "outcomes": [],
+      "suspends": false
+    },
+    {
+      "type": "Elsa.FlowDecision",
+      "version": 1,
+      "since_engine": 1,
+      "category": "Branching",
+      "display_name": "Decision",
+      "kind": "Action",
+      "inputs": [
+        {
+          "name": "condition",
+          "type": "Boolean",
+          "since_engine": 1
+        }
+      ],
+      "outputs": [],
+      "outcomes": [
+        "True",
+        "False"
+      ],
+      "suspends": false
+    },
+    {
+      "type": "Elsa.FlowFork",
+      "version": 1,
+      "since_engine": 1,
+      "category": "Branching",
+      "display_name": "Fork (flow)",
+      "kind": "Action",
+      "inputs": [
+        {
+          "name": "branches",
+          "type": "String[]",
+          "since_engine": 1
+        }
+      ],
+      "outputs": [],
+      "outcomes": [
+        "Done"
+      ],
+      "suspends": false
+    },
+    {
+      "type": "Elsa.FlowJoin",
+      "version": 1,
+      "since_engine": 1,
+      "category": "Branching",
+      "display_name": "Join",
+      "kind": "Action",
+      "inputs": [
+        {
+          "name": "mode",
+          "type": "FlowJoinMode",
+          "since_engine": 1,
+          "default": "WaitAny"
+        }
+      ],
+      "outputs": [],
+      "outcomes": [
+        "Done"
+      ],
+      "suspends": false
+    },
+    {
+      "type": "Elsa.Flowchart",
+      "version": 1,
+      "since_engine": 1,
+      "category": "Flow",
+      "display_name": "Flowchart",
+      "kind": "Action",
+      "inputs": [],
+      "outputs": [],
+      "outcomes": [
+        "Done"
+      ],
+      "suspends": false
+    },
+    {
+      "type": "Sample.AskActivity",
+      "version": 1,
+      "since_engine": 1,
+      "category": "Sample",
+      "display_name": "Ask",
+      "kind": "Action",
+      "inputs": [
+        {
+          "name": "question",
+          "type": "String",
+          "since_engine": 1,
+          "description": "What the person is asked"
+        },
+        {
+          "name": "timeoutSeconds",
+          "type": "Int32",
+          "since_engine": 1
+        }
+      ],
+      "outputs": [
+        {
+          "name": "answer",
+          "type": "String"
+        }
+      ],
+      "outcomes": [
+        "Answered",
+        "Expired"
+      ],
+      "suspends": true,
+      "description": "Wait for a person"
+    },
+    {
+      "type": "Sample.PickActivity",
+      "version": 1,
+      "since_engine": 1,
+      "category": "Sample",
+      "display_name": "Pick",
+      "kind": "Action",
+      "inputs": [
+        {
+          "name": "stateJson",
+          "type": "String",
+          "since_engine": 1
+        }
+      ],
+      "outputs": [
+        {
+          "name": "taskJson",
+          "type": "String"
+        },
+        {
+          "name": "question",
+          "type": "String"
+        }
+      ],
+      "outcomes": [
+        "Run",
+        "Ask",
+        "End"
+      ],
+      "suspends": false,
+      "description": "Choose what to do next"
+    },
+    {
+      "type": "Sample.RecordActivity",
+      "version": 1,
+      "since_engine": 1,
+      "category": "Sample",
+      "display_name": "Record",
+      "kind": "Action",
+      "inputs": [
+        {
+          "name": "resultJson",
+          "type": "String",
+          "since_engine": 1
+        },
+        {
+          "name": "stateJson",
+          "type": "String",
+          "since_engine": 1
+        }
+      ],
+      "outputs": [
+        {
+          "name": "nextStateJson",
+          "type": "String"
+        }
+      ],
+      "outcomes": [
+        "Done"
+      ],
+      "suspends": false
+    },
+    {
+      "type": "Sample.ReportActivity",
+      "version": 1,
+      "since_engine": 1,
+      "category": "Sample",
+      "display_name": "Report",
+      "kind": "Action",
+      "inputs": [
+        {
+          "name": "channel",
+          "type": "String",
+          "since_engine": 2
+        },
+        {
+          "name": "stateJson",
+          "type": "String",
+          "since_engine": 1
+        }
+      ],
+      "outputs": [],
+      "outcomes": [
+        "Done"
+      ],
+      "suspends": false
+    },
+    {
+      "type": "Sample.RunActivity",
+      "version": 1,
+      "since_engine": 1,
+      "category": "Sample",
+      "display_name": "Run",
+      "kind": "Action",
+      "inputs": [
+        {
+          "name": "strict",
+          "type": "Boolean",
+          "since_engine": 1
+        },
+        {
+          "name": "taskJson",
+          "type": "String",
+          "since_engine": 1
+        }
+      ],
+      "outputs": [
+        {
+          "name": "resultJson",
+          "type": "String"
+        }
+      ],
+      "outcomes": [
+        "Succeeded",
+        "Failed",
+        "Expired"
+      ],
+      "suspends": true,
+      "description": "Hand a task to a client and wait for the result"
+    },
+    {
+      "type": "Sample.StartActivity",
+      "version": 1,
+      "since_engine": 1,
+      "category": "Sample",
+      "display_name": "Start",
+      "kind": "Action",
+      "inputs": [
+        {
+          "name": "dryRun",
+          "type": "Boolean",
+          "since_engine": 1
+        },
+        {
+          "name": "maxProbes",
+          "type": "Int32",
+          "since_engine": 1,
+          "safety_bounds": {
+            "min": 0,
+            "max": 5,
+            "note": "below 0 means the default"
+          }
+        },
+        {
+          "name": "maxRounds",
+          "type": "Int32",
+          "since_engine": 1,
+          "safety_bounds": {
+            "min": 1,
+            "max": 10,
+            "note": "0 or less means the default"
+          }
+        },
+        {
+          "name": "maxSteps",
+          "type": "Int32",
+          "since_engine": 1,
+          "description": "Steps before the run halts",
+          "safety_bounds": {
+            "min": 1,
+            "max": 100
+          }
+        },
+        {
+          "name": "retriesJson",
+          "type": "String",
+          "since_engine": 1,
+          "safety_bounds": {
+            "min": 0,
+            "max": 5,
+            "note": "each stage's retry count"
+          }
+        },
+        {
+          "name": "waitSeconds",
+          "type": "Int32",
+          "since_engine": 1,
+          "safety_bounds": {
+            "min": 60,
+            "max": 86400,
+            "note": "0 or less means no timeout"
+          }
+        },
+        {
+          "name": "width",
+          "type": "Int32",
+          "since_engine": 2,
+          "safety_bounds": {
+            "min": 1,
+            "max": 4
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "name": "stateJson",
+          "type": "String"
+        }
+      ],
+      "outcomes": [
+        "Done"
+      ],
+      "suspends": false,
+      "description": "Prepare the run"
+    },
+    {
+      "type": "Sample.SummaryActivity",
+      "version": 1,
+      "since_engine": 2,
+      "category": "Sample",
+      "display_name": "Summary",
+      "kind": "Action",
+      "inputs": [
+        {
+          "name": "stateJson",
+          "type": "String",
+          "since_engine": 1
+        }
+      ],
+      "outputs": [],
+      "outcomes": [
+        "Done"
+      ],
+      "suspends": false
+    }
+  ]
+}

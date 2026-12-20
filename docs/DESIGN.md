@@ -41,7 +41,7 @@ packages/core            common flow model, every shared check, semver, versioni
 packages/source-desktop  Desktop adapter: format 1 (#947), format 2 stub (#962), catalog stub, edits
 packages/runner          runner lines, run state, replay differences, orders, stand-ins, simulated runner
 packages/source-lite     Lite adapter: packs (P1, P2 of tamma-brain), catalog, checks, versions, edits
-packages/source-brain    (later) Elsa adapter
+packages/source-brain    Brain adapter: Elsa definitions, activity catalog, checks, versions, edits, release manifest
 packages/ui              (PR 2) React views: graph, JSON, inspector, issues, runs, versions, publish
 packages/cli             `flow-editor validate`, used by CI and by publish
 apps/flow-editor         (PR 2) the Tauri app: one window, three source sections
@@ -279,6 +279,26 @@ workflow:
 - Duplicating a workflow copies it within the same pack, under a new id, at `1.0.0`.
 - Turning Lite on in the app is a later PR.
 
+**Brain contract:** see [contracts/brain.md](contracts/brain.md). A flow is an Elsa workflow definition,
+one file per version. The schema and the activity catalog come from the product checkout, and the
+flows from a flows folder; the two are separate inputs everywhere. The copies in
+`packages/source-brain/contract` are pinned to tamma `569ace21`, with every activity that only one
+real flow uses left out.
+
+- **Editing:** like a Lite document, a Brain document remembers its text, and a write changes only what
+  was edited.
+- **Version rules** are Tamma's own, through `checkVersion`, `readsVersion` and `requiredBump`. What is
+  published is an input: the files at a git revision, Tamma's lock, or both, each checked on its own.
+- **Brain is off in the sidebar** until the app part is built. The inspector prints an action's level
+  and whether it changes things; Brain has neither, so it must learn to leave them out first.
+
+**What Brain added to core**, all of it optional:
+
+- `Floor.unset`: numbers below a limit mean "not set", and are always allowed.
+- `CatalogAction.level` and `mutating` may be left out by a source that has none.
+- `FlowGraph.calls[]`: `nodeId` may be left out, and `pointer` says where a range is pinned.
+- The issue code `invalid-loop`, and `unboundedCycles`, which Brain uses for a warning.
+
 **CLI:** `flow-editor validate` checks each `<id>/<version>.json` against the highest earlier
 version in the same folder, and sub-flow calls against the definitions it was given; `--engine N`
 checks against a chosen engine, and the report names flows the runtime would turn off.
@@ -307,6 +327,11 @@ pack. Three more flags are Lite-only:
     code, and a report that is missing, malformed or leaves out a file, is an error
     (`did not run`).
 - `--flows-bin <path>`: with `--checkout`, runs a built `tamma-brain-flows` instead of `cargo run`.
+
+`--source brain` takes flow files, or the whole flows folder. Its flags are `--flows <folder>`,
+`--checkout <tamma>`, `--base <rev>`, `--tamma-check` and `--dotnet <path>`:
+[contracts/brain.md](contracts/brain.md#command-line) describes them. `--tamma-check` runs Tamma's
+own .NET tests, and a run that did not check everything is an error, never a pass.
 
 ## Publish
 
@@ -437,7 +462,7 @@ by tests with made-up flows.
 - No secrets in code, logs or PRs. `gh` and git use the owner's existing sign-in.
 - Desktop sandbox runs never point at a real project folder (a floor in #963). Lite runs use
   tamma-brain's offline workerd path, never a Cloudflare deploy. Brain runs use a local Elsa with an
-  in-memory or SQLite store (no Docker: Docker on this machine is the owner's), never the live cells.
+  in-memory store (no Docker: Docker on this machine is the owner's), never the live cells.
 
 ## PR plan (stacked)
 
@@ -455,8 +480,9 @@ by tests with made-up flows.
    macOS and Windows built in CI.
 6. **Across sources:** workspace index, cross-source search, where-used, tier view.
 7. **Lite source:** pack adapter, catalog, offline workerd runner, publish to the flows repository.
-8. **Brain source:** Elsa adapter, local Elsa runner (in-memory or SQLite, no Docker), publish to `tamma` (needs the
-   JSON definitions and headless runner on the Tamma side).
+8. **Brain source:** Elsa adapter, checks, versions and CLI (built); then the client for Tamma's
+   headless runner (in memory, no Docker), the section in the app, and publish to the
+   flows repository.
 
 Each PR: tests first, one review by a different model, fixes, merge when every check is green on a
 head that contains `main` (main merged in, never rebased).

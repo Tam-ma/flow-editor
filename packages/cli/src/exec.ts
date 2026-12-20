@@ -9,10 +9,20 @@ export interface ExecResult {
 }
 
 /** Runs a program with arguments, never through a shell. */
-export type Exec = (cmd: string, args: string[], opts: { cwd: string }) => ExecResult;
+export type Exec = (
+  cmd: string,
+  args: string[],
+  /** `env` is added to this process's own environment. */
+  opts: { cwd: string; env?: Record<string, string> },
+) => ExecResult;
 
 export const defaultExec: Exec = (cmd, args, opts) => {
-  const r = spawnSync(cmd, args, { cwd: opts.cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  const r = spawnSync(cmd, args, {
+    cwd: opts.cwd,
+    ...(opts.env ? { env: { ...process.env, ...opts.env } } : {}),
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+  });
   return {
     status: r.status,
     stdout: r.stdout ?? "",
