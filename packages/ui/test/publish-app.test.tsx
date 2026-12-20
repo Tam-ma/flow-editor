@@ -1,0 +1,331 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import type { MemoryHost } from "../src/memoryHost.ts";
+import { EVERY_MS } from "../src/publish/session.ts";
+import {
+  click,
+  fillJsdom,
+  flow,
+  LOCAL,
+  lite,
+  open,
+  PACK,
+  packText,
+  ROOT,
+  saveButton,
+  seeded,
+  setTitle,
+  start,
+} from "./flows-app.tsx";
+
+beforeAll(fillJsdom);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+const note = "Folds it twice.";
+const draft = () => flow("sample.one", "1.0.1").replace("List the sample", "Find the sample");
+
+/** The made-up flows, with a draft of the first. */
+const withDraft = (files: Record<string, string> = {}) =>
+  seeded({ files: { [`${LOCAL}/1.0.1.json`]: draft(), ...files } });
+
+const state = () => screen.getByTestId("publish").getAttribute("data-state");
+const until = (s: string) => waitFor(() => expect(state()).toBe(s), { timeout: 8000 });
+const button = (name: string | RegExp) =>
+  within(screen.getByTestId("publish")).getByRole("button", { name }) as HTMLButtonElement;
+const label = () => screen.getByTestId("publish-open").textContent;
+
+async function dialog(host: MemoryHost, id = "sample.one") {
+  await start(host);
+  await open(id);
+  await waitFor(() => expect(screen.getByTestId("publish-open")).toHaveProperty("disabled", false));
+  click("publish-open");
+  await screen.findByTestId("publish");
+  return host;
+}
+/** Writes the changelog note: these flows have no place for one. */
+const write = async (text = note, id = "sample.one") =>
+  fireEvent.change(await screen.findByTestId(`publish-note-${id}`), { target: { value: text } });
+
+async function checked(host = withDraft()) {
+  await dialog(host);
+  await write();
+  await waitFor(() => expect(button("Check it").disabled).toBe(false));
+  click("publish-check");
+  await until("confirm");
+  return host;
+}
+
+describe("publishing a draft", () => {
+  it("checks it, shows all that is sent, and sends it after a yes", async () => {
+    const host = withDraft();
+    await dialog(host);
+    await write();
+    const line = screen.getByTestId("publish-summary") as HTMLInputElement;
+    expect(line.value).toBe("Folds it twice");
+    fireEvent.change(line, { target: { value: "folds twice" } });
+    click("publish-check");
+    await until("confirm");
+    expect(host.publisher.request).toEqual({
+      summary: "folds twice",
+      flows: [
+        {
+          file: "local/sample.one/1.0.1.json",
+          id: "sample.one",
+          version: "1.0.1",
+          text: draft(),
+          note,
+        },
+      ],
+    });
+    const plan = screen.getByTestId("plan").textContent;
+    for (const s of [
+      "Tam-ma/flows",
+      "someone",
+      "flow/local-sample.one-1.0.1",
+      "local/sample.one@1.0.1: folds twice",
+      note,
+    ]) {
+      expect(plan).toContain(s);
+    }
+    expect(host.publisher.calls.some((c) => c.startsWith("confirm"))).toBe(false);
+    click("publish-yes");
+    await until("opened");
+    expect(host.publisher.calls).toContain("confirm a");
+    expect(await screen.findByTestId("pull")).toHaveProperty("dataset.state", "open");
+    expect(screen.getByTestId("where-sample.one-production").dataset.at).toBe("not-there");
+    fireEvent.click(button("Pull request #7"));
+    expect(host.publisher.calls).toContain("open 7");
+    fireEvent.click(button("Close"));
+    expect(screen.queryByTestId("publish")).toBe(null);
+    expect(label()).toBe("Publish…");
+  });
+
+  it("asks again when main has moved", async () => {
+    const host = withDraft();
+    host.publisher.moves = true;
+    await checked(host);
+    click("publish-yes");
+    await screen.findByTestId("moved", {}, { timeout: 5000 });
+    click("publish-yes");
+    await until("opened");
+    expect(host.publisher.calls.filter((c) => c.startsWith("confirm"))).toEqual([
+      "confirm a",
+      "confirm b",
+    ]);
+  });
+
+  it("goes on while the dialog is closed, and can be found again from any flow", async () => {
+    const host = withDraft();
+    host.publisher.before = [{ state: "working", step: "check", said: "+ cargo run" }];
+    await checked(host);
+    fireEvent.keyDown(screen.getByTestId("publish"), { key: "Escape" });
+    expect(screen.queryByTestId("publish")).toBe(null);
+    expect(label()).toBe("Confirm publish…");
+    await open("sample.common");
+    click("publish-open");
+    expect(screen.getByTestId("publish").textContent).toContain("local/sample.one@1.0.1");
+    fireEvent.click(button("Cancel"));
+    await until("cancelled");
+    expect(host.publisher.calls.at(-1)).toBe("cancel");
+  });
+
+  it("is not started with something wrong, which it names next to the flow", async () => {
+    // A step was renamed, which is a major change.
+    const doc = JSON.parse(draft());
+    doc.stages[0].stage_id = "renamed";
+    await dialog(seeded({ files: { [`${LOCAL}/1.0.1.json`]: JSON.stringify(doc) } }));
+    const said = await screen.findByTestId("publish-problems-sample.one");
+    expect(said.textContent).toContain("major");
+    expect(button("Check it").disabled).toBe(true);
+  });
+
+  it("needs a note, and every change saved", async () => {
+    const host = withDraft();
+    await start(host);
+    await open("sample.one");
+    await waitFor(() => expect(screen.getByLabelText("Title")).toHaveProperty("disabled", false));
+    setTitle("Another");
+    await waitFor(() => expect(saveButton().disabled).toBe(false));
+    click("publish-open");
+    expect((await screen.findByTestId("publish-problems-sample.one")).textContent).toContain(
+      "not saved",
+    );
+    cleanup();
+    await dialog(withDraft());
+    await write(" ");
+    expect(button("Check it").disabled).toBe(true);
+    await write();
+    expect(button("Check it").disabled).toBe(false);
+  });
+
+  it("takes other drafts along, each with its note", async () => {
+    const more = `${ROOT}/local/sample.two/1.0.0.json`;
+    const host = withDraft({ [more]: flow("sample.two") });
+    await dialog(host);
+    await write();
+    fireEvent.click(screen.getByTestId("publish-also-sample.two"));
+    // It has no note of its own.
+    expect(button("Check it").disabled).toBe(true);
+    await write("It is new.", "sample.two");
+    click("publish-check");
+    await until("confirm");
+    expect(host.publisher.request?.flows.map((f) => [f.id, f.note])).toEqual([
+      ["sample.one", note],
+      ["sample.two", "It is new."],
+    ]);
+  });
+
+  it("is refused for a folder on hold, with the reason", async () => {
+    const host = withDraft();
+    host.publisher.holds = [{ folder: "local", why: "Not before the fair." }];
+    await dialog(host);
+    await write();
+    expect((await screen.findByTestId("held")).textContent).toContain("Not before the fair.");
+    expect(button("Check it").disabled).toBe(true);
+    cleanup();
+    // One on hold cannot go along either.
+    const other = withDraft();
+    other.publisher.holds = [{ folder: "shared", why: "Not yet." }];
+    await dialog(other);
+    const also = await screen.findByTestId("publish-also-sample.common");
+    expect(also).toHaveProperty("disabled", true);
+  });
+
+  it("shows why it failed: what is missing, and each problem under its file", async () => {
+    const host = withDraft();
+    host.publisher.before = [
+      {
+        state: "failed",
+        step: "check",
+        message: "the check found 2 problems",
+        missing: [{ name: "Node.js", why: "It is needed." }],
+        report: {
+          problems: ["local/sample.one/1.0.1.json: is too bright", "something else"],
+          checks: [{ source: "lite", repository: "Tam-ma/x", product: "main", status: "not_run" }],
+        },
+        log: ["last line"],
+      },
+    ];
+    await dialog(host);
+    await write();
+    click("publish-check");
+    await until("failed");
+    expect(screen.getByTestId("publish-failed").textContent).toContain("2 problems");
+    expect(screen.getByTestId("publish-missing").textContent).toContain("Node.js");
+    const files = screen.getAllByTestId("publish-file").map((e) => e.textContent);
+    expect(files).toEqual(["local/sample.one/1.0.1.jsonis too bright", "something else"]);
+    expect(screen.getByText("Tam-ma/x (main): not run")).toBeTruthy();
+    fireEvent.click(button("Back"));
+    await until("draft");
+  });
+
+  it("says that there is a pull request already, and shows it", async () => {
+    const host = withDraft();
+    host.publisher.answer = {
+      pullRequests: {
+        nodes: [{ number: 5, url: "u", state: "MERGED", mergeCommit: { oid: "a" } }],
+      },
+    };
+    await dialog(host);
+    await write();
+    expect((await screen.findByTestId("has-pull")).textContent).toContain("#5");
+    expect(button("Check it").disabled).toBe(true);
+    fireEvent.click(button("See where it is"));
+    expect(await screen.findByTestId("pull")).toHaveProperty("dataset.state", "merged");
+  });
+});
+
+it("catches in a Lite pack what the flows repository would refuse", async () => {
+  await lite();
+  click("part-quick-card");
+  await waitFor(() => expect(screen.getByTestId("publish-open")).toHaveProperty("disabled", false));
+  click("publish-open");
+  // The sample's newest version does not say what it needs.
+  const said = await screen.findByTestId("publish-problems-sample-pack");
+  expect(said.textContent).toContain("requires");
+  cleanup();
+
+  const pack = JSON.parse(packText("pack-1.1.1.json"));
+  pack.workflows[0].requires = { engine: ">=3", gateway: ">=0.2.0" };
+  await lite(seeded({ files: { [`${PACK}/1.1.1.json`]: JSON.stringify(pack) } }));
+  click("part-quick-card");
+  await waitFor(() => expect(screen.getByTestId("publish-open")).toHaveProperty("disabled", false));
+  click("publish-open");
+  await waitFor(() => expect(button("Check it").disabled).toBe(false));
+});
+
+describe("a published version", () => {
+  const record = (channel: string, version: string) => ({
+    pageInfo: { hasNextPage: false },
+    nodes: [
+      {
+        createdAt: "2026-12-20T10:00:00Z",
+        payload: {
+          schema: "tamma.flow-deployment.v1",
+          target: "desktop",
+          channel,
+          active: { "sample.one": version },
+        },
+        latestStatus: { state: "SUCCESS" },
+      },
+    ],
+  });
+  const merged = (production: string) => ({
+    pullRequests: {
+      nodes: [{ number: 5, url: "u", state: "MERGED", mergeCommit: { oid: "a".repeat(40) } }],
+    },
+    desktop_staging: record("staging", "1.0.0"),
+    desktop_production: record("production", production),
+  });
+
+  it("shows where it is, and asks again only while something can change", async () => {
+    const host = seeded();
+    host.publisher.answer = merged("0.9.0");
+    host.publisher.deployAnswer = { run: { status: "in_progress" }, report: null };
+    await start(host);
+    await open("sample.one");
+    await waitFor(() => expect(label()).toBe("Deploys…"));
+    vi.useFakeTimers();
+    click("publish-open");
+    const asked = () => host.publisher.calls.filter((c) => c.startsWith("progress")).length;
+    const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    await pass(0);
+    expect(screen.getByTestId("where-sample.one-staging").dataset.at).toBe("active");
+    const production = screen.getByTestId("where-sample.one-production");
+    expect(production.dataset.at).toBe("deploying");
+    expect(production.textContent).toContain("In use: 0.9.0");
+    expect(asked()).toBe(1);
+    await pass(EVERY_MS.deploying - 100);
+    expect(asked()).toBe(1);
+    host.publisher.answer = merged("1.0.0");
+    host.publisher.deployAnswer = {
+      run: { status: "completed", conclusion: "success" },
+      report: null,
+    };
+    await pass(200);
+    expect(asked()).toBe(2);
+    expect(screen.getByTestId("where-sample.one-production").dataset.at).toBe("active");
+    await pass(10 * EVERY_MS.open);
+    expect(asked()).toBe(2);
+  });
+
+  it("asks no more once it is closed", async () => {
+    const host = seeded();
+    host.publisher.deployAnswer = { run: { status: "in_progress" }, report: null };
+    host.publisher.answer = merged("0.9.0");
+    await start(host);
+    await open("sample.one");
+    await waitFor(() => expect(label()).toBe("Deploys…"));
+    vi.useFakeTimers();
+    click("publish-open");
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    const asked = host.publisher.calls.length;
+    fireEvent.click(button("Close"));
+    await act(() => vi.advanceTimersByTimeAsync(10 * EVERY_MS.open));
+    expect(host.publisher.calls.length).toBe(asked);
+  });
+});
