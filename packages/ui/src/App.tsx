@@ -22,6 +22,7 @@ import {
   type Panels,
   type Settings,
 } from "./host.ts";
+import { isShortcut } from "./keys.ts";
 import { SOURCES, type SourceContract, type SourceDef } from "./sources.ts";
 import { EditorStore } from "./store.ts";
 import { useEditorState } from "./useStore.ts";
@@ -582,11 +583,11 @@ export function App(props: {
   // Keyboard: the side panels, with or without a flow open.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.key.toLowerCase() !== "b") return;
-      // Ctrl+B moves the cursor back in a text field on a Mac; ⌘B is the shortcut there.
-      if (!e.metaKey && /Mac/.test(navigator.platform) && isEditable(e.target)) return;
+      if (!isShortcut(e) || e.key.toLowerCase() !== "b") return;
+      // Also from the JSON editor, which must not act on the key itself.
       e.preventDefault();
-      togglePanel(e.shiftKey ? "inspector" : "sidebar");
+      // Held down, it would flicker.
+      if (!e.repeat) togglePanel(e.shiftKey ? "inspector" : "sidebar");
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -595,8 +596,8 @@ export function App(props: {
   // Keyboard: undo, redo, save, delete the selected step.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!store || locked.current) return;
-      const mod = e.metaKey || e.ctrlKey;
+      if (!store || locked.current || e.defaultPrevented || e.isComposing) return;
+      const mod = isShortcut(e);
       const key = e.key.toLowerCase();
       if (mod && key === "z") {
         e.preventDefault();
@@ -880,8 +881,8 @@ function Center(props: {
           disabled={!store.editor || state.doc === null || state.stale}
         />
       </div>
-      {state.error && !state.selected ? (
-        <div className="error-bar" role="status">
+      {state.error ? (
+        <div className="error-bar" role="alert">
           {state.error}
           <button
             type="button"

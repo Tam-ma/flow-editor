@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { expect, type Page, test } from "@playwright/test";
+import { crowded, long, openFlow, seed } from "./flows.ts";
 
 /**
  * Full-window screenshots for the pull request (`pnpm screenshots`), at the two window sizes
@@ -10,6 +11,8 @@ const SIZES = [
   { width: 1440, height: 900 },
   { width: 1280, height: 800 },
 ];
+/** The smallest the window gets, for the views whose layout depends on the room. */
+const SMALLEST = { width: 1100, height: 680 };
 
 async function open(page: Page, id: string, engine = 1) {
   await page.goto("/");
@@ -63,6 +66,8 @@ for (const size of SIZES) {
       await expect(page.getByLabel("case 1 when")).toBeVisible();
       await page.getByTestId("inspector").evaluate((el) => el.scrollTo(0, 0));
       await page.getByRole("button", { name: "any: steps.find.output.count > 0" }).focus();
+      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.press("Tab");
       await expect(page.getByRole("tooltip")).toBeVisible();
       await shot(page, "split-condition", "layout-polish");
     });
@@ -115,6 +120,33 @@ for (const size of SIZES) {
       await page.getByRole("button", { name: /Issue loosened-floor/ }).click();
       await expect(page.locator(".cm-lintRange-error").first()).toBeVisible();
       await shot(page, "json-lint-marker");
+    });
+  });
+}
+
+for (const size of [...SIZES, SMALLEST]) {
+  test.describe(`dense flows at ${size.width}x${size.height}`, () => {
+    test.use({ viewport: size });
+
+    test("28 steps: plain shapes, a name on focus, and names when nearer", async ({ page }) => {
+      await seed(page, long);
+      await openFlow(page, long.id);
+      await page.getByRole("button", { name: "Dismiss" }).click();
+      await page.getByTestId("node-step_04").hover();
+      await expect(page.getByRole("tooltip")).toBeVisible();
+      const { width, height } = size;
+      const out = (name: string) => `${OUT}layout-polish/${name}-${width}x${height}.png`;
+      await page.screenshot({ path: out("long-flow-fitted") });
+      await page.getByTestId("node-step_14").click();
+      for (let i = 0; i < 6; i++) await page.getByRole("button", { name: "Zoom in" }).click();
+      await shot(page, "long-flow-nearer", "layout-polish");
+    });
+
+    test("a branch with 14 cases", async ({ page }) => {
+      await seed(page, crowded);
+      await openFlow(page, crowded.id);
+      await page.getByRole("button", { name: "Dismiss" }).click();
+      await shot(page, "crowded-branch", "layout-polish");
     });
   });
 }

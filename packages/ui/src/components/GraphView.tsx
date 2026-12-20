@@ -23,19 +23,22 @@ import {
   useUpdateNodeInternals,
   ViewportPortal,
 } from "@xyflow/react";
-import { type CSSProperties, memo, type RefObject, useEffect, useMemo } from "react";
+import { type CSSProperties, memo, type RefObject, useEffect, useMemo, useRef } from "react";
 import {
   fitWhole,
+  isInside,
+  keepInside,
   PORT_FONT,
   PORT_Y,
   type Port,
   placeLabels,
+  portArea,
   portLabelScale,
-  portLabelsFit,
+  portLabelWidth,
   portRects,
   portsOf,
   type RouteLabel,
-  stepText,
+  stepView,
   type View,
 } from "../geometry.ts";
 import { type Box, layoutGraph } from "../layout.ts";
@@ -52,6 +55,8 @@ interface StepData extends Record<string, unknown> {
   subtitle: string;
   selected: boolean;
   onSelect: (id: string) => void;
+  /** The keyboard reached the step: it comes into view. */
+  onReach: (id: string) => void;
 }
 
 type StepNodeType = Node<StepData, "step">;
@@ -95,18 +100,20 @@ function subtitleOf(n: FlowNode, step: Record<string, unknown> | undefined): str
 const useZoom = () => useStore((s) => s.transform[2]);
 
 const StepNode = memo(function StepNode({ data }: NodeProps<StepNodeType>) {
-  const { node, ports, errors, warnings, subtitle, selected, onSelect } = data;
+  const { node, ports, errors, warnings, subtitle, selected, onSelect, onReach } = data;
   const status = errors ? "has-errors" : warnings ? "has-warnings" : "";
   const zoom = useZoom();
-  const text = stepText(ports, zoom);
-  const labels = portLabelsFit(ports, zoom);
+  const view = stepView(ports, zoom);
+  const { detail, labels } = view;
   const name = node.title ? node.title : node.id;
   const sub = node.title ? `${node.id} · ${subtitle}` : subtitle;
   const tip = useTipProps();
+  const about = `${name} (${node.kind})\n${sub}`;
+  const onName = tip(about);
   const kind = (
-    <span className="step-kind" aria-hidden={!text.kindLine}>
+    <span className="step-kind" aria-hidden={detail !== "full"}>
       <span aria-hidden>{KIND_INFO[node.kind].glyph}</span>
-      {text.kindLine ? ` ${node.kind}` : null}
+      {detail === "full" ? ` ${node.kind}` : null}
     </span>
   );
   const flag =
@@ -119,45 +126,77 @@ const StepNode = memo(function StepNode({ data }: NodeProps<StepNodeType>) {
         {errors ? "!" : "?"} {errors + warnings}
       </span>
     ) : null;
+  const small = detail === "name" || detail === "shape";
   return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: hover only, the name has the focus
     <div
-      className={`step k-${node.kind} ${status} ${selected ? "selected" : ""}`}
+      className={`step ${detail} k-${node.kind} ${status} ${selected ? "selected" : ""}`}
       data-testid={`node-${node.id}`}
       data-issues={errors + warnings}
-      title={`${name} (${node.kind})\n${sub}`}
+      onMouseEnter={onName.onMouseEnter}
+      onMouseLeave={onName.onMouseLeave}
       style={
         {
-          "--title": `${text.title}px`,
-          "--sub": `${text.sub}px`,
+          "--title": `${view.title}px`,
+          "--sub": `${view.sub}px`,
           "--port": `${PORT_FONT * portLabelScale(zoom)}px`,
           "--grow": Math.max(1, 1 / zoom),
         } as CSSProperties
       }
     >
       <Handle type="target" position={Position.Top} id="in" className="in-handle" />
-      {text.kindLine ? (
+      {detail === "full" ? (
         <div className="step-top">
           {kind}
           {flag}
         </div>
       ) : null}
       <div className="step-line">
-        {text.kindLine ? null : kind}
-        <span className="step-id mono">{name}</span>
-        {text.kindLine ? null : flag}
+        {view.mark ? kind : null}
+        <button
+          type="button"
+          className="step-id mono"
+          aria-label={`${name}, ${node.kind}`}
+          onFocus={(e) => {
+            if (e.currentTarget.matches(":focus-visible")) onReach(node.id);
+            onName.onFocus(e);
+          }}
+          onBlur={onName.onBlur}
+        >
+          {detail === "shape" ? null : name}
+        </button>
+        {view.mark ? flag : null}
       </div>
-      {text.subtitle ? <div className="step-sub">{sub}</div> : null}
+      {view.subtitle ? <div className="step-sub">{sub}</div> : null}
       {ports.map((p) => {
+        const area = portArea(p, zoom);
         const whole = labels && p.text === p.label;
-        const on = tip(whole ? `${p.label}: drag to a step` : p.label);
+        const on = tip(
+          area.usable
+            ? whole
+              ? `${p.label}: drag its dot to a step`
+              : p.label
+            : `${p.label}\nZoom in to drag it to a step, or route it in the inspector.`,
+        );
         return (
-          <span key={p.handle} className="port" style={{ left: p.x }}>
+          <span
+            key={p.handle}
+            className="port"
+            style={
+              {
+                left: p.x,
+                "--dot-size": `${area.dot}px`,
+                "--hit": `${area.hit}px`,
+              } as CSSProperties
+            }
+          >
             <button
               type="button"
               className={`port-button e-${p.kind} ${labels ? "port-label" : "port-dot"}`}
+              style={labels ? { width: portLabelWidth(p, zoom) } : undefined}
               aria-label={`${node.id}: ${p.label}`}
               // Only what is not shown whole is a stop for the keyboard.
-              tabIndex={whole ? -1 : 0}
+              tabIndex={whole || small ? -1 : 0}
               onClick={(e) => {
                 e.stopPropagation();
                 onSelect(node.id);
@@ -170,6 +209,7 @@ const StepNode = memo(function StepNode({ data }: NodeProps<StepNodeType>) {
               type="source"
               position={Position.Bottom}
               id={p.handle}
+              isConnectable={area.usable && detail !== "shape"}
               className={`out-handle e-${p.kind}`}
               style={{ "--dot": EDGE_COLORS[p.kind] } as CSSProperties}
               onMouseEnter={on.onMouseEnter}
@@ -184,10 +224,20 @@ const StepNode = memo(function StepNode({ data }: NodeProps<StepNodeType>) {
 });
 
 function EndNode() {
+  const zoom = useZoom();
+  const font = Math.max(12, 11 / zoom);
+  const tip = useTipProps()("The end of the flow");
   return (
-    <div className="end-node" data-testid="node-end">
+    // biome-ignore lint/a11y/noStaticElementInteractions: hover only, and it does nothing
+    <div
+      className="end-node"
+      data-testid="node-end"
+      style={{ fontSize: font }}
+      onMouseEnter={tip.onMouseEnter}
+      onMouseLeave={tip.onMouseLeave}
+    >
       <Handle type="target" position={Position.Top} id="in" className="in-handle" />
-      End
+      {font <= 28 ? "End" : null}
     </div>
   );
 }
@@ -228,6 +278,7 @@ function Graph(props: GraphViewProps) {
   const { graph, doc, selected, issues, stale } = state;
   const editor = store.editor;
   const rf = useReactFlow();
+  const tip = useTip();
 
   const counts = useMemo(() => {
     const m = new Map<string, { errors: number; warnings: number }>();
@@ -261,6 +312,7 @@ function Graph(props: GraphViewProps) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: measured again when a port moves
   useEffect(() => remeasure([...ports.keys()]), [places, remeasure]);
 
+  const reach = useRef((_id: string) => {});
   const nodes = useMemo<(StepNodeType | EndNodeType)[]>(() => {
     if (!graph) return [];
     const out: (StepNodeType | EndNodeType)[] = graph.nodes.map((n) => {
@@ -280,6 +332,7 @@ function Graph(props: GraphViewProps) {
           subtitle: subtitleOf(n, step),
           selected: n.id === selected,
           onSelect: store.select.bind(store),
+          onReach: (id: string) => reach.current(id),
         },
       };
     });
@@ -329,37 +382,58 @@ function Graph(props: GraphViewProps) {
   const width = useStore((s) => s.width);
   const height = useStore((s) => s.height);
 
+  const go = (view: View, duration = 0) => {
+    // A view that is the person's stays theirs after the app moved it.
+    if (held.current) held.current = view;
+    void rf.setViewport(view, { duration });
+  };
+  const pane = useRef({ width: 0, height: 0 });
+
   // Fit the whole flow when it opens or changes and when the pane changes size, unless the
-  // person panned or zoomed: then the view is theirs until they ask for the whole flow.
+  // person panned or zoomed: then the view is theirs until they ask for the whole flow. Of
+  // theirs, a selected step that was in sight stays in sight as the pane changes.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `fit` asks for it again
   useEffect(() => {
     if (!width || !height || positions.size === 0) return;
-    if (held.current) {
-      rf.setViewport(held.current);
+    const was = pane.current;
+    pane.current = { width, height };
+    const view = held.current;
+    if (view) {
+      const b = selected ? positions.get(selected) : undefined;
+      const seen = b && (!was.width || isInside(view, b, was.width, was.height));
+      go(seen ? keepInside(view, b, width, height, PAD) : view);
       return;
     }
     const around = [...positions].flatMap(([id, b]) => [
       b,
       ...portRects(b, ports.get(id) ?? [], 1),
     ]);
-    rf.setViewport(fitWhole(around, width, height, PAD));
+    go(fitWhole(around, width, height, PAD));
   }, [positions, ports, width, height, rf, held, fit]);
+
+  /** Brings a step that is not whole in the pane to its middle. */
+  const bring = (id: string) => {
+    const b = positions.get(id);
+    if (!b || !width || !height) return;
+    const view = held.current ?? rf.getViewport();
+    if (isInside(view, b, width, height)) return;
+    const { zoom } = view;
+    const x = width / 2 - (b.x + b.width / 2) * zoom;
+    const y = height / 2 - (b.y + b.height / 2) * zoom;
+    go({ x, y, zoom }, 200);
+  };
+  reach.current = bring;
 
   // Bring the selected step into view (an issue picked below, a step picked in the list).
   // biome-ignore lint/correctness/useExhaustiveDependencies: follow the selection only
   useEffect(() => {
-    if (!selected || !width || !height) return;
-    const b = positions.get(selected);
-    if (!b) return;
-    const { x, y, zoom } = rf.getViewport();
-    const sx = b.x * zoom + x;
-    const sy = b.y * zoom + y;
-    const inside =
-      sx >= 0 && sy >= 0 && sx + b.width * zoom <= width && sy + b.height * zoom <= height;
-    if (!inside) rf.setCenter(b.x + b.width / 2, b.y + b.height / 2, { zoom, duration: 200 });
+    if (selected) bring(selected);
   }, [selected]);
 
-  const tip = useTip();
+  // The tip follows what it is for, and goes with it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: when the graph is drawn again
+  useEffect(() => tip.refresh(), [nodes, edges, tip]);
+
   return (
     <ReactFlow
       nodes={nodes}
@@ -369,6 +443,8 @@ function Graph(props: GraphViewProps) {
       nodesConnectable={!!editor && !stale}
       elementsSelectable
       edgesFocusable={false}
+      // The step's name has the focus, and says more than the box around it.
+      nodesFocusable={false}
       deleteKeyCode={null}
       minZoom={MIN_ZOOM}
       maxZoom={MAX_ZOOM}
@@ -376,14 +452,17 @@ function Graph(props: GraphViewProps) {
       // Only the person's own moves come with an event.
       onMove={(event, view) => {
         if (event) held.current = view;
+        tip.refresh();
       }}
-      onMoveStart={tip.hide}
+      onMoveStart={(event) => {
+        if (event) tip.hide("hover");
+      }}
       onEdgeMouseEnter={(e, edge) => {
         const text = String(edge.data?.text ?? "");
         const line = e.currentTarget.querySelector(".react-flow__edge-path");
-        if (text) tip.show(line ?? e.currentTarget, text);
+        if (text) tip.show("hover", line ?? e.currentTarget, text);
       }}
-      onEdgeMouseLeave={tip.hide}
+      onEdgeMouseLeave={() => tip.hide("hover")}
       onNodeClick={(_, n) => store.select(n.id === END ? null : n.id)}
       onPaneClick={() => store.select(null)}
       onConnect={(c: Connection) => {
@@ -422,7 +501,7 @@ function RouteLabels(props: {
       const own = ports.get(edge.from) ?? [];
       const port = own.find((p) => p.handle === handle);
       // A port that shows the whole label says it already.
-      if (!text || !port || (port.text === port.label && portLabelsFit(own, zoom))) return [];
+      if (!text || !port || (port.text === port.label && stepView(own, zoom).labels)) return [];
       const [sx, sy] = [from.x + port.x, from.y + PORT_Y];
       const [tx, ty] = [to.x + to.width / 2, to.y];
       const [, x, y] = getSmoothStepPath({

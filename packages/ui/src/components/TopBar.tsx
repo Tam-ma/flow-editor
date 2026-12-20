@@ -1,6 +1,7 @@
 import type { NodeKind } from "@flow-editor/core";
 import { useEffect, useRef, useState } from "react";
 import type { Panels } from "../host.ts";
+import { keysOf } from "../keys.ts";
 import type { EditorStore } from "../store.ts";
 import { useEditorState } from "../useStore.ts";
 import { KIND_INFO } from "./kinds.tsx";
@@ -92,7 +93,7 @@ function PanelButton(props: {
 }) {
   const { panel, open } = props;
   const what = `${open ? "Hide" : "Show"} the ${panel}`;
-  const keys = panel === "sidebar" ? "Ctrl/⌘ B" : "Ctrl/⌘ Shift B";
+  const keys = keysOf("B", panel === "inspector");
   const x = panel === "sidebar" ? 2 : 10;
   return (
     <button
@@ -168,7 +169,7 @@ function UndoRedo(props: {
         type="button"
         onClick={() => props.store.undo()}
         disabled={!s.canUndo}
-        title="Undo (Ctrl/⌘ Z)"
+        title={`Undo (${keysOf("Z")})`}
         aria-label="Undo"
       >
         ↶ Undo
@@ -177,7 +178,7 @@ function UndoRedo(props: {
         type="button"
         onClick={() => props.store.redo()}
         disabled={!s.canRedo}
-        title="Redo (Ctrl/⌘ Shift Z)"
+        title={`Redo (${keysOf("Z", true)})`}
         aria-label="Redo"
       >
         ↷ Redo
@@ -199,7 +200,7 @@ function SaveButton(props: {
       className="primary"
       onClick={props.onSave}
       disabled={!s.dirty || s.stale}
-      title={s.stale ? "Fix the JSON before saving" : "Save (Ctrl/⌘ S)"}
+      title={s.stale ? "Fix the JSON before saving" : `Save (${keysOf("S")})`}
       data-testid="save"
     >
       {props.label}

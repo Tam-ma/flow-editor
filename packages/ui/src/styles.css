@@ -253,7 +253,7 @@ textarea.bad {
   gap: 2px;
 }
 
-.source {
+.source-button {
   width: 100%;
   display: flex;
   align-items: center;
@@ -271,12 +271,12 @@ textarea.bad {
   border-color: transparent;
 }
 
-.source.active {
+.source-button.active {
   background: #26314a;
   border-color: #34426a;
 }
 
-.source:disabled {
+.source-button:disabled {
   opacity: 1;
   color: var(--side-muted);
 }
@@ -509,6 +509,9 @@ textarea.bad {
 }
 
 .title-meta {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -562,6 +565,18 @@ textarea.bad {
   gap: 6px;
   font-size: 12px;
   color: var(--muted);
+}
+
+/* The smallest windows: the room goes to the flow's title. */
+@media (max-width: 1200px) {
+  .engine-pick span,
+  .toolbar .sep {
+    display: none;
+  }
+
+  .topbar {
+    gap: 10px;
+  }
 }
 
 .engine-pick select {
@@ -948,7 +963,7 @@ textarea.bad {
   border: 1px solid var(--line-strong);
   border-left: 4px solid var(--kc, var(--k-action));
   border-radius: 8px;
-  padding: 6px 10px 0 10px;
+  padding: 5px 10px 0 10px;
   box-shadow: 0 1px 3px rgb(16 24 40 / 0.08);
   display: flex;
   flex-direction: column;
@@ -987,7 +1002,7 @@ textarea.bad {
 
 .step.selected {
   box-shadow:
-    0 0 0 2px var(--accent),
+    0 0 0 calc(2px * var(--grow)) var(--accent),
     0 6px 18px rgb(59 91 219 / 0.22);
 }
 
@@ -1000,8 +1015,45 @@ textarea.bad {
 
 .step.has-errors.selected {
   box-shadow:
-    0 0 0 2px var(--accent),
-    0 0 0 4px #f6c6c6;
+    0 0 0 calc(2px * var(--grow)) var(--accent),
+    0 0 0 calc(4px * var(--grow)) #f6c6c6;
+}
+
+/* Small on screen: the name alone, then a plain shape in the colour of its kind. */
+.step.name,
+.step.shape {
+  padding: 0 6px;
+  justify-content: center;
+}
+
+.step.shape {
+  padding: 0;
+  border-color: var(--kc);
+  background: color-mix(in srgb, var(--kc) 30%, #fff);
+}
+
+.step.name.has-errors:not(.selected),
+.step.shape.has-errors:not(.selected) {
+  box-shadow: 0 0 0 calc(2px * var(--grow)) var(--danger);
+}
+
+.step.name.has-warnings:not(.selected),
+.step.shape.has-warnings:not(.selected) {
+  box-shadow: 0 0 0 calc(2px * var(--grow)) #f59f00;
+}
+
+.step.shape .step-line,
+.step.shape .step-id {
+  height: 100%;
+}
+
+/* Too small for its ports to be told apart: routes are drawn by zooming in, or in the inspector. */
+.step.shape .port {
+  visibility: hidden;
+}
+
+.step .step-id:hover:not(:disabled) {
+  background: none;
 }
 
 .step-top {
@@ -1055,6 +1107,12 @@ textarea.bad {
 .step-id {
   flex: 1;
   min-width: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
   font-weight: 650;
   font-size: var(--title);
   line-height: 1.3;
@@ -1096,14 +1154,17 @@ textarea.bad {
   background: #fff;
   border: 1px solid #d5dbe5;
   border-radius: 4px;
-  padding: 0 4px;
+  padding: 0;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
 }
 
 /* No room for labels: the focus and the tip sit on the dot. */
 .port-dot {
   top: 74px;
-  width: calc(12px * var(--grow));
-  height: calc(12px * var(--grow));
+  width: var(--hit);
+  height: var(--hit);
   transform: translate(-50%, -50%);
   border: none;
   border-radius: 50%;
@@ -1146,20 +1207,33 @@ textarea.bad {
   border: none;
 }
 
-/* What shows of the handle keeps its size on screen; the handle itself stays put. */
+/* The area to press and the dot that shows keep their size on screen, but never reach the next
+   port; the handle itself stays put. */
+.port .out-handle::before,
 .port .out-handle::after {
   content: "";
   position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  background: var(--dot);
-  border: 1.5px solid #fff;
-  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.18);
-  transform: scale(var(--grow));
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
 }
 
-.port .out-handle:hover::after {
-  transform: scale(calc(var(--grow) * 1.4));
+.port .out-handle::before {
+  width: var(--hit);
+  height: min(var(--hit), 28px);
+}
+
+.port .out-handle::after {
+  width: var(--dot-size);
+  height: var(--dot-size);
+  border-radius: 50%;
+  background: var(--dot);
+  border: calc(var(--dot-size) * 0.16) solid #fff;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.18);
+}
+
+.port .out-handle.connectable:hover::after {
+  box-shadow: 0 0 0 calc(var(--dot-size) * 0.25) var(--dot);
 }
 
 .route-label {
@@ -1182,6 +1256,7 @@ textarea.bad {
   opacity: 0.5;
 }
 
+.step-id:focus-visible,
 .port-button:focus-visible,
 .route-label:focus-visible {
   outline: calc(2px * var(--grow, 1)) solid var(--accent);
@@ -1190,8 +1265,9 @@ textarea.bad {
 .tip {
   position: fixed;
   z-index: 60;
-  transform: translateX(-50%);
-  max-width: 300px;
+  box-sizing: border-box;
+  max-width: min(480px, calc(100vw - 16px));
+  overflow: hidden auto;
   padding: 5px 9px;
   border-radius: 6px;
   background: #1d2533;
@@ -1199,7 +1275,7 @@ textarea.bad {
   font-family: var(--mono);
   font-size: 12px;
   overflow-wrap: anywhere;
-  pointer-events: none;
+  white-space: pre-line;
 }
 
 .in-handle {

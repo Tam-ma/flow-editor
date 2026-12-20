@@ -18,6 +18,9 @@ const sample = fixture("project.review.sample/1.2.0.json");
 const ROOT = "/m/desktop";
 const FLOWS = `${ROOT}/crates/tamma-workflows/flows`;
 const DISCOVER = `${FLOWS}/project.repos.discover/1.0.0.json`;
+/** This machine's shortcut key. */
+const MOD = /Mac/.test(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
+
 const OTHER = "/other";
 const OTHER_FLOW = `${OTHER}/crates/tamma-workflows/flows/project.other/1.0.0.json`;
 
@@ -227,7 +230,7 @@ describe("while the checkout is being changed", () => {
     fireEvent.blur(screen.getByLabelText("Title"));
   };
   const copy = `${OTHER}/crates/tamma-workflows/flows/project.repos.discover/1.0.0.json`;
-  const saveKey = () => fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+  const saveKey = () => fireEvent.keyDown(window, { key: "s", ...MOD });
 
   it("neither edits nor saves the flow that was open", async () => {
     const host = seeded();
@@ -273,7 +276,7 @@ describe("while the checkout is being changed", () => {
     fireEvent.click(screen.getByTestId("change-checkout"));
     await screen.findByText("Drop unsaved changes?");
     saveKey();
-    fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+    fireEvent.keyDown(window, { key: "z", ...MOD });
     fireEvent.click(screen.getByRole("button", { name: "Keep them" }));
     expect(host.calls).not.toContain("writeFlow");
     expect((screen.getByLabelText("Title") as HTMLInputElement).value).toBe("Changed");
@@ -515,18 +518,67 @@ describe("the side panels", () => {
 
   it("collapse and open by keyboard, with no flow open too", async () => {
     await start();
-    fireEvent.keyDown(window, { key: "b", code: "KeyB", ctrlKey: true });
+    fireEvent.keyDown(window, { key: "b", ...MOD });
     expect(sidebar().hidden).toBe(true);
-    fireEvent.keyDown(window, { key: "B", code: "KeyB", metaKey: true, shiftKey: true });
+    fireEvent.keyDown(window, { key: "B", shiftKey: true, ...MOD });
     expect(inspector().hidden).toBe(true);
-    fireEvent.keyDown(window, { key: "b", code: "KeyB", metaKey: true });
+    fireEvent.keyDown(window, { key: "b", ...MOD });
     expect(sidebar().hidden).toBe(false);
+  });
+
+  it.each([
+    ["MacIntel", { metaKey: true }, { ctrlKey: true }, "⌘B", "⇧⌘B"],
+    ["Win32", { ctrlKey: true }, { metaKey: true }, "Ctrl+B", "Ctrl+Shift+B"],
+  ])("take the shortcut of %s, and not the other's", async (platform, own, other, b, shiftB) => {
+    const real = vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+    try {
+      await start();
+      expect(button("Hide the sidebar").title).toContain(`(${b})`);
+      expect(button("Hide the inspector").title).toContain(`(${shiftB})`);
+      fireEvent.keyDown(window, { key: "b", ...other });
+      fireEvent.keyDown(window, { key: "b", ...own, ...other });
+      expect(sidebar().hidden).toBe(false);
+      fireEvent.keyDown(window, { key: "b", ...own });
+      expect(sidebar().hidden).toBe(true);
+    } finally {
+      real.mockRestore();
+    }
+  });
+
+  it("toggle once while the key is held, and not for a key that was used already", async () => {
+    await start();
+    fireEvent.keyDown(window, { key: "b", ...MOD });
+    for (let i = 0; i < 3; i++) {
+      // Held down, the key does nothing more, in the text neither.
+      expect(fireEvent.keyDown(window, { key: "b", repeat: true, ...MOD })).toBe(false);
+    }
+    expect(sidebar().hidden).toBe(true);
+    fireEvent.keyDown(window, { key: "b", isComposing: true, ...MOD });
+    const used = (e: Event) => e.preventDefault();
+    document.body.addEventListener("keydown", used);
+    fireEvent.keyDown(document.body, { key: "b", ...MOD });
+    document.body.removeEventListener("keydown", used);
+    expect(sidebar().hidden).toBe(true);
+  });
+
+  it("show why an edit was refused when both are closed", async () => {
+    await start();
+    fireEvent.click(screen.getByTestId("flow-project.repos.discover"));
+    fireEvent.click(await screen.findByTestId("step-item-find"));
+    const id = screen.getByLabelText("Id");
+    fireEvent.change(id, { target: { value: "record" } });
+    fireEvent.keyDown(id, { key: "Enter" });
+    fireEvent.click(button("Hide the inspector"));
+    fireEvent.click(button("Hide the sidebar"));
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toMatch(/already used/);
+    expect(alert.closest("[hidden]")).toBeNull();
   });
 
   it("hand the focus to their button when they close around it", async () => {
     await start();
     screen.getByLabelText("Filter flows").focus();
-    fireEvent.keyDown(window, { key: "b", code: "KeyB", metaKey: true });
+    fireEvent.keyDown(window, { key: "b", ...MOD });
     expect(document.activeElement).toBe(button("Show the sidebar"));
   });
 

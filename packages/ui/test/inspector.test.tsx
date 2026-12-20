@@ -136,13 +136,13 @@ describe("the step inspector", () => {
     expect(stage("again").body).toBe("tell");
   });
 
-  it("shows an id it cannot rename to, and keeps the step", () => {
+  it("refuses an id it cannot rename to, and keeps the step", () => {
     const { store } = setup(sample, "report");
     const id = screen.getByLabelText("Id");
     fireEvent.change(id, { target: { value: "find" } });
     fireEvent.keyDown(id, { key: "Enter" });
     expect(store.getState().selected).toBe("report");
-    expect(screen.getByRole("alert").textContent).toMatch(/already used/);
+    expect(store.getState().error).toMatch(/already used/);
   });
 
   it("picks another action and resets its parameters", () => {

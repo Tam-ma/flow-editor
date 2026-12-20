@@ -64,7 +64,7 @@ export function Sidebar(props: {
             <li key={s.id}>
               <button
                 type="button"
-                className={s.id === props.active ? "source active" : "source"}
+                className={s.id === props.active ? "source-button active" : "source-button"}
                 disabled={!s.available}
                 aria-current={s.id === props.active ? "true" : undefined}
                 title={s.available ? s.repo : `${s.displayName}: not yet (a later PR)`}

@@ -72,7 +72,6 @@ export function Inspector(props: InspectorProps) {
             doc={state.doc}
             graph={state.graph}
             issues={state.issues}
-            error={state.error}
           />
         ) : (
           <FlowPanel {...props} doc={state.doc} graph={state.graph} />
@@ -105,7 +104,6 @@ function StepInspector(
     step: Record<string, unknown>;
     graph: FlowGraph | null;
     issues: LocatedIssue[];
-    error: string | null;
   },
 ) {
   const { store, editor, id, doc } = props;
@@ -150,11 +148,6 @@ function StepInspector(
           Remove
         </button>
       </div>
-      {props.error ? (
-        <div className="error-note" role="alert">
-          {props.error}
-        </div>
-      ) : null}
       <StepIssues issues={mine} />
       <Field id={`${base}-id`} label="Id" hint="renaming updates every route to it">
         <IdInput id={`${base}-id`} value={id} onCommit={(to) => store.renameStep(id, to.trim())} />

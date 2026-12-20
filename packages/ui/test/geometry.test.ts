@@ -4,15 +4,21 @@ import { type DesktopDoc, desktopAdapter, desktopCatalog } from "@flow-editor/so
 import { describe, expect, it } from "vitest";
 import {
   fitWhole,
+  isInside,
+  keepInside,
   overlap,
   PORT_FONT,
   placeLabels,
+  portArea,
   portLabelScale,
-  portLabelsFit,
+  portLabelWidth,
+  portRects,
   portsOf,
   type Rect,
+  stepView,
 } from "../src/geometry.ts";
-import { layoutGraph, NODE_WIDTH } from "../src/layout.ts";
+import { layoutGraph, NODE_HEIGHT, NODE_WIDTH } from "../src/layout.ts";
+import { cutTo, textWidth } from "../src/measure.ts";
 
 const slots = (...labels: string[]) =>
   labels.map((label) => ({ handle: `on:${label}`, kind: "on" as const, label }));
@@ -68,15 +74,15 @@ describe("ports", () => {
     const ports = portsOf(slots(...Array.from({ length: 14 }, (_, i) => `outcome number ${i}`)));
     expect(ports[0]!.x).toBeGreaterThan(0);
     expect(ports.at(-1)!.x).toBeLessThan(NODE_WIDTH);
-    expect(portLabelsFit(ports, 1)).toBe(false);
+    expect(stepView(ports, 1).labels).toBe(false);
   });
 
   it("show their labels while the labels, kept readable, do not meet", () => {
     const five = portsOf(slots("next", "changed", "unchanged", "limited", "failed"));
     const two = portsOf(slots("approved", "rejected"));
-    expect(portLabelsFit(five, 1)).toBe(true);
-    expect(portLabelsFit(five, 0.5)).toBe(false);
-    expect(portLabelsFit(two, 0.7)).toBe(true);
+    expect(stepView(five, 1).labels).toBe(true);
+    expect(stepView(five, 0.5).labels).toBe(false);
+    expect(stepView(two, 0.7).labels).toBe(true);
     for (const z of [1, 0.8, 0.65, 0.5, 0.3])
       expect(PORT_FONT * portLabelScale(z) * z).toBeGreaterThanOrEqual(9.99);
   });
@@ -85,6 +91,78 @@ describe("ports", () => {
     const [p] = portsOf([{ handle: "case:0", kind: "case", label: "steps.find.output.count > 0" }]);
     expect(p?.text).toMatch(/…$/);
     expect(p?.label).toBe("steps.find.output.count > 0");
+  });
+});
+
+describe("what a port takes", () => {
+  const crowded = portsOf(slots(...Array.from({ length: 16 }, (_, i) => `case ${i}`)));
+
+  it("never reaches the next port, at any zoom", () => {
+    for (const ports of [crowded, portsOf(slots("next", "found", "failed"))]) {
+      for (let z = 0.05; z <= 1.6; z += 0.05) {
+        for (const [i, p] of ports.entries()) {
+          const next = ports[i + 1];
+          if (!next) break;
+          const reach = portArea(p, z).hit / 2 + portArea(next, z).hit / 2;
+          expect(reach).toBeLessThanOrEqual(next.x - p.x + 1e-9);
+        }
+      }
+    }
+  });
+
+  it("is for dragging only while it is large enough on screen", () => {
+    expect(portArea(crowded[0]!, 1).usable).toBe(true);
+    expect(portArea(crowded[0]!, 0.3).usable).toBe(false);
+    const [alone] = portsOf(slots("next"));
+    expect(portArea(alone!, 0.1).usable).toBe(true);
+    expect(portArea(alone!, 0.1).hit * 0.1).toBeCloseTo(18);
+  });
+});
+
+describe("what a step shows", () => {
+  const three = portsOf(slots("next", "found", "failed"));
+
+  it("is less as it gets smaller, and never a label on its words", () => {
+    const seen = [1, 0.7, 0.42, 0.2].map((z) => stepView(three, z).detail);
+    expect(seen).toEqual(["full", "compact", "name", "shape"]);
+    for (const ports of [three, portsOf(slots("a")), [], portsOf(slots("next", "failed"))]) {
+      for (let z = 0.05; z <= 1.6; z += 0.01) {
+        const v = stepView(ports, z);
+        if (v.detail === "shape") continue;
+        expect(v.title * z).toBeGreaterThanOrEqual(11.49);
+        expect(v.title * 1.3).toBeLessThanOrEqual(NODE_HEIGHT - 2);
+        if (!v.labels) continue;
+        const words =
+          6 + (v.detail === "full" ? 16 : 0) + (v.title + (v.subtitle ? v.sub : 0)) * 1.3;
+        const labels = portRects({ x: 0, y: 0, width: NODE_WIDTH, height: NODE_HEIGHT }, ports, z);
+        const top = Math.min(...labels.map((r) => r.y));
+        expect(top, `zoom ${z.toFixed(2)}`).toBeGreaterThanOrEqual(words - 1e-9);
+      }
+    }
+  });
+
+  it("gives a label the width of its letters, not of their number", () => {
+    const [m, i] = portsOf(slots("MMMMMMMMMMMM", "iiiiiiiiiiii"));
+    expect(m!.text).toMatch(/…$/);
+    expect(i!.text).toBe("iiiiiiiiiiii");
+    for (const p of [m!, i!])
+      expect(portLabelWidth(p, 1)).toBeGreaterThanOrEqual(textWidth(p.text, PORT_FONT) + 4);
+    expect(cutTo("MMMM", 1000, 10)).toBe("MMMM");
+    expect(textWidth(cutTo("M".repeat(50), 80, 10), 10)).toBeLessThanOrEqual(80);
+  });
+});
+
+describe("keeping a step in the pane", () => {
+  const box = { x: 500, y: 100, width: 220, height: 66 };
+  it("leaves a view that shows it, and otherwise moves it as little as it takes", () => {
+    const v = { x: 0, y: 0, zoom: 1 };
+    expect(keepInside(v, box, 800, 600, 20)).toEqual(v);
+    expect(keepInside(v, box, 600, 600, 20)).toEqual({ x: -140, y: 0, zoom: 1 });
+    expect(keepInside({ x: -600, y: 0, zoom: 1 }, box, 600, 600, 20).x).toBe(-480);
+    expect(isInside(v, box, 800, 600)).toBe(true);
+    expect(isInside(v, box, 600, 600)).toBe(false);
+    // Larger than the pane: its middle is in the middle.
+    expect(keepInside(v, box, 100, 600, 20).x).toBe(50 - 610);
   });
 });
 
