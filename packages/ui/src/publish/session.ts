@@ -11,6 +11,7 @@ import type {
   PublishRequest,
   PublishState,
   ReviewAnswers,
+  ReviewFinding,
 } from "./host.ts";
 import {
   type PublishedVersion,
@@ -20,9 +21,25 @@ import {
   runToAsk,
 } from "./progress.ts";
 
+/** A version on its way, as it is told to the person. */
+export interface JobVersion extends PublishedVersion {
+  title?: string;
+  note?: string;
+  /** What changed since the version before it. */
+  changes?: string[];
+  /** The text that was sent off. */
+  text?: string;
+}
+
+/** What the last review found in a file, and the text that it read. */
+export interface FoundIn {
+  text: string;
+  findings: ReviewFinding[];
+}
+
 export interface PublishJob {
   /** What is published, the one that names the pull request first. */
-  versions: PublishedVersion[];
+  versions: JobVersion[];
   state: PublishState;
   /** A yes or a cancel is on its way to the host. */
   telling: boolean;
@@ -47,7 +64,7 @@ const failed = (message: string): PublishFailure => ({
 const isOver = (s: PublishState) => s.state !== "working" && s.state !== "confirm";
 
 /** The version a file of the flows repository is. */
-function versionOf(file: string): PublishedVersion {
+export function versionOf(file: string): PublishedVersion {
   const parts = file.split("/");
   const version = (parts.pop() ?? "").replace(/\.json$/, "");
   const id = parts.pop() ?? "";
@@ -60,6 +77,8 @@ export class PublishSession {
   private left: PublishPlan[] = [];
   /** What was published, and how far each has come. */
   private merges: PublishMerge[] = [];
+  /** What is still to be fixed, or to be known, by file. */
+  private found: ReadonlyMap<string, FoundIn> = new Map();
   private readonly listeners = new Set<() => void>();
 
   constructor(readonly host: PublishHost) {}
@@ -73,6 +92,8 @@ export class PublishSession {
   readonly getState = (): PublishJob | null => this.job;
   readonly getLeft = (): PublishPlan[] => this.left;
   readonly getMerges = (): PublishMerge[] => this.merges;
+
+  readonly getFound = (): ReadonlyMap<string, FoundIn> => this.found;
 
   private tellAll() {
     for (const f of this.listeners) f();
@@ -120,7 +141,7 @@ export class PublishSession {
   start(
     checkout: string,
     request: PublishRequest | Promise<PublishRequest>,
-    versions: PublishedVersion[],
+    versions: JobVersion[],
   ) {
     return this.begin(versions, async () => this.host.start(checkout, await request));
   }
@@ -131,7 +152,7 @@ export class PublishSession {
     return this.begin(left.files.map(versionOf), () => this.host.finish(left.commit, how));
   }
 
-  private async begin(versions: PublishedVersion[], start: () => Promise<number>) {
+  private async begin(versions: JobVersion[], start: () => Promise<number>) {
     if (this.job && !isOver(this.job.state)) return;
     this.job = {
       id: null,
@@ -164,11 +185,25 @@ export class PublishSession {
         state = failed(failure(e));
       }
       if (this.job?.id !== id) return;
+      this.keepFound(state);
       this.set({ state });
       if (isOver(state)) await Promise.all([this.lookForLeft(), this.lookAtMerges()]);
       if (state.state !== "working") return;
       await new Promise((r) => setTimeout(r, this.host.pauseMs ?? PAUSE_MS));
     }
+  }
+
+  /** What a review found is told beside the steps, until the next one or until it is sent. */
+  private keepFound(state: PublishState) {
+    const review = state.state === "confirm" && !state.plan.pushed ? state.plan.review : null;
+    if (state.state !== "opened" && (!review || review.why !== null)) return;
+    const found = new Map(this.found);
+    for (const { file, text } of this.job?.versions ?? []) {
+      const findings = review?.findings.filter((f) => f.file === file) ?? [];
+      if (text !== undefined && findings.length) found.set(file, { text, findings });
+      else found.delete(file);
+    }
+    this.found = found;
   }
 
   private async tell(what: (id: number) => Promise<void>) {
@@ -209,6 +244,12 @@ export class PublishSession {
     return this.tell((id) => this.host.cancel(id));
   }
 
+  /** Ends it at the question, to change something first. */
+  async giveUp() {
+    await this.cancel();
+    this.clear();
+  }
+
   /** Forgets one that is over. */
   clear() {
     if (!this.job || !isOver(this.job.state)) return;
@@ -239,6 +280,9 @@ export function useMerges(session: PublishSession): PublishMerge[] {
   return merges;
 }
 
+export const useFound = (session: PublishSession) =>
+  useSyncExternalStore(session.subscribe, session.getFound, session.getFound);
+
 /** How often GitHub is asked, while something can still change. */
 export const EVERY_MS = { open: 60_000, deploying: 20_000 };
 
@@ -266,7 +310,8 @@ export function useProgress(
     looking: true,
     at: null,
   });
-  const key = JSON.stringify(versions);
+  const places = versions.map(({ folder, id, version, file }) => ({ folder, id, version, file }));
+  const key = JSON.stringify(places);
   const look = useRef<() => void>(() => {});
   useEffect(() => {
     const versions = JSON.parse(key) as PublishedVersion[];

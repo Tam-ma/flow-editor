@@ -1,0 +1,294 @@
+/** The question before anything is sent: what it is, what the review found, and yes or no. */
+import { useId, useState } from "react";
+import type { PublishPlan, ReviewAgent, ReviewAnswers, ReviewFinding } from "./host.ts";
+import { Details, Others, Row, Stages, sentence } from "./parts.tsx";
+import { answersOf } from "./review.ts";
+import type { JobVersion } from "./session.ts";
+
+/** The most changes of one version that are listed at once. */
+const MOST = 6;
+
+export const nameOf = (v: JobVersion) => `${v.title ?? v.id} ${v.version}`;
+
+/** What changes, in the person's words and then one by one. */
+function What(props: { of: JobVersion; first: boolean; named: boolean }) {
+  const { of: v, first, named } = props;
+  const changes = v.changes ?? [];
+  const list = (some: readonly string[]) => (
+    <ul>
+      {some.map((c) => (
+        <li key={c}>{c}</li>
+      ))}
+    </ul>
+  );
+  return (
+    <section className="publish-what" data-testid={`what-${v.id}`}>
+      {named ? <h3>{nameOf(v)}</h3> : null}
+      {v.note ? <p className="note">{v.note}</p> : null}
+      {first ? <p className="muted">This is its first version.</p> : list(changes.slice(0, MOST))}
+      {!first && changes.length > MOST ? (
+        <details>
+          <summary>{changes.length - MOST} more changes</summary>
+          {list(changes.slice(MOST))}
+        </details>
+      ) : null}
+    </section>
+  );
+}
+
+/** One thing the review found, next to the way to its step. */
+function Finding(props: {
+  of: ReviewFinding;
+  where: string | null;
+  onShow: (() => void) | null;
+  reason: string | null;
+  onReason: (text: string) => void;
+}) {
+  const { of: f, where, onShow } = props;
+  const id = useId();
+  const must = f.severity === "must_fix";
+  return (
+    <li className={must ? "finding must" : "finding"} data-testid="finding">
+      <div className="finding-head">
+        <span className="finding-kind">{must ? "Must be fixed" : "Note"}</span>
+        {where ? <strong>{where}</strong> : null}
+        {onShow ? (
+          <button type="button" className="link" onClick={onShow}>
+            Show it
+          </button>
+        ) : null}
+      </div>
+      <p>{f.message}</p>
+      {f.change ? <p className="muted">{f.change}</p> : null}
+      {f.earlier ? (
+        <p className="muted small">
+          An earlier review found this, and the flow has not changed since.
+        </p>
+      ) : null}
+      {must && props.reason !== null ? (
+        <label htmlFor={id}>
+          Why it goes out as it is
+          <input
+            id={id}
+            value={props.reason}
+            maxLength={300}
+            onChange={(e) => props.onReason(e.target.value)}
+            data-testid="finding-reason"
+          />
+        </label>
+      ) : null}
+    </li>
+  );
+}
+
+export function Confirm(props: {
+  plan: PublishPlan;
+  versions: readonly JobVersion[];
+  agents: readonly ReviewAgent[] | null;
+  telling: boolean;
+  /** The file was changed after it was checked. */
+  changed: boolean;
+  /** Where in its flow a finding is, in words; null when that is the whole flow. */
+  whereIs: (f: ReviewFinding) => string | null;
+  onYes: (answers: ReviewAnswers) => void;
+  onReview: (agent: string) => void;
+  /** Ends it, and shows what a finding is about. */
+  onFix: (f: ReviewFinding) => void;
+  onCancel: () => void;
+  /** Ends it, to begin anew. */
+  onAgain: () => void;
+  onPull: (number: number) => void;
+}) {
+  const { plan, versions, telling, agents } = props;
+  const { review } = plan;
+  const [reasons, setReasons] = useState<ReadonlyMap<number, string>>(new Map());
+  const [without, setWithout] = useState("");
+  /** The person wants it out as it is, and is asked why. */
+  const [anyway, setAnyway] = useState(false);
+  const unreviewed = !plan.pushed && review.why !== null;
+  const musts = plan.pushed ? [] : review.findings.filter((f) => f.severity === "must_fix");
+  const notes = plan.pushed ? [] : review.findings.filter((f) => f.severity === "note");
+  const [must] = musts;
+  const holds = unreviewed || musts.length > 0;
+  const answers = plan.pushed ? { kept: [], skipped: null } : answersOf(review, reasons, without);
+  const ready = agents?.find((a) => a.why === null && a.chosen) ?? agents?.find((a) => !a.why);
+  const several = versions.length > 1;
+  const finding = (f: ReviewFinding) => {
+    const i = review.findings.indexOf(f);
+    return (
+      <Finding
+        key={i}
+        of={f}
+        where={props.whereIs(f)}
+        onShow={() => props.onFix(f)}
+        reason={anyway ? (reasons.get(i) ?? "") : null}
+        onReason={(text) => setReasons(new Map(reasons).set(i, text))}
+      />
+    );
+  };
+  if (props.changed) {
+    return (
+      <>
+        <div className="banner-note warn" role="note" data-testid="changed">
+          You changed it after it was checked, so it has to be checked and reviewed again.
+        </div>
+        <div className="dialog-actions">
+          <button type="button" className="primary" disabled={telling} onClick={props.onAgain}>
+            Check it again
+          </button>
+        </div>
+      </>
+    );
+  }
+  return (
+    <>
+      <Stages at={holds ? "Reviewing" : "Publishing"} is={holds ? "wrong" : "asks"} />
+      {plan.moved ? (
+        <div className="banner-note warn" role="note" data-testid="moved">
+          Somebody published something since you said yes, so yours was checked again. Please look
+          once more.
+        </div>
+      ) : null}
+      {plan.was ? (
+        <div className="banner-note warn" role="note" data-testid="switched">
+          Last time it was <strong>{plan.was}</strong>, and now <strong>{plan.account}</strong> is
+          signed in to GitHub. Is that right?
+        </div>
+      ) : null}
+      <Others of={plan.others} onPull={props.onPull} />
+      {plan.pushed ? <p>It is on GitHub already, and only has to go live.</p> : null}
+      {versions.map((v, i) => (
+        <What key={v.file} of={v} named={several} first={plan.before[i] === null} />
+      ))}
+      {plan.pushed ? null : (
+        <section className="publish-review" data-testid="review" aria-label="The review">
+          {unreviewed ? (
+            <div className="banner-note warn">
+              <strong>Nobody has reviewed it.</strong> {sentence(review.why ?? "")}
+            </div>
+          ) : must ? (
+            <p>
+              <strong>
+                {review.name} found {musts.length === 1 ? "one thing" : `${musts.length} things`}{" "}
+                that must be fixed.
+              </strong>
+            </p>
+          ) : (
+            <p className="publish-clean">
+              <strong>{review.name} reviewed it, and found nothing that must be fixed.</strong>
+            </p>
+          )}
+          {review.findings.length ? (
+            <ul className="findings">
+              {musts.map(finding)}
+              {notes.map(finding)}
+            </ul>
+          ) : null}
+          {unreviewed && anyway ? (
+            <label>
+              Why it goes out without a review
+              <input
+                value={without}
+                maxLength={300}
+                onChange={(e) => setWithout(e.target.value)}
+                data-testid="skip-reason"
+              />
+            </label>
+          ) : null}
+        </section>
+      )}
+      <p data-testid="sends">
+        {holds && !anyway ? "Nothing has been sent yet. Publishing" : "Publishing"} sends it to
+        GitHub as <strong>{plan.account}</strong>. It then goes live by itself, as soon as the
+        checks there are green.
+      </p>
+      <Details>
+        <Plan plan={plan} versions={versions} />
+      </Details>
+      <div className="dialog-actions">
+        <button type="button" onClick={props.onCancel} disabled={telling}>
+          Cancel
+        </button>
+        {holds ? (
+          <button
+            type="button"
+            onClick={() => (anyway && answers ? props.onYes(answers) : setAnyway(true))}
+            disabled={telling || (anyway && !answers)}
+            data-testid="publish-anyway"
+          >
+            {anyway ? "Publish anyway" : "Publish anyway…"}
+          </button>
+        ) : null}
+        {must ? (
+          <button
+            type="button"
+            className="primary"
+            onClick={() => props.onFix(must)}
+            disabled={telling}
+            data-testid="publish-fix"
+          >
+            Fix it
+          </button>
+        ) : unreviewed ? (
+          <button
+            type="button"
+            className="primary"
+            onClick={() => props.onReview(ready?.id ?? agents?.[0]?.id ?? "claude")}
+            disabled={telling}
+            data-testid="publish-review"
+          >
+            {ready ? `Review it with ${ready.name}` : "Try the review again"}
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="primary"
+            onClick={() => answers && props.onYes(answers)}
+            disabled={telling}
+            data-testid="publish-yes"
+          >
+            Publish
+          </button>
+        )}
+      </div>
+    </>
+  );
+}
+
+/** All that is about to be sent, to the letter. */
+function Plan(props: { plan: PublishPlan; versions: readonly JobVersion[] }) {
+  const { plan } = props;
+  const { review } = plan;
+  return (
+    <dl className="publish-plan" data-testid="plan">
+      <Row name="Repository">{plan.repository}</Row>
+      <Row name="Commit by">{plan.author}</Row>
+      <Row name="Commit">
+        <code>{plan.commit}</code>
+      </Row>
+      <Row name="Branch">
+        <code>{plan.branch}</code>
+      </Row>
+      <Row name="Files">
+        {plan.files.map((f) => (
+          <code key={f}>{f}</code>
+        ))}
+      </Row>
+      <Row name="Title">{plan.title}</Row>
+      <Row name="Text">
+        {/* biome-ignore lint/a11y/noNoninteractiveTabindex: a long text is scrolled by keyboard */}
+        <pre tabIndex={0}>{plan.body}</pre>
+      </Row>
+      <Row name="Checked with">
+        {plan.checks
+          .map((c) => `${c.repository} ${c.product} (${c.commit.slice(0, 10)})`)
+          .join(", ") || "the flows repository's own rules"}
+      </Row>
+      {review.model ? (
+        <Row name="Reviewed by">
+          {review.name}, {review.model}
+        </Row>
+      ) : null}
+    </dl>
+  );
+}

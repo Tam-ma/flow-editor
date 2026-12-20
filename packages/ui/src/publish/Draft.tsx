@@ -1,0 +1,281 @@
+/** What to publish, the words for it, and who reviews it. */
+import { useEffect, useState } from "react";
+import { failure, type Host } from "../host.ts";
+import { type Choice, requestOf, useChoices } from "./candidates.ts";
+import type { PublishInfo, ReviewAgent } from "./host.ts";
+import { LeftBehind, type WithCallers } from "./LeftBehind.tsx";
+import { Published } from "./Merging.tsx";
+import { Others } from "./parts.tsx";
+import type { PublishedVersion } from "./progress.ts";
+import { summaryOf } from "./rules.ts";
+import { type PublishSession, useProgress } from "./session.ts";
+
+const keyOf = (c: Choice) => c.file;
+
+/** What to publish, and the words for it. */
+export function Draft(props: {
+  host: Host;
+  session: PublishSession;
+  from: WithCallers;
+  open: PublishedVersion;
+  agents: readonly ReviewAgent[] | null;
+  onClose: () => void;
+}) {
+  const { host, session, from, open } = props;
+  const choices = useChoices(from, open.id, open.version);
+  const there = useProgress(host.publisher, [open], false);
+  const [info, setInfo] = useState<PublishInfo | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [also, setAlso] = useState<ReadonlySet<string>>(new Set());
+  /** The words as they were changed here. */
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  const [line, setLine] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    host.publisher.info().then(
+      (i) => live && setInfo(i),
+      (e) => live && setError(failure(e)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [host]);
+  /** The agent that was picked here. */
+  const [picked, setPicked] = useState<string | null>(null);
+  const before = props.agents?.find((a) => a.chosen);
+  const agent =
+    props.agents?.find((a) => a.id === picked) ??
+    (before?.why === null ? before : props.agents?.find((a) => a.why === null));
+  const [look, setLook] = useState(false);
+  /** The pull request it has already. One that was closed may be followed by another. */
+  const found = there.progress?.pull;
+  const pull = found && found.state !== "closed" ? found : null;
+  if (pull && look) return <Published host={host} versions={[open]} onClose={props.onClose} />;
+  const [main, ...others] = choices ?? [];
+  const holdOf = (folder: string) => info?.holds.find((h) => h.folder === folder)?.why;
+  const held = holdOf(open.folder);
+  const noteOf = (c: Choice) => notes[keyOf(c)] ?? c.note;
+  const chosen = main ? [main, ...others.filter((c) => also.has(keyOf(c)))] : [];
+  const summary = line ?? summaryOf(main ? noteOf(main) : "");
+  const ready =
+    !!info &&
+    !held &&
+    !pull &&
+    chosen.length > 0 &&
+    summary.trim() !== "" &&
+    chosen.every((c) => c.problems.length === 0 && noteOf(c).trim() !== "");
+  /** Pull requests with what goes along. One with the main flow keeps it from starting. */
+  const same = (there.progress?.others ?? []).filter(
+    (p) => p.number !== pull?.number && chosen.some((c) => p.files.includes(c.file)),
+  );
+  const start = () => {
+    const sent = chosen.map((c) => ({ ...c, note: noteOf(c).trim() }));
+    const request = requestOf(host, from.source.id, summary.trim(), sent).then((r) =>
+      // Another one than the host would take.
+      agent && agent.id !== before?.id && (picked || before) ? { ...r, agent: agent.id } : r,
+    );
+    const versions = sent.map(({ folder, id, version, file, title, note, changes, text }) => ({
+      ...{ folder, id, version, file, note, changes, text },
+      ...(title ? { title } : {}),
+    }));
+    void session.start(from.listing.place.checkout, request, versions);
+  };
+  const noteField = (c: Choice, label: string) => (
+    <label>
+      {label}
+      <textarea
+        rows={3}
+        value={noteOf(c)}
+        onChange={(e) => setNotes({ ...notes, [keyOf(c)]: e.target.value })}
+        data-testid={`publish-note-${c.id}`}
+      />
+    </label>
+  );
+  return (
+    <form
+      className="publish-part"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (ready) start();
+      }}
+    >
+      {held ? (
+        <div className="banner-note warn" role="note" data-testid="held">
+          <strong>On hold.</strong> {held}
+        </div>
+      ) : (
+        <p className="muted">
+          It is checked and reviewed here first, which may take some minutes. Nothing is sent before
+          you have seen the result and said yes. Then it goes live by itself.
+        </p>
+      )}
+      {pull ? (
+        <div className="banner-note" role="status" data-testid="has-pull">
+          {pull.state === "merged"
+            ? "It is published already. The folder on this computer does not know yet: fetch in it."
+            : "It is on its way already."}{" "}
+          <button type="button" className="link" onClick={() => setLook(true)}>
+            See where it is
+          </button>
+        </div>
+      ) : null}
+      {error ? (
+        <div className="error-note" role="alert">
+          {error}
+        </div>
+      ) : null}
+      {main ? (
+        <>
+          <Problems of={main} />
+          {noteField(main, "What changed, for those who use it")}
+          <label>
+            The same in one short line
+            <input
+              value={summary}
+              maxLength={200}
+              onChange={(e) => setLine(e.target.value)}
+              data-testid="publish-summary"
+            />
+          </label>
+        </>
+      ) : (
+        <p className="muted">{choices ? "Its file is not there any more." : "Reading…"}</p>
+      )}
+      {others.length ? (
+        <fieldset className="publish-others">
+          <legend>Other drafts, to go out together with it</legend>
+          {others.map((c) => {
+            const why = holdOf(c.folder);
+            const on = also.has(keyOf(c));
+            return (
+              <div key={keyOf(c)} className="publish-other">
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={on}
+                    disabled={!!why}
+                    onChange={() => {
+                      const next = new Set(also);
+                      if (!next.delete(keyOf(c))) next.add(keyOf(c));
+                      setAlso(next);
+                    }}
+                    data-testid={`publish-also-${c.id}`}
+                  />
+                  <span className="mono">
+                    {c.folder}/{c.id}@{c.version}
+                  </span>
+                </label>
+                {why ? <div className="muted small">On hold. {why}</div> : null}
+                {on ? (
+                  <>
+                    <Problems of={c} />
+                    {noteField(c, "What changed in it")}
+                  </>
+                ) : null}
+              </div>
+            );
+          })}
+        </fieldset>
+      ) : null}
+      <LeftBehind
+        host={host}
+        from={from}
+        chosen={chosen}
+        onMade={(file) => setAlso((was) => new Set(was).add(file))}
+      />
+      <AgentPick
+        agents={props.agents}
+        agent={agent}
+        gone={before && before.why !== null ? before : null}
+        onPick={setPicked}
+      />
+      <Others
+        of={same.map(({ number, title }) => ({ number, title, sure: true }))}
+        onPull={(number) => void host.publisher.open("pull", number).catch(() => {})}
+      />
+      <div className="dialog-actions">
+        <button type="button" onClick={props.onClose}>
+          Cancel
+        </button>
+        <button type="submit" className="primary" disabled={!ready} data-testid="publish-check">
+          Check and review it
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/** The most problems of one version that are listed. */
+const MOST = 6;
+
+function Problems(props: { of: Choice }) {
+  const { id, problems } = props.of;
+  if (!problems.length) return null;
+  return (
+    <div className="error-note" role="alert" data-testid={`publish-problems-${id}`}>
+      <strong>{props.of.title ?? id} cannot be published yet</strong>
+      <ul>
+        {problems.slice(0, MOST).map((p) => (
+          <li key={p}>{p}</li>
+        ))}
+      </ul>
+      {problems.length > MOST ? `and ${problems.length - MOST} more` : null}
+    </div>
+  );
+}
+
+/** Who reviews it. The choice is remembered. */
+function AgentPick(props: {
+  agents: readonly ReviewAgent[] | null;
+  agent: ReviewAgent | undefined;
+  /** The one that was chosen before, and cannot be used now. */
+  gone: ReviewAgent | null;
+  onPick: (id: string) => void;
+}) {
+  const { agents, agent, gone } = props;
+  if (!agents) return <p className="muted small">Looking for a coding agent to review it…</p>;
+  if (!agent) {
+    return (
+      <div className="banner-note warn" role="note" data-testid="no-agent">
+        <strong>There is nobody to review it.</strong> A coding agent on this computer does that,
+        and none is ready:
+        <ul>
+          {agents.map((a) => (
+            <li key={a.id}>
+              {a.name}: {a.why}
+            </li>
+          ))}
+        </ul>
+        You can still go on, and say why it goes out without a review.
+      </div>
+    );
+  }
+  return (
+    <div>
+      <label>
+        Who reviews it
+        <select
+          value={agent.id}
+          onChange={(e) => props.onPick(e.target.value)}
+          data-testid="publish-agent"
+        >
+          {agents.map((a) => (
+            <option key={a.id} value={a.id} disabled={a.why !== null}>
+              {a.why === null ? a.name : `${a.name} (not ready)`}
+            </option>
+          ))}
+        </select>
+      </label>
+      {gone ? (
+        <p className="muted small">
+          {gone.name}, which you chose before, is not ready: {gone.why}
+        </p>
+      ) : (
+        <p className="muted small">
+          A coding agent on this computer, with your own account. It reads the flow, and can change
+          nothing.
+        </p>
+      )}
+    </div>
+  );
+}

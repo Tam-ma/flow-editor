@@ -1,6 +1,9 @@
 //! What the page may ask of the publisher.
 
+use super::agent::Agent;
+use super::merge::{Follow, Merge};
 use super::progress::{ask, deploy, failed, shell, Deploy};
+use super::review::Answers;
 use super::shell::{LONG, SHORT};
 use super::tools::Finder;
 use super::{Finish, Plan, Publisher, Request, Setup, State, Target, FLOWS, HOLDS};
@@ -9,6 +12,7 @@ use crate::io;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::PathBuf;
+use std::time::Duration;
 use tauri::{AppHandle, Manager, Runtime};
 
 /// Publishing to the real repository, from this checkout of it.
@@ -18,6 +22,22 @@ fn setup(flows: PathBuf) -> Setup {
         finder: Finder::system(),
         flows,
         network: LONG,
+    }
+}
+
+/// How what was published is brought into main while the app is open.
+pub fn follow() -> Follow {
+    let Setup {
+        target,
+        finder,
+        network,
+        ..
+    } = setup(PathBuf::new());
+    Follow {
+        target,
+        finder,
+        network,
+        every: Duration::from_secs(20),
     }
 }
 
@@ -102,8 +122,56 @@ pub fn publish_confirm(
     publisher: tauri::State<Publisher>,
     job: u32,
     ask: u32,
+    answers: Answers,
 ) -> Result<(), HostError> {
-    publisher.confirm(job, ask)
+    publisher.confirm(job, ask, answers)
+}
+
+/// Another review, before the question is asked again.
+#[tauri::command]
+pub fn publish_review(
+    publisher: tauri::State<Publisher>,
+    job: u32,
+    ask: u32,
+    agent: String,
+) -> Result<(), HostError> {
+    publisher.review(job, ask, &agent)
+}
+
+/// The agents on this computer that can review.
+#[tauri::command]
+pub async fn publish_agents<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Agent>, HostError> {
+    blocking(move || app.state::<Publisher>().agents(&Finder::system())).await
+}
+
+#[tauri::command]
+pub fn publish_merges(publisher: tauri::State<Publisher>) -> Vec<Merge> {
+    publisher.merges()
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MergeOrder {
+    Stop,
+    Resume,
+    Forget,
+}
+
+#[tauri::command]
+pub async fn publish_tell_merge<R: Runtime>(
+    app: AppHandle<R>,
+    pull: u64,
+    how: MergeOrder,
+) -> Result<(), HostError> {
+    blocking(move || {
+        let publisher = app.state::<Publisher>();
+        match how {
+            MergeOrder::Stop => publisher.stop_merge(pull),
+            MergeOrder::Resume => publisher.resume_merge(pull),
+            MergeOrder::Forget => publisher.forget_merge(pull),
+        }
+    })
+    .await
 }
 
 #[tauri::command]

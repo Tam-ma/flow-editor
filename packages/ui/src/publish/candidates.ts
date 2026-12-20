@@ -13,6 +13,8 @@ export interface Choice {
   id: string;
   version: string;
   file: string;
+  /** What it is called, when that is not its id. */
+  title?: string;
   text: string;
   note: string;
   /** What changed since the published version before it, in words. */
@@ -64,7 +66,7 @@ export async function requestOf(
   const files = await host.readContract(source);
   return {
     summary,
-    flows: choices.map(({ folder: _, problems: __, ...flow }) => flow),
+    flows: choices.map(({ folder: _, problems: __, title: ___, ...flow }) => flow),
     reference: files.flatMap((f) => (f.state === "present" ? [[f.name, f.text]] : [])),
   };
 }
@@ -95,6 +97,8 @@ async function read(
       return { ...choice, problems: [`it cannot be read: ${own?.why ?? "it is gone"}`] };
     }
     choice.text = own.text;
+    const { title } = source.head(own.doc);
+    if (title) choice.title = title;
     if (!known) return { ...choice, problems: [`nobody can say what is published: ${why}`] };
     const candidate: Candidate = {
       version: file.version,

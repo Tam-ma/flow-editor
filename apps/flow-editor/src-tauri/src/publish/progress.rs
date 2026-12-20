@@ -63,7 +63,7 @@ pub struct Deploy {
     pub report: Option<String>,
 }
 
-fn shell(finder: &Finder) -> Result<Shell, HostError> {
+pub(super) fn shell(finder: &Finder) -> Result<Shell, HostError> {
     Shell::open(finder, &[Need::Gh], "none", LONG, None, Default::default()).map_err(failed)
 }
 

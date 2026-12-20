@@ -424,6 +424,10 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             publish::commands::publish_finish,
             publish::commands::publish_read,
             publish::commands::publish_confirm,
+            publish::commands::publish_review,
+            publish::commands::publish_agents,
+            publish::commands::publish_merges,
+            publish::commands::publish_tell_merge,
             publish::commands::publish_cancel,
             publish::commands::publish_progress,
             publish::commands::publish_deploy,
@@ -444,7 +448,9 @@ pub fn run() {
         .expect("error while starting the flow editor");
     if let Ok(dir) = app.path().app_local_data_dir() {
         app.state::<runner::Runner>().watch(dir.join("runs"));
-        app.state::<publish::Publisher>().watch(dir);
+        let publisher = app.state::<publish::Publisher>();
+        publisher.watch(dir);
+        publisher.follow(publish::commands::follow());
     }
     app.run(|app, event| {
         if let RunEvent::Exit = event {
@@ -566,7 +572,8 @@ mod ipc_tests {
         // None of these gets as far as a program.
         let info = invoke(&w, "publish_info", json!({})).unwrap();
         assert_eq!(info["repository"], "Tam-ma/flows");
-        assert_eq!(info["holds"][0]["folder"], "brain");
+        let mut holds = info["holds"].as_array().unwrap().iter();
+        assert!(holds.any(|h| h["folder"] == "brain"), "{info}");
         let commit = "main";
         for (cmd, body, kind) in [
             (
@@ -575,7 +582,21 @@ mod ipc_tests {
                 "not-a-checkout",
             ),
             ("publish_read", json!({ "job": 1 }), "missing"),
-            ("publish_confirm", json!({ "job": 1, "ask": 1 }), "missing"),
+            (
+                "publish_confirm",
+                json!({ "job": 1, "ask": 1, "answers": { "kept": [], "skipped": null } }),
+                "missing",
+            ),
+            (
+                "publish_review",
+                json!({ "job": 1, "ask": 1, "agent": "claude" }),
+                "missing",
+            ),
+            (
+                "publish_tell_merge",
+                json!({ "pull": 1, "how": "stop" }),
+                "missing",
+            ),
             ("publish_cancel", json!({ "job": 1 }), "missing"),
             (
                 "publish_finish",
@@ -597,6 +618,7 @@ mod ipc_tests {
             assert_eq!(e["kind"], kind, "{cmd}: {e}");
         }
         assert_eq!(invoke(&w, "publish_unfinished", json!({})), Ok(json!([])));
+        assert_eq!(invoke(&w, "publish_merges", json!({})), Ok(json!([])));
         let e = invoke(&w, "publish_open", json!({ "what": "pull", "number": "x" })).unwrap_err();
         assert!(e.to_string().contains("number"), "{e}");
         let _ = std::fs::remove_dir_all(&dir);

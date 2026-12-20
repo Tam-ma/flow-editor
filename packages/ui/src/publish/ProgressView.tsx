@@ -3,31 +3,42 @@ import {
   CHANNELS,
   type ChannelStatus,
   PRODUCT_NAME,
-  type PullStatus,
+  type PublishProgress,
   type VersionProgress,
   type Where,
 } from "./progress.ts";
 import type { Looked } from "./session.ts";
 
-const PULL: Record<PullStatus["state"], string> = {
-  open: "open",
-  draft: "a draft",
-  merged: "merged",
-  closed: "closed without a merge",
-};
-const CHECKS = { running: "checks are running", passed: "checks passed", failed: "checks failed" };
-const REVIEW = { approved: "approved", changes: "changes are asked for", needed: "needs a review" };
+type NotIn = Exclude<Where, { at: "active" }>;
 
-function pullWords(p: PullStatus): string {
-  const more =
-    p.state === "open" || p.state === "draft"
-      ? [
-          p.checks ? CHECKS[p.checks] : "no checks yet",
-          p.review ? REVIEW[p.review] : "not reviewed yet",
-          ...(p.blocked ? [p.blocked] : []),
-        ]
-      : [];
-  return [PULL[p.state], ...more].join(" · ");
+export interface Reach {
+  is: "live" | "going" | "failed" | "waiting" | "unknown";
+  says: string;
+  why?: string;
+  /** The deploy run that says so. */
+  run?: number;
+}
+
+/** Whether all of it is in use in production, as far as GitHub tells. */
+export function reachOf(progress: PublishProgress, merged: boolean): Reach {
+  const there = progress.versions.map(
+    (v) => v.channels.find((c) => c.channel === "production")?.where,
+  );
+  const first = (at: NotIn["at"]) => there.find((w): w is NotIn => w?.at === at);
+  const failed = first("failed");
+  if (failed) {
+    const run = failed.run === undefined ? {} : { run: failed.run };
+    return { is: "failed", says: "It did not go live.", why: failed.why, ...run };
+  }
+  if (there.length && there.every((w) => w?.at === "active"))
+    return { is: "live", says: "It is live." };
+  if (first("deploying")) return { is: "going", says: "It is going live now." };
+  const unknown = first("unknown");
+  if (unknown)
+    return { is: "unknown", says: "Nobody can say whether it is live.", why: unknown.why };
+  const not = first("not-there");
+  const says = merged ? "It is published, and not in use." : "It is not live.";
+  return { is: "waiting", says, why: not?.why ?? "" };
 }
 
 const WHERE: Record<Where["at"], string> = {
@@ -82,10 +93,9 @@ function ChannelCell(props: {
   );
 }
 
-/** The pull request of a version, and which version each product uses. */
+/** Which version each product uses, in staging and in production. */
 export function ProgressView(props: { looked: Looked; host: PublishHost }) {
   const { progress, error, at } = props.looked;
-  const pull = progress?.pull;
   return (
     <div className="publish-progress">
       {error ? (
@@ -99,55 +109,36 @@ export function ProgressView(props: { looked: Looked; host: PublishHost }) {
           <p className="muted">Asking GitHub…</p>
         )
       ) : (
-        <>
-          {pull ? (
-            <p data-testid="pull" data-state={pull.state}>
-              <button
-                type="button"
-                className="link"
-                onClick={() => void props.host.open("pull", pull.number).catch(() => {})}
-                title={pull.url}
-              >
-                Pull request #{pull.number}
-              </button>{" "}
-              is {pullWords(pull)}.
-            </p>
-          ) : (
-            <p className="muted" data-testid="pull" data-state="none">
-              The flows repository has no pull request with this version.
-            </p>
-          )}
-          <table className="publish-where">
-            <thead>
-              <tr>
-                <th>Version</th>
-                {CHANNELS.map((c) => (
-                  <th key={c}>{c === "staging" ? "Staging" : "Production"}</th>
+        <table className="publish-where">
+          <thead>
+            <tr>
+              <th>Version</th>
+              {CHANNELS.map((c) => (
+                <th key={c}>{c === "staging" ? "Staging" : "Production"}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {progress.versions.map((v) => (
+              <tr key={`${v.folder}/${v.id}`}>
+                <th scope="row">
+                  <span className="mono">
+                    {v.id} {v.version}
+                  </span>
+                  <div className="muted small">{PRODUCT_NAME[v.product] ?? v.product}</div>
+                </th>
+                {v.channels.map((s) => (
+                  <ChannelCell
+                    key={s.channel}
+                    version={v}
+                    status={s}
+                    onRun={(run) => void props.host.open("run", run).catch(() => {})}
+                  />
                 ))}
               </tr>
-            </thead>
-            <tbody>
-              {progress.versions.map((v) => (
-                <tr key={`${v.folder}/${v.id}`}>
-                  <th scope="row">
-                    <span className="mono">
-                      {v.id} {v.version}
-                    </span>
-                    <div className="muted small">{PRODUCT_NAME[v.product] ?? v.product}</div>
-                  </th>
-                  {v.channels.map((s) => (
-                    <ChannelCell
-                      key={s.channel}
-                      version={v}
-                      status={s}
-                      onRun={(run) => void props.host.open("run", run).catch(() => {})}
-                    />
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </>
+            ))}
+          </tbody>
+        </table>
       )}
     </div>
   );

@@ -13,6 +13,7 @@ import {
   type TextStyle,
   uniqueStepId,
   validateText,
+  valueText,
 } from "@flow-editor/core";
 
 export interface StoreOptions<Doc> {
@@ -79,7 +80,7 @@ interface Snapshot<Doc> {
 const MERGE_MS = 1000;
 const HISTORY_LIMIT = 500;
 
-const normalize = (text: string) => {
+export const normalize = (text: string) => {
   const body = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
   return body.replace(/\r\n?/g, "\n");
 };
@@ -91,6 +92,16 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 const STALE_EDIT =
   "the JSON does not parse: fix it in the JSON view, or discard the text and go back to the last version that parsed";
+
+/** What a review found, until what it is about is changed. */
+export interface ReviewNote {
+  pointer: string;
+  /** The JSON pointer of what it is about, and the text of that as it was reviewed. */
+  at: string;
+  was: string;
+  severity: Issue["severity"];
+  message: string;
+}
 
 let made = 0;
 
@@ -110,6 +121,7 @@ export class EditorStore<Doc = unknown> {
   private unpublished: readonly unknown[] = [];
   private shippedRead: { text: string; doc: Doc | null } | null = null;
   private engine: number | undefined;
+  private review: readonly ReviewNote[] = [];
   private file: string | undefined;
   private readonly now: () => number;
   private readonly listeners = new Set<() => void>();
@@ -209,7 +221,22 @@ export class EditorStore<Doc = unknown> {
     if (v.doc === null) {
       return { doc: fallback.doc, graph: fallback.graph, issues: v.issues, stale: true };
     }
-    return { doc: v.doc, graph: v.graph, issues: v.issues, stale: false };
+    return {
+      doc: v.doc,
+      graph: v.graph,
+      issues: [...v.issues, ...this.reviewed(text)],
+      stale: false,
+    };
+  }
+
+  /** What a review found, as far as that has not been changed since. */
+  private reviewed(text: string): LocatedIssue[] {
+    return this.review
+      .filter(({ at, was }) => valueText(text, at) === was)
+      .map(({ pointer, severity, message }) => ({
+        ...{ code: "review" as const, severity, message, pointer },
+        ...locate(text, pointer),
+      }));
   }
 
   private good(): Good<Doc> {
@@ -476,6 +503,13 @@ export class EditorStore<Doc = unknown> {
   setEngine(engine: number | undefined): void {
     if (engine === this.engine) return;
     this.engine = engine;
+    this.rederive();
+  }
+
+  /** What the last review before a publish found in this file. */
+  setReview(review: readonly ReviewNote[]): void {
+    if (review === this.review || (!review.length && !this.review.length)) return;
+    this.review = review;
     this.rederive();
   }
 

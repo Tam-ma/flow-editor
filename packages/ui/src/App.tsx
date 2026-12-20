@@ -1,6 +1,7 @@
 import {
   type ActionCatalog,
   type ContractFile,
+  locate,
   type NodeKind,
   type SourceId,
   type Stamped,
@@ -47,8 +48,10 @@ import {
 } from "./host.ts";
 import { isShortcut } from "./keys.ts";
 import { useMode } from "./mode.ts";
+import type { ReviewFinding } from "./publish/host.ts";
 import { PublishDialog, publishLabel } from "./publish/PublishDialog.tsx";
-import { PublishSession, useLeft, usePublishJob } from "./publish/session.ts";
+import { notesOf, placeIn, sentences } from "./publish/review.ts";
+import { PublishSession, useFound, useLeft, useMerges, usePublishJob } from "./publish/session.ts";
 import { RunMarksContext, SimulatedBadge } from "./run/marks.tsx";
 import { RunGoing } from "./run/RunGoing.tsx";
 import { RunPanel, runsAs } from "./run/RunPanel.tsx";
@@ -384,6 +387,8 @@ export function App(props: {
   const [publisher] = useState(() => new PublishSession(host.publisher));
   const publishJob = usePublishJob(publisher);
   const unfinished = useLeft(publisher).length > 0;
+  const merges = useMerges(publisher);
+  const found = useFound(publisher);
   useEffect(() => void publisher.lookForLeft(), [publisher]);
   const [publishing, setPublishing] = useState(false);
   /** A dialog of the Versions view. */
@@ -1392,6 +1397,7 @@ export function App(props: {
   const texts = useSame(changed.map((s) => s.store.getState()));
   // biome-ignore lint/correctness/useExhaustiveDependencies: a draft is made of its store's state
   const drafts = useMemo(() => changed.map(draftOf), [changed, texts]);
+  const { title } = source.head(now?.doc ?? null);
   // Only a file of the flows checkout goes to the flows repository.
   const toPublish =
     open && entry?.folder && !isNew && contract && listing && state
@@ -1409,11 +1415,39 @@ export function App(props: {
             folder: entry.folder,
             id: open.flowId,
             version: open.version,
+            ...(title ? { title } : {}),
             file: entry.versions.find((v) => v.version === open.version)?.file ?? "",
             published: state.published === true,
           },
         }
       : null;
+  // What a review found is shown beside the steps it is about.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another flow that is open is another store
+  useEffect(() => {
+    if (!contract) return;
+    for (const s of sessions.current.values()) {
+      const own = s.source === sourceId ? found.get(s.file) : undefined;
+      if (s.source === sourceId) s.store.setReview(own ? notesOf(source, contract, own) : []);
+    }
+  }, [found, contract, source, sourceId, open?.path]);
+  /** Opens the flow a finding is in, at its step. */
+  const showFinding = async (f: ReviewFinding) => {
+    const at = entries.flatMap((e) =>
+      e.versions.filter((v) => v.file === f.file).map((v) => ({ id: e.id, file: v })),
+    )[0];
+    if (!at || !contract) return;
+    await openVersion(at.id, at.file);
+    const s = sessions.current.get(at.file.path);
+    if (!s) return;
+    const { text } = s.store.getState();
+    const place = placeIn(source, contract, text, f.pointer);
+    showPart(s, place.part);
+    if (tab === "versions") setTab("graph");
+    const pointer = f.pointer ?? "";
+    const { line, column } = locate(text, pointer);
+    const issue = { code: "review", severity: "error", message: sentences(f), pointer } as const;
+    s.store.revealIssue({ ...issue, line, column });
+  };
   const openId = open?.flowId;
   const openAt = open?.path;
   const raise = useMemo(() => {
@@ -1492,10 +1526,15 @@ export function App(props: {
             openSeq.current++;
             setDupOpen(true);
           }}
-          {...(toPublish || publishJob || unfinished
+          {...(toPublish || publishJob || unfinished || merges.length
             ? { onPublish: () => setPublishing(true) }
             : {})}
-          publishLabel={publishLabel(publishJob, toPublish?.open.published ?? false, unfinished)}
+          publishLabel={publishLabel(
+            publishJob,
+            toPublish?.open.published ?? false,
+            unfinished,
+            merges,
+          )}
           canImport={!!checkout && !switching}
           engines={engines}
           engine={engine}
@@ -1738,6 +1777,13 @@ export function App(props: {
           host={host}
           session={publisher}
           target={toPublish}
+          merges={merges}
+          textOf={(file) =>
+            mine()
+              .find((s) => s.file === file)
+              ?.store.getState().text
+          }
+          onShow={(f) => void showFinding(f)}
           onClose={() => setPublishing(false)}
         />
       ) : null}

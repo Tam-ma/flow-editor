@@ -18,14 +18,18 @@ import {
   type HostErrorKind,
   type ImportedFile,
   type Listing,
+  type MergeOrder,
   type Mode,
   type OpenedFile,
   type Panels,
   type PublishHost,
   type PublishInfo,
+  type PublishMerge,
   type PublishPlan,
   type PublishRequest,
   type PublishState,
+  type ReviewAgent,
+  type ReviewAnswers,
   type Settings,
   settingsOf,
   type WriteMode,
@@ -66,7 +70,13 @@ const publisher: PublishHost = {
   start: (checkout: string, request: PublishRequest) =>
     call<number>("publish_start", { checkout, request }),
   read: (job: number) => call<PublishState>("publish_read", { job }),
-  confirm: (job: number, ask: number) => call<void>("publish_confirm", { job, ask }),
+  confirm: (job: number, ask: number, answers: ReviewAnswers) =>
+    call<void>("publish_confirm", { job, ask, answers }),
+  agents: () => call<ReviewAgent[]>("publish_agents"),
+  review: (job: number, ask: number, agent: string) =>
+    call<void>("publish_review", { job, ask, agent }),
+  merges: () => call<PublishMerge[]>("publish_merges"),
+  tellMerge: (pull: number, how: MergeOrder) => call<void>("publish_tell_merge", { pull, how }),
   cancel: (job: number) => call<void>("publish_cancel", { job }),
   unfinished: () => call<PublishPlan[]>("publish_unfinished"),
   finish: (commit: string, how: "open" | "remove") =>
