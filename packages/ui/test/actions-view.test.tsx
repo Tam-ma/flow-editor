@@ -218,6 +218,26 @@ describe("Escape that only ends the composing of a character", () => {
   });
 });
 
+describe("the messages above the actions", () => {
+  it("lead to the problems list by leaving the actions, where that list is", async () => {
+    const host = await begin();
+    await open("sample.kite");
+    setTitle("Changed");
+    host.failNext.writeFlow = new Error("the disk is full");
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(document.body.textContent).toContain("Not saved, sample.kite"));
+    // Its changes need a higher version: a note with something to do, in the problems list.
+    await open("sample.shop");
+    setTitle("Changed too");
+    click("actions");
+    expect(view()).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /more below/ }));
+    expect(view()).toBeNull();
+    expect(document.activeElement?.id).toBe("problems");
+    expect(document.activeElement?.textContent).toContain("These changes need a higher version");
+  });
+});
+
 describe("the names on an action's page", () => {
   it("are in words, with the name a flow uses beside them, and the details say no catalog", async () => {
     const tidy = {
@@ -298,6 +318,7 @@ describe("used by", () => {
   it("counts what is open and not saved, and opens the version that is named", async () => {
     await begin();
     await open("sample.shop");
+    setTitle("Changed too");
     click("actions");
     pick("sample.paper.fold");
     click("add-action");
@@ -512,6 +533,7 @@ describe("adding from the view", () => {
     expect(screen.getByTestId("why-not").textContent).toBe("Open a flow first, to add it to.");
     click("actions-close");
     await open("sample.shop");
+    setTitle("Changed too");
     click("actions");
     expect(button().disabled).toBe(true);
     expect(screen.getByTestId("why-not").textContent).toMatch(/published, and never changes/);
