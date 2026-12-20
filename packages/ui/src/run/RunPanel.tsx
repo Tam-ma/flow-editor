@@ -201,7 +201,7 @@ function RunnerNote(props: {
         ) : null}
         {status.state === "missing" && status.picked !== undefined ? (
           <button type="button" onClick={() => onPick("checkout")} data-testid="forget-runner">
-            Use the checkout's
+            {status.instead === "editor" ? "Use the editor's own" : "Use the checkout's"}
           </button>
         ) : null}
       </div>
@@ -295,7 +295,7 @@ function RunForm(
         <div className="run-row">
           <span className="run-label">Runner</span>
           <span
-            className="run-path mono"
+            className={status.program.from === "editor" ? "run-path" : "run-path mono"}
             title={[
               status.program.path,
               status.program.version,
@@ -305,14 +305,18 @@ function RunForm(
               .join("\n")}
             data-testid="run-program"
           >
-            <bdi>{status.program.path}</bdi>
+            {status.program.from === "editor" ? (
+              "Came with the editor"
+            ) : (
+              <bdi>{status.program.path}</bdi>
+            )}
           </span>
           <span className="run-change">
-            {status.program.picked ? (
+            {status.program.from === "picked" ? (
               <button
                 type="button"
                 onClick={() => void session.pickRunner(source, "checkout")}
-                title="Use the program built in the checkout"
+                title="Stop using the program you chose"
                 data-testid="forget-runner"
               >
                 Reset

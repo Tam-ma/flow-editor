@@ -14,16 +14,18 @@ import { type SimulatedRun, simulateRun } from "@flow-editor/runner/simulated";
 import { HostError } from "../host.ts";
 import { mismatch, playRun, type Recorded } from "./playedRun.ts";
 
-/** Lite's runner as the app finds it, for a test that plays what it wrote. */
+const APP = "/Applications/Tamma Flow Editor.app/Contents";
+
+/** Lite's runner as the installed app finds it, for a test that plays what it wrote. */
 export const liteReady = (): RunnerStatus => ({
   state: "ready",
   simulated: false,
   program: {
-    path: "/memory/tamma-brain/target/debug/tamma-brain-flows",
-    picked: false,
+    path: `${APP}/MacOS/tamma-brain-flows`,
+    from: "editor",
     version: "engine 3",
     uses: [
-      { name: "Worker", path: "/memory/tamma-brain/crates/tamma-brain-lite-worker/build" },
+      { name: "Worker", path: `${APP}/Resources/lite-runner/lite-worker` },
       { name: "Node", path: "/opt/homebrew/bin" },
     ],
   },

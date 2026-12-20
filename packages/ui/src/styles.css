@@ -2553,7 +2553,7 @@ textarea.condition {
   padding: 8px 10px;
   border: 1px solid var(--line);
   border-radius: 6px;
-  background: #fff;
+  background: var(--code);
   font-size: 12px;
   white-space: pre-wrap;
   user-select: all;
@@ -2924,7 +2924,7 @@ textarea.condition {
   font-weight: 700;
 }
 .run-sign.open {
-  color: #9a5b00;
+  color: var(--warn);
   font-weight: 700;
 }
 .run-sign.paused,

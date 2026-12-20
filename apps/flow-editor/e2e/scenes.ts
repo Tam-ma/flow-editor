@@ -1111,7 +1111,7 @@ function LITE_SCENES(): Scene[] {
         name: "lite-run-ready",
         says: "The Run tab of a Lite playbook, with the runner that came with the editor.",
         go: async (page) => {
-          await openLite(page);
+          await openLite(page, {});
           await expect(page.getByTestId("run-program")).toHaveText("Came with the editor");
         },
       },

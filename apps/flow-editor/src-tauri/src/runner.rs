@@ -87,12 +87,23 @@ pub struct StandIns {
     option: &'static str,
 }
 
+/// Where a runner's program comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Origin {
+    /// The owner picked it.
+    Picked,
+    /// It came with the editor.
+    Editor,
+    /// It is built in the source's checkout.
+    Checkout,
+}
+
 /// The program that runs the flows, as the owner sees it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Program {
     path: String,
-    /// The owner picked it. Otherwise it is the checkout's own.
-    picked: bool,
+    from: Origin,
     /// What it calls itself.
     version: String,
     /// What else it runs with, and where that was found.
@@ -146,6 +157,9 @@ pub enum Status {
         /// The program the owner picked, when that is what is wrong.
         #[serde(skip_serializing_if = "Option::is_none")]
         picked: Option<String>,
+        /// What is used once the program picked is let go of.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        instead: Option<Origin>,
         /// What is not there, of a runner the editor knows how to start.
         #[serde(skip_serializing_if = "Option::is_none")]
         needs: Option<Vec<Need>>,
@@ -533,6 +547,8 @@ pub struct Runner {
     next: AtomicU32,
     /// The programs the owner picked, by source.
     programs: Mutex<HashMap<String, PathBuf>>,
+    /// Where the runner that came with the editor is, if it came with one.
+    bundle: Mutex<Option<(PathBuf, PathBuf)>>,
     /// What each program said its version is when asked that way, while its files stay the same.
     versions: Mutex<HashMap<(Asks, PathBuf), Version>>,
     /// Where each run is noted for the next editor, once it is known.
@@ -616,11 +632,18 @@ impl Runner {
             why,
             issue: issue.map(Into::into),
             picked: picked.map(text),
+            instead: picked.map(|_| Origin::Checkout),
             needs: None,
         };
         if source == "lite" {
-            let home = std::env::var_os("HOME").map(PathBuf::from);
-            let places = lite::node_places(std::env::var_os("PATH").as_deref(), home.as_deref());
+            let var = |name: &str| std::env::var_os(name).map(PathBuf::from);
+            let path = std::env::var_os("PATH");
+            let places = if cfg!(windows) {
+                let on_path = path.iter().flat_map(std::env::split_paths).collect();
+                lite::windows_node_places(on_path, var)
+            } else {
+                lite::node_places(path.as_deref(), var("HOME").as_deref())
+            };
             let target = std::env::var_os("CARGO_TARGET_DIR");
             return self.find_lite(checkout, target, std::env::consts::OS, places);
         }
@@ -644,7 +667,11 @@ impl Runner {
             env: vec![],
             real: Some(Program {
                 path: text(&path),
-                picked: picked.is_some(),
+                from: if picked.is_some() {
+                    Origin::Picked
+                } else {
+                    Origin::Checkout
+                },
                 version,
                 uses: vec![],
             }),
@@ -656,7 +683,8 @@ impl Runner {
         })
     }
 
-    /// Lite's runner, with all it runs with; or all that is missing, at once.
+    /// Lite's runner, with all it runs with; or all that is missing, at once. One the owner picked
+    /// goes first, then the one that came with the editor, then the checkout's own.
     fn find_lite(
         &self,
         checkout: Result<PathBuf, HostError>,
@@ -668,43 +696,75 @@ impl Runner {
             return Err(Status::Unavailable { why });
         }
         let picked = self.programs.lock().unwrap().get("lite").cloned();
+        let bundle = self.bundle.lock().unwrap().clone();
+        let bundle = bundle.and_then(|(programs, resources)| lite::bundled(&programs, &resources));
+        let instead = picked.as_ref().map(|_| match bundle {
+            Some(_) => Origin::Editor,
+            None => Origin::Checkout,
+        });
         let missing = |why: &str, needs| Status::Missing {
             why: why.into(),
             issue: None,
             picked: picked.as_deref().map(text),
+            instead,
             needs: Some(needs),
         };
         let checkout = checkout.ok();
-        if picked.is_none() && checkout.is_none() {
+        if picked.is_none() && bundle.is_none() && checkout.is_none() {
             return Err(missing(
                 "Lite's runner comes with its product, tamma-brain. Choose that checkout, or the program.",
                 vec![],
             ));
         }
-        let program = match (&picked, &checkout) {
-            (None, Some(root)) => lite::program(root, target_dir),
-            (picked, _) => Ok(picked.clone().unwrap_or_default()),
+        // The program, and the Worker it runs with and its root; a reason already given is None.
+        type Where = Result<(PathBuf, PathBuf), Option<Need>>;
+        let (program, place, from, commit): (Result<PathBuf, Need>, Where, _, _) = match (
+            &picked, bundle,
+        ) {
+            (None, Some(Ok(b))) => (
+                Ok(b.program),
+                Ok((b.worker, b.root)),
+                Origin::Editor,
+                Some(b.commit),
+            ),
+            (None, Some(Err(need))) => (Err(need), Err(None), Origin::Editor, None),
+            (picked, _) => {
+                let program = match (picked, &checkout) {
+                    (None, Some(root)) => lite::program(root, target_dir),
+                    (picked, _) => Ok(picked.clone().unwrap_or_default()),
+                };
+                // The Worker beside the program it was built with, when that is in a checkout.
+                let beside = picked.as_deref().and_then(lite::checkout_of);
+                let root = beside.or(checkout.clone()).ok_or_else(|| {
+                        let what = "The program is in no tamma-brain checkout, which also has the Lite Worker it runs. Choose that checkout too.";
+                        Need::of(what.into())
+                    });
+                let place = root.and_then(|root| Ok((lite::worker(&root)?, root)));
+                let from = match picked {
+                    Some(_) => Origin::Picked,
+                    None => Origin::Checkout,
+                };
+                (program, place.map_err(Some), from, None)
+            }
         };
         let program = program.and_then(|p| match self.version(Asks::Lite, &p) {
             Ok(version) => Ok((p, version)),
             Err(why) => Err(Need::of(why)),
         });
-        // The Worker beside the program it was built with, when that is in a checkout.
-        let beside = picked.as_deref().and_then(lite::checkout_of);
-        let root = beside.or(checkout).ok_or_else(|| {
-            let what = "The program is in no tamma-brain checkout, which also has the Lite Worker it runs. Choose that checkout too.";
-            Need::of(what.into())
-        });
-        let worker = root.and_then(|root| Ok((lite::worker(&root)?, root)));
         let node = lite::node(node_places, |dir| {
-            self.version(Asks::Node, &dir.join("node"))
+            self.version(Asks::Node, &dir.join(lite::NODE_FILE))
         });
-        let ((path, version), (worker, root), node) = match (program, worker, node) {
+        let ((path, version), (worker, root), node) = match (program, place, node) {
             (Ok(p), Ok(w), Ok(n)) => (p, w, n),
             (p, w, n) => {
-                let needs = [p.err(), w.err(), n.err()].into_iter().flatten().collect();
+                let needs = [p.err(), w.err().flatten(), n.err()];
+                let needs = needs.into_iter().flatten().collect();
                 return Err(missing("Lite's runner cannot start yet:", needs));
             }
+        };
+        let version = match commit {
+            Some(commit) => format!("{}, {version}", &commit[..7]),
+            None => version,
         };
         let place = lite::Place { root, worker, node };
         Ok(Found {
@@ -712,7 +772,7 @@ impl Runner {
             env: vec![("PATH".into(), lite::path_with(&place.node))],
             real: Some(Program {
                 path: text(&path),
-                picked: picked.is_some(),
+                from,
                 version,
                 uses: place.uses(),
             }),
@@ -722,6 +782,12 @@ impl Runner {
             limits: lite::LITE_LIMITS,
             lite: Some(place),
         })
+    }
+
+    /// Where the runner that came with the editor is: the folder of the editor's own program, and
+    /// its folder in the editor's resources.
+    pub fn bundle_at(&self, programs: PathBuf, resources: PathBuf) {
+        *self.bundle.lock().unwrap() = Some((programs, resources));
     }
 
     fn keep(&self, pick: Pick) -> String {
@@ -788,7 +854,9 @@ impl Runner {
         if let Some(place) = &found.lite {
             let temp = files.dir.join(lite::TEMP);
             make_private(&temp).map_err(io)?;
-            env.push(("TMPDIR".into(), (&temp).into()));
+            env.extend(lite::run_env(&temp, cfg!(windows), |name| {
+                std::env::var_os(name)
+            }));
             files.temp = Some(temp);
             if let Some(marks) = &*self.marks.lock().unwrap() {
                 let lock = marks.with_file_name("lite-runner.lock");
@@ -1413,7 +1481,13 @@ pub(super) mod tests {
         // Forgetting it goes back to the checkout's: Desktop's never comes with the editor.
         let gone = runner.find("desktop", Ok(dir.clone()));
         assert!(
-            matches!(gone, Err(Status::Missing { instead: Some(Origin::Checkout), .. })),
+            matches!(
+                gone,
+                Err(Status::Missing {
+                    instead: Some(Origin::Checkout),
+                    ..
+                })
+            ),
             "{gone:?}"
         );
         let _ = fs::remove_dir_all(&dir);

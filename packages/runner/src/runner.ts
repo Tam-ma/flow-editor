@@ -59,6 +59,10 @@ export interface Need {
   dir?: string;
 }
 
+/** Where a runner's program comes from: the owner picked it, it came with the editor, or it is
+ * built in the source's checkout. */
+export type ProgramFrom = "picked" | "editor" | "checkout";
+
 /** Whether a source's flows can be run here. */
 export type RunnerStatus =
   | {
@@ -66,14 +70,22 @@ export type RunnerStatus =
       /** It only acts out a run: no step really runs, and everything it shows is made up. */
       simulated: boolean;
       supports: RunnerSupports;
-      /** Where the program is, and whether the owner picked it. */
-      program?: { path: string; picked: boolean; version?: string; uses?: readonly Used[] };
+      /** Where the program is, and where it comes from. */
+      program?: { path: string; from: ProgramFrom; version?: string; uses?: readonly Used[] };
     }
   /**
-   * The checkout has no runner (yet). `picked`: the program the owner picked is not one. `needs`:
-   * what is missing of a runner the editor knows how to start.
+   * The checkout has no runner (yet). `picked`: the program the owner picked is not one, and
+   * `instead` is what letting go of it goes back to. `needs`: what is missing of a runner the editor
+   * knows how to start.
    */
-  | { state: "missing"; why: string; issue?: string; picked?: string; needs?: readonly Need[] }
+  | {
+      state: "missing";
+      why: string;
+      issue?: string;
+      picked?: string;
+      instead?: Exclude<ProgramFrom, "picked">;
+      needs?: readonly Need[];
+    }
   /** There is one, and it does not run on this system. */
   | { state: "unavailable"; why: string };
 

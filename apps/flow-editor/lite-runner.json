@@ -1,0 +1,11 @@
+{
+  "repository": "Tam-ma/tamma-brain",
+  "release": "flow-runner-b90edcc",
+  "commit": "b90edcc25b883a480d512077cec0a486a8551b00",
+  "archives": {
+    "aarch64-apple-darwin": "a7a27ba7f297d7b5c139d775e4699043c3f74dbe9a0b412ed771662e0eb0e2bf",
+    "x86_64-apple-darwin": "1bc6f1a666f3e99c02651f3a738e7caa4e5bc640a55df925d5f5346b12ed59b8",
+    "x86_64-pc-windows-msvc": "41bacf9f6fbc8350f3f6d712387ae05f90c09d7d9920fc7dc2d5cbfe88280264",
+    "x86_64-unknown-linux-gnu": "2b5ec48b5d38aeb356bf03ffa3bf59400b02f673e6dea58074bfe7e5bdd1f392"
+  }
+}

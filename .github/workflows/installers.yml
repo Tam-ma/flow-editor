@@ -1,6 +1,7 @@
 name: installers
 
-# Unsigned installers for macOS and Windows, kept as downloadable artifacts of the run.
+# Unsigned installers for macOS and Windows, kept as downloadable artifacts of the run. Each brings
+# Lite's runner of the release pinned in apps/flow-editor/lite-runner.json, checked by its SHA-256.
 on:
   workflow_dispatch:
   push:
@@ -28,11 +29,13 @@ jobs:
           - name: macos
             os: macos-latest
             targets: aarch64-apple-darwin,x86_64-apple-darwin
+            target: universal-apple-darwin
             args: --target universal-apple-darwin --bundles dmg
             files: apps/flow-editor/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
           - name: windows
             os: windows-latest
             targets: x86_64-pc-windows-msvc
+            target: x86_64-pc-windows-msvc
             args: --target x86_64-pc-windows-msvc --bundles nsis
             files: apps/flow-editor/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe
     runs-on: ${{ matrix.os }}
@@ -50,8 +53,11 @@ jobs:
         with:
           workspaces: apps/flow-editor/src-tauri
       - run: pnpm install --frozen-lockfile
+      - name: bring Lite's runner, as pinned
+        working-directory: apps/flow-editor
+        run: node scripts/lite-runner.ts fetch --target ${{ matrix.target }}
       - name: build the installer
-        run: pnpm --filter @flow-editor/app tauri build ${{ matrix.args }} -- --locked
+        run: pnpm --filter @flow-editor/app tauri build ${{ matrix.args }} --config src-tauri/tauri.lite-runner.conf.json -- --locked
 
       - name: install it and check its window loads (macOS)
         if: runner.os == 'macOS'
@@ -68,6 +74,14 @@ jobs:
           hdiutil detach "$RUNNER_TEMP/dmg"
           codesign --verify --deep --strict "$app"
           lipo "$app/Contents/MacOS/tamma-flow-editor" -verify_arch arm64 x86_64
+          # Lite's runner: both processors, the pinned commit, its Worker, and it speaks as Lite's.
+          runner="$app/Contents/MacOS/tamma-brain-flows"
+          lipo "$runner" -verify_arch arm64 x86_64
+          pinned=$(node -p "require('./apps/flow-editor/lite-runner.json').commit")
+          test "$(cat "$app/Contents/Resources/lite-runner/COMMIT")" = "$pinned"
+          test -f "$app/Contents/Resources/lite-runner/lite-worker/worker/shim.mjs"
+          said=$("$runner" run 2>/dev/null || true)
+          grep -q '"schema":"tamma.flow-runner.v1"' <<<"$said"
           export FLOW_EDITOR_READY_FILE="$RUNNER_TEMP/ready"
           "$app/Contents/MacOS/tamma-flow-editor" &
           pid=$!
@@ -90,7 +104,15 @@ jobs:
           if ($setup.Count -ne 1) { throw "expected one installer, found $($setup.Count)" }
           $install = Start-Process $setup[0].FullName -ArgumentList '/S' -Wait -PassThru
           if ($install.ExitCode -ne 0) { throw "the installer exited with $($install.ExitCode)" }
-          $exe = Join-Path $env:LOCALAPPDATA 'Tamma Flow Editor\tamma-flow-editor.exe'
+          $dir = Join-Path $env:LOCALAPPDATA 'Tamma Flow Editor'
+          $exe = Join-Path $dir 'tamma-flow-editor.exe'
+          # Lite's runner: the pinned commit, its Worker, and it speaks as Lite's.
+          $pinned = (Get-Content apps/flow-editor/lite-runner.json -Raw | ConvertFrom-Json).commit
+          $commit = (Get-Content (Join-Path $dir 'lite-runner\COMMIT') -Raw).Trim()
+          if ($commit -ne $pinned) { throw "the runner is of $commit, and $pinned is pinned" }
+          if (-not (Test-Path (Join-Path $dir 'lite-runner\lite-worker\worker\shim.mjs'))) { throw 'the runner has no Worker' }
+          $said = & (Join-Path $dir 'tamma-brain-flows.exe') run 2>$null
+          if (-not ($said -match '"schema":"tamma.flow-runner.v1"')) { throw "the runner said: $said" }
           $env:FLOW_EDITOR_READY_FILE = Join-Path $env:RUNNER_TEMP 'ready'
           $app = Start-Process $exe -PassThru
           for ($i = 0; $i -lt 60 -and -not (Test-Path $env:FLOW_EDITOR_READY_FILE); $i++) {

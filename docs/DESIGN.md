@@ -908,17 +908,33 @@ runs are simulated until it is.
 on this computer, offline (see [docs/contracts/lite.md](contracts/lite.md#runner-p4-merged)). It is
 in `src-tauri/src/runner/lite.rs`, and differs from Desktop's in what it needs:
 
-- **The program** is the newest `tamma-brain-flows` built in the `tamma-brain` checkout, or a picked
-  one that lies in a checkout of it. It counts as the runner when its usage text names the schema
-  `tamma.flow-runner.v1` and every option the editor uses. Otherwise the panel says that either the
-  program or the editor is too old. No version number is compared.
-- **The Worker** must be built in the program's checkout. Whether it fits its source and the program
-  is the runner's own check: it refuses at the start, with the command, and the panel shows that.
+- **The program** comes with the editor. Each installer brings the runner of one release of
+  tamma-brain, `flow-runner-<commit>`, as a sidecar beside the editor's own program, and the Worker
+  of the same archive and its `COMMIT` in the resources (`lite-runner/`). The panel says "Came with
+  the editor", and its tooltip names the commit. A program the owner picks goes before it; it must
+  lie in a `tamma-brain` checkout, whose Worker it runs. A build for development brings none and
+  uses the newest `tamma-brain-flows` built in the checkout. A program counts as the runner when its
+  usage text names the schema `tamma.flow-runner.v1` and every option the editor uses. Otherwise the
+  panel says that either the program or the editor is too old. No version number is compared.
+- **The pin** is `apps/flow-editor/lite-runner.json`, and nothing else names the release: its
+  commit, and the SHA-256 of each system's archive. `node apps/flow-editor/scripts/lite-runner.ts
+  pin <commit>` pins another release from its `SHA256SUMS`. The installers run `… fetch`, which
+  refuses an archive of another checksum or another `COMMIT`, makes one universal Mac program of the
+  two, and builds with `src-tauri/tauri.lite-runner.conf.json`. They then check that the installed
+  app has the pinned commit, its Worker, and a runner that speaks `tamma.flow-runner.v1`. CI's
+  `lite runner` job runs the real test below with the pinned release, on macOS and Windows. The
+  editor refuses a bundled runner of another commit than the pin, or one without its Worker, and
+  asks to install the editor again.
+- **The Worker** of a picked program must be built in its checkout. Whether it fits its source and
+  the program is the runner's own check: it refuses at the start, with the command, and the panel
+  shows that.
 - **Node.** An app opened from the Finder gets only `/usr/bin:/bin:/usr/sbin:/sbin`, and the Worker
   runs in wrangler, which needs Node 22.12 or newer and its `npx`. The host looks in the editor's
   PATH, then where Homebrew, MacPorts, nvm, Volta, asdf, mise and fnm put it, and asks each for its
-  version. The runner gets a PATH of that one folder, `/usr/bin` and `/bin`. The panel's tooltip
-  names the Worker and the Node in use.
+  version. The runner gets a PATH of that one folder, `/usr/bin` and `/bin`. On Windows it looks in
+  the PATH, then where Node's installer, nvm-windows, Volta, fnm and Scoop put it, and the PATH is
+  that folder and the system's. The panel's tooltip names the Worker and the Node in use. The editor
+  does not bring Node: what is missing names the command that installs it.
 - **The definition** is always a file, so unsaved edits run, with the playbook's id beside it. The
   form `pack@version` is not used: where it is looked up depends on the runner's version.
 - **The run's end.** The runner's helpers have process groups of their own and tidy up after it. The
@@ -926,8 +942,11 @@ in `src-tauri/src/runner/lite.rs`, and differs from Desktop's in what it needs:
 - **The first run after a build goes alone**, since two that unpack the Worker's tools at once can
   fail with "text file busy". Later ones may overlap, also those of another editor window. A lock
   file beside the marks of the runs sees to it, and a run that cannot start because of it says so.
-- **Windows** has no runner for Lite. The tab says so and why, and everything else works. Which
-  systems have one is decided in one place, `SYSTEMS` in `lite.rs`.
+- **Windows** runs Lite flows too. The run gets `TEMP` and `TMP` of its own in place of `TMPDIR`, and
+  `COMSPEC`, `PATHEXT`, `WINDIR` and `SYSTEMDRIVE`, which `npx.cmd` needs to start. The runner and
+  all it starts are in the run's job, which the system ends with the editor. Another system says
+  why it has none, and everything else works there. Which systems have one is decided in one
+  place, `SYSTEMS` in `lite.rs`.
 
 What it cannot do yet: a run cannot be saved as a recording from the panel, so a recording to replay
 comes from the command line (`… run dry-run … > run.jsonl`). A run the gateway kept the events of can

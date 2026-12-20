@@ -67,9 +67,11 @@ The **Run** tab beside the inspector runs the open flow, unsaved edits included:
 run or a replay of a recorded run, with breakpoints and steps. It needs a runner: the one built in
 the source's checkout, or a program you choose.
 
-- **Lite** (macOS and Linux) uses `tamma-brain-flows`. It also needs the built Lite Worker and Node
-  22.12 or newer. The tab lists what is missing and the commands that build it. It runs offline, on
-  this computer only.
+- **Lite** uses `tamma-brain-flows`, which comes with the editor on macOS and Windows: the release
+  pinned in `apps/flow-editor/lite-runner.json`. It needs Node 22.12 or newer. It runs offline, on
+  this computer only. A build for development uses the one built in the `tamma-brain` checkout, with
+  its Lite Worker, and the tab lists what is missing and the commands that build it. To pin another
+  release: `node apps/flow-editor/scripts/lite-runner.ts pin <commit>`.
 - **Desktop's** runs a dry run against a project you pick, and a sandbox run in a new empty folder.
   It is being built (tamma-desktop#963), and until then the tab says there is none.
 

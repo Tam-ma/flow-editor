@@ -1,9 +1,11 @@
-//! Lite's runner, `tamma-brain-flows run` of a `tamma-brain` checkout: the real Lite Worker on a
-//! gateway of its own, on this computer only.
+//! Lite's runner, `tamma-brain-flows run`: the real Lite Worker on a gateway of its own, on this
+//! computer only. The installers bring the one of the release pinned in
+//! `apps/flow-editor/lite-runner.json`; a build for development uses the one built in a
+//! `tamma-brain` checkout, and the owner may pick another.
 //!
-//! The program is not enough: it needs the built Worker, and Node for `npx wrangler`, which runs
-//! it. An app opened from the Finder has none of the shell's PATH, so Node is looked for here, and
-//! what is missing is said with the commands that build it. Nothing is built for the owner.
+//! The program is not enough: it needs its Worker, and Node for `npx wrangler`, which runs it. An
+//! app opened from the Finder has none of the shell's PATH, so Node is looked for here, and what is
+//! missing is said with the commands that bring it. Nothing is built or installed for the owner.
 
 use super::process::{Limits, LIMITS};
 use super::{
@@ -45,6 +47,74 @@ const OPTIONS: [&str; 10] = [
 
 /// The oldest Node that the runner's wrangler starts on.
 const NODE: (u32, u32) = (22, 12);
+/// Node's program, and the `npx` beside it, as their installers name them.
+pub const NODE_FILE: &str = if cfg!(windows) { "node.exe" } else { "node" };
+const NPX_FILE: &str = if cfg!(windows) { "npx.cmd" } else { "npx" };
+
+/// The release of Lite's runner that the installers bring.
+#[derive(Debug, serde::Deserialize)]
+pub struct Pin {
+    pub release: String,
+    pub commit: String,
+}
+
+/// The pin, as `scripts/lite-runner.ts` checks and writes it.
+pub fn pin() -> Pin {
+    serde_json::from_str(include_str!("../../../lite-runner.json"))
+        .expect("lite-runner.json is a pin")
+}
+
+/// The runner that came with the editor, as an installer put it in place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bundled {
+    pub program: PathBuf,
+    pub worker: PathBuf,
+    /// Its folder in the editor's resources, which the runner takes for its root.
+    pub root: PathBuf,
+    pub commit: String,
+}
+
+/// The runner that came with the editor: its program beside the editor's, and the Worker it starts
+/// and its COMMIT in the editor's resources (`resources`). None when there is no program beside the
+/// editor, as in a build for development.
+pub fn bundled(programs: &Path, resources: &Path) -> Option<Result<Bundled, Need>> {
+    let program = programs.join(format!("{PROGRAM}{}", std::env::consts::EXE_SUFFIX));
+    if !program.is_file() {
+        return None;
+    }
+    let again = |what: String| {
+        Need::of(format!(
+            "The Lite runner that came with the editor {what}. Install the editor again."
+        ))
+    };
+    let lacks = |file: &Path| again(format!("is not whole: {} is missing", file.display()));
+    let worker = resources.join("lite-worker");
+    for name in ["index.js", "package.json"] {
+        if !worker.join(name).is_file() {
+            return Some(Err(lacks(&worker.join(name))));
+        }
+    }
+    let file = resources.join("COMMIT");
+    let Ok(commit) = fs::read_to_string(&file) else {
+        return Some(Err(lacks(&file)));
+    };
+    let (commit, pin) = (commit.trim().to_owned(), pin());
+    if commit != pin.commit {
+        let short = |c: &str| c.chars().take(8).collect::<String>();
+        return Some(Err(again(format!(
+            "is of {}, not {} ({}), which the editor was made with",
+            short(&commit),
+            short(&pin.commit),
+            pin.release
+        ))));
+    }
+    Some(Ok(Bundled {
+        program,
+        worker: crate::published::plain(&worker),
+        root: crate::published::plain(resources),
+        commit,
+    }))
+}
 
 /// An abort is taken at the next stage, so one that comes while the gateway starts waits for it.
 /// The runner's own cleaning up is its last act, and takes a few seconds at most.
@@ -55,13 +125,13 @@ pub const LITE_LIMITS: Limits = Limits {
 };
 
 /// The systems Lite's runner works on. This alone decides it: the window is only told why not.
-const SYSTEMS: [&str; 2] = ["macos", "linux"];
+const SYSTEMS: [&str; 3] = ["macos", "windows", "linux"];
 
 /// Why Lite's flows cannot be run on this system at all.
 pub fn unavailable(os: &str) -> Option<String> {
     (!SYSTEMS.contains(&os)).then(|| {
-        "Lite's runner works on macOS and Linux only. Everything else works here: editing, \
-         checking and saving Lite's flows."
+        "Lite's runner works on macOS, Windows and Linux only. Everything else works here: \
+         editing, checking and saving Lite's flows."
             .into()
     })
 }
@@ -228,16 +298,62 @@ pub fn node_places(path: Option<&OsStr>, home: Option<&Path>) -> Vec<PathBuf> {
     ];
     for (dir, bin) in managed {
         let Some(home) = home else { continue };
-        let mut versions: Vec<_> = fs::read_dir(home.join(dir))
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|e| Some((version(e.file_name().to_str()?)?, e.path().join(bin))))
-            .collect();
-        versions.sort();
-        all.extend(versions.into_iter().rev().map(|(_, p)| p));
+        all.extend(newest_first(&home.join(dir), bin));
     }
     all.push("/usr/bin".into());
+    once_each(all)
+}
+
+/// The same on Windows: the folders of the PATH that are whole paths, then where Node's installer,
+/// nvm-windows, Volta, fnm and Scoop put it. `var` reads the environment.
+pub fn windows_node_places(
+    on_path: Vec<PathBuf>,
+    var: impl Fn(&str) -> Option<PathBuf>,
+) -> Vec<PathBuf> {
+    let whole = |p: &PathBuf| {
+        let s = p.to_string_lossy();
+        let b = s.as_bytes();
+        s.starts_with(r"\\")
+            || (b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\')
+    };
+    let mut all: Vec<PathBuf> = on_path.into_iter().filter(whole).collect();
+    all.extend(var("ProgramFiles").map(|d| d.join("nodejs")));
+    let nvm = var("NVM_HOME").or_else(|| var("APPDATA").map(|d| d.join("nvm")));
+    let managed = [
+        (nvm, ""),
+        (
+            var("LOCALAPPDATA").map(|d| d.join("Volta/tools/image/node")),
+            "",
+        ),
+        (
+            var("APPDATA").map(|d| d.join("fnm/node-versions")),
+            "installation",
+        ),
+    ];
+    for (dir, bin) in managed {
+        all.extend(dir.map(|d| newest_first(&d, bin)).into_iter().flatten());
+    }
+    all.extend(var("USERPROFILE").map(|d| d.join("scoop/apps/nodejs/current")));
+    once_each(all)
+}
+
+/// The folders of each version of Node in `dir`, the newest first.
+fn newest_first(dir: &Path, bin: &str) -> Vec<PathBuf> {
+    let mut versions: Vec<_> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let at = e.path();
+            let at = if bin.is_empty() { at } else { at.join(bin) };
+            Some((version(e.file_name().to_str()?)?, at))
+        })
+        .collect();
+    versions.sort();
+    versions.into_iter().rev().map(|(_, p)| p).collect()
+}
+
+fn once_each(mut all: Vec<PathBuf>) -> Vec<PathBuf> {
     let mut seen = BTreeSet::new();
     all.retain(|p| seen.insert(p.clone()));
     all
@@ -253,13 +369,56 @@ fn version(s: &str) -> Option<(u32, u32, u32)> {
 /// The PATH of a run: Node's folder first, then the system's own. The shell the runner starts
 /// takes everything else from those two.
 pub fn path_with(node: &Path) -> OsString {
+    if cfg!(windows) {
+        let root = std::env::var_os("SYSTEMROOT").map(PathBuf::from);
+        return windows_path(node, root.as_deref());
+    }
     let all = [node, Path::new("/usr/bin"), Path::new("/bin")];
     std::env::join_paths(all).unwrap_or_default()
 }
 
+/// The PATH of a run on Windows: Node's folder, then the system's.
+pub fn windows_path(node: &Path, system_root: Option<&Path>) -> OsString {
+    let mut path = node.as_os_str().to_owned();
+    if let Some(root) = system_root {
+        for dir in [r"\System32", ""] {
+            path.push(";");
+            path.push(root);
+            path.push(dir);
+        }
+    }
+    path
+}
+
+/// What a run gets besides [`super::process::ENVIRONMENT`] and its PATH: a temporary folder of its
+/// own, which the runner keeps what it starts in, and on Windows what `npx.cmd` needs to start.
+/// `var` reads the editor's own environment.
+pub fn run_env(
+    temp: &Path,
+    windows: bool,
+    var: impl Fn(&str) -> Option<OsString>,
+) -> Vec<(OsString, OsString)> {
+    if !windows {
+        return vec![("TMPDIR".into(), temp.into())];
+    }
+    let mut env: Vec<(OsString, OsString)> =
+        vec![("TEMP".into(), temp.into()), ("TMP".into(), temp.into())];
+    for name in ["COMSPEC", "PATHEXT", "WINDIR", "SYSTEMDRIVE"] {
+        env.extend(var(name).map(|v| (name.into(), v)));
+    }
+    env
+}
+
 /// When the `npx` beside a Node was last changed; or that there is none.
 pub fn npx(dir: &Path) -> Result<SystemTime, String> {
-    is_program(&dir.join("npx")).map_err(|_| format!("{} has no npx", dir.display()))
+    let file = dir.join(NPX_FILE);
+    let none = || format!("{} has no npx", dir.display());
+    if cfg!(windows) {
+        // A script for cmd.exe, which the runner finds by its ending.
+        let about = fs::metadata(&file).map_err(|_| none())?;
+        return about.modified().map_err(|_| none());
+    }
+    is_program(&file).map_err(|_| none())
 }
 
 /// Whether Node in this folder can run wrangler, tried the way the runner starts it: with its PATH,
@@ -281,11 +440,15 @@ pub fn ask_node(dir: &Path, at_most: Duration) -> Result<String, String> {
         }
         Ok(first)
     };
-    let node = says("node")?;
+    let node = says(NODE_FILE)?;
     if version(&node).is_some_and(|(major, minor, _)| (major, minor) < NODE) {
         return Err(format!("{} has Node {node}", dir.display()));
     }
-    says("npx")?;
+    if cfg!(windows) {
+        npx(dir)?;
+    } else {
+        says(NPX_FILE)?;
+    }
     Ok(node)
 }
 
@@ -296,7 +459,7 @@ pub fn node(
 ) -> Result<PathBuf, Need> {
     let mut not = vec![];
     for dir in places {
-        if !dir.join("node").exists() {
+        if !dir.join(NODE_FILE).exists() {
             continue;
         }
         match ask(&dir) {
@@ -311,12 +474,15 @@ pub fn node(
     if !not.is_empty() {
         what = format!("{what} What is here will not do: {}.", not.join("; "));
     }
+    let get = if cfg!(target_os = "macos") {
+        Some("brew install node")
+    } else if cfg!(windows) {
+        Some("winget install OpenJS.NodeJS.LTS")
+    } else {
+        None
+    };
     Err(Need {
-        commands: if cfg!(target_os = "macos") {
-            vec!["brew install node".into()]
-        } else {
-            vec![]
-        },
+        commands: get.into_iter().map(Into::into).collect(),
         ..Need::of(what)
     })
 }
@@ -474,7 +640,11 @@ mod tests {
     fn the_pin_is_one_commit_of_one_release() {
         let pin = pin();
         assert_eq!(pin.commit.len(), 40);
-        assert!(pin.commit.bytes().all(|b| b.is_ascii_hexdigit()), "{}", pin.commit);
+        assert!(
+            pin.commit.bytes().all(|b| b.is_ascii_hexdigit()),
+            "{}",
+            pin.commit
+        );
         assert_eq!(pin.release, format!("flow-runner-{}", &pin.commit[..7]));
     }
 
@@ -494,14 +664,19 @@ mod tests {
             "USERPROFILE" => Some(dir.join("me")),
             _ => None,
         };
-        let on_path = [r"C:\tools\node", "relative", r"C:\tools\node", r"\\share\node"];
+        let on_path = [
+            r"C:\tools\node",
+            "relative",
+            r"C:\tools\node",
+            r"\\share\node",
+        ];
         let places = windows_node_places(on_path.map(PathBuf::from).into(), var);
         assert_eq!(
             places,
             [
                 PathBuf::from(r"C:\tools\node"),
                 PathBuf::from(r"\\share\node"),
-                PathBuf::from(r"C:\Program Files\nodejs"),
+                PathBuf::from(r"C:\Program Files").join("nodejs"),
                 roaming.join("nvm/v22.12.0"),
                 roaming.join("nvm/v20.1.0"),
                 local.join("Volta/tools/image/node/22.12.0"),
@@ -534,12 +709,18 @@ mod tests {
             ]
         );
         // What the editor does not have is not made up.
-        assert_eq!(names(run_env(temp, true, |_| None)), ["TEMP=RUN/tmp", "TMP=RUN/tmp"]);
+        assert_eq!(
+            names(run_env(temp, true, |_| None)),
+            ["TEMP=RUN/tmp", "TMP=RUN/tmp"]
+        );
         assert_eq!(
             windows_path(Path::new(r"C:\node"), Some(Path::new(r"C:\Windows"))),
             OsString::from(r"C:\node;C:\Windows\System32;C:\Windows")
         );
-        assert_eq!(windows_path(Path::new(r"C:\node"), None), OsString::from(r"C:\node"));
+        assert_eq!(
+            windows_path(Path::new(r"C:\node"), None),
+            OsString::from(r"C:\node")
+        );
     }
 
     #[test]
@@ -983,7 +1164,13 @@ mod tests {
         runner.adopt(&json!({ "runners": { "lite": alone } }));
         let gone = find(no_checkout());
         assert!(
-            matches!(&gone, Err(Status::Missing { instead: Some(Origin::Editor), .. })),
+            matches!(
+                &gone,
+                Err(Status::Missing {
+                    instead: Some(Origin::Editor),
+                    ..
+                })
+            ),
             "{gone:?}"
         );
         let _ = fs::remove_dir_all(&dir);
@@ -999,13 +1186,20 @@ mod tests {
             let runner = Runner::default();
             runner.bundle_at(programs.into(), resources.into());
             let found = runner.find_lite(no_checkout(), None, "macos", vec![node.clone()]);
-            missing(found).1.into_iter().map(|n| n.what).collect::<Vec<_>>()
+            missing(found)
+                .1
+                .into_iter()
+                .map(|n| n.what)
+                .collect::<Vec<_>>()
         };
 
         let (programs, resources) = put_bundle(&dir.join("other"), &"f".repeat(40));
         let said = needs(&programs, &resources);
         assert_eq!(said.len(), 1, "{said:?}");
-        assert!(said[0].contains(&format!("of ffffffff, not {}", &pin().commit[..8])), "{said:?}");
+        assert!(
+            said[0].contains(&format!("of ffffffff, not {}", &pin().commit[..8])),
+            "{said:?}"
+        );
         assert!(said[0].contains("Install the editor again"), "{said:?}");
 
         let (programs, resources) = put_bundle(&dir.join("half"), &pin().commit);
@@ -1211,7 +1405,9 @@ exit 3"#,
             if let Some(b) = &bundle {
                 runner.bundle_at(b.clone(), b.clone());
             }
-            let co = co.clone().ok_or(HostError::new(ErrorKind::NotACheckout, "none"));
+            let co = co
+                .clone()
+                .ok_or(HostError::new(ErrorKind::NotACheckout, "none"));
             let found = runner
                 .find_lite(co, target.clone(), std::env::consts::OS, places.clone())
                 .unwrap_or_else(|s| panic!("{s:?}"));

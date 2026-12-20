@@ -7,7 +7,9 @@ From the tamma-brain orchestrator, 2026-12-20. Its PRs, in order:
 - **P3, gateway and engine requirements:** https://github.com/Tam-ma/tamma-brain/pull/50, merged
   as `233f0da`.
 - **P4, offline workerd runner:** https://github.com/Tam-ma/tamma-brain/pull/51, merged as
-  `6388e1f`. The editor's runs are tested with `7aa3167`
+  `6388e1f`. The installers bring the release `flow-runner-b90edcc`, pinned with each archive's
+  SHA-256 in `apps/flow-editor/lite-runner.json`, and CI runs it on macOS and Windows. Before that
+  the editor's runs were tested with `7aa3167`
   (https://github.com/Tam-ma/tamma-brain/pull/58: `run --packs`, gateway 0.3.0).
 - **Checks on a plain folder of packs:** https://github.com/Tam-ma/tamma-brain/pull/55, merged as
   `232bfe4`.
@@ -188,14 +190,16 @@ tamma-brain-flows rollback --packs <flows>/lite --pack <id> --to <version> --not
 
 ## Runner (P4, merged)
 
-From `docs/FLOW-RUNNER.md` at `7aa3167`, and from what the runner of `232bfe4` wrote for the made-up
+From `docs/FLOW-RUNNER.md` at `b90edcc`, and from what the runner of `232bfe4` wrote for the made-up
 `sample-pack` (`packages/runner/fixtures/lite`), which is of the same format. The editor starts it in
 `apps/flow-editor/src-tauri/src/runner/lite.rs` and reads it in `packages/runner/src/clients/lite.ts`.
 
 **What it is.** `tamma-brain-flows run` runs a playbook from start to finish on the real Lite
 Worker in local workerd. It needs no app, account or network, and it never deploys. It carries
-out no action: it answers each request with a stub, a scripted receipt or a recorded one. macOS
-and Linux only; it needs Node, for wrangler. The Worker must be built first: a missing one, one of
+out no action: it answers each request with a stub, a scripted receipt or a recorded one. It runs
+on macOS 13.5, Windows 11 and Linux (glibc 2.35) or later, and needs Node 22.12 or later, for
+wrangler. Each release `flow-runner-<commit>` has one archive per system, with the program, the
+Worker it starts and `COMMIT`, and `SHA256SUMS`. The Worker must be built first: a missing one, one of
 another version, or one older than its source is refused (exit code 2). wrangler gets an empty home
 folder and only the variables it needs, so no Cloudflare login reaches it; `--wrangler` names a
 program that is trusted.
