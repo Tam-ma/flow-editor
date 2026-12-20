@@ -1,11 +1,12 @@
 //! The Tauri host of the flow editor. It only does what the page cannot: pick folders and
 //! files, read and write definitions, and keep each source's checkout path in the app config
-//! folder. It spawns no processes.
+//! folder. The only programs it starts are the sources' own flow runners (see `runner`).
 //!
 //! The host owns each source's checkout root: the page names a definition by source, id and
 //! version, never by path, and every read and write stays inside the root (see `flows`).
 
 pub mod flows;
+pub mod runner;
 pub mod settings;
 
 use flows::{ErrorKind, HostError, WriteMode};
@@ -13,7 +14,8 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use tauri::{AppHandle, Builder, Manager, Runtime, State};
+use tauri::webview::PageLoadEvent;
+use tauri::{AppHandle, Builder, Manager, RunEvent, Runtime, State, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 
 /// Each source's checkout root, canonical, as `flows::open_checkout` returned it.
@@ -28,6 +30,11 @@ impl Checkouts {
                 format!("choose a {source} checkout first"),
             )
         })
+    }
+
+    /// Where the source's product is, with its runner: today the checkout its flows are in too.
+    fn product_checkout(&self, source: &str) -> Result<PathBuf, HostError> {
+        self.root(source)
     }
 
     /// The source's root, when it still is the `checkout` the page opened the flow from. The page
@@ -266,6 +273,18 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
     builder
         .plugin(tauri_plugin_dialog::init())
         .manage(Checkouts::default())
+        .manage(runner::Runner::default())
+        // A page that loads, again or anew, follows no run.
+        .on_page_load(|webview, load| {
+            if load.event() == PageLoadEvent::Started {
+                webview.state::<runner::Runner>().stop();
+            }
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::Destroyed = event {
+                window.state::<runner::Runner>().stop();
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             app_ready,
             load_settings,
@@ -279,7 +298,13 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             write_flow,
             pick_folder,
             import_file,
-            export_file
+            export_file,
+            runner::runner_status,
+            runner::pick_project,
+            runner::pick_recording,
+            runner::run_start,
+            runner::run_read,
+            runner::run_order
         ])
 }
 
@@ -291,8 +316,13 @@ fn context<R: Runtime>() -> tauri::Context<R> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     app(tauri::Builder::default())
-        .run(context())
-        .expect("error while running the flow editor");
+        .build(context())
+        .expect("error while starting the flow editor")
+        .run(|app, event| {
+            if let RunEvent::Exit = event {
+                app.state::<runner::Runner>().stop();
+            }
+        });
 }
 
 #[cfg(test)]
@@ -368,6 +398,20 @@ mod ipc_tests {
         ] {
             let e = invoke(&w, cmd, body).unwrap_err();
             assert_eq!(e["kind"], "not-a-checkout", "{cmd}: {e}");
+        }
+        assert_eq!(
+            invoke(&w, "runner_status", json!({ "source": "desktop" })).unwrap()["state"],
+            "missing"
+        );
+        let run = json!({ "source": "desktop", "mode": "sandbox", "definition": "{}" });
+        let order = json!({ "run": 1, "order": { "type": "resume" } });
+        for (cmd, body, kind) in [
+            ("run_start", json!({ "request": run }), "no-runner"),
+            ("run_read", json!({ "run": 1 }), "missing"),
+            ("run_order", order, "missing"),
+        ] {
+            let e = invoke(&w, cmd, body).unwrap_err();
+            assert_eq!(e["kind"], kind, "{cmd}: {e}");
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

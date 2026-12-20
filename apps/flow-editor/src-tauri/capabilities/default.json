@@ -16,6 +16,12 @@
     "allow-write-flow",
     "allow-pick-folder",
     "allow-import-file",
-    "allow-export-file"
+    "allow-export-file",
+    "allow-runner-status",
+    "allow-pick-project",
+    "allow-pick-recording",
+    "allow-run-start",
+    "allow-run-read",
+    "allow-run-order"
   ]
 }

@@ -140,6 +140,10 @@ pub enum ErrorKind {
     CheckoutChanged,
     /// The path leads outside the checkout (a symlink or junction).
     Outside,
+    /// A run is still going.
+    Busy,
+    /// The source has no runner here.
+    NoRunner,
     /// Any other file error.
     Io,
 }
