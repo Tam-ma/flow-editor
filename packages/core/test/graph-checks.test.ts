@@ -25,6 +25,20 @@ describe("checkGraph", () => {
     expect(issues[0]?.pointer).toBe("/stages/a");
   });
 
+  it("refuses an action the product has but no flow can call, and says so", () => {
+    const g = graph([node("a", { action: "repos.merge" })], [next("a", END)]);
+    const other = { id: "repos.merge", title: "Merge", callable: false as const };
+    const told = (o: object) =>
+      checkGraph(g, { catalog: { ...catalog, notCallable: [{ ...other, ...o }] } });
+    expect(codes(told({}))).toEqual(["unknown-action"]);
+    expect(told({})[0]?.message).toBe(
+      "step a runs repos.merge, which a flow cannot call: no flow step does this yet",
+    );
+    expect(told({ not_callable_reason: "It needs a person." })[0]?.message).toBe(
+      "step a runs repos.merge, which a flow cannot call: It needs a person.",
+    );
+  });
+
   it("reports an action step with no action at all", () => {
     const g = graph([node("a", { action: undefined })], [next("a", END)]);
     expect(codes(checkGraph(g, { catalog }))).toEqual(["unknown-action"]);

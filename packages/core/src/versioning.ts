@@ -1,4 +1,4 @@
-import { flowOutcomes } from "./graph.ts";
+import { flowOutcomes, whyNotCallable } from "./graph.ts";
 import type { ActionCatalog, FlowGraph, FlowNode, Issue } from "./model.ts";
 import { type Bump, bumpVersion, compareVersions, parseVersion, U32_MAX } from "./semver.ts";
 import { type BumpFinding, type Need, verdictOf } from "./versions/model.ts";
@@ -303,7 +303,9 @@ export function engineNeeds(g: FlowGraph, catalog: ActionCatalog): Need[] {
         : declared === null && uses && uses.version > (engine?.baseline ?? 0)
           ? `It does not say that it needs engine ${uses.version}${because}`
           : strange
-            ? `Its step ${strange.id} is ${strange.action ?? strange.kind}, which this checkout's catalog does not have`
+            ? strange.kind === "action" && strange.action
+              ? `Its step ${strange.id} is ${strange.action}, which ${whyNotCallable(catalog, strange.action)}`
+              : `Its step ${strange.id} is ${strange.kind}, which this checkout's catalog does not have`
             : undefined;
   return [
     {
