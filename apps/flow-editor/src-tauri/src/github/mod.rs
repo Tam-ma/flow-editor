@@ -1353,6 +1353,43 @@ mod tests {
     }
 
     #[test]
+    fn a_runner_changed_on_this_computer_is_offered_again() {
+        let Some(system) = tools::system() else {
+            return;
+        };
+        let api = Arc::new(tools::tests::MemoryApi::default());
+        let (g, config, data) = with_tools("tools-repair", api.clone());
+        let brain = tools::tests::tooling("sample-org/brain");
+        let archive = tools::tests::archive_for(system);
+        tools::tests::published_for(&api, &brain, &archive, &tools::sha256_of(&archive), system);
+        g.check_tools(&config, &data).unwrap();
+        g.get_runner(&config, &data, "brain", &shown(&brain, archive.len()))
+            .unwrap();
+        let program = g.runner(&data, "brain").unwrap();
+        tools::tests::spoil_same_size(&program.with_file_name("lib").join("sample.dll"));
+
+        assert!(
+            g.runner(&data, "brain").is_none(),
+            "a launch finds it changed"
+        );
+        assert!(
+            !matches!(
+                state_of(&g.tools(&data), "brain", "runner"),
+                FetchedState::Kept { .. }
+            ),
+            "and the page is not told it is kept"
+        );
+        let list = g.check_tools(&config, &data).unwrap();
+        assert!(matches!(
+            state_of(&list, "brain", "runner"),
+            FetchedState::Available { .. }
+        ));
+        g.get_runner(&config, &data, "brain", &shown(&brain, archive.len()))
+            .unwrap();
+        assert!(g.runner(&data, "brain").is_some(), "downloaded again");
+    }
+
+    #[test]
     fn a_runner_that_was_not_the_file_expected_is_said_so_with_its_checksum() {
         let Some(system) = tools::system() else {
             return;

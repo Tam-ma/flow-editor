@@ -2790,6 +2790,224 @@ pub mod tests {
         assert_eq!(shown(&"word ".repeat(100)).len(), 200);
     }
 
+    // ----- what the re-check of #35 found: each fails on the code before it -----
+
+    /// A kept file changed, its size kept.
+    pub fn spoil_same_size(path: &Path) {
+        let n = fs::metadata(path).unwrap().len() as usize;
+        fs::write(path, "x".repeat(n)).unwrap();
+    }
+
+    #[test]
+    fn a_trial_that_changes_the_runner_keeps_the_version_in_use() {
+        let root = temp("trial");
+        let api = MemoryApi::default();
+        let t = tooling("sample-org/brain");
+        let archive = good_archive();
+        published(&api, &t, &archive, &sha256_of(&archive));
+        let (first, _) = run_fetch(&api, &root, "brain", &t, SYSTEM, &started()).unwrap();
+        let first_dir = in_use(&root.join("brain/runner"));
+        // The version in use goes bad, so the next fetch downloads it again; its trial changes it.
+        spoil_same_size(&first.with_file_name("lib").join("sample.dll"));
+        let changes = |p: &Path| {
+            spoil_same_size(&p.with_file_name("lib").join("sample.dll"));
+            Ok(())
+        };
+        assert!(run_fetch(&api, &root, "brain", &t, SYSTEM, &changes).is_err());
+        assert_eq!(
+            in_use(&root.join("brain/runner")),
+            first_dir,
+            "the version in use is still the one in use"
+        );
+        assert!(first_dir.is_dir(), "and it is still there");
+    }
+
+    #[test]
+    fn a_kept_runner_from_another_upload_is_not_the_one_shown() {
+        let root = temp("upload");
+        let api = MemoryApi::default();
+        let t = tooling("sample-org/brain");
+        let archive = good_archive();
+        published(&api, &t, &archive, &sha256_of(&archive));
+        run_fetch(&api, &root, "brain", &t, SYSTEM, &started()).unwrap();
+        // The same commit, uploaded again as another asset.
+        let name = format!("{}.tar.gz", folder_of(SYSTEM));
+        api.has(
+            &format!("repos/{}/releases/tags/{}", t.repository, t.tag()),
+            serde_json::json!({"assets": [
+                {"id": 7, "name": "SHA256SUMS", "size": 200},
+                {"id": 18, "name": name, "size": archive.len()}
+            ]})
+            .to_string(),
+        );
+        api.has(
+            &format!("repos/{}/releases/assets/18", t.repository),
+            archive.clone(),
+        );
+        let shown = Asset {
+            id: 18,
+            name,
+            size: archive.len() as u64,
+        };
+        fetch_runner(
+            &api,
+            &root,
+            "brain",
+            &t,
+            SYSTEM,
+            &shown,
+            &started(),
+            &LIMITS,
+        )
+        .unwrap();
+        assert!(
+            api.asked().iter().any(|p| p.ends_with("/assets/18")),
+            "the one shown is downloaded"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn gh_that_never_stops_writing_is_stopped_at_its_time() {
+        let at = temp("gh-flood");
+        let gh = GhApi(script(&at, "gh", "yes"));
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            // Slower than gh writes: there is always more waiting to be read.
+            struct Slow;
+            impl Write for Slow {
+                fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                    std::thread::sleep(Duration::from_millis(50));
+                    Ok(buf.len())
+                }
+                fn flush(&mut self) -> io::Result<()> {
+                    Ok(())
+                }
+            }
+            let mut sink = Slow;
+            let _ = tx.send(gh.get(
+                "repos/o/r",
+                JSON,
+                u64::MAX / 2,
+                Duration::from_secs(1),
+                &mut sink,
+            ));
+        });
+        let got = rx
+            .recv_timeout(Duration::from_secs(15))
+            .expect("it ends by its time");
+        assert!(got.is_err(), "{got:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_gh_leaves_running_is_stopped_when_it_ends() {
+        let at = temp("gh-leaves");
+        let pid = at.join("pid");
+        let gh = GhApi(script(
+            &at,
+            "gh",
+            &format!(
+                "sleep 300 </dev/null >/dev/null 2>&1 &\necho $! > '{}'\nprintf ok",
+                pid.display()
+            ),
+        ));
+        let mut out = vec![];
+        assert_eq!(gh.get("repos/o/r", JSON, 100, SMALL, &mut out), Ok(true));
+        let pid: i32 = fs::read_to_string(&pid).unwrap().trim().parse().unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        // SAFETY: signal 0 only asks whether the process is there.
+        while unsafe { libc::kill(pid, 0) } == 0 {
+            assert!(Instant::now() < until, "what gh started is still running");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_gh_says_never_reaches_the_page() {
+        let at = temp("gh-odd");
+        let gh = GhApi(script(
+            &at,
+            "gh",
+            "echo 'gh: something odd about sample-org/private-thing happened' >&2\nexit 1",
+        ));
+        let e = gh
+            .get("repos/o/r", JSON, 100, SMALL, &mut vec![])
+            .unwrap_err();
+        let said = serde_json::to_string(&FetchedState::from(Failure::api(e, "o/r"))).unwrap();
+        assert!(!said.contains("something odd"), "{said}");
+        assert!(!said.contains("private-thing"), "{said}");
+    }
+
+    /// An archive with a PAX header of `kind` holding `record`, before a file.
+    fn with_pax_record(kind: tar::EntryType, key: &str, value: &str) -> Vec<u8> {
+        let top = folder_of(SYSTEM);
+        let record = |len: usize| format!("{len} {key}={value}\n");
+        let mut len = record(0).len();
+        while record(len).len() != len {
+            len = record(len).len();
+        }
+        targz(&[
+            ("pax", kind, record(len).as_bytes()),
+            (&format!("{top}/COMMIT"), tar::EntryType::Regular, b"x"),
+        ])
+    }
+
+    #[test]
+    fn metadata_not_read_here_is_refused_wherever_it_is() {
+        let at = temp("pax-kinds");
+        for (n, kind) in [tar::EntryType::XGlobalHeader, tar::EntryType::XHeader]
+            .into_iter()
+            .enumerate()
+        {
+            let file = at.join(format!("{n}.tar.gz"));
+            fs::write(&file, with_pax_record(kind, "GNU.sparse.map", "0,1")).unwrap();
+            assert!(
+                unpack_at(&file, &at.join(format!("into{n}")), &folder_of(SYSTEM)).is_err(),
+                "{kind:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn names_windows_reads_otherwise_are_refused() {
+        let top = folder_of(SYSTEM);
+        for name in [
+            "CON",
+            "aux.txt",
+            "lpt1",
+            "Com9.dll",
+            "trailing.",
+            "trailing ",
+            "a<b",
+            "a|b",
+        ] {
+            let at = temp("reserved");
+            let archive = targz(&[(&format!("{top}/{name}"), tar::EntryType::Regular, b"x")]);
+            fs::write(at.join("a.tar.gz"), archive).unwrap();
+            assert!(
+                unpack_at(&at.join("a.tar.gz"), &at.join("into"), &top).is_err(),
+                "{name}"
+            );
+        }
+        let at = temp("case");
+        let archive = targz(&[
+            (
+                &format!("{top}/lib/Same.dll"),
+                tar::EntryType::Regular,
+                b"x",
+            ),
+            (
+                &format!("{top}/lib/same.dll"),
+                tar::EntryType::Regular,
+                b"y",
+            ),
+        ]);
+        fs::write(at.join("a.tar.gz"), archive).unwrap();
+        assert!(unpack_at(&at.join("a.tar.gz"), &at.join("into"), &top).is_err());
+    }
+
     /// Against GitHub itself, read-only, signed in as `gh` is: Brain's rules and runner at the
     /// commit the flows name. Run by hand only: `FLOW_EDITOR_LIVE=1 cargo test -- --ignored live`.
     #[test]
