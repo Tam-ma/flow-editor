@@ -22,7 +22,10 @@ pub fn load(dir: &Path) -> io::Result<Value> {
 
 pub fn save(dir: &Path, settings: &Value) -> io::Result<()> {
     if !settings.is_object() {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "settings are a JSON object"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "settings are a JSON object",
+        ));
     }
     fs::create_dir_all(dir)?;
     let text = serde_json::to_string_pretty(settings).map_err(io::Error::other)?;
@@ -38,8 +41,10 @@ mod tests {
     use super::*;
 
     fn dir(name: &str) -> std::path::PathBuf {
-        let p = std::env::temp_dir()
-            .join(format!("flow-editor-settings-{}-{name}", std::process::id()));
+        let p = std::env::temp_dir().join(format!(
+            "flow-editor-settings-{}-{name}",
+            std::process::id()
+        ));
         let _ = fs::remove_dir_all(&p);
         p
     }

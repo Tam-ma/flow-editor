@@ -1,3 +1,22 @@
+// The app's own commands, each allowed by a permission the capability lists: a command left out
+// of capabilities/default.json cannot be called from the page.
+const COMMANDS: &[&str] = &[
+    "load_settings",
+    "check_checkout",
+    "set_checkout",
+    "list_flows",
+    "flow_path",
+    "read_flow",
+    "write_flow",
+    "pick_folder",
+    "import_file",
+    "export_file",
+];
+
 fn main() {
-    tauri_build::build()
+    tauri_build::try_build(
+        tauri_build::Attributes::new()
+            .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS)),
+    )
+    .expect("failed to run the tauri build script")
 }

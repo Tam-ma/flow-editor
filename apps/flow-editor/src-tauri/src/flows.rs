@@ -25,7 +25,12 @@ pub struct FlowEntry {
 /// Where a source keeps its definitions inside its checkout. Only Desktop has one yet.
 pub fn flows_dir(source: &str, checkout: &Path) -> Option<PathBuf> {
     match source {
-        "desktop" => Some(checkout.join("crates").join("tamma-workflows").join("flows")),
+        "desktop" => Some(
+            checkout
+                .join("crates")
+                .join("tamma-workflows")
+                .join("flows"),
+        ),
         _ => None,
     }
 }
@@ -64,6 +69,12 @@ pub fn list_flows(source: &str, checkout: &Path) -> io::Result<Vec<FlowEntry>> {
     };
     if !dir.is_dir() {
         return Ok(vec![]);
+    }
+    // A flows folder that links outside the checkout lists nothing.
+    if let (Ok(root), Ok(real)) = (fs::canonicalize(checkout), fs::canonicalize(&dir)) {
+        if !real.starts_with(&root) {
+            return Ok(vec![]);
+        }
     }
     let mut flows = vec![];
     for entry in fs::read_dir(&dir)? {
@@ -109,28 +120,261 @@ fn plain_segment(s: &str) -> bool {
     !s.is_empty()
         && s != "."
         && s != ".."
-        && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "._-".contains(c))
+        && s.chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "._-".contains(c))
 }
 
-/// Where a flow version lives in a checkout (the file may not exist yet).
-pub fn flow_path(source: &str, checkout: &Path, id: &str, version: &str) -> Result<PathBuf, String> {
-    let dir = flows_dir(source, checkout)
-        .ok_or_else(|| format!("the {source} source has no flows folder yet"))?;
+/// Why a host call failed, for the page to tell apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ErrorKind {
+    /// The folder is not a checkout of the source's repository.
+    NotACheckout,
+    /// An id or version that is not one, or a file that is not `.json`.
+    Invalid,
+    /// The file (or its folder) does not exist.
+    Missing,
+    /// Creating a file that already exists.
+    Exists,
+    /// The path leads outside the checkout (a symlink or junction).
+    Outside,
+    /// Any other file error.
+    Io,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct HostError {
+    pub kind: ErrorKind,
+    pub message: String,
+}
+
+impl HostError {
+    pub fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
+        HostError {
+            kind,
+            message: message.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for HostError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+fn io_error(e: io::Error, path: &Path) -> HostError {
+    let kind = if e.kind() == io::ErrorKind::NotFound {
+        ErrorKind::Missing
+    } else {
+        ErrorKind::Io
+    };
+    HostError::new(kind, format!("{}: {e}", path.display()))
+}
+
+/// The folders under the checkout that make it one, per source.
+fn marker(source: &str) -> Option<[&'static str; 2]> {
+    match source {
+        "desktop" => Some(["crates", "tamma-workflows"]),
+        _ => None,
+    }
+}
+
+/// The checkout's root, canonical, when `folder` is a checkout of the source's repository: the
+/// root every read and write of the source's definitions stays inside.
+pub fn open_checkout(source: &str, folder: &Path) -> Result<PathBuf, HostError> {
+    let Some(marker) = marker(source) else {
+        return Err(HostError::new(
+            ErrorKind::NotACheckout,
+            format!("the {source} source cannot be opened yet"),
+        ));
+    };
+    let root = fs::canonicalize(folder).map_err(|_| {
+        HostError::new(
+            ErrorKind::NotACheckout,
+            format!("{} is not a folder", folder.display()),
+        )
+    })?;
+    if !marker.iter().fold(root.clone(), |p, s| p.join(s)).is_dir() {
+        return Err(HostError::new(
+            ErrorKind::NotACheckout,
+            format!(
+                "{} is not a checkout: it has no {} folder",
+                root.display(),
+                marker.join("/")
+            ),
+        ));
+    }
+    Ok(root)
+}
+
+/// Checks the id and version name one folder and one file.
+fn check_names(id: &str, version: &str) -> Result<(), HostError> {
     if !plain_segment(id) {
-        return Err(format!("\"{id}\" is not a flow id"));
+        return Err(HostError::new(
+            ErrorKind::Invalid,
+            format!("\"{id}\" is not a flow id"),
+        ));
     }
     if semver(version).is_none() {
-        return Err(format!("\"{version}\" is not a version (major.minor.patch)"));
+        return Err(HostError::new(
+            ErrorKind::Invalid,
+            format!("\"{version}\" is not a version (major.minor.patch)"),
+        ));
     }
+    Ok(())
+}
+
+/// Where a flow version lives in a checkout (the file may not exist yet). Touches nothing.
+pub fn flow_path(source: &str, root: &Path, id: &str, version: &str) -> Result<PathBuf, HostError> {
+    let dir = flows_dir(source, root).ok_or_else(|| {
+        HostError::new(
+            ErrorKind::NotACheckout,
+            format!("the {source} source has no flows folder yet"),
+        )
+    })?;
+    check_names(id, version)?;
     Ok(dir.join(id).join(format!("{version}.json")))
 }
 
-/// LF text written in a file's existing line endings: a CRLF file stays CRLF.
-pub fn keep_line_endings(existing: Option<&str>, text: &str) -> String {
-    match existing {
-        Some(old) if old.contains("\r\n") => text.replace("\r\n", "\n").replace('\n', "\r\n"),
-        _ => text.to_owned(),
+/// `path`, which exists, resolved through every symlink and junction; refused unless it is
+/// inside `root` (canonical).
+fn inside(root: &Path, path: &Path) -> Result<PathBuf, HostError> {
+    let real = fs::canonicalize(path).map_err(|e| io_error(e, path))?;
+    if real.starts_with(root) {
+        Ok(real)
+    } else {
+        Err(HostError::new(
+            ErrorKind::Outside,
+            format!("{} leads outside the checkout", path.display()),
+        ))
     }
+}
+
+/// The folder of a flow's versions, walked down from the root one folder at a time: each one
+/// must resolve inside the root, and a missing one is created (inside it) when `create`.
+fn flow_folder(source: &str, root: &Path, id: &str, create: bool) -> Result<PathBuf, HostError> {
+    let flows = flows_dir(source, Path::new("")).ok_or_else(|| {
+        HostError::new(
+            ErrorKind::NotACheckout,
+            format!("the {source} source has no flows folder yet"),
+        )
+    })?;
+    let mut dir = root.to_path_buf();
+    for seg in flows
+        .iter()
+        .chain(std::iter::once(std::ffi::OsStr::new(id)))
+    {
+        let next = dir.join(seg);
+        match fs::symlink_metadata(&next) {
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound && create => {
+                fs::create_dir(&next).map_err(|e| io_error(e, &next))?;
+            }
+            Err(e) => return Err(io_error(e, &next)),
+        }
+        dir = inside(root, &next)?;
+        if !dir.is_dir() {
+            return Err(HostError::new(
+                ErrorKind::Io,
+                format!("{} is not a folder", next.display()),
+            ));
+        }
+    }
+    Ok(dir)
+}
+
+/// A flow version's text, exactly as stored.
+pub fn read_flow(source: &str, root: &Path, id: &str, version: &str) -> Result<String, HostError> {
+    check_names(id, version)?;
+    let root = fs::canonicalize(root).map_err(|e| io_error(e, root))?;
+    let file = flow_folder(source, &root, id, false)?.join(format!("{version}.json"));
+    fs::symlink_metadata(&file).map_err(|e| io_error(e, &file))?;
+    let real = inside(&root, &file)?;
+    fs::read_to_string(&real).map_err(|e| io_error(e, &file))
+}
+
+/// How a write treats a file that is already there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WriteMode {
+    /// A new file: refused when one exists.
+    Create,
+    /// The file, replaced whole (written aside, then renamed over it), or created.
+    Replace,
+}
+
+/// Writes a flow version's text, byte for byte, inside the checkout. Returns its path.
+pub fn write_flow(
+    source: &str,
+    root: &Path,
+    id: &str,
+    version: &str,
+    text: &str,
+    mode: WriteMode,
+) -> Result<PathBuf, HostError> {
+    check_names(id, version)?;
+    let root = fs::canonicalize(root).map_err(|e| io_error(e, root))?;
+    let dir = flow_folder(source, &root, id, true)?;
+    let file = dir.join(format!("{version}.json"));
+    match fs::symlink_metadata(&file) {
+        Ok(_) if mode == WriteMode::Create => {
+            return Err(HostError::new(
+                ErrorKind::Exists,
+                format!("{} already exists", file.display()),
+            ));
+        }
+        Ok(meta) => {
+            inside(&root, &file)?;
+            if !meta.is_file() && !meta.file_type().is_symlink() {
+                return Err(HostError::new(
+                    ErrorKind::Io,
+                    format!("{} is not a file", file.display()),
+                ));
+            }
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(io_error(e, &file)),
+    }
+    match mode {
+        WriteMode::Create => write_new(&file, text).map_err(|e| {
+            if e.kind() == io::ErrorKind::AlreadyExists {
+                HostError::new(
+                    ErrorKind::Exists,
+                    format!("{} already exists", file.display()),
+                )
+            } else {
+                io_error(e, &file)
+            }
+        })?,
+        WriteMode::Replace => {
+            let temp = dir.join(format!(".{version}.json.{}.tmp", std::process::id()));
+            let _ = fs::remove_file(&temp);
+            write_new(&temp, text)
+                .and_then(|()| fs::rename(&temp, &file))
+                .map_err(|e| {
+                    let _ = fs::remove_file(&temp);
+                    io_error(e, &file)
+                })?;
+        }
+    }
+    Ok(file)
+}
+
+/// Creates `path` (never replacing a file) with `text`, flushed to disk; removed again if the
+/// write fails.
+fn write_new(path: &Path, text: &str) -> io::Result<()> {
+    use std::io::Write;
+    let mut f = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)?;
+    let written = f.write_all(text.as_bytes()).and_then(|()| f.sync_all());
+    if written.is_err() {
+        drop(f);
+        let _ = fs::remove_file(path);
+    }
+    written
 }
 
 fn require_json(path: &Path) -> io::Result<()> {
@@ -144,19 +388,16 @@ fn require_json(path: &Path) -> io::Result<()> {
     }
 }
 
+/// A definition the owner picked to import.
 pub fn read_text(path: &Path) -> io::Result<String> {
     require_json(path)?;
     fs::read_to_string(path)
 }
 
-/// Writes a definition, keeping an existing file's line endings, and creating its folder.
-pub fn write_text(path: &Path, text: &str) -> io::Result<()> {
+/// A definition exported where the owner chose, byte for byte.
+pub fn write_export(path: &Path, text: &str) -> io::Result<()> {
     require_json(path)?;
-    let existing = fs::read_to_string(path).ok();
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    fs::write(path, keep_line_endings(existing.as_deref(), text))
+    fs::write(path, text)
 }
 
 #[cfg(test)]
@@ -171,8 +412,8 @@ mod tests {
     impl TempDir {
         fn new() -> Self {
             let n = NEXT.fetch_add(1, AtomicOrdering::SeqCst);
-            let p = std::env::temp_dir()
-                .join(format!("flow-editor-test-{}-{n}", std::process::id()));
+            let p =
+                std::env::temp_dir().join(format!("flow-editor-test-{}-{n}", std::process::id()));
             let _ = fs::remove_dir_all(&p);
             fs::create_dir_all(&p).unwrap();
             TempDir(p)
@@ -206,7 +447,11 @@ mod tests {
         let list = list_flows("desktop", &t.0).unwrap();
         let ids: Vec<_> = list.iter().map(|f| f.id.as_str()).collect();
         assert_eq!(ids, ["project.a", "project.b"]);
-        let versions: Vec<_> = list[0].versions.iter().map(|v| v.version.as_str()).collect();
+        let versions: Vec<_> = list[0]
+            .versions
+            .iter()
+            .map(|v| v.version.as_str())
+            .collect();
         assert_eq!(versions, ["1.0.0", "1.2.0", "1.10.0"]);
         assert_eq!(
             PathBuf::from(&list[1].versions[0].path),
@@ -260,7 +505,10 @@ mod tests {
         assert_eq!(e.kind, ErrorKind::NotACheckout);
         let e = open_checkout("desktop", &t.0.join("nowhere")).unwrap_err();
         assert_eq!(e.kind, ErrorKind::NotACheckout);
-        assert_eq!(open_checkout("lite", &root).unwrap_err().kind, ErrorKind::NotACheckout);
+        assert_eq!(
+            open_checkout("lite", &root).unwrap_err().kind,
+            ErrorKind::NotACheckout
+        );
     }
 
     #[test]
@@ -268,10 +516,26 @@ mod tests {
         let t = TempDir::new();
         let root = open_checkout("desktop", &checkout(&t)).unwrap();
         let text = "\u{feff}{\r\n  \"a\": \"x\\r\\n\"\n}\r\n";
-        write_flow("desktop", &root, "project.x", "1.0.0", text, WriteMode::Create).unwrap();
+        write_flow(
+            "desktop",
+            &root,
+            "project.x",
+            "1.0.0",
+            text,
+            WriteMode::Create,
+        )
+        .unwrap();
         let p = flows_of(&root).join("project.x").join("1.0.0.json");
         assert_eq!(fs::read_to_string(&p).unwrap(), text);
-        write_flow("desktop", &root, "project.x", "1.0.0", "{}\n", WriteMode::Replace).unwrap();
+        write_flow(
+            "desktop",
+            &root,
+            "project.x",
+            "1.0.0",
+            "{}\n",
+            WriteMode::Replace,
+        )
+        .unwrap();
         assert_eq!(fs::read_to_string(&p).unwrap(), "{}\n");
         // The replacement leaves no temporary file behind.
         let names: Vec<_> = fs::read_dir(p.parent().unwrap())
@@ -286,10 +550,20 @@ mod tests {
         let t = TempDir::new();
         let root = open_checkout("desktop", &checkout(&t)).unwrap();
         assert!(!flows_of(&root).exists());
-        let p = write_flow("desktop", &root, "project.n", "1.0.0", "{}\n", WriteMode::Create)
-            .unwrap();
+        let p = write_flow(
+            "desktop",
+            &root,
+            "project.n",
+            "1.0.0",
+            "{}\n",
+            WriteMode::Create,
+        )
+        .unwrap();
         assert_eq!(p, flows_of(&root).join("project.n").join("1.0.0.json"));
-        assert_eq!(read_flow("desktop", &root, "project.n", "1.0.0").unwrap(), "{}\n");
+        assert_eq!(
+            read_flow("desktop", &root, "project.n", "1.0.0").unwrap(),
+            "{}\n"
+        );
     }
 
     #[test]
@@ -297,8 +571,15 @@ mod tests {
         let t = TempDir::new();
         let root = open_checkout("desktop", &checkout(&t)).unwrap();
         put(&flows_of(&root).join("project.x").join("1.0.0.json"), "old");
-        let e = write_flow("desktop", &root, "project.x", "1.0.0", "new", WriteMode::Create)
-            .unwrap_err();
+        let e = write_flow(
+            "desktop",
+            &root,
+            "project.x",
+            "1.0.0",
+            "new",
+            WriteMode::Create,
+        )
+        .unwrap_err();
         assert_eq!(e.kind, ErrorKind::Exists);
         assert_eq!(
             fs::read_to_string(flows_of(&root).join("project.x").join("1.0.0.json")).unwrap(),
@@ -349,8 +630,15 @@ mod tests {
 
         // The flows folder itself is a link out.
         symlink(&outside, flows_of(&root)).unwrap();
-        let e = write_flow("desktop", &root, "project.x", "1.0.0", "{}", WriteMode::Create)
-            .unwrap_err();
+        let e = write_flow(
+            "desktop",
+            &root,
+            "project.x",
+            "1.0.0",
+            "{}",
+            WriteMode::Create,
+        )
+        .unwrap_err();
         assert_eq!(e.kind, ErrorKind::Outside);
         assert!(fs::read_dir(&outside).unwrap().next().is_none());
         fs::remove_file(flows_of(&root)).unwrap();
@@ -358,8 +646,15 @@ mod tests {
         // A flow's folder is a link out.
         fs::create_dir_all(flows_of(&root)).unwrap();
         symlink(&outside, flows_of(&root).join("project.x")).unwrap();
-        let e = write_flow("desktop", &root, "project.x", "1.0.0", "{}", WriteMode::Create)
-            .unwrap_err();
+        let e = write_flow(
+            "desktop",
+            &root,
+            "project.x",
+            "1.0.0",
+            "{}",
+            WriteMode::Create,
+        )
+        .unwrap_err();
         assert_eq!(e.kind, ErrorKind::Outside);
         assert!(fs::read_dir(&outside).unwrap().next().is_none());
 
@@ -367,9 +662,20 @@ mod tests {
         let secret = outside.join("secret.json");
         fs::write(&secret, "keep").unwrap();
         fs::create_dir_all(flows_of(&root).join("project.y")).unwrap();
-        symlink(&secret, flows_of(&root).join("project.y").join("1.0.0.json")).unwrap();
-        let e = write_flow("desktop", &root, "project.y", "1.0.0", "{}", WriteMode::Replace)
-            .unwrap_err();
+        symlink(
+            &secret,
+            flows_of(&root).join("project.y").join("1.0.0.json"),
+        )
+        .unwrap();
+        let e = write_flow(
+            "desktop",
+            &root,
+            "project.y",
+            "1.0.0",
+            "{}",
+            WriteMode::Replace,
+        )
+        .unwrap_err();
         assert_eq!(e.kind, ErrorKind::Outside);
         assert_eq!(fs::read_to_string(&secret).unwrap(), "keep");
         let e = read_flow("desktop", &root, "project.y", "1.0.0").unwrap_err();
@@ -392,9 +698,20 @@ mod tests {
             .arg(&outside)
             .output()
             .unwrap();
-        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
-        let e = write_flow("desktop", &root, "project.x", "1.0.0", "{}", WriteMode::Create)
-            .unwrap_err();
+        assert!(
+            made.status.success(),
+            "{}",
+            String::from_utf8_lossy(&made.stderr)
+        );
+        let e = write_flow(
+            "desktop",
+            &root,
+            "project.x",
+            "1.0.0",
+            "{}",
+            WriteMode::Create,
+        )
+        .unwrap_err();
         assert_eq!(e.kind, ErrorKind::Outside);
         assert!(fs::read_dir(&outside).unwrap().next().is_none());
         let e = read_flow("desktop", &root, "project.x", "1.0.0").unwrap_err();
