@@ -646,13 +646,41 @@ fn pointer(parent: &Path, commit: &str) -> PathBuf {
     parent.join(format!("{commit}.current"))
 }
 
+/// What the pointer for a commit says.
+#[derive(Debug, PartialEq)]
+enum Pointer {
+    /// There is none: nothing is in use.
+    Missing,
+    /// It names this folder.
+    At(PathBuf),
+    /// It could not be read now, or says what no pointer here says: nothing is known.
+    Doubt,
+}
+
+/// What the pointer for `commit` says.
+fn pointed(parent: &Path, commit: &str) -> Pointer {
+    let name = match fs::read_to_string(pointer(parent, commit)) {
+        Ok(name) => name,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Pointer::Missing,
+        Err(_) => return Pointer::Doubt,
+    };
+    let name = name.trim();
+    match name.strip_prefix(commit).and_then(|v| v.strip_prefix('.')) {
+        Some(v) if is_version(v) => Pointer::At(parent.join(name)),
+        _ => Pointer::Doubt,
+    }
+}
+
+fn is_version(v: &str) -> bool {
+    !v.is_empty() && v.chars().all(|c| c.is_ascii_hexdigit())
+}
+
 /// The folder in use for `commit`, as its pointer names it.
 fn current(parent: &Path, commit: &str) -> Option<PathBuf> {
-    let name = fs::read_to_string(pointer(parent, commit)).ok()?;
-    let name = name.trim();
-    let version = name.strip_prefix(commit)?.strip_prefix('.')?;
-    (!version.is_empty() && version.chars().all(|c| c.is_ascii_hexdigit()))
-        .then(|| parent.join(name))
+    match pointed(parent, commit) {
+        Pointer::At(dir) => Some(dir),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -661,64 +689,158 @@ thread_local! {
     pub static FAIL_SWITCH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// The versions a launch is using: no cleanup removes them until it lets go.
-static LEASES: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+/// The file a version is held by: a run holds it shared, and only who holds it alone may remove
+/// the version. A lock of the system's own, so that it holds across every instance of the app.
+fn lease_file(dir: &Path) -> PathBuf {
+    let mut name = dir.file_name().unwrap_or_default().to_os_string();
+    name.push(".lease");
+    dir.with_file_name(name)
+}
+
+fn open_lease(dir: &Path) -> io::Result<fs::File> {
+    fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(lease_file(dir))
+}
 
 /// A version held while a run uses it: what is no longer in use is removed only once no lease
-/// holds it. Held across the launch and the whole run.
+/// holds it, in this instance of the app or another. Held across the launch and the whole run;
+/// when the last one lets go, what is no longer in use is removed.
 #[derive(Debug)]
-pub struct Lease(PathBuf);
+pub struct Lease {
+    file: Option<fs::File>,
+    parent: PathBuf,
+    commit: String,
+}
 
 impl Lease {
-    fn take(dir: &Path) -> Lease {
-        LEASES.lock().unwrap().push(dir.to_path_buf());
-        Lease(dir.to_path_buf())
+    /// Holds `dir`, a version of `commit` in `parent`. Waits a moment for a cleanup that holds it
+    /// alone; when that cleanup removed it, the caller finds it gone from the pointer.
+    fn take(parent: &Path, commit: &str, dir: &Path) -> io::Result<Lease> {
+        let file = open_lease(dir)?;
+        // Like the fetch lock, one let go is free a few milliseconds after a process starts.
+        let until = Instant::now() + Duration::from_millis(500);
+        loop {
+            match file.try_lock_shared() {
+                Ok(()) => break,
+                Err(fs::TryLockError::WouldBlock) if Instant::now() < until => {
+                    std::thread::sleep(Duration::from_millis(5))
+                }
+                Err(fs::TryLockError::WouldBlock) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::WouldBlock,
+                        "it is being removed",
+                    ))
+                }
+                Err(fs::TryLockError::Error(e)) => return Err(e),
+            }
+        }
+        Ok(Lease {
+            file: Some(file),
+            parent: parent.to_path_buf(),
+            commit: commit.to_owned(),
+        })
     }
 }
 
 impl Drop for Lease {
     fn drop(&mut self) {
-        let mut held = LEASES.lock().unwrap();
-        if let Some(i) = held.iter().position(|d| *d == self.0) {
-            held.swap_remove(i);
+        drop(self.file.take());
+        // Without waiting: whoever holds the lock now removes what it can itself.
+        if let Ok(_lock) = Lock::try_now(&self.parent.join("fetch")) {
+            sweep(&self.parent, &self.commit);
         }
     }
 }
 
-fn leased(dir: &Path) -> bool {
-    LEASES.lock().unwrap().iter().any(|d| d == dir)
+/// Removes `dir`, a version no longer in use, unless a run holds it.
+fn remove_unheld(dir: &Path) {
+    let Ok(file) = open_lease(dir) else { return };
+    if file.try_lock().is_ok() {
+        if fs::symlink_metadata(dir).is_ok() {
+            let _ = fs::remove_dir_all(dir);
+        }
+        if fs::symlink_metadata(dir).is_err() {
+            let _ = fs::remove_file(lease_file(dir));
+        }
+    }
 }
 
 /// Removes the versions of `commit` that are not in use and that no run holds. Called with the
-/// lock held.
+/// lock held. When the pointer cannot be read now, nothing is removed.
 fn sweep(parent: &Path, commit: &str) {
-    let in_use = current(parent, commit);
+    let in_use = match pointed(parent, commit) {
+        Pointer::Doubt => return,
+        Pointer::Missing => None,
+        Pointer::At(dir) => Some(dir),
+    };
     let Ok(entries) = fs::read_dir(parent) else {
         return;
     };
     let prefix = format!("{commit}.");
     for e in entries.flatten() {
         let n = e.file_name().to_string_lossy().into_owned();
-        let dir = e.path();
-        if n.starts_with(&prefix)
-            && !n.ends_with(".current")
-            && in_use.as_deref() != Some(dir.as_path())
-            && !leased(&dir)
-        {
-            let _ = fs::remove_dir_all(&dir);
+        let Some(rest) = n.strip_prefix(&prefix) else {
+            continue;
+        };
+        let version = rest.strip_suffix(".lease").unwrap_or(rest);
+        if !is_version(version) {
+            continue;
+        }
+        let dir = parent.join(format!("{prefix}{version}"));
+        if in_use.as_deref() != Some(dir.as_path()) {
+            remove_unheld(&dir);
+        }
+    }
+}
+
+/// What earlier attempts and runs left in `root`: versions no longer in use that nothing holds.
+/// Each folder is cleaned only when its lock is free now; none is waited for.
+pub fn tidy(root: &Path) {
+    let Ok(sources) = fs::read_dir(root) else {
+        return;
+    };
+    for source in sources.flatten() {
+        for what in ["rules", "runner"] {
+            let parent = source.path().join(what);
+            let Ok(entries) = fs::read_dir(&parent) else {
+                continue;
+            };
+            let commits: std::collections::BTreeSet<String> = entries
+                .flatten()
+                .filter_map(|e| {
+                    let n = e.file_name().to_string_lossy().into_owned();
+                    let (commit, _) = n.split_once('.')?;
+                    commit_ok(commit).then(|| commit.to_owned())
+                })
+                .collect();
+            if commits.is_empty() {
+                continue;
+            }
+            if let Ok(_lock) = Lock::try_now(&parent.join("fetch")) {
+                for commit in &commits {
+                    sweep(&parent, commit);
+                }
+            }
         }
     }
 }
 
 /// Takes `dir` out of use for `commit`, when it still is: the next check offers a download of it
-/// again. Called when it was found changed.
-fn put_out_of_use(parent: &Path, commit: &str, dir: &Path) {
-    if let Ok(_lock) = locked(parent) {
-        if current(parent, commit).as_deref() == Some(dir) {
-            let _ = fs::remove_file(pointer(parent, commit));
+/// again. Called when it was found changed; says why when it could not be.
+fn put_out_of_use(parent: &Path, commit: &str, dir: &Path) -> Result<(), String> {
+    let _lock = locked(parent).map_err(|f| f.why().to_owned())?;
+    match pointed(parent, commit) {
+        Pointer::At(d) if d == dir => {
+            fs::remove_file(pointer(parent, commit)).map_err(|e| e.to_string())?
         }
-        sweep(parent, commit);
+        Pointer::Doubt => return Err("what is in use could not be read".into()),
+        _ => {}
     }
+    sweep(parent, commit);
+    Ok(())
 }
 
 /// Puts `made`, checked already, in use for `commit`: moved next to what is in use under a name
@@ -763,34 +885,35 @@ fn locked(parent: &Path) -> Result<Lock, Failure> {
     Lock::take(&parent.join("fetch")).map_err(|f| Failure::failed(f.why))
 }
 
-/// Everything in `dir` but [`KEPT`] itself: files and links by their path with `/`, and
-/// whether anything else is there.
-/// Files by their path with their metadata, and links by their path with where they go.
+/// Everything in `dir` but [`KEPT`] itself: files by their path with `/` and their metadata, and
+/// links by their path with where they go. Anything else there is an error of kind `InvalidData`.
 type Found = (Vec<(String, fs::Metadata)>, Vec<(String, PathBuf)>);
 
-fn walk(dir: &Path) -> Option<Found> {
+fn walk(dir: &Path) -> io::Result<Found> {
     let mut files = vec![];
     let mut links = vec![];
     let mut stack = vec![PathBuf::new()];
     while let Some(rel) = stack.pop() {
-        for e in fs::read_dir(dir.join(&rel)).ok()? {
-            let e = e.ok()?;
-            let rel = rel.join(e.file_name());
-            let meta = fs::symlink_metadata(dir.join(&rel)).ok()?;
+        for e in fs::read_dir(dir.join(&rel))? {
+            let rel = rel.join(e?.file_name());
+            let meta = fs::symlink_metadata(dir.join(&rel))?;
             if meta.is_dir() {
                 stack.push(rel);
             } else if meta.is_symlink() {
-                links.push((slashed(&rel), fs::read_link(dir.join(&rel)).ok()?));
+                links.push((slashed(&rel), fs::read_link(dir.join(&rel))?));
             } else if meta.is_file() {
                 if rel != Path::new(KEPT) {
                     files.push((slashed(&rel), meta));
                 }
             } else {
-                return None;
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("{} is neither a file nor a folder", slashed(&rel)),
+                ));
             }
         }
     }
-    Some((files, links))
+    Ok((files, links))
 }
 
 /// GitHub answers "not found" both for what is not there and for a repository the account cannot
@@ -883,7 +1006,7 @@ fn rules_at(dir: &Path, source: &str, t: &Tooling) -> Option<Rules> {
         return None;
     }
     let order = rules_order(source, &kept)?;
-    let (there, links) = walk(&dir)?;
+    let (there, links) = walk(&dir).ok()?;
     if !links.is_empty() || there.len() != kept.files.len() {
         return None;
     }
@@ -1316,14 +1439,23 @@ fn unpack(archive: impl Read, into: &Path, top: &str, limits: &Limits) -> Result
                 ));
             }
         }
-        // Two names that differ only in case are one file where case is not told apart.
-        let folded = slashed(&rel).to_lowercase();
-        match seen.get(&folded) {
-            Some((was, dir)) if !(*dir && kind.is_dir() && *was == slashed(&rel)) => {
-                return Err(format!("the archive has two entries for {}", raw.display()))
-            }
-            _ => {
-                seen.insert(folded, (slashed(&rel), kind.is_dir()));
+        // Two names that differ only in case are one where case is not told apart: the folders
+        // a path goes through as much as the path itself.
+        let mut so_far = PathBuf::new();
+        let parts: Vec<_> = rel.components().collect();
+        for (i, c) in parts.iter().enumerate() {
+            so_far.push(c);
+            let last = i + 1 == parts.len();
+            let is_dir = !last || kind.is_dir();
+            let name = slashed(&so_far);
+            match seen.get(&name.to_lowercase()) {
+                Some((was, dir)) if *was == name && *dir && is_dir => {}
+                Some(_) => {
+                    return Err(format!("the archive has two entries for {}", raw.display()))
+                }
+                None => {
+                    seen.insert(name.to_lowercase(), (name, is_dir));
+                }
             }
         }
         let dest = into.join(&rel);
@@ -1472,35 +1604,83 @@ pub fn kept_runner(
     deep: bool,
 ) -> Option<(PathBuf, String)> {
     let dir = current(&kept_in(root, source, "runner"), &t.commit)?;
-    runner_at(&dir, t, deep).map(|(program, a)| (program, a.sha256))
+    runner_at(&dir, t, deep)
+        .good()
+        .map(|(program, a)| (program, a.sha256))
+}
+
+/// What a check of a kept runner found.
+#[derive(Debug)]
+enum Check {
+    /// Every file as it was unpacked: its program, and the archive it came from.
+    Good(PathBuf, KeptArchive),
+    /// Found changed for certain: a file missing, added, of another size or another SHA-256.
+    Changed(String),
+    /// It could not be read now: nothing is known about it.
+    Unsure(String),
+}
+
+impl Check {
+    fn good(self) -> Option<(PathBuf, KeptArchive)> {
+        match self {
+            Check::Good(program, archive) => Some((program, archive)),
+            _ => None,
+        }
+    }
+}
+
+/// An error reading a kept version: what is not there has changed; any other is no proof.
+fn read_error(what: &str, e: io::Error) -> Check {
+    match e.kind() {
+        io::ErrorKind::NotFound | io::ErrorKind::InvalidData => {
+            Check::Changed(format!("{what}: {e}"))
+        }
+        _ => Check::Unsure(format!("{what}: {e}")),
+    }
 }
 
 /// The runner in `dir`, checked as [`kept_runner`] says.
-fn runner_at(dir: &Path, t: &Tooling, deep: bool) -> Option<(PathBuf, KeptArchive)> {
-    let kept: Kept = serde_json::from_slice(&fs::read(dir.join(KEPT)).ok()?).ok()?;
+fn runner_at(dir: &Path, t: &Tooling, deep: bool) -> Check {
+    let changed = |why: &str| Check::Changed(why.to_owned());
+    let bytes = match fs::read(dir.join(KEPT)) {
+        Ok(b) => b,
+        Err(e) => return read_error(KEPT, e),
+    };
+    let Ok(kept) = serde_json::from_slice::<Kept>(&bytes) else {
+        return changed("its list of files is not one");
+    };
     if kept.repository != t.repository || kept.commit != t.commit {
-        return None;
+        return changed("it is another version");
     }
-    let archive = kept.archive?;
-    let (files, links) = walk(dir)?;
+    let Some(archive) = kept.archive else {
+        return changed("it says no archive");
+    };
+    let (files, links) = match walk(dir) {
+        Ok(found) => found,
+        Err(e) => return read_error("its folder", e),
+    };
     if files.len() != kept.files.len() || links.len() != kept.links.len() {
-        return None;
+        return changed("files were added or removed");
     }
     let want: HashMap<&str, &KeptFile> = kept.files.iter().map(|f| (f.path.as_str(), f)).collect();
     for (path, meta) in &files {
-        let f = want.get(path.as_str())?;
+        let Some(f) = want.get(path.as_str()) else {
+            return Check::Changed(format!("{path} was not unpacked"));
+        };
         if meta.len() != f.size {
-            return None;
+            return Check::Changed(format!("{path} is another size"));
         }
         if deep {
+            let Some(at) = plain(Path::new(path)) else {
+                return Check::Changed(format!("{path} is no plain path"));
+            };
             let mut to = Hashing::new(io::sink());
-            io::copy(
-                &mut fs::File::open(dir.join(plain(Path::new(path))?)).ok()?,
-                &mut to,
-            )
-            .ok()?;
+            let read = fs::File::open(dir.join(at)).and_then(|mut f| io::copy(&mut f, &mut to));
+            if let Err(e) = read {
+                return read_error(path, e);
+            }
             if hex(&to.sha.finalize()) != f.sha256 {
-                return None;
+                return Check::Changed(format!("{path} is another file"));
             }
         }
     }
@@ -1511,14 +1691,31 @@ fn runner_at(dir: &Path, t: &Tooling, deep: bool) -> Option<(PathBuf, KeptArchiv
         .collect();
     for (path, target) in &links {
         if goes.get(path.as_str()) != Some(&slashed(target).as_str()) {
-            return None;
+            return Check::Changed(format!("{path} goes elsewhere"));
         }
     }
     if !want.contains_key(archive.program.as_str()) {
-        return None;
+        return changed("it has no program");
     }
-    let program = dir.join(plain(Path::new(&archive.program))?);
-    Some((program, archive))
+    let Some(program) = plain(Path::new(&archive.program)) else {
+        return changed("its program is no plain path");
+    };
+    Check::Good(dir.join(program), archive)
+}
+
+/// Why a kept runner cannot be launched.
+#[derive(Debug, PartialEq)]
+pub enum NotLaunchable {
+    /// None is kept.
+    Absent,
+    /// It could not be read now; it stays as it is.
+    Unsure(String),
+    /// It was found changed, as `why` says. It is taken out of use, so that the page offers it
+    /// again; when that could not be done, `taken_out` says why.
+    Changed {
+        why: String,
+        taken_out: Result<(), String>,
+    },
 }
 
 /// The runner kept for `t`, every file checked, as it is to be launched: its program, and a lease
@@ -1530,23 +1727,58 @@ fn runner_at(dir: &Path, t: &Tooling, deep: bool) -> Option<(PathBuf, KeptArchiv
 /// program, before a run starts. It cannot keep a program of the person's from changing a file
 /// between this check and the launch; nothing short of the system's own code signing could.
 pub fn launchable(root: &Path, source: &str, t: &Tooling) -> Option<(PathBuf, Lease)> {
+    launch_check(root, source, t).ok()
+}
+
+/// [`launchable`], saying why not. The version is held before it is checked, and then found
+/// still in use, so that no cleanup removes it in between: one taken out of use in between is
+/// looked for again.
+pub fn launch_check(
+    root: &Path,
+    source: &str,
+    t: &Tooling,
+) -> Result<(PathBuf, Lease), NotLaunchable> {
     let parent = kept_in(root, source, "runner");
-    let dir = current(&parent, &t.commit)?;
-    let lease = Lease::take(&dir);
+    let mut tries = 0;
+    let (dir, lease) = loop {
+        let dir = match pointed(&parent, &t.commit) {
+            Pointer::Missing => return Err(NotLaunchable::Absent),
+            Pointer::Doubt => {
+                return Err(NotLaunchable::Unsure(
+                    "what is in use could not be read".into(),
+                ))
+            }
+            Pointer::At(dir) => dir,
+        };
+        let lease = Lease::take(&parent, &t.commit, &dir);
+        if pointed(&parent, &t.commit) == Pointer::At(dir.clone()) {
+            match lease {
+                Ok(lease) => break (dir, lease),
+                Err(e) => return Err(NotLaunchable::Unsure(e.to_string())),
+            }
+        }
+        tries += 1;
+        if tries == 3 {
+            return Err(NotLaunchable::Unsure(
+                "it is being replaced: try again in a moment".into(),
+            ));
+        }
+    };
     match runner_at(&dir, t, true) {
-        Some((program, _)) => Some((program, lease)),
-        None => {
+        Check::Good(program, _) => Ok((program, lease)),
+        Check::Unsure(why) => Err(NotLaunchable::Unsure(why)),
+        Check::Changed(why) => {
             drop(lease);
-            put_out_of_use(&parent, &t.commit, &dir);
-            None
+            let taken_out = put_out_of_use(&parent, &t.commit, &dir);
+            Err(NotLaunchable::Changed { why, taken_out })
         }
     }
 }
 
 /// Whether the runner kept for `t` is there with every file as it was unpacked; one that is not
 /// is taken out of use, so that the page offers it again.
-pub fn checked(root: &Path, source: &str, t: &Tooling) -> bool {
-    launchable(root, source, t).is_some()
+pub fn checked(root: &Path, source: &str, t: &Tooling) -> Result<(), NotLaunchable> {
+    launch_check(root, source, t).map(|_| ())
 }
 
 /// The runner kept for `t`, every file checked, if it came as `shown`.
@@ -1557,7 +1789,7 @@ fn kept_as_shown(
     shown: &Asset,
 ) -> Option<(PathBuf, String)> {
     let dir = current(&kept_in(root, source, "runner"), &t.commit)?;
-    let (program, a) = runner_at(&dir, t, true)?;
+    let (program, a) = runner_at(&dir, t, true).good()?;
     (a.asset == shown.id && a.name == shown.name && a.size == shown.size)
         .then_some((program, a.sha256))
 }
@@ -1653,10 +1885,16 @@ pub fn fetch_runner(
     let unpacked = work.0.join("unpacked");
     let made = unpack(&mut file, &unpacked, &top, limits).map_err(Failure::not_expected)?;
     drop(file);
-    let mut says = String::new();
+    let mut says = vec![];
     if let Ok(f) = fs::File::open(unpacked.join(&top).join("COMMIT")) {
-        let _ = f.take(128).read_to_string(&mut says);
+        let _ = f.take(129).read_to_end(&mut says);
     }
+    if says.len() > 128 {
+        return Err(Failure::not_expected(
+            "its COMMIT file is longer than a commit",
+        ));
+    }
+    let says = String::from_utf8_lossy(&says);
     let says = says.trim();
     if says != t.commit {
         return Err(Failure::not_expected(format!(
@@ -1695,7 +1933,7 @@ pub fn fetch_runner(
     .map_err(io_fail)?;
     // Its trial may have changed it: every file is checked again before it takes the place of
     // what is in use, which stays until then.
-    if runner_at(&unpacked, t, true).is_none() {
+    if runner_at(&unpacked, t, true).good().is_none() {
         return Err(Failure::not_expected(
             "it changed its own files when it was tried",
         ));

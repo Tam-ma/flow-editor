@@ -954,8 +954,16 @@ Each source's rules and runner come from the repository and commit that `flows.j
   `manifest --flows <empty folder>`, with only a run's environment. It is kept, with the SHA-256 of
   every file, only once all of them check after that start.
 - **Versions.** Each version is a folder of its own; `<commit>.current` names the one in use, and a
-  new one replaces it in one step. A version a run holds (a lease, taken at launch and held for the
-  run) is removed only after the run lets go.
+  new one replaces it in one step. A run holds its version with a lease: a shared lock of the
+  system's own on `<version>.lease`, so that it holds across every instance of the app. A launch
+  takes it before it checks the version, and then makes sure the version is still the one in use.
+  A version is removed only by whoever holds its lease file alone, and is skipped while any run
+  holds it. What is no longer in use is removed after a switch, when the last lease lets go, and
+  the first time the app looks at its tools, each without waiting for a lock that is busy.
+- **Changed or unreadable.** Only a version found changed for certain (a file missing, added, of
+  another size or SHA-256) is taken out of use. One that cannot be read now is left as it is, and
+  a pointer that cannot be read stops every cleanup. A runner found changed is not shown as kept
+  again, even if it could not be taken out of use, until it is fetched again or found whole.
 - **Trust boundary.** The checks before every launch read the app's own folder, which only the
   person's own programs can change. They find what changed there by accident (a broken disk, a
   stray program) before a run starts, and a version found changed is taken out of use and offered

@@ -121,6 +121,11 @@ struct Known {
     /// How the last try at each source's rules or runner went, by source, kind and commit, when
     /// it left nothing kept.
     tools: HashMap<ToolKey, FetchedState>,
+    /// The runners found changed at a launch, until one is fetched or found whole again: never
+    /// shown as kept, even when they could not be taken out of use.
+    broken: HashMap<ToolKey, String>,
+    /// Whether what earlier runs left has been cleared.
+    tidied: bool,
 }
 
 /// The sign-in and the copy, for the commands. Tests give it a keychain and a `gh` of their own.
@@ -545,7 +550,10 @@ impl GitHub {
     /// Each source's rules and runner, as the page lists them. It asks GitHub nothing.
     pub fn tools(&self, data: &Path) -> Vec<Fetched> {
         let root = tooling_dir(data);
-        let known = self.known.lock().unwrap();
+        let mut known = self.known.lock().unwrap();
+        if !std::mem::replace(&mut known.tidied, true) {
+            tools::tidy(&root);
+        }
         let mut list = vec![];
         for (source, named) in self.tooling(data) {
             for what in ["rules", "runner"] {
@@ -566,8 +574,10 @@ impl GitHub {
                         },
                     ),
                     Ok(Some(t)) => {
+                        let key = Self::key(source, what, t);
                         let kept = match what {
                             "rules" => tools::kept_rules(&root, source, t).map(|r| r.sha256),
+                            _ if known.broken.contains_key(&key) => None,
                             _ => tools::kept_runner(&root, source, t, false).map(|(_, sha)| sha),
                         };
                         let state = match kept {
@@ -577,11 +587,16 @@ impl GitHub {
                                     why: "there is none for this computer".into(),
                                 }
                             }
-                            None => known
-                                .tools
-                                .get(&Self::key(source, what, t))
-                                .cloned()
-                                .unwrap_or(FetchedState::Unknown),
+                            None => match known.tools.get(&key) {
+                                Some(state) => state.clone(),
+                                None => match known.broken.get(&key) {
+                                    Some(why) => FetchedState::Failed {
+                                        why: "was changed on this computer".into(),
+                                        detail: Some(why.clone()),
+                                    },
+                                    None => FetchedState::Unknown,
+                                },
+                            },
                         };
                         (Some(t.repository.clone()), Some(t.commit.clone()), state)
                     }
@@ -612,8 +627,15 @@ impl GitHub {
                 Err(f) => f.into(),
             };
             self.remember(source, "rules", &t, rules);
-            // Every file is checked: one found changed is taken out of use and offered again.
-            if let (false, Some(system)) = (tools::checked(&root, source, &t), tools::system()) {
+            // Every file is checked: one found changed is taken out of use and offered again. One
+            // that cannot be read now is left as it is.
+            let check = tools::checked(&root, source, &t);
+            self.note_check(source, &t, &check);
+            let offer = matches!(
+                check,
+                Err(tools::NotLaunchable::Absent | tools::NotLaunchable::Changed { .. })
+            );
+            if let (true, Some(system)) = (offer, tools::system()) {
                 let runner = match tools::release(api.as_ref(), &t, system) {
                     Ok(r) => FetchedState::Available {
                         asset: r.archive.id,
@@ -664,7 +686,10 @@ impl GitHub {
         ) {
             Ok(_) => {
                 let key = Self::key(source, "runner", &t);
-                self.known.lock().unwrap().tools.remove(&key);
+                let mut known = self.known.lock().unwrap();
+                known.tools.remove(&key);
+                known.broken.remove(&key);
+                drop(known);
                 Ok(self.tools(data))
             }
             Err(f) => {
@@ -697,8 +722,33 @@ impl GitHub {
     /// [`tools::launchable`] for what this check can and cannot find.
     pub fn runner(&self, data: &Path, source: &str) -> Option<RunnerLease> {
         let t = self.tooling(data).remove(source)?.ok()??;
-        tools::launchable(&tooling_dir(data), source, &t)
+        let root = tooling_dir(data);
+        {
+            let mut known = self.known.lock().unwrap();
+            if !std::mem::replace(&mut known.tidied, true) {
+                tools::tidy(&root);
+            }
+        }
+        let check = tools::launch_check(&root, source, &t);
+        self.note_check(source, &t, &check);
+        check
+            .ok()
             .map(|(program, lease)| RunnerLease { program, lease })
+    }
+
+    /// Keeps a runner found changed from being shown as kept, until it is whole again.
+    fn note_check<T>(&self, source: &str, t: &Tooling, check: &Result<T, tools::NotLaunchable>) {
+        let key = Self::key(source, "runner", t);
+        let mut known = self.known.lock().unwrap();
+        match check {
+            Ok(_) => {
+                known.broken.remove(&key);
+            }
+            Err(tools::NotLaunchable::Changed { why, .. }) => {
+                known.broken.insert(key, why.clone());
+            }
+            Err(_) => {}
+        }
     }
 }
 

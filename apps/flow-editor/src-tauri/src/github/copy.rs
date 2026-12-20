@@ -107,6 +107,15 @@ impl Lock {
     /// Locks `dir`, and clears what an attempt that held this lock before left half made next
     /// to it (see [`staging`]).
     pub(crate) fn take(dir: &Path) -> Result<Lock, Failed> {
+        Lock::take_within(dir, LOCK_WAIT)
+    }
+
+    /// Locks `dir` if it is free now, without waiting, as [`Lock::take`] does otherwise.
+    pub(crate) fn try_now(dir: &Path) -> Result<Lock, Failed> {
+        Lock::take_within(dir, Duration::ZERO)
+    }
+
+    fn take_within(dir: &Path, wait: Duration) -> Result<Lock, Failed> {
         let parent = dir
             .parent()
             .ok_or_else(|| Failed::here("the copy has no folder to be in"))?;
@@ -124,7 +133,7 @@ impl Lock {
         // A process being started anywhere in this app shares the lock's open file with the
         // kernel's copy of the app for a moment, until it runs its program: a lock let go in that
         // moment is free a few milliseconds later. One that is held, is held for a git run.
-        let until = Instant::now() + LOCK_WAIT;
+        let until = Instant::now() + wait;
         loop {
             match file.try_lock() {
                 Ok(()) => break,
