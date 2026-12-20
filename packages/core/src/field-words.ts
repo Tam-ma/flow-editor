@@ -3,7 +3,8 @@
  * field shows them. The name and number the file has are for the details.
  */
 
-import { timeIn, timeText, timeTitle } from "./times.ts";
+import type { Floor } from "./model.ts";
+import { exactIn, type StoredUnit, timeIn, timeText, timeTitle } from "./times.ts";
 import { NAME_MAX, sentenceOf, wordsOf } from "./words.ts";
 
 /**
@@ -19,13 +20,41 @@ export function fieldTitle(name: string): string {
   return sentenceOf(words) || name;
 }
 
-/** A value of a field: a time in its best unit ("2 hours"), a number with its thousands marked. */
-export function fieldValue(name: string, value: number): string {
-  const unit = timeIn(name);
-  if (unit && Number.isSafeInteger(value) && value > 0) return timeText(value, unit);
-  return Number.isFinite(value)
-    ? value.toLocaleString("en-US", { maximumFractionDigits: 20 })
-    : String(value);
+const number = (n: number) =>
+  Number.isFinite(n) ? n.toLocaleString("en-US", { maximumFractionDigits: 20 }) : String(n);
+
+/**
+ * A value, as a time when it is kept in `unit`: in the best unit it is whole in ("2 hours"), and
+ * never in milliseconds, which are seconds then ("1.5 seconds"); below 0 too.
+ */
+export function amountText(value: number, unit?: StoredUnit): string {
+  if (!unit || !Number.isSafeInteger(value)) return number(value);
+  if (value < 0) return `-${amountText(-value, unit)}`;
+  if (value === 0) return "0 seconds";
+  const text = timeText(value, unit);
+  if (unit !== "ms" || !text.endsWith(" ms")) return text;
+  const s = exactIn(value, "ms", "s") ?? String(value / 1000);
+  return `${number(Number(s))} ${s === "1" ? "second" : "seconds"}`;
+}
+
+/** A value of a field, by its name: a time when the name says it is one. */
+export const fieldValue = (name: string, value: number): string => amountText(value, timeIn(name));
+
+/**
+ * What a number does wrong against a limit, in words that follow its name or the value
+ * ("is above what the app allows, 2 days"), or null when it keeps to it. The same under a field
+ * and in a problem.
+ */
+export function boundText(f: Floor, value: number, unit?: StoredUnit): string | null {
+  if (value === 0 && f.zero === "unbounded") return null;
+  if (f.unset !== undefined && value < f.unset.below) return null;
+  const said = (n: number) => amountText(n, unit);
+  if (f.max !== undefined && value > f.max) return `is above what the app allows, ${said(f.max)}`;
+  if (f.min !== undefined && value < f.min) {
+    const zero = f.zero === "unbounded" ? " (0 means no limit)" : "";
+    return `is below what the app needs, ${said(f.min)}${zero}`;
+  }
+  return null;
 }
 
 /**

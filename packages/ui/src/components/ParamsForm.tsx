@@ -1,4 +1,6 @@
 import {
+  amountText,
+  boundText,
   type CatalogAction,
   controlOf,
   type Floor,
@@ -59,20 +61,15 @@ export function floorText(f: Floor, time?: StoredUnit): string {
   return parts.join(" and ");
 }
 
-/** Why a value loosens a floor, or null when it keeps to it. A time's is said in words. */
+/**
+ * Why a value is outside its limit, or null when it keeps to it: in the words and units of the
+ * problem the checks find for it.
+ */
 export function loosens(f: Floor, value: unknown, time?: StoredUnit): string | null {
   if (value === undefined) return null;
-  if (value === 0 && f.zero === "unbounded") return null;
-  if (typeof value === "number" && f.unset && value < f.unset.below) return null;
-  if (typeof value !== "number") return "a code floor applies: this must be a number";
-  const say = (n: number) => (time ? timeText(n, time) : fmt(n));
-  if (f.max !== undefined && value > f.max) {
-    return `${say(value)} loosens the code floor: the ceiling is ${say(f.max)}`;
-  }
-  if (f.min !== undefined && value < f.min) {
-    return `${say(value)} loosens the code floor: the floor is ${say(f.min)}`;
-  }
-  return null;
+  if (typeof value !== "number") return "This must be a number: the app limits it";
+  const wrong = boundText(f, value, time);
+  return wrong ? `${amountText(value, time)} ${wrong}` : null;
 }
 
 /**
@@ -96,7 +93,7 @@ export function FloorNote(props: { name: string; floor: Floor | undefined; time?
     <span
       className="ceiling"
       data-testid={`ceiling-${props.name}`}
-      title={props.floor.note ?? "code floor"}
+      title={props.floor.note ?? "The limit the app keeps"}
     >
       {text}
     </span>

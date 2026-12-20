@@ -1,8 +1,9 @@
-import { fieldTitle, fieldValue } from "./field-words.ts";
+import { boundText, fieldTitle, fieldValue } from "./field-words.ts";
 import { actionOf, reachable } from "./graph.ts";
 import { joinPointer } from "./locate.ts";
 import type { ActionCatalog, Floor, FlowGraph, FlowNode, Issue } from "./model.ts";
 import { checkSchema } from "./schema.ts";
+import { timeIn } from "./times.ts";
 import { TYPE_SCHEMAS } from "./type-schemas.ts";
 
 const isRef = (v: unknown): v is { $param: string } =>
@@ -183,17 +184,8 @@ export function checkBound(
   if (typeof value !== "number" || Number.isNaN(value)) {
     return fail(`${what} must be a number, as it is limited`);
   }
-  if (value === 0 && f.zero === "unbounded") return null;
-  if (f.unset !== undefined && value < f.unset.below) return null;
-  if (f.max !== undefined && value > f.max) {
-    return fail(`${what}, ${said(value)}, is above what the app allows, ${said(f.max)}`);
-  }
-  if (f.min !== undefined && value < f.min) {
-    return fail(
-      `${what}, ${said(value)}, is below what the app needs, ${said(f.min)}${f.zero === "unbounded" ? " (0 means no limit)" : ""}`,
-    );
-  }
-  return null;
+  const wrong = boundText(f, value, timeIn(f.param));
+  return wrong ? fail(`${what}, ${said(value)}, ${wrong}`) : null;
 }
 
 const paramsPointer = (n: FlowNode) => n.paramsPointer ?? joinPointer(n.pointer, "params");

@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { checkBound, checkFloors, END, fieldTitle, fieldValue, rawWords } from "../src/index.ts";
+import {
+  boundText,
+  checkBound,
+  checkFloors,
+  END,
+  fieldTitle,
+  fieldValue,
+  rawWords,
+} from "../src/index.ts";
 import { catalog, graph, next, node } from "./helpers.ts";
 
 describe("the words for a field in a problem", () => {
