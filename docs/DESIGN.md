@@ -38,7 +38,8 @@ locally.
 
 ```
 packages/core            common flow model, every shared check, semver, versioning, diff
-packages/source-desktop  Desktop adapter: format 1 (#947), format 2 stub (#962), catalog stub, edits, runner client
+packages/source-desktop  Desktop adapter: format 1 (#947), format 2 stub (#962), catalog stub, edits
+packages/runner          runner lines, run state, replay differences, orders, stand-ins, simulated runner
 packages/source-lite     Lite adapter: packs (P1, P2 of tamma-brain), catalog, checks, versions, edits
 packages/source-brain    (later) Elsa adapter
 packages/ui              (PR 2) React views: graph, JSON, inspector, issues, runs, versions, publish
@@ -213,7 +214,12 @@ checked against the engine the source runs, or the one a test run targets). New 
 highest version; if any version of a flow fails to load, the whole flow is off (no fallback), and
 the editor says so.
 
-**Runner contract (#963, rulings; nothing built yet):** `tamma flow dry-run|sandbox|replay …`, a
+**Event names (#947).** A shared flow's definition that fails to load is reported by the event
+`SHARED_FLOW.DEFINITION.DISABLED`, whose payload has `flowId` and `flowVersion`.
+`WORKFLOW.SHARED_FLOW.DISABLED` is only the error code when a start is refused because the flow is
+off. `PROJECT.REPOS.FOUND`, `.DISCOVERED` and `.RECORDED` carry both `projectId` and `project_id`.
+
+**Desktop's runner (#963, rulings; not built there yet):** `tamma flow dry-run|sandbox|replay …`, a
 subcommand of the existing CLI built with `cargo build -p tamma-cli` from the checkout. Flags:
 `--definition <file> --project <dir> [--engine N] [--break <stage>…|--step]
 [--events <recorded.jsonl>]`; `--engine N` refuses a definition that needs a higher engine. Stdout
@@ -223,9 +229,8 @@ inputs), `stage.paused`, `stage.finished` (outputs and outcome), `run.finished`;
 events (which also carry `flowId` and `flowVersion`) are nested inside. Stdin takes control lines
 `resume`, `step`, `abort`, `breakpoints`. Replay defaults to the recorded run's pinned version and
 reports per stage where outcomes differ. The sandbox can never be a real project folder. The event
-format will be `docs/spec/flow-runner-events.md` in the #963 PR. Lite's runner uses snake_case
-(`flow_id`, `flow_version`); the editor's runner client maps each source's envelope. The run/debug
-UI builds against a fake runner that speaks this protocol, so it works before #963 lands.
+format will be `docs/spec/flow-runner-events.md` in the #963 PR. How the editor uses it is under
+[Running flows](#running-flows), with what is still assumed.
 
 **Lite contract:** see [contracts/lite.md](contracts/lite.md) (tamma-brain P1–P4). It has no
 `level`, outcomes belong to stage kinds, floors are compiler bounds, and the runner takes no
@@ -325,6 +330,79 @@ report. Review and merge-when-green happen there as usual; the editor never merg
 - Processes (runner, git, gh, test commands) are spawned by the Rust host with arguments, never a
   shell string.
 
+## Running flows
+
+The Run panel, beside the inspector, starts a dry run, a sandbox run or a replay, pauses it before
+chosen steps, steps through it, and shows each step's inputs, outputs and outcome as they come. The
+graph marks the same: the step it is at, those that finished or failed, and those that differ in a
+replay. A step's breakpoint is the ring on its left edge. The runs of a session are kept, at most
+20, until the editor closes.
+
+**One panel, three runners.** Desktop, Lite and Brain each write their own lines and take their own
+orders. `packages/runner` (no DOM) holds what differs:
+
+| File | What |
+| --- | --- |
+| `events.ts` | reads a JSON line into one event, by the source's own field names |
+| `state.ts` | the state of a run, from its events and the orders sent |
+| `diff.ts` | a replay against its recording, or two versions against each other, step by step |
+| `control.ts` | the line for each order, and what an exit code means |
+| `standins.ts` | stand-in results, their file, and the file each runner takes |
+| `runner.ts` | `RunnerHost`, what the app gives the page, and what a runner declares it can do |
+| `simulated.ts` | the simulated runner |
+
+- A runner declares what it supports (`RunnerSupports`): kinds of run, orders, a project, an engine
+  target, stand-in results, its own validation. The panel hides the rest. `validate` has a place in
+  the interface and is not built: Desktop's checks move there with #963.
+- A line of a type the editor does not know is shown and changes nothing. One that is not a JSON
+  object is shown as unreadable, and the run goes on.
+- The panel asks the runner and waits for its answer: the buttons stay off until the runner confirms
+  a pause, a double click sends one order, and an abort goes ahead of any other.
+- A replay is compared only where the recording says what happened. A step an incomplete recording
+  does not settle is `unknown`, never "same".
+- A source without a runner says so, and why: Desktop names `Tam-ma/tamma-desktop#963`; a runner may
+  also be there and not run on this system.
+
+**Stand-in results** make a step report something else than its usual made-up result, to try a
+failure or a "no": an outcome, outputs, or a person's answer, on every visit or visit by visit. Only
+runners that declare them get them. They are saved in a file of the editor's own,
+`flow-editor.stand-ins.v1`, and `toRunnerFile` writes each runner's format: Lite's
+`tamma.flow-receipts.v1` (visit by visit only) and Brain's `--stubs`. A field the file should not
+have is an error, since a typing error would otherwise do nothing. When a stubbed step has no
+declared result, the runner says so (`stub.undeclared`) and the step is marked "not declared".
+
+**The simulated runner** acts out a flow with made-up outcomes, so that the panel can be built and
+tested before a source has a runner. It is never taken for a real one: every line it writes has
+`"simulated": true` and the schema `flow-editor.simulated-run.v1`, and the panel carries a banner for
+as long as such a run, or a recording of one, is shown. The browser build and the tests use it. In
+the app it exists only in a development build started with `FLOW_EDITOR_SIMULATED_RUNNER=1`; a
+release build has no code for it.
+
+**The host starts the program, and the page cannot say which.**
+
+- The program is fixed per source and found in its product checkout. The arguments are a list the
+  host makes; there is no shell. Only order lines go to its stdin.
+- The definition goes into a temp file, so unsaved edits run. The run's folder is private to the user
+  and removed with the run.
+- A dry run's project and a replay's recording are picked in a dialog. The page gets an id for the
+  pick, and cannot name a path. A sandbox run gets a new, empty folder the host makes, and
+  whatever project the request names is ignored.
+- One run goes at a time. An abort, a closed window, a reloaded page and the app's exit each end the
+  whole process tree: a process group on macOS, a job object on Windows.
+- Output is bounded: 1 MiB a line (a longer one is reported, not passed on), 8 MiB waiting to be
+  read, 128 MiB a run. A recording is at most 64 MiB.
+
+**Assumed until #963 lands**, each in one place:
+
+- a checkout has a runner when it has `docs/spec/flow-runner-events.md` (`runner.rs`), and the
+  program is the newest of `target/{release,debug}/tamma`;
+- the stage's field names, and what its exit codes say (`events.ts`, `control.ts`);
+- a space between the steps of a `breakpoints` line (Lite's is a comma);
+- no stand-in results, and no `pause` order.
+
+Lite's and Brain's runners are not started by the app yet; their lines, orders and files are covered
+by tests with made-up flows.
+
 ## Safety
 
 - No secrets in code, logs or PRs. `gh` and git use the owner's existing sign-in.
@@ -339,7 +417,7 @@ report. Review and merge-when-green happen there as usual; the editor never merg
 2. **App and graph UI:** the Tauri app with one window and the Desktop section; graph view and JSON
    view in sync; inspector with the action picker and typed inputs; add, remove, reorder and connect
    steps; live issues; undo and redo; import, export and duplicate. Full-window screenshots.
-3. **Run and debug:** runner client and fake runner; dry run against a chosen project; sandbox run
+3. **Run and debug:** runner client and simulated runner; dry run against a chosen project; sandbox run
    with step-through, breakpoints, inputs and outputs and live events; replay with outcome
    differences; replay across two versions; choose the engine version.
 4. **Versions:** history, graph and JSON diff between any two versions and against shipped,
