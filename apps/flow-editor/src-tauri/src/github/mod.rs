@@ -13,6 +13,7 @@
 pub mod copy;
 pub mod device;
 pub mod secret;
+pub mod tools;
 
 use crate::publish::tools::Finder;
 use crate::publish::tools::Need;

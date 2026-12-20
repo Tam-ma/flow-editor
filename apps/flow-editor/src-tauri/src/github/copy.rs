@@ -93,8 +93,9 @@ pub fn reach_of(said: &str) -> Reach {
 
 /// Held while the copy is made, fetched or brought up to date: an exclusive lock of the system
 /// on a file next to it, which ends with the process that holds it, even when it crashes. Another
-/// attempt, in this app or another, does not wait: it is told the copy is busy.
-struct Lock(#[allow(dead_code)] fs::File);
+/// attempt, in this app or another, does not wait: it is told the copy is busy. The rules and
+/// runners kept for each source are fetched under one too.
+pub(crate) struct Lock(#[allow(dead_code)] fs::File);
 
 /// The beginning of the name of a folder a clone is made in, next to the copy.
 const STAGING: &str = ".flows-partial-";
@@ -103,7 +104,9 @@ const STAGING: &str = ".flows-partial-";
 const LOCK_WAIT: Duration = Duration::from_millis(500);
 
 impl Lock {
-    fn take(dir: &Path) -> Result<Lock, Failed> {
+    /// Locks `dir`, and clears what an attempt that held this lock before left half made next
+    /// to it (see [`staging`]).
+    pub(crate) fn take(dir: &Path) -> Result<Lock, Failed> {
         let parent = dir
             .parent()
             .ok_or_else(|| Failed::here("the copy has no folder to be in"))?;
@@ -144,6 +147,15 @@ impl Lock {
         }
         Ok(Lock(file))
     }
+}
+
+/// A name in `parent` for this attempt alone, to make something in before it is moved into place.
+/// The next one to take the lock clears what one that ended before it was done left.
+pub(crate) fn staging(parent: &Path) -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    parent.join(format!("{STAGING}{}-{nanos:x}", std::process::id()))
 }
 
 /// A folder that is itself, not a link to another.
@@ -252,10 +264,7 @@ impl Copy {
             .dir
             .parent()
             .ok_or_else(|| Failed::here("the copy has no folder to be in"))?;
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos());
-        let partial = parent.join(format!("{STAGING}{}-{nanos:x}", std::process::id()));
+        let partial = staging(parent);
         let target = partial.to_string_lossy().into_owned();
         let cloned = self.git(
             parent,
