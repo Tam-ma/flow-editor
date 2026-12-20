@@ -11,6 +11,12 @@ export function TopBar(props: {
   store: EditorStore<any> | null;
   versions: string[];
   version: string | null;
+  /** The file the flow is in, when it holds several. */
+  file?: { word: string; id: string };
+  /** Whether the open version is published; null when nobody can say, undefined for a new file. */
+  published?: boolean | null;
+  /** What Duplicate copies. */
+  duplicates: string;
   onVersion: (v: string) => void;
   onSave: () => void;
   /** The save button's words: "Save", or "Save as …" when it writes a new file. */
@@ -34,6 +40,8 @@ export function TopBar(props: {
           store={props.store}
           versions={props.versions}
           version={props.version}
+          file={props.file}
+          published={props.published}
           onVersion={props.onVersion}
         />
       ) : (
@@ -68,7 +76,13 @@ export function TopBar(props: {
         <button type="button" onClick={props.onExport} disabled={!props.store}>
           Export…
         </button>
-        <button type="button" onClick={props.onDuplicate} disabled={!props.store}>
+        <button
+          type="button"
+          onClick={props.onDuplicate}
+          // A copy inside the same file is a change of it.
+          disabled={!props.store || (!!props.file && state?.readOnly !== null)}
+          title={`Duplicate this ${props.duplicates}`}
+        >
           Duplicate…
         </button>
         <span className="sep" />
@@ -119,17 +133,28 @@ function FlowTitle(props: {
   store: EditorStore<any>;
   versions: string[];
   version: string | null;
+  file?: { word: string; id: string };
+  published?: boolean | null;
   onVersion: (v: string) => void;
 }) {
   const s = useEditorState(props.store);
   const g = s.graph;
   return (
     <div className="title-block">
-      <h1 data-testid="flow-title" title={g?.title}>
-        {g?.title || g?.id || "(untitled)"}
-      </h1>
+      <div className="title-line">
+        <h1 data-testid="flow-title" title={g?.title}>
+          {g?.title || g?.id || "(untitled)"}
+        </h1>
+        {props.published ? (
+          <span className="tag published" data-testid="published">
+            published
+          </span>
+        ) : null}
+        {s.isNew ? <span className="tag new">new file</span> : null}
+        {s.dirty ? <span className="tag dirty">unsaved</span> : null}
+      </div>
       <div className="title-meta">
-        <span className="mono" data-testid="flow-id">
+        <span className="flow-id mono" data-testid="flow-id" title={g?.id}>
           {g?.id}
         </span>
         <span className="version mono" data-testid="flow-version">
@@ -146,13 +171,15 @@ function FlowTitle(props: {
           >
             {props.versions.map((v) => (
               <option key={v} value={v}>
-                {v === props.version ? `file ${v}` : `open ${v}`}
+                {v === props.version ? `${props.file?.word ?? "file"} ${v}` : `open ${v}`}
               </option>
             ))}
           </select>
+        ) : props.file ? (
+          <span className="mono" title={`${props.file.word} ${props.file.id}`}>
+            {props.file.word} {props.version}
+          </span>
         ) : null}
-        {s.isNew ? <span className="tag new">new file</span> : null}
-        {s.dirty ? <span className="tag dirty">unsaved</span> : null}
       </div>
     </div>
   );
@@ -168,20 +195,20 @@ function UndoRedo(props: {
       <button
         type="button"
         onClick={() => props.store.undo()}
-        disabled={!s.canUndo}
+        disabled={!s.canUndo || s.readOnly !== null}
         title={`Undo (${keysOf("Z")})`}
         aria-label="Undo"
       >
-        ↶ Undo
+        ↶<span className="wide-only"> Undo</span>
       </button>
       <button
         type="button"
         onClick={() => props.store.redo()}
-        disabled={!s.canRedo}
+        disabled={!s.canRedo || s.readOnly !== null}
         title={`Redo (${keysOf("Z", true)})`}
         aria-label="Redo"
       >
-        ↷ Redo
+        ↷<span className="wide-only"> Redo</span>
       </button>
     </>
   );
@@ -199,7 +226,7 @@ function SaveButton(props: {
       type="button"
       className="primary"
       onClick={props.onSave}
-      disabled={!s.dirty || s.stale}
+      disabled={!s.dirty || s.stale || s.readOnly !== null}
       title={s.stale ? "Fix the JSON before saving" : `Save (${keysOf("S")})`}
       data-testid="save"
     >

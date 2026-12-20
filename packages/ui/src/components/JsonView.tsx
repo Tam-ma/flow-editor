@@ -8,7 +8,7 @@ import {
   syntaxHighlighting,
 } from "@codemirror/language";
 import { type Diagnostic, lintGutter, setDiagnostics } from "@codemirror/lint";
-import { EditorSelection, EditorState, type Text } from "@codemirror/state";
+import { Compartment, EditorSelection, EditorState, type Text } from "@codemirror/state";
 import {
   drawSelection,
   EditorView,
@@ -69,6 +69,7 @@ export function JsonView(props: {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const applying = useRef(false);
+  const readOnly = useRef(new Compartment());
 
   // The view is made once per store.
   useEffect(() => {
@@ -91,6 +92,7 @@ export function JsonView(props: {
           keymap.of([indentWithTab, ...defaultKeymap]),
           EditorState.tabSize.of(2),
           theme,
+          readOnly.current.of(EditorState.readOnly.of(store.getState().readOnly !== null)),
           EditorView.lineWrapping,
           EditorView.contentAttributes.of({
             "aria-label": "Flow JSON",
@@ -113,6 +115,12 @@ export function JsonView(props: {
       view.current = null;
     };
   }, [store]);
+
+  // A published version is shown, selected and copied, but not typed in.
+  useEffect(() => {
+    const locked = EditorState.readOnly.of(state.readOnly !== null);
+    view.current?.dispatch({ effects: readOnly.current.reconfigure(locked) });
+  }, [state.readOnly]);
 
   // Follow the store's text (structured edits, undo, another flow).
   useEffect(() => {

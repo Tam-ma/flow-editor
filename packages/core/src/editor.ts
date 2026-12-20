@@ -44,6 +44,7 @@ export type FieldControl =
   /** The step's parameters, typed by its action's inputs. */
   | { type: "params" }
   | { type: "role" }
+  | { type: "boolean" }
   /** A flow id (sub-flow calls). */
   | { type: "flow" }
   /** Free JSON. */
@@ -101,6 +102,13 @@ export interface SourceEditor<Doc> {
    * declare more than `requires.engine`.
    */
   requirements?(doc: Doc, catalog: ActionCatalog): Requirement[];
+  /** The flow's own object, for a source whose document holds more than the flow (a Lite pack). */
+  flow?(doc: Doc): Record<string, unknown> | undefined;
+  /**
+   * The inspector fields of the flow itself, for a source whose flow is not shaped like Desktop's.
+   * `setField` takes their paths, and `limits` with its floors has its own place in the inspector.
+   */
+  flowFields?: readonly StepField[];
   /** A copy of the flow under a new id, with its version reset. */
   duplicate(doc: Doc, id: string): Doc;
   /** The step ids, in list order. */

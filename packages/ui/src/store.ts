@@ -5,6 +5,7 @@ import {
   type Issue,
   issueNodeId,
   type LocatedIssue,
+  locate,
   type NodeKind,
   type SourceAdapter,
   type SourceEditor,
@@ -49,6 +50,8 @@ export interface EditorState<Doc> {
   selected: string | null;
   canUndo: boolean;
   canRedo: boolean;
+  /** Why nothing here can be changed (the version is published), when that is so. */
+  readOnly: string | null;
   /** Why the last edit could not be made. */
   error: string | null;
   /** A place the JSON view should move to; `seq` changes on each request. */
@@ -97,7 +100,8 @@ export class EditorStore<Doc = unknown> {
   private adapter: SourceAdapter<Doc>;
   private catalog: ActionCatalog;
   private knownFlows: ReadonlyMap<string, readonly string[]> | undefined;
-  private readonly shipped: string | undefined;
+  private shipped: string | undefined;
+  private shippedRead: { text: string; doc: Doc | null } | null = null;
   private engine: number | undefined;
   private file: string | undefined;
   private readonly now: () => number;
@@ -137,6 +141,7 @@ export class EditorStore<Doc = unknown> {
       selected: null,
       canUndo: false,
       canRedo: false,
+      readOnly: null,
       error: null,
       reveal: null,
     };
@@ -151,6 +156,13 @@ export class EditorStore<Doc = unknown> {
 
   get editor(): SourceEditor<Doc> | undefined {
     return this.adapter.editor;
+  }
+
+  /** Refuses an edit of what cannot be changed, saying why. */
+  private refused(): boolean {
+    if (this.state.readOnly === null) return false;
+    this.set({ error: this.state.readOnly });
+    return true;
   }
 
   private set(patch: Partial<EditorState<Doc>>): void {
@@ -246,7 +258,7 @@ export class EditorStore<Doc = unknown> {
 
   /** Text typed in the JSON view. */
   setText(text: string): void {
-    if (text === this.state.text) return;
+    if (text === this.state.text || this.refused()) return;
     this.record("text");
     const good = this.good();
     const derived = this.derive(text, good);
@@ -265,7 +277,7 @@ export class EditorStore<Doc = unknown> {
 
   /** Discards text that does not parse and goes back to the last version that did (undoable). */
   restoreLastGood(): void {
-    if (!this.state.stale) return;
+    if (!this.state.stale || this.refused()) return;
     this.mergeKey = null;
     this.record();
     const good = this.good();
@@ -288,6 +300,7 @@ export class EditorStore<Doc = unknown> {
       this.set({ error: editor ? "nothing to edit: open a flow" : "this source is read-only" });
       return false;
     }
+    if (this.refused()) return false;
     if (this.state.stale) {
       this.set({ error: STALE_EDIT });
       return false;
@@ -357,6 +370,20 @@ export class EditorStore<Doc = unknown> {
     return this.edit((d, ed) => ed.setField(d, path, value), merge ? { merge } : {});
   }
 
+  /** A document's text, as this flow's source writes it. */
+  serialize(doc: unknown): string {
+    return this.adapter.serialize(doc as Doc);
+  }
+
+  /** The published document the version rules compare with, when there is one that parses. */
+  get shippedDoc(): Doc | null {
+    if (this.shipped === undefined) return null;
+    if (this.shippedRead?.text !== this.shipped) {
+      this.shippedRead = { text: this.shipped, doc: this.adapter.parse(this.shipped).doc };
+    }
+    return this.shippedRead.doc;
+  }
+
   /** The text of a copy of this flow under a new id; throws with a reason. */
   duplicateText(id: string): string {
     const editor = this.adapter.editor;
@@ -371,6 +398,7 @@ export class EditorStore<Doc = unknown> {
   }
 
   undo(): void {
+    if (this.refused()) return;
     const snap = this.past.pop();
     if (!snap) return;
     this.future.push({ text: this.state.text, selected: this.state.selected, good: this.good() });
@@ -379,6 +407,7 @@ export class EditorStore<Doc = unknown> {
   }
 
   redo(): void {
+    if (this.refused()) return;
     const snap = this.future.pop();
     if (!snap) return;
     this.past.push({ text: this.state.text, selected: this.state.selected, good: this.good() });
@@ -416,6 +445,12 @@ export class EditorStore<Doc = unknown> {
     });
   }
 
+  /** Moves the JSON view to a place in the document. */
+  revealPointer(pointer: string): void {
+    const { line, column } = locate(this.state.text, pointer);
+    this.set({ reveal: { line, column, seq: (this.state.reveal?.seq ?? 0) + 1 } });
+  }
+
   clearError(): void {
     if (this.state.error !== null) this.set({ error: null });
   }
@@ -427,9 +462,21 @@ export class EditorStore<Doc = unknown> {
     this.rederive();
   }
 
-  setKnownFlows(known: ReadonlyMap<string, readonly string[]>): void {
+  setKnownFlows(known: ReadonlyMap<string, readonly string[]> | undefined): void {
     this.knownFlows = known;
     this.rederive();
+  }
+
+  /** The published text the version rules compare with; undefined when there is none. */
+  setShipped(text: string | undefined): void {
+    if (text === this.shipped) return;
+    this.shipped = text;
+    this.rederive();
+  }
+
+  /** Why nothing here can be changed, or null when it can. */
+  setReadOnly(why: string | null): void {
+    if (why !== this.state.readOnly) this.set({ readOnly: why, error: null });
   }
 
   /** Checks against another contract: the checkout's schema or catalog was read again. */

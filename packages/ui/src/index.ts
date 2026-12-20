@@ -7,5 +7,5 @@ export { JsonView } from "./components/JsonView.tsx";
 export * from "./host.ts";
 export { layoutGraph } from "./layout.ts";
 export { MemoryHost, type MemoryHostSeed, type MemoryOp } from "./memoryHost.ts";
-export { SOURCES, type SourceContract, type SourceDef } from "./sources.ts";
+export { SOURCES, type SourceContract, type SourceDef, sourceOf } from "./sources.ts";
 export { type EditorState, EditorStore, type SavePoint, type StoreOptions } from "./store.ts";
