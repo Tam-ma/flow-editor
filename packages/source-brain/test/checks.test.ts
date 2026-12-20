@@ -447,13 +447,13 @@ describe("safety bounds", () => {
   });
 
   it.each([
-    ["maxSteps", 101, /at most 100/],
-    ["maxSteps", 0, /at least 1/],
-    ["maxSteps", "500", /at most 100/],
-    ["maxRounds", 11, /at most 10/],
-    ["maxProbes", 6, /at most 5/],
-    ["waitSeconds", 30, /at least 60.*0 or less means no timeout/],
-    ["retriesJson", '{"compile":6}', /compile.*at most 5/],
+    ["maxSteps", 101, /^Max steps of step Begin, 101, is above what the app allows, 100/],
+    ["maxSteps", 0, /0, is below what the app needs, 1/],
+    ["maxSteps", "500", /allows, 100/],
+    ["maxRounds", 11, /^Max rounds .*allows, 10/],
+    ["maxProbes", 6, /allows, 5/],
+    ["waitSeconds", 30, /^Wait of step Begin, 30 seconds, .*needs, 1 minute.*0 or less means no timeout/],
+    ["retriesJson", '{"compile":6}', /^Retries of step Begin for compile, 6, .*allows, 5/],
   ])("refuses to loosen %s = %j", (name, value, why) => {
     const found = set(name, value);
     expect(brief(found)).toEqual([
@@ -555,7 +555,7 @@ describe("safety bounds", () => {
     };
     const found = after(from);
     expect(brief(found)).toEqual(["error loosened-floor /root/activities/0/maxSteps/expression"]);
-    expect(found[0]?.message).toMatch(/Begin's maxSteps.*1 to 100.*variable/);
+    expect(found[0]?.message).toMatch(/^Max steps of step Begin.*1 to 100.*variable/);
     const text = after((d) => {
       step(d, "Begin").retriesJson = {
         typeName: "String",
@@ -594,7 +594,7 @@ describe("an input that comes from a variable", () => {
     const found = after(dry("perhaps"));
     expect(brief(found)).toEqual([`error bad-params ${variable}`]);
     expect(found[0]?.nodeId).toBe("Begin");
-    expect(found[0]?.message).toMatch(/Begin's dryRun.*dry/);
+    expect(found[0]?.message).toMatch(/^Dry run of step Begin.*dry/);
   });
 
   it("finds a first value Elsa reads as 0", () => {

@@ -7,6 +7,9 @@ import { SCENES } from "./scenes.ts";
  */
 const JARGON = /\b(checkouts?|stub(bed|s)?|contract|catalogs?|semver|origin\/main|assumed)\b/i;
 
+/** A time in milliseconds, or the name a file gives a time or a limit. */
+const RAW = /\b\d[\d,.]*\s?ms\b|\b\w+_(ms|ttl|ttl_ms)\b|\b[a-z]+(Ms|Seconds)\b|\bmax_\w+/;
+
 /**
  * What is shown as code (names to match, the JSON itself, what a tool said), and what a product's
  * own files say, such as the note of a limit in its catalog.
@@ -39,6 +42,18 @@ test.describe("every screen speaks plainly", () => {
       }, CODE);
       const lines = words.split("\n").filter((line) => JARGON.test(line));
       expect(lines).toEqual([]);
+      // A problem names a field as the field does, and a time in its unit: the file's own name
+      // and number are under Details.
+      const problems = await page.evaluate(() =>
+        [...document.querySelectorAll<HTMLElement>(".issue .msg")]
+          .filter((m) => m.checkVisibility())
+          .map((m) => {
+            const copy = m.cloneNode(true) as HTMLElement;
+            copy.querySelector("[data-testid=issue-details]")?.remove();
+            return copy.textContent ?? "";
+          }),
+      );
+      expect(problems.filter((p) => RAW.test(p))).toEqual([]);
     });
   }
 });
