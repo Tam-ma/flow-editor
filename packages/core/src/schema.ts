@@ -94,11 +94,11 @@ export function checkSchema(
   try {
     fn = compile(schema);
   } catch (e) {
-    // A schema with no precompiled validator where code cannot be compiled (the app's CSP).
     const why = e instanceof Error ? e.message : String(e);
-    return [
-      { code, severity: "warning", message: `could not check this schema: ${why}`, pointer: base },
-    ];
+    // Where code cannot be compiled (the app's CSP), a schema with no precompiled validator is
+    // not at fault. A schema that cannot be used anywhere fails what it was to check.
+    const severity = e instanceof Error && e.name === "EvalError" ? "warning" : "error";
+    return [{ code, severity, message: `could not check this schema: ${why}`, pointer: base }];
   }
   if (fn(value)) return [];
   const seen = new Set<string>();

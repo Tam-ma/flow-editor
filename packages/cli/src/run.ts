@@ -1,6 +1,5 @@
-import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import {
   type ActionCatalog,
   compareVersions,
@@ -14,30 +13,26 @@ import {
 } from "@flow-editor/core";
 import { desktopAdapter, desktopCatalog, pathParts } from "@flow-editor/source-desktop";
 import {
-  compareLiteVersions,
+  LITE_PACKS_PATH,
   liteAdapter,
   liteCatalog,
   packTag,
-  parseLiteVersion,
   pinnedContract,
-  validatePack,
+  validatePacks,
 } from "@flow-editor/source-lite";
 import { readLiteContract } from "@flow-editor/source-lite/node";
+import { defaultExec, type Exec, UsageError } from "./exec.ts";
+import { type Place, placeOf, publishedFiles } from "./published.ts";
+import { runTammaBrain, type ToolFinding } from "./tamma.ts";
 
-export interface ExecResult {
-  /** The exit code; null when the process did not start or was killed. */
-  status: number | null;
-  stdout: string;
-  stderr: string;
-  error?: Error;
-}
+export type { ExecResult } from "./exec.ts";
 
 export interface CliIO {
   out: (line: string) => void;
   err: (line: string) => void;
   cwd: string;
   /** Runs a program with arguments (never through a shell); tests give a fake one. */
-  exec?: (cmd: string, args: string[], opts: { cwd: string }) => ExecResult;
+  exec?: Exec;
 }
 
 const USAGE = `usage: flow-editor validate [--source desktop|lite] [--engine N] [--shipped <file>] [--json]
@@ -46,18 +41,22 @@ const USAGE = `usage: flow-editor validate [--source desktop|lite] [--engine N] 
 Checks flow definitions: schema, actions, reachability, outcomes, code floors, version and engine
 rules. A folder is searched for *.json definitions (schema and catalog files are skipped).
 
-Versions: a definition is checked against the highest earlier version among the files given in
-the same folder (Desktop: <id>/<version>.json; Lite: every earlier version of the same pack).
---shipped <file> gives the baseline instead, for one flow (it must name the same flow id).
-Sub-flow calls are checked against the definitions given. --engine N checks against engine N
-instead of the one the source runs today. A Desktop flow with any version that fails would be
-turned off by the runtime, and the report says so.
+Versions: a Desktop definition is checked against the highest earlier version among the files
+given in the same folder (<id>/<version>.json). --shipped <file> gives the baseline instead, for
+one flow (it must name the same flow id). Sub-flow calls are checked against the definitions
+given. --engine N checks against engine N instead of the one the source runs today. A Desktop
+flow with any version that fails would be turned off by the runtime, and the report says so.
 
 Lite (--source lite): a file is a pack; each of its workflows is a flow, <pack_id>/<workflow_id>.
-  --base <rev>       a pack file whose bytes are the same at git revision <rev> is published:
-                     its own version rules are not checked again (as tamma-brain-flows does).
-  --checkout <dir>   a tamma-brain checkout: read the Lite schema and catalog from it, and also
-                     run its own checks, \`tamma-brain-flows validate\` and \`versions --base <rev>\`
+The files given are checked together: no version in two files, no workflow version with two
+contents, and each version against the earlier ones of its pack.
+  --base <rev>       what git revision <rev> holds is published. A published version must be
+                     unchanged, and is not held to the version rules again; any other is new, and
+                     must be newer than every published one. Every pack next to the files given
+                     counts (all of packs/ in tamma-brain's layout), also those not given.
+  --checkout <dir>   a tamma-brain checkout: read the Lite schema and catalog from it, take its
+                     packs at <rev> as the published ones, and also run its own checks over all
+                     of it, \`tamma-brain-flows validate\` and \`versions --base <rev>\`
                      (cargo run -p tamma-brain-flows, or --flows-bin), next to the editor's.
                      <rev> is --base, or origin/main.
 
@@ -85,7 +84,6 @@ interface Source {
   adapter: SourceAdapter<unknown>;
   /** The id and version a document declares. */
   identify(doc: unknown): { id?: string; version?: string };
-  compare(a: string, b: string): number | null;
   flowOf(x: Loaded): string | undefined;
 }
 
@@ -99,18 +97,12 @@ const SOURCES: Record<string, Source> = {
         ...(typeof d?.version === "string" ? { version: d.version } : {}),
       };
     },
-    compare: (a, b) => (parseVersion(a) && parseVersion(b) ? compareVersions(a, b) : null),
     // The flow a file belongs to: its folder's id in Desktop's layout, else the id it declares.
     flowOf: (x) => pathParts(x.file)?.id ?? x.id,
   },
   lite: {
     adapter: liteAdapter(0) as SourceAdapter<unknown>,
     identify: packTag,
-    compare(a, b) {
-      const va = parseLiteVersion(a);
-      const vb = parseLiteVersion(b);
-      return va && vb ? compareLiteVersions(va, vb) : null;
-    },
     flowOf: (x) => x.id,
   },
 };
@@ -121,44 +113,22 @@ function load(source: Source, file: string): Loaded {
   return { file, text, doc, ...source.identify(doc) };
 }
 
-/** The versions of `x`'s flow below its own among `all`, oldest first (Desktop: same folder only). */
-function earlier(source: Source, x: Loaded, all: Loaded[], sameFolder: boolean): Loaded[] {
-  if (!x.id || !x.version) return [];
+/** The highest version below `x` among the files in `x`'s own folder that define the same flow. */
+function previousVersion(x: Loaded, all: readonly Loaded[]): Loaded | undefined {
+  if (!x.id || !x.version || !parseVersion(x.version)) return undefined;
   const v = x.version;
   return all
     .filter(
       (y) =>
         y !== x &&
-        (!sameFolder || dirname(y.file) === dirname(x.file)) &&
+        dirname(y.file) === dirname(x.file) &&
         y.id === x.id &&
         y.version !== undefined &&
-        (source.compare(y.version, v) ?? 0) < 0,
+        parseVersion(y.version) !== null &&
+        compareVersions(y.version, v) < 0,
     )
-    .sort((a, b) => source.compare(a.version as string, b.version as string) ?? 0);
-}
-
-function defaultExec(cmd: string, args: string[], opts: { cwd: string }): ExecResult {
-  const r = spawnSync(cmd, args, {
-    cwd: opts.cwd,
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-  });
-  return {
-    status: r.status,
-    stdout: r.stdout ?? "",
-    stderr: r.stderr ?? "",
-    ...(r.error ? { error: r.error } : {}),
-  };
-}
-
-/** A finding of tamma-brain's own checks, as the report shows it. */
-interface ToolFinding {
-  check: "validate" | "versions";
-  code: string;
-  message: string;
-  pack?: string;
-  workflow?: string;
-  pointer?: string;
+    .sort((a, b) => compareVersions(a.version as string, b.version as string))
+    .at(-1);
 }
 
 interface FileReport {
@@ -170,6 +140,16 @@ interface FileReport {
 
 /** Runs the CLI; returns the exit code. */
 export function run(argv: string[], io: CliIO): number {
+  try {
+    return validate(argv, io);
+  } catch (e) {
+    if (!(e instanceof UsageError)) throw e;
+    io.err(e.message);
+    return 2;
+  }
+}
+
+function validate(argv: string[], io: CliIO): number {
   const [command, ...rest] = argv;
   if (command !== "validate") {
     io.err(USAGE);
@@ -183,16 +163,24 @@ export function run(argv: string[], io: CliIO): number {
   let base: string | undefined;
   let flowsBin: string | undefined;
   const paths: string[] = [];
+  /** The value after option `i`: never another option, and never missing. */
+  const flagValue = (i: number): string => {
+    const v = rest[i + 1];
+    if (v === undefined || v === "" || v.startsWith("--")) {
+      throw new UsageError(`${rest[i]} needs a value\n${USAGE}`);
+    }
+    return v;
+  };
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i] as string;
-    if (a === "--source") source = rest[++i] ?? "";
-    else if (a === "--shipped") shipped = rest[++i];
+    if (a === "--source") source = flagValue(i++);
+    else if (a === "--shipped") shipped = flagValue(i++);
     else if (a === "--json") json = true;
-    else if (a === "--checkout") checkout = rest[++i];
-    else if (a === "--base") base = rest[++i];
-    else if (a === "--flows-bin") flowsBin = rest[++i];
+    else if (a === "--checkout") checkout = flagValue(i++);
+    else if (a === "--base") base = flagValue(i++);
+    else if (a === "--flows-bin") flowsBin = flagValue(i++);
     else if (a === "--engine") {
-      const raw = rest[++i] ?? "";
+      const raw = flagValue(i++);
       const n = /^[1-9]\d*$/.test(raw) ? Number(raw) : Number.NaN;
       if (!(n <= U32_MAX)) {
         io.err("--engine takes a whole number of 1 or more");
@@ -216,7 +204,11 @@ export function run(argv: string[], io: CliIO): number {
     io.err("--checkout, --base and --flows-bin are for --source lite");
     return 2;
   }
-  if (paths.length === 0 || [checkout, base, flowsBin].some((v) => v === "")) {
+  if (flowsBin !== undefined && checkout === undefined) {
+    io.err("--flows-bin goes with --checkout");
+    return 2;
+  }
+  if (paths.length === 0) {
     io.err(USAGE);
     return 2;
   }
@@ -257,49 +249,58 @@ export function run(argv: string[], io: CliIO): number {
     if (x.id && x.version) knownFlows.set(x.id, [...(knownFlows.get(x.id) ?? []), x.version]);
   }
 
-  // Lite: a file already published at --base (or origin/main with --checkout) keeps its versions.
-  const rev = base ?? (checkout !== undefined ? "origin/main" : undefined);
-  const published = (x: Loaded): boolean => {
-    if (rev === undefined) return false;
-    const r = exec("git", ["show", `${rev}:./${basename(x.file)}`], { cwd: dirname(x.file) });
-    return r.status === 0 && r.stdout === x.text;
+  const ctx: ValidationContext = {
+    catalog,
+    knownFlows,
+    ...(engine !== undefined ? { engine } : {}),
   };
-
-  const report: FileReport[] = [];
-  for (const x of loaded) {
-    const ctx: ValidationContext = {
-      catalog,
-      knownFlows,
-      file: x.file,
-      ...(engine !== undefined ? { engine } : {}),
-    };
-    let issues: LocatedIssue[];
-    if (source === "lite") {
-      const history = published(x)
-        ? []
-        : baseline
-          ? [baseline.doc]
-          : earlier(chosen, x, loaded, false).map((y) => y.doc);
-      issues = validatePack(x.text, ctx, { history });
-    } else {
-      const prev = baseline ?? earlier(chosen, x, loaded, true).at(-1);
-      issues = validateText(chosen.adapter, x.text, {
+  const root = checkout !== undefined ? resolve(io.cwd, checkout) : undefined;
+  const rev = base ?? (root !== undefined ? "origin/main" : undefined);
+  let issues: LocatedIssue[][];
+  if (source === "lite") {
+    const published =
+      rev === undefined ? undefined : publishedPacks(exec, rev, root, loaded, chosen.adapter);
+    issues = validatePacks(
+      loaded,
+      ctx,
+      published || baseline
+        ? { base: [...(baseline ? [baseline.doc] : []), ...(published ?? [])] }
+        : {},
+    );
+  } else {
+    issues = loaded.map((x) => {
+      const prev = baseline ?? previousVersion(x, loaded);
+      return validateText(chosen.adapter, x.text, {
         ...ctx,
+        file: x.file,
         ...(prev ? { shipped: prev.text } : {}),
       }).issues;
-    }
-    const flow = chosen.flowOf(x);
-    report.push({
-      file: relative(io.cwd, x.file) || basename(x.file),
-      ...(flow ? { flow } : {}),
-      issues,
     });
   }
-
-  const unmatched: ToolFinding[] =
-    checkout !== undefined
-      ? runTammaBrain(resolve(io.cwd, checkout), rev as string, flowsBin, loaded, report, exec)
-      : [];
+  const tools =
+    root !== undefined && rev !== undefined
+      ? runTammaBrain(
+          exec,
+          root,
+          rev,
+          // Named from where the CLI runs, not from the checkout; a bare name is on the PATH.
+          flowsBin !== undefined && /[\\/]/.test(flowsBin) && !isAbsolute(flowsBin)
+            ? resolve(io.cwd, flowsBin)
+            : flowsBin,
+          loaded.map((x) => ({ file: x.file, tag: `${x.id}@${x.version}` })),
+        )
+      : undefined;
+  const unmatched = tools?.other ?? [];
+  const report = loaded.map((x, i): FileReport => {
+    const flow = chosen.flowOf(x);
+    const found = tools?.byFile[i] ?? [];
+    return {
+      file: relative(io.cwd, x.file) || basename(x.file),
+      ...(flow ? { flow } : {}),
+      issues: issues[i] ?? [],
+      ...(found.length ? { tammaBrain: found } : {}),
+    };
+  });
 
   const toolCount = report.reduce((n, r) => n + (r.tammaBrain?.length ?? 0), unmatched.length);
   const errors = report.reduce(
@@ -359,74 +360,27 @@ export function run(argv: string[], io: CliIO): number {
 }
 
 /**
- * Runs tamma-brain's own checks in its checkout and puts each finding next to the file it is
- * about (validate: by the path given; versions: by pack_id@version). Returns the findings that
- * name no file given, and any check that did not run.
+ * Every pack published at `rev`: the checkout's, when there is one, else those next to the files
+ * given. A file there that is not JSON cannot be compared with, so it is refused.
  */
-function runTammaBrain(
-  root: string,
+function publishedPacks(
+  exec: Exec,
   rev: string,
-  flowsBin: string | undefined,
-  loaded: Loaded[],
-  report: FileReport[],
-  exec: NonNullable<CliIO["exec"]>,
-): ToolFinding[] {
-  const unmatched: ToolFinding[] = [];
-  const tool = (args: string[]) =>
-    flowsBin !== undefined
-      ? exec(flowsBin, args, { cwd: root })
-      : exec("cargo", ["run", "-q", "-p", "tamma-brain-flows", "--", ...args], { cwd: root });
-  const attach = (i: number, f: ToolFinding) => {
-    const r = report[i] as FileReport;
-    r.tammaBrain = [...(r.tammaBrain ?? []), f];
-  };
-  const parsed = (check: ToolFinding["check"], r: ExecResult): unknown[] | null => {
-    try {
-      const v = JSON.parse(r.stdout) as unknown;
-      if (Array.isArray(v)) return v;
-    } catch {
-      // reported below
-    }
-    const why =
-      r.error?.message ??
-      (r.stderr.trim().split(/\r?\n/).slice(-5).join(" | ") || `exit ${r.status}`);
-    unmatched.push({ check, code: "did-not-run", message: why });
-    return null;
-  };
-
-  const files = loaded.map((x) => x.file);
-  const validated = parsed("validate", tool(["validate", "--json", ...files]));
-  for (const entry of validated ?? []) {
-    const e = entry as {
-      origin?: string;
-      issues?: { code?: string; message?: string; pointer?: string }[];
-    };
-    const i = files.indexOf(e.origin ?? "");
-    for (const issue of e.issues ?? []) {
-      const f: ToolFinding = {
-        check: "validate",
-        code: issue.code ?? "",
-        message: issue.message ?? "",
-        ...(issue.pointer ? { pointer: issue.pointer } : {}),
-      };
-      if (i >= 0) attach(i, f);
-      else unmatched.push({ ...f, pack: e.origin ?? "" });
-    }
-  }
-  const versions = parsed("versions", tool(["versions", "--base", rev, "--json"]));
-  for (const entry of versions ?? []) {
-    const e = entry as { code?: string; pack?: string; workflow?: string; message?: string };
-    const i = loaded.findIndex((x) => `${x.id}@${x.version}` === e.pack);
-    const f: ToolFinding = {
-      check: "versions",
-      code: e.code ?? "",
-      ...(e.workflow ? { workflow: e.workflow } : {}),
-      message: e.message ?? "",
-    };
-    if (i >= 0) attach(i, f);
-    else unmatched.push({ ...f, pack: e.pack ?? "" });
-  }
-  return unmatched;
+  root: string | undefined,
+  loaded: readonly Loaded[],
+  adapter: SourceAdapter<unknown>,
+): unknown[] {
+  const places: Place[] =
+    root !== undefined
+      ? [{ cwd: root, path: LITE_PACKS_PATH, deep: true }]
+      : [...new Map(loaded.map((x) => [placeOf(x.file).cwd, placeOf(x.file)])).values()];
+  return places.flatMap((place) =>
+    publishedFiles(exec, rev, place, (f) => !SKIP.test(f)).map((f) => {
+      const { doc } = adapter.parse(f.text);
+      if (doc === null) throw new UsageError(`--base ${rev}: ${f.path} there is not a pack`);
+      return doc;
+    }),
+  );
 }
 
 /**

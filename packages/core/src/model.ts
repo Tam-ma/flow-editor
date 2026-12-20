@@ -270,6 +270,12 @@ export interface SourceAdapter<Doc = unknown> {
   /** The document without the parts that do not change behaviour, for the version rules. */
   canonical(doc: Doc): unknown;
   /**
+   * Whether the source's runtime can read a version, when it reads them another way than
+   * `major.minor.patch` with u32 numbers (Lite: u64 numbers and pre-releases). Such a source
+   * reports the versions it cannot read in {@link validateSource}.
+   */
+  readsVersion?(version: string): boolean;
+  /**
    * The source's own version rules, run in place of the shared ones when the context has a
    * shipped version (Lite follows tamma-brain's).
    */

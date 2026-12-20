@@ -174,6 +174,14 @@ UI builds against a fake runner that speaks this protocol, so it works before #9
 
 - The document is the pack file, and edits and writes keep the whole pack. A pack file
   round-trips byte for byte when nothing changed.
+- **An edit changes only what the person changed.** A Lite document remembers the text it was read
+  from (`packages/core/src/source-text.ts`), and a write copies that text and replaces only the
+  values that differ. So `1.0`, `9007199254740993`, escapes and the file's own spacing stay as
+  they were. A form cannot set a whole number above 2^53, because JavaScript would change it: the
+  edit is refused, and the JSON text takes it. Desktop's writer still goes through
+  `JSON.stringify`.
+- An edit names its workflow by id or by its place in the pack. An id that two workflows or two
+  stages share is refused, never resolved to the first.
 - Each workflow in the pack is one graph, and its flow id is `<pack_id>/<workflow_id>`.
 - Spawns are calls to `<pack_id>/<child>`, checked against the same pack.
 - Issues are reported for the workflow they are in, plus the pack-level ones (ids, pack
@@ -187,6 +195,10 @@ UI builds against a fake runner that speaks this protocol, so it works before #9
 - `SourceAdapter.checkVersion` and `requiredBump`, which let a source replace the version rules.
   Lite uses them because its versions allow SemVer pre-releases, and core `parseVersion` stays
   strict for Desktop.
+- `SourceAdapter.readsVersion`: which format versions the source reads. Desktop's are 32-bit
+  numbers; a pack's is 64-bit.
+- A schema that cannot be used (a broken `$ref`, for example) is an error, because the file was
+  not checked. Only a page whose security policy forbids compiling one gets a warning.
 - A draft-07 engine for checking schemas. `pnpm gen:validators` also compiles the pinned Lite
   schema ahead of time, as it does Desktop's.
 
@@ -202,15 +214,31 @@ workflow:
 **CLI:** `flow-editor validate` checks each `<id>/<version>.json` against the highest earlier
 version in the same folder, and sub-flow calls against the definitions it was given; `--engine N`
 checks against a chosen engine, and the report names flows the runtime would turn off.
-`--source lite` takes pack files, and checks each pack against every earlier version of the same
-pack it was given. Three more flags are Lite-only:
+An option that takes a value is refused without one.
 
-- `--base <rev>`: a pack whose bytes are the same at git revision `<rev>` is published, so its
-  own version rules are not checked again.
-- `--checkout <tamma-brain>`: reads the schema and the catalog from that checkout. It also runs
-  tamma-brain's own `tamma-brain-flows validate` and `versions --base <rev>` (`cargo run`), and
-  puts their findings in the report next to the editor's own.
-- `--flows-bin <path>`: runs a built `tamma-brain-flows` instead of `cargo run`.
+`--source lite` takes pack files and checks them together, as `versions` does: no version in two
+files, no workflow version with two contents, and each version against the earlier ones of its
+pack. Three more flags are Lite-only:
+
+- `--base <rev>`: what git has at `<rev>` is published.
+  - A published version must be unchanged. The documents are compared, not the bytes, so a
+    checkout with CRLF line endings is no change. Its version rules are not checked again.
+  - Any other version is new, and must be newer than every published one, also those in files
+    that were not given. The published packs are those under `packs/` in tamma-brain's layout,
+    and those in the file's own folder elsewhere.
+  - A revision git cannot read, or a folder outside a repository, is a wrong call (exit code 2).
+    It never counts as "nothing published". `--shipped <file>` gives one published pack without
+    git.
+- `--checkout <tamma-brain>`: reads the schema and the catalog from that checkout, and takes its
+  packs at `--base` (or `origin/main`) as the published ones. It also runs tamma-brain's own
+  `tamma-brain-flows validate` and `versions --base <rev>` (`cargo run`), and puts their findings
+  in the report next to the editor's own.
+  - `validate` runs over the whole checkout, because only then does it check the signed bundles.
+    Files outside the checkout's packs are checked by name as well.
+  - A run counts only with exit code 0, or exit code 1 and at least one finding. Any other exit
+    code, and a report that is missing, malformed or leaves out a file, is an error
+    (`did not run`).
+- `--flows-bin <path>`: with `--checkout`, runs a built `tamma-brain-flows` instead of `cargo run`.
 
 ## Publish
 

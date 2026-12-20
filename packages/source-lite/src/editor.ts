@@ -5,6 +5,7 @@
  */
 import {
   type ActionCatalog,
+  cloneTracked,
   END,
   type NodeKind,
   type RouteSlot,
@@ -25,9 +26,9 @@ import { selectWorkflow, type WorkflowSelector } from "./graph.ts";
 import {
   type LitePack,
   type LiteStage,
-  type LiteWorkflow,
   ROUTE_FIELDS,
   type RouteField,
+  stagesOf,
   str,
   TARGET_WORDS,
 } from "./types.ts";
@@ -36,8 +37,6 @@ const KINDS: readonly NodeKind[] = ["action"];
 
 /** The route field of an outcome (`pass` → `on_pass`). */
 const FIELD_OF = new Map<string, RouteField>(ROUTE_FIELDS.map(([field, o]) => [o, field]));
-
-const clone = <T>(v: T): T => structuredClone(v);
 
 function refuseStageKind(kind: NodeKind): never {
   throw new Error(`a Lite stage is an action step (it runs a stage kind), not a ${kind} step`);
@@ -53,14 +52,11 @@ export function liteEditor(
   which: WorkflowSelector,
   catalog: ActionCatalog = pinnedCatalog,
 ): SourceEditor<LitePack> {
-  const workflow = (doc: LitePack): LiteWorkflow => {
-    const w = selectWorkflow(doc, which)?.w as LiteWorkflow | undefined;
-    if (!w) throw new Error(`the pack has no workflow ${String(which)}`);
-    return w;
+  const stages = (doc: LitePack): LiteStage[] => {
+    const w = selectWorkflow(doc, which)?.w;
+    return w ? stagesOf(w).map((x) => x.s as unknown as LiteStage) : [];
   };
-  const wf = (doc: LitePack) => workflow(doc).workflow_id;
-  const find = (doc: LitePack, id: string): LiteStage | undefined =>
-    selectWorkflow(doc, which) ? workflow(doc).stages.find((s) => s.stage_id === id) : undefined;
+  const find = (doc: LitePack, id: string) => stages(doc).find((s) => s.stage_id === id);
 
   function routeSlots(doc: LitePack, id: string, cat: ActionCatalog): RouteSlot[] {
     const s = find(doc, id);
@@ -83,7 +79,7 @@ export function liteEditor(
     const field = outcome === undefined ? undefined : FIELD_OF.get(outcome);
     const offered = routeSlots(doc, from, catalog).some((slot) => slot.handle === handle);
     if (!field || !offered) throw new Error(`a ${s.kind} stage has no route "${handle}"`);
-    return connectRoute(doc, wf(doc), from, field, to === END ? "complete" : { goto: to });
+    return connectRoute(doc, which, from, field, to === END ? "complete" : { goto: to });
   }
 
   function newStep(kind: NodeKind, id: string, cat: ActionCatalog): LiteStage {
@@ -133,9 +129,8 @@ export function liteEditor(
         path: ["template"],
         label: "Template",
         control: { type: "text", multiline: true },
-        hint: "the prompt, with {{variables}}; or give template_file (a fan-out has neither)",
+        hint: "the prompt, with {{variables}} (a fan-out has none)",
       },
-      { path: ["template_file"], label: "Template file", control: { type: "text" } },
       {
         path: ["max_retries"],
         label: "Max retries",
@@ -168,14 +163,16 @@ export function liteEditor(
     }
     const workflowId = slash >= 0 ? id.slice(slash + 1) : id;
     if (!workflowId) throw new Error("name the copy: a workflow id, or <pack_id>/<workflow_id>");
-    if (doc.workflows.some((w) => w.workflow_id === workflowId)) {
+    if (selectWorkflow(doc, workflowId)) {
       throw new Error(`workflow ${workflowId} is already in pack ${packId}`);
     }
-    const copy = clone(workflow(doc));
+    const next = cloneTracked(doc);
+    const w = selectWorkflow(next, which)?.w as LitePack["workflows"][number] | undefined;
+    if (!w) throw new Error(`the pack has no workflow ${which}`);
+    const copy = cloneTracked(w);
     copy.workflow_id = workflowId;
     copy.version = "1.0.0";
     delete copy.changelog;
-    const next = clone(doc);
     next.workflows.push(copy);
     return next;
   }
@@ -183,22 +180,21 @@ export function liteEditor(
   return {
     stepKinds: KINDS,
     newStep,
-    addStep: (doc, step, after) => addStage(doc, wf(doc), step as LiteStage, after),
-    removeStep: (doc, id) => removeStage(doc, wf(doc), id),
-    moveStep: (doc, id, to) => moveStage(doc, wf(doc), id, to),
-    renameStep: (doc, id, to) => renameStage(doc, wf(doc), id, to),
+    addStep: (doc, step, after) => addStage(doc, which, step as LiteStage, after),
+    removeStep: (doc, id) => removeStage(doc, which, id),
+    moveStep: (doc, id, to) => moveStage(doc, which, id, to),
+    renameStep: (doc, id, to) => renameStage(doc, which, id, to),
     setStepField(doc, id, path, value) {
       if (path[0] === "stage_id") throw new Error("rename the stage to change its id");
-      return setStageField(doc, wf(doc), id, path, value);
+      return setStageField(doc, which, id, path, value);
     },
     connect,
     setField(doc, path, value) {
       if (path[0] === "stages") throw new Error("edit stages with the stage edits");
-      return setWorkflowField(doc, wf(doc), path, value);
+      return setWorkflowField(doc, which, path, value);
     },
     duplicate,
-    stepIds: (doc) =>
-      selectWorkflow(doc, which) ? workflow(doc).stages.map((s) => s.stage_id) : [],
+    stepIds: (doc) => stages(doc).map((s) => s.stage_id),
     step: (doc, id) => find(doc, id) as Record<string, unknown> | undefined,
     stepFields,
     routeSlots,

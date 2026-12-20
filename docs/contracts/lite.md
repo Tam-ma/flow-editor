@@ -149,13 +149,20 @@ fixtures come from `f6c1de1` (see `packages/source-lite/contract/README.md`).
   - unreachable stages, a `goto` to a missing stage, and no way to complete;
   - a recursive spawn without `on_depth_limit`, and spawn depth;
   - bounds, and which outcomes each stage kind routes;
+  - a stage with only a `template_file`: the packer fills it in, so a source pack must have
+    `template`;
   - the engine.
-- **Edits:** the core `SourceEditor` for one workflow, as pure functions on the pack. It can add,
+- **The whole pack is checked against the schema**, so an entry that is no workflow (`null`, for
+  example) is reported although no graph shows it.
+- **Edits:** the core `SourceEditor` for one workflow, as pure functions on the pack. A write
+  changes only the values edited and keeps every other number and character as it was. It can add,
   remove, move and rename stages, set stage and workflow fields, route an outcome, and duplicate
   a workflow.
-- **Versions:** a source hook checks the required bump and version rules as `versions` does,
-  against the earlier versions the editor is given.
+- **Versions:** `checkPackSet` checks a set of packs against the published ones, as `versions`
+  does: `mutated`, `duplicate`, `workflow-version-reused`, `not-semver`, and the rules for new
+  versions. It compares documents as the Rust does (1 is not 1.0, and whole numbers keep 64 bits).
+  Without published packs, it checks each version against the earlier ones it was given.
 - **Authority:** `flow-editor validate --source lite --checkout <tamma-brain>` also runs
   `validate` and `versions --base` from that checkout and reports their findings next to the
-  editor's own. tamma-brain is the authority for bundles and rollback; the editor does not
-  check them.
+  editor's own. tamma-brain is the authority for bundles, removed packs (`removed`) and
+  rollback; the editor does not check them.

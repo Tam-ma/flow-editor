@@ -28,13 +28,14 @@ function readJson(checkout: string, rel: string): unknown {
 export function readLiteContract(checkout: string): LiteContract {
   const schema = readJson(checkout, LITE_SCHEMA_PATH);
   const catalog = readJson(checkout, LITE_CATALOG_PATH) as Partial<LiteCatalogFile>;
-  if (!schema || typeof schema !== "object") {
+  if (!schema || typeof schema !== "object" || Array.isArray(schema)) {
     throw new Error(`${LITE_SCHEMA_PATH} in ${checkout} is not a JSON Schema`);
   }
   if (
     !catalog ||
     typeof catalog !== "object" ||
     !Array.isArray(catalog.stage_kinds) ||
+    !Array.isArray(catalog.floors) ||
     !catalog.engine
   ) {
     throw new Error(`${LITE_CATALOG_PATH} in ${checkout} is not a Lite catalog`);

@@ -5,7 +5,7 @@
  * each spawn of a new version, and no version reused for other content. Findings carry
  * tamma-brain's codes and wording, so the two can be compared.
  */
-import { type ActionCatalog, type Bump, joinPointer, stableStringify } from "@flow-editor/core";
+import { type ActionCatalog, type Bump, canonicalSource, joinPointer } from "@flow-editor/core";
 import { liteInfo } from "./contract.ts";
 import {
   bumpFrom,
@@ -47,20 +47,15 @@ const minus = (a: Iterable<string>, b: Iterable<string>) => {
   return sorted(a).filter((x) => !bs.has(x));
 };
 
-/** What may differ between versions without being a change. */
-function content(w: Json | undefined): string {
-  if (!w) return "null";
-  const { version: _v, changelog: _c, ...rest } = w;
-  return stableStringify(rest);
-}
+/** A workflow's content: all but what may differ between versions without being a change. */
+const content = (w: Json | undefined): string =>
+  w ? canonicalSource(w, ["version", "changelog"]) : "null";
 
-function contentPack(p: unknown): string {
-  const { version: _v, workflows, ...rest } = obj(p) ?? {};
-  return stableStringify({
-    ...rest,
-    workflows: list(workflows).map((w) => JSON.parse(content(obj(w)))),
-  });
-}
+const contentPack = (p: unknown): string =>
+  [
+    canonicalSource(p, ["version", "workflows"]),
+    ...list(obj(p)?.workflows).map((w) => content(obj(w))),
+  ].join("\n");
 
 /** The calls a stage makes: as written, or as the compiler writes them when it names none. */
 function calls(s: Json, catalog: ActionCatalog): Set<string> {
@@ -243,21 +238,121 @@ export function packBump(
 
 const changelogOf = (w: Json | undefined) => str(w?.changelog) ?? "";
 
+/** A finding about one of the files given. */
+export interface SetFinding extends VersionFinding {
+  /** The index of the file in `head`. */
+  file: number;
+}
+
 /**
- * The version rules for pack `head`, a new version, against the published versions of the same
- * pack (`history`): what `tamma-brain-flows versions` reports for a pack file that is not on the
- * base revision. Removed or changed published files and bundles need git, and only
- * tamma-brain-flows reports them.
+ * The version rules for a set of pack files, as `tamma-brain-flows versions` applies them to its
+ * repository. `head` is the files as they are now. `base` is every published pack, newer versions
+ * included: a file whose version is there is published, and must be unchanged; any other is new.
+ * Published packs that `head` leaves out still count as there, so one new file can be checked
+ * alone; that a published file was removed is for tamma-brain-flows to say.
+ *
+ * Without `base` nothing says what was published. Then each file is held to the rules for new
+ * versions only when an earlier version of its pack is there to compare it with.
  */
+export function checkPackSet(
+  head: readonly unknown[],
+  base: readonly unknown[] | undefined,
+  catalog: ActionCatalog,
+): SetFinding[] {
+  const out: SetFinding[] = [];
+  const isPack = (p: unknown) => typeof obj(p)?.pack_id === "string";
+  const published = new Map<string, unknown>();
+  for (const p of base ?? []) if (isPack(p) && !published.has(tag(p))) published.set(tag(p), p);
+  const files = head.map((p, file) => ({ p, file, t: tag(p) })).filter((x) => isPack(x.p));
+  const on = (x: { file: number; t: string }, code: string, message: string, pointer: string) =>
+    out.push({ code, pack: x.t, message, pointer, file: x.file });
+
+  // Published versions are immutable, and a version is one file.
+  const seen = new Set<string>();
+  for (const x of files) {
+    const record = published.get(x.t);
+    if (record !== undefined && canonicalSource(record) !== canonicalSource(x.p)) {
+      on(
+        x,
+        "mutated",
+        `${x.t} differs from the published one; publish a change as a new version`,
+        "/version",
+      );
+    }
+    if (seen.has(x.t)) on(x, "duplicate", `another file also has version ${x.t}`, "/version");
+    seen.add(x.t);
+  }
+
+  // A workflow_id@version names one content everywhere. The published content comes first, then
+  // the older pack's, so a finding is on the file that has to change.
+  const named = new Map<string, { c: string; from: string }>();
+  const name = (p: unknown, file?: number) => {
+    for (const { w, index } of workflowsOf(p)) {
+      const id = str(w.workflow_id) ?? "";
+      const key = `${id}@${str(w.version) ?? ""}`;
+      const c = content(w);
+      const known = named.get(key);
+      if (!known) named.set(key, { c, from: tag(p) });
+      else if (known.c !== c && file !== undefined) {
+        out.push({
+          code: "workflow-version-reused",
+          pack: tag(p),
+          workflow: id,
+          message: `${key} differs from the one in ${known.from}; a changed playbook needs a new version`,
+          pointer: joinPointer("/workflows", index, "version"),
+          file,
+        });
+      }
+    }
+  };
+  for (const [t, p] of published) if (!seen.has(t)) name(p);
+  const older = (a: unknown, b: unknown) => {
+    const va = versionOf(a);
+    const vb = versionOf(b);
+    return va && vb ? compareLiteVersions(va, vb) : 0;
+  };
+  const isNew = (x: { t: string }) => !published.has(x.t);
+  for (const x of [...files].sort(
+    (a, b) => Number(isNew(a)) - Number(isNew(b)) || older(a.p, b.p) || a.file - b.file,
+  )) {
+    name(x.p, x.file);
+  }
+
+  const all = [
+    ...files.map((x) => x.p),
+    ...[...published.values()].filter((p) => !seen.has(tag(p))),
+  ];
+  for (const x of files) {
+    if (!isNew(x)) continue;
+    for (const f of checkNew(x.p, all, base && [...published.values()], catalog)) {
+      out.push({ ...f, file: x.file });
+    }
+  }
+  return out;
+}
+
+/** {@link checkPackSet} for one pack against the published ones. */
 export function checkVersions(
   head: unknown,
   history: readonly unknown[],
   catalog: ActionCatalog,
 ): VersionFinding[] {
+  return checkPackSet([head], history, catalog).map(({ file: _, ...f }) => f);
+}
+
+/**
+ * The rules for a new version `head` of a pack: newer than every published one, a range on each
+ * spawn, a changelog on each changed workflow, and bumps as large as the changes since the
+ * versions before it, which are any in `all` (published, or new in the same change).
+ */
+function checkNew(
+  head: unknown,
+  all: readonly unknown[],
+  published: readonly unknown[] | undefined,
+  catalog: ActionCatalog,
+): VersionFinding[] {
   const out: VersionFinding[] = [];
   const t = tag(head);
-  const packId = str(obj(head)?.pack_id);
-  const line = history.filter((p) => str(obj(p)?.pack_id) === packId && tag(p) !== t);
   const finding = (code: string, message: string, workflow?: string, pointer?: string) =>
     out.push({
       code,
@@ -268,40 +363,27 @@ export function checkVersions(
     });
   const W = (w: Json) =>
     joinPointer("/workflows", workflowsOf(head).find((x) => x.w === w)?.index ?? 0);
-
-  // A workflow_id@version names one content everywhere.
-  for (const { w } of workflowsOf(head)) {
-    const id = str(w.workflow_id) ?? "";
-    for (const p of line) {
-      const other = workflowIn(p, id);
-      if (other && other.version === w.version && content(other) !== content(w)) {
-        finding(
-          "workflow-version-reused",
-          `${id}@${str(w.version) ?? ""} differs from the one in ${tag(p)}; a changed playbook needs a new version`,
-          id,
-          joinPointer(W(w), "version"),
-        );
-        break;
-      }
-    }
-  }
+  const line = (packs: readonly unknown[]) =>
+    packs
+      .filter((p) => obj(p)?.pack_id === obj(head)?.pack_id)
+      .map((p) => ({ p, v: versionOf(p) }))
+      .filter((x): x is { p: unknown; v: LiteVersion } => x.v !== null);
 
   const nv = versionOf(head);
   if (!nv) {
     finding("not-semver", "pack version must be major.minor.patch", undefined, "/version");
     return out;
   }
-  const versions = line
-    .map((p) => ({ p, v: versionOf(p) }))
-    .filter((x): x is { p: unknown; v: LiteVersion } => x.v !== null);
-  const published = versions.reduce<LiteVersion | null>(
+  const earlier = line(all).filter((x) => compareLiteVersions(x.v, nv) < 0);
+  if (!published && earlier.length === 0) return out;
+  const newest = line(published ?? []).reduce<LiteVersion | null>(
     (m, x) => (m === null || compareLiteVersions(x.v, m) > 0 ? x.v : m),
     null,
   );
-  if (published && compareLiteVersions(nv, published) <= 0) {
+  if (newest && compareLiteVersions(nv, newest) <= 0) {
     finding(
       "older-than-published",
-      `${formatLiteVersion(nv)} is not newer than the published ${formatLiteVersion(published)}; a rollback is a new, higher version`,
+      `${formatLiteVersion(nv)} is not newer than the published ${formatLiteVersion(newest)}; a rollback is a new, higher version`,
       undefined,
       "/version",
     );
@@ -329,7 +411,6 @@ export function checkVersions(
       });
     }
   }
-  const earlier = versions.filter((x) => compareLiteVersions(x.v, nv) < 0);
   const prev = earlier.reduce<{ p: unknown; v: LiteVersion } | null>(
     (m, x) => (m === null || compareLiteVersions(x.v, m.v) > 0 ? x : m),
     null,

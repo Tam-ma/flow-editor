@@ -16,8 +16,9 @@ a checkout, the CLI and the tests use these copies, and the contract reports `or
 
 ## Agreement fixtures
 
-`../fixtures/agreement/tamma-validate.json` and `tamma-versions.json` hold what the real
-`tamma-brain-flows` said about each case in `test/agreement/` at the same commit. The tests
+`../fixtures/agreement/tamma-validate.json`, `tamma-versions.json` and `tamma-sets.json` (whole
+sets of packs against published ones) hold what the real `tamma-brain-flows` said about each
+case in `test/agreement/` at the same commit. The tests
 check that the editor finds the same problems. To refresh them after a tamma-brain change:
 
 1. Build `tamma-brain-flows` from that commit, for example from a `git archive` of it, never
@@ -29,6 +30,7 @@ check that the editor finds the same problems. To refresh them after a tamma-bra
    ```sh
    pnpm tsx packages/source-lite/test/agreement/generate.ts <tamma-brain-flows> <commit>
    pnpm tsx packages/source-lite/test/agreement/generate-versions.ts <tamma-brain-flows> <commit>
+   pnpm tsx packages/source-lite/test/agreement/generate-sets.ts <tamma-brain-flows> <commit>
    ```
 
 4. Update `PINNED_COMMIT` and this file, then run `pnpm test`.

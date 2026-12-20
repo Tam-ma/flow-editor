@@ -155,6 +155,11 @@ export function toGraph(doc: unknown, which: WorkflowSelector, catalog: ActionCa
   const nodes: FlowNode[] = [];
   const edges: FlowEdge[] = [];
   const calls: FlowGraph["calls"] = [];
+  // A goto names a stage by the id it was given. One that names none must not land on the
+  // graph's own names: the end of the flow, or the stand-in of a stage without an id.
+  const given = new Set(stagesOf(w).map(({ s }) => str(s.stage_id)));
+  const own = new Set([END, ...stagesOf(w).map(({ s, index }) => stageId(s, index))]);
+  const goto = (id: string) => (!given.has(id) && own.has(id) ? `"${id}"` : id);
   for (const { s, index } of stagesOf(w)) {
     const id = stageId(s, index);
     const kind = str(s.kind);
@@ -171,7 +176,7 @@ export function toGraph(doc: unknown, which: WorkflowSelector, catalog: ActionCa
       if (!outcomes || outcomes.has(outcome) || heldToKind(field)) routed.push(outcome);
       const edge: FlowEdge =
         typeof t === "object"
-          ? { from: id, to: t.goto, kind: "on", label: outcome, target: "goto" }
+          ? { from: id, to: goto(t.goto), kind: "on", label: outcome, target: "goto" }
           : t === "retry"
             ? { from: id, to: id, kind: "on", label: outcome, target: "retry" }
             : { from: id, to: END, kind: "on", label: outcome, target: t };

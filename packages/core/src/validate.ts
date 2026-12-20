@@ -41,7 +41,8 @@ export function validateText<Doc>(
   }
   const doc = parsed.doc;
   const graph = adapter.toGraph(doc, ctx.catalog);
-  const gate = engineGate(graph, ctx);
+  const readable = adapter.readsVersion ?? ((v: string) => parseVersion(v) !== null);
+  const gate = engineGate(graph, ctx, readable);
   if (gate?.stop) return { doc, graph, issues: [place(text, gate.issue)] };
   const issues: Issue[] = [
     ...parsed.issues,
@@ -51,7 +52,8 @@ export function validateText<Doc>(
     ...checkParams(graph, ctx.catalog),
     ...checkEngine(graph, ctx.catalog),
     ...(gate ? [gate.issue] : []),
-    ...versionRange(graph),
+    // A source that reads versions its own way reports the ones it cannot read itself.
+    ...(adapter.readsVersion ? [] : versionRange(graph)),
   ];
   if (ctx.shipped !== undefined) {
     const shipped = adapter.parse(ctx.shipped);
@@ -139,10 +141,11 @@ function duplicateKeys(body: string, shift: number): Issue[] {
 function engineGate(
   graph: FlowGraph,
   ctx: ValidationContext,
+  readable: (version: string) => boolean,
 ): { issue: Issue; stop: boolean } | null {
   const written = graph.requires?.engine;
   // The loaders check the version first: a malformed one is reported by the full checks.
-  if (written === undefined || !graph.id || !parseVersion(graph.version)) return null;
+  if (written === undefined || !graph.id || !readable(graph.version)) return null;
   const needs = parseEngineRequirement(written);
   if (needs === null) return null;
   const pointer = graph.requires?.pointer ?? "";

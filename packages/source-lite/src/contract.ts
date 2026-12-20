@@ -132,7 +132,7 @@ const STAGE = "workflows[].stages[].";
 const LIMITS = "workflows[].limits.";
 
 /** The bounds that apply to a stage of one kind, by field. */
-function stageFloors(floors: Floor[], kind: string): Floor[] {
+export function stageFloors(floors: readonly Floor[], kind: string): Floor[] {
   const out = new Map<string, Floor>();
   for (const f of floors) {
     const path = f.path ?? "";

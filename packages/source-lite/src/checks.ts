@@ -7,7 +7,7 @@ import {
   joinPointer,
   type ValidationContext,
 } from "@flow-editor/core";
-import { liteInfo } from "./contract.ts";
+import { liteInfo, stageFloors } from "./contract.ts";
 import { featuresOf, heldToKind, templateVars } from "./graph.ts";
 import { liteSatisfies, parseLiteRange, parseLiteVersion } from "./semver.ts";
 import { list, obj, ROUTE_FIELDS, stageId, stagesOf, str, targetOf, workflowsOf } from "./types.ts";
@@ -191,30 +191,39 @@ function checkWorkflow(
     const fanout = kind === "fanout";
     const kindInfo = info.stageKinds.find((k) => k.id === kind);
     const what = `stage ${sid}'s`;
-    bound(
-      fanout && info.floors.some((f) => f.path === "workflows[].stages[kind=fanout].max_retries")
-        ? "workflows[].stages[kind=fanout].max_retries"
-        : "workflows[].stages[].max_retries",
-      s.max_retries,
-      at("max_retries"),
-      `${what} max_retries${fanout ? " (a fan-out cannot retry)" : ""}`,
-      sid,
-    );
+    // The bounds of the stage's own fields, as its kind has them: each kind can have its own.
+    for (const f of stageFloors(info.floors, kind ?? "")) {
+      // A fan-out has to spawn, so a missing list counts as an empty one.
+      const value = f.param === "spawn" ? (Array.isArray(s.spawn) ? s.spawn : []) : s[f.param];
+      if (value === undefined || value === null) continue;
+      const own = f.path?.includes("[kind=") ? ` (a ${kind} stage's own bound)` : "";
+      const broken = checkBound(f, value, at(f.param), `${what} ${f.param}${own}`);
+      if (broken) issues.push({ ...broken, nodeId: sid });
+    }
 
-    // Template: exactly one of template and template_file, except fan-outs, which may have none.
+    // Template: a source pack is one file, so every template is in it; only a signed bundle
+    // carries the files template_file names. Fan-outs may have none.
     const template = s.template ?? null;
     const file = s.template_file ?? null;
     if (template !== null && file !== null) {
       issue(
         "bad-params",
-        `stage ${sid} has both template and template_file: give exactly one`,
+        `stage ${sid} has both template and template_file: give only template`,
+        at("template_file"),
+      );
+    } else if (file !== null) {
+      issue(
+        "bad-params",
+        `stage ${sid} names a template_file, which a source pack does not carry: write the text in template`,
         at("template_file"),
       );
     } else if (template === null && file === null && !fanout) {
-      issue("bad-params", `stage ${sid} has no template: give template or template_file`);
+      issue("bad-params", `stage ${sid} has no template`);
     }
     if (typeof template === "string") {
-      bound("workflows[].stages[].template", template, at("template"), `${what} template`, sid);
+      if (fanout) {
+        bound("workflows[].stages[].template", template, at("template"), `${what} template`, sid);
+      }
       if (template !== "") {
         const parsed = templateVars(template);
         if (parsed.error)
@@ -234,13 +243,6 @@ function checkWorkflow(
     // Fan-out settings.
     const spawn = s.spawn;
     if (fanout) {
-      bound(
-        "workflows[].stages[].spawn",
-        Array.isArray(spawn) ? spawn : [],
-        at("spawn"),
-        `${what} spawn`,
-        sid,
-      );
       list(spawn).forEach((sp, k) => {
         bound(
           "workflows[].stages[].spawn[].label",
@@ -292,13 +294,6 @@ function checkWorkflow(
     // Calls.
     const calls = s.exact_calls;
     if (Array.isArray(calls)) {
-      bound(
-        "workflows[].stages[].exact_calls",
-        calls,
-        at("exact_calls"),
-        `${what} exact_calls`,
-        sid,
-      );
       calls.forEach((raw, k) => {
         const c = obj(raw);
         if (!c) return;
