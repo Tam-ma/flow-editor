@@ -9,6 +9,7 @@ use std::process::Command;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tamma_flow_editor_lib::publish::{
+    review::Answers,
     tools::{Finder, Need, Tool},
     Chosen, Plan, Publisher, Request, Setup, State, Target,
 };
@@ -202,6 +203,18 @@ impl World {
         git(&self.dir.join("hub/Tam-ma/flows.git"), args)
     }
 
+    /// Somebody else's commit on main.
+    pub fn push(&self, file: &str, text: &str) {
+        let seed = self.dir.join("seed");
+        self.put("seed", file, text);
+        let main = "+refs/heads/main:refs/remotes/hub/main";
+        git(&seed, &["fetch", "-q", "../hub/Tam-ma/flows.git", main]);
+        git(&seed, &["reset", "-q", "--soft", "refs/remotes/hub/main"]);
+        git(&seed, &["add", "-A"]);
+        git(&seed, &["commit", "-q", "-m", file]);
+        git(&seed, &["push", "-q", "../hub/Tam-ma/flows.git", "main"]);
+    }
+
     pub fn branches(&self) -> String {
         self.hub(&["for-each-ref", "--format=%(refname:short)"])
     }
@@ -227,12 +240,22 @@ impl World {
         let mut gh = self.python.clone();
         gh.first.extend([script.into(), self.gh("").into()]);
         let mut finder = Finder::system();
+        let agent = |kind: &str| {
+            let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/publish/fake_agent.py");
+            let mut tool = self.python.clone();
+            tool.first
+                .extend([script.into(), self.gh("").into(), kind.into()]);
+            tool
+        };
         finder.given = HashMap::from([
             (Need::Gh, gh),
             (Need::Python, self.python.clone()),
             // The stand-ins need none of these.
             (Need::Node, self.python.clone()),
             (Need::Cargo, self.python.clone()),
+            // No test may ask the real ones.
+            (Need::Claude, agent("claude")),
+            (Need::Codex, agent("codex")),
         ]);
         Setup {
             target: Target::at(self.dir.join("hub").to_str().unwrap()),
@@ -250,6 +273,7 @@ impl World {
             version: parts[2].trim_end_matches(".json").into(),
             text: fs::read_to_string(self.checkout().join(file)).unwrap(),
             note: note.into(),
+            changes: vec![],
         }
     }
 
@@ -257,6 +281,8 @@ impl World {
         Request {
             summary: "a better card".into(),
             flows: vec![self.chosen(FILE, "The card says more.\n\nIt is longer too.")],
+            agent: None,
+            reference: vec![],
         }
     }
 
@@ -296,7 +322,9 @@ impl World {
 
     /// Says yes, and waits for the end or another question.
     pub fn yes(&self, job: u32, plan: &Plan) -> State {
-        self.publisher.confirm(job, plan.ask).unwrap();
+        self.publisher
+            .confirm(job, plan.ask, Answers::default())
+            .unwrap();
         self.until(job, |s| match s {
             State::Working { .. } => false,
             State::Confirm { plan: p } => p.ask != plan.ask,

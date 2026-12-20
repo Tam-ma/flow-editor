@@ -2,6 +2,10 @@
 //! repositories here, and `gh` and the flows repository's check are the stand-ins in `publish/`:
 //! nothing leaves this computer.
 
+#[path = "publish/merge.rs"]
+mod merge;
+#[path = "publish/review.rs"]
+mod review;
 #[path = "publish/world.rs"]
 mod world;
 
@@ -13,6 +17,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 use tamma_flow_editor_lib::flows::ErrorKind;
 use tamma_flow_editor_lib::publish::{
+    review::Answers,
     tools::{Finder, Need, Tool},
     Chosen, Finish, Publisher, Request, Setup, State, Target,
 };
@@ -31,7 +36,7 @@ fn opens_a_pull_request_with_the_chosen_file_and_leaves_the_checkout_alone() {
         (&*plan.account, &*plan.repository),
         ("someone", "Tam-ma/flows")
     );
-    assert_eq!(plan.author, "Some One <some.one@example.invalid>");
+    assert_eq!(plan.author, "Some One <1+someone@users.noreply.github.com>");
     assert_eq!(plan.branch, BRANCH);
     assert_eq!(plan.title, "lite/sample-pack@1.1.0: a better card");
     assert!(plan
@@ -59,8 +64,13 @@ fn opens_a_pull_request_with_the_chosen_file_and_leaves_the_checkout_alone() {
     );
     // Nothing is sent before the person has said yes, and to this very commit.
     assert_eq!(w.branches(), "main");
-    assert!(w.publisher.confirm(job, plan.ask + 1).is_err());
-    w.publisher.confirm(job, plan.ask).unwrap();
+    assert!(w
+        .publisher
+        .confirm(job, plan.ask + 1, Answers::default())
+        .is_err());
+    w.publisher
+        .confirm(job, plan.ask, Answers::default())
+        .unwrap();
     let state = w.until(job, |s| {
         matches!(s, State::Opened { .. } | State::Failed { .. })
     });
@@ -143,6 +153,20 @@ fn stops_at_what_the_check_says_and_names_it() {
 }
 
 #[test]
+fn tells_the_check_the_name_of_the_branch_when_it_takes_one() {
+    let w = World::new("branch-option");
+    w.push("tools/knows-branch", "x");
+    let (_, state) = w.fails();
+    let State::Failed { report, .. } = state else {
+        panic!();
+    };
+    assert_eq!(
+        report.unwrap().problems,
+        [format!("{BRANCH} was looked at, on purpose")]
+    );
+}
+
+#[test]
 fn refuses_a_version_that_main_has_or_gets_meanwhile() {
     let w = World::new("published");
     let publish = |says: &str| {
@@ -159,7 +183,9 @@ fn refuses_a_version_that_main_has_or_gets_meanwhile() {
         panic!();
     };
     publish("theirs");
-    w.publisher.confirm(job, plan.ask).unwrap();
+    w.publisher
+        .confirm(job, plan.ask, Answers::default())
+        .unwrap();
     let state = w.until(job, |s| {
         matches!(s, State::Failed { .. } | State::Opened { .. })
     });
@@ -184,7 +210,9 @@ fn checks_and_asks_again_when_main_moved() {
     git(&seed, &["add", "-A"]);
     git(&seed, &["commit", "-q", "-m", "more"]);
     git(&seed, &["push", "-q", "../hub/Tam-ma/flows.git", "main"]);
-    w.publisher.confirm(job, plan.ask).unwrap();
+    w.publisher
+        .confirm(job, plan.ask, Answers::default())
+        .unwrap();
     let state = w.until(
         job,
         |s| matches!(s, State::Confirm { plan: p } if p.commit != plan.commit),
@@ -195,8 +223,13 @@ fn checks_and_asks_again_when_main_moved() {
     assert!(again.moved && !plan.moved);
     assert_eq!(w.branches(), "main");
     // The old yes was for another commit.
-    assert!(w.publisher.confirm(job, plan.ask).is_err());
-    w.publisher.confirm(job, again.ask).unwrap();
+    assert!(w
+        .publisher
+        .confirm(job, plan.ask, Answers::default())
+        .is_err());
+    w.publisher
+        .confirm(job, again.ask, Answers::default())
+        .unwrap();
     w.until(job, |s| matches!(s, State::Opened { .. }));
     assert_eq!(
         w.hub(&["rev-parse", &format!("{BRANCH}^")]),
@@ -234,7 +267,10 @@ fn a_cancel_stops_everything_and_leaves_nothing() {
     w.publisher.cancel(job).unwrap();
     w.until(job, |s| matches!(s, State::Cancelled));
     assert!(!plan.folder.exists());
-    assert!(w.publisher.confirm(job, plan.ask).is_err());
+    assert!(w
+        .publisher
+        .confirm(job, plan.ask, Answers::default())
+        .is_err());
     assert_eq!(w.branches(), "main");
 }
 
@@ -256,7 +292,9 @@ fn takes_its_branch_back_when_no_pull_request_comes_of_it() {
     };
     fs::write(w.gh("refuses"), "").unwrap();
     fs::write(w.gh("no-answer"), "").unwrap();
-    w.publisher.confirm(job, plan.ask).unwrap();
+    w.publisher
+        .confirm(job, plan.ask, Answers::default())
+        .unwrap();
     let state = w.until(job, |s| matches!(s, State::Failed { .. }));
     let State::Failed { message, .. } = state else {
         panic!();
@@ -271,7 +309,9 @@ fn takes_its_branch_back_when_no_pull_request_comes_of_it() {
         panic!();
     };
     fs::write(w.gh("loses-answer"), "").unwrap();
-    w.publisher.confirm(job, plan.ask).unwrap();
+    w.publisher
+        .confirm(job, plan.ask, Answers::default())
+        .unwrap();
     let state = w.until(job, |s| {
         !matches!(s, State::Working { .. } | State::Confirm { .. })
     });
@@ -417,7 +457,10 @@ fn asks_anew_when_another_account_is_signed_in() {
     );
     assert_eq!((w.branches(), &again.commit), ("main".into(), &plan.commit));
     // The yes was for the other account, also when it comes twice.
-    assert!(w.publisher.confirm(job, plan.ask).is_err());
+    assert!(w
+        .publisher
+        .confirm(job, plan.ask, Answers::default())
+        .is_err());
     assert!(matches!(w.yes(job, &again), State::Opened { .. }));
 
     // Once more between the push and the pull request.
@@ -552,7 +595,9 @@ fn ends_in_time_when_the_editor_quits_and_says_so_the_next_time() {
     w.noted(&w.publisher);
     w.hook("post-receive", "sleep 60");
     let (job, plan) = w.asked();
-    w.publisher.confirm(job, plan.ask).unwrap();
+    w.publisher
+        .confirm(job, plan.ask, Answers::default())
+        .unwrap();
     let end = Instant::now() + Duration::from_secs(30);
     while !w.branches().contains(BRANCH) {
         assert!(Instant::now() < end);
