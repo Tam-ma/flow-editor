@@ -1,22 +1,32 @@
 //! What happens once a pull request is open. The person's yes was also to the merge: the app does
-//! it by itself, with their `gh`, once GitHub says that every check has passed, and only for the
-//! very files that were reviewed. Until then each pull request is noted on this computer, without
-//! any text of a flow, so that the next editor goes on. What the note says is asked of GitHub
-//! again before anything is done.
+//! it by itself, with their `gh`, once GitHub says that its check has passed, and only for the very
+//! files that were reviewed. Until then each pull request is noted on this computer, without any
+//! text of a flow, so that the next editor goes on. What the note says is asked of GitHub again
+//! before anything is done.
+//!
+//! Nothing here is taken as fine because nothing speaks against it: a check, a rule, an answer or a
+//! note that is not clear stops the merge, and the person is told why.
+//!
+//! The notes are the truth, and several editors may be open with the same ones. One at a time
+//! writes them, one of all goes on with the merges, and it reads the note again before each thing
+//! it does: what is said in one editor counts in all.
 
+use super::block::Block;
 use super::hub::{self, Check, Copy, Request};
-use super::left::write;
+use super::left::{self, fits, is_hash, noted, read, write, BROKEN};
 use super::review::FileHash;
 use super::shell::{End, Shell, Stop};
 use super::tools::{Finder, Need};
-use super::{invalid, Plan, Pull, Target, FLOWS};
+use super::{hold, invalid, Plan, Pull, Target, FLOWS};
 use crate::flows::{ErrorKind, HostError};
+use crate::published::is_revision;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
+use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub use super::hub::Passed;
 
@@ -36,7 +46,8 @@ pub enum Stage {
     /// GitHub is being told. From here on it cannot be stopped.
     Merging,
     Merged {
-        commit: String,
+        /// The commit on main.
+        merged: String,
     },
     Stopped {
         why: String,
@@ -99,6 +110,10 @@ pub struct Merge {
     next: Option<String>,
     /// The main that the branch is known to have.
     base: Option<String>,
+    /// The block at the end of its text, by its [`Block::mark`].
+    block: String,
+    /// The folder of `flows.json` of each file.
+    folders: Vec<String>,
     pub files: Vec<FileHash>,
     /// The version of each that main had before it.
     pub before: Vec<Option<FileHash>>,
@@ -108,25 +123,71 @@ pub struct Merge {
     pub stage: Stage,
 }
 
+fn page(pull: u64) -> String {
+    format!("https://github.com/{FLOWS}/pull/{pull}")
+}
+
 impl Merge {
-    pub(super) fn new(plan: &Plan, pull: &Pull) -> Merge {
-        Merge {
+    /// None when the plan is not whole.
+    pub(super) fn new(plan: &Plan, pull: &Pull) -> Option<Merge> {
+        let merge = Merge {
             pull: pull.number,
-            url: pull.url.clone(),
+            url: page(pull.number),
             account: plan.account.clone(),
             author: plan.author.clone(),
             branch: plan.branch.clone(),
             commit: plan.commit.clone(),
             next: None,
             base: None,
+            block: Block::mark(&plan.body)?,
+            folders: plan.folders.clone(),
             files: plan.review.files.clone(),
             before: plan.before.clone(),
             updates: 0,
-            stage: Stage::Waiting {
-                why: None,
-                blocked: false,
-                checks: vec![],
-            },
+            stage: NEW,
+        };
+        merge.is_whole(pull.number).then_some(merge)
+    }
+
+    pub(super) fn goes_on(&self) -> bool {
+        self.stage.goes_on()
+    }
+
+    /// Whether all of it can be what this app has noted.
+    fn is_whole(&self, pull: u64) -> bool {
+        let who = self.author.strip_suffix('>').unwrap_or_default();
+        let commits = [Some(&self.commit), self.next.as_ref(), self.base.as_ref()];
+        (self.pull, &*self.url) == (pull, &*page(pull))
+            && !self.account.trim().is_empty()
+            && who
+                .split_once(" <")
+                .is_some_and(|(name, at)| !name.is_empty() && at.contains('@'))
+            && commits.into_iter().flatten().all(|c| is_revision(c))
+            && is_hash(&self.block)
+            && self.updates <= ROUNDS
+            && fits(&self.branch, &self.folders, &self.files, &self.before)
+    }
+
+    /// What is shown of a note that cannot be used.
+    fn broken(pull: u64) -> Merge {
+        Merge {
+            pull,
+            url: page(pull),
+            account: String::new(),
+            author: String::new(),
+            branch: String::new(),
+            commit: String::new(),
+            next: None,
+            base: None,
+            block: String::new(),
+            folders: vec![],
+            files: vec![],
+            before: vec![],
+            updates: 0,
+            stage: ends(format!(
+                "{BROKEN}, so it is not merged by itself. The pull request is still open on GitHub, \
+                 if nobody has closed it"
+            )),
         }
     }
 
@@ -136,6 +197,13 @@ impl Merge {
         all.map(|f| (&*f.path, f.sha256.clone())).collect()
     }
 }
+
+/// Before the first look.
+const NEW: Stage = Stage::Waiting {
+    why: None,
+    blocked: false,
+    checks: vec![],
+};
 
 /// How to go on with what is open.
 pub struct Follow {
@@ -147,37 +215,120 @@ pub struct Follow {
     pub every: Duration,
 }
 
-#[derive(Default)]
-struct Now {
-    dir: Option<PathBuf>,
-    all: Vec<Merge>,
-    /// The one that is looked at.
-    at: Option<(u64, Arc<Stop>)>,
-    /// Somebody goes on with them.
-    followed: bool,
-    over: bool,
+/// A file that is locked for as long as this is there, also for other programs. The system lets go
+/// of it when the editor ends in any way.
+struct Lock(fs::File);
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        // A program that is just being started may have the file open for a moment longer.
+        let _ = self.0.unlock();
+    }
 }
 
-impl Now {
-    /// Takes in how one stands now, and notes it.
-    fn set(&mut self, merge: &Merge) -> std::io::Result<()> {
-        match self.all.iter_mut().find(|m| m.pull == merge.pull) {
-            Some(m) => *m = merge.clone(),
-            None => self.all.push(merge.clone()),
-        }
-        match &self.dir {
-            Some(dir) => write(
-                &dir.join(format!("{}.json", merge.pull)),
-                &serde_json::to_vec(merge)?,
-            ),
-            None => Ok(()),
+/// The notes of the pull requests, a file for each, and nothing else that knows of them.
+#[derive(Clone)]
+struct Records(PathBuf);
+
+impl Records {
+    fn try_lock(&self, name: &str) -> io::Result<Option<Lock>> {
+        left::folder(&self.0)?;
+        let mut how = fs::File::options();
+        let file = how.create(true).truncate(false).write(true);
+        let file = file.open(self.0.join(name))?;
+        match file.try_lock() {
+            Ok(()) => Ok(Some(Lock(file))),
+            Err(fs::TryLockError::WouldBlock) => Ok(None),
+            Err(fs::TryLockError::Error(e)) => Err(e),
         }
     }
 
-    fn get(&mut self, pull: u64) -> Result<&mut Merge, HostError> {
-        let one = self.all.iter_mut().find(|m| m.pull == pull);
-        one.ok_or_else(|| HostError::new(ErrorKind::Missing, "that pull request is not followed"))
+    /// Held by whoever reads a note to write it anew: for a moment.
+    fn lock(&self) -> io::Result<Lock> {
+        let until = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(lock) = self.try_lock("notes.lock")? {
+                return Ok(lock);
+            }
+            if Instant::now() > until {
+                return Err(io::Error::other(
+                    "another editor does not let go of the notes",
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
+
+    /// Held by the one editor that goes on with the merges.
+    fn lead(&self) -> io::Result<Option<Lock>> {
+        self.try_lock("merges.lock")
+    }
+
+    fn file(&self, pull: u64) -> PathBuf {
+        self.0.join(format!("{pull}.json"))
+    }
+
+    /// A note as it is, letter by letter; none when there is none.
+    fn text(&self, pull: u64) -> io::Result<Option<Vec<u8>>> {
+        match fs::read(self.file(pull)) {
+            Ok(text) => Ok(Some(text)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn of(pull: u64, text: &[u8]) -> Merge {
+        let merge = read::<Merge>(text).filter(|m| m.is_whole(pull));
+        merge.unwrap_or_else(|| Merge::broken(pull))
+    }
+
+    fn get(&self, pull: u64) -> Result<Merge, HostError> {
+        match self.text(pull) {
+            Ok(Some(text)) => Ok(Self::of(pull, &text)),
+            Ok(None) => Err(unknown()),
+            Err(e) => Err(crate::io(e)),
+        }
+    }
+
+    fn all(&self) -> Vec<Merge> {
+        let of = |e: fs::DirEntry| {
+            let name = e.file_name();
+            let pull = name.to_str()?.strip_suffix(".json")?.parse().ok()?;
+            match self.text(pull) {
+                Ok(text) => Some(Self::of(pull, &text?)),
+                Err(_) => Some(Merge::broken(pull)),
+            }
+        };
+        let files = fs::read_dir(&self.0).into_iter().flatten().flatten();
+        let mut all: Vec<Merge> = files.filter_map(of).collect();
+        all.sort_by_key(|m| m.pull);
+        all
+    }
+
+    /// Writes a note, and gives it as it is written. It can be read again, or it is an error.
+    fn write(&self, merge: &Merge) -> io::Result<Vec<u8>> {
+        let text = noted(merge)?;
+        if !read::<Merge>(&text).is_some_and(|m| m.is_whole(merge.pull)) {
+            return Err(io::Error::other("it could not be read again"));
+        }
+        write(&self.file(merge.pull), &text)?;
+        Ok(text)
+    }
+}
+
+fn unknown() -> HostError {
+    HostError::new(ErrorKind::Missing, "that pull request is not followed")
+}
+
+#[derive(Default)]
+struct Now {
+    /// None in a publisher that keeps no notes, and merges nothing.
+    records: Option<Records>,
+    /// The one that is looked at.
+    at: Option<(u64, Arc<Stop>)>,
+    /// There is a thread that goes on with them, when no other editor does.
+    followed: bool,
+    over: bool,
 }
 
 /// The pull requests this app has opened and not yet forgotten.
@@ -186,79 +337,92 @@ pub struct Merges(Mutex<Now>, Condvar);
 
 impl Merges {
     pub fn keep_in(&self, dir: PathBuf) {
-        let files = fs::read_dir(&dir).into_iter().flatten().flatten();
-        let mut all: Vec<Merge> = files
-            .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
-            .filter_map(|e| serde_json::from_slice(&fs::read(e.path()).ok()?).ok())
-            .collect();
-        all.sort_by_key(|m| m.pull);
-        let mut now = self.0.lock().unwrap();
-        (now.dir, now.all) = (Some(dir), all);
+        left::tidy(&dir);
+        self.0.lock().unwrap().records = Some(Records(dir));
         self.1.notify_all();
     }
 
-    pub(super) fn add(&self, merge: Merge) {
-        // Without a note it is followed for as long as the app is open.
-        let _ = self.0.lock().unwrap().set(&merge);
+    fn records(&self) -> Option<Records> {
+        self.0.lock().unwrap().records.clone()
+    }
+
+    /// Takes in one that was just opened. It is on the disk when this returns.
+    pub(super) fn add(&self, merge: &Merge) -> io::Result<()> {
+        let Some(records) = self.records() else {
+            return Ok(());
+        };
+        let _one = records.lock()?;
+        let there = records.get(merge.pull).ok();
+        // Another editor may have been faster, and may have gone on with it.
+        let has = there.is_some_and(|m| {
+            m.branch == merge.branch
+                && (m.stage.goes_on() || matches!(m.stage, Stage::Merged { .. }))
+        });
+        if !has {
+            records.write(merge)?;
+        }
         self.1.notify_all();
+        Ok(())
     }
 
     pub fn all(&self) -> Vec<Merge> {
-        self.0.lock().unwrap().all.clone()
+        self.records().map_or(vec![], |r| r.all())
     }
 
     pub fn stop(&self, pull: u64) -> Result<(), HostError> {
-        let mut now = self.0.lock().unwrap();
-        let mut merge = now.get(pull)?.clone();
-        if let Stage::Merged { .. } = merge.stage {
-            return Err(invalid("it is merged already"));
-        }
-        let at = now.at.as_ref().filter(|(n, _)| *n == pull);
-        if at.is_some_and(|(_, stop)| !stop.ask()) {
-            return Err(HostError::new(
-                ErrorKind::Busy,
-                "it is being merged: it cannot be stopped any more",
-            ));
-        }
-        if merge.stage.goes_on() {
+        let records = self.records().ok_or_else(unknown)?;
+        {
+            let _one = records.lock().map_err(crate::io)?;
+            let mut merge = records.get(pull)?;
+            match merge.stage {
+                Stage::Merged { .. } => return Err(invalid("it is merged already")),
+                // One that nobody goes on with was left by an editor that ended.
+                Stage::Merging if !matches!(records.lead(), Ok(Some(_))) => {
+                    return Err(HostError::new(
+                        ErrorKind::Busy,
+                        "it is being merged: it cannot be stopped any more",
+                    ));
+                }
+                _ if !merge.stage.goes_on() => return Ok(()),
+                _ => {}
+            }
             merge.stage = stops("You stopped it. The pull request is still open.");
-            now.set(&merge).map_err(crate::io)?;
+            records.write(&merge).map_err(crate::io)?;
+        }
+        // What runs for it here ends at once, and in another editor before its next step.
+        let now = self.0.lock().unwrap();
+        if let Some((_, stop)) = now.at.as_ref().filter(|(n, _)| *n == pull) {
+            stop.ask();
         }
         Ok(())
     }
 
     pub fn resume(&self, pull: u64) -> Result<(), HostError> {
-        let mut now = self.0.lock().unwrap();
-        let mut merge = now.get(pull)?.clone();
+        let records = self.records().ok_or_else(unknown)?;
+        let _one = records.lock().map_err(crate::io)?;
+        let mut merge = records.get(pull)?;
         match &merge.stage {
             Stage::Stopped { again: true, .. } => {}
             Stage::Stopped { why, .. } => return Err(invalid(why.clone())),
             _ => return Ok(()),
         }
-        merge.updates = 0;
-        merge.stage = Stage::Waiting {
-            why: None,
-            blocked: false,
-            checks: vec![],
-        };
-        now.set(&merge).map_err(crate::io)?;
+        (merge.updates, merge.stage) = (0, NEW);
+        records.write(&merge).map_err(crate::io)?;
         self.1.notify_all();
         Ok(())
     }
 
     pub fn forget(&self, pull: u64) -> Result<(), HostError> {
-        let mut now = self.0.lock().unwrap();
-        if now.get(pull)?.stage.goes_on() {
+        let records = self.records().ok_or_else(unknown)?;
+        let _one = records.lock().map_err(crate::io)?;
+        if records.get(pull)?.stage.goes_on() {
             return Err(invalid("stop it first"));
         }
-        now.all.retain(|m| m.pull != pull);
-        if let Some(dir) = &now.dir {
-            let _ = fs::remove_file(dir.join(format!("{pull}.json")));
-        }
-        Ok(())
+        fs::remove_file(records.file(pull)).map_err(crate::io)
     }
 
-    /// Goes on with all of them, on a thread of its own, until [`Merges::close`].
+    /// Goes on with all of them, on a thread of its own, until [`Merges::close`]; or waits to do so
+    /// for as long as another editor does.
     pub fn follow(self: &Arc<Self>, follow: Follow) {
         let mut now = self.0.lock().unwrap();
         if std::mem::replace(&mut now.followed, true) || now.over {
@@ -266,15 +430,21 @@ impl Merges {
         }
         let own = self.clone();
         let work = move || {
-            while let Some(todo) = own.next() {
-                for pull in todo {
-                    own.look_at(pull, &follow);
+            let mut lead = None;
+            while !own.0.lock().unwrap().over {
+                if let Some(records) = own.records() {
+                    lead = lead.or_else(|| records.lead().ok().flatten());
+                    let open = records.all().into_iter().filter(|m| m.stage.goes_on());
+                    for merge in open.filter(|_| lead.is_some()) {
+                        own.look_at(&records, merge.pull, &follow);
+                    }
                 }
                 let now = own.0.lock().unwrap();
                 if !now.over {
                     drop(own.1.wait_timeout(now, follow.every));
                 }
             }
+            drop(lead);
             own.0.lock().unwrap().followed = false;
             own.1.notify_all();
         };
@@ -282,56 +452,31 @@ impl Merges {
         now.followed = thread.spawn(work).is_ok();
     }
 
-    /// Those that go on, once there are some. None when it is over.
-    fn next(&self) -> Option<Vec<u64>> {
-        let mut now = self.0.lock().unwrap();
-        loop {
-            if now.over {
-                return None;
-            }
-            let open = now.all.iter().filter(|m| m.stage.goes_on());
-            let open: Vec<u64> = open.map(|m| m.pull).collect();
-            if !open.is_empty() {
-                return Some(open);
-            }
-            now = self.1.wait(now).unwrap();
-        }
-    }
-
-    fn look_at(&self, pull: u64, follow: &Follow) {
+    fn look_at(&self, records: &Records, pull: u64, follow: &Follow) {
         let stop = Arc::<Stop>::default();
-        let mut merge = {
+        {
             let mut now = self.0.lock().unwrap();
-            let Ok(merge) = now.get(pull).cloned() else {
-                return;
-            };
-            if now.over || !merge.stage.goes_on() {
+            if now.over {
                 return;
             }
+            // From here on a stop finds it, and its note is read after that.
             now.at = Some((pull, stop.clone()));
-            merge
-        };
-        let seen = Look {
-            merges: self,
-            follow,
-            stop: &stop,
         }
-        .look(&mut merge);
-        let mut now = self.0.lock().unwrap();
-        now.at = None;
+        if let Ok(Some(was)) = records.text(pull) {
+            let merge = Records::of(pull, &was);
+            if merge.stage.goes_on() {
+                let look = Look {
+                    records,
+                    follow,
+                    stop: &stop,
+                    merge,
+                    was,
+                };
+                look.run();
+            }
+        }
+        self.0.lock().unwrap().at = None;
         self.1.notify_all();
-        let stage = match seen {
-            Ok(stage) => stage,
-            // By the person, who is told already, or by the end of the app.
-            Err(End::Cancelled) => return,
-            // The next look may go better.
-            Err(End::Failed(f)) => waits(f.message),
-        };
-        // The person may have stopped it at the last moment.
-        if now.get(pull).is_ok_and(|m| m.stage.goes_on()) {
-            merge.stage = stage;
-            let _ = now.set(&merge);
-        }
     }
 
     /// Starts nothing more, and stops what can be stopped.
@@ -361,13 +506,50 @@ impl Merges {
 
 /// One look at a pull request, and what follows from it.
 struct Look<'a> {
-    merges: &'a Merges,
+    records: &'a Records,
     follow: &'a Follow,
     stop: &'a Arc<Stop>,
+    merge: Merge,
+    /// Its note, as this look has read or written it last.
+    was: Vec<u8>,
 }
 
 impl Look<'_> {
-    fn look(&self, merge: &mut Merge) -> Result<Stage, End> {
+    fn run(mut self) {
+        self.merge.stage = match self.look() {
+            Ok(stage) => stage,
+            // By the person, who is told already, by another editor, or by the end of this one.
+            Err(End::Cancelled) => return,
+            // The next look may go better.
+            Err(End::Failed(f)) => waits(f.message),
+        };
+        // When it cannot be noted, the next look finds the same.
+        let _ = self.keep(false);
+    }
+
+    /// Notes how far it is. Before anything is sent this comes first, and it ends the look when the
+    /// note is not as this look has left it: somebody has stopped it, or changed it. After the
+    /// `last` one it cannot be stopped any more.
+    fn keep(&mut self, last: bool) -> Result<(), End> {
+        let cannot = |e: io::Error| End::from(format!("it could not be noted here: {e}"));
+        let _one = self.records.lock().map_err(cannot)?;
+        let now = self.records.text(self.merge.pull).map_err(cannot)?;
+        if self.stop.asked() || now.as_ref() != Some(&self.was) {
+            return Err(End::Cancelled);
+        }
+        if last {
+            self.stop.too_late()?;
+        }
+        if noted(&self.merge).map_err(cannot)? != self.was {
+            self.was = self.records.write(&self.merge).map_err(cannot)?;
+        }
+        Ok(())
+    }
+
+    fn look(&mut self) -> Result<Stage, End> {
+        if let Some(why) = self.merge.folders.iter().find_map(|f| hold(f)) {
+            return Ok(stops(why));
+        }
         let Follow {
             target,
             finder,
@@ -377,87 +559,75 @@ impl Look<'_> {
         let needs = [Need::Git, Need::Gh];
         let stop = self.stop.clone();
         let shell = &Shell::open(finder, &needs, target.protocol, *network, None, stop)?;
-        let seen = hub::request(shell, merge.pull)?;
-        if let Some(stage) = over(merge, &seen) {
+        let seen = hub::request(shell, self.merge.pull)?;
+        if let Some(stage) = over(&mut self.merge, &seen) {
             return Ok(stage);
         }
-        let account = hub::account(shell)?.login;
-        if account != merge.account {
-            return Ok(held(format!(
-                "{} said yes to it, and {account} is signed in to GitHub now",
-                merge.account
-            )));
+        if let Some(stage) = self.account(shell)? {
+            return Ok(stage);
         }
         // What may only be answered by a person does not need main's newest first.
-        let held = self.held(&seen);
+        let held = held_by_somebody(&seen);
         let mut copy = None;
-        if held.is_none() && merge.base.as_ref() != Some(&seen.main) {
-            let copy = copy.insert(self.copy(shell, merge)?);
-            if let Some(stage) = self.take_in(copy, merge)? {
+        if held.is_none() && self.merge.base.as_ref() != Some(&seen.main) {
+            let copy = copy.insert(self.copy(shell)?);
+            self.fetch(copy)?;
+            if let Some(stage) = self.take_in(copy)? {
                 return Ok(stage);
             }
         }
-        if let Some(stage) = checks(&seen, hub::required(shell)?) {
+        if let Some(stage) = passes(&seen, &hub::required(shell)?) {
             return Ok(stage);
         }
-        if let Some(stage) = held {
-            return Ok(stage);
-        }
-        match &*seen.status {
-            "CLEAN" | "HAS_HOOKS" | "UNSTABLE" => {}
-            "BLOCKED" => {
-                return Ok(self::held(
-                    "a rule of the repository holds it: GitHub says which on its page",
-                ))
-            }
-            "DIRTY" => return Ok(ends("it conflicts with main now: publish it again")),
-            _ => return Ok(waits("GitHub is working out whether it can be merged")),
-        }
+        // So far nothing speaks against it. Now with the files, and main as it is at this moment.
         let copy = match copy {
             Some(copy) => copy,
-            None => self.copy(shell, merge)?,
+            None => self.copy(shell)?,
         };
-        let changes = format!("{}...{}", seen.main, merge.commit);
-        if !copy.adds(&changes, &merge.commit, &merge.want())? {
-            return Ok(ends(OTHERS));
+        self.fetch(&copy)?;
+        match self.take_in(&copy)? {
+            Some(stage) => Ok(stage),
+            None => self.merge(shell),
         }
-        self.merge(shell, merge)
     }
 
-    /// What only a person can do something about.
-    fn held(&self, seen: &Request) -> Option<Stage> {
-        let blocked = seen.status == "BLOCKED";
-        let why = if seen.draft {
-            "somebody made it a draft on GitHub"
-        } else if seen.review.as_deref() == Some("CHANGES_REQUESTED") {
-            "somebody asked for changes on GitHub"
-        } else if seen.review.as_deref() == Some("REVIEW_REQUIRED") {
-            "GitHub asks for the approval of another person"
-        } else if blocked && seen.talks {
-            "a conversation on GitHub is not resolved yet"
-        } else {
-            return None;
-        };
-        Some(held(why))
+    /// Nothing is done for anybody but the one who said yes.
+    fn account(&self, shell: &Shell) -> Result<Option<Stage>, End> {
+        let account = hub::account(shell)?.login;
+        let other = account != self.merge.account;
+        Ok(other.then(|| {
+            held(format!(
+                "{} said yes to it, and {account} is signed in to GitHub now",
+                self.merge.account
+            ))
+        }))
     }
 
-    /// The branch as GitHub has it, and main.
-    fn copy<'s>(&self, shell: &'s Shell, merge: &Merge) -> Result<Copy<'s>, End> {
+    fn copy<'s>(&self, shell: &'s Shell) -> Result<Copy<'s>, End> {
         let dir = shell.files.dir.join("flows");
-        let copy = Copy::new(shell, dir, FLOWS, self.follow.target.url(FLOWS), &[])?;
+        Copy::new(shell, dir, FLOWS, self.follow.target.url(FLOWS), &[])
+    }
+
+    /// The branch as GitHub has it now, and main.
+    fn fetch(&self, copy: &Copy) -> Result<(), End> {
         copy.main(false)?;
-        let from = format!("+refs/heads/{}:{THERE}", merge.branch);
+        let from = format!("+refs/heads/{}:{THERE}", self.merge.branch);
         copy.fetch(&[&from], false)?;
-        if copy.at(THERE)? != merge.commit {
+        if copy.at(THERE)? != self.merge.commit {
             return Err("the branch is changing on GitHub".into());
         }
-        Ok(copy)
+        Ok(())
     }
 
     /// Takes main into the branch when it has moved, and nothing in it is against that: always a
-    /// merge on top of what is there. Nothing when the branch has it already.
-    fn take_in(&self, copy: &Copy, merge: &mut Merge) -> Result<Option<Stage>, End> {
+    /// merge on top of what is there. Nothing when the branch has it already, and has the files
+    /// that were reviewed and no others.
+    fn take_in(&mut self, copy: &Copy) -> Result<Option<Stage>, End> {
         let main = copy.at(hub::MAIN)?;
+        let merge = &mut self.merge;
+        if merge.files.len() != merge.before.len() {
+            return Ok(Some(ends(BROKEN)));
+        }
         for (file, before) in merge.files.iter().zip(&merge.before) {
             let path = &*file.path;
             let there = ["ls-tree", "--name-only", &main, "--", path];
@@ -509,42 +679,86 @@ impl Look<'_> {
         }
         // Noted first: a push whose answer gets lost is known again by it.
         merge.next = Some(commit.clone());
-        self.note(merge)?;
-        let said = copy.add_to(&merge.branch, &commit)?;
+        self.keep(false)?;
+        let said = copy.add_to(&self.merge.branch, &commit)?;
         if !said.ok() {
             let why = format!("main could not be taken in: {}", said.why());
             return Ok(Some(waits(why)));
         }
-        merge.taken(commit);
-        merge.base = Some(main);
+        self.merge.taken(commit);
+        self.merge.base = Some(main);
         Ok(Some(waits(NOT_STARTED)))
     }
 
-    fn note(&self, merge: &Merge) -> Result<(), End> {
-        let mut now = self.merges.0.lock().unwrap();
-        if self.stop.asked() {
-            return Err(End::Cancelled);
+    /// Merges it, when all of it still holds right before. From then on GitHub sees to it that the
+    /// commit is this one, by its number, and that main has not moved, by main's own rule.
+    fn merge(&mut self, shell: &Shell) -> Result<Stage, End> {
+        let seen = hub::request(shell, self.merge.pull)?;
+        if let Some(stage) = over(&mut self.merge, &seen) {
+            return Ok(stage);
         }
-        now.set(merge)
-            .map_err(|e| format!("it could not be noted here: {e}").into())
-    }
-
-    fn merge(&self, shell: &Shell, merge: &mut Merge) -> Result<Stage, End> {
-        if hub::account(shell)?.login != merge.account {
-            return Err("another account is signed in to GitHub now".into());
+        if self.merge.base.as_ref() != Some(&seen.main) {
+            return Ok(waits(MOVED));
         }
-        self.stop.too_late()?;
-        merge.stage = Stage::Merging;
-        self.note(merge)?;
-        let why = match hub::merge(shell, merge.pull, &merge.commit) {
-            Ok(commit) => return Ok(Stage::Merged { commit }),
+        let required = hub::required(shell)?;
+        if let Some(stage) = passes(&seen, &required) {
+            return Ok(stage);
+        }
+        if !hub::binds(shell, &required.unwrap_or_default().strict)? {
+            return Ok(held(
+                "GitHub does not say that main's rules hold for you too, so main could move unseen",
+            ));
+        }
+        if let Some(stage) = self.account(shell)? {
+            return Ok(stage);
+        }
+        self.merge.stage = Stage::Merging;
+        self.keep(true)?;
+        let Merge {
+            pull,
+            branch,
+            commit,
+            files,
+            ..
+        } = &self.merge;
+        let files: Vec<&str> = files.iter().map(|f| &*f.path).collect();
+        let why = match hub::merge(shell, *pull, branch, commit, &files) {
+            Ok(merged) => return Ok(Stage::Merged { merged }),
             Err(End::Failed(f)) => f.message,
             Err(end) => return Err(end),
         };
         // GitHub knows better: the answer may be what went missing.
-        let seen = hub::request(shell, merge.pull)?;
-        Ok(over(merge, &seen).unwrap_or_else(|| stops(format!("GitHub did not merge it: {why}"))))
+        let seen = hub::request(shell, self.merge.pull)?;
+        if let Some(stage) = over(&mut self.merge, &seen) {
+            return Ok(stage);
+        }
+        if self.merge.base.as_ref() != Some(&seen.main) {
+            return Ok(waits(MOVED));
+        }
+        Ok(if why.contains("(HTTP 4") {
+            stops(format!("GitHub did not merge it: {why}"))
+        } else {
+            waits(format!(
+                "nobody can say yet whether GitHub merged it: {why}"
+            ))
+        })
     }
+}
+
+/// What only a person can do something about.
+fn held_by_somebody(seen: &Request) -> Option<Stage> {
+    let why = if seen.draft {
+        "somebody made it a draft on GitHub"
+    } else if seen.review.as_deref() == Some("CHANGES_REQUESTED") {
+        "somebody asked for changes on GitHub"
+    } else if seen.review.as_deref() == Some("REVIEW_REQUIRED") {
+        "GitHub asks for the approval of another person"
+    } else if seen.talks {
+        "a conversation on GitHub is not resolved yet"
+    } else {
+        return None;
+    };
+    Some(held(why))
 }
 
 /// Where the branch is kept in a copy.
@@ -554,6 +768,12 @@ const OTHERS: &str =
     "its files on GitHub are not those that were reviewed, so it needs a new review";
 
 const NOT_STARTED: &str = "the checks have not started yet";
+
+const MOVED: &str = "main has just moved, and is taken in first";
+
+/// The check that says that all of the flows repository's checks have passed, and the app on
+/// GitHub that makes it: GitHub Actions. Without it nothing is merged, whatever main asks for.
+const OK: (&str, u64) = ("ok", 15368);
 
 impl Merge {
     /// The branch is at the commit that was made for it.
@@ -565,9 +785,9 @@ impl Merge {
 
 /// Whether it has ended on GitHub, or is not what was sent any more.
 fn over(merge: &mut Merge, seen: &Request) -> Option<Stage> {
-    if let Some(commit) = &seen.merged {
+    if let Some(merged) = &seen.merged {
         return Some(Stage::Merged {
-            commit: commit.clone(),
+            merged: merged.clone(),
         });
     }
     if seen.state != "OPEN" {
@@ -581,12 +801,21 @@ fn over(merge: &mut Merge, seen: &Request) -> Option<Stage> {
             "somebody changed the pull request on GitHub, so it is left to them",
         ));
     }
-    None
+    let ours = seen.author.as_deref() == Some(&*merge.account)
+        && (&*seen.from, &*seen.branch) == (FLOWS, &*merge.branch)
+        && Block::mark(&seen.body).as_ref() == Some(&merge.block);
+    (!ours).then(|| {
+        ends(
+            "the pull request on GitHub is not as this app opened it: by another account, from \
+             another branch, or with another review in its text. Look at it there",
+        )
+    })
 }
 
-/// What the checks still hold it for. Every one must have passed, and those that main asks for must
-/// be among them: one that is missing is not a pass.
-fn checks(seen: &Request, required: Result<hub::Required, String>) -> Option<Stage> {
+/// What still holds it, by its checks, the rules of main and what GitHub makes of it. The check
+/// `ok` must have passed, and so must every other one: one that is missing, or was skipped where
+/// it is asked for, is not a pass.
+fn passes(seen: &Request, required: &Result<hub::Required, String>) -> Option<Stage> {
     let says = |stage: Stage| match stage {
         Stage::Waiting { why, blocked, .. } => Stage::Waiting {
             why,
@@ -594,11 +823,6 @@ fn checks(seen: &Request, required: Result<hub::Required, String>) -> Option<Sta
             checks: seen.checks.clone(),
         },
         stage => stage,
-    };
-    let names = |all: Vec<&str>| all.join(", ");
-    let of = |passed: Passed| -> Vec<&str> {
-        let all = seen.checks.iter().filter(|c| c.passed == passed);
-        all.map(|c| &*c.name).collect()
     };
     let required = match required {
         Ok(required) => required,
@@ -608,16 +832,23 @@ fn checks(seen: &Request, required: Result<hub::Required, String>) -> Option<Sta
             ))))
         }
     };
-    if required.queue {
-        return Some(says(held(
-            "main merges with a queue, which this app does not know",
-        )));
+    let asks = if required.queue {
+        "main merges with a queue, which this app does not know"
+    } else if required.checks.is_empty() {
+        "main asks for no check, so nothing says that it may be merged"
+    } else if required.strict.is_empty() {
+        "main does not ask that a branch has its newest state, so it could move unseen"
+    } else {
+        ""
+    };
+    if !asks.is_empty() {
+        return Some(says(held(asks)));
     }
-    if required.checks.is_empty() {
-        return Some(says(held(
-            "main asks for no check, so nothing says that it may be merged",
-        )));
-    }
+    let names = |all: Vec<&str>| all.join(", ");
+    let of = |passed: Passed| -> Vec<&str> {
+        let all = seen.checks.iter().filter(|c| c.passed == passed);
+        all.map(|c| &*c.name).collect()
+    };
     let failed = of(Passed::No);
     if !failed.is_empty() {
         return Some(stops(format!("a check did not pass: {}", names(failed))));
@@ -628,16 +859,22 @@ fn checks(seen: &Request, required: Result<hub::Required, String>) -> Option<Sta
     if !seen.all {
         return Some(says(held("it has more checks than this app can read")));
     }
-    let there = |(name, app): &&(String, Option<u64>)| {
-        let is = |c: &&Check| c.name == *name && (app.is_none() || c.app == *app);
-        !seen.checks.iter().any(|c| is(&c))
-    };
-    let missing: Vec<&str> = required
-        .checks
-        .iter()
-        .filter(there)
-        .map(|(n, _)| &**n)
-        .collect();
+    let (mut missing, mut skipped) = (vec![], vec![]);
+    let asked = required.checks.iter().map(|(name, app)| (&**name, *app));
+    for (name, app) in [(OK.0, Some(OK.1))].into_iter().chain(asked) {
+        let is = |c: &&Check| c.name == name && (app.is_none() || c.app == app);
+        let mut runs = seen.checks.iter().filter(is).peekable();
+        if runs.peek().is_none() && !missing.contains(&name) {
+            missing.push(name);
+        }
+        if runs.any(|c| c.passed == Passed::Skipped) && !skipped.contains(&name) {
+            skipped.push(name);
+        }
+    }
+    if !skipped.is_empty() {
+        let why = format!("a check was skipped that must pass: {}", names(skipped));
+        return Some(stops(why));
+    }
     if !missing.is_empty() {
         return Some(says(waits(format!(
             "{} has not started yet",
@@ -648,5 +885,15 @@ fn checks(seen: &Request, required: Result<hub::Required, String>) -> Option<Sta
     if !running.is_empty() {
         return Some(says(waits(format!("waiting for {}", names(running)))));
     }
-    None
+    if let Some(stage) = held_by_somebody(seen) {
+        return Some(stage);
+    }
+    match &*seen.status {
+        "CLEAN" => None,
+        "BLOCKED" => Some(held(
+            "a rule of the repository holds it: GitHub says which on its page",
+        )),
+        "DIRTY" => Some(ends("it conflicts with main now: publish it again")),
+        _ => Some(waits("GitHub is working out whether it can be merged")),
+    }
 }

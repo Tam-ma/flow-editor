@@ -4,7 +4,7 @@
 use super::agent::{Question, Reviewer};
 use super::check::sha256;
 use super::shell::{hidden, End, Shell};
-use super::Flow;
+use super::{strict, Flow};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -27,7 +27,6 @@ pub enum Severity {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Finding {
     pub file: String,
     /// Where in the file, as a JSON pointer.
@@ -60,8 +59,13 @@ pub struct Review {
     pub agent: Option<String>,
     pub name: Option<String>,
     pub model: Option<String>,
+    /// The agent has personal instructions of the person's, which no option of it leaves out. That
+    /// there are some is all that is known of them here.
+    pub personal: bool,
     /// Why there is no review that counts. The others are empty then.
     pub why: Option<String>,
+    /// What the agent itself said when it failed, as it is: only for this window.
+    pub details: Vec<String>,
     /// What was reviewed.
     pub files: Vec<FileHash>,
     /// What is to be answered, or only to be known.
@@ -249,21 +253,63 @@ fn schema() -> Value {
     })
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+/// An object with these names, all of them and no others.
+fn object<'a, const N: usize>(value: &'a Value, names: [&str; N]) -> Option<[&'a Value; N]> {
+    let all = value.as_object().filter(|o| o.len() == N)?;
+    let mut out = [&Value::Null; N];
+    for (to, name) in out.iter_mut().zip(names) {
+        *to = all.get(name)?;
+    }
+    Some(out)
+}
+
 struct Answer {
     files: Vec<String>,
     findings: Vec<Finding>,
 }
 
+impl Answer {
+    /// Read by hand: serde also takes a list for an object, and what is left out for null.
+    fn read(answer: &str) -> Option<Answer> {
+        let answer = strict::json(answer)?;
+        let [files, findings] = object(&answer, ["files", "findings"])?;
+        let text = |v: &Value| v.as_str().map(str::to_owned);
+        let finding = |v: &Value| {
+            let names = ["file", "pointer", "severity", "message", "change"];
+            let [file, pointer, severity, message, change] = object(v, names)?;
+            Some(Finding {
+                file: text(file)?,
+                pointer: match pointer {
+                    Value::Null => None,
+                    pointer => Some(text(pointer)?),
+                },
+                severity: match severity.as_str()? {
+                    "must_fix" => Severity::MustFix,
+                    "note" => Severity::Note,
+                    _ => return None,
+                },
+                message: text(message)?,
+                change: text(change)?,
+            })
+        };
+        Some(Answer {
+            files: files.as_array()?.iter().map(text).collect::<Option<_>>()?,
+            findings: findings
+                .as_array()?
+                .iter()
+                .map(finding)
+                .collect::<Option<_>>()?,
+        })
+    }
+}
+
 /// The findings in an answer, when all of it is as asked. Anything else is no review: it is never
 /// taken for one that found nothing.
-fn read(answer: Value, flows: &[Flow]) -> Result<Vec<Finding>, String> {
-    let answer: Answer = serde_json::from_value(answer)
-        .map_err(|_| "its answer has not the form that was asked for")?;
+fn read(answer: &str, flows: &[Flow]) -> Result<Vec<Finding>, String> {
+    let answer = Answer::read(answer).ok_or("its answer has not the form that was asked for")?;
     let given: BTreeMap<&str, &Flow> = flows.iter().map(|f| (&*f.chosen.file, f)).collect();
     let said: BTreeSet<&str> = answer.files.iter().map(|f| &**f).collect();
-    if !said.iter().eq(given.keys()) {
+    if answer.files.len() != given.len() || !said.iter().eq(given.keys()) {
         return Err("it did not read the files it was given, or read others".into());
     }
     if answer.findings.len() > FINDINGS {
@@ -296,64 +342,79 @@ fn is_there(text: &str, pointer: &str) -> bool {
     serde_json::from_str::<Value>(text).is_ok_and(|doc| doc.pointer(pointer).is_some())
 }
 
-/// What the reviews of one branch found so far, for as long as the app is open.
-#[derive(Debug, Clone, Default)]
-pub struct Past {
-    /// What must be fixed, with the hash of the file it was found in.
-    open: Vec<(Finding, String)>,
-    fixed: Vec<Finding>,
+/// One that must be fixed, and the contents of its file in which a review has found it.
+#[derive(Debug)]
+struct Old {
+    finding: Finding,
+    hashes: BTreeSet<String>,
+    /// A review of other contents no longer found it.
+    fixed: bool,
 }
 
+/// What the reviews have found so far that must be fixed, for as long as the app is open: by its
+/// file, whatever the file was published with and under which name.
+#[derive(Debug, Default)]
+pub struct Past(Vec<Old>);
+
 impl Past {
-    /// Takes in a new review, and gives it with what is left of those before. What was found in the
-    /// very same file stays, whatever a later answer says; and only a review can tell that a
-    /// changed file no longer has it.
+    /// Takes in a new review, and gives it with what is left of those before. What must be fixed in
+    /// a file stays with the contents it was found in, whatever a later answer says; and only a
+    /// review can tell that a changed file no longer has it.
     pub(super) fn with(&mut self, mut review: Review, flows: &[Flow]) -> Review {
-        let now: BTreeMap<&str, &str> = review
-            .files
+        let files = review.files.iter();
+        let now: BTreeMap<String, String> =
+            files.map(|f| (f.path.clone(), f.sha256.clone())).collect();
+        let must = |f: &&Found| f.finding.severity == Severity::MustFix;
+        // Each takes the place of one that was found at the same place, and of no more.
+        let mut new: Vec<Finding> = review
+            .findings
             .iter()
-            .map(|f| (&*f.path, &*f.sha256))
+            .filter(must)
+            .map(|f| f.finding.clone())
             .collect();
-        let again = |f: &Finding| {
-            let same = |g: &Found| (&g.finding.file, &g.finding.pointer) == (&f.file, &f.pointer);
-            review.findings.iter().any(same)
+        let found = |finding: &Finding| Found {
+            finding: finding.clone(),
+            earlier: true,
         };
-        let (mut stay, mut fixed) = (vec![], std::mem::take(&mut self.fixed));
-        for (mut f, hash) in std::mem::take(&mut self.open) {
-            let Some(at) = now.get(&*f.file) else {
+        for old in &mut self.0 {
+            let Some(hash) = now.get(&old.finding.file) else {
                 // It is not published this time.
                 continue;
             };
-            if again(&f) {
+            let place =
+                |f: &Finding| (&f.file, &f.pointer) == (&old.finding.file, &old.finding.pointer);
+            if let Some(i) = new.iter().position(place) {
+                old.finding = new.remove(i);
+                old.hashes.insert(hash.clone());
+                old.fixed = false;
                 continue;
             }
-            if review.why.is_none() && **at != *hash {
-                fixed.push(f);
+            if old.hashes.contains(hash) {
+                old.fixed = false;
+            } else if review.why.is_none() {
+                old.fixed = true;
+            }
+            if old.fixed {
+                review.fixed.push(found(&old.finding));
                 continue;
             }
-            let flow = flows.iter().find(|x| x.chosen.file == f.file);
+            let mut left = found(&old.finding);
+            let flow = flows.iter().find(|x| x.chosen.file == old.finding.file);
             let there = |p: &String| flow.is_some_and(|x| is_there(&x.chosen.text, p));
-            f.pointer = f.pointer.filter(there);
-            stay.push((f, hash));
+            left.finding.pointer = left.finding.pointer.filter(there);
+            review.findings.push(left);
         }
-        fixed.retain(|f| now.contains_key(&*f.file) && !again(f));
-        self.open = review
-            .findings
-            .iter()
-            .filter(|f| f.finding.severity == Severity::MustFix)
-            .map(|f| (f.finding.clone(), now[&*f.finding.file].to_owned()))
-            .chain(stay.iter().cloned())
-            .collect();
-        self.fixed = fixed;
-        let found = |finding: Finding| Found {
+        self.0.extend(new.into_iter().map(|finding| Old {
+            hashes: [now[&finding.file].clone()].into(),
+            fixed: false,
             finding,
-            earlier: true,
-        };
+        }));
         review
-            .findings
-            .extend(stay.into_iter().map(|(f, _)| found(f)));
-        review.fixed = self.fixed.iter().cloned().map(found).collect();
-        review
+    }
+
+    /// The person has said why each of these is as it is, and they are sent.
+    pub(super) fn forget(&mut self, files: &[String]) {
+        self.0.retain(|old| !files.contains(&old.finding.file));
     }
 }
 
@@ -377,6 +438,7 @@ pub(super) fn review(
     let mut now = None;
     let made = (|| -> Result<Review, End> {
         let reviewer = Reviewer::find(shell, finder, wanted)?;
+        let personal = reviewer.personal;
         let about = about(flows, before, reference)
             .ok_or("it is too much text for a review by an agent")?;
         let asked = now.insert(Asked {
@@ -384,7 +446,10 @@ pub(super) fn review(
             about,
         });
         if let Some((_, review)) = last.as_ref().filter(|(a, _)| a == asked) {
-            return Ok(review.clone());
+            return Ok(Review {
+                personal,
+                ..review.clone()
+            });
         }
         let question = Question {
             instructions: INSTRUCTIONS,
@@ -392,13 +457,15 @@ pub(super) fn review(
             schema: &schema(),
         };
         let heard = reviewer.ask(shell, &question)?;
-        let findings = read(heard.answer, flows)
+        let findings = read(&heard.answer, flows)
             .map_err(|why| format!("the review of {} cannot be used: {why}", reviewer.name))?;
         Ok(Review {
             agent: Some(reviewer.id().into()),
             name: Some(reviewer.name.clone()),
             model: Some(plain(&heard.model)),
+            personal,
             why: None,
+            details: vec![],
             files: hashes(flows),
             findings: findings
                 .into_iter()
@@ -419,7 +486,10 @@ pub(super) fn review(
             Ok(review)
         }
         Err(End::Cancelled) => Err(End::Cancelled),
-        Err(End::Failed(f)) => Ok(Review::none(plain(&f.message), flows)),
+        Err(End::Failed(f)) => Ok(Review {
+            details: f.log,
+            ..Review::none(plain(&f.message), flows)
+        }),
     }
 }
 

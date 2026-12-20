@@ -68,6 +68,7 @@ def fail(message, code=1):
 if args[:2] == ["api", "user"]:
     if (home / "signed-out").exists():
         fail("To get started with GitHub CLI, please run:  gh auth login", 4)
+    pause()
     login = read("login", "someone")
     print(json.dumps({"login": login, "id": 1 if login == "someone" else 2}))
 elif args[:2] == ["api", REPO]:

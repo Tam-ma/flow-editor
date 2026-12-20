@@ -189,7 +189,7 @@ describe("a merge", () => {
   it("is followed until it is there, also after the window was closed", async () => {
     const { host, s } = await opened([waiting, waiting, { stage: "merging" }]);
     expect(s.getMerges()).toMatchObject([{ pull: 7, stage: "waiting" }]);
-    host.stages.push({ stage: "merged", commit: "c".repeat(40) });
+    host.stages.push({ stage: "merged", merged: "c".repeat(40) });
     // Another editor, with the same records.
     const next = new PublishSession(host);
     const { result, unmount } = renderHook(() => useMerges(next));

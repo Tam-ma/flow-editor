@@ -161,7 +161,7 @@ pub struct Run<'a> {
     pub at_most: Duration,
     /// Is told each line the program writes for a person.
     pub line: &'a dyn Fn(&str),
-    /// How much it may answer, in bytes.
+    /// How much it may write, in bytes: for a person or a program.
     pub most: usize,
     /// A file that it reads on stdin.
     pub input: Option<&'a Path>,
@@ -301,21 +301,24 @@ impl Shell {
 
     fn follow(&self, process: &Process, name: &str, run: &Run) -> Result<Said, End> {
         let until = Instant::now() + run.at_most;
-        let mut said = Said::default();
+        let (mut said, mut wrote) = (Said::default(), 0);
         loop {
             if self.stop.asked() {
                 process.stop();
                 return Err(End::Cancelled);
             }
             for o in process.read(Duration::from_millis(100)) {
+                if let Output::Line { text } | Output::Stderr { text } = &o {
+                    wrote += text.len() + 1;
+                    if wrote > run.most {
+                        process.stop();
+                        return Err(format!("{name} wrote more than was expected").into());
+                    }
+                }
                 match o {
                     Output::Line { text } => {
                         said.out.push_str(&text);
                         said.out.push('\n');
-                        if said.out.len() > run.most {
-                            process.stop();
-                            return Err(format!("{name} wrote more than was expected").into());
-                        }
                     }
                     Output::Stderr { text } => {
                         // Kept and shown without any sign-in.
@@ -331,7 +334,8 @@ impl Shell {
                         return Ok(said);
                     }
                     Output::Cut { .. } | Output::Note { .. } => {
-                        return Err(format!("{name} wrote more than was expected").into())
+                        process.stop();
+                        return Err(format!("{name} wrote more than was expected").into());
                     }
                 }
             }

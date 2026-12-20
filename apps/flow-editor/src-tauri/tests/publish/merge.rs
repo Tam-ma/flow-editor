@@ -299,6 +299,7 @@ fn goes_on_in_the_next_editor_from_a_note_without_any_flow_text() {
         .unwrap()
         .flatten()
         .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
         .collect();
     let [note] = &files[..] else {
         panic!("{files:?}")

@@ -20,7 +20,10 @@ export interface PublishRequest {
   flows: ChosenVersion[];
   /** The agent to review with, from now on; else the one chosen before, or the first ready one. */
   agent?: string;
-  /** What a review needs to judge them, each with its name: the schema, the catalog. */
+  /**
+   * What a review needs to judge them, each with its name: the schema, and what they name of the
+   * catalog.
+   */
   reference: [name: string, text: string][];
 }
 
@@ -44,6 +47,11 @@ export interface ReviewAgent {
   why: string | null;
   /** It is the one that the person chose. */
   chosen: boolean;
+  /**
+   * It will also have personal instructions of the person's, from a file that no option of it leaves
+   * out. They are told so; what is in it is not read.
+   */
+  personal: boolean;
 }
 
 /** A file, by its contents. */
@@ -70,8 +78,12 @@ export interface PublishReview {
   agent: string | null;
   name: string | null;
   model: string | null;
+  /** The agent had personal instructions of the person's as well. */
+  personal: boolean;
   /** Why there is no review that counts; null when there is one. */
   why: string | null;
+  /** What the agent itself said when it failed. It may quote anything: only to be shown here. */
+  details: string[];
   /** What was reviewed. */
   files: FileHash[];
   findings: ReviewFinding[];
@@ -109,6 +121,8 @@ export interface PublishPlan {
   title: string;
   body: string;
   files: string[];
+  /** The folder of `flows.json` of each. */
+  folders: string[];
   checks: ProductCheck[];
   review: PublishReview;
   /** The version of each flow that `main` has before this one. */
@@ -118,6 +132,11 @@ export interface PublishPlan {
   moved: boolean;
   /** The branch is there already, and only the pull request is to be opened. */
   pushed: boolean;
+  /**
+   * Why nothing more is known of what was left than its commit: its note cannot be used. It can
+   * only be removed, which leaves GitHub as it is.
+   */
+  broken: string | null;
 }
 
 export interface PublishReport {
@@ -152,7 +171,8 @@ export type PublishState =
 /** A check of a pull request on GitHub. */
 export interface PullCheck {
   name: string;
-  passed: "yes" | "no" | "not-yet";
+  /** Skipped when it did not run, or says neither yes nor no. */
+  passed: "yes" | "no" | "not-yet" | "skipped";
   url: string | null;
 }
 
@@ -167,7 +187,8 @@ export type MergeStage =
     }
   /** GitHub is being told: from here on it cannot be stopped. */
   | { stage: "merging" }
-  | { stage: "merged"; commit: string }
+  /** With the commit on `main`. */
+  | { stage: "merged"; merged: string }
   /** With `again` it can go on as it is, else it is to be published again. */
   | { stage: "stopped"; why: string; again: boolean };
 

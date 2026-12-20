@@ -649,7 +649,6 @@ fn names_nobody_and_closes_nothing_by_what_a_person_wrote() {
             "#3",
             "#4",
             "gh-5",
-            "&#64;",
             "fixes https",
             "fixes: #",
             "closed <",

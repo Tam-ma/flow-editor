@@ -246,8 +246,40 @@ impl Finder {
         })
     }
 
+    /// A program that npm has installed on Windows, where it is only a `.cmd`: not that one, since
+    /// `cmd.exe` would read the arguments its own way, but what it starts.
+    fn behind(&self, shim: &Path) -> Option<Tool> {
+        let program = started_by(&fs::read_to_string(shim).ok()?, shim.parent()?)?;
+        if !program.is_file() {
+            return None;
+        }
+        let kind = program.extension()?.to_str()?.to_ascii_lowercase();
+        let first = vec![program.clone().into_os_string()];
+        match &*kind {
+            "exe" => Some(Tool {
+                program,
+                first: vec![],
+            }),
+            "js" | "cjs" | "mjs" => {
+                // As the `.cmd` does it: the Node beside it, or else the first there is.
+                let node = format!("node{}", std::env::consts::EXE_SUFFIX);
+                let beside = shim.parent()?.join(&node);
+                let all = self.dirs.iter().map(|d| d.join(&node));
+                let program = [beside].into_iter().chain(all).find(|p| is_program(p))?;
+                Some(Tool { program, first })
+            }
+            _ => None,
+        }
+    }
+
     fn candidates(&self, need: Need) -> Vec<Tool> {
         let mut out = vec![];
+        if cfg!(windows) && matches!(need, Need::Claude | Need::Codex) {
+            for (name, _) in need.names() {
+                let shims = self.dirs.iter().map(|d| d.join(format!("{name}.cmd")));
+                out.extend(shims.filter_map(|s| self.behind(&s)));
+            }
+        }
         for (name, first) in need.names() {
             let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
             for dir in &self.dirs {
@@ -262,6 +294,23 @@ impl Finder {
         }
         out
     }
+}
+
+/// What a `.cmd` of npm starts with all the arguments it gets: the last thing on its line before
+/// them, `"%dp0%\node_modules\…\x.js" %*`. Its folder is `%dp0%` or `%~dp0`.
+fn started_by(text: &str, dir: &Path) -> Option<PathBuf> {
+    let mut all = text.lines().filter_map(|line| {
+        let line = line.trim_end().strip_suffix("%*")?.trim_end();
+        let path = line.strip_suffix('"')?.rsplit_once('"')?.1;
+        let path = ["%dp0%", "%~dp0"]
+            .iter()
+            .find_map(|d| path.strip_prefix(d))?;
+        let path = path.trim_start_matches('\\');
+        // What `cmd.exe` would still have to fill in is nothing to start.
+        (!path.contains('%')).then(|| path.split('\\').fold(dir.to_owned(), |at, p| at.join(p)))
+    });
+    let first = all.next()?;
+    all.all(|other| other == first).then_some(first)
 }
 
 fn is_program(file: &Path) -> bool {
@@ -353,6 +402,8 @@ fn usual() -> Vec<PathBuf> {
             .map(|d| local.join(d)),
         );
     }
+    // Where npm puts what it installs for all projects.
+    dirs.extend(var("APPDATA").map(|d| d.join("npm")));
     if let Some(home) = var("USERPROFILE") {
         dirs.extend(
             [".cargo\\bin", ".dotnet", ".local\\bin", "scoop\\shims"].map(|d| home.join(d)),
@@ -488,6 +539,96 @@ mod tests {
         assert!(!codex("--output-schema --ephemeral") && !codex(all));
         let old_git = |_: &Tool, _: &[&str]| Some("git version 2.25.1".to_owned());
         assert!(finder.find(&[Need::Git], &old_git).is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// As npm writes it, for a program with a Node entry.
+    const SHIM: &str = "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\n\
+        SETLOCAL\r\nCALL :find_dp0\r\n\r\nIF EXIST \"%dp0%\\node.exe\" (\r\n  SET \"_prog=%dp0%\\node.exe\"\r\n\
+        ) ELSE (\r\n  SET \"_prog=node\"\r\n  SET PATHEXT=%PATHEXT:;.JS;=;%\r\n)\r\n\r\nendLocal & goto \
+        #_undefined_# 2>NUL || title %COMSPEC% & \"%_prog%\"  \
+        \"%dp0%\\node_modules\\@made\\up\\bin\\codex.js\" %*\r\n";
+
+    #[test]
+    fn starts_what_is_behind_a_cmd_of_npm_and_never_the_cmd() {
+        let root = std::env::temp_dir().join(format!("flow-editor-npm-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (npm, node) = (root.join("npm"), root.join("node"));
+        let bin = npm.join("node_modules/@made/up/bin");
+        fs::create_dir_all(&bin).unwrap();
+        let shim = npm.join("codex.cmd");
+        fs::write(&shim, SHIM).unwrap();
+        let finder = Finder {
+            dirs: vec![npm.clone(), node.clone()],
+            given: HashMap::new(),
+        };
+        // Not before the entry is there, and a Node to start it with.
+        assert_eq!(finder.behind(&shim), None);
+        fs::write(bin.join("codex.js"), "").unwrap();
+        assert_eq!(finder.behind(&shim), None);
+        program(&node, "node");
+        let name = format!("node{}", std::env::consts::EXE_SUFFIX);
+        let entry = npm
+            .join("node_modules")
+            .join("@made")
+            .join("up")
+            .join("bin");
+        let entry = entry.join("codex.js").into_os_string();
+        let tool = |dir: &Path| Tool {
+            program: dir.join(&name),
+            first: vec![entry.clone()],
+        };
+        assert_eq!(finder.behind(&shim), Some(tool(&node)));
+        // The one beside it comes first, as for the `.cmd`.
+        program(&npm, "node");
+        assert_eq!(finder.behind(&shim), Some(tool(&npm)));
+        // Or it starts a program at once.
+        let native = r#"@"%~dp0\node_modules\@made\up\bin\claude.exe"   %*"#;
+        fs::write(bin.join("claude.exe"), "").unwrap();
+        fs::write(npm.join("claude.cmd"), native).unwrap();
+        let found = finder.behind(&npm.join("claude.cmd")).unwrap();
+        assert!(found.program.ends_with("claude.exe") && found.first.is_empty());
+        // Anything else is not guessed at.
+        for other in [
+            "node codex.js %*",
+            "\"%dp0%\\%x%.js\" %*",
+            "\"C:\\x.js\" %*",
+            "\"%dp0%\\a.js\" %*\n\"%dp0%\\b.js\" %*",
+            "",
+        ] {
+            assert_eq!(started_by(other, &npm), None, "{other}");
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// The real thing: an argument arrives as it was given, also one that `cmd.exe` would read.
+    #[cfg(windows)]
+    #[test]
+    fn gives_an_agent_of_npm_its_arguments_as_they_are() {
+        let root = std::env::temp_dir().join(format!("flow-editor-cmd-{}", std::process::id()));
+        let bin = root
+            .join("node_modules")
+            .join("@made")
+            .join("up")
+            .join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        fs::write(root.join("codex.cmd"), SHIM).unwrap();
+        let help = Need::Codex;
+        let says =
+            "console.log(process.argv.slice(2).join('\\n') + '\\n--output-schema --ephemeral \
+            --ignore-user-config --ignore-rules --no-subagents --disable --sandbox')";
+        fs::write(bin.join("codex.js"), says).unwrap();
+        let mut finder = Finder::system();
+        finder.dirs.insert(0, root.clone());
+        let ask = |t: &Tool, args: &[&str]| {
+            let mut cmd = std::process::Command::new(&t.program);
+            let out = cmd.args(&t.first).args(args).output().ok()?;
+            Some(String::from_utf8_lossy(&out.stdout).into_owned())
+        };
+        let found = finder.find(&[help], &ask).unwrap();
+        let odd = "a \"b\" & echo %PATH% ^ | x";
+        let said = ask(found.get(help), &[odd]).unwrap();
+        assert_eq!(said.lines().next(), Some(odd));
         let _ = fs::remove_dir_all(&root);
     }
 

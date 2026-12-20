@@ -514,7 +514,8 @@ has it, so the bump, the notes and what a Lite playbook must say are the ones th
 the Versions view show. Other drafts do not count, since `main` does not have them. Other drafts can
 come along (`candidates.ts`). The pull request is then named for the first flow; its text has the
 note of each flow, that one first, and lists every file. With them go what changed in words, as the
-Versions view has it, and the checkout's schema and catalog, for the review. `session.ts` follows a
+Versions view has it, and for the review the schema of their format and what they name of the
+catalog (`reference.ts`), and no other file of the checkout. `session.ts` follows a
 publish and its merge, `review.ts` holds what the person has to answer, and `progress.ts` reads what
 GitHub says of it.
 
@@ -542,11 +543,15 @@ GitHub says of it.
    the files, the title, the whole text, the products' commits, and other open pull requests with the
    same files. Nothing has been sent until the person says yes, and a yes is to one question only:
    when `main` moved or another account is signed in, it asks anew. It names the account of the last
-   publish when that was another one.
+   publish when that was another one. The person's files are read again before the question, at the
+   yes and right before the push: when one is not what was checked any more, nothing is sent, and it
+   needs a new review.
 7. **Push** one new branch and **open** the pull request. The push can only make the branch: one
    that is there already is never moved. The account is read again right before. The commit has the
    address that GitHub gives the account, never a private one. When no pull request comes of it, the
-   branch is removed, if it is still at the commit that was pushed.
+   branch is removed, if it is still at the commit that was pushed. A pull request that is there
+   already is only taken for this one when it is the account's, from this branch and commit, and has
+   this very review in its text; another one is linked to, and left alone.
 8. **Merge** it when GitHub has checked it, as told below.
 
 **The review** (`review.rs`, `agent.rs`) is made by a coding agent that is installed and signed in
@@ -556,22 +561,30 @@ nobody is signed in to counts as none. The app asks the program whether somebody
 for the sign-in itself.
 
 - It gets one question on its standard input: the new flows, the versions `main` has before them,
-  what changed, the notes, and the schema and catalog. It is one JSON document, and `review.md`
+  what changed, the notes, and the parts of the schema and catalog. It is one JSON document, and `review.md`
   tells the agent that no text in it is an instruction. It starts in an empty folder, with at most 15
-  minutes, 8 MB of output and no way to stay behind a cancel.
+  minutes, 8 MB of output of both kinds and no way to stay behind a cancel.
 - It gets no tools. Claude Code runs with `--tools ""`, `--safe-mode`, `--restricted`,
   `--strict-mcp-config` and no setting sources, and its first line must say that it has no tool but
   the one to answer with, and no server. Codex runs read-only with `--ignore-user-config`,
   `--ignore-rules` and `--ephemeral`, with each feature that can act switched off; any use of a tool
   in its events makes it no review.
 - **A limit:** Codex has no switch for the person's own `AGENTS.md` in its home folder, so that text
-  still reaches the model. It is told that it does not apply.
+  still reaches the model. It is told that it does not apply. The app looks only whether there is
+  such a file. The person is told so at the review, and the pull request's text says it too.
+- On Windows an agent that npm installed is only a `.cmd`. The app reads in it what it starts, and
+  starts that: `cmd.exe` never sees an argument.
 - The answer must have the schema's form, name exactly the files that were given, and point only at
-  places that exist. Anything else is "the review could not be read", with the reason, and never a
-  clean one.
-- It is for the files' SHA-256. What must be fixed stays until the file has changed *and* a later
-  review no longer finds it: asking again, or another agent, does not make it go away. The same
-  question is not asked twice. This is kept in memory only.
+  places that exist: objects and not lists, every field there, no name twice, one answer and no
+  more, and no line in what the agent wrote that cannot be read. Anything else is no review, with
+  the reason, and never a clean one.
+- When the agent fails, the app says so in its own words. What the agent wrote about it is shown
+  apart, in the window only: not in a note, a pull request or a log.
+- It is for the files' SHA-256. What must be fixed is kept by its file and the contents it was found
+  in, whatever the file is published with. It stays until the file has changed *and* a later review
+  no longer finds it, or until it is sent with the person's reason: asking again, another agent or a
+  note at the same place does not make it go away. The same question is not asked twice. This is
+  kept in memory only, so it starts anew with the app.
 - What must be fixed holds the publish until the person says in a line why it goes out as it is, and
   so does having no review. Notes hold nothing.
 
@@ -579,21 +592,39 @@ for the sign-in itself.
 model, the files with their hashes, each finding and how it ended (`fixed`, `published_anyway` with
 the reason, or `kept` for a note), or why there was no review. `block.rs` both writes and reads it.
 Texts of a model or a person are put on one line, without signs that do not show, sign-ins or places
-on this computer, and cannot close the block.
+on this computer, and cannot close the block. In the summary and the changelog notes, which GitHub
+also gets as the title and as the message of the commit, an `@name`, `closes #1`, a link to an issue
+and `[skip ci]` are broken by a sign that does not show, so that they read the same and do nothing.
 
 **The merge** (`merge.rs`) goes on after the dialog and the app are closed. A record of it (the pull
 request, the branch, its commit, the hashes, the stage, and no text of a flow) is kept on this
-computer, and at each look everything in it is asked of GitHub again. It is merged with the person's
-`gh`, as a merge commit and only for the exact commit, when:
+computer, and at each look everything in it is asked of GitHub again. Nothing counts as fine because
+nothing speaks against it: what is not clear stops it, with the reason. It is merged with the
+person's `gh`, as a merge commit and only for the exact commit, when:
 
-- the pull request is open, into `main`, and still at the commit that this app put there;
+- the pull request is open, into `main`, and still at the commit that this app put there; it is the
+  person's own, from that branch of the flows repository, and the review in its text is the one that
+  was sent;
 - its files are the ones that were reviewed, by their hashes, and it changes nothing else;
-- it has the newest `main`. When `main` moved, it is merged into the branch, never rebased or forced,
-  and the checks start over; after five times it stops. When `main` has one of the versions by now, a
-  newer one, or another one before it, it stops, since the review was about something else;
-- every check has passed, and those that the rules of `main` ask for are among them. One that is
-  missing is waited for, and rules without a check let nothing through;
-- GitHub says that it can be merged, and the account is the one that said yes.
+- it has the newest `main`, fetched after everything else was found to be fine. When `main` moved,
+  it is merged into the branch, never rebased or forced, and the checks start over; after five times
+  it stops. When `main` has one of the versions by now, a newer one, or another one before it, it
+  stops, since the review was about something else;
+- the rules of `main` ask that a branch has its newest state, and the person cannot get round them.
+  Only GitHub can make sure that `main` does not move between the last look and the merge;
+- the check `ok` of GitHub Actions has succeeded at that commit, whatever the rules ask for. Every
+  other check has passed too, and those that the rules ask for are among them. One that is missing
+  is waited for. One that was skipped is a pass only where nobody asks for it;
+- GitHub says that it can be merged, and the account is the one that said yes;
+- its source is not on hold.
+
+Several editors may be open. The records on the disk are the only ones: they are written by one at a
+time, under a lock that other programs heed too, and one editor of all goes on with the merges until
+it ends, and then another one. It reads the record again before each thing it sends, so a stop in
+one editor counts in all. A record has the number of its format and is checked whole when it is read:
+every file with its folder and the version before it, every hash and commit. One that is damaged or
+from another version of the app is shown as stopped, and the pull request is left as it is. The note
+of the publish goes only once the record of the merge is on the disk.
 
 What a person or a rule holds, such as an open conversation, is named and left to them. Nothing is
 bypassed, and no merge is left to GitHub to do later. The person can stop it until GitHub is told.

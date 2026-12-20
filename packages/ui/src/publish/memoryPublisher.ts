@@ -27,7 +27,9 @@ export const cleanReview = (agent: "claude" | "codex" = "claude"): PublishReview
   agent,
   name: agent === "claude" ? "Claude Code 1.2.3" : "Codex 1.2.3",
   model: "made-up-1",
+  personal: false,
   why: null,
+  details: [],
   files: [],
   findings: [],
   fixed: [],
@@ -60,8 +62,8 @@ export class MemoryPublisher implements PublishHost {
   /** What the next question says of the review. */
   found: PublishReview = cleanReview();
   reviewers: ReviewAgent[] = [
-    { id: "claude", name: "Claude Code", why: null, chosen: false },
-    { id: "codex", name: "Codex", why: null, chosen: false },
+    { id: "claude", name: "Claude Code", why: null, chosen: false, personal: false },
+    { id: "codex", name: "Codex", why: null, chosen: false, personal: false },
   ];
   /** What the last yes said of the review. */
   answers: ReviewAnswers | null = null;
@@ -111,6 +113,7 @@ export class MemoryPublisher implements PublishHost {
         ? `${first?.note}\n\n## Files\n\n${request.flows.map((f) => `- \`${f.file}\`\n`).join("")}${rest.map((f) => `\n### \`${f.file}\`\n\n${f.note}\n`).join("")}`
         : `${first?.note}\n\nFile: \`${first?.file}\`\n`,
       files: request.flows.map((f) => f.file),
+      folders: request.flows.map(() => folder),
       checks: ["released", "main"].map((product) => ({
         source: folder,
         repository: "Tam-ma/sample",
@@ -123,6 +126,7 @@ export class MemoryPublisher implements PublishHost {
       others: this.others,
       moved,
       pushed: false,
+      broken: null,
     };
   }
 

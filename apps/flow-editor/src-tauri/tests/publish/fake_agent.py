@@ -1,8 +1,8 @@
 """A stand-in for the coding agents: `claude` or `codex`, by its second argument. No model is asked.
 
 It answers what is in `answer`, or that it read every file and found nothing. An answer of one word does something
-else: SLOW starts a child and takes a minute, TOOL uses a tool first, MUCH writes without an end and SHOUT does so
-for a person, NONE ends without an answer, NOISE writes a line that is no event, TWICE answers twice, EXIT fails after
+else: SLOW starts a child and takes a minute, TOOL uses a tool first, MUCH writes without an end, SHOUT writes 9 MB
+for a person and then answers, NONE ends without an answer, NOISE writes a line that is no event, TWICE answers twice, EXIT fails after
 a good answer.
 """
 import json
@@ -65,8 +65,9 @@ else:
     if word == "MUCH":
         while True:
             say(type="assistant", text="x" * 100_000)
-    while word == "SHOUT":
+    for _ in range(90 if word == "SHOUT" else 0):
         print("x" * 100_000, file=sys.stderr, flush=True)
+        time.sleep(0.01)
     if word == "NOISE":
         print('{"type": "item.completed", "item": {"type": "tool_')
     if word == "EXIT":
