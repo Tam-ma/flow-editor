@@ -66,6 +66,30 @@ const note = () => screen.queryByTestId("note")?.textContent ?? "";
 const setTitle = (v: string) =>
   fireEvent.change(screen.getByLabelText("Title"), { target: { value: v } });
 
+describe("what came of a save", () => {
+  it("is kept for each flow: saving another flow leaves this one's failure, which names it", async () => {
+    const host = await start();
+    await openFlow("sample.repos.list");
+    setTitle("Changed");
+    host.failNext.writeFlow = new HostError("io", "the disk is full");
+    fireEvent.click(saveButton());
+    const failed = "Not saved, sample.repos.list 1.0.0: the disk is full";
+    await waitFor(() => expect(document.body.textContent).toContain(failed));
+    await openFlow("sample.review");
+    setTitle("Other");
+    fireEvent.click(saveButton());
+    await waitFor(() =>
+      expect(JSON.parse(host.files.get(`${FLOWS}/sample.review/1.2.0.json`)!).title).toBe("Other"),
+    );
+    await waitFor(() => expect(saveButton().disabled).toBe(true));
+    expect(document.body.textContent).toContain(failed);
+    // Saved at last, it says so in place of its failure.
+    await openFlow("sample.repos.list");
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(document.body.textContent).not.toContain(failed));
+  });
+});
+
 describe("saving", () => {
   it("keeps an edit made while the file is being written unsaved, and writes it next", async () => {
     const host = await start();
