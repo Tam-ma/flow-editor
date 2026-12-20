@@ -12,6 +12,7 @@ import {
   seed,
   setNext,
 } from "./flows.ts";
+import { RELEASE_SCENES } from "./release.ts";
 import { onlyThere, openSheet, openTidy, versionsPage } from "./versions.ts";
 
 /**
@@ -920,6 +921,7 @@ export const SCENES: Scene[] = [
       await versionsPage(page, "releases");
     },
   },
+  ...RELEASE_SCENES,
 ];
 
 /** The lists that a system draws itself when they open, and a page cannot be seen with open. */

@@ -63,6 +63,8 @@ import {
   sourceOf,
 } from "./sources.ts";
 import { EditorStore } from "./store.ts";
+import { useRelease } from "./updates/useRelease.ts";
+import { FirstRunNote, SettingsDialog, UpdateNote } from "./updates/views.tsx";
 import { useEditorState } from "./useStore.ts";
 import {
   contentOf,
@@ -384,7 +386,24 @@ export function App(props: {
 
   /** A dialog of the Versions view. */
   const [dialog, setDialog] = useState<ReactNode>(null);
-  const asking = question !== null || dupOpen || dialog !== null;
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const release = useRelease(
+    host.release,
+    () => {
+      const run = runs.getState();
+      return {
+        unsaved: [...sessions.current.values()]
+          .filter((s) => s.store.getState().dirty)
+          .map((s) => `${s.flowId} ${s.version}`),
+        running:
+          run.going !== null
+            ? (run.runs.find((r) => r.id === run.going)?.flowId ?? "a flow")
+            : null,
+      };
+    },
+    runs.subscribe,
+  );
+  const asking = question !== null || dupOpen || dialog !== null || settingsOpen || release.warning;
   useFocusBack(asking, "main");
   useFocusInView();
   const askSeq = useRef(0);
@@ -1477,6 +1496,7 @@ export function App(props: {
         onOpen={openFlow}
         mode={mode ?? "system"}
         onMode={pickMode}
+        onSettings={() => setSettingsOpen(true)}
         store={store}
         hidden={!panels.sidebar}
       />
@@ -1506,6 +1526,7 @@ export function App(props: {
           onPanel={togglePanel}
           noInspector={inVersions}
         />
+        {release.updates ? <UpdateNote updates={release.updates} /> : null}
         {contract?.errors.length ? (
           <div className="banner contract-error" role="alert" data-testid="contract-error">
             <strong>Contract error</strong>
@@ -1736,6 +1757,19 @@ export function App(props: {
         />
       ) : null}
       {dialog}
+      {settingsOpen ? (
+        <SettingsDialog
+          updates={release.updates}
+          onClose={() => setSettingsOpen(false)}
+          onWarning={() => {
+            setSettingsOpen(false);
+            release.showWarning();
+          }}
+        />
+      ) : null}
+      {release.warning && host.release ? (
+        <FirstRunNote system={host.release.system} onClose={release.closeWarning} />
+      ) : null}
       {question ? <QuestionDialog key={question.id} question={question} /> : null}
     </div>
   );

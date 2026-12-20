@@ -1,6 +1,7 @@
 import type { ContractFile, SourceId } from "@flow-editor/core";
 import type { RunnerHost } from "@flow-editor/runner";
 import { compareLiteVersions, parseLiteVersion } from "@flow-editor/source-lite";
+import type { ReleaseHost } from "./updates/model.ts";
 
 /** One version of a flow, as a file in the source's checkout. */
 export interface FlowVersionFile {
@@ -168,6 +169,8 @@ export interface Host {
   readonly kind: "memory" | "tauri";
   /** Runs flows, where their source has a runner. */
   readonly runner: RunnerHost;
+  /** Updates the editor itself; none where it cannot. */
+  readonly release?: ReleaseHost;
   /** The settings; the checkouts kept in them are the ones in use. */
   loadSettings(): Promise<Settings>;
   /** The folder as that checkout would be kept, if it is one; changes nothing. */

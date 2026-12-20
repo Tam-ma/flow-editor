@@ -87,6 +87,16 @@ Every screen, dialog and state at 1440×900, with made-up flows. Runs are simula
 - [versions-change-picked.png](versions-change-picked.png): Versions: one change is picked, and its step is selected in the graph.
 - [versions-pack-compare.png](versions-pack-compare.png): Versions: two versions of a whole pack.
 - [versions-releases-unknown.png](versions-releases-unknown.png): Versions: which releases run a flow is not known for this source.
+- [release-update-ready.png](release-update-ready.png): Updates: a new version is downloaded and ready; it installs on a restart.
+- [release-update-waiting-unsaved.png](release-update-waiting-unsaved.png): Updates: the restart waits for unsaved changes, and says so.
+- [release-update-waiting-publish.png](release-update-waiting-publish.png): Updates: the restart waits for a publish under way, and says so.
+- [release-update-failed.png](release-update-failed.png): Updates: a check that failed, in plain words, with the details behind a button.
+- [release-update-download-failed.png](release-update-download-failed.png): Updates: a download that did not match the editor's key, and was not installed.
+- [release-settings-about.png](release-settings-about.png): Settings › About: the version, and a check that found it is the newest.
+- [release-settings-ready.png](release-settings-ready.png): Settings › About: a new version is ready, with what is new in it.
+- [release-settings-failed.png](release-settings-failed.png): Settings › About: a check that failed, with its details open.
+- [release-first-run-macos.png](release-first-run-macos.png): The first time the installed editor opens on a Mac: what the warning was, and why.
+- [release-first-run-windows.png](release-first-run-windows.png): The first time the installed editor opens on Windows: what the warning was, and why.
 
 Not pictured:
 
