@@ -173,6 +173,12 @@ function RunnerNote(props: {
           {status.needs.map((n) => (
             <li key={n.what} data-testid="runner-need">
               {n.what}
+              {n.details ? (
+                <details className="need-details">
+                  <summary>Details</summary>
+                  <p className="mono">{n.details}</p>
+                </details>
+              ) : null}
               {n.commands?.length ? (
                 <>
                   {" "}

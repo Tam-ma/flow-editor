@@ -54,6 +54,7 @@ const NODE: (u32, u32) = (22, 12);
 pub const NODE_FILE: &str = if cfg!(windows) { "node.exe" } else { "node" };
 const NPX_FILE: &str = if cfg!(windows) { "npx.cmd" } else { "npx" };
 /// npm's npx, which the `npx` beside the editor's own Node runs.
+#[cfg(test)]
 const NPX_CLI: &str = "node_modules/npm/bin/npx-cli.js";
 
 /// What the page says when the editor's own runner cannot be used, with why, and nothing to build
@@ -91,35 +92,68 @@ pub struct Bundled {
     pub node: PathBuf,
 }
 
-/// What is wrong with the editor's own runner, `what`, with the one thing to do about it.
-pub fn again(what: String) -> Need {
-    Need::of(format!("{what} Install the editor again."))
+/// The parts of the runner that came with the editor, as `lite-bundle.json` lists them for the
+/// fetch and the installers' checks too: its program, and the files of its resources folder that
+/// every system has and those of each.
+#[derive(serde::Deserialize)]
+struct Parts {
+    program: String,
+    resources: Vec<String>,
+    unix: Vec<String>,
+    windows: Vec<String>,
+}
+
+fn parts() -> Parts {
+    serde_json::from_str(include_str!("../../../lite-bundle.json"))
+        .expect("lite-bundle.json lists the parts")
+}
+
+/// The files of the runner's resources folder on this system, by their place in it.
+pub fn resource_parts() -> Vec<String> {
+    let Parts {
+        mut resources,
+        unix,
+        windows,
+        ..
+    } = parts();
+    resources.extend(if cfg!(windows) { windows } else { unix });
+    resources
+}
+
+/// What is wrong with the editor's own runner, plainly, with the one thing to do about it.
+pub const PART_MISSING: &str = "Part of the editor is missing.";
+pub const PART_OF_ANOTHER_VERSION: &str = "Part of the editor is of another version.";
+pub const PART_DOES_NOT_START: &str = "Part of the editor does not start.";
+
+/// `what` is wrong with the editor's own runner, as one of the lines above, and `details` the
+/// paths and versions behind it.
+pub fn again(what: &str, details: String) -> Need {
+    Need {
+        details: Some(details),
+        ..Need::of(format!("{what} Install the editor again."))
+    }
 }
 
 /// The runner that came with the editor: its program beside the editor's, and the Worker it
-/// starts, its COMMIT and its Node in the editor's resources (`resources`). None when there is no
-/// program beside the editor, as in a build for development.
+/// starts, its COMMIT and its Node in the editor's resources (`resources`). None when neither is
+/// there, as in a build for development; a part missing is a broken install, not such a build.
 pub fn bundled(programs: &Path, resources: &Path) -> Option<Result<Bundled, Need>> {
-    let program = programs.join(format!("{PROGRAM}{}", std::env::consts::EXE_SUFFIX));
-    if !program.is_file() {
+    let program = programs.join(format!(
+        "{}{}",
+        parts().program,
+        std::env::consts::EXE_SUFFIX
+    ));
+    if !program.exists() && !resources.exists() {
         return None;
     }
-    let lacks = |file: &Path| {
-        again(format!(
-            "The Lite runner that came with the editor is not whole: {} is missing.",
-            file.display()
-        ))
-    };
-    let worker = resources.join("lite-worker");
-    for name in ["index.js", "package.json"] {
-        if !worker.join(name).is_file() {
-            return Some(Err(lacks(&worker.join(name))));
-        }
+    let lacks = |file: &Path| again(PART_MISSING, format!("{} is missing.", file.display()));
+    if !program.is_file() {
+        return Some(Err(lacks(&program)));
     }
-    let node = resources.join("node");
-    for name in [NODE_FILE, NPX_FILE, NPX_CLI] {
-        if !node.join(name).is_file() {
-            return Some(Err(lacks(&node.join(name))));
+    for part in resource_parts() {
+        let file = resources.join(&part);
+        if !file.is_file() {
+            return Some(Err(lacks(&file)));
         }
     }
     let file = resources.join("COMMIT");
@@ -129,13 +163,16 @@ pub fn bundled(programs: &Path, resources: &Path) -> Option<Result<Bundled, Need
     let (commit, pin) = (commit.trim().to_owned(), pin());
     if commit != pin.commit {
         let short = |c: &str| c.chars().take(8).collect::<String>();
-        return Some(Err(again(format!(
-            "The Lite runner that came with the editor is of {}, not {} ({}), which the editor was made with.",
+        let details = format!(
+            "Its Lite runner, in {}, is of {}, not {} ({}), which the editor was made with.",
+            resources.display(),
             short(&commit),
             short(&pin.commit),
             pin.release
-        ))));
+        );
+        return Some(Err(again(PART_OF_ANOTHER_VERSION, details)));
     }
+    let (worker, node) = (resources.join("lite-worker"), resources.join("node"));
     Some(Ok(Bundled {
         program,
         worker: crate::published::plain(&worker),
@@ -247,6 +284,7 @@ pub fn program(checkout: &Path, target_dir: Option<OsString>) -> Result<PathBuf,
             what: format!("The runner, {PROGRAM}, is not built."),
             dir: Some(text(checkout)),
             commands: vec![BUILD_PROGRAM.into()],
+            details: None,
         },
     })
 }
@@ -274,6 +312,7 @@ pub fn worker(root: &Path) -> Result<PathBuf, Need> {
             what: format!("The Lite Worker is not built: {WORKER} is missing."),
             dir: Some(text(root)),
             commands: BUILD_WORKER.map(Into::into).into(),
+            details: None,
         },
         _ => Need::of(e.message),
     })
@@ -454,14 +493,26 @@ pub fn npx(dir: &Path) -> Result<SystemTime, String> {
 /// and with no home folder.
 pub fn ask_node(dir: &Path, at_most: Duration) -> Result<String, String> {
     let env = || {
-        vec![
-            ("PATH".into(), path_with(dir)),
-            ("HOME".into(), "/nonexistent".into()),
-        ]
+        let mut env: Vec<(OsString, OsString)> = vec![("PATH".into(), path_with(dir))];
+        if cfg!(windows) {
+            // What npx.cmd and npm need to start, as a run has them.
+            let var = |name: &str| std::env::var_os(name);
+            env.extend(run_env(&std::env::temp_dir(), true, var));
+            env.extend(var("APPDATA").map(|v| ("APPDATA".into(), v)));
+        } else {
+            env.push(("HOME".into(), "/nonexistent".into()));
+        }
+        env
     };
     let says = |name: &str| {
         let file = dir.join(name);
-        is_program(&file).map_err(|_| format!("{} has no {name}", dir.display()))?;
+        let there = if name == NPX_FILE && cfg!(windows) {
+            // A script for cmd.exe, which the runner finds by its ending.
+            npx(dir).map(|_| ())
+        } else {
+            is_program(&file).map(|_| ()).map_err(|_| String::new())
+        };
+        there.map_err(|_| format!("{} has no {name}", dir.display()))?;
         let Asked { out, code, .. } = ask(&file, &["--version"], env(), at_most)?;
         let first = out.into_iter().next().unwrap_or_default();
         if code != Some(0) || version(&first).is_none() {
@@ -473,11 +524,8 @@ pub fn ask_node(dir: &Path, at_most: Duration) -> Result<String, String> {
     if version(&node).is_some_and(|(major, minor, _)| (major, minor) < NODE) {
         return Err(format!("{} has Node {node}", dir.display()));
     }
-    if cfg!(windows) {
-        npx(dir)?;
-    } else {
-        says(NPX_FILE)?;
-    }
+    // npx is tried as well, on Windows too: an npm that is broken has npx.cmd all the same.
+    says(NPX_FILE)?;
     Ok(node)
 }
 
@@ -563,9 +611,9 @@ pub fn arguments(
 /// the runner itself was killed.
 pub const TEMP: &str = "tmp";
 
-/// Waits until no gateway of the runner is left, and not for ever. What clears it away kills what
-/// does not stop within 5 s.
-pub fn settle(temp: &Path) {
+/// Waits until no gateway of the runner is left, and not for ever: whether none is. What clears it
+/// away kills what does not stop within 5 s.
+pub fn settle(temp: &Path) -> bool {
     for _ in 0..140 {
         let left = fs::read_dir(temp).into_iter().flatten().flatten();
         let ours = |e: fs::DirEntry| {
@@ -573,10 +621,11 @@ pub fn settle(temp: &Path) {
             name.to_string_lossy().starts_with("tamma-flow-runner-")
         };
         if !left.into_iter().any(ours) {
-            return;
+            return true;
         }
         std::thread::sleep(Duration::from_millis(50));
     }
+    false
 }
 
 /// A run's turn among those of every editor open. The first run after a build has to be alone: npx

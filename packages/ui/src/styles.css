@@ -272,6 +272,7 @@ textarea.bad {
 .run-tabs button:focus-visible,
 .run-steps li > button:focus-visible,
 .run-log summary:focus-visible,
+.need-details summary:focus-visible,
 .v-page:focus-visible,
 .ch-pick:focus-visible,
 .title-meta > .version-select:focus,
@@ -2567,6 +2568,22 @@ textarea.condition {
   font-size: 12px;
   white-space: pre-wrap;
   user-select: all;
+}
+
+.need-details summary {
+  width: max-content;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.need-details summary:hover {
+  text-decoration: underline;
+}
+
+.need-details p {
+  margin: 4px 0 0;
+  font-size: 12px;
 }
 
 /* It may be the end of a gateway's log. */

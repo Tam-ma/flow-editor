@@ -53,7 +53,10 @@ export interface Used {
 
 /** Something a runner does not start without, with the commands that bring it, if there are any. */
 export interface Need {
+  /** What is wrong, plainly. */
   what: string;
+  /** The paths and versions behind it, shown only when asked for. */
+  details?: string;
   commands?: readonly string[];
   /** The folder the commands are for. */
   dir?: string;

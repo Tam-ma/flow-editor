@@ -120,7 +120,11 @@ pub struct Used {
 /// Something a runner does not start without.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Need {
+    /// What is wrong, plainly.
     what: String,
+    /// The paths and versions behind it, which the page shows only when asked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    details: Option<String>,
     /// The commands that bring it, and the folder they are for.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     commands: Vec<String>,
@@ -132,6 +136,7 @@ impl Need {
     fn of(what: String) -> Need {
         Need {
             what,
+            details: None,
             commands: vec![],
             dir: None,
         }
@@ -447,11 +452,15 @@ pub enum Order {
     Breakpoints { stages: Vec<String> },
 }
 
+/// Where the folders of runs that may be left are noted, beside `marks`.
+fn left_notes(marks: &Path) -> PathBuf {
+    marks.with_file_name("run-folders")
+}
+
 /// How the name of each run's folder starts.
 const RUN_FOLDER: &str = "tamma-flow-editor-run-";
 
 /// Whether the folder is one this app makes for a run.
-#[cfg(unix)]
 fn is_run_folder(dir: &Path) -> bool {
     dir.parent() == Some(&std::env::temp_dir())
         && dir
@@ -466,6 +475,79 @@ pub(crate) struct Files {
     temp: Option<PathBuf>,
     /// A run's turn, until it is over.
     turn: Option<lite::Turn>,
+    /// The note that says the folder is there, kept until it is gone.
+    note: Option<PathBuf>,
+}
+
+/// A run's folder that may be left: by an editor that crashed, or one that could not remove it
+/// yet. The next editor to start removes it once that editor is gone.
+#[derive(Serialize, Deserialize)]
+struct Left {
+    editor: u32,
+    folder: PathBuf,
+}
+
+/// How long a run's folder is tried to be removed for: Windows may hold a file of a process that
+/// has just ended, or a virus scanner one that was just written, for a while longer.
+const REMOVE_FOR: Duration = Duration::from_secs(3);
+
+/// Removes each run's folder noted in `notes` whose editor is gone, and its note; one that cannot
+/// be removed yet stays noted. This editor's own notes are of one that had its number before.
+pub(crate) fn sweep_left(notes: &Path) {
+    for entry in fs::read_dir(notes).into_iter().flatten().flatten() {
+        let note = entry.path();
+        let said = fs::read(&note)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Left>(&b).ok());
+        if let Some(left) = said {
+            if left.editor != std::process::id() && is_running(left.editor) {
+                continue;
+            }
+            if is_run_folder(&left.folder) {
+                if let Err(e) = fs::remove_dir_all(&left.folder) {
+                    if left.folder.exists() {
+                        eprintln!(
+                            "a run's folder, {}, is still there: {e}",
+                            left.folder.display()
+                        );
+                        continue;
+                    }
+                }
+            }
+        }
+        let _ = fs::remove_file(&note);
+    }
+}
+
+/// Whether a process with that number is running.
+#[cfg(unix)]
+fn is_running(pid: u32) -> bool {
+    let Ok(pid) = libc::pid_t::try_from(pid) else {
+        return false;
+    };
+    // SAFETY: signal 0 sends nothing; it only asks whether there is such a process.
+    pid > 0
+        && (unsafe { libc::kill(pid, 0) } == 0
+            || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM))
+}
+
+#[cfg(windows)]
+fn is_running(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+    use windows_sys::Win32::System::Threading::{
+        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    // SAFETY: the handle is checked, read once and closed.
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return false;
+        }
+        let mut code = 0u32;
+        let got = GetExitCodeProcess(handle, &mut code);
+        CloseHandle(handle);
+        got != 0 && code == STILL_ACTIVE as u32
+    }
 }
 
 impl Files {
@@ -485,7 +567,23 @@ impl Files {
             dir,
             temp: None,
             turn: None,
+            note: None,
         })
+    }
+
+    /// Notes the folder in `notes` until it is removed, for the next editor to remove it if this
+    /// one cannot, or crashes first.
+    pub(crate) fn note_in(&mut self, notes: &Path) -> std::io::Result<()> {
+        fs::create_dir_all(notes)?;
+        let name = self.dir.file_name().unwrap_or_default().to_string_lossy();
+        let note = notes.join(format!("{name}.json"));
+        let left = Left {
+            editor: std::process::id(),
+            folder: self.dir.clone(),
+        };
+        fs::write(&note, serde_json::to_vec(&left)?)?;
+        self.note = Some(note);
+        Ok(())
     }
 
     fn write(&self, name: &str, text: &str) -> std::io::Result<PathBuf> {
@@ -506,14 +604,36 @@ pub(crate) fn make_private(dir: &Path) -> std::io::Result<()> {
 impl Drop for Files {
     fn drop(&mut self) {
         if let Some(temp) = &self.temp {
-            lite::settle(temp);
-        }
-        // Windows may hold a file of a process that has just ended for a moment longer.
-        for _ in 0..20 {
-            if fs::remove_dir_all(&self.dir).is_ok() || !self.dir.exists() {
-                return;
+            if !lite::settle(temp) {
+                eprintln!(
+                    "Lite's gateway had not cleared itself away from {}",
+                    temp.display()
+                );
             }
-            std::thread::sleep(Duration::from_millis(50));
+        }
+        let until = Instant::now() + REMOVE_FOR;
+        let gone = loop {
+            match fs::remove_dir_all(&self.dir) {
+                Ok(()) => break Ok(()),
+                Err(_) if !self.dir.exists() => break Ok(()),
+                Err(e) if Instant::now() > until => break Err(e),
+                Err(_) => std::thread::sleep(Duration::from_millis(50)),
+            }
+        };
+        match (gone, &self.note) {
+            (Ok(()), Some(note)) => {
+                let _ = fs::remove_file(note);
+            }
+            (Ok(()), None) => {}
+            (Err(e), note) => eprintln!(
+                "a run's folder, {}, could not be removed: {e}.{}",
+                self.dir.display(),
+                if note.is_some() {
+                    " It is noted, and removed when the editor starts again."
+                } else {
+                    ""
+                }
+            ),
         }
     }
 }
@@ -588,14 +708,16 @@ impl Runner {
             .collect();
     }
 
-    /// Notes each run in `marks` from now on, and stops those a dead editor left there.
+    /// Notes each run in `marks` from now on, and stops those a dead editor left there; then
+    /// removes the folders of runs that were left, by it or by one that could not remove them yet.
     pub fn watch(&self, marks: PathBuf) {
-        #[cfg(unix)]
-        {
-            let dir = marks.clone();
-            let sweep = move || leftover::stop_leftovers(&dir, is_run_folder, leftover::BY_ITSELF);
-            *self.sweep.lock().unwrap() = Some(std::thread::spawn(sweep));
-        }
+        let dir = marks.clone();
+        let sweep = move || {
+            #[cfg(unix)]
+            leftover::stop_leftovers(&dir, is_run_folder, leftover::BY_ITSELF);
+            sweep_left(&left_notes(&dir));
+        };
+        *self.sweep.lock().unwrap() = Some(std::thread::spawn(sweep));
         *self.marks.lock().unwrap() = Some(marks);
     }
 
@@ -733,16 +855,17 @@ impl Runner {
             let version = match self.version(Asks::Lite, &b.program) {
                 Ok(version) => format!("{}, {version}", &b.commit[..7]),
                 Err(why) => {
-                    let what =
+                    let details =
                         format!("The Lite runner that came with the editor will not do: {why}");
-                    return not_available(vec![lite::again(what)]);
+                    return not_available(vec![lite::again(lite::PART_DOES_NOT_START, details)]);
                 }
             };
             // Its own Node, and no other: one of the computer's may be too old, or none.
             if let Err(why) = self.version(Asks::Node, &b.node.join(lite::NODE_FILE)) {
                 let node = lite::pin().node.version;
-                let what = format!("The Node {node} that came with the editor will not do: {why}.");
-                return not_available(vec![lite::again(what)]);
+                let details =
+                    format!("The Node {node} that came with the editor will not do: {why}.");
+                return not_available(vec![lite::again(lite::PART_DOES_NOT_START, details)]);
             }
             let place = lite::Place {
                 root: b.root,
@@ -755,9 +878,14 @@ impl Runner {
                 (None, Some(root)) => lite::program(root, target_dir),
                 (picked, _) => Ok(picked.clone().unwrap_or_default()),
             };
-            // The Worker beside the program it was built with, when that is in a checkout.
-            let beside = picked.as_deref().and_then(lite::checkout_of);
-            let root = beside.or(checkout.clone()).ok_or_else(|| {
+            // The Worker beside the program it was built with, in its own checkout. A picked one
+            // never takes the Worker of the checkout chosen for the flows: that may be of another
+            // version of the runner.
+            let root = match picked.as_deref() {
+                Some(picked) => lite::checkout_of(picked),
+                None => checkout.clone(),
+            };
+            let root = root.ok_or_else(|| {
                 let what = "The program is in no tamma-brain checkout, which also has the Lite Worker it runs. Choose that checkout too.";
                 Need::of(what.into())
             });
@@ -863,6 +991,11 @@ impl Runner {
     fn start_reserved(&self, run: u32, found: Found, request: Request) -> Result<(), HostError> {
         self.swept();
         let mut files = Files::new().map_err(io)?;
+        if let Some(marks) = &*self.marks.lock().unwrap() {
+            if let Err(e) = files.note_in(&left_notes(marks)) {
+                eprintln!("a run's folder could not be noted: {e}");
+            }
+        }
         let mut args = found.first;
         args.extend(self.arguments(&found.supports, found.lite.as_ref(), &request, &files)?);
         let mut env = found.env;
@@ -998,13 +1131,19 @@ impl Runner {
 
     /// What came from the run, waiting a while for something.
     fn read(&self, run: u32, wait: Duration) -> Result<Vec<Output>, HostError> {
-        let got = self.active(run)?.0.read(wait);
+        let mut got = self.active(run)?.0.read(wait);
         let through = |o: &Output| matches!(o, Output::Line { text } if lite::started(text));
         if let Some((id, Place::Going { first, .. })) = &mut *self.active.lock().unwrap() {
-            if *id == run && first.is_some() && got.iter().any(through) {
+            let at = got.iter().position(through);
+            if let (true, Some(at)) = (*id == run && first.is_some(), at) {
                 if let Some((noter, build)) = first.take() {
-                    // Not noted, the next one is taken for the first again.
-                    let _ = noter.note(&build);
+                    // Not noted, the next one is taken for the first again: it goes alone.
+                    if let Err(e) = noter.note(&build) {
+                        let text = format!(
+                            "The editor could not note that this build of Lite's runner got through its first run, so the next run goes alone too: {e}"
+                        );
+                        got.insert(at + 1, Output::Note { text });
+                    }
                 }
             }
         }

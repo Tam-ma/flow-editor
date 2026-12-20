@@ -143,7 +143,22 @@ export function nodePinFrom(version: string, sums: string): NodePin {
 }
 
 /** The program's name in an archive, and the one Tauri takes a sidecar by. */
-const PROGRAM = "tamma-brain-flows";
+/**
+ * The parts of Lite's runner that the editor needs, in `lite-bundle.json`: the program beside the
+ * editor's, and in its resources folder `lite-runner/` the files under `resources` and those of the
+ * system. The fetch, the installers' checks and the editor all go by that one list.
+ */
+const BUNDLE: { program: string; resources: string[]; unix: string[]; windows: string[] } =
+  JSON.parse(
+    readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "lite-bundle.json"), "utf8"),
+  );
+
+const PROGRAM = BUNDLE.program;
+
+/** The files of `lite-runner/` that the editor needs on `system`, by their place in it. */
+export function bundleParts(system: string): string[] {
+  return [...BUNDLE.resources, ...(system.includes("windows") ? BUNDLE.windows : BUNDLE.unix)];
+}
 const UNIVERSAL = "universal-apple-darwin";
 const HEX = (n: number) => new RegExp(`^[0-9a-f]{${n}}$`);
 
@@ -389,9 +404,22 @@ export async function fetchRunner(pin: Pin, target: string, out: string, io: Io)
     for (const system of systems) {
       const dir = join(stage, system);
       mkdirSync(dir);
-      tops.push(await unpacked(pin, system, dir, io));
+      const top = await unpacked(pin, system, dir, io);
       const node = join(dir, "node");
       await nodeFor(pin, system, node, join(dir, "node-archive"), io);
+      // Every part the editor needs, before anything is put in place.
+      const program = `${PROGRAM}${exe(system)}`;
+      if (!existsSync(join(top, program)))
+        throw new Error(`${archiveOf(system)} has no ${program}`);
+      for (const part of bundleParts(system)) {
+        const [first, ...rest] = part.split("/");
+        const inNode = first === "node";
+        if (!existsSync(inNode ? join(node, ...rest) : join(top, part)))
+          throw new Error(
+            `${inNode ? nodeArchiveOf(pin.node.version, system) : archiveOf(system)} has no ${part}`,
+          );
+      }
+      tops.push(top);
       nodes.push(node);
     }
     const [worker, ...others] = tops.map((t) => filesOf(join(t, "lite-worker")));

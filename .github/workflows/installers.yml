@@ -75,13 +75,21 @@ jobs:
           hdiutil detach "$RUNNER_TEMP/dmg"
           codesign --verify --deep --strict "$app"
           lipo "$app/Contents/MacOS/tamma-flow-editor" -verify_arch arm64 x86_64
-          # Lite's runner: both processors, the pinned commit, its Worker, and it speaks as Lite's.
-          runner="$app/Contents/MacOS/tamma-brain-flows"
+          # Lite's runner: every part the editor needs, as lite-bundle.json lists them, both
+          # processors, the pinned commit, and it speaks as Lite's.
+          bundle=apps/flow-editor/lite-bundle.json
+          for part in $(node -p "const b = require('./$bundle'); [...b.resources, ...b.unix].join(' ')"); do
+            test -f "$app/Contents/Resources/lite-runner/$part" || { echo "the runner has no $part"; exit 1; }
+          done
+          runner="$app/Contents/MacOS/$(node -p "require('./$bundle').program")"
           lipo "$runner" -verify_arch arm64 x86_64
           pinned=$(node -p "require('./apps/flow-editor/lite-runner.json').commit")
           test "$(cat "$app/Contents/Resources/lite-runner/COMMIT")" = "$pinned"
-          test -f "$app/Contents/Resources/lite-runner/lite-worker/worker/shim.mjs"
-          said=$("$runner" run 2>/dev/null || true)
+          # `run` alone is a mistake in its arguments: it says so as Lite's runner, with code 2.
+          code=0
+          said=$("$runner" run 2>/dev/null) || code=$?
+          test "$code" -eq 2 || { echo "the runner's usage exited with $code: $said"; exit 1; }
+          grep -q '"code":"RUNNER.USAGE"' <<<"$said"
           grep -q '"schema":"tamma.flow-runner.v1"' <<<"$said"
           # Its Node: both processors, the pinned version, and npx runs with it and no other.
           node="$app/Contents/Resources/lite-runner/node"
@@ -115,12 +123,19 @@ jobs:
           if ($install.ExitCode -ne 0) { throw "the installer exited with $($install.ExitCode)" }
           $dir = Join-Path $env:LOCALAPPDATA 'Tamma Flow Editor'
           $exe = Join-Path $dir 'tamma-flow-editor.exe'
-          # Lite's runner: the pinned commit, its Worker, and it speaks as Lite's.
+          # Lite's runner: every part the editor needs, as lite-bundle.json lists them, the pinned
+          # commit, and it speaks as Lite's.
+          $bundle = Get-Content apps/flow-editor/lite-bundle.json -Raw | ConvertFrom-Json
+          foreach ($part in @($bundle.resources) + @($bundle.windows)) {
+            if (-not (Test-Path -PathType Leaf (Join-Path $dir "lite-runner/$part"))) { throw "the runner has no $part" }
+          }
           $pinned = (Get-Content apps/flow-editor/lite-runner.json -Raw | ConvertFrom-Json).commit
           $commit = (Get-Content (Join-Path $dir 'lite-runner\COMMIT') -Raw).Trim()
           if ($commit -ne $pinned) { throw "the runner is of $commit, and $pinned is pinned" }
-          if (-not (Test-Path (Join-Path $dir 'lite-runner\lite-worker\worker\shim.mjs'))) { throw 'the runner has no Worker' }
-          $said = & (Join-Path $dir 'tamma-brain-flows.exe') run 2>$null
+          # `run` alone is a mistake in its arguments: it says so as Lite's runner, with code 2.
+          $said = (& (Join-Path $dir "$($bundle.program).exe") run 2>$null) -join "`n"
+          if ($LASTEXITCODE -ne 2) { throw "the runner's usage exited with $LASTEXITCODE`: $said" }
+          if (-not ($said -match '"code":"RUNNER.USAGE"')) { throw "the runner said: $said" }
           if (-not ($said -match '"schema":"tamma.flow-runner.v1"')) { throw "the runner said: $said" }
           # Its Node: the pinned version, and npx runs with it and no other.
           $node = Join-Path $dir 'lite-runner\node'
@@ -140,8 +155,8 @@ jobs:
           }
           if (-not (Test-Path $env:FLOW_EDITOR_READY_FILE)) { throw 'the app window never finished loading' }
           Stop-Process -Id $app.Id -Force
-          # The step ends with the code of the last program it ran, and the runner answers `run`
-          # alone with its usage and a code that is no failure here.
+          # Each program's code was checked where it ran; the step would otherwise end with the code
+          # of the last one, the runner's 2 among them.
           exit 0
 
       # Never from a fork: its run would offer an installer of code nobody here has read.

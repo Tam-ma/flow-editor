@@ -926,7 +926,11 @@ app every run goes through the host, which starts it only in a development build
   TMPDIR of its own, below.
 - The arguments are a list the host makes; there is no shell. Only order lines go to its stdin.
 - The definition goes into a temp file, so unsaved edits run. The run's folder is private to the user
-  and removed with the run.
+  and removed with the run. It is noted in the data folder (`run-folders/`) from its start until it
+  is gone. A folder that cannot be removed within 3 s, as Windows may hold a file of a process that
+  has just ended, is reported in the log and stays noted; so does that of an editor that crashed.
+  The next start of an editor removes each noted folder whose editor is no longer running, and the
+  note with it; one that is still held stays noted for the start after that.
 - A dry run's project and a replay's recording are picked in a dialog. The page gets an id for the
   pick, and cannot name a path. A sandbox run gets a new, empty folder the host makes, and
   whatever project the request names is ignored.
@@ -964,14 +968,19 @@ in `src-tauri/src/runner/lite.rs`, and differs from Desktop's in what it needs:
   tamma-brain, `flow-runner-<commit>`, as a sidecar beside the editor's own program, and the Worker
   of the same archive and its `COMMIT` in the resources (`lite-runner/`). The panel says "Came with
   the editor", and its tooltip names the commit. A program the owner picks goes before it; it must
-  lie in a `tamma-brain` checkout, whose Worker it runs. A build for development brings none and
-  uses the newest `tamma-brain-flows` built in the checkout. A checkout, or a program picked in one,
+  lie in a `tamma-brain` checkout, whose Worker it runs, never that of the checkout chosen for the
+  flows, which may be of another version. A build for development brings none, neither the program
+  nor `lite-runner/`, and uses the newest `tamma-brain-flows` built in the checkout. An install
+  with any part missing is a broken install, not such a build: the checkout is not used in its
+  place. A checkout, or a program picked in one,
   is a developer folder. A program counts as the runner when its usage text names the schema
   `tamma.flow-runner.v1` and every option the editor uses. Otherwise the panel says that either the
   program or the editor is too old. No version number is compared.
 - **When the editor's own cannot be used**, because part of it is gone, it is of another commit, or
-  its Node does not start, the panel says only "This version's runner isn't available.", why, and
-  Try again. Nobody is asked to build or install anything, and no program is offered in its place.
+  it or its Node does not start, the panel says only "This version's runner isn't available.", a
+  plain reason ("Part of the editor is missing. Install the editor again."), and Try again. The
+  path or the versions behind it are under Details, closed. Nobody is asked to build or install
+  anything, and no program is offered in its place.
   A build without one and with no developer folder says the same. The commands that build the
   runner and its Worker are shown only for a developer folder.
 - **The pin** is `apps/flow-editor/lite-runner.json`, and nothing else names the release or the
@@ -980,9 +989,13 @@ in `src-tauri/src/runner/lite.rs`, and differs from Desktop's in what it needs:
   <commit>` pins another release from its `SHA256SUMS`, and `… node <version>` another Node from
   nodejs.org's `SHASUMS256.txt`. The installers run `… fetch`, which refuses an archive of another
   checksum or another `COMMIT`, makes one universal Mac program of the two (and one Node), and builds
-  with `src-tauri/tauri.lite-runner.conf.json`. They then check that the installed app has the
-  pinned commit, its Worker, a runner that speaks `tamma.flow-runner.v1`, the pinned Node, and that
-  its `npx` runs with that Node when nothing else is on the PATH. CI's `lite runner` job runs the
+  with `src-tauri/tauri.lite-runner.conf.json`. The parts the editor needs are listed once, in
+  `apps/flow-editor/lite-bundle.json`: the program, and the files of `lite-runner/` on every system
+  and on each. The fetch refuses a release without one of them, the installers check each is in the
+  installed app, and the editor checks each before it uses its own runner. The installers also
+  check the pinned commit, that the runner answers `run` alone with its usage error (code 2) in
+  `tamma.flow-runner.v1`, the pinned Node, and that its `npx` runs with that Node when nothing else
+  is on the PATH. CI's `lite runner` job runs the
   real test below with the pinned release and Node, on macOS and Windows.
 - **The Worker** of a picked program must be built in its checkout. Whether it fits its source and
   the program is the runner's own check: it refuses at the start, with the command, and the panel
@@ -997,8 +1010,9 @@ in `src-tauri/src/runner/lite.rs`, and differs from Desktop's in what it needs:
   The first run on a computer still has npm fetch the runner's pinned wrangler, once, into its
   cache. A developer folder uses the computer's Node: the host looks in the editor's PATH, then
   where Homebrew, MacPorts, nvm, Volta, asdf, mise and fnm put it (on Windows: Node's installer,
-  nvm-windows, Volta, fnm and Scoop), asks each for its version, and names the command that
-  installs one when there is none. An app opened from the Finder gets only
+  nvm-windows, Volta, fnm and Scoop), asks each Node and its `npx` for their versions (on Windows
+  too, so a broken npm is passed over), and names the command that installs one when there is
+  none. An app opened from the Finder gets only
   `/usr/bin:/bin:/usr/sbin:/sbin`. The panel's tooltip names the Worker and the Node in use.
 - **The definition** is always a file, so unsaved edits run, with the playbook's id beside it. The
   form `pack@version` is not used: where it is looked up depends on the runner's version.
