@@ -47,6 +47,6 @@ export async function onlyThere(page: Page) {
     host.next.folder = "/memory/versions";
   });
   await changeFolder(page, "flows");
-  await page.getByRole("button", { name: "Dismiss" }).click();
+  await page.getByRole("button", { name: "Put this message away" }).click();
   await expect(page.getByTestId("flow-sample.tidy")).toBeVisible();
 }

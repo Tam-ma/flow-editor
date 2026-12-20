@@ -38,7 +38,7 @@ interface Host {
 
 const PROJECT = "/Users/owner/projects/sample-project";
 
-const dismiss = (page: Page) => page.getByRole("button", { name: "Dismiss" }).click();
+const dismiss = (page: Page) => page.getByRole("button", { name: "Put this message away" }).click();
 
 /** The sample with every kind of step, on the engine it needs. */
 async function review(page: Page, tab: "graph" | "split" | "json" = "graph") {
@@ -512,9 +512,9 @@ export const SCENES: Scene[] = [
   },
   {
     name: "filter-nothing",
-    says: "Empty: no flow has the words of the filter.",
+    says: "Empty: no flow has the words of the filter, while one is open.",
     go: async (page) => {
-      await page.goto("/");
+      await review(page);
       await page.getByLabel("Filter flows").fill("nothing like it");
     },
     still: true,
@@ -581,8 +581,7 @@ export const SCENES: Scene[] = [
     name: "folder-unreadable",
     says: "The sidebar says in a word that the flows folder cannot be read.",
     go: async (page) => {
-      await page.goto("/");
-      await expect(page.getByTestId("flow-sample.review")).toBeVisible();
+      await review(page);
       await failNext(page, "listFlows", "the folder cannot be read: permission denied");
       await page.evaluate(() => {
         const { __memoryHost: host } = window as unknown as { __memoryHost: Host };

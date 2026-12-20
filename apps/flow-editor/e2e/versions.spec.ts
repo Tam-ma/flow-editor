@@ -89,7 +89,7 @@ test("shows a version that is only on origin/main like the others", async ({ pag
   await page.getByTestId("flow-sample.tidy").click();
   await versionsPage(page, "history");
   const last = page.locator('[data-version="2.1.0"]');
-  await expect(last).toContainText("not in this checkout");
+  await expect(last).toContainText("not in this folder");
   await expect(last).toContainText("Counts what it found.");
   await page.getByRole("button", { name: "What changed in 2.1.0" }).click();
   await expect(page.getByTestId("changes")).toContainText("Step count was added");

@@ -359,7 +359,8 @@ test("a panned graph stays where it was put when the pane changes", async ({ pag
 test("a step picked in the list stays in sight when the pane changes", async ({ page }) => {
   await openSplit(page);
   await settled(page);
-  for (let i = 0; i < 4; i++) await page.getByRole("button", { name: "Zoom in" }).click();
+  // Zoomed in, but not so far that the step is wider than the pane of the smallest window.
+  for (let i = 0; i < 3; i++) await page.getByRole("button", { name: "Zoom in" }).click();
   await page.getByTestId("step-item-rejected").click();
   const inSight = async () => {
     const m = await settled(page);

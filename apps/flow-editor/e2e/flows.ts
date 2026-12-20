@@ -139,7 +139,7 @@ export async function nobodyKnows(page: Page) {
     host.next.folder = root;
   }, "/memory/flows");
   await changeFolder(page, "flows");
-  await page.getByRole("button", { name: "Dismiss" }).click();
+  await page.getByRole("button", { name: "Put this message away" }).click();
 }
 
 export async function openFlow(page: Page, id: string) {

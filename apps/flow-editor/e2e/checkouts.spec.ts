@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import { documentText, nobodyKnows, openFlow } from "./flows.ts";
+import { closeSettings, openSettings } from "./settings.ts";
 
 const PACK = "/memory/flows/lite/sample-pack";
 
@@ -55,13 +56,16 @@ for (const size of [
       page,
     }) => {
       await openPlaybook(page, "quick-card");
-      await expect(page.getByTestId("place")).toHaveText("Flows from lite");
+      await expect((await openSettings(page)).getByTestId("place")).toHaveText(
+        "Lite flows are read from lite.",
+      );
+      await closeSettings(page);
       const steps = page.getByTestId("step-list").locator("li");
       await expect(steps).toHaveCount(5);
       // The whole pack is checked, and saved: the one issue is in its other playbook.
       const issues = page.getByTestId("issues").locator(".issue");
       await expect(issues).toHaveCount(1);
-      await expect(issues).toContainText("requires-missing");
+      await expect(issues).toContainText("It does not say what it needs");
       await expect(issues.locator(".where")).toHaveText("paper-plane");
       await page.getByTestId("tab-split").click();
       // The JSON is at the playbook, not at the top of its pack.
@@ -143,7 +147,7 @@ for (const size of [
       await page.getByLabel("Title").fill("Changed");
       await page.keyboard.press("ControlOrMeta+s");
       const dialog = page.getByRole("dialog");
-      await expect(dialog).toContainText("git cannot read origin/main");
+      await expect(dialog).toContainText("git cannot read what is published");
       await expect(dialog.getByRole("button", { name: "Save as a new version" })).toBeFocused();
       // Nothing behind it takes a key or the focus.
       await page.keyboard.press("ControlOrMeta+z");

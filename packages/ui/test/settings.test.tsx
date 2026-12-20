@@ -153,4 +153,17 @@ describe("the sidebar", () => {
     fireEvent.click(state);
     expect(settings()).toBeTruthy();
   });
+
+  it("says so when the flows cannot be listed, and offers the settings", async () => {
+    const host = seeded();
+    host.failNext.listFlows = new HostError("io", "permission denied");
+    render(<App host={host} initialTab="json" />);
+    const state = await screen.findByTestId("folder-state");
+    expect(state.textContent).toBe("Flows folder unreadable");
+    const card = screen.getByTestId("unlisted");
+    expect(card.textContent).toContain("No flows to show");
+    expect(card.textContent).not.toContain("undefined");
+    fireEvent.click(within(card).getByRole("button", { name: "Open settings" }));
+    expect(settings()).toBeTruthy();
+  });
 });
