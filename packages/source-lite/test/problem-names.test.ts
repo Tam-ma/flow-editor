@@ -20,41 +20,71 @@ const st = (p: LitePack, id: string): LiteStage & Record<string, unknown> =>
   p.workflows.flatMap((w) => w.stages).find((s) => s.stage_id === id) as never;
 
 /** A change to sample-pack 1.1.1 for each problem the agreement cases do not bring out. */
-const more: Record<string, (p: LitePack) => void> = {
-  "a template and a template file": (p) => {
-    st(p, "mark").template_file = "mark.md";
-  },
-  "a template file alone": (p) => {
-    const s = st(p, "mark");
-    s.template_file = "mark.md";
-    s.template = null as never;
-  },
-  "a route that cannot retry": (p) => {
-    st(p, "mark").on_pass = "retry" as never;
-  },
-  "a route for an outcome its kind never has": (p) => {
-    st(p, "shelve").on_revise = "escalate" as never;
-  },
-  "a field the schema does not know": (p) => {
-    st(p, "mark").surprise_field = 1;
-  },
-  "a field the schema needs, missing": (p) => {
-    delete (st(p, "mark") as Record<string, unknown>).on_fail;
-  },
-  "a deliver step with no way to deliver": (p) => {
-    st(p, "show").exact_calls = [];
-  },
-  "a template word nothing fills": (p) => {
-    st(p, "mark").template = "Read {{issue.nothing_here}}";
-  },
-  "times out of their bounds": (p) => {
-    const limits = p.workflows[0]?.limits as Record<string, number>;
-    limits.run_ttl_ms = 999;
-    limits.step_ttl_ms = 1;
-  },
-  "a protocol below what a kind needs": (p) => {
-    p.workflows[0]!.min_protocol = any(0);
-  },
+const more: Record<string, [change: (p: LitePack) => void, says: string]> = {
+  "a template and a template file": [
+    (p) => {
+      st(p, "mark").template_file = "mark.md";
+    },
+    "step mark has both a template and a template file: give only the template",
+  ],
+  "a template file alone": [
+    (p) => {
+      const s = st(p, "mark");
+      s.template_file = "mark.md";
+      s.template = null as never;
+    },
+    "step mark names a template file, which a pack here cannot have: write the text in its template",
+  ],
+  "a route that cannot retry": [
+    (p) => {
+      st(p, "mark").on_pass = "retry" as never;
+    },
+    "On pass of step mark cannot be retry",
+  ],
+  "a route for an outcome its kind never has": [
+    (p) => {
+      st(p, "shelve").on_revise = "escalate" as never;
+    },
+    "step shelve has a route for revise, but a deliver step never ends with revise: the route is never taken",
+  ],
+  "a field the schema does not know": [
+    (p) => {
+      st(p, "mark").surprise_field = 1;
+    },
+    "Surprise field is not a field here",
+  ],
+  "a field the schema needs, missing": [
+    (p) => {
+      delete (st(p, "mark") as Record<string, unknown>).on_fail;
+    },
+    "On fail is missing",
+  ],
+  "a deliver step with no way to deliver": [
+    (p) => {
+      st(p, "show").exact_calls = [];
+    },
+    'step show has 0 ways to deliver, and must have exactly one ("push", "open_pull_request", "merge")',
+  ],
+  "a template word nothing fills": [
+    (p) => {
+      st(p, "mark").template = "Read {{issue.nothing_here}}";
+    },
+    "step mark's template uses {{issue.nothing_here}}, which nothing fills in",
+  ],
+  "times out of their bounds": [
+    (p) => {
+      const limits = p.workflows[0]?.limits as Record<string, number>;
+      limits.run_ttl_ms = 999;
+      limits.step_ttl_ms = 1;
+    },
+    "Step time limit, 0.001 seconds, is below what the app needs, 10 seconds",
+  ],
+  "a protocol below what a kind needs": [
+    (p) => {
+      p.workflows[0]!.min_protocol = any(0);
+    },
+    "Step show is a deliver step, which needs a min protocol of 2; the playbook has 0",
+  ],
 };
 
 const said = (issues: readonly Issue[], doc: unknown) =>
@@ -96,11 +126,11 @@ describe("every Lite problem", () => {
     expect(said(issues, doc)).toEqual([]);
   });
 
-  for (const [name, change] of Object.entries(more)) {
+  for (const [name, [change, says]] of Object.entries(more)) {
     it(`names no field the way the file does: ${name}`, () => {
       const doc = changed("1.1.1", change);
       const issues = validatePack(text(doc), { catalog });
-      expect(issues.length, name).toBeGreaterThan(0);
+      expect(issues.map((i) => i.message).join("\n")).toContain(says);
       expect(said(issues, doc)).toEqual([]);
     });
   }

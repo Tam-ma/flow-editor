@@ -1,7 +1,7 @@
 // The editor's own answers for flows that Desktop refuses or takes, as its code and docs/spec/
 // FLOW-TOOLING.md read in tamma-desktop #985 at 420034295. Nothing here runs Desktop: the finding
 // code of each case says which of its rules the case was written for, and is not checked.
-import { validateText } from "@flow-editor/core";
+import { namesShown, validateText } from "@flow-editor/core";
 import { describe, expect, it } from "vitest";
 import { type DesktopDoc, desktopContract } from "../src/index.ts";
 import { catalog, checkout, flow, schema } from "./desktop/catalog.ts";
@@ -237,6 +237,30 @@ describe("the editor refuses, for the Desktop rule", () => {
     const found = check(text);
     expect(found.map(([c]) => c)).toContain(code);
     if (at !== undefined) expect(found).toContainEqual([code, at]);
+  });
+
+  it("in words: no problem names a field the way the file does", () => {
+    const parsed = (text: string) => {
+      try {
+        return JSON.parse(text) as unknown;
+      } catch {
+        return null;
+      }
+    };
+    const wrong = CASES.flatMap(([, what, text]) =>
+      validateText(contract.adapter, text, {
+        catalog: contract.catalog,
+        knownFlows: known,
+        file,
+      })
+        .issues.map((i) => ({
+          what,
+          message: i.message,
+          shown: namesShown(i.message, [parsed(text), file], JSON.parse(schema)),
+        }))
+        .filter((x) => x.shown.length),
+    );
+    expect(wrong).toEqual([]);
   });
 
   it("unreadable: a version over 32 bits", () => {
