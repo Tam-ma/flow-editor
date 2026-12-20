@@ -31,13 +31,13 @@ export function publishLabel(job: PublishJob | null, published: boolean, left: b
     case "working":
       return "Publishing…";
     case "confirm":
-      return "Confirm publish…";
+      return "Confirm…";
     case "failed":
       return "Not published…";
     case "opened":
       return "Pull request…";
     default:
-      if (left) return "Unfinished publish…";
+      if (left) return "Unfinished…";
       return published ? "Deploys…" : "Publish…";
   }
 }

@@ -686,6 +686,14 @@ textarea.bad {
   flex: none;
 }
 
+/* It names the flow too when the id was changed. */
+.toolbar [data-testid="save"] {
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .engine-pick {
   display: flex;
   align-items: center;
@@ -704,7 +712,7 @@ textarea.bad {
 }
 
 /* The smaller windows: the room goes to the flow's title. */
-@media (max-width: 1430px) {
+@media (max-width: 1560px) {
   .wide-only,
   .engine-pick span,
   .toolbar .sep {
