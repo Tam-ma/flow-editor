@@ -5,23 +5,32 @@
 //! only read. Nothing is sent before the person has seen what it is and said yes. GitHub is asked
 //! and told through the person's own `gh`: the app never reads, keeps or logs a token.
 
+pub mod agent;
+pub mod block;
+mod check;
 mod hub;
 mod job;
 mod left;
+pub mod merge;
 pub mod progress;
+pub mod review;
 mod shell;
+mod strict;
 pub mod tools;
 
 use crate::flows::{ErrorKind, HostError, LIMIT};
 use crate::layout::{is_flow_id, Layout};
 use crate::published::slashed;
 use crate::{flows, io};
+use agent::Agent;
 use left::Notes;
+use merge::{Follow, Merge, Merges};
+use review::{Answers, FileHash, Past, Review};
 use serde::{Deserialize, Serialize};
-use shell::Stop;
+use shell::{Shell, Stop};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tools::{Finder, Missing};
 
 /// The folders of the flows repository, and why one takes no flows from here for now. None of the
@@ -30,6 +39,9 @@ const HOLDS: [(&str, Option<&str>); 4] = [
     ("shared", Some(NO_CHECKS)),
     ("local", Some(NO_CHECKS)),
     ("lite", None),
+    // Not to be lifted before a publish counts the number of a Brain version anew: Elsa's `version`
+    // is its place among the files on disk, drafts too, and a draft that stays behind would leave a
+    // gap on main. `counts_the_number_of_a_brain_version_before_the_hold_is_lifted` holds you to it.
     (
         "brain",
         Some("Publishing Brain flows is on hold for now: the products are not ready for new versions."),
@@ -126,6 +138,9 @@ pub struct Chosen {
     pub text: String,
     /// The changelog note.
     pub note: String,
+    /// What changed since the version before it, in words, for the review.
+    #[serde(default)]
+    pub changes: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -134,6 +149,13 @@ pub struct Request {
     pub summary: String,
     /// The first gives the pull request its name.
     pub flows: Vec<Chosen>,
+    /// The agent to review with, from now on; else the one that was chosen before, or the first that
+    /// is ready.
+    #[serde(default)]
+    pub agent: Option<String>,
+    /// What a review needs to judge them, each with its name: the schema, the catalog.
+    #[serde(default)]
+    pub reference: Vec<(String, String)>,
 }
 
 /// Where everything is.
@@ -159,18 +181,20 @@ pub enum Step {
     SignIn,
     Fetch,
     Check,
+    Review,
     Push,
     Open,
 }
 
 /// All that is about to be sent, for the person to say yes to.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Plan {
     /// Which question it is: a yes is to this one, and to no other.
     pub ask: u32,
     /// Who is signed in to GitHub.
     pub account: String,
-    /// Who was, when this was asked before.
+    /// Who was, when this was asked before or something was published last, when that was somebody
+    /// else.
     pub was: Option<String>,
     pub repository: String,
     /// Whose commit it is.
@@ -180,14 +204,21 @@ pub struct Plan {
     pub title: String,
     pub body: String,
     pub files: Vec<String>,
+    /// The folder of `flows.json` of each.
+    pub folders: Vec<String>,
     /// The product checks that passed.
     pub checks: Vec<ProductCheck>,
+    pub review: Review,
+    /// The version of each flow that main had before this one. The review is about the two.
+    pub before: Vec<Option<FileHash>>,
     /// Other open pull requests with any of the files.
     pub others: Vec<Other>,
     /// `main` moved since the last yes, so all of it was checked again.
     pub moved: bool,
     /// The branch is there already, and only the pull request is to be opened.
     pub pushed: bool,
+    /// Why nothing more is known of it than its commit: its note cannot be used.
+    pub broken: Option<String>,
     #[serde(skip)]
     pub folder: PathBuf,
 }
@@ -255,7 +286,7 @@ pub enum State {
     },
     /// Waits for [`Publisher::confirm`].
     Confirm {
-        plan: Plan,
+        plan: Box<Plan>,
     },
     Opened {
         pull: Pull,
@@ -272,10 +303,16 @@ pub enum State {
     Cancelled,
 }
 
+/// What the person says to the question.
+enum Reply {
+    Yes(Answers),
+    /// Another review first, by this agent.
+    Review(String),
+}
+
 struct Progress {
     state: State,
-    /// The person said yes to the last question.
-    yes: bool,
+    reply: Option<Reply>,
     /// How many times they were asked.
     asks: u32,
     over: bool,
@@ -287,6 +324,9 @@ struct Job {
     stop: Arc<Stop>,
     progress: Mutex<Progress>,
     changed: Condvar,
+    merges: Arc<Merges>,
+    /// What was found so far.
+    past: Arc<Mutex<Past>>,
 }
 
 /// The publish under way, if any: one at a time.
@@ -295,6 +335,8 @@ pub struct Publisher {
     job: Mutex<Option<Arc<Job>>>,
     marks: Mutex<Option<PathBuf>>,
     notes: Mutex<Notes>,
+    merges: Arc<Merges>,
+    past: Arc<Mutex<Past>>,
 }
 
 fn invalid(message: impl Into<String>) -> HostError {
@@ -362,14 +404,55 @@ impl Publisher {
     /// and removed when the editor starts again, and of what may be left on GitHub.
     pub fn watch(&self, dir: PathBuf) {
         *self.marks.lock().unwrap() = Some(dir.join("runs"));
+        left::tidy(&dir.join("publishes"));
         *self.notes.lock().unwrap() = Notes(Some(dir.join("publishes")));
+        self.merges.keep_in(dir.join("merges"));
+    }
+
+    /// The agents that can review, and why one cannot now.
+    pub fn agents(&self, finder: &Finder) -> Result<Vec<Agent>, HostError> {
+        let (marks, notes) = self.places();
+        let shell = Shell::open(finder, &[], "none", shell::SHORT, marks, Arc::default());
+        let shell = shell.map_err(progress::failed)?;
+        Ok(agent::all(&shell, finder, notes.agent().as_deref()))
+    }
+
+    /// Goes on from now on with what was published and is not merged yet.
+    pub fn follow(&self, follow: Follow) {
+        self.merges.follow(follow);
+    }
+
+    /// What was published, and how far each has come.
+    pub fn merges(&self) -> Vec<Merge> {
+        self.merges.all()
+    }
+
+    /// Leaves a pull request unmerged. Refused once GitHub was told to merge it.
+    pub fn stop_merge(&self, pull: u64) -> Result<(), HostError> {
+        self.merges.stop(pull)
+    }
+
+    /// Goes on with one that was stopped.
+    pub fn resume_merge(&self, pull: u64) -> Result<(), HostError> {
+        self.merges.resume(pull)
+    }
+
+    /// Forgets one that is merged or stopped: GitHub has it still.
+    pub fn forget_merge(&self, pull: u64) -> Result<(), HostError> {
+        self.merges.forget(pull)
     }
 
     /// Starts to publish. Its number is what the rest is asked with.
     pub fn start(&self, setup: Setup, request: Request) -> Result<u32, HostError> {
         let flows = flows_of(&setup.flows, &request)?;
+        if request.agent.as_ref().is_some_and(|a| !agent::is_known(a)) {
+            return Err(invalid("that agent is not known"));
+        }
         let (marks, notes) = self.places();
-        self.launch(move |job| job.publish(&setup, request.summary.trim(), &flows, marks, &notes))
+        if let Some(agent) = &request.agent {
+            notes.chose(agent);
+        }
+        self.launch(move |job| job.publish(&setup, &request, &flows, marks, &notes))
     }
 
     /// What earlier publishes left on GitHub, as far as is known here. Not while one goes on: it
@@ -384,7 +467,16 @@ impl Publisher {
         if busy {
             return vec![];
         }
-        self.places().1.all()
+        // One whose pull request is followed already is finished: only its note was left.
+        let merges = self.merges.all();
+        let followed = |p: &Plan| {
+            let same =
+                |m: &&Merge| m.goes_on() && (&m.branch, &m.files) == (&p.branch, &p.review.files);
+            merges.iter().any(|m| same(&m))
+        };
+        let mut all = self.places().1.all();
+        all.retain(|p| !followed(p));
+        all
     }
 
     /// Opens the pull request of what was left, after another yes, or removes its branch.
@@ -393,6 +485,16 @@ impl Publisher {
         let plan = notes.all().into_iter().find(|p| p.commit == commit);
         let plan =
             plan.ok_or_else(|| HostError::new(ErrorKind::Missing, "that is finished already"))?;
+        if let Some(why) = &plan.broken {
+            if how == Finish::Open {
+                return Err(invalid(format!("{why}: look at the branch on GitHub")));
+            }
+            // Only the note goes. Nobody knows what it was about.
+            return self.launch(move |_| {
+                notes.drop(&plan.commit);
+                Ok(job::Done::Removed)
+            });
+        }
         self.launch(move |job| job.finish(&setup, plan, how, marks, &notes))
     }
 
@@ -420,11 +522,13 @@ impl Publisher {
                     step: Step::Tools,
                     said: None,
                 },
-                yes: false,
+                reply: None,
                 asks: 0,
                 over: false,
             }),
             changed: Condvar::new(),
+            merges: self.merges.clone(),
+            past: self.past.clone(),
         });
         let run = job.clone();
         std::thread::Builder::new()
@@ -448,18 +552,28 @@ impl Publisher {
         Ok(self.job(job)?.progress.lock().unwrap().state.clone())
     }
 
-    /// The person's yes to the question with this number.
-    pub fn confirm(&self, job: u32, ask: u32) -> Result<(), HostError> {
-        let job = self.job(job)?;
-        let mut now = job.progress.lock().unwrap();
-        let step = match &now.state {
-            State::Confirm { plan } if plan.ask == ask && plan.pushed => Step::Open,
-            State::Confirm { plan } if plan.ask == ask => Step::Push,
-            _ => return Err(invalid("that is not what is about to be published now")),
-        };
-        now.state = State::Working { step, said: None };
-        now.yes = true;
-        job.changed.notify_all();
+    /// The person's yes to the question with this number, with what it needs to say of the review.
+    pub fn confirm(&self, job: u32, ask: u32, answers: Answers) -> Result<(), HostError> {
+        self.job(job)?.reply(ask, |plan| {
+            if plan.pushed {
+                return Ok((Step::Open, Reply::Yes(answers)));
+            }
+            match plan.review.misses(&answers) {
+                Some(why) => Err(invalid(why)),
+                None => Ok((Step::Push, Reply::Yes(answers))),
+            }
+        })
+    }
+
+    /// Another review, by this agent from now on, before the question is asked again.
+    pub fn review(&self, job: u32, ask: u32, agent: &str) -> Result<(), HostError> {
+        self.job(job)?.reply(ask, |plan| {
+            if plan.pushed || !agent::is_known(agent) {
+                return Err(invalid("that cannot be reviewed now, or not by that agent"));
+            }
+            Ok((Step::Review, Reply::Review(agent.into())))
+        })?;
+        self.places().1.chose(agent);
         Ok(())
     }
 
@@ -480,13 +594,19 @@ impl Publisher {
     /// is, and what it may leave on GitHub is noted.
     pub fn stop(&self, at_most: Duration) {
         let job = self.job.lock().unwrap().clone();
-        if let Some(job) = job {
+        let until = Instant::now() + at_most;
+        if let Some(job) = &job {
             job.cancel();
+        }
+        self.merges.close();
+        if let Some(job) = job {
             if !job.ends(at_most) {
                 job.stop.abort();
                 job.ends(Duration::from_secs(5));
             }
         }
+        self.merges
+            .end(until.saturating_duration_since(Instant::now()));
     }
 
     /// Cancels what is under way and can be, and waits for nothing: the page goes away.
@@ -498,6 +618,23 @@ impl Publisher {
 }
 
 impl Job {
+    /// Takes the person's answer to the question with this number.
+    fn reply(
+        &self,
+        ask: u32,
+        with: impl FnOnce(&Plan) -> Result<(Step, Reply), HostError>,
+    ) -> Result<(), HostError> {
+        let mut now = self.progress.lock().unwrap();
+        let (step, reply) = match &now.state {
+            State::Confirm { plan } if plan.ask == ask => with(plan)?,
+            _ => return Err(invalid("that is not what is about to be published now")),
+        };
+        now.state = State::Working { step, said: None };
+        now.reply = Some(reply);
+        self.changed.notify_all();
+        Ok(())
+    }
+
     fn is_over(&self) -> bool {
         self.progress.lock().unwrap().over
     }
@@ -557,8 +694,18 @@ mod unit_tests {
     }
 
     #[test]
+    fn counts_the_number_of_a_brain_version_before_the_hold_is_lifted() {
+        // Who lifts the hold puts a test in place of this one: with a draft left behind, the
+        // version that is published gets the number after the last one on main, and the text that
+        // is checked, reviewed and sent is the one with that number.
+        assert!(
+            hold("brain").is_some(),
+            "count Elsa's `version` against main at publish time first: see docs/DESIGN.md#publish"
+        );
+    }
+
+    #[test]
     fn says_why_a_source_is_on_hold() {
-        assert!(hold("brain").is_some());
         // The flows repository's check refuses these two, for it has no product to check them with.
         for desktop in ["shared", "local"] {
             assert!(hold(desktop).unwrap().contains("no checks"), "{desktop}");
