@@ -7,7 +7,15 @@ import {
   type SourceEditor,
   type StepField,
 } from "@flow-editor/core";
-import { addStep, moveStep, removeStep, renameStep, setStepField, toFormat2 } from "./edits.ts";
+import {
+  addStep,
+  checkPath,
+  moveStep,
+  removeStep,
+  renameStep,
+  setStepField,
+  toFormat2,
+} from "./edits.ts";
 import type { DesktopDoc, Stage } from "./index.ts";
 
 const KINDS: readonly NodeKind[] = [
@@ -290,15 +298,22 @@ function connect(doc: DesktopDoc, from: string, handle: string, to: string): Des
 function setField(doc: DesktopDoc, path: string[], value: unknown): DesktopDoc {
   const [first] = path;
   if (first === undefined) throw new Error("no field named");
+  checkPath(path);
   if (first === "stages") throw new Error("edit steps with the step edits");
   if (first === "format") throw new Error("the format follows from the features the flow uses");
   let next = V2_FLOW_FIELDS.has(first) && value !== undefined ? toFormat2(doc) : clone(doc);
   let holder = next as unknown as Record<string, unknown>;
   for (const key of path.slice(0, -1)) {
+    if (key === "__proto__" || key === "constructor" || key === "prototype") {
+      throw new Error(`"${key}" is not a field of a definition`);
+    }
     if (!obj(holder[key])) holder[key] = {};
     holder = holder[key] as Record<string, unknown>;
   }
   const last = path[path.length - 1] as string;
+  if (last === "__proto__" || last === "constructor" || last === "prototype") {
+    throw new Error(`"${last}" is not a field of a definition`);
+  }
   if (value === undefined) delete holder[last];
   else holder[last] = clone(value);
   // A format-2 field emptied by the edit goes away with its last entry.

@@ -11,6 +11,8 @@ export function TopBar(props: {
   version: string | null;
   onVersion: (v: string) => void;
   onSave: () => void;
+  /** The save button's words: "Save", or "Save as …" when it writes a new file. */
+  saveLabel?: string;
   onImport: () => void;
   onExport: () => void;
   onDuplicate: () => void;
@@ -66,9 +68,9 @@ export function TopBar(props: {
         </button>
         <span className="sep" />
         {props.store ? (
-          <SaveButton store={props.store} onSave={props.onSave} />
+          <SaveButton store={props.store} onSave={props.onSave} label={props.saveLabel ?? "Save"} />
         ) : (
-          <button type="button" className="primary" disabled>
+          <button type="button" className="primary" disabled data-testid="save">
             Save
           </button>
         )}
@@ -95,24 +97,25 @@ function FlowTitle(props: {
         <span className="mono" data-testid="flow-id">
           {g?.id}
         </span>
+        <span className="version mono" data-testid="flow-version">
+          v{g?.version}
+        </span>
         {props.versions.length > 1 ? (
           <select
-            aria-label="Version"
+            aria-label="Open another version"
+            title="Open another version"
             className="version-select mono"
             value={props.version ?? ""}
             onChange={(e) => props.onVersion(e.target.value)}
+            data-testid="version-select"
           >
             {props.versions.map((v) => (
               <option key={v} value={v}>
-                v{v}
+                {v === props.version ? `file ${v}` : `open ${v}`}
               </option>
             ))}
           </select>
-        ) : (
-          <span className="version mono" data-testid="flow-version">
-            v{g?.version}
-          </span>
-        )}
+        ) : null}
         {s.isNew ? <span className="tag new">new file</span> : null}
         {s.dirty ? <span className="tag dirty">unsaved</span> : null}
       </div>
@@ -153,6 +156,7 @@ function SaveButton(props: {
   // biome-ignore lint/suspicious/noExplicitAny: any source's document
   store: EditorStore<any>;
   onSave: () => void;
+  label: string;
 }) {
   const s = useEditorState(props.store);
   return (
@@ -162,8 +166,9 @@ function SaveButton(props: {
       onClick={props.onSave}
       disabled={!s.dirty || s.stale}
       title={s.stale ? "Fix the JSON before saving" : "Save (Ctrl/⌘ S)"}
+      data-testid="save"
     >
-      Save
+      {props.label}
     </button>
   );
 }

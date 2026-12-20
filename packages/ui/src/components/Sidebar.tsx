@@ -151,7 +151,7 @@ function StepList(props: {
         {nodes.map((n, i) => (
           <li
             key={n.id}
-            draggable
+            draggable={!state.stale}
             data-testid={`step-item-${n.id}`}
             className={[
               "step-item",

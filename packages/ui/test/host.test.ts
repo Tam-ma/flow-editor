@@ -76,9 +76,7 @@ describe("the in-memory host", () => {
   it("names the file of a flow version, refusing ids and versions that are not", async () => {
     const h = host();
     await h.loadSettings();
-    expect(await h.flowPath("desktop", "project.z", "1.0.0")).toBe(
-      `${FLOWS}/project.z/1.0.0.json`,
-    );
+    expect(await h.flowPath("desktop", "project.z", "1.0.0")).toBe(`${FLOWS}/project.z/1.0.0.json`);
     expect((await failure(h.flowPath("desktop", "../x", "1.0.0"))).kind).toBe("invalid");
     expect((await failure(h.flowPath("desktop", "project.z", "1.0"))).kind).toBe("invalid");
   });

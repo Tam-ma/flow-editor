@@ -59,7 +59,8 @@ async function openFlow(id: string) {
 
 const saveButton = () => screen.getByTestId("save") as HTMLButtonElement;
 const note = () => screen.queryByTestId("note")?.textContent ?? "";
-const setTitle = (v: string) => fireEvent.change(screen.getByLabelText("Title"), { target: { value: v } });
+const setTitle = (v: string) =>
+  fireEvent.change(screen.getByLabelText("Title"), { target: { value: v } });
 
 describe("saving", () => {
   it("keeps an edit made while the file is being written unsaved, and writes it next", async () => {
@@ -85,6 +86,7 @@ describe("saving", () => {
     setTitle("First");
     const release = host.hold("writeFlow");
     fireEvent.click(saveButton());
+    await waitFor(() => expect(host.calls).toContain("writeFlow"));
     setTitle("Second");
     fireEvent.click(saveButton());
     await waitFor(() => expect(host.calls.filter((c) => c === "writeFlow")).toHaveLength(1));
@@ -225,7 +227,9 @@ describe("opening flows", () => {
     await waitFor(() => expect(host.calls.at(-1)).toBe("readFlow"));
     fireEvent.change(screen.getByTestId("engine"), { target: { value: "2" } });
     await act(async () => release());
-    await waitFor(() => expect(screen.getByTestId("flow-id").textContent).toBe("project.review.sample"));
+    await waitFor(() =>
+      expect(screen.getByTestId("flow-id").textContent).toBe("project.review.sample"),
+    );
     expect(screen.getByTestId("issue-counts").textContent).toMatch(/^0 errors/);
   });
 

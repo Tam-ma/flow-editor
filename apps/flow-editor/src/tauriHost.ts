@@ -1,46 +1,76 @@
 import type { SourceId } from "@flow-editor/core";
-import type { FlowEntry, Host, ImportedFile, Settings } from "@flow-editor/ui";
+import {
+  type FlowEntry,
+  type Host,
+  HostError,
+  type HostErrorKind,
+  type ImportedFile,
+  type Settings,
+  type WriteMode,
+} from "@flow-editor/ui";
 import { invoke } from "@tauri-apps/api/core";
+
+/** A Rust command; its `HostError` (`{ kind, message }`) becomes a {@link HostError}. */
+async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  try {
+    return await invoke<T>(command, args);
+  } catch (e) {
+    const err = e as { kind?: HostErrorKind; message?: string } | string;
+    if (typeof err === "object" && err?.kind) throw new HostError(err.kind, err.message ?? "");
+    throw new HostError("io", typeof err === "string" ? err : String(e));
+  }
+}
+
+const settingsOf = (s: Partial<Settings> | null): Settings => ({ checkouts: s?.checkouts ?? {} });
 
 /** The host inside the app: every call is a Rust command (src-tauri/src/lib.rs). */
 export class TauriHost implements Host {
   readonly kind = "tauri" as const;
 
-  listFlows(source: SourceId, checkout: string): Promise<FlowEntry[]> {
-    return invoke("list_flows", { source, checkout });
+  async loadSettings(): Promise<Settings> {
+    return settingsOf(await call<Partial<Settings> | null>("load_settings"));
   }
 
-  flowPath(source: SourceId, checkout: string, id: string, version: string): Promise<string> {
-    return invoke("flow_path", { source, checkout, id, version });
+  checkCheckout(source: SourceId, folder: string): Promise<string> {
+    return call("check_checkout", { source, folder });
   }
 
-  readFile(path: string): Promise<string> {
-    return invoke("read_file", { path });
+  async setCheckout(source: SourceId, folder: string): Promise<Settings> {
+    return settingsOf(await call<Partial<Settings> | null>("set_checkout", { source, folder }));
   }
 
-  writeFile(path: string, text: string): Promise<void> {
-    return invoke("write_file", { path, text });
+  listFlows(source: SourceId): Promise<FlowEntry[]> {
+    return call("list_flows", { source });
+  }
+
+  flowPath(source: SourceId, id: string, version: string): Promise<string> {
+    return call("flow_path", { source, id, version });
+  }
+
+  readFlow(source: SourceId, id: string, version: string): Promise<string> {
+    return call("read_flow", { source, id, version });
+  }
+
+  writeFlow(
+    source: SourceId,
+    id: string,
+    version: string,
+    text: string,
+    mode: WriteMode,
+  ): Promise<string> {
+    return call("write_flow", { source, id, version, text, mode });
   }
 
   pickFolder(): Promise<string | null> {
-    return invoke("pick_folder");
+    return call("pick_folder");
   }
 
   importFile(): Promise<ImportedFile | null> {
-    return invoke("import_file");
+    return call("import_file");
   }
 
   exportFile(suggestedName: string, text: string): Promise<string | null> {
-    return invoke("export_file", { suggestedName, text });
-  }
-
-  async loadSettings(): Promise<Settings> {
-    const s = await invoke<Partial<Settings> | null>("load_settings");
-    return { checkouts: s?.checkouts ?? {} };
-  }
-
-  saveSettings(settings: Settings): Promise<void> {
-    return invoke("save_settings", { settings });
+    return call("export_file", { suggestedName, text });
   }
 }
 

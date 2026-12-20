@@ -22,36 +22,60 @@ export interface ImportedFile {
   text: string;
 }
 
+/** Why a host call failed: the Tauri host's `flows::ErrorKind`, kebab-case. */
+export type HostErrorKind = "not-a-checkout" | "invalid" | "missing" | "exists" | "outside" | "io";
+
+export class HostError extends Error {
+  constructor(
+    readonly kind: HostErrorKind,
+    message: string,
+  ) {
+    super(message);
+    this.name = "HostError";
+  }
+}
+
+/** A write that makes a new file (never replacing one), or replaces a file whole. */
+export type WriteMode = "create" | "replace";
+
 /**
  * What the views need from the machine. The app gives a Tauri host (Rust commands); tests,
- * Playwright and `vite dev` give the in-memory one. Paths are the host's own: the views never
- * build them, they ask {@link Host.flowPath}.
+ * Playwright and `vite dev` give the in-memory one. The host owns each source's checkout: the
+ * views name a definition by source, id and version, never by path, and every read and write
+ * stays inside the checkout. Failures are {@link HostError}s.
  */
 export interface Host {
   readonly kind: "memory" | "tauri";
-  /** The flows of a source in a checkout. */
-  listFlows(source: SourceId, checkout: string): Promise<FlowEntry[]>;
-  /** Where a flow version lives in a checkout (the file may not exist yet). */
-  flowPath(source: SourceId, checkout: string, id: string, version: string): Promise<string>;
-  /** The file's text exactly as stored (BOM and line endings included). */
-  readFile(path: string): Promise<string>;
-  /** Writes a file; an existing CRLF file stays CRLF. Creates missing folders. */
-  writeFile(path: string, text: string): Promise<void>;
+  /** The settings; each kept checkout that still is one becomes its source's checkout. */
+  loadSettings(): Promise<Settings>;
+  /** The folder as the source's checkout would be kept, if it is one; changes nothing. */
+  checkCheckout(source: SourceId, folder: string): Promise<string>;
+  /** Makes the folder the source's checkout, if it is one; the settings as kept. */
+  setCheckout(source: SourceId, folder: string): Promise<Settings>;
+  /** The flows of the source's checkout. */
+  listFlows(source: SourceId): Promise<FlowEntry[]>;
+  /** Where a flow version lives in the checkout (the file may not exist yet). */
+  flowPath(source: SourceId, id: string, version: string): Promise<string>;
+  /** A flow version's text exactly as stored (BOM and line endings included). */
+  readFlow(source: SourceId, id: string, version: string): Promise<string>;
+  /** Writes a flow version's text byte for byte, creating its folder; returns its path. */
+  writeFlow(
+    source: SourceId,
+    id: string,
+    version: string,
+    text: string,
+    mode: WriteMode,
+  ): Promise<string>;
   /** Asks for a folder; null when the owner cancels. */
   pickFolder(): Promise<string | null>;
   /** Asks for a definition file to import; null when cancelled. */
   importFile(): Promise<ImportedFile | null>;
   /** Asks where to export a definition and writes it; the path, or null when cancelled. */
   exportFile(suggestedName: string, text: string): Promise<string | null>;
-  loadSettings(): Promise<Settings>;
-  saveSettings(settings: Settings): Promise<void>;
 }
 
-/** LF text written in a file's existing line endings: what a host does on write. */
-export function keepLineEndings(existing: string | undefined, text: string): string {
-  if (existing === undefined || !existing.includes("\r\n")) return text;
-  return text.replace(/\r?\n/g, "\r\n");
-}
+/** A failure's message, for a note. */
+export const failure = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 /** Orders semver strings; anything else sorts after, by text. */
 export function compareSemver(a: string, b: string): number {

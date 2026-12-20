@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type DesktopDoc, desktopAdapter, desktopCatalog } from "@flow-editor/source-desktop";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import { userEvent } from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 import { Inspector } from "../src/components/Inspector.tsx";
 import { EditorStore } from "../src/store.ts";
@@ -217,7 +217,10 @@ describe("entries the schema does not allow", () => {
     const broken = discover
       .replace('"project-added": {}', '"project-added": null')
       .replace('"skip_if_completed_within_secs": 600,', '"skip_if_completed_within_secs": "soon",')
-      .replace(/"outcomes": \[\s*"changed",\s*"unchanged"\s*\]/, '"outcomes": [1, null, "changed"]');
+      .replace(
+        /"outcomes": \[\s*"changed",\s*"unchanged"\s*\]/,
+        '"outcomes": [1, null, "changed"]',
+      );
     expect(broken).not.toBe(discover);
     setup(broken);
     expect(screen.getByTestId("trigger-project-added")).toBeTruthy();
@@ -252,12 +255,12 @@ describe("while the JSON does not parse", () => {
     const { store } = setup(discover, "find");
     act(() => store.setText(`${store.getState().text}}`));
     expect(screen.getByTestId("stale-banner").textContent).toMatch(/does not parse/);
-    expect(screen.getByLabelText("Id")).toHaveProperty("disabled", true);
-    expect(screen.getByLabelText("max_depth")).toHaveProperty("disabled", true);
-    expect(screen.getByRole("button", { name: "Remove step" })).toHaveProperty("disabled", true);
+    expect(screen.getByLabelText("Id").matches(":disabled")).toBe(true);
+    expect(screen.getByLabelText("max_depth").matches(":disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: "Remove step" }).matches(":disabled")).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: /Discard the text/ }));
     expect(store.getState().stale).toBe(false);
     expect(store.getState().text).toBe(discover);
-    expect(screen.getByLabelText("Id")).toHaveProperty("disabled", false);
+    expect(screen.getByLabelText("Id").matches(":disabled")).toBe(false);
   });
 });

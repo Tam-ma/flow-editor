@@ -201,3 +201,57 @@ export function IdInput(props: { id: string; value: string; onCommit: (v: string
     />
   );
 }
+
+const splitList = (s: string) =>
+  s
+    .split(",")
+    .map((x) => x.trim())
+    .filter(Boolean);
+
+/**
+ * A comma-separated list of names. What is typed stays as typed (commas and all) and is split
+ * into the list when the box loses focus or on Enter; the box then shows the list as kept.
+ */
+export function ListInput(props: {
+  id: string;
+  value: string[];
+  onCommit: (v: string[]) => void;
+  placeholder?: string;
+  label?: string;
+}) {
+  const shown = props.value.join(", ");
+  const [draft, setDraft] = useState(shown);
+  const [editing, setEditing] = useState(false);
+  useEffect(() => {
+    if (!editing) setDraft(shown);
+  }, [shown, editing]);
+  const commit = () => {
+    setEditing(false);
+    const list = splitList(draft);
+    if (stableStringify(list) !== stableStringify(props.value)) props.onCommit(list);
+    setDraft(list.join(", "));
+  };
+  return (
+    <input
+      id={props.id}
+      type="text"
+      className="mono"
+      aria-label={props.label}
+      placeholder={props.placeholder}
+      value={draft}
+      onFocus={() => setEditing(true)}
+      onChange={(e) => {
+        setEditing(true);
+        setDraft(e.target.value);
+      }}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") commit();
+        if (e.key === "Escape") {
+          setDraft(shown);
+          setEditing(false);
+        }
+      }}
+    />
+  );
+}

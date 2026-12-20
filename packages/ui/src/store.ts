@@ -55,9 +55,17 @@ export interface EditorState<Doc> {
   reveal: { line: number; column: number; seq: number } | null;
 }
 
+/** The last state whose text parsed. */
 interface Good<Doc> {
+  text: string;
   doc: Doc | null;
   graph: FlowGraph | null;
+}
+
+/** What a save writes: the text it was taken from, and the bytes for the file. */
+export interface SavePoint {
+  text: string;
+  bytes: string;
 }
 
 interface Snapshot<Doc> {
@@ -77,6 +85,9 @@ const normalize = (text: string) => {
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
+const STALE_EDIT =
+  "the JSON does not parse: fix it in the JSON view, or discard the text and go back to the last version that parsed";
+
 /**
  * The state of one open flow. The text is the document of record: every edit, structured or
  * typed, produces a new text, and the document, graph and issues are derived from it. Undo and
@@ -88,7 +99,7 @@ export class EditorStore<Doc = unknown> {
   private knownFlows: ReadonlyMap<string, readonly string[]> | undefined;
   private readonly shipped: string | undefined;
   private engine: number | undefined;
-  private readonly file: string | undefined;
+  private file: string | undefined;
   private readonly now: () => number;
   private readonly listeners = new Set<() => void>();
   private past: Snapshot<Doc>[] = [];
@@ -97,6 +108,11 @@ export class EditorStore<Doc = unknown> {
   private mergeAt = 0;
   /** The file as read, bytes and all. */
   private original = "";
+  /** Whether the file as read parsed with no issues (no duplicate keys): only then are its
+   * bytes written back as they were. */
+  private originalClean = false;
+  /** The text of the last state that parsed, for going back to it. */
+  private goodText = "";
   private savedText = "";
   private state: EditorState<Doc>;
 
@@ -173,7 +189,16 @@ export class EditorStore<Doc = unknown> {
   }
 
   private good(): Good<Doc> {
-    return { doc: this.state.doc, graph: this.state.graph };
+    return { text: this.goodText, doc: this.state.doc, graph: this.state.graph };
+  }
+
+  /** Sets the state, keeping the text of the last state that parsed. */
+  private apply(
+    patch: Partial<EditorState<Doc>> & { text: string; stale: boolean },
+    good: Good<Doc>,
+  ): void {
+    this.goodText = patch.stale ? good.text : patch.text;
+    this.set(patch);
   }
 
   /** The selection, kept only while its step exists. */
@@ -188,17 +213,21 @@ export class EditorStore<Doc = unknown> {
     this.original = file.text;
     const text = normalize(file.text);
     this.savedText = file.isNew ? "" : text;
-    const derived = this.derive(text, { doc: null, graph: null });
-    this.set({
-      path: file.path,
-      isNew: file.isNew ?? false,
-      text,
-      style: styleOf(file.text),
-      ...derived,
-      selected: null,
-      error: null,
-      reveal: null,
-    });
+    const derived = this.derive(text, { text: "", doc: null, graph: null });
+    this.originalClean = this.adapter.parse(file.text).issues.length === 0;
+    this.apply(
+      {
+        path: file.path,
+        isNew: file.isNew ?? false,
+        text,
+        style: styleOf(file.text),
+        ...derived,
+        selected: null,
+        error: null,
+        reveal: null,
+      },
+      { text: "", doc: null, graph: null },
+    );
   }
 
   /** Records the current state for undo, unless it merges into the last step. */
@@ -219,18 +248,35 @@ export class EditorStore<Doc = unknown> {
   setText(text: string): void {
     if (text === this.state.text) return;
     this.record("text");
-    const derived = this.derive(text, this.good());
-    this.set({
-      text,
-      ...derived,
-      selected: derived.stale ? this.state.selected : this.keep(this.state.selected, derived.graph),
-      error: null,
-    });
+    const good = this.good();
+    const derived = this.derive(text, good);
+    this.apply(
+      {
+        text,
+        ...derived,
+        selected: derived.stale
+          ? this.state.selected
+          : this.keep(this.state.selected, derived.graph),
+        error: null,
+      },
+      good,
+    );
+  }
+
+  /** Discards text that does not parse and goes back to the last version that did (undoable). */
+  restoreLastGood(): void {
+    if (!this.state.stale) return;
+    this.mergeKey = null;
+    this.record();
+    const good = this.good();
+    const derived = this.derive(good.text, good);
+    this.apply({ text: good.text, ...derived, error: null }, good);
   }
 
   /**
-   * Applies a structured edit to the current document (the last good one while the text does
-   * not parse). False, with `error` set, when the edit cannot be made.
+   * Applies a structured edit to the current document. Refused while the text does not parse:
+   * the text being typed is never replaced behind the owner's back. False, with `error` set,
+   * when the edit cannot be made.
    */
   edit(
     fn: (doc: Doc, editor: SourceEditor<Doc>) => Doc,
@@ -240,6 +286,10 @@ export class EditorStore<Doc = unknown> {
     const doc = this.state.doc;
     if (!editor || doc === null) {
       this.set({ error: editor ? "nothing to edit: open a flow" : "this source is read-only" });
+      return false;
+    }
+    if (this.state.stale) {
+      this.set({ error: STALE_EDIT });
       return false;
     }
     let text: string;
@@ -254,16 +304,20 @@ export class EditorStore<Doc = unknown> {
       return true;
     }
     this.record(opts.merge);
-    const derived = this.derive(text, this.good());
+    const good = this.good();
+    const derived = this.derive(text, good);
     const selected = "select" in opts ? (opts.select ?? null) : this.state.selected;
-    this.set({ text, ...derived, selected: this.keep(selected, derived.graph), error: null });
+    this.apply(
+      { text, ...derived, selected: this.keep(selected, derived.graph), error: null },
+      good,
+    );
     return true;
   }
 
   addStep(kind: NodeKind): boolean {
     const editor = this.adapter.editor;
     const doc = this.state.doc;
-    if (!editor || doc === null) return this.edit((d) => d);
+    if (!editor || doc === null || this.state.stale) return this.edit((d) => d);
     const ids = editor.stepIds(doc);
     const id = uniqueStepId(kind, ids);
     const after =
@@ -313,7 +367,7 @@ export class EditorStore<Doc = unknown> {
 
   private restore(snap: Snapshot<Doc>): void {
     const derived = this.derive(snap.text, snap.good);
-    this.set({ text: snap.text, ...derived, selected: snap.selected, error: null });
+    this.apply({ text: snap.text, ...derived, selected: snap.selected, error: null }, snap.good);
   }
 
   undo(): void {
@@ -370,12 +424,24 @@ export class EditorStore<Doc = unknown> {
   setEngine(engine: number | undefined): void {
     if (engine === this.engine) return;
     this.engine = engine;
-    this.set(this.derive(this.state.text, this.good()));
+    this.rederive();
   }
 
   setKnownFlows(known: ReadonlyMap<string, readonly string[]>): void {
     this.knownFlows = known;
-    this.set(this.derive(this.state.text, this.good()));
+    this.rederive();
+  }
+
+  /** The file's path relative to the checkout, when it moves (saved as a new version). */
+  setFile(file: string | undefined): void {
+    if (file === this.file) return;
+    this.file = file;
+    this.rederive();
+  }
+
+  private rederive(): void {
+    const good = this.good();
+    this.apply({ text: this.state.text, ...this.derive(this.state.text, good) }, good);
   }
 
   /**
@@ -385,22 +451,41 @@ export class EditorStore<Doc = unknown> {
   fileText(): string {
     const { text, doc, stale, style } = this.state;
     if (stale || doc === null) throw new Error("the text is not valid JSON: fix it before saving");
-    if (text === normalize(this.original)) return this.original;
-    const parsedOriginal = this.original ? this.adapter.parse(this.original).doc : null;
-    if (parsedOriginal !== null && stableStringify(parsedOriginal) === stableStringify(doc)) {
-      return this.original;
+    // The file's own bytes go back only when they parsed cleanly: bytes with a duplicate key
+    // parse to the same document but are not what is shown.
+    if (this.original && this.originalClean) {
+      if (text === normalize(this.original)) return this.original;
+      const parsedOriginal = this.adapter.parse(this.original).doc;
+      if (parsedOriginal !== null && stableStringify(parsedOriginal) === stableStringify(doc)) {
+        return this.original;
+      }
     }
-    if (text === this.adapter.serialize(doc) && this.original) {
+    if (text === this.adapter.serialize(doc) && this.original && this.originalClean) {
       return writeLike(this.original, doc, this.adapter);
+    }
+    if (!this.originalClean && text === normalize(this.original)) {
+      return applyStyle(this.adapter.serialize(doc), style);
     }
     return applyStyle(text, style);
   }
 
-  /** The file was written with {@link fileText}. */
-  markSaved(path?: string): void {
-    const written = this.fileText();
-    this.original = written;
-    this.savedText = this.state.text;
-    this.set({ isNew: false, ...(path ? { path } : {}), style: styleOf(written) });
+  /**
+   * What to write now: the current text and its bytes. Edits made while the write is under way
+   * stay unsaved ({@link markSaved} takes the point, not the current text), and start a new
+   * undo step.
+   */
+  savePoint(): SavePoint {
+    const bytes = this.fileText();
+    this.mergeKey = null;
+    return { text: this.state.text, bytes };
+  }
+
+  /** The point was written (at `path`, when it moved). */
+  markSaved(point: SavePoint, path?: string): void {
+    this.original = point.bytes;
+    this.originalClean = true;
+    this.savedText = point.text;
+    this.mergeKey = null;
+    this.set({ isNew: false, ...(path ? { path } : {}), style: styleOf(point.bytes) });
   }
 }

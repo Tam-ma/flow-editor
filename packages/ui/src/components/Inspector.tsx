@@ -12,7 +12,7 @@ import {
 import { useId, useState } from "react";
 import type { EditorStore } from "../store.ts";
 import { useEditorState } from "../useStore.ts";
-import { Field, IdInput, JsonInput, NumberInput, TextInput } from "./controls.tsx";
+import { Field, IdInput, JsonInput, ListInput, NumberInput, TextInput } from "./controls.tsx";
 import { KindBadge } from "./kinds.tsx";
 import { FloorNote, ParamsForm } from "./ParamsForm.tsx";
 
@@ -38,24 +38,37 @@ export function Inspector(props: InspectorProps) {
       : undefined;
   return (
     <aside className="inspector" data-testid="inspector" aria-label="Inspector">
-      {state.doc === null ? (
-        <div className="empty">Open a flow to inspect it.</div>
-      ) : !editor ? (
-        <div className="empty">This source is read-only.</div>
-      ) : step && state.selected ? (
-        <StepInspector
-          {...props}
-          editor={editor}
-          id={state.selected}
-          step={step}
-          doc={state.doc}
-          graph={state.graph}
-          issues={state.issues}
-          error={state.error}
-        />
-      ) : (
-        <FlowPanel {...props} doc={state.doc} graph={state.graph} />
-      )}
+      {state.stale && state.doc !== null ? (
+        <div className="stale-banner" role="status" data-testid="stale-banner">
+          <p>
+            The JSON does not parse. This is the last version that did, read-only until the JSON is
+            fixed.
+          </p>
+          <button type="button" onClick={() => props.store.restoreLastGood()}>
+            Discard the text and go back to it
+          </button>
+        </div>
+      ) : null}
+      <fieldset className="inspector-body" disabled={state.stale}>
+        {state.doc === null ? (
+          <div className="empty">Open a flow to inspect it.</div>
+        ) : !editor ? (
+          <div className="empty">This source is read-only.</div>
+        ) : step && state.selected ? (
+          <StepInspector
+            {...props}
+            editor={editor}
+            id={state.selected}
+            step={step}
+            doc={state.doc}
+            graph={state.graph}
+            issues={state.issues}
+            error={state.error}
+          />
+        ) : (
+          <FlowPanel {...props} doc={state.doc} graph={state.graph} />
+        )}
+      </fieldset>
     </aside>
   );
 }
@@ -283,7 +296,9 @@ function StepFieldEditor(
         </Field>
       );
     case "targets": {
-      const list = Array.isArray(value) ? value.map(String) : [];
+      const list = Array.isArray(value)
+        ? value.filter((x): x is string => typeof x === "string")
+        : [];
       return (
         <Field id={fid} label={field.label} hint={field.hint}>
           <div className="chips">
@@ -312,43 +327,55 @@ function StepFieldEditor(
       );
     }
     case "cases": {
-      const cases = Array.isArray(value) ? (value as Record<string, unknown>[]) : [];
-      const put = (next: Record<string, unknown>[]) =>
-        store.setStepField(id, field.path, next, merge);
+      // Entries that are not cases stay as they are, for the JSON view to fix.
+      const cases: unknown[] = Array.isArray(value) ? value : [];
+      const put = (next: unknown[]) => store.setStepField(id, field.path, next, merge);
+      const edit = (i: number, patch: Record<string, unknown>) =>
+        put(cases.map((x, j) => (j === i ? { ...obj(x), ...patch } : x)));
       return (
         <fieldset className="group">
           <legend>{field.label}</legend>
-          {cases.map((cs, i) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: cases are positional
-            <div key={i} className="case-row">
-              <TextInput
-                id={`${fid}-${i}-when`}
-                label={`case ${i + 1} when`}
-                value={str(cs.when)}
-                mono
-                placeholder="condition"
-                onChange={(v) => put(cases.map((x, j) => (j === i ? { ...x, when: v ?? "" } : x)))}
-              />
-              <TargetSelect
-                id={`${fid}-${i}-goto`}
-                label={`case ${i + 1} goto`}
-                value={str(cs.goto)}
-                ids={props.ids}
-                end
-                empty={null}
-                onChange={(v) =>
-                  put(cases.map((x, j) => (j === i ? { ...x, goto: v ?? "end" } : x)))
-                }
-              />
-              <button
-                type="button"
-                aria-label={`remove case ${i + 1}`}
-                onClick={() => put(cases.filter((_, j) => j !== i))}
-              >
-                ×
-              </button>
-            </div>
-          ))}
+          {cases.map((entry, i) => {
+            const cs = obj(entry);
+            if (!cs) {
+              return (
+                // biome-ignore lint/suspicious/noArrayIndexKey: cases are positional
+                <div key={i} className="malformed" data-testid="malformed">
+                  case {i + 1} is not a case ({JSON.stringify(entry) ?? "nothing"}): fix it in the
+                  JSON
+                </div>
+              );
+            }
+            return (
+              // biome-ignore lint/suspicious/noArrayIndexKey: cases are positional
+              <div key={i} className="case-row">
+                <TextInput
+                  id={`${fid}-${i}-when`}
+                  label={`case ${i + 1} when`}
+                  value={str(cs.when)}
+                  mono
+                  placeholder="condition"
+                  onChange={(v) => edit(i, { when: v ?? "" })}
+                />
+                <TargetSelect
+                  id={`${fid}-${i}-goto`}
+                  label={`case ${i + 1} goto`}
+                  value={str(cs.goto)}
+                  ids={props.ids}
+                  end
+                  empty={null}
+                  onChange={(v) => edit(i, { goto: v ?? "end" })}
+                />
+                <button
+                  type="button"
+                  aria-label={`remove case ${i + 1}`}
+                  onClick={() => put(cases.filter((_, j) => j !== i))}
+                >
+                  ×
+                </button>
+              </div>
+            );
+          })}
           <button type="button" onClick={() => put([...cases, { when: "true", goto: "end" }])}>
             + Add case
           </button>
@@ -594,7 +621,9 @@ function FlowPanel(
         <legend>Triggers</legend>
         {Object.entries(triggers).map(([name, rule]) => {
           const r = obj(rule) ?? {};
-          const outcomes = Array.isArray(r.outcomes) ? r.outcomes.map(String) : [];
+          const outcomes = Array.isArray(r.outcomes)
+            ? r.outcomes.filter((x): x is string => typeof x === "string")
+            : [];
           return (
             <div key={name} className="trigger" data-testid={`trigger-${name}`}>
               <div className="trigger-head">
@@ -624,18 +653,13 @@ function FlowPanel(
                   />
                 </Field>
                 <Field id={`${base}-t-${name}-out`} label="Expects outcomes">
-                  <TextInput
+                  <ListInput
                     id={`${base}-t-${name}-out`}
-                    mono
                     placeholder="any"
-                    value={outcomes.join(", ")}
-                    onChange={(v) => {
-                      const list = (v ?? "")
-                        .split(",")
-                        .map((x) => x.trim())
-                        .filter(Boolean);
-                      set(["triggers", name, "outcomes"], list.length ? list : undefined);
-                    }}
+                    value={outcomes}
+                    onCommit={(list) =>
+                      set(["triggers", name, "outcomes"], list.length ? list : undefined)
+                    }
                   />
                 </Field>
               </div>

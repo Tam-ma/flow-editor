@@ -11,7 +11,7 @@ import { IssuesPanel } from "./components/IssuesPanel.tsx";
 import { JsonView } from "./components/JsonView.tsx";
 import { type FlowListItem, Sidebar } from "./components/Sidebar.tsx";
 import { AddStepMenu, TopBar } from "./components/TopBar.tsx";
-import type { FlowEntry, Host, Settings } from "./host.ts";
+import { type FlowEntry, failure, type Host, HostError, type Settings } from "./host.ts";
 import { SOURCES } from "./sources.ts";
 import { EditorStore } from "./store.ts";
 import { useEditorState } from "./useStore.ts";
@@ -19,16 +19,27 @@ import { useEditorState } from "./useStore.ts";
 export type Tab = "graph" | "json" | "split";
 
 interface Session {
+  /** The flow id and version of the file it was read from, or will be created as. */
   flowId: string;
   version: string;
   path: string;
   // biome-ignore lint/suspicious/noExplicitAny: any source's document
   store: EditorStore<any>;
+  /** The saves of this flow, one after another. */
+  saving: Promise<void>;
 }
 
 interface Note {
   kind: "ok" | "error";
   text: string;
+}
+
+interface Question {
+  title: string;
+  body: string;
+  yes: string;
+  no: string;
+  answer: (yes: boolean) => void;
 }
 
 const obj = (v: unknown): Record<string, unknown> | undefined =>
@@ -45,7 +56,8 @@ function peek(text: string): { id?: string; version?: string; title?: string } {
 }
 
 /** A path inside a checkout, relative to it, as the source's layout rules read it. */
-function relativeTo(checkout: string, path: string): string {
+function relativeTo(checkout: string | undefined, path: string): string {
+  if (!checkout || !path.startsWith(checkout)) return path;
   return path.slice(checkout.length).replace(/^[\\/]+/, "");
 }
 
@@ -82,6 +94,13 @@ const isEditable = (t: EventTarget | null) => {
   );
 };
 
+/** Where saving the session's current text writes: its own file, or a new one. */
+function saveTarget(s: Session): { id: string; version: string; moved: boolean } {
+  const { id, version } = peek(s.store.getState().text);
+  const to = { id: id ?? s.flowId, version: version ?? s.version };
+  return { ...to, moved: to.id !== s.flowId || to.version !== s.version };
+}
+
 /** The whole window: sources and flows, the flow's graph and JSON, the inspector and issues. */
 export function App(props: { host: Host; initialTab?: Tab }) {
   const { host } = props;
@@ -92,6 +111,7 @@ export function App(props: { host: Host; initialTab?: Tab }) {
   const [entries, setEntries] = useState<FlowEntry[]>([]);
   const [titles, setTitles] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
+  const [listTick, setListTick] = useState(0);
   const sessions = useRef(new Map<string, Session>());
   const [openPath, setOpenPath] = useState<string | null>(null);
   const [, bump] = useState(0);
@@ -100,23 +120,49 @@ export function App(props: { host: Host; initialTab?: Tab }) {
   const [engine, setEngine] = useState<number>(catalog.engine?.current ?? 1);
   const [note, setNote] = useState<Note | null>(null);
   const [dupOpen, setDupOpen] = useState(false);
+  const [question, setQuestion] = useState<Question | null>(null);
   const checkout = settings?.checkouts[sourceId];
   const open = openPath ? (sessions.current.get(openPath) ?? null) : null;
   const store = open?.store ?? null;
+  /** Bumped when the checkout changes: answers asked for before then are dropped. */
+  const epoch = useRef(0);
+  /** Bumped by each open: an open overtaken by a later one is dropped. */
+  const openSeq = useRef(0);
 
   const knownFlows = useMemo(
     () => new Map(entries.map((e) => [e.id, e.versions.map((v) => v.version)])),
     [entries],
   );
+  // What a store made now is checked against: read when it is made, not when it was asked for.
+  const context = useRef({ engine, knownFlows, checkout });
+  context.current = { engine, knownFlows, checkout };
+
+  const error = useCallback((text: string) => setNote({ kind: "error", text }), []);
+
+  const ask = useCallback(
+    (q: Omit<Question, "answer">) =>
+      new Promise<boolean>((resolve) =>
+        setQuestion({
+          ...q,
+          answer: (yes) => {
+            setQuestion(null);
+            resolve(yes);
+          },
+        }),
+      ),
+    [],
+  );
 
   const refresh = useCallback(async () => {
+    const at = epoch.current;
     if (!checkout) {
       setEntries([]);
       return;
     }
     setLoading(true);
     try {
-      const list = await host.listFlows(sourceId, checkout);
+      const list = await host.listFlows(sourceId);
+      if (at !== epoch.current) return;
       setEntries(list);
       const t: Record<string, string> = {};
       await Promise.all(
@@ -124,70 +170,81 @@ export function App(props: { host: Host; initialTab?: Tab }) {
           const latest = e.versions[e.versions.length - 1];
           if (!latest) return;
           try {
-            t[e.id] = peek(await host.readFile(latest.path)).title ?? "";
+            t[e.id] = peek(await host.readFlow(sourceId, e.id, latest.version)).title ?? "";
           } catch {
             t[e.id] = "";
           }
         }),
       );
-      setTitles(t);
+      if (at === epoch.current) setTitles(t);
     } catch (e) {
-      setNote({ kind: "error", text: `Could not list flows: ${String(e)}` });
+      if (at === epoch.current) error(`Could not list flows: ${failure(e)}`);
     } finally {
-      setLoading(false);
+      if (at === epoch.current) setLoading(false);
     }
-  }, [host, sourceId, checkout]);
+  }, [host, sourceId, checkout, error]);
 
   useEffect(() => {
-    host
-      .loadSettings()
-      .then(setSettings, (e) =>
-        setNote({ kind: "error", text: `Could not load settings: ${String(e)}` }),
-      );
-  }, [host]);
+    host.loadSettings().then(setSettings, (e) => error(`Could not load settings: ${failure(e)}`));
+  }, [host, error]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: listTick asks for a fresh list
   useEffect(() => {
     void refresh();
-  }, [refresh]);
+  }, [refresh, listTick]);
 
   useEffect(() => {
     for (const s of sessions.current.values()) s.store.setKnownFlows(knownFlows);
   }, [knownFlows]);
 
-  const newStore = useCallback(
-    (path: string) =>
-      new EditorStore({
-        adapter: source.adapter!,
-        catalog,
-        knownFlows,
-        engine,
-        file: checkout && path.startsWith(checkout) ? relativeTo(checkout, path) : path,
-      }),
-    [source, catalog, knownFlows, engine, checkout],
-  );
-
   useEffect(() => {
     for (const s of sessions.current.values()) s.store.setEngine(engine);
   }, [engine]);
 
+  const newStore = useCallback(
+    (path: string) => {
+      const c = context.current;
+      return new EditorStore({
+        adapter: source.adapter!,
+        catalog,
+        knownFlows: c.knownFlows,
+        engine: c.engine,
+        file: relativeTo(c.checkout, path),
+      });
+    },
+    [source, catalog],
+  );
+
   const openVersion = useCallback(
     async (flowId: string, version: string, path: string) => {
-      let s = sessions.current.get(path);
-      if (!s) {
-        try {
-          const text = await host.readFile(path);
-          const st = newStore(path);
-          st.open({ path, text });
-          s = { flowId, version, path, store: st };
-          sessions.current.set(path, s);
-        } catch (e) {
-          setNote({ kind: "error", text: `Could not read ${path}: ${String(e)}` });
-          return;
+      const seq = ++openSeq.current;
+      const at = epoch.current;
+      if (sessions.current.has(path)) {
+        setOpenPath(path);
+        return;
+      }
+      let text: string;
+      try {
+        text = await host.readFlow(sourceId, flowId, version);
+      } catch (e) {
+        if (seq !== openSeq.current || at !== epoch.current) return;
+        if (e instanceof HostError && e.kind === "missing") {
+          error(`${flowId} ${version} is no longer in the checkout`);
+          setListTick((n) => n + 1);
+        } else {
+          error(`Could not read ${flowId} ${version}: ${failure(e)}`);
         }
+        return;
+      }
+      if (seq !== openSeq.current || at !== epoch.current) return;
+      if (!sessions.current.has(path)) {
+        const st = newStore(path);
+        st.open({ path, text });
+        sessions.current.set(path, { flowId, version, path, store: st, saving: Promise.resolve() });
       }
       setOpenPath(path);
     },
-    [host, newStore],
+    [host, sourceId, newStore, error],
   );
 
   const openFlow = useCallback(
@@ -196,6 +253,7 @@ export function App(props: { host: Host; initialTab?: Tab }) {
         (s) => s.flowId === flowId && s.store.getState().isNew,
       );
       if (pending) {
+        openSeq.current++;
         setOpenPath(pending.path);
         return;
       }
@@ -216,51 +274,108 @@ export function App(props: { host: Host; initialTab?: Tab }) {
     };
   });
 
-  const save = useCallback(async () => {
-    if (!open) return;
-    try {
-      const text = open.store.fileText();
-      await host.writeFile(open.path, text);
-      open.store.markSaved();
-      setNote({ kind: "ok", text: `Saved ${open.flowId} ${open.version}` });
-      if (!entries.some((e) => e.versions.some((v) => v.path === open.path))) await refresh();
-    } catch (e) {
-      setNote({ kind: "error", text: `Not saved: ${e instanceof Error ? e.message : String(e)}` });
-    }
-  }, [open, host, entries, refresh]);
+  /** Writes what the session holds now. A changed id or version goes to a new file. */
+  const saveNow = useCallback(
+    async (s: Session) => {
+      const at = epoch.current;
+      const state = s.store.getState();
+      if (!state.dirty || sessions.current.get(s.path) !== s) return;
+      let point: ReturnType<typeof s.store.savePoint>;
+      try {
+        point = s.store.savePoint();
+      } catch (e) {
+        error(`Not saved: ${failure(e)}`);
+        return;
+      }
+      const { id, version } = peek(point.text);
+      const to = { id: id ?? s.flowId, version: version ?? s.version };
+      const moved = to.id !== s.flowId || to.version !== s.version;
+      const mode = moved || state.isNew ? "create" : "replace";
+      let written: string;
+      try {
+        written = await host.writeFlow(sourceId, to.id, to.version, point.bytes, mode);
+      } catch (e) {
+        if (at === epoch.current) error(`Not saved: ${failure(e)}`);
+        return;
+      }
+      if (at !== epoch.current) return;
+      const before = { id: s.flowId, version: s.version, path: s.path };
+      s.store.markSaved(point, written);
+      if (moved || written !== s.path) {
+        sessions.current.delete(s.path);
+        s.flowId = to.id;
+        s.version = to.version;
+        s.path = written;
+        sessions.current.set(written, s);
+        s.store.setFile(relativeTo(context.current.checkout, written));
+        setOpenPath((p) => (p === before.path ? written : p));
+      }
+      setNote({
+        kind: "ok",
+        text:
+          moved && !state.isNew
+            ? `Saved ${to.id} ${to.version} as a new file; ${before.id} ${before.version} is unchanged`
+            : `Saved ${to.id} ${to.version}`,
+      });
+      if (moved || state.isNew) setListTick((n) => n + 1);
+    },
+    [host, sourceId, error],
+  );
 
+  const save = useCallback(() => {
+    const s = open;
+    if (!s) return Promise.resolve();
+    s.saving = s.saving.then(() => saveNow(s));
+    return s.saving;
+  }, [open, saveNow]);
+
+  /** Opens a new flow file (imported or duplicated), unsaved; a reason when it cannot. */
   const addNew = useCallback(
-    async (text: string, label: string) => {
+    async (text: string, label: string): Promise<string | null> => {
       const { id, version } = peek(text);
-      if (!id || !version || !checkout) {
-        setNote({ kind: "error", text: `${label}: the file has no id and version` });
-        return false;
+      if (!id || !version || !checkout) return `${label}: the file has no id and version`;
+      if ([...sessions.current.values()].some((s) => s.flowId === id && s.version === version)) {
+        return `${id} ${version} is already open, not yet saved: save it first, or give this one another id or version`;
       }
-      const exists = entries.some(
-        (e) => e.id === id && e.versions.some((v) => v.version === version),
-      );
-      if (exists) {
-        setNote({
-          kind: "error",
-          text: `${id} ${version} is already in the checkout: give it another id or version first`,
-        });
-        return false;
+      if (entries.some((e) => e.id === id && e.versions.some((v) => v.version === version))) {
+        return `${id} ${version} is already in the checkout: give it another id or version first`;
       }
-      const path = await host.flowPath(sourceId, checkout, id, version);
+      let path: string;
+      try {
+        path = await host.flowPath(sourceId, id, version);
+      } catch (e) {
+        return `${label}: ${failure(e)}`;
+      }
+      if (sessions.current.has(path)) return `${id} ${version} is already open`;
       const st = newStore(path);
       st.open({ path, text, isNew: true });
-      sessions.current.set(path, { flowId: id, version, path, store: st });
+      sessions.current.set(path, {
+        flowId: id,
+        version,
+        path,
+        store: st,
+        saving: Promise.resolve(),
+      });
+      openSeq.current++;
       setOpenPath(path);
       setNote({ kind: "ok", text: `${label} ${id} ${version}: save to write it to the checkout` });
-      return true;
+      return null;
     },
     [checkout, entries, host, newStore, sourceId],
   );
 
   const doImport = useCallback(async () => {
-    const file = await host.importFile();
-    if (file) await addNew(file.text, "Imported");
-  }, [host, addNew]);
+    let file: Awaited<ReturnType<Host["importFile"]>>;
+    try {
+      file = await host.importFile();
+    } catch (e) {
+      error(`Not imported: ${failure(e)}`);
+      return;
+    }
+    if (!file) return;
+    const why = await addNew(file.text, "Imported");
+    if (why) error(why);
+  }, [host, addNew, error]);
 
   const doExport = useCallback(async () => {
     if (!open) return;
@@ -271,22 +386,55 @@ export function App(props: { host: Host; initialTab?: Tab }) {
       );
       if (where) setNote({ kind: "ok", text: `Exported to ${where}` });
     } catch (e) {
-      setNote({
-        kind: "error",
-        text: `Not exported: ${e instanceof Error ? e.message : String(e)}`,
-      });
+      error(`Not exported: ${failure(e)}`);
     }
-  }, [open, host]);
+  }, [open, host, error]);
 
   const changeCheckout = useCallback(async () => {
-    const folder = await host.pickFolder();
-    if (!folder || !settings) return;
-    const next = { ...settings, checkouts: { ...settings.checkouts, [sourceId]: folder } };
-    await host.saveSettings(next);
+    let folder: string | null;
+    try {
+      folder = await host.pickFolder();
+    } catch (e) {
+      error(`Could not choose a folder: ${failure(e)}`);
+      return;
+    }
+    if (!folder) return;
+    // Nothing changes unless the folder is a checkout.
+    let root: string;
+    try {
+      root = await host.checkCheckout(sourceId, folder);
+    } catch (e) {
+      error(`Not switched: ${failure(e)}`);
+      return;
+    }
+    const dirty = [...sessions.current.values()].filter((s) => s.store.getState().dirty);
+    if (dirty.length) {
+      const names = dirty.map((s) => `${s.flowId} ${s.version}`).join(", ");
+      const yes = await ask({
+        title: "Drop unsaved changes?",
+        body: `${names} ${dirty.length === 1 ? "has" : "have"} unsaved changes. Switching to ${root} drops them.`,
+        yes: "Drop them",
+        no: "Keep them",
+      });
+      if (!yes) return;
+    }
+    let next: Settings;
+    try {
+      next = await host.setCheckout(sourceId, folder);
+    } catch (e) {
+      error(`Not switched: ${failure(e)}`);
+      return;
+    }
+    epoch.current++;
+    openSeq.current++;
     sessions.current.clear();
     setOpenPath(null);
+    setEntries([]);
+    setTitles({});
     setSettings(next);
-  }, [host, settings, sourceId]);
+    setListTick((n) => n + 1);
+    setNote({ kind: "ok", text: `Checkout: ${root}` });
+  }, [host, sourceId, ask, error]);
 
   // Keyboard: undo, redo, save, delete the selected step.
   useEffect(() => {
@@ -307,7 +455,7 @@ export function App(props: { host: Host; initialTab?: Tab }) {
       } else if ((e.key === "Delete" || e.key === "Backspace") && !isEditable(e.target)) {
         const inJson = (e.target as HTMLElement | null)?.closest?.(".cm-editor");
         const sel = store.getState().selected;
-        if (sel && !inJson) {
+        if (sel && !inJson && !store.getState().stale) {
           e.preventDefault();
           store.removeStep(sel);
         }
@@ -351,6 +499,16 @@ export function App(props: { host: Host; initialTab?: Tab }) {
   );
 
   const entry = open ? entries.find((e) => e.id === open.flowId) : undefined;
+  const target = open ? saveTarget(open) : null;
+  const saveLabel = !target?.moved
+    ? "Save"
+    : target.id === open?.flowId
+      ? `Save as ${target.version}`
+      : `Save as ${target.id} ${target.version}`;
+  const takenIds = new Set([
+    ...entries.map((e) => e.id),
+    ...[...sessions.current.values()].map((s) => s.flowId),
+  ]);
 
   return (
     <div className="app" data-host={host.kind}>
@@ -375,6 +533,7 @@ export function App(props: { host: Host; initialTab?: Tab }) {
             if (f && open) void openVersion(open.flowId, f.version, f.path);
           }}
           onSave={() => void save()}
+          saveLabel={saveLabel}
           onImport={() => void doImport()}
           onExport={() => void doExport()}
           onDuplicate={() => setDupOpen(true)}
@@ -387,6 +546,15 @@ export function App(props: { host: Host; initialTab?: Tab }) {
           <div className="banner stub" role="note" data-testid="stub-banner">
             <strong>Stub contract</strong>
             <span>{source.stubNote.replace(/^Stub contract: /, "")}</span>
+          </div>
+        ) : null}
+        {target?.moved ? (
+          <div className="banner info" role="note" data-testid="new-version-note">
+            <span>
+              {target.id === open?.flowId
+                ? `The version is now ${target.version}: saving writes a new file, ${target.version}.json, and leaves ${open?.version}.json as it is.`
+                : `The id is now ${target.id}: saving writes a new file for ${target.id} ${target.version} and leaves ${open?.flowId} as it is.`}
+            </span>
           </div>
         ) : null}
         {note ? (
@@ -431,21 +599,43 @@ export function App(props: { host: Host; initialTab?: Tab }) {
       {dupOpen && store ? (
         <DuplicateDialog
           currentId={open?.flowId ?? ""}
-          taken={new Set(entries.map((e) => e.id))}
+          taken={takenIds}
           onCancel={() => setDupOpen(false)}
           onDuplicate={async (id) => {
             let text: string;
             try {
               text = store.duplicateText(id);
             } catch (e) {
-              return e instanceof Error ? e.message : String(e);
+              return failure(e);
             }
-            const ok = await addNew(text, "Duplicated as");
-            if (ok) setDupOpen(false);
-            return ok ? null : "could not duplicate";
+            const why = await addNew(text, "Duplicated as");
+            if (!why) setDupOpen(false);
+            return why;
           }}
         />
       ) : null}
+      {question ? <QuestionDialog question={question} /> : null}
+    </div>
+  );
+}
+
+function QuestionDialog(props: { question: Question }) {
+  const q = props.question;
+  return (
+    <div className="dialog-backdrop">
+      <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="q-title">
+        <h2 id="q-title">{q.title}</h2>
+        <p>{q.body}</p>
+        <div className="dialog-actions">
+          {/* biome-ignore lint/a11y/noAutofocus: the safe answer has the focus */}
+          <button type="button" autoFocus onClick={() => q.answer(false)}>
+            {q.no}
+          </button>
+          <button type="button" className="danger" onClick={() => q.answer(true)}>
+            {q.yes}
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
@@ -487,7 +677,7 @@ function Center(props: {
         <AddStepMenu
           kinds={props.kinds}
           onAdd={(k) => store.addStep(k)}
-          disabled={!store.editor || state.doc === null}
+          disabled={!store.editor || state.doc === null || state.stale}
         />
       </div>
       {state.error && !state.selected ? (
@@ -539,7 +729,7 @@ function DuplicateDialog(props: {
           e.preventDefault();
           const next = id.trim();
           if (props.taken.has(next)) {
-            setError(`${next} is already a flow in this checkout`);
+            setError(`${next} is already a flow in this checkout, or open and not yet saved`);
             return;
           }
           setError(await props.onDuplicate(next));

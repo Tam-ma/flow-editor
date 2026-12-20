@@ -175,6 +175,10 @@ test("editing the JSON changes the graph, and broken JSON keeps the last graph",
   await expect(page.getByTestId("stale")).toBeVisible();
   await expect(page.getByTestId("node-record")).toBeVisible();
   await expect(page.getByRole("button", { name: /Issue parse/ })).toBeVisible();
+  // The last good version is read-only until the JSON parses again.
+  await expect(page.getByTestId("stale-banner")).toBeVisible();
+  await expect(page.getByTestId("add-step")).toBeDisabled();
+  await expect(page.getByLabel("Id", { exact: true })).toBeDisabled();
   await page.keyboard.type(",");
   await expect(page.getByTestId("stale")).toHaveCount(0);
   await expect(page.getByTestId("node-record2")).toBeVisible();
@@ -258,4 +262,17 @@ test("imports and exports a definition", async ({ page }) => {
   await expect(page.getByTestId("node-report")).toBeVisible();
   await page.getByRole("button", { name: "Export…" }).click();
   await expect(page.getByTestId("note")).toContainText("/exports/project.imported-1.0.0.json");
+});
+
+test("broken JSON can be discarded for the last version that parsed", async ({ page }) => {
+  await openFlow(page, "project.repos.discover");
+  await page.getByTestId("tab-json").click();
+  await page.locator(".cm-content").click();
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.type("oops");
+  await expect(page.getByTestId("stale")).toBeVisible();
+  await page.getByRole("button", { name: /Discard the text/ }).click();
+  await expect(page.getByTestId("stale")).toHaveCount(0);
+  await expect(page.getByTestId("add-step")).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
 });

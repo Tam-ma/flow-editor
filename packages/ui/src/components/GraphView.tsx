@@ -40,10 +40,12 @@ interface StepData extends Record<string, unknown> {
 type StepNodeType = Node<StepData, "step">;
 type EndNodeType = Node<Record<string, never>, "end">;
 
-/** Below this the step text is too small to read; a larger flow scrolls instead. */
-const MIN_READABLE_ZOOM = 0.72;
-/** A wide flow may shrink this far to show its whole width. */
-const MIN_ZOOM_FOR_WIDTH = 0.48;
+/**
+ * The smallest zoom a flow opens at: below it the step text is hard to read. A flow larger than
+ * the view at this zoom pans instead (drag the background); Fit view in the controls shows it
+ * whole.
+ */
+const OPEN_ZOOM = 0.85;
 
 const short = (s: string, n = 14) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
@@ -139,7 +141,7 @@ export interface GraphViewProps {
 function Graph(props: GraphViewProps) {
   const { store, catalog } = props;
   const state = useEditorState(store);
-  const { graph, doc, selected, issues, path } = state;
+  const { graph, doc, selected, issues, path, stale } = state;
   const editor = store.editor;
   const rf = useReactFlow();
 
@@ -233,27 +235,34 @@ function Graph(props: GraphViewProps) {
   const width = useStore((s) => s.width);
   const height = useStore((s) => s.height);
 
-  // Fit the flow when another flow opens, the number of steps changes or the view is resized:
-  // as large as fits, but never so small the steps cannot be read; a tall flow shows its top.
+  // Place the flow when another flow opens, the number of steps changes or the view is resized:
+  // as large as fits, up to 1, but never below OPEN_ZOOM. What does not fit pans: centred on
+  // the selected step (or the first) across, its top shown down.
   // biome-ignore lint/correctness/useExhaustiveDependencies: refit on these changes only
   useEffect(() => {
     if (!width || !height || positions.size === 0) return;
     const boxes = [...positions.values()];
     const left = Math.min(...boxes.map((b) => b.x));
     const top = Math.min(...boxes.map((b) => b.y));
-    const cw = Math.max(...boxes.map((b) => b.x + b.width)) - left;
-    const ch = Math.max(...boxes.map((b) => b.y + b.height)) - top;
+    const right = Math.max(...boxes.map((b) => b.x + b.width));
+    const bottom = Math.max(...boxes.map((b) => b.y + b.height));
     const pad = 28;
-    const byWidth = (width - 2 * pad) / cw;
-    const byHeight = (height - 2 * pad) / ch;
-    // Fit the width when that keeps the text legible; let the height scroll below that.
-    const zoom = Math.max(
-      MIN_ZOOM_FOR_WIDTH,
-      Math.min(1, byWidth, Math.max(byHeight, MIN_READABLE_ZOOM)),
-    );
-    const x = (width - cw * zoom) / 2 - left * zoom;
+    const fit = Math.min((width - 2 * pad) / (right - left), (height - 2 * pad) / (bottom - top));
+    const zoom = Math.min(1, Math.max(OPEN_ZOOM, fit));
+    const first = graph?.nodes[0] ? positions.get(graph.nodes[0].id) : undefined;
+    const focus = (selected ? positions.get(selected) : undefined) ?? first ?? boxes[0]!;
+    let x: number;
+    if ((right - left) * zoom + 2 * pad <= width) {
+      x = (width - (right - left) * zoom) / 2 - left * zoom;
+    } else {
+      x = width / 2 - (focus.x + focus.width / 2) * zoom;
+      // No empty space past either side of the flow.
+      x = Math.min(pad - left * zoom, Math.max(width - pad - right * zoom, x));
+    }
     const y =
-      ch * zoom + 2 * pad > height ? pad - top * zoom : (height - ch * zoom) / 2 - top * zoom;
+      (bottom - top) * zoom + 2 * pad > height
+        ? pad - top * zoom
+        : (height - (bottom - top) * zoom) / 2 - top * zoom;
     rf.setViewport({ x, y, zoom });
   }, [path, graph?.nodes.length, width, height, rf]);
 
@@ -277,7 +286,7 @@ function Graph(props: GraphViewProps) {
       edges={edges}
       nodeTypes={nodeTypes}
       nodesDraggable={false}
-      nodesConnectable={!!editor}
+      nodesConnectable={!!editor && !stale}
       elementsSelectable
       deleteKeyCode={null}
       minZoom={0.2}
@@ -286,6 +295,7 @@ function Graph(props: GraphViewProps) {
       onNodeClick={(_, n) => store.select(n.id === END ? null : n.id)}
       onPaneClick={() => store.select(null)}
       onConnect={(c: Connection) => {
+        if (stale) return;
         if (c.source && c.target && c.sourceHandle)
           store.connect(c.source, c.sourceHandle, c.target);
       }}
@@ -299,8 +309,15 @@ function Graph(props: GraphViewProps) {
 
 /** The flow as a graph, laid out automatically; drag from a slot to a step to route it. */
 export function GraphView(props: GraphViewProps) {
+  const stale = useEditorState(props.store).stale;
   return (
-    <div className="graph" data-testid="graph">
+    <div
+      className={stale ? "graph stale" : "graph"}
+      data-testid="graph"
+      title={
+        stale ? "The JSON does not parse: this is the last version that did, read-only" : undefined
+      }
+    >
       <ReactFlowProvider>
         <Graph {...props} />
       </ReactFlowProvider>
