@@ -147,6 +147,8 @@ reports per stage where outcomes differ. The sandbox can never be a real project
 format will be `docs/spec/flow-runner-events.md` in the #963 PR. The editor's run/debug UI builds
 against a fake runner that speaks this protocol, so it works before #963 lands.
 
+**Lite contract:** see [contracts/lite.md](contracts/lite.md) (tamma-brain P1–P4). It has no `level`, outcomes belong to stage kinds, floors are compiler bounds, and the runner takes no `--project`.
+
 **CLI:** `flow-editor validate` checks each `<id>/<version>.json` against the highest earlier
 version in the same folder, and sub-flow calls against the definitions it was given.
 
