@@ -303,9 +303,19 @@ Desktop checkout, by fixed name, confined to it like a definition:
 | `flow-catalog.v1.json` | the action catalog (#962 W0) |
 
 Desktop confirmed the names, and what the catalog holds: `source`, `version`, `actions`,
-`flowFloors` and `engine`, with any other field ignored. Every engine value is an integer. An action
+`flowFloors` and `engine`, with any other field ignored. `source` is `tamma-desktop` (or `desktop`)
+and `version` a whole number or text. Every engine value is an integer. An action
 has `id`, `title`, `level`, `mutating`, `inputs`, `outcomes`, `roles` and
 `floors: [{param, max|min}]`; the editor does without `roles`, which the stub lacks.
+
+The catalog may list every action Desktop has. One with `callable: false` has no `inputs`,
+`outcomes` or `floors`, and may say why in `not_callable_reason`; no step is offered it, and a step
+that names it is refused (`unknown-action`). No `callable` means true. The editor also reads, when
+they are there, each action's `description`, `group: {id, title}`, `matrix_action` (the action whose
+approval level it uses) and `outcome_descriptions`, and the file's
+`levels: [{level, title, description}]`. These are only shown: one that cannot be read is left out,
+and the catalog still counts. `inputs`, `outcomes` or `floors` on an action with `callable: false`
+are ignored.
 
 - A file the checkout does not have is replaced by the bundled copy, and the stub banner names
   exactly those.
