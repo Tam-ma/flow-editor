@@ -119,6 +119,53 @@ test.describe("the measuring catches what is planted", () => {
     expect(await found()).toEqual([]);
   });
 
+  test("a focus at the edge of what scrolls, and under something else", async ({ page }) => {
+    await open(page, "graph");
+    const found = async () => (await faint(page, true)).faint.map((f) => f.colors).join();
+    expect(await found()).toBe("");
+    // A field half in view at the bottom of the inspector.
+    const halfway = () =>
+      page.locator(".inspector").evaluate((pane) => {
+        pane.scrollTop = 0;
+        const { bottom } = pane.getBoundingClientRect();
+        const below = [...pane.querySelectorAll("input, textarea")]
+          .map((el) => el.getBoundingClientRect())
+          .find((at) => at.bottom > bottom + 20) as DOMRect;
+        pane.scrollTop = below.bottom - bottom - 10;
+      });
+    await halfway();
+    expect(await found()).toBe("");
+    await halfway();
+    const tight = "* { scroll-padding: 0 !important }";
+    expect(await planted(page, tight, found)).toContain("cut off: bottom");
+    // A band over the list of flows.
+    await page.evaluate(() => {
+      const band = document.createElement("div");
+      band.id = "band";
+      band.style.cssText = "position: fixed; z-index: 9; left: 0; top: 380px; width: 250px;";
+      band.style.height = "60px";
+      document.body.append(band);
+    });
+    expect(await found()).toMatch(/out of view|covered/);
+    await page.evaluate(() => document.getElementById("band")?.remove());
+    expect(await found()).toBe("");
+  });
+
+  test("a port without its name, though there is room for it", async ({ page }) => {
+    await open(page, "exported");
+    const named = await faint(page);
+    expect(named.faint).toEqual([]);
+    await page.locator('[data-testid="node-scan"] .port-label').evaluateAll((all) => {
+      for (const el of all) el.classList.replace("port-label", "port-dot");
+    });
+    const { faint: found, counted } = await faint(page);
+    expect(new Set(found.map((f) => `${f.what}: ${f.colors}`))).toEqual(
+      new Set(["edge of a port: no name, though it has room"]),
+    );
+    // Each port counts still, with its name or without.
+    expect(counted).toEqual(named.counted);
+  });
+
   test("what the pointer hides, does nothing to, or makes look as if not picked", async ({
     page,
   }) => {
