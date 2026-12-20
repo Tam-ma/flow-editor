@@ -12,6 +12,8 @@ import {
   recordRun,
   seed,
   setNext,
+  tidies,
+  tidy,
 } from "./flows.ts";
 import { onlyThere, openSheet, openTidy, versionsPage } from "./versions.ts";
 
@@ -122,6 +124,23 @@ async function playbook(page: Page) {
 async function build(page: Page, tab: "graph" | "split" | "json" = "graph") {
   await openBuild(page);
   await page.getByTestId(`tab-${tab}`).click();
+}
+
+/** Brings a group of fields to the top of the inspector. */
+const toGroup = (page: Page, name: string) =>
+  page
+    .getByTestId("inspector")
+    .getByRole("group", { name, exact: true })
+    .evaluate((el) => el.scrollIntoView({ block: "start" }));
+
+const group = (page: Page, name: string) =>
+  page.getByTestId("inspector").getByRole("group", { name, exact: true });
+
+/** A step of a Lite playbook, at one of its groups of fields. */
+async function liteStep(page: Page, id: string, at?: string) {
+  await playbook(page);
+  await page.getByTestId(`step-item-${id}`).click();
+  if (at) await toGroup(page, at);
 }
 
 /** What the sample has of each kind of step. */
@@ -365,9 +384,149 @@ export const SCENES: Scene[] = [
     go: async (page) => {
       await build(page);
       await page.getByTestId("step-item-Begin").click();
-      await page.getByLabel("maxSteps", { exact: true }).fill("500");
-      await page.getByLabel("retriesJson", { exact: true }).fill('{"compile":9,"test":1}');
+      await page.getByLabel("Steps before the run halts").fill("500");
+      await page.getByLabel("compile", { exact: true }).fill("9");
       await expect(page.getByTestId("issue-counts")).toHaveText("2 errors · 0 warnings");
+    },
+  },
+  {
+    name: "fields-desktop-call",
+    says: "What a step gives the flow it starts: a field for each thing that flow takes.",
+    go: async (page) => {
+      await seed(page, tidy, tidies);
+      await openFlow(page, tidies.id);
+      await dismiss(page);
+      await page.getByTestId("step-item-tidy").click();
+      await expect(page.getByTestId("inspector").getByText("Where to tidy up.")).toBeVisible();
+      await toGroup(page, "Parameters");
+    },
+  },
+  {
+    name: "fields-desktop-call-unknown",
+    says: "The flow a step starts is not here: any name can be given, and any kind of value.",
+    go: async (page) => {
+      await seed(page, tidy, tidies);
+      await openFlow(page, tidies.id);
+      await dismiss(page);
+      await page.getByTestId("step-item-other").click();
+      await toGroup(page, "Parameters");
+    },
+  },
+  {
+    name: "fields-desktop-defaults",
+    says: "The defaults of a flow's parameters, each by its type.",
+    go: async (page) => {
+      await seed(page, tidy);
+      await openFlow(page, tidy.id);
+      await dismiss(page);
+      await toGroup(page, "Parameters");
+    },
+  },
+  {
+    name: "fields-lite-gates",
+    says: "The gates of a Lite playbook, one of them with its marks the wrong way round.",
+    go: async (page) => {
+      await playbook(page);
+      await group(page, "Plan").getByLabel("Revise at").fill("0.9");
+      await toGroup(page, "Gates");
+    },
+  },
+  {
+    name: "fields-times",
+    says: "The time limits of a Lite playbook, each in its unit, and one over its ceiling.",
+    go: async (page) => {
+      await playbook(page);
+      const limits = group(page, "Limits");
+      await limits.getByLabel("Wait time limit unit").selectOption("days");
+      await limits.getByLabel("Wait time limit", { exact: true }).fill("3");
+      await toGroup(page, "Limits");
+    },
+  },
+  {
+    name: "fields-lite-routes",
+    says: "Where a Lite step goes after each outcome, with the file's own words below.",
+    go: async (page) => {
+      await liteStep(page, "judge");
+      await page.getByLabel("On exhausted").scrollIntoViewIfNeeded();
+    },
+  },
+  {
+    name: "fields-lite-receipts",
+    says: "The checks of a Lite step as rows, and what it has to hand in as ticks.",
+    go: (page) => liteStep(page, "measure", "Acceptance checks"),
+  },
+  {
+    name: "fields-lite-calls",
+    says: "The calls of a Lite step: each kind has its own fields, and one is out of its range.",
+    go: async (page) => {
+      await liteStep(page, "fold");
+      await group(page, "Call 1").getByLabel("Max turns").fill("501");
+      await toGroup(page, "Exact calls");
+    },
+  },
+  {
+    name: "fields-lite-spawn",
+    says: "The playbooks a fan-out step starts side by side.",
+    go: async (page) => {
+      await liteStep(page, "measure");
+      await page.getByLabel("Stage kind").click();
+      await page.getByTestId("action-step:fanout").click();
+      await group(page, "Spawn").getByRole("button", { name: "+ Add child" }).click();
+      const child = group(page, "Child 1");
+      await child.getByLabel("Label").fill("Cards");
+      await child.getByLabel("Playbook").fill("quick-card");
+      await toGroup(page, "Spawn");
+    },
+  },
+  {
+    name: "fields-brain-flow",
+    says: "The flows a Brain flow starts, and the pools it is for.",
+    go: async (page) => {
+      await build(page);
+      await toGroup(page, "Sub-flows");
+    },
+  },
+  {
+    name: "fields-brain-variables",
+    says: "The variables of a Brain flow, each with the steps that use it.",
+    go: async (page) => {
+      await build(page);
+      await toGroup(page, "Variables");
+    },
+  },
+  {
+    name: "fields-brain-outputs",
+    says: "The variable each output of a Brain step goes to, and where its outcomes lead.",
+    go: async (page) => {
+      await build(page);
+      await page.getByTestId("step-item-Pick").click();
+      await toGroup(page, "Outputs");
+    },
+  },
+  {
+    name: "fields-brain-json",
+    says: "A text that has to be JSON, and is not: it stays a text box, with the reason.",
+    go: async (page) => {
+      await build(page);
+      await page.getByTestId("step-item-WriteDocs").click();
+      await page.getByRole("textbox", { name: "Task" }).scrollIntoViewIfNeeded();
+    },
+  },
+  {
+    name: "fields-odd-value",
+    says: "A value that no field can show: it is there as text, and stays as it is.",
+    go: async (page) => {
+      const odd = { ...tidies, id: "sample.odd" };
+      const [first] = odd.stages as Record<string, unknown>[];
+      await seed(page, tidy, {
+        ...odd,
+        stages: [{ ...first, params: { folder: ["inbox", 3], dry_run: "perhaps", old: { a: 1 } } }],
+      } as typeof odd);
+      await openFlow(page, odd.id);
+      await dismiss(page);
+      await page.getByTestId("step-item-tidy").click();
+      await expect(page.getByTestId("inspector").getByText("Where to tidy up.")).toBeVisible();
+      await toGroup(page, "Parameters");
     },
   },
   {

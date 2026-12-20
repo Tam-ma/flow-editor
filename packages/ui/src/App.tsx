@@ -1,6 +1,7 @@
 import {
   type ActionCatalog,
   type ContractFile,
+  maxSatisfying,
   type NodeKind,
   type SourceId,
   type Stamped,
@@ -432,6 +433,25 @@ export function App(props: {
   );
 
   const reader = useMemo((): Reader => ({ host, published: publishedText }), [host, publishedText]);
+
+  /** What a flow of the source shown takes, in the version that a range gets. */
+  const readParams = useCallback(
+    async (id: string, range: string) => {
+      const files = entries.find((e) => e.id === id)?.versions ?? [];
+      const version = maxSatisfying(
+        files.map((v) => v.version),
+        range,
+      );
+      const file = files.find((v) => v.version === version);
+      if (!file) return null;
+      const text = await host.readFlow(sourceId, id, file.version, file.file);
+      const doc = parsed(text);
+      if (!doc || typeof doc !== "object") return null;
+      const { params } = doc as { params?: Record<string, unknown> };
+      return params ?? {};
+    },
+    [host, sourceId, entries],
+  );
 
   /** What is kept of each source while another is shown. */
   const shown = useRef(new Map<SourceId, Shown>());
@@ -1752,6 +1772,7 @@ export function App(props: {
                 store={store}
                 catalog={catalog}
                 flowIds={source.callsFlows ? entries.map((e) => e.id) : []}
+                readParams={readParams}
               />
             ) : (
               <aside className="inspector">
