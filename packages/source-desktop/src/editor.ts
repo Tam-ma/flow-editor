@@ -23,7 +23,7 @@ const KINDS: readonly NodeKind[] = [
 ];
 
 /** Flow-level fields only format 2 has. */
-const V2_FLOW_FIELDS = new Set(["params", "limits", "requires", "changelog"]);
+const V2_FLOW_FIELDS = new Set(["params", "limits", "changelog"]);
 const ID_PATTERN = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$/;
 
 const obj = (v: unknown): Record<string, unknown> | undefined =>

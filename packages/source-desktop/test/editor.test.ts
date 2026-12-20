@@ -182,7 +182,11 @@ describe("the Desktop editor capability", () => {
       const next = ed.setField(doc, ["limits", "max_steps"], 10);
       expect(next.format).toBe(2);
       expect(next.limits).toEqual({ max_steps: 10 });
-      expect(ed.setField(doc, ["requires", "engine"], "1.0.0").format).toBe(2);
+      expect(ed.setField(doc, ["changelog"], "x").format).toBe(2);
+      // Format 1 declares the engine too.
+      const engine = ed.setField(doc, ["requires", "engine"], ">=1");
+      expect(engine.format).toBeUndefined();
+      expect(engine.requires).toEqual({ engine: ">=1" });
     });
     it("refuse to set the step list or the format directly", () => {
       const doc = load(DISCOVER);
