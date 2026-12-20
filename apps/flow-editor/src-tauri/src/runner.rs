@@ -533,7 +533,7 @@ pub struct Runner {
     /// The programs the owner picked, by source.
     programs: Mutex<HashMap<String, PathBuf>>,
     /// What each program said its version is when asked that way, while its files stay the same.
-    versions: Mutex<HashMap<(Asks, PathBuf), (Vec<SystemTime>, String)>>,
+    versions: Mutex<HashMap<(Asks, PathBuf), Version>>,
     /// Where each run is noted for the next editor, once it is known.
     #[cfg_attr(not(unix), allow(dead_code))]
     marks: Mutex<Option<PathBuf>>,
@@ -541,6 +541,9 @@ pub struct Runner {
     /// installing what another needs.
     sweep: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
+
+/// A version, and when each file it depends on was last changed.
+type Version = (Vec<SystemTime>, String);
 
 /// How a program is asked for its version.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
