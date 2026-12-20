@@ -94,11 +94,11 @@ describe("publishing a draft", () => {
     expect(host.publisher.calls.some((c) => c.startsWith("confirm"))).toBe(false);
     click("publish-yes");
     await until("opened");
-    expect(host.publisher.calls).toContain("confirm a");
+    expect(host.publisher.calls).toContain("confirm 1");
     expect(await screen.findByTestId("pull")).toHaveProperty("dataset.state", "open");
     expect(screen.getByTestId("where-sample.one-production").dataset.at).toBe("not-there");
     fireEvent.click(button("Pull request #7"));
-    expect(host.publisher.calls).toContain("open 7");
+    expect(host.publisher.calls).toContain("open pull 7");
     fireEvent.click(button("Close"));
     expect(screen.queryByTestId("publish")).toBe(null);
     expect(label()).toBe("Publish…");
@@ -113,8 +113,8 @@ describe("publishing a draft", () => {
     click("publish-yes");
     await until("opened");
     expect(host.publisher.calls.filter((c) => c.startsWith("confirm"))).toEqual([
-      "confirm a",
-      "confirm b",
+      "confirm 1",
+      "confirm 2",
     ]);
   });
 
@@ -205,7 +205,15 @@ describe("publishing a draft", () => {
         missing: [{ name: "Node.js", why: "It is needed." }],
         report: {
           problems: ["local/sample.one/1.0.1.json: is too bright", "something else"],
-          checks: [{ source: "lite", repository: "Tam-ma/x", product: "main", status: "not_run" }],
+          checks: [
+            {
+              source: "lite",
+              repository: "Tam-ma/x",
+              product: "main",
+              commit: "e".repeat(40),
+              status: "not_run",
+            },
+          ],
         },
         log: ["last line"],
       },
@@ -219,15 +227,110 @@ describe("publishing a draft", () => {
     const files = screen.getAllByTestId("publish-file").map((e) => e.textContent);
     expect(files).toEqual(["local/sample.one/1.0.1.jsonis too bright", "something else"]);
     expect(screen.getByText("Tam-ma/x (main): not run")).toBeTruthy();
+    // What a check writes may quote a flow.
+    expect(screen.getByTestId("publish-log").textContent).toContain(
+      "may contain text of your flows",
+    );
     fireEvent.click(button("Back"));
     await until("draft");
+  });
+
+  it("is cancelled while it still starts", async () => {
+    const host = withDraft();
+    let go = () => {};
+    const start = host.publisher.start.bind(host.publisher);
+    host.publisher.start = async (checkout, request) => {
+      await new Promise<void>((r) => {
+        go = r;
+      });
+      return start(checkout, request);
+    };
+    await dialog(host);
+    await write();
+    click("publish-check");
+    await until("working");
+    fireEvent.click(button("Cancel"));
+    expect(button("Cancel").disabled).toBe(true);
+    go();
+    await until("cancelled");
+    expect(host.publisher.calls).toContain("cancel");
+    expect(host.publisher.calls).not.toContain("confirm 1");
+  });
+
+  it("asks anew for another account, and shows what else has the files", async () => {
+    const host = withDraft();
+    host.publisher.switches = "another";
+    host.publisher.others = [
+      { number: 12, title: "Somebody's", sure: true },
+      { number: 13, title: "A big one", sure: false },
+    ];
+    await checked(host);
+    const others = screen.getByTestId("others").textContent;
+    expect(others).toContain("#12");
+    expect(others).toContain("#13");
+    expect(screen.getByTestId("plan").textContent).toContain("eeeeeeeeee");
+    click("publish-yes");
+    const said = await screen.findByTestId("switched", {}, { timeout: 5000 });
+    expect(said.textContent).toContain("someone");
+    expect(said.textContent).toContain("another");
+    click("publish-yes");
+    await until("opened");
+  });
+
+  it("offers to finish what a failure left, also the next time", async () => {
+    const host = withDraft();
+    host.publisher.leaves = true;
+    await checked(host);
+    click("publish-yes");
+    await until("failed");
+    const left = await screen.findByTestId("unfinished");
+    expect(left.textContent).toContain("flow/local-sample.one-1.0.1");
+    cleanup();
+    // Another editor, with the same notes.
+    const next = withDraft();
+    next.publisher.left = host.publisher.left;
+    await start(next);
+    await waitFor(() => expect(label()).toBe("Unfinished publish…"));
+    click("publish-open");
+    await screen.findByTestId("unfinished");
+    fireEvent.click(button("Open its pull request"));
+    await until("confirm");
+    expect(screen.getByTestId("publish").textContent).toContain("is in the repository already");
+    click("publish-yes");
+    await until("opened");
+    expect(next.publisher.calls).toContain("finish open");
+    fireEvent.click(button("Close"));
+    await waitFor(() => expect(label()).not.toBe("Unfinished publish…"));
+  });
+
+  it("removes the branch that was left", async () => {
+    const host = withDraft();
+    host.publisher.leaves = true;
+    await checked(host);
+    click("publish-yes");
+    await until("failed");
+    fireEvent.click(
+      await within(await screen.findByTestId("unfinished")).findByText("Remove the branch"),
+    );
+    await until("cancelled");
+    expect(host.publisher.calls).toContain("finish remove");
+    await waitFor(() => expect(screen.queryByTestId("unfinished")).toBe(null));
+    expect(screen.getByTestId("cancelled").textContent).toContain("nothing is left behind");
   });
 
   it("says that there is a pull request already, and shows it", async () => {
     const host = withDraft();
     host.publisher.answer = {
       pullRequests: {
-        nodes: [{ number: 5, url: "u", state: "MERGED", mergeCommit: { oid: "a" } }],
+        nodes: [
+          {
+            number: 5,
+            url: "u",
+            state: "MERGED",
+            mergeCommit: { oid: "a" },
+            files: { nodes: [{ path: "local/sample.one/1.0.1.json" }] },
+          },
+        ],
       },
     };
     await dialog(host);
@@ -276,7 +379,16 @@ describe("a published version", () => {
   });
   const merged = (production: string) => ({
     pullRequests: {
-      nodes: [{ number: 5, url: "u", state: "MERGED", mergeCommit: { oid: "a".repeat(40) } }],
+      nodes: [
+        {
+          number: 5,
+          url: "u",
+          state: "MERGED",
+          mergedAt: new Date().toISOString(),
+          mergeCommit: { oid: "a".repeat(40) },
+          files: { nodes: [{ path: "local/sample.one/1.0.0.json" }] },
+        },
+      ],
     },
     desktop_staging: record("staging", "1.0.0"),
     desktop_production: record("production", production),
@@ -311,6 +423,40 @@ describe("a published version", () => {
     expect(screen.getByTestId("where-sample.one-production").dataset.at).toBe("active");
     await pass(10 * EVERY_MS.open);
     expect(asked()).toBe(2);
+  });
+
+  it("asks for the report of a deploy once, and again when it is run again", async () => {
+    const host = seeded();
+    host.publisher.answer = merged("0.9.0");
+    const report = (status: string, reason: string | null) =>
+      JSON.stringify({
+        schema: "tamma.flow-deploy-report.v1",
+        targets: ["staging", "production"].map((channel) => ({
+          target: "desktop",
+          channel,
+          status,
+          reason,
+          active: { "sample.one": "1.0.0" },
+        })),
+      });
+    const ran = (run_attempt: number) => ({ id: 4, run_attempt, status: "completed" });
+    host.publisher.deployAnswer = { run: ran(1), report: report("failed", "no room") };
+    await start(host);
+    await open("sample.one");
+    await waitFor(() => expect(label()).toBe("Deploys…"));
+    click("publish-open");
+    const production = () => screen.getByTestId("where-sample.one-production");
+    await waitFor(() => expect(production().dataset.at).toBe("failed"));
+    fireEvent.click(within(production()).getByRole("button", { name: "See the run" }));
+    expect(host.publisher.calls).toContain("open run 4");
+    fireEvent.click(button("Look again"));
+    await waitFor(() => expect(host.publisher.calls.at(-1)).toBe("deploy have 4/1"));
+    await waitFor(() => expect(button("Look again").disabled).toBe(false));
+    expect(production().textContent).toContain("no room");
+    // The same commit, run again: the old failure says nothing now.
+    host.publisher.deployAnswer = { run: { ...ran(2), status: "in_progress" }, report: null };
+    fireEvent.click(button("Look again"));
+    await waitFor(() => expect(production().dataset.at).toBe("deploying"));
   });
 
   it("asks no more once it is closed", async () => {

@@ -25,13 +25,22 @@ export async function openDraftPack(page: Page) {
   await expect(page.getByTestId("flow-id")).toContainText("paper-plane");
 }
 
+/** The deploy that brought each version. */
+const RUNS: Record<string, { commit: string; id: number }> = {
+  "1.1.0": { commit: "b".repeat(40), id: 1 },
+  "1.1.1": { commit: "c".repeat(40), id: 2 },
+};
+
 const deploys = (channel: string, version: string, state = "SUCCESS") => ({
   pageInfo: { hasNextPage: false },
   nodes: [
     {
       createdAt: "2026-12-20T10:00:00Z",
+      commitOid: RUNS[version]?.commit,
       payload: {
         schema: "tamma.flow-deployment.v1",
+        run_id: RUNS[version]?.id,
+        run_attempt: 1,
         target: "lite",
         channel,
         active: { "sample-pack": version },
@@ -51,13 +60,17 @@ export const deploying = {
           url: "https://example.invalid/pull/7",
           state: "MERGED",
           mergeCommit: { oid: "c".repeat(40) },
+          files: { nodes: [{ path: "lite/sample-pack/1.1.1.json" }] },
         },
       ],
     },
     lite_staging: deploys("staging", "1.1.1"),
     lite_production: deploys("production", "1.1.0"),
   },
-  deployAnswer: { run: { status: "in_progress", conclusion: null }, report: null },
+  deployAnswer: {
+    run: { id: 2, run_attempt: 1, status: "in_progress", conclusion: null },
+    report: null,
+  },
 };
 
 export const refused = {
@@ -73,6 +86,7 @@ export const refused = {
           source: "lite",
           repository: "Tam-ma/tamma-brain",
           product,
+          commit: (product === "main" ? "f" : "e").repeat(40),
           status: "not_run",
         })),
       },
