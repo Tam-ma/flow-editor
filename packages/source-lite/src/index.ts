@@ -19,6 +19,7 @@ import { checkPack } from "./checks.ts";
 import { liteInfo } from "./contract.ts";
 import { liteEditor } from "./editor.ts";
 import { selectWorkflow, toGraph, type WorkflowSelector } from "./graph.ts";
+import { checkRequires } from "./requires.ts";
 import { parseLiteVersion } from "./semver.ts";
 import type { LitePack } from "./types.ts";
 import { list, obj, str, workflowsOf } from "./types.ts";
@@ -40,8 +41,16 @@ export {
   selectWorkflow,
   templateVars,
   type WorkflowSelector,
+  workflowFeatures,
   workflowIds,
 } from "./graph.ts";
+export * from "./releases.ts";
+export {
+  checkRequires,
+  type MinimumRequires,
+  minimumRequires,
+  requirementsOf,
+} from "./requires.ts";
 export * from "./semver.ts";
 export * from "./types.ts";
 export * from "./versions.ts";
@@ -58,10 +67,17 @@ function concerns(doc: unknown, issue: Issue, index: number | undefined): boolea
   return at === index || !workflowsOf(doc).some((x) => x.index === at);
 }
 
-/** tamma-brain's version findings as issues: `range-missing` is about a range, the rest versions. */
+/** The editor's code for each of tamma-brain's version findings; the others are `version-bump`. */
+const CODES: Record<string, Issue["code"]> = {
+  "range-missing": "unsatisfied-range",
+  "requires-missing": "engine-too-low",
+  "requires-too-low": "engine-too-low",
+};
+
+/** tamma-brain's version findings as issues. */
 export function versionIssues(findings: readonly VersionFinding[]): Issue[] {
   return findings.map((f) => ({
-    code: f.code === "range-missing" ? "unsatisfied-range" : "version-bump",
+    code: CODES[f.code] ?? "version-bump",
     severity: "error",
     message: `${f.code}: ${f.message}${f.workflow ? ` (workflow ${f.workflow})` : ""}`,
     ...(f.pointer !== undefined ? { pointer: f.pointer } : {}),
@@ -104,8 +120,12 @@ export function liteAdapter(which: WorkflowSelector): SourceAdapter<LitePack> {
     toGraph: (doc, catalog) => toGraph(doc, which, catalog),
     validateSource(doc, ctx) {
       const at = index(doc);
-      return checkPack(doc, ctx).filter((i) => concerns(doc, i, at));
+      // With a shipped version, the version rules check `requires` (see checkVersion).
+      const own =
+        ctx.shipped === undefined ? versionIssues(checkRequires(doc, undefined, ctx.catalog)) : [];
+      return [...checkPack(doc, ctx), ...own].filter((i) => concerns(doc, i, at));
     },
+    checksRequires: true,
     canonical(doc) {
       const w = pick(doc);
       if (!w) return null;
@@ -176,6 +196,34 @@ const placeIn =
     return i;
   };
 
+/** Every check for a whole pack but the version rules: each workflow's, and the pack's own once. */
+function packIssues(text: string, ctx: ValidationContext): LocatedIssue[] {
+  const parsed = liteAdapter(0).parse(text);
+  const place = placeIn(text);
+  if (parsed.doc === null) return parsed.issues.map(place);
+  const doc = parsed.doc;
+  const { shipped: _, ...rest } = ctx;
+  // The pack as a whole, whatever of it makes a graph; each workflow's own issues come below.
+  const issues = [
+    ...parsed.issues,
+    ...checkPack(doc, rest).filter((i) => concerns(doc, i, -1)),
+  ].map(place);
+  for (const { index } of workflowsOf(doc)) {
+    const adapter: SourceAdapter<LitePack> = {
+      ...liteAdapter(index),
+      validateSource: (d, c) => checkPack(d, c).filter((i) => concerns(d, i, index)),
+    };
+    issues.push(...validateText(adapter, text, rest).issues);
+  }
+  const seen = new Set<string>();
+  return issues.filter((i) => {
+    const key = `${i.code}\u0000${i.severity}\u0000${i.pointer ?? i.offset ?? ""}\u0000${i.message}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 /**
  * Every check for a whole pack: each workflow's (the shared checks on its graph, and the Lite
  * source's), the pack's own once, and the version rules against `history` (or `ctx.shipped`).
@@ -185,31 +233,9 @@ export function validatePack(
   ctx: ValidationContext,
   options: PackValidationOptions = {},
 ): LocatedIssue[] {
-  const adapter0 = liteAdapter(0);
-  const parsed = adapter0.parse(text);
-  const place = placeIn(text);
-  if (parsed.doc === null) return parsed.issues.map(place);
-  const doc = parsed.doc;
-  const { shipped, ...rest } = ctx;
-  // The pack as a whole, whatever of it makes a graph; each workflow's own issues come below.
-  const issues = [
-    ...parsed.issues,
-    ...checkPack(doc, rest).filter((i) => concerns(doc, i, -1)),
-  ].map(place);
-  for (const { index } of workflowsOf(doc)) {
-    issues.push(...validateText(liteAdapter(index), text, rest).issues);
-  }
-  const before = shipped === undefined ? null : adapter0.parse(shipped).doc;
-  const history = options.history ?? (before ? [before] : undefined);
-  if (history) issues.push(...versionIssues(checkVersions(doc, history, ctx.catalog)).map(place));
-  const seen = new Set<string>();
-  const once = issues.filter((i) => {
-    const key = `${i.code}\u0000${i.severity}\u0000${i.pointer ?? i.offset ?? ""}\u0000${i.message}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-  return inOrder(once);
+  const before = ctx.shipped === undefined ? null : liteAdapter(0).parse(ctx.shipped).doc;
+  const base = options.history ?? (before ? [before] : undefined);
+  return validatePacks([{ text }], ctx, base ? { base } : {})[0] ?? [];
 }
 
 /**
@@ -222,12 +248,11 @@ export function validatePacks(
   ctx: ValidationContext,
   options: { base?: readonly unknown[] } = {},
 ): LocatedIssue[][] {
-  const { shipped: _, ...rest } = ctx;
   const docs = files.map((f) => liteAdapter(0).parse(f.text).doc);
   const found = checkPackSet(docs, options.base, ctx.catalog);
   return files.map((f, i) =>
     inOrder([
-      ...validatePack(f.text, { ...rest, ...(f.file !== undefined ? { file: f.file } : {}) }),
+      ...packIssues(f.text, { ...ctx, ...(f.file !== undefined ? { file: f.file } : {}) }),
       ...versionIssues(found.filter((x) => x.file === i)).map(placeIn(f.text)),
     ]),
   );

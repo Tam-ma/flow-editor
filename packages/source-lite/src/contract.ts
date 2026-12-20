@@ -1,6 +1,7 @@
 import type { ActionCatalog, CatalogAction, Floor } from "@flow-editor/core";
 import catalogJson from "../contract/lite-catalog.json" with { type: "json" };
 import schemaJson from "../contract/lite-pack.schema.json" with { type: "json" };
+import { LITE_RELEASE_SCHEMA, type LiteRelease } from "./releases.ts";
 
 /** Where tamma-brain exports the Lite contract, relative to its checkout. */
 export const LITE_SCHEMA_PATH = "schemas/flows/v1/lite-pack.schema.json";
@@ -8,8 +9,8 @@ export const LITE_CATALOG_PATH = "schemas/flows/v1/lite-catalog.json";
 /** Where the source packs live, relative to a tamma-brain checkout. */
 export const LITE_PACKS_PATH = "crates/tamma-brain-core/packs";
 
-/** The tamma-brain commit the pinned copies under contract/ come from (tamma-brain main after PR #49 merged). */
-export const PINNED_COMMIT = "f6c1de1468c046a5b9686d9bf0a64f1c9f655289";
+/** The tamma-brain commit the pinned copies under contract/ come from (tamma-brain main after PR #50 merged). */
+export const PINNED_COMMIT = "233f0dac47ef5a89dfb36f9181ae3607e212bf6c";
 
 /** One bound from the catalog's `floors[]`. */
 export interface LiteFloorEntry {
@@ -64,20 +65,45 @@ export interface LiteCatalogFile {
   [key: string]: unknown;
 }
 
+export interface ReleaseProblem {
+  /** The manifest, relative to the checkout. */
+  file: string;
+  message: string;
+}
+
 export interface LiteContract {
   /** The pack schema (JSON Schema draft-07). */
   schema: object;
   catalog: LiteCatalogFile;
+  /**
+   * The release manifests, which say the gateway each engine came with. Without them the gateway
+   * a playbook needs is not known, and only its engine is checked.
+   */
+  releases?: LiteRelease[];
+  /** The manifests that could not be read. */
+  releaseProblems?: ReleaseProblem[];
   /** `exported`: read from a tamma-brain checkout; `stub`: the copies pinned here for tests. */
   origin: "stub" | "exported";
   /** The tamma-brain commit, when known. */
   commit?: string;
 }
 
+/** The gateways released by {@link PINNED_COMMIT}, each with its engine; not what they ship. */
+const PINNED_GATEWAYS = [
+  ["0.1.0", 1],
+  ["0.2.0", 3],
+] as const;
+
 /** The copies under contract/, pinned to {@link PINNED_COMMIT}: test fixtures, and the fallback. */
 export const pinnedContract: LiteContract = {
   schema: schemaJson,
   catalog: catalogJson as unknown as LiteCatalogFile,
+  releases: PINNED_GATEWAYS.map(([gateway, engine]) => ({
+    schema: LITE_RELEASE_SCHEMA,
+    gateway,
+    engine,
+    packs: [],
+  })),
   origin: "stub",
   commit: PINNED_COMMIT,
 };
@@ -102,7 +128,7 @@ export interface LiteActionCatalog extends ActionCatalog {
     deliveryActions: { id: string; countsAsDelivery: boolean }[];
     /** Each role's tools when a stage writes no calls. */
     defaultTools: Record<string, string[]>;
-    /** Whether a workflow can declare the engine it needs (`requires`). */
+    /** Whether a workflow can declare the engine and gateway it needs (`requires`, engine 3). */
     declaresEngine: boolean;
   };
 }
@@ -152,9 +178,8 @@ export function stageFloors(floors: readonly Floor[], kind: string): Floor[] {
  * outcomes, at level 0 (Lite has no decide matrix); it mutates unless it is a fan-out (every
  * other kind runs a model turn, which the catalog marks mutating). The compiler bounds become
  * floors, the limits' bounds flow floors. The engine table is kept, plus `kind:action`: every
- * Lite stage is an action step. Until the pack format lets a workflow declare its engine
- * (`requires`, tamma-brain P3), the shared declaration check has nothing to hold a workflow to,
- * and the Lite checks refuse a feature newer than the engine it runs on instead.
+ * Lite stage is an action step. What a workflow declares it needs (`requires`) is checked by the
+ * Lite source, because only new versions have to.
  */
 export function liteCatalog(contract: LiteContract = pinnedContract): LiteActionCatalog {
   const c = contract.catalog;
@@ -184,11 +209,7 @@ export function liteCatalog(contract: LiteContract = pinnedContract): LiteAction
     ...(engine
       ? {
           engine: {
-            // A workflow that cannot declare an engine is not held to the baseline: the Lite
-            // checks compare the features it uses with the engine it runs on.
-            baseline: declaresEngine
-              ? engine.baseline
-              : Math.max(engine.current, ...Object.values(engine.features)),
+            baseline: engine.baseline,
             current: engine.current,
             features: { "kind:action": engine.baseline, ...engine.features },
           },

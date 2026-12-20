@@ -4,11 +4,17 @@ From the tamma-brain orchestrator, 2026-12-20. Its PRs, in order:
 
 - **P1, schema and catalog:** https://github.com/Tam-ma/tamma-brain/pull/48, merged as `1d6d3b5`.
 - **P2, versioning:** https://github.com/Tam-ma/tamma-brain/pull/49, merged as `f6c1de1`.
-- **P3, gateway and engine requirements:** not opened yet.
-- **P4, offline workerd runner:** not opened yet.
+- **P3, gateway and engine requirements:** https://github.com/Tam-ma/tamma-brain/pull/50, merged
+  as `233f0da`.
+- **P4, offline workerd runner:** https://github.com/Tam-ma/tamma-brain/pull/51, **open: it may
+  still change** (branch `flows/runner`).
 
-tamma-brain's own description is `docs/FLOWS.md`. The editor's pinned copies and agreement
-fixtures come from `f6c1de1` (see `packages/source-lite/contract/README.md`).
+tamma-brain's own description is `docs/FLOWS.md`. The editor's pinned schema and catalog come
+from `233f0da`, and that commit's binary gave the answers in the agreement fixtures (see
+`packages/source-lite/contract/README.md`).
+
+This repository is public and holds no real playbook. This file describes the format; its
+examples use `sample-pack`, which was written for the tests.
 
 ## Files
 
@@ -16,14 +22,14 @@ fixtures come from `f6c1de1` (see `packages/source-lite/contract/README.md`).
   staleness check is `cargo run -p tamma-brain-flows -- export --check`.
 - **Catalog:** `schemas/flows/v1/lite-catalog.json`.
 - **Definitions:** one file per published version,
-  `crates/tamma-brain-core/packs/<pack_id>/pack-<version>.json` (the reference pack also keeps
-  its first version as `pack.json`). A published file is never edited or removed.
+  `crates/tamma-brain-core/packs/<pack_id>/pack-<version>.json` (a pack's first version may be
+  `pack.json`). A published file is never edited or removed.
 - **Signed bundles:** `deploy/lite/r2/packs/<pack_id>/<version>/bundle.json`. Where the base
   branch has a bundle, the bundle is the record of what shipped: the source pack must match it
   (`validate` reports `bundle-source`), and the bundle never changes or goes (`versions`
   reports `bundle-mutated` and `bundle-removed`).
-- **Release manifests (P3, planned):** `deploy/lite/releases/<gateway-version>.json`, shaped
-  `{gateway, engine, protocols, packs:[{pack, state, workflows:[{id, version, requires, min_protocol}]}]}`.
+- **Release manifests:** `deploy/lite/releases/<gateway version>.json`, one for each gateway
+  version. See [Requirements and releases](#requirements-and-releases-p3-merged).
 
 ## Catalog: how it differs from Desktop
 
@@ -41,11 +47,13 @@ fixtures come from `f6c1de1` (see `packages/source-lite/contract/README.md`).
   The one per-call bound is `provider_turn.max_turns` (1..500), with at most 64 tools.
 - **Engine table:** whole numbers, for example
   `{"stage_kind:deliver": 1, "field:StageDef.on_denied": 1, "call:git_action": 1, "template_var:issue.title": 1}`.
-  - P2 made the current engine 2: baseline 1, current 2.
-  - The engine-2 features are `field:WorkflowDef.changelog`, `field:SpawnDef.version` and the
-    event fields `flow_id`, `flow_version` and `pack_version`.
-  - A workflow declares no engine until P3 (`workflows[].requires`). Until then, the editor
-    checks the features a workflow uses against the engine it targets (`needs-newer-engine`).
+  - The baseline is engine 1 and the current one is 3.
+  - Engine 2 added `field:WorkflowDef.changelog`, `field:SpawnDef.version` and the event fields
+    `flow_id`, `flow_version` and `pack_version`.
+  - Engine 3 added `field:WorkflowDef.requires`, with `field:RequiresDef.engine` and
+    `field:RequiresDef.gateway`.
+  - The editor refuses a feature newer than the engine the flow is checked against
+    (`needs-newer-engine`): the current one, or the one chosen.
 - **Also in the catalog:** `targets`, `delivery_actions`, `roles`, `tiers`, `document_kinds`,
   `template_vars`, `run_outcomes`, `halt_codes`, `event_kinds`.
 
@@ -84,16 +92,57 @@ fixtures come from `f6c1de1` (see `packages/source-lite/contract/README.md`).
   - `removed`, `mutated`, `duplicate`, `workflow-version-reused`, `not-semver`, `compile`;
   - `older-than-published`, `range-missing`, `changelog-missing`, `needless-bump`,
     `bump-too-small`;
-  - `bundle-removed`, `bundle-mutated`.
+  - `bundle-removed`, `bundle-mutated`;
+  - `requires-missing`, `requires-too-low`;
+  - `release-mutated`, `release-removed`, `release-unexpected`.
   - A finding is `{code, pack, workflow?, message}`. A pack-level `needless-bump` has no
-    `workflow`. A bundle finding's `pack` is the bundle path.
+    `workflow`. A bundle finding's `pack` is the bundle's path, and a
+    `release-*` finding's is the manifest's path.
 - **Rollback:** `tamma-brain-flows rollback --pack <id> --to <version> --note <text> [--write]`
   publishes the old content again under a new version, because the registry refuses to activate
-  an older version. It does four things:
+  an older version. It does five things:
   - moves each changed workflow from its newest version in history by the bump it needs;
   - pins every spawn to `^<child version>`;
   - picks the smallest pack bump that `versions` accepts;
+  - writes the `requires` each moved workflow needs;
   - errors when its result would break a rule.
+
+## Requirements and releases (P3, merged)
+
+A playbook version declares the oldest engine and gateway that can run it:
+
+```json
+"requires": {"engine": ">=3", "gateway": ">=0.2.0"}
+```
+
+- **Shape.** Both keys are required, and each is a minimum: `>=N` and `>=major.minor.patch[-pre]`.
+  The compiler refuses anything else. `null` counts as leaving it out.
+- **Who declares it.** Each playbook version that is new on the branch (`requires-missing`).
+  A published `<workflow_id>@<version>` stays as it is, whatever pack it is in.
+- **The minimum engine** is the newest one that added a feature the playbook uses. Declaring
+  `requires` is an engine 3 feature itself, so a new version needs at least engine 3.
+- **The minimum gateway** is the oldest released one that has that engine, or the declared engine
+  when that is higher. Anything lower is refused (`requires-too-low`), and the message says what
+  to write.
+- **A pack that needs more than the gateway has** is refused before anything else in it is read:
+  `WORKFLOW.NEEDS_GATEWAY`, "needs gateway ≥ X", with `needs_gateway` in the error. Runs pinned to
+  it wait for the upgrade.
+
+**Release manifests** (`tamma.lite-release.v1`) say what each gateway version has:
+
+```json
+{"schema": "tamma.lite-release.v1", "gateway": "0.2.0", "engine": 3, "note": "…",
+ "packs": [{"pack_id": "sample-pack", "version": "1.1.1", "playbooks": [
+   {"flow_id": "paper-plane", "flow_version": "1.1.1",
+    "requires": {"engine": ">=2", "gateway": ">=0.2.0"}}]}]}
+```
+
+- `requires` is as declared. For versions from before the field, it is worked out.
+- `packs` is what the build holds. What Lite serves of them is its signed channel.
+- A manifest on `main` never changes or goes (`release-mutated`, `release-removed`). A change can
+  add only this build's, newer than every released one and with no older engine
+  (`release-unexpected`).
+- `tamma-brain-flows release [--check]` writes or checks this build's.
 
 ## Run events (for the runner work)
 
@@ -106,19 +155,68 @@ fixtures come from `f6c1de1` (see `packages/source-lite/contract/README.md`).
   must accept events without them.
 - A child's `run.started` carries the child's own flow.
 
-## Runner (P4, planned)
+## Runner (P4: open, may change)
 
-- **Command:**
-  `tamma-brain-flows run dry-run|sandbox|replay --definition <pack.json> --workflow <id> [--engine N] [--break <stage>…|--step] [--receipts <script.json>] [--events <recorded.jsonl>]`.
-- **Where it runs:** the real Lite Worker in local workerd (`wrangler dev --local`), never a
-  deploy. There is no `--project`; dry runs use stubbed receipts.
-- **Output:** the envelope
-  `{schema: "tamma.flow-runner.v1", flow_id, flow_version, pack_version, engine, type}`, with
-  types:
-  - `run.started`, `stage.started`, `stage.paused`, `stage.finished`, `run.finished`;
-  - `engine.event`, `flow.resolved` and `replay.diff`.
-- **Control (stdin):** `resume | step | abort | breakpoints <stage…>`.
-- **Docs:** `docs/FLOW-RUNNER.md`.
+From `docs/FLOW-RUNNER.md` on tamma-brain's branch `flows/runner` at `3f0568e`. It is not merged,
+so read it again before building on it. The editor has no Lite runner client yet.
+
+**What it is.** `tamma-brain-flows run` runs a playbook from start to finish on the real Lite
+Worker in local workerd. It needs no app, account or network, and it never deploys. It carries
+out no action: it answers each request with a stub, a scripted receipt or a recorded one. macOS
+and Linux only; it needs Node, for wrangler.
+
+```sh
+tamma-brain-flows run dry-run --definition sample-pack@1.1.1 --workflow paper-plane
+tamma-brain-flows run sandbox --definition my-pack.json --receipts receipts.json
+tamma-brain-flows run replay  --events recorded.jsonl --definition my-pack.json
+```
+
+- **Modes:** `dry-run` passes every step. `sandbox` follows the receipts file, then stubs.
+  `replay` follows the recording, then stubs, and reports the differences.
+- **Options:**
+  - `--definition`: a pack file, or `pack_id@version`. For `replay` the default is the version the
+    recording was pinned to.
+  - `--workflow`: needed when the pack has more than one that can start.
+  - `--engine N`: a pack that needs more is refused. It does not bring back how an older engine
+    behaved.
+  - `--break <stage>` (or `playbook/stage`, repeatable), `--step`, `--control`.
+  - `--issue <file>`, `--max-steps N` (500), `--worker <dir>`, `--wrangler <command>`,
+    `--root <dir>`.
+- **Exit codes:** 0 the run ended, whatever its outcome, or a replay found no difference; 1 the
+  replay differs; 2 it could not run, and the last line is `error`; 3 aborted.
+- **Output:** one JSON object per line. Each has `schema` (`tamma.flow-runner.v1`), `engine`,
+  `type` and, except `error`, `flow_id` and `flow_version`. Lines about a run have `run_id`, and a
+  child's have `parent_run_id`. Skip fields and types you do not know.
+
+| `type`               | Fields                                                                                                      |
+| -------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `run.started`        | `mode`, `title`, `pack_version`, `gateway`, `requires`                                                      |
+| `stage.started`      | `stage_id`, `title`, `kind`, `visit`, `inputs`                                                              |
+| `stage.paused`       | `stage_id`, `reason` (`breakpoint` or `step`)                                                               |
+| `stage.finished`     | `stage_id`, `visit`, `outcome`, `source`, `receipt` or `children`, `decision`, `next_stage`                 |
+| `wait.started`       | `stage_id`, `wait` (the gateway's question, with its `options`)                                             |
+| `wait.answered`      | `stage_id`, `choice`, `answer`, `source`, `decision`, `next_stage`                                          |
+| `engine.event`       | `event`: the gateway's own run event, unchanged                                                             |
+| `control.rejected`   | `line`: a control line it did not understand                                                                |
+| `run.finished`       | `outcome`, `reason_code`, `steps`, and for the root run `unused_receipts`                                   |
+| `replay.difference`  | `only_in` (`recorded` or `replayed`), `seq`, `event`, `run` (0 is the root)                                 |
+| `replay.finished`    | `differences`, `recorded` and `replayed` (`pack_version`, `outcome`)                                        |
+| `error`              | `code`, `message`                                                                                           |
+
+- **`source`:** `stub`, `scripted`, `recorded` or `children`. **`decision`:** `execute`,
+  `spawn_sub_workflows`, `await_human`, `complete`, `escalate` or `halt`.
+- **Error codes:** the gateway's own (such as `WORKFLOW.NEEDS_GATEWAY`), or `RUNNER.USAGE`,
+  `RUNNER.INVALID_DEFINITION`, `RUNNER.GATEWAY`, `RUNNER.MAX_STEPS` and `RUNNER.OUTPUT`.
+- **Control (stdin), one order per line:** `resume`, `step`, `breakpoints a,b` (none clears them,
+  and the run stays paused) and `abort`. If stdin closes during a pause, the run is aborted. A
+  pause longer than the playbook's `step_ttl_ms` lets the step expire.
+- **Receipts file (`tamma.flow-receipts.v1`):** `stages` maps a stage id, or `playbook/stage`, to
+  a list with one entry for each visit: `{"outcome": …}` or a whole `{"receipt": …}`. `waits` maps
+  a stage to the answers to its questions, `{"choice": …, "answer": …}`.
+
+**Different from what was planned:** `flow.resolved` and `replay.diff` are gone
+(`replay.difference` and `replay.finished` instead), the `wait.*`, `control.rejected` and `error`
+types are new, and `pack_version` is on `run.started`, not on every line.
 
 ## Callers and publish
 
@@ -158,11 +256,24 @@ fixtures come from `f6c1de1` (see `packages/source-lite/contract/README.md`).
   changes only the values edited and keeps every other number and character as it was. It can add,
   remove, move and rename stages, set stage and workflow fields, route an outcome, and duplicate
   a workflow.
+- **Requirements:**
+  - `requires-missing` and `requires-too-low`, with tamma-brain's wording, as `engine-too-low`
+    issues. A version is held to `requires-missing` only when what was published is known.
+  - The editor capability reads both values next to their computed minimums
+    (`SourceEditor.requirements`) and sets them with `setField`. Setting the first value fills in
+    the other at its minimum, because the format needs both.
+  - The features are found by following the checkout's own pack schema, as tamma-brain does.
+- **Releases:** `readLiteReleases` reads the manifests of a checkout, and `releasedPlaybooks` turns
+  them into rows for the release matrix: each playbook version with its minimum engine and
+  gateway, the packs that hold it and the gateways that ship it.
 - **Versions:** `checkPackSet` checks a set of packs against the published ones, as `versions`
   does: `mutated`, `duplicate`, `workflow-version-reused`, `not-semver`, and the rules for new
   versions. It compares documents as the Rust does (1 is not 1.0, and whole numbers keep 64 bits).
   Without published packs, it checks each version against the earlier ones it was given.
 - **Authority:** `flow-editor validate --source lite --checkout <tamma-brain>` also runs
   `validate` and `versions --base` from that checkout and reports their findings next to the
-  editor's own. tamma-brain is the authority for bundles, removed packs (`removed`) and
-  rollback; the editor does not check them.
+  editor's own. tamma-brain is the authority for bundles, removed packs (`removed`), changed
+  release manifests (`release-*`) and rollback; the editor does not check them.
+- **Which releases count:** with `--checkout`, the manifests at the base revision, and the newest
+  in the working tree when it is newer than them all. tamma-brain takes its own build in place of
+  that last one; they are the same when `release --check` passes.

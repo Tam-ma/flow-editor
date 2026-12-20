@@ -1,13 +1,20 @@
 // Reading the Lite contract from a tamma-brain checkout needs the file system: this module is for
 // Node (the CLI, tests). The app's Rust host reads the same two files and passes them in.
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   LITE_CATALOG_PATH,
   LITE_SCHEMA_PATH,
   type LiteCatalogFile,
   type LiteContract,
+  type ReleaseProblem,
 } from "./contract.ts";
+import {
+  LITE_RELEASES_PATH,
+  type LiteRelease,
+  parseLiteRelease,
+  sortReleases,
+} from "./releases.ts";
 
 function readJson(checkout: string, rel: string): unknown {
   const file = join(checkout, ...rel.split("/"));
@@ -24,7 +31,39 @@ function readJson(checkout: string, rel: string): unknown {
   }
 }
 
-/** The Lite contract a tamma-brain checkout exports (`tamma-brain-flows export`). */
+/**
+ * The release manifests of a tamma-brain checkout, oldest gateway first, and those that could not
+ * be read. A checkout from before there were any has none.
+ */
+export function readLiteReleases(checkout: string): {
+  releases: LiteRelease[];
+  problems: ReleaseProblem[];
+} {
+  const dir = join(checkout, ...LITE_RELEASES_PATH.split("/"));
+  let names: string[];
+  try {
+    names = readdirSync(dir).filter((n) => n.endsWith(".json"));
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return { releases: [], problems: [] };
+    throw e;
+  }
+  const releases: LiteRelease[] = [];
+  const problems: ReleaseProblem[] = [];
+  for (const name of names.sort()) {
+    const file = `${LITE_RELEASES_PATH}/${name}`;
+    try {
+      releases.push(parseLiteRelease(file, readFileSync(join(dir, name), "utf8")));
+    } catch (e) {
+      problems.push({ file, message: e instanceof Error ? e.message : String(e) });
+    }
+  }
+  return { releases: sortReleases(releases), problems };
+}
+
+/**
+ * The Lite contract a tamma-brain checkout exports (`tamma-brain-flows export`), with its release
+ * manifests.
+ */
 export function readLiteContract(checkout: string): LiteContract {
   const schema = readJson(checkout, LITE_SCHEMA_PATH);
   const catalog = readJson(checkout, LITE_CATALOG_PATH) as Partial<LiteCatalogFile>;
@@ -40,5 +79,12 @@ export function readLiteContract(checkout: string): LiteContract {
   ) {
     throw new Error(`${LITE_CATALOG_PATH} in ${checkout} is not a Lite catalog`);
   }
-  return { schema, catalog: catalog as LiteCatalogFile, origin: "exported" };
+  const { releases, problems } = readLiteReleases(checkout);
+  return {
+    schema,
+    catalog: catalog as LiteCatalogFile,
+    releases,
+    ...(problems.length ? { releaseProblems: problems } : {}),
+    origin: "exported",
+  };
 }

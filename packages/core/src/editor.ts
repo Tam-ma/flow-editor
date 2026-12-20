@@ -56,6 +56,21 @@ export interface StepField {
   hint?: string;
 }
 
+/** A value a flow declares about what it needs to run, next to the lowest one it may have. */
+export interface Requirement {
+  /** The field, as `setField` takes it. */
+  path: string[];
+  label: string;
+  /** As written, such as `">=3"`; undefined when the flow does not say. */
+  declared?: string;
+  /** The lowest value it may have, written the same way; undefined when it is not known. */
+  minimum?: string;
+  /** Whether what is declared is enough. */
+  met: boolean;
+  /** Why the minimum is what it is. */
+  why: string;
+}
+
 /**
  * The optional editing capability of a source. Every edit is pure: it returns a new document
  * and leaves the one it was given alone, so the editor keeps each state for undo and redo.
@@ -79,6 +94,11 @@ export interface SourceEditor<Doc> {
   connect(doc: Doc, from: string, handle: string, to: string): Doc;
   /** Sets a flow-level field at `path` (undefined removes it). */
   setField(doc: Doc, path: string[], value: unknown): Doc;
+  /**
+   * What the flow has to declare to run, worked out from the features it uses, for sources that
+   * declare more than `requires.engine`.
+   */
+  requirements?(doc: Doc, catalog: ActionCatalog): Requirement[];
   /** A copy of the flow under a new id, with its version reset. */
   duplicate(doc: Doc, id: string): Doc;
   /** The step ids, in list order. */

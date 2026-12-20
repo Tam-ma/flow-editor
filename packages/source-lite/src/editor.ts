@@ -8,6 +8,7 @@ import {
   cloneTracked,
   END,
   type NodeKind,
+  parseEngineRequirement,
   type RouteSlot,
   type SourceEditor,
   type StepField,
@@ -23,9 +24,11 @@ import {
   setWorkflowField,
 } from "./edits.ts";
 import { selectWorkflow, type WorkflowSelector } from "./graph.ts";
+import { minimumRequires, requirementsOf } from "./requires.ts";
 import {
   type LitePack,
   type LiteStage,
+  obj,
   ROUTE_FIELDS,
   type RouteField,
   stagesOf,
@@ -155,6 +158,25 @@ export function liteEditor(
     ];
   }
 
+  /**
+   * `requires` needs both its values. Setting the first of them adds the other, at the lowest it
+   * may be; one that is there already is never touched.
+   */
+  function withBoth(doc: LitePack, path: string[], value: unknown): [string[], unknown] {
+    const w = selectWorkflow(doc, which)?.w;
+    const [field, key] = path;
+    if (field !== "requires" || path.length !== 2 || !w || obj(w.requires)) return [path, value];
+    if (value === undefined || (key !== "engine" && key !== "gateway")) return [path, value];
+    const engine = key === "engine" ? parseEngineRequirement(String(value)) : null;
+    const least = minimumRequires(w, catalog, engine ?? 0);
+    const both = {
+      engine: `>=${least.engine}`,
+      ...(least.gateway !== undefined ? { gateway: `>=${least.gateway}` } : {}),
+      [key]: value,
+    };
+    return [["requires"], both];
+  }
+
   function duplicate(doc: LitePack, id: string): LitePack {
     const packId = str(doc.pack_id) ?? "";
     const slash = id.indexOf("/");
@@ -191,8 +213,9 @@ export function liteEditor(
     connect,
     setField(doc, path, value) {
       if (path[0] === "stages") throw new Error("edit stages with the stage edits");
-      return setWorkflowField(doc, which, path, value);
+      return setWorkflowField(doc, which, ...withBoth(doc, path, value));
     },
+    requirements: (doc, cat) => requirementsOf(selectWorkflow(doc, which)?.w, cat),
     duplicate,
     stepIds: (doc) => stages(doc).map((s) => s.stage_id),
     step: (doc, id) => find(doc, id) as Record<string, unknown> | undefined,
