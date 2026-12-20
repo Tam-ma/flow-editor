@@ -19,7 +19,7 @@ describe("the modes of a join", () => {
 
   it("are what a join offers, in Elsa's order", () => {
     const join = catalog.actions.find((a) => a.id === "Elsa.FlowJoin");
-    const mode = (join?.inputs.properties as Record<string, { enum?: unknown }>).mode;
-    expect(mode?.enum).toEqual(elsa.modes);
+    const inputs = join?.inputs.properties as Record<string, { enum?: unknown }> | undefined;
+    expect(inputs?.mode?.enum).toEqual(elsa.modes);
   });
 });
