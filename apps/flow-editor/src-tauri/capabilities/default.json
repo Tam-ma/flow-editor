@@ -36,6 +36,12 @@
     "allow-release-download",
     "allow-release-restart",
     "allow-release-first-run",
-    "allow-release-saw-first-run"
+    "allow-release-saw-first-run",
+    "allow-github-status",
+    "allow-github-sign-in-with-gh",
+    "allow-github-start-sign-in",
+    "allow-github-sign-out",
+    "allow-github-check",
+    "allow-github-update"
   ]
 }
