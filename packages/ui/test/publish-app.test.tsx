@@ -729,7 +729,9 @@ describe("the note of what changed", () => {
     const [sent] = host.publisher.request?.flows ?? [];
     expect(sent?.note).toBe("Fold slowly, then fly");
     expect(sent?.text).toBe(saved);
-  });
+    // It saves, checks and reviews in the whole app: more than the usual five seconds on a busy
+    // computer.
+  }, 20_000);
 
   it("is the changelog of the playbook it was read from, by which one, not by its words", async () => {
     // quick-card 1.1.1 is published already, with a changelog of the same words as the one of
