@@ -17,7 +17,7 @@ use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Whether GitHub can be reached, and the repository read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -99,6 +99,9 @@ struct Lock(#[allow(dead_code)] fs::File);
 /// The beginning of the name of a folder a clone is made in, next to the copy.
 const STAGING: &str = ".flows-partial-";
 
+/// How long a lock found taken is tried again before the copy is said to be busy.
+const LOCK_WAIT: Duration = Duration::from_millis(500);
+
 impl Lock {
     fn take(dir: &Path) -> Result<Lock, Failed> {
         let parent = dir
@@ -115,14 +118,21 @@ impl Lock {
             .write(true)
             .open(&path)
             .map_err(|e| Failed::here(e.to_string()))?;
-        match file.try_lock() {
-            Ok(()) => {}
-            Err(fs::TryLockError::WouldBlock) => {
-                return Err(Failed::here(
+        // A process being started anywhere in this app shares the lock's open file with the
+        // kernel's copy of the app for a moment, until it runs its program: a lock let go in that
+        // moment is free a few milliseconds later. One that is held, is held for a git run.
+        let until = Instant::now() + LOCK_WAIT;
+        loop {
+            match file.try_lock() {
+                Ok(()) => break,
+                Err(fs::TryLockError::WouldBlock) if Instant::now() < until => {
+                    std::thread::sleep(Duration::from_millis(5))
+                }
+                Err(fs::TryLockError::WouldBlock) => return Err(Failed::here(
                     "the flows on this computer are being updated already: try again in a moment",
-                ))
+                )),
+                Err(fs::TryLockError::Error(e)) => return Err(Failed::here(e.to_string())),
             }
-            Err(fs::TryLockError::Error(e)) => return Err(Failed::here(e.to_string())),
         }
         // Whoever made these holds no lock any more: it ended before it was done.
         if let Ok(entries) = fs::read_dir(parent) {
@@ -604,19 +614,67 @@ mod tests {
         assert!(!copy.exists());
 
         drop(held);
-        // A process another test starts at this moment shares the lock's file until it runs its
-        // program, a few milliseconds: the lock is free once it has, and never later.
-        let until = std::time::Instant::now() + Duration::from_secs(5);
-        while let Err(e) = copy.clone_from(&Auth::None) {
-            assert!(e.why.contains("being updated already"), "{}", e.why);
-            assert!(
-                std::time::Instant::now() < until,
-                "the dropped lock was never freed"
-            );
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        copy.clone_from(&Auth::None).unwrap();
         assert!(copy.exists());
         assert!(!staging.exists(), "what the old holder left is cleared");
+    }
+
+    /// A child that runs until its input ends.
+    fn waiting_child() -> std::process::Child {
+        Command::new("git")
+            .args(["hash-object", "--stdin"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_child_started_under_the_lock_does_not_keep_it() {
+        let dir = temp("app").join("flows");
+        let held = Lock::take(&dir).unwrap();
+        let mut child = waiting_child();
+        drop(held);
+        let start = Instant::now();
+        let again = Lock::take(&dir);
+        let took = start.elapsed();
+        assert_eq!(child.try_wait().unwrap(), None, "the child still runs");
+        drop(child.stdin.take());
+        child.wait().unwrap();
+        assert!(again.is_ok(), "the running child kept the lock");
+        assert!(took < LOCK_WAIT, "the lock was free only after {took:?}");
+    }
+
+    #[test]
+    fn a_lock_let_go_while_processes_start_is_free_at_once() {
+        use std::sync::atomic::AtomicBool;
+        let dir = temp("app").join("flows");
+        let stop = Arc::new(AtomicBool::new(false));
+        let starters: Vec<_> = (0..4)
+            .map(|_| {
+                let stop = stop.clone();
+                std::thread::spawn(move || {
+                    while !stop.load(Ordering::Relaxed) {
+                        let _ = Command::new("git")
+                            .arg("--version")
+                            .stdout(std::process::Stdio::null())
+                            .status();
+                    }
+                })
+            })
+            .collect();
+        let mut busy = 0;
+        for _ in 0..300 {
+            match Lock::take(&dir) {
+                Ok(held) => drop(held),
+                Err(_) => busy += 1,
+            }
+        }
+        stop.store(true, Ordering::Relaxed);
+        for s in starters {
+            s.join().unwrap();
+        }
+        assert_eq!(busy, 0, "a lock let go was said to be busy");
     }
 
     #[test]
