@@ -1,5 +1,5 @@
 export { App, type Tab } from "./App.tsx";
-export { GraphView } from "./components/GraphView.tsx";
+export { GraphView, ZoomControls } from "./components/GraphView.tsx";
 export { Inspector } from "./components/Inspector.tsx";
 export { IssuesPanel } from "./components/IssuesPanel.tsx";
 export { JsonView } from "./components/JsonView.tsx";

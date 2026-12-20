@@ -7,7 +7,7 @@ import { DESKTOP_CONTRACT_FILES, desktopCatalog, desktopContract } from "../src/
 
 const read = (p: string) =>
   readFileSync(fileURLToPath(new URL(`../${p}`, import.meta.url)), "utf8");
-const discover = read("fixtures/flows/project.repos.discover/1.0.0.json");
+const listing = read("fixtures/flows/sample.repos.list/1.0.0.json");
 const v1 = read("contract/shared-flow.schema.v1.json");
 const v2 = read("contract/flow-definition.v2.stub.schema.json");
 const catalog = read("contract/action-catalog.stub.json");
@@ -24,7 +24,7 @@ function files(given: Record<string, string | Error> = {}): ContractFile[] {
   });
 }
 
-const issues = (c: ReturnType<typeof desktopContract>, text = discover) =>
+const issues = (c: ReturnType<typeof desktopContract>, text = listing) =>
   validateText(c.adapter, text, { catalog: c.catalog }).issues;
 
 describe("the contract files", () => {
@@ -76,7 +76,7 @@ describe("a checkout with contract files", () => {
     schema.required.push("owner");
     const c = desktopContract(files({ [V2]: JSON.stringify(schema) }));
     expect(issues(c)).toEqual([]);
-    const doc = JSON.parse(discover);
+    const doc = JSON.parse(listing);
     const text = JSON.stringify({ ...doc, format: 2, requires: { engine: ">=2" } });
     const found = validateText(c.adapter, text, { catalog: c.catalog, engine: 2 }).issues;
     expect(found.map((i) => i.message)).toContain('missing field "owner"');
@@ -101,7 +101,7 @@ describe("Desktop's own ceilings", () => {
     c.actions[0].floors[0].max = max;
     return desktopContract(files({ [CATALOG]: JSON.stringify(c) }));
   };
-  const depth = (n: number) => discover.replace(/"max_depth": \d+/, () => `"max_depth": ${n}`);
+  const depth = (n: number) => listing.replace(/"max_depth": \d+/, () => `"max_depth": ${n}`);
 
   it("may be tightened by the checkout's catalog", () => {
     const c = withMax(5);
@@ -120,7 +120,7 @@ describe("Desktop's own ceilings", () => {
 
 describe("a run-time parameter", () => {
   it("leaves its siblings checked", () => {
-    const sample = JSON.parse(read("fixtures/flows/project.review.sample/1.2.0.json"));
+    const sample = JSON.parse(read("fixtures/flows/sample.review/1.2.0.json"));
     const check = () =>
       validateText(desktopContract(files()).adapter, JSON.stringify(sample), {
         catalog: desktopCatalog,

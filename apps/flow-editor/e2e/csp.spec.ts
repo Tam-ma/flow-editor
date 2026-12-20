@@ -28,13 +28,13 @@ test("the production build works under the app's CSP", async ({ page }) => {
     if (m.type() === "error") errors.push(m.text());
   });
 
-  await page.getByTestId("flow-project.repos.discover").click();
-  await expect(page.getByTestId("node-find")).toBeVisible();
-  await expect(page.getByTestId("node-record")).toBeVisible();
-  await expect(page.getByTestId("node-report")).toBeVisible();
+  await page.getByTestId("flow-sample.repos.list").click();
+  await expect(page.getByTestId("node-scan")).toBeVisible();
+  await expect(page.getByTestId("node-note")).toBeVisible();
+  await expect(page.getByTestId("node-share")).toBeVisible();
   await expect(page.getByTestId("issue-counts")).toHaveText(/0 errors/);
   // A loosened floor still reports: the action-input checks run too.
-  await page.getByTestId("node-find").click();
+  await page.getByTestId("node-scan").click();
   const depth = page.getByRole("spinbutton", { name: "max_depth" });
   await depth.fill("9");
   await depth.blur();
@@ -74,7 +74,7 @@ test("checks flows against the schema and catalog of the checkout", async ({ pag
           }
         ).__memoryHost;
         const flows = "crates/tamma-workflows/flows";
-        const flow = "project.repos.discover/1.0.0.json";
+        const flow = "sample.repos.list/1.0.0.json";
         host.files.set(
           `${to}/${flows}/${flow}`,
           host.files.get(`/memory/tamma-desktop/${flows}/${flow}`) ?? "",
@@ -88,8 +88,8 @@ test("checks flows against the schema and catalog of the checkout", async ({ pag
     );
     await page.getByTestId("change-checkout").click();
     await expect(page.getByTestId("checkout-path")).toHaveText(root);
-    await page.getByTestId("flow-project.repos.discover").click();
-    await expect(page.getByTestId("node-find")).toBeVisible();
+    await page.getByTestId("flow-sample.repos.list").click();
+    await expect(page.getByTestId("node-scan")).toBeVisible();
   };
 
   await switchTo("/memory/published", {

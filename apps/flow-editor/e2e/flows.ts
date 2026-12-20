@@ -1,0 +1,117 @@
+import { expect, type Page } from "@playwright/test";
+
+const CHECKOUT = "/memory/tamma-desktop";
+
+const wait = (id: string, next?: string, title?: string) => ({
+  kind: "wait",
+  stage_id: id,
+  ...(title ? { title } : {}),
+  timeout_ms: 1000,
+  ...(next ? { next } : {}),
+});
+
+const flow = (id: string, stages: object[]) => ({
+  format: 2,
+  id,
+  version: "1.0.0",
+  title: `Test flow ${id}`,
+  description: "Made by the end-to-end tests.",
+  requires: { engine: ">=2" },
+  triggers: { "person-request": {} },
+  stages,
+});
+
+/** One branch with 14 cases, so that its ports crowd the step's edge. */
+export const crowded = flow("sample.crowded", [
+  {
+    kind: "branch",
+    stage_id: "pick",
+    cases: Array.from({ length: 14 }, (_, i) => ({
+      when: `steps.even.output.count == ${i}`,
+      goto: i % 2 ? "odd" : "even",
+    })),
+    else: "end",
+  },
+  wait("even", "last"),
+  wait("odd", "last"),
+  wait("last", "end"),
+]);
+
+/** A flow of 28 steps, too many to read when the whole of it is in the window. */
+export const long = flow("sample.long", [
+  ...Array.from({ length: 27 }, (_, i) => {
+    const id = `step_${String(i + 1).padStart(2, "0")}`;
+    return i % 5 === 3
+      ? {
+          kind: "branch",
+          stage_id: id,
+          title: `Choose how to go on after ${i}`,
+          cases: [{ when: `steps.step_01.output.count > ${i}`, goto: "finish" }],
+          else: `step_${String(i + 2).padStart(2, "0")}`,
+        }
+      : wait(id, undefined, `Collect the results of part ${i + 1}`);
+  }),
+  { kind: "outcome", stage_id: "finish", outcome: "done" },
+]);
+
+const LONG_WHEN = Array.from({ length: 60 }, (_, i) => `steps.scan.output.count == ${i}`).join(
+  " || ",
+);
+
+/** Wide letters, and a condition longer than the window is tall. */
+export const wordy = flow("sample.wordy", [
+  {
+    kind: "branch",
+    stage_id: "choose",
+    title: "MMMMMMMMMM WWWWWWWWWW MMMMMMMMMM",
+    cases: [
+      { when: "MMMMMMMMMMMM", goto: "after" },
+      { when: LONG_WHEN, goto: "end" },
+    ],
+    else: "after",
+  },
+  { kind: "loop", stage_id: "again", body: "after", max_iterations: 3, next: "end" },
+  wait("after", "end"),
+]);
+
+/** Adds the flows to the in-memory checkout and reads it again. */
+export async function seed(page: Page, ...flows: { id: string; version: string }[]) {
+  await page.goto("/");
+  await page.evaluate(
+    ({ root, files }) => {
+      const { __memoryHost: host } = window as unknown as {
+        __memoryHost: { files: Map<string, string>; next: { folder?: string } };
+      };
+      for (const [path, text] of files) host.files.set(`${root}/${path}`, text);
+      host.next.folder = root;
+    },
+    {
+      root: CHECKOUT,
+      files: flows.map((f): [string, string] => [
+        `crates/tamma-workflows/flows/${f.id}/${f.version}.json`,
+        `${JSON.stringify(f, null, 2)}\n`,
+      ]),
+    },
+  );
+  await page.getByTestId("change-checkout").click();
+  for (const f of flows) await expect(page.getByTestId(`flow-${f.id}`)).toBeVisible();
+  await page.getByTestId("engine").selectOption("2");
+}
+
+export async function openFlow(page: Page, id: string) {
+  await page.getByTestId(`flow-${id}`).click();
+  await expect(page.getByTestId("flow-id")).toHaveText(id);
+}
+
+/** The document as the app holds it, from the JSON it would save. */
+export async function stages(page: Page): Promise<Record<string, unknown>[]> {
+  await page.getByTestId("tab-json").click();
+  const text = await page.evaluate(() => {
+    const view = document.querySelector(".cm-content") as unknown as {
+      cmTile?: { view?: { state: { doc: unknown } } };
+      cmView?: { view?: { state: { doc: unknown } } };
+    };
+    return String((view.cmTile ?? view.cmView)?.view?.state.doc ?? "");
+  });
+  return JSON.parse(text).stages;
+}

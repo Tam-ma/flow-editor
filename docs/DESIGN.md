@@ -7,13 +7,18 @@ and tests every Tamma flow. It has three sources, and each is a section of the s
 pointed at its own checkout:
 
 - **Desktop:** Tamma Desktop's local flows, as definition files in a `tamma-desktop` checkout
-  (the first is `project.repos.discover`, #947; the rest move from Rust into files in waves, #962).
+  (the first came with #947; the rest move from Rust into files in waves, #962).
 - **Lite:** the Lite tier's playbooks, as pack JSON in a `tamma-brain` checkout
   (`crates/tamma-brain-core/packs/*/pack-*.json`), run by the gateway.
 - **Brain:** the Full-mode Elsa workflows of the Desktop pool, in a `tamma` checkout
   (`apps/tamma-elsa`).
 
 It is not part of Tamma and is never shipped to users.
+
+**No real flow is in this repo.** It is public, and Tamma's flows are private. Fixtures, the sample
+data built into the app, tests, documents, screenshots and pull requests use made-up flows only
+(`sample.*`), and so do recorded runs. The copies of schemas and action catalogs describe the tools
+and hold no flow.
 
 ## Stack
 
@@ -51,6 +56,23 @@ apps/flow-editor         (PR 2) the Tauri app: one window, three source sections
   The graph view and the JSON view both derive from the current document after every edit, so
   they cannot drift. Undo and redo keep document states. Typing in the JSON view re-parses; while
   the text does not parse, the graph keeps the last good state and the error shows at its line.
+- **The graph opens fitted to its pane**, the whole flow visible, and fits again when the pane's size
+  changes, unless the person has panned or zoomed since. Fit gives it back. The zoom controls are in
+  the tab bar, so no step is ever under them. Text is drawn no smaller than a readable size on
+  screen: labels are scaled against the zoom, and one that would meet another, or a step's own
+  words, is left out. Widths are measured in the font the window draws. Every port and route names
+  itself in full on hover and on keyboard focus, and the inspector shows a branch's whole
+  conditions.
+- **A step shows less as it gets smaller:** everything; its name with what fits beside it; its name
+  only; then a plain shape in the colour of its kind, with its name on hover and focus. A flow too
+  long to read in one window is an overview, and zooming in gives the words back.
+- **Every port has its own area to press**, never wider than halfway to the next one. Where that is
+  too small to hit, the port takes no drag and says so: the person zooms in, or uses the inspector.
+- **A view the person set stays** when the pane changes size, moved only as far as it takes to keep
+  a selected step in sight that was in sight before.
+- **The sidebar and the inspector collapse**, by a button or ⌘B and ⇧⌘B (Ctrl+B and Ctrl+Shift+B on
+  Windows). The app's settings keep which are closed. An edit that is refused says why above the
+  views, so it shows whatever is collapsed.
   A source offers its edits through the adapter's optional `editor` capability (new step by kind,
   add, remove, move, rename, set a step field, connect a route slot, set a flow field,
   duplicate, plus the inspector's fields and the route slots of each kind), so the UI never

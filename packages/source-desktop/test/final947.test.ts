@@ -7,9 +7,9 @@ import { desktopAdapter, desktopCatalog } from "../src/index.ts";
 
 const read = (p: string) =>
   readFileSync(fileURLToPath(new URL(`../fixtures/flows/${p}`, import.meta.url)), "utf8");
-const discover = read("project.repos.discover/1.0.0.json");
-const sample = read("project.review.sample/1.2.0.json");
-const known = new Map([["project.repos.discover", ["1.0.0"]]]);
+const listing = read("sample.repos.list/1.0.0.json");
+const sample = read("sample.review/1.2.0.json");
+const known = new Map([["sample.repos.list", ["1.0.0"]]]);
 
 describe("the running engine", () => {
   it("is engine 1 by default, as Desktop runs today", () => {
@@ -19,7 +19,7 @@ describe("the running engine", () => {
   it("refuses a definition needing a newer engine first, with the loader's message only", () => {
     const { issues } = validateText(desktopAdapter, sample, { catalog: desktopCatalog });
     expect(issues.map((i) => [i.code, i.message])).toEqual([
-      ["needs-newer-engine", "project.review.sample 1.2.0 needs engine >=2; this engine is 1"],
+      ["needs-newer-engine", "sample.review 1.2.0 needs engine >=2; this engine is 1"],
     ]);
     expect(issues[0]?.pointer).toBe("/requires/engine");
   });
@@ -35,14 +35,14 @@ describe("the running engine", () => {
 
   it("refuses a missing or malformed requires by name", () => {
     for (const bad of [{}, { engine: ">= 1" }, { engine: "1" }, { engine: ">=01" }]) {
-      const doc = JSON.parse(discover);
+      const doc = JSON.parse(listing);
       doc.requires = bad;
       const codes = validateText(desktopAdapter, JSON.stringify(doc, null, 2), {
         catalog: desktopCatalog,
       }).issues.map((i) => i.code);
       expect(codes).toContain("schema");
     }
-    const doc = JSON.parse(discover);
+    const doc = JSON.parse(listing);
     delete doc.requires;
     const issues = validateText(desktopAdapter, JSON.stringify(doc, null, 2), {
       catalog: desktopCatalog,
@@ -53,19 +53,19 @@ describe("the running engine", () => {
 
 describe("the file's path", () => {
   it("must name the definition's id and version", () => {
-    const ok = validateText(desktopAdapter, discover, {
+    const ok = validateText(desktopAdapter, listing, {
       catalog: desktopCatalog,
-      file: "crates/tamma-workflows/flows/project.repos.discover/1.0.0.json",
+      file: "crates/tamma-workflows/flows/sample.repos.list/1.0.0.json",
     });
     expect(ok.issues).toEqual([]);
-    const wrongVersion = validateText(desktopAdapter, discover, {
+    const wrongVersion = validateText(desktopAdapter, listing, {
       catalog: desktopCatalog,
-      file: "flows/project.repos.discover/1.0.1.json",
+      file: "flows/sample.repos.list/1.0.1.json",
     });
     expect(wrongVersion.issues.map((i) => [i.code, i.pointer])).toEqual([
       ["path-mismatch", "/version"],
     ]);
-    const wrongId = validateText(desktopAdapter, discover, {
+    const wrongId = validateText(desktopAdapter, listing, {
       catalog: desktopCatalog,
       file: "flows\\project.other\\1.0.0.json",
     });
@@ -75,7 +75,7 @@ describe("the file's path", () => {
 
 describe("a file outside the layout", () => {
   it("is not held to its path", () => {
-    const { issues } = validateText(desktopAdapter, discover, {
+    const { issues } = validateText(desktopAdapter, listing, {
       catalog: desktopCatalog,
       file: "/tmp/import/edited.json",
     });
@@ -85,11 +85,11 @@ describe("a file outside the layout", () => {
 
 describe("review of PR #2", () => {
   const ctxAt = (file: string, extra = {}) => ({ catalog: desktopCatalog, file, ...extra });
-  const layout = "crates/tamma-workflows/flows/project.repos.discover/1.0.0.json";
+  const layout = "crates/tamma-workflows/flows/sample.repos.list/1.0.0.json";
 
   it("never throws on odd ids or versions with a versioned path", () => {
     for (const field of ["id", "version"]) {
-      const doc = JSON.parse(discover);
+      const doc = JSON.parse(listing);
       doc[field] = { toString: 5 };
       expect(() => validateText(desktopAdapter, JSON.stringify(doc), ctxAt(layout))).not.toThrow();
     }
@@ -97,7 +97,7 @@ describe("review of PR #2", () => {
 
   it("checks the version before the engine, as Desktop does", () => {
     for (const version of ["01.0.0", undefined]) {
-      const doc = JSON.parse(discover);
+      const doc = JSON.parse(listing);
       doc.version = version;
       doc.requires = { engine: ">=2" };
       const codes = validateText(desktopAdapter, JSON.stringify(doc), {
@@ -111,8 +111,8 @@ describe("review of PR #2", () => {
   it("holds a file inside flows/<id>/ to an exact <version>.json name", () => {
     const bad = validateText(
       desktopAdapter,
-      discover,
-      ctxAt("crates/tamma-workflows/flows/project.repos.discover/v1.0.0.json"),
+      listing,
+      ctxAt("crates/tamma-workflows/flows/sample.repos.list/v1.0.0.json"),
     );
     expect(bad.issues.map((i) => i.code)).toEqual(["path-mismatch"]);
   });
@@ -123,26 +123,26 @@ describe("review of PR #2", () => {
       "\\\\host\\share\\1.0.0.json",
       "/tmp/import/1.0.0.json",
     ]) {
-      expect(validateText(desktopAdapter, discover, ctxAt(file)).issues).toEqual([]);
+      expect(validateText(desktopAdapter, listing, ctxAt(file)).issues).toEqual([]);
     }
   });
 
   it("reports when no running engine is known instead of skipping silently", () => {
     const { engine: _e, ...noEngine } = desktopCatalog;
-    const doc = JSON.parse(discover);
+    const doc = JSON.parse(listing);
     doc.requires = { engine: ">=2" };
     const issues = validateText(desktopAdapter, JSON.stringify(doc), { catalog: noEngine }).issues;
     expect(issues.some((i) => i.code === "needs-newer-engine")).toBe(true);
   });
 
   it("follows Desktop's u32 bounds", () => {
-    const big = JSON.parse(discover);
+    const big = JSON.parse(listing);
     big.requires = { engine: ">=99999999999" };
     const codes = validateText(desktopAdapter, JSON.stringify(big), {
       catalog: desktopCatalog,
     }).issues.map((i) => i.code);
     expect(codes).not.toContain("needs-newer-engine");
-    const v = JSON.parse(discover);
+    const v = JSON.parse(listing);
     v.version = "4294967296.0.0";
     expect(
       validateText(desktopAdapter, JSON.stringify(v), { catalog: desktopCatalog }).issues.map(

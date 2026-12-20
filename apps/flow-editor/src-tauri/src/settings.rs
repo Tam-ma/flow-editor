@@ -1,4 +1,4 @@
-//! The app's settings: each source's checkout path, as JSON in the app config folder.
+//! The app's settings: each source's checkout path and the open panels, as JSON in the app config folder.
 
 use serde_json::{json, Value};
 use std::fs;
@@ -32,6 +32,20 @@ pub fn save(dir: &Path, settings: &Value) -> io::Result<()> {
     fs::write(dir.join(FILE), format!("{text}\n"))
 }
 
+/// Which side panels are open.
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+pub struct Panels {
+    pub sidebar: bool,
+    pub inspector: bool,
+}
+
+/// Keeps the panels in the settings in `dir`, next to whatever else is there.
+pub fn save_panels(dir: &Path, panels: Panels) -> io::Result<()> {
+    let mut s = load(dir)?;
+    s["panels"] = serde_json::to_value(panels).map_err(io::Error::other)?;
+    save(dir, &s)
+}
+
 fn empty() -> Value {
     json!({ "checkouts": {} })
 }
@@ -56,6 +70,28 @@ mod tests {
         let s = json!({ "checkouts": { "desktop": "C:\\src\\tamma-desktop" } });
         save(&d, &s).unwrap();
         assert_eq!(load(&d).unwrap(), s);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn keeps_the_panels_next_to_the_checkouts() {
+        let d = dir("panels");
+        save(&d, &json!({ "checkouts": { "desktop": "/x" } })).unwrap();
+        save_panels(
+            &d,
+            Panels {
+                sidebar: false,
+                inspector: true,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            load(&d).unwrap(),
+            json!({
+                "checkouts": { "desktop": "/x" },
+                "panels": { "sidebar": false, "inspector": true }
+            })
+        );
         let _ = fs::remove_dir_all(&d);
     }
 

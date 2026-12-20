@@ -81,7 +81,7 @@ describe("checkParams with a run-time parameter", () => {
     flowFloors: [],
     actions: [
       {
-        id: "find",
+        id: "scan",
         title: "Find",
         level: 0,
         mutating: false,
@@ -102,7 +102,7 @@ describe("checkParams with a run-time parameter", () => {
     version: "1.0.0",
     title: "F",
     entry: "s",
-    nodes: [{ id: "s", kind: "action", action: "find", params, pointer: "/stages/0" }],
+    nodes: [{ id: "s", kind: "action", action: "scan", params, pointer: "/stages/0" }],
     edges: [],
     limits: {},
     params: { depth: { type: "integer" } },

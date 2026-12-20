@@ -34,6 +34,7 @@ export function Sidebar(props: {
   onOpen: (id: string) => void;
   // biome-ignore lint/suspicious/noExplicitAny: any source's document
   store: EditorStore<any> | null;
+  hidden?: boolean;
 }) {
   const [filter, setFilter] = useState("");
   const f = filter.trim().toLowerCase();
@@ -42,7 +43,14 @@ export function Sidebar(props: {
   );
   const active = props.sources.find((s) => s.id === props.active);
   return (
-    <nav className="sidebar" aria-label="Sources and flows" inert={props.inert}>
+    <nav
+      className="sidebar"
+      id="sidebar"
+      data-testid="sidebar"
+      aria-label="Sources and flows"
+      hidden={props.hidden}
+      inert={props.inert}
+    >
       <div className="brand">
         <span className="brand-mark" aria-hidden>
           ⟡
@@ -56,7 +64,7 @@ export function Sidebar(props: {
             <li key={s.id}>
               <button
                 type="button"
-                className={s.id === props.active ? "source active" : "source"}
+                className={s.id === props.active ? "source-button active" : "source-button"}
                 disabled={!s.available}
                 aria-current={s.id === props.active ? "true" : undefined}
                 title={s.available ? s.repo : `${s.displayName}: not yet (a later PR)`}
