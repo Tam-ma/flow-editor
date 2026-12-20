@@ -2,7 +2,9 @@
  * Times. A file keeps one as a whole number of milliseconds or of seconds; the editor shows it in
  * the unit that reads best, and reads back what is typed in any unit exactly, or not at all.
  */
+
 import type { Floor } from "./model.ts";
+import { NAME_MAX, sentenceOf, wordsOf } from "./words.ts";
 
 /** Where a file keeps a time. */
 export type StoredUnit = "ms" | "s";
@@ -38,31 +40,58 @@ const factor = (unit: TimeUnit, stored: StoredUnit) => BigInt(unitOf(unit).ms / 
  * milliseconds, `waitSeconds` and `within_secs` in seconds.
  */
 export function timeIn(name: string): StoredUnit | undefined {
-  if (/.(_ms|Ms|_millis|Millis|_milliseconds|Milliseconds)$/.test(name)) return "ms";
-  if (/.(_secs?|Secs?|_seconds|Seconds)$/.test(name)) return "s";
+  // Something comes before the unit: `Ms` alone names nothing.
+  const ends = (all: readonly string[]) =>
+    all.some((e) => name.length > e.length && name.endsWith(e));
+  if (ends(["_ms", "Ms", "_millis", "Millis", "_milliseconds", "Milliseconds"])) return "ms";
+  if (ends(["_sec", "_secs", "Sec", "Secs", "_seconds", "Seconds"])) return "s";
   return undefined;
 }
 
-const WORD = /[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+/g;
-const sentence = (name: string) => {
-  const words = (name.match(WORD) ?? []).map((w) => (/^[A-Z]{2,}$/.test(w) ? w : w.toLowerCase()));
-  const text = words.join(" ");
-  return text.charAt(0).toUpperCase() + text.slice(1);
-};
+const sentence = (name: string) => sentenceOf(wordsOf(name));
+
+/** The units a name may end in, longest first, as `timeTitle` takes them away. */
+const UNIT_ENDS = [
+  "milliseconds",
+  "Milliseconds",
+  "seconds",
+  "Seconds",
+  "millis",
+  "Millis",
+  "secs",
+  "Secs",
+  "sec",
+  "Sec",
+  "ms",
+  "Ms",
+];
+/** The same in brackets, in any case: `Wait (seconds)`. */
+const BRACKETED = new Set(["ms", "s", "sec", "secs", "seconds", "milliseconds"]);
+const space = (c: string | undefined) => c !== undefined && /\s/.test(c);
 
 /**
  * What a time is called, without its unit, which its field shows beside it: `run_ttl_ms` is "Run
  * time limit", and `waitSeconds` and "Wait seconds" are "Wait".
  */
 export function timeTitle(name: string): string {
-  const ttl = /^(.+)_ttl_ms$/.exec(name);
-  if (ttl) return `${sentence(ttl[1] as string)} time limit`;
-  const bare = name
-    .replace(/\s*\((ms|s|secs?|seconds|milliseconds)\)$/i, "")
-    .replace(
-      /[_\s]?(ms|Ms|millis|Millis|milliseconds|Milliseconds|secs?|Secs?|seconds|Seconds)$/,
-      "",
-    );
+  if (name.length > NAME_MAX) return name;
+  if (name.length > 7 && name.endsWith("_ttl_ms"))
+    return `${sentence(name.slice(0, -7))} time limit`;
+  let bare = name;
+  // A unit in brackets, with the spaces before it.
+  const open = bare.lastIndexOf("(");
+  if (bare.endsWith(")") && open >= 0 && BRACKETED.has(bare.slice(open + 1, -1).toLowerCase())) {
+    let end = open;
+    while (end > 0 && space(bare[end - 1])) end--;
+    bare = bare.slice(0, end);
+  }
+  // Then a unit at the end, with the one mark that joins it.
+  const unit = UNIT_ENDS.find((u) => bare.endsWith(u));
+  if (unit) {
+    bare = bare.slice(0, -unit.length);
+    const last = bare.at(-1);
+    if (last === "_" || space(last)) bare = bare.slice(0, -1);
+  }
   return sentence(bare) || sentence(name) || name;
 }
 

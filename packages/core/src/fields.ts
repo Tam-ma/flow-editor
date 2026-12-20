@@ -7,6 +7,7 @@ import type { Floor, JsonText } from "./model.ts";
 import { inputFields } from "./schema.ts";
 import { stableStringify } from "./stable.ts";
 import { type TimeControl, timeOf, timeTitle, timeWrong } from "./times.ts";
+import { NAME_MAX, sentenceOf, wordsOf } from "./words.ts";
 
 /** The words a type is shown by, everywhere: the file keeps its own. */
 export const TYPE_WORDS: Readonly<Record<string, string>> = {
@@ -168,17 +169,15 @@ export function countText(c: { min?: number; max?: number; noun: string }): stri
   return c.min ? `at least ${c.min}` : undefined;
 }
 
-const WORD = /[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+/g;
-
 /**
  * A name of the file as a title: `maxSteps` and `max_steps` are "Max steps". That a text is JSON
  * (`stateJson`) is no part of what it is for.
  */
 export function titleOf(name: string): string {
-  const words = name.match(WORD) ?? [];
+  if (name.length > NAME_MAX) return name;
+  const words = wordsOf(name);
   if (words.length > 1 && words.at(-1) === "Json") words.pop();
-  const text = words.map((w) => (/^[A-Z]{2,}$/.test(w) ? w : w.toLowerCase())).join(" ");
-  return text ? text.charAt(0).toUpperCase() + text.slice(1) : name;
+  return sentenceOf(words) || name;
 }
 
 /** The JSON Schema types of a schema, without `null`. */

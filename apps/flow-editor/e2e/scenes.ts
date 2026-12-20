@@ -469,7 +469,8 @@ export const SCENES: Scene[] = [
     says: "The playbooks a fan-out step starts side by side.",
     go: async (page) => {
       await liteStep(page, "measure");
-      await page.getByLabel("Stage kind").selectOption("fanout");
+      await page.getByLabel("Stage kind").click();
+      await page.getByTestId("action-step:fanout").click();
       await group(page, "Spawn").getByRole("button", { name: "+ Add child" }).click();
       const child = group(page, "Child 1");
       await child.getByLabel("Label").fill("Cards");

@@ -25,3 +25,4 @@ export * from "./times.ts";
 export * from "./validate.ts";
 export * from "./versioning.ts";
 export * from "./versions/index.ts";
+export * from "./words.ts";
