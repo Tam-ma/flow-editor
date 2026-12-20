@@ -168,8 +168,10 @@ for (const size of [
       await expect(page.getByLabel("Title")).toHaveValue("Changed");
       await page.keyboard.press("ControlOrMeta+s");
       await dialog.getByRole("button", { name: "Save as a new version" }).click();
-      await expect(page.getByTestId("note")).toContainText("as a new file");
       await expect(page.getByTestId("flow-version")).toHaveText("v1.0.1");
+      // That all went well is no problem: it waits behind the warning, out of the problems list.
+      await expect(page.getByTestId("published-unknown")).toBeVisible();
+      await expect(page.getByTestId("note")).toHaveCount(0);
       await expect(page.getByLabel("Title")).toHaveValue("Changed");
     });
   });
