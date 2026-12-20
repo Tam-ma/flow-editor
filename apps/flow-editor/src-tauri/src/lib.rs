@@ -166,10 +166,7 @@ fn set_checkout<R: Runtime>(
     folder: String,
 ) -> Result<serde_json::Value, HostError> {
     let root = open_as(&what, &folder)?;
-    let dir = config_dir(&app)?;
-    let mut s = settings::load(&dir).map_err(io)?;
-    settings::set_checkout(&mut s, &what, &text(&root));
-    settings::save(&dir, &s).map_err(io)?;
+    let s = settings::save_checkout(&config_dir(&app)?, &what, &text(&root)).map_err(io)?;
     let mut roots = checkouts.0.lock().unwrap();
     if what == FLOWS {
         roots.flows = Some(root);
