@@ -5,9 +5,9 @@ import { describe, expect, it } from "vitest";
 import { type DesktopDoc, desktopAdapter, desktopCatalog } from "../src/index.ts";
 
 const fixture = (name: string) =>
-  readFileSync(fileURLToPath(new URL(`../fixtures/${name}`, import.meta.url)), "utf8");
-const discover = fixture("project.repos.discover.json");
-const sample = fixture("review.gate.v2.json");
+  readFileSync(fileURLToPath(new URL(`../fixtures/flows/${name}`, import.meta.url)), "utf8");
+const discover = fixture("project.repos.discover/1.0.0.json");
+const sample = fixture("project.review.sample/1.2.0.json");
 const ctx = { catalog: desktopCatalog };
 
 function edited(text: string, change: (doc: DesktopDoc) => void): string {
@@ -16,7 +16,7 @@ function edited(text: string, change: (doc: DesktopDoc) => void): string {
   return desktopAdapter.serialize(doc);
 }
 
-describe("format 1 (#947)", () => {
+describe("format 1 (#947, semver and requires.engine)", () => {
   it("parses the shipped definition and writes it back byte for byte", () => {
     const parsed = desktopAdapter.parse(discover);
     expect(parsed.issues).toEqual([]);
@@ -27,6 +27,7 @@ describe("format 1 (#947)", () => {
     const doc = desktopAdapter.parse(discover).doc as DesktopDoc;
     const g = desktopAdapter.toGraph(doc, desktopCatalog);
     expect(g.version).toBe("1.0.0");
+    expect(g.requires).toEqual({ engine: ">=1", pointer: "/requires/engine" });
     expect(g.entry).toBe("find");
     expect(g.nodes.map((n) => [n.id, n.action, n.pointer])).toEqual([
       ["find", "repos.find", "/stages/0"],
@@ -61,7 +62,7 @@ describe("format 1 (#947)", () => {
     const { issues } = validateText(desktopAdapter, text, ctx);
     expect(issues.map((i) => i.code)).toEqual(["loosened-floor"]);
     expect(issues[0]?.pointer).toBe("/stages/0/params/max_depth");
-    expect(issues[0]?.line).toBe(27);
+    expect(issues[0]?.line).toBe(30);
   });
 
   it("reports an action that is not in the catalog", () => {
@@ -117,7 +118,7 @@ describe("format 1 (#947)", () => {
     const same = validateText(desktopAdapter, changed, { ...ctx, shipped: discover });
     expect(same.issues.map((i) => i.code)).toEqual(["version-bump"]);
     const bumped = edited(changed, (d) => {
-      d.version = 2;
+      d.version = "1.0.1";
     });
     expect(validateText(desktopAdapter, bumped, { ...ctx, shipped: discover }).issues).toEqual([]);
   });
@@ -140,9 +141,9 @@ describe("format 2 (stub of #962)", () => {
         .map((x) => `${x.kind}${x.label ? `:${x.label}` : ""}>${x.to}`);
     expect(g.version).toBe("1.2.0");
     expect(e("find")).toEqual(["on:failed>rejected", "next>any"]);
-    expect(e("any")).toEqual(["case:steps.find.output.count > 0>fan", "else>rejected"]);
-    expect(e("fan")).toEqual(["fork>discover", "fork>record"]);
-    expect(e("meet")).toEqual(["next>again"]);
+    expect(e("any")).toEqual(["case:steps.find.output.count > 0>discover", "else>rejected"]);
+    expect(e("discover")).toEqual(["next>record"]);
+    expect(e("record")).toEqual(["next>again"]);
     expect(e("again")).toEqual(["body>report", "next>settle"]);
     expect(e("report")).toEqual(["next>again"]);
     expect(e("settle")).toEqual(["next>ask"]);
@@ -158,7 +159,7 @@ describe("format 2 (stub of #962)", () => {
 
   it("wait with on_timeout routes both ways", () => {
     const text = edited(sample, (d) => {
-      (d.stages[8] as Record<string, unknown>).on_timeout = "rejected";
+      (d.stages[6] as Record<string, unknown>).on_timeout = "rejected";
     });
     const g = desktopAdapter.toGraph(desktopAdapter.parse(text).doc as DesktopDoc, desktopCatalog);
     expect(g.edges.filter((x) => x.from === "settle").map((x) => `${x.kind}>${x.to}`)).toEqual([
@@ -167,11 +168,27 @@ describe("format 2 (stub of #962)", () => {
     ]);
   });
 
-  it("refuses a semver version in format 1 and an integer in format 2", () => {
-    const f2 = edited(sample, (d) => {
-      (d as { version: unknown }).version = 3;
+  it("refuses an integer version in either format", () => {
+    for (const text of [sample, discover]) {
+      const bad = edited(text, (d) => {
+        (d as { version: unknown }).version = 3;
+      });
+      const codes = validateText(desktopAdapter, bad, ctx).issues.map((i) => i.code);
+      expect(codes).toEqual(["schema"]);
+    }
+  });
+
+  it("refuses a parallel step: the Desktop engine runs none", () => {
+    const text = edited(sample, (d) => {
+      d.stages.splice(2, 0, {
+        kind: "parallel",
+        stage_id: "fan",
+        branches: ["discover", "record"],
+        join: "meet",
+      } as never);
     });
-    expect(validateText(desktopAdapter, f2, ctx).issues.map((i) => i.code)).toContain("schema");
+    const codes = validateText(desktopAdapter, text, ctx).issues.map((i) => i.code);
+    expect(codes).toContain("unsupported-kind");
   });
 
   it("reports a step using format-2 features without format 2", () => {
@@ -184,17 +201,17 @@ describe("format 2 (stub of #962)", () => {
 
   it("checks a loop bound against the flow floor", () => {
     const text = edited(sample, (d) => {
-      (d.stages[6] as Record<string, unknown>).max_iterations = 50;
+      (d.stages[4] as Record<string, unknown>).max_iterations = 50;
     });
     const { issues } = validateText(desktopAdapter, text, { ...ctx, knownFlows: known });
     expect(issues.map((i) => [i.code, i.pointer])).toEqual([
-      ["loosened-floor", "/stages/6/max_iterations"],
+      ["loosened-floor", "/stages/4/max_iterations"],
     ]);
   });
 
   it("reports a call to an unknown flow or one outside its pinned range", () => {
     const text = edited(sample, (d) => {
-      (d.stages[3] as Record<string, unknown>).range = "^2";
+      (d.stages[2] as Record<string, unknown>).range = "^2";
     });
     expect(
       validateText(desktopAdapter, text, { ...ctx, knownFlows: known }).issues.map((i) => i.code),
@@ -205,7 +222,7 @@ describe("format 2 (stub of #962)", () => {
 describe("engine requirement (stub table)", () => {
   it("refuses a format-2 flow declaring an engine too old for its features", () => {
     const text = edited(sample, (d) => {
-      d.requires = { engine: "1.0.0" };
+      d.requires = { engine: ">=1" };
     });
     const known = new Map([["project.repos.discover", ["1.0.0"]]]);
     const { issues } = validateText(desktopAdapter, text, { ...ctx, knownFlows: known });

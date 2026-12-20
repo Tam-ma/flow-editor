@@ -8,16 +8,14 @@ export type Bump = "none" | "patch" | "minor" | "major";
 
 const FULL = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 
-/** Reads `major.minor.patch`; an integer `N` (format-1 definitions) reads as `N.0.0`. */
-export function parseVersion(v: string | number): Version | null {
-  if (typeof v === "number") {
-    return Number.isInteger(v) && v >= 0 ? { major: v, minor: 0, patch: 0 } : null;
-  }
+/** Reads `major.minor.patch`. */
+export function parseVersion(v: string): Version | null {
+  if (typeof v !== "string") return null;
   const m = FULL.exec(v.trim());
   return m ? { major: Number(m[1]), minor: Number(m[2]), patch: Number(m[3]) } : null;
 }
 
-function must(v: string | number): Version {
+function must(v: string): Version {
   const p = parseVersion(v);
   if (!p) throw new Error(`not a version: ${v}`);
   return p;
@@ -25,13 +23,13 @@ function must(v: string | number): Version {
 
 export const formatVersion = (v: Version) => `${v.major}.${v.minor}.${v.patch}`;
 
-export function compareVersions(a: string | number, b: string | number): number {
+export function compareVersions(a: string, b: string): number {
   const x = must(a);
   const y = must(b);
   return x.major - y.major || x.minor - y.minor || x.patch - y.patch;
 }
 
-export function bumpVersion(v: string | number, bump: Exclude<Bump, "none">): string {
+export function bumpVersion(v: string, bump: Exclude<Bump, "none">): string {
   const p = must(v);
   if (bump === "major") return formatVersion({ major: p.major + 1, minor: 0, patch: 0 });
   if (bump === "minor") return formatVersion({ major: p.major, minor: p.minor + 1, patch: 0 });
@@ -89,7 +87,7 @@ function comparator(raw: string): Cmp {
 }
 
 /** Whether `version` is in `range` (comparators separated by spaces must all hold). Throws on a range it cannot read. */
-export function satisfies(version: string | number, range: string): boolean {
+export function satisfies(version: string, range: string): boolean {
   const v = must(version);
   const parts = range.trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) throw new Error("empty version range");

@@ -29,14 +29,15 @@ export interface Stage {
 }
 
 /**
- * A Desktop flow definition. Format 1 is the shared local flow format of #947 (integer
- * version, action steps in order). Format 2 is the stub of #962's format (semver, every step
- * kind), marked by `"format": 2`.
+ * A Desktop flow definition, kept at `crates/tamma-workflows/flows/<id>/<version>.json`.
+ * Format 1 is the shared local flow format of #947 (action steps in order). Format 2 is the stub
+ * of #962's format (every step kind the engine table lists), marked by `"format": 2`. Versions
+ * are semver strings in both; `requires.engine` is `">=N"`.
  */
 export interface DesktopDoc {
   format?: 2;
   id: string;
-  version: number | string;
+  version: string;
   title: string;
   description: string;
   changelog?: string;
@@ -202,9 +203,7 @@ function toGraph(doc: DesktopDoc): FlowGraph {
             pointer: "/requires/engine",
           },
         }
-      : doc.format === 2
-        ? { requires: { pointer: "" } }
-        : {}),
+      : {}),
   };
 }
 

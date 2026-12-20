@@ -47,15 +47,11 @@ function index(doc: DesktopDoc, id: string): number {
   return i;
 }
 
-/** Turns a format-1 document into format 2 (semver version, `"format": 2` first). */
+/** Turns a format-1 document into format 2 (`"format": 2` first). */
 export function toFormat2(doc: DesktopDoc): DesktopDoc {
   if (doc.format === 2) return clone(doc);
   const { format: _f, ...rest } = clone(doc);
-  return {
-    format: 2,
-    ...rest,
-    version: typeof doc.version === "number" ? `${doc.version}.0.0` : doc.version,
-  };
+  return { format: 2, ...rest };
 }
 
 /** Adds `stage` after step `after`, or first when `after` is null. */

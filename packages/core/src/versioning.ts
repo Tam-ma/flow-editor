@@ -160,54 +160,85 @@ export function featuresOf(g: FlowGraph): Set<string> {
   return f;
 }
 
+/** Reads a `requires.engine` declaration: `">=N"` or `N`. */
+export function parseEngineRequirement(text: string): number | null {
+  const m = /^\s*(?:>=\s*)?([1-9]\d*)\s*$/.exec(text);
+  return m ? Number(m[1]) : null;
+}
+
 /** The lowest engine that runs every feature the flow uses, with the features that set it. */
 export function requiredEngine(
   g: FlowGraph,
   catalog: ActionCatalog,
-): { version: string; because: string[] } | null {
+): { version: number; because: string[] } | null {
   const table = catalog.engine?.features;
   if (!table) return null;
-  let version: string | null = null;
+  let version: number | null = null;
   let because: string[] = [];
   for (const feature of featuresOf(g)) {
     const v = table[feature];
-    if (!v) continue;
-    const order = version === null ? 1 : compareVersions(v, version);
-    if (order > 0) {
+    if (v === undefined) continue;
+    if (version === null || v > version) {
       version = v;
       because = [feature];
-    } else if (order === 0) because.push(feature);
+    } else if (v === version) because.push(feature);
   }
-  return version ? { version, because: because.sort() } : null;
+  return version === null ? null : { version, because: because.sort() };
 }
 
-/** A declared `requires.engine` is at least what the flow's features need. */
+/** The step kinds the engine runs, when the catalog says. */
+export function supportedKinds(catalog: ActionCatalog): Set<string> | null {
+  const table = catalog.engine?.features;
+  if (!table) return null;
+  return new Set(
+    Object.keys(table)
+      .filter((f) => f.startsWith("kind:"))
+      .map((f) => f.slice(5)),
+  );
+}
+
+/**
+ * Every step kind is one the engine runs, and a declared `requires.engine` is at least what the
+ * flow's features need (no declaration means the baseline engine).
+ */
 export function checkEngine(g: FlowGraph, catalog: ActionCatalog): Issue[] {
+  const engine = catalog.engine;
+  if (!engine) return [];
+  const issues: Issue[] = [];
+  const kinds = supportedKinds(catalog) as Set<string>;
+  for (const n of g.nodes) {
+    if (!kinds.has(n.kind)) {
+      issues.push({
+        code: "unsupported-kind",
+        severity: "error",
+        message: `step ${n.id} is a ${n.kind} step, which no engine version runs (supported: ${[...kinds].sort().join(", ")})`,
+        nodeId: n.id,
+        pointer: n.pointer,
+      });
+    }
+  }
   const need = requiredEngine(g, catalog);
-  const baseline = catalog.engine?.baseline;
-  if (!need || !baseline) return [];
-  const declared = g.requires?.engine;
+  if (!need) return issues;
   const pointer = g.requires?.pointer ?? "";
-  if (declared === undefined) {
-    if (compareVersions(need.version, baseline) <= 0) return [];
-    return [
-      {
-        code: "engine-too-low",
-        severity: "error",
-        message: `the flow must declare requires.engine of at least ${need.version} (it uses ${need.because.join(", ")})`,
-        pointer,
-      },
-    ];
+  const written = g.requires?.engine;
+  const declared = written === undefined ? engine.baseline : parseEngineRequirement(written);
+  if (declared === null) {
+    issues.push({
+      code: "engine-too-low",
+      severity: "error",
+      message: `requires.engine is "${written}": write it as ">=N"`,
+      pointer,
+    });
+  } else if (declared < need.version) {
+    issues.push({
+      code: "engine-too-low",
+      severity: "error",
+      message:
+        written === undefined
+          ? `the flow must declare requires.engine ">=${need.version}" (it uses ${need.because.join(", ")})`
+          : `requires.engine is ${written}, but the flow uses ${need.because.join(", ")}, which need engine ${need.version}`,
+      pointer,
+    });
   }
-  if (!parseVersion(declared) || compareVersions(declared, need.version) < 0) {
-    return [
-      {
-        code: "engine-too-low",
-        severity: "error",
-        message: `requires.engine is ${declared}, but the flow uses ${need.because.join(", ")}, which need engine ${need.version}`,
-        pointer,
-      },
-    ];
-  }
-  return [];
+  return issues;
 }

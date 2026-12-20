@@ -17,13 +17,13 @@ It is not part of Tamma and is never shipped to users.
 
 ## Stack
 
-| Layer | Choice | Why |
-|---|---|---|
-| App shell | **Tauri 2** (Rust host + system webview) | Native window and installers (`.dmg`, `.msi`/NSIS) on both systems; small. The Rust host only does what a page cannot: files, processes, git. |
-| UI | **React 19 + @xyflow/react** (graph) + **CodeMirror 6** (JSON) | A mature node-graph library; a JSON editor with lint markers at the exact line. |
-| Logic | **TypeScript** packages, no DOM | Every rule runs in tests without a window, and in the CLI, the same code the app runs. |
-| Tests | **vitest** for logic; **Playwright** on the UI build for full-window screenshots; `cargo test` for the host | Fast, and the same on macOS and Windows. |
-| CI | GitHub Actions on Ubuntu, macOS and Windows | The owner tests on Windows; every PR proves it there. |
+| Layer     | Choice                                                                                                      | Why                                                                                                                                           |
+| --------- | ----------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| App shell | **Tauri 2** (Rust host + system webview)                                                                    | Native window and installers (`.dmg`, `.msi`/NSIS) on both systems; small. The Rust host only does what a page cannot: files, processes, git. |
+| UI        | **React 19 + @xyflow/react** (graph) + **CodeMirror 6** (JSON)                                              | A mature node-graph library; a JSON editor with lint markers at the exact line.                                                               |
+| Logic     | **TypeScript** packages, no DOM                                                                             | Every rule runs in tests without a window, and in the CLI, the same code the app runs.                                                        |
+| Tests     | **vitest** for logic; **Playwright** on the UI build for full-window screenshots; `cargo test` for the host | Fast, and the same on macOS and Windows.                                                                                                      |
+| CI        | GitHub Actions on Ubuntu, macOS and Windows                                                                 | The owner tests on Windows; every PR proves it there.                                                                                         |
 
 Rust builds use `CARGO_TARGET_DIR=/Volumes/Big/cargo-build/flow-editor/target`,
 `CARGO_BUILD_BUILD_DIR=/Volumes/Big/cargo-build/flow-editor/build`, `CARGO_BUILD_JOBS=6`
@@ -66,17 +66,17 @@ apps/flow-editor         (PR 2) the Tauri app: one window, three source sections
 
 Shared checks (`packages/core`), run on every edit:
 
-| Check | Code |
-|---|---|
-| The file is JSON and matches the source's schema | `parse`, `schema` |
-| Every reachable step runs an action in the catalog, with parameters it takes, by a role it allows | `unknown-action`, `bad-params`, `role-not-allowed` |
-| Every step is reachable; every step has a way out; every route names a step | `unreachable`, `dead-end`, `unknown-target`, `no-entry` |
-| Outcome routes are outcomes the action produces; outcomes triggers and callers expect are ones the flow can end with | `unknown-outcome`, `missing-outcome` |
-| Every cycle passes through a loop with a bound; parallel branches meet at their join | `unbounded-cycle`, `unbounded-loop`, `unjoined-parallel` |
-| No value loosens a code floor: step parameters (directly or through a parameter's default), flow limits, loop bounds | `loosened-floor`, `unknown-param` |
-| A sub-flow call names a known flow and pins a range one of its versions satisfies | `unknown-flow`, `unsatisfied-range` |
-| The version bump is at least what the change needs | `version-bump` |
-| `requires.engine` is at least what the flow's features need | `engine-too-low` |
+| Check                                                                                                                | Code                                                     |
+| -------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| The file is JSON and matches the source's schema                                                                     | `parse`, `schema`                                        |
+| Every reachable step runs an action in the catalog, with parameters it takes, by a role it allows                    | `unknown-action`, `bad-params`, `role-not-allowed`       |
+| Every step is reachable; every step has a way out; every route names a step                                          | `unreachable`, `dead-end`, `unknown-target`, `no-entry`  |
+| Outcome routes are outcomes the action produces; outcomes triggers and callers expect are ones the flow can end with | `unknown-outcome`, `missing-outcome`                     |
+| Every cycle passes through a loop with a bound; parallel branches meet at their join                                 | `unbounded-cycle`, `unbounded-loop`, `unjoined-parallel` |
+| No value loosens a code floor: step parameters (directly or through a parameter's default), flow limits, loop bounds | `loosened-floor`, `unknown-param`                        |
+| A sub-flow call names a known flow and pins a range one of its versions satisfies                                    | `unknown-flow`, `unsatisfied-range`                      |
+| The version bump is at least what the change needs                                                                   | `version-bump`                                           |
+| `requires.engine` is at least what the flow's features need                                                          | `engine-too-low`                                         |
 
 Source checks (Desktop): format 1 or format 2 schema, duplicate step ids, format-2 features
 used without `"format": 2`.
