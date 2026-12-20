@@ -11,9 +11,13 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::fs;
 use std::io;
+use std::io::Write;
 use std::path::Path;
+use std::sync::{Mutex, PoisonError};
 
 const FILE: &str = "settings.json";
+/// Held by who changes the settings, from reading them to having written them.
+static WRITER: Mutex<()> = Mutex::new(());
 
 /// The settings kept in `dir`; empty settings when there are none yet or the file is unreadable
 /// JSON (the owner chooses the checkout again).
@@ -28,7 +32,10 @@ pub fn load(dir: &Path) -> io::Result<Value> {
     }
 }
 
-pub fn save(dir: &Path, settings: &Value) -> io::Result<()> {
+/// Writes the file whole: next to the one there is, and then in its place, so that nobody ever
+/// reads half of it and a write that fails leaves the old one. Only the holder of `WRITER` calls
+/// this, so the new file has one name.
+fn save(dir: &Path, settings: &Value) -> io::Result<()> {
     if !settings.is_object() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -37,11 +44,36 @@ pub fn save(dir: &Path, settings: &Value) -> io::Result<()> {
     }
     fs::create_dir_all(dir)?;
     let text = serde_json::to_string_pretty(settings).map_err(io::Error::other)?;
-    fs::write(dir.join(FILE), format!("{text}\n"))
+    let next = dir.join(format!("{FILE}.next"));
+    let written = fs::File::create(&next)
+        .and_then(|mut file| {
+            writeln!(file, "{text}")?;
+            file.sync_all()
+        })
+        .and_then(|()| fs::rename(&next, dir.join(FILE)));
+    if written.is_err() {
+        let _ = fs::remove_file(&next);
+    }
+    written
 }
 
-/// Puts a checkout in the settings: the flows checkout, or a source's product checkout.
-pub fn set_checkout(settings: &mut Value, what: &str, root: &str) {
+/// Changes the settings in `dir`, one change at a time, next to whatever else is there; the
+/// settings as they are then.
+fn update(dir: &Path, change: impl FnOnce(&mut Value)) -> io::Result<Value> {
+    let _writer = WRITER.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut s = load(dir)?;
+    change(&mut s);
+    save(dir, &s)?;
+    Ok(s)
+}
+
+/// Keeps a checkout in the settings in `dir`: the flows checkout, or a source's product checkout.
+/// The settings as they are then.
+pub fn save_checkout(dir: &Path, what: &str, root: &str) -> io::Result<Value> {
+    update(dir, |s| set_checkout(s, what, root))
+}
+
+fn set_checkout(settings: &mut Value, what: &str, root: &str) {
     if what == "flows" {
         settings["flows"] = json!(root);
         return;
@@ -61,9 +93,8 @@ pub struct Panels {
 
 /// Keeps the panels in the settings in `dir`, next to whatever else is there.
 pub fn save_panels(dir: &Path, panels: Panels) -> io::Result<()> {
-    let mut s = load(dir)?;
-    s["panels"] = serde_json::to_value(panels).map_err(io::Error::other)?;
-    save(dir, &s)
+    let panels = serde_json::to_value(panels).map_err(io::Error::other)?;
+    update(dir, |s| s["panels"] = panels).map(drop)
 }
 
 /// The colours of the window.
@@ -83,24 +114,24 @@ pub fn mode(settings: &Value) -> Mode {
 
 /// Keeps the mode in the settings in `dir`, next to whatever else is there.
 pub fn save_mode(dir: &Path, mode: Mode) -> io::Result<()> {
-    let mut s = load(dir)?;
-    s["mode"] = serde_json::to_value(mode).map_err(io::Error::other)?;
-    save(dir, &s)
+    let mode = serde_json::to_value(mode).map_err(io::Error::other)?;
+    update(dir, |s| s["mode"] = mode).map(drop)
 }
 
 /// Keeps the program the owner picked to run a source's flows, or forgets it.
 pub fn set_runner(dir: &Path, source: &str, program: Option<&str>) -> io::Result<()> {
-    let mut s = load(dir)?;
-    if !s["runners"].is_object() {
-        s["runners"] = json!({});
-    }
-    match program {
-        Some(p) => s["runners"][source] = json!(p),
-        None => {
-            s["runners"].as_object_mut().map(|r| r.remove(source));
+    update(dir, |s| {
+        if !s["runners"].is_object() {
+            s["runners"] = json!({});
         }
-    }
-    save(dir, &s)
+        match program {
+            Some(p) => s["runners"][source] = json!(p),
+            None => {
+                s["runners"].as_object_mut().map(|r| r.remove(source));
+            }
+        }
+    })
+    .map(drop)
 }
 
 fn empty() -> Value {
@@ -167,6 +198,45 @@ mod tests {
                 "panels": { "sidebar": false, "inspector": true }
             })
         );
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn loses_none_of_the_writes_made_at_once_and_is_whole_for_who_reads() {
+        let d = dir("at-once");
+        save(&d, &json!({ "checkouts": { "desktop": "/x" } })).unwrap();
+        let done = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|all| {
+            let reader = all.spawn(|| {
+                while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                    // A file that is cut off would be read as empty.
+                    assert_eq!(load(&d).unwrap()["checkouts"]["desktop"], "/x");
+                }
+            });
+            let writers: Vec<_> = (0..8)
+                .map(|n| {
+                    let d = &d;
+                    all.spawn(move || {
+                        for i in 0..25 {
+                            set_runner(d, &format!("source-{n}-{i}"), Some("/bin/x")).unwrap();
+                            save_mode(d, Mode::Dark).unwrap();
+                        }
+                    })
+                })
+                .collect();
+            let failed = writers.into_iter().filter_map(|w| w.join().err()).count();
+            done.store(true, std::sync::atomic::Ordering::Relaxed);
+            assert_eq!(failed, 0);
+            reader.join().unwrap();
+        });
+        let s = load(&d).unwrap();
+        assert_eq!(s["runners"].as_object().unwrap().len(), 200);
+        assert_eq!(mode(&s), Mode::Dark);
+        let names: Vec<_> = fs::read_dir(&d)
+            .unwrap()
+            .map(|f| f.unwrap().file_name())
+            .collect();
+        assert_eq!(names, [FILE]);
         let _ = fs::remove_dir_all(&d);
     }
 

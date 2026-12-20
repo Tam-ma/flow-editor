@@ -618,4 +618,29 @@ describe("the colours", () => {
     expect(theme()).toBe("dark");
     await waitFor(() => expect(note()).toMatch(/colours are not remembered: the disk is full/));
   });
+
+  it("follow the system when the settings cannot be read, as the list says", async () => {
+    let tell: (() => void) | undefined;
+    const system = {
+      matches: false,
+      addEventListener: (_: string, f: () => void) => {
+        tell = f;
+      },
+      removeEventListener() {},
+    };
+    vi.stubGlobal("matchMedia", () => system);
+    try {
+      document.documentElement.dataset.theme = "light";
+      const host = seeded();
+      host.failNext.loadSettings = new Error("no access");
+      render(<App host={host} initialTab="json" />);
+      await waitFor(() => expect(note()).toMatch(/no access/));
+      expect((screen.getByTestId("mode") as HTMLSelectElement).value).toBe("system");
+      system.matches = true;
+      act(() => tell?.());
+      expect(theme()).toBe("dark");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

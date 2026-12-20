@@ -3,6 +3,7 @@ import { ACTION_SCENES } from "./actions.ts";
 import {
   changedReview,
   crowded,
+  keptRoute,
   long,
   nobodyKnows,
   openFlow,
@@ -802,6 +803,17 @@ export const SCENES: Scene[] = [
       await onlyThere(page);
       await page.getByTestId("flow-sample.tidy").click();
       await versionsPage(page, "history");
+    },
+  },
+  {
+    name: "versions-compare-branch",
+    says: "Versions: one condition changed, and the routes beside it stayed as they were.",
+    go: async (page) => {
+      await seed(page, ...keptRoute);
+      await openFlow(page, "sample.kept");
+      await versionsPage(page, "compare");
+      const graph = page.getByTestId("graph-diff");
+      await expect(graph.getByRole("button", { name: /to archive: steps/ })).toBeVisible();
     },
   },
   {
