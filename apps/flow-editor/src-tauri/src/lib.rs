@@ -324,12 +324,55 @@ mod ipc_tests {
             ),
             (
                 "write_flow",
-                json!({ "source": "desktop", "id": "project.x", "version": "1.0.0", "text": "{}", "mode": "create" }),
+                json!({ "source": "desktop", "checkout": "/x", "id": "project.x", "version": "1.0.0", "text": "{}", "mode": "create" }),
             ),
         ] {
             let e = invoke(&w, cmd, body).unwrap_err();
             assert_eq!(e["kind"], "not-a-checkout", "{cmd}: {e}");
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_write_goes_only_to_the_checkout_it_was_opened_from() {
+        let dir = std::env::temp_dir().join(format!("flow-editor-bound-{}", std::process::id()));
+        let checkout = |name: &str| {
+            let root = dir.join(name);
+            std::fs::create_dir_all(root.join("crates").join("tamma-workflows")).unwrap();
+            flows::open_checkout("desktop", &root).unwrap()
+        };
+        let (old, new) = (checkout("old"), checkout("new"));
+        let checkouts = Checkouts::default();
+        let is_now = |root: &Path| {
+            let mut roots = checkouts.0.lock().unwrap();
+            roots.insert("desktop".into(), root.to_owned());
+        };
+        is_now(&old);
+        let opened_from = text(&old);
+        assert_eq!(checkouts.bound("desktop", &opened_from), Ok(old.clone()));
+        is_now(&new);
+        let e = checkouts.bound("desktop", &opened_from).unwrap_err();
+        assert_eq!(e.kind, ErrorKind::CheckoutChanged);
+        assert!(e.message.contains(&opened_from), "{e}");
+        assert_eq!(
+            serde_json::to_value(e.kind).unwrap(),
+            json!("checkout-changed")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_settings_name_each_checkout_as_writes_must() {
+        let dir = std::env::temp_dir().join(format!("flow-editor-names-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("crates").join("tamma-workflows")).unwrap();
+        let checkouts = Checkouts::default();
+        // Kept in another spelling than the host's own.
+        let kept = dir.join("crates").join("..");
+        let mut s = json!({ "checkouts": { "desktop": kept, "lite": "/nowhere" } });
+        adopt(&checkouts, &mut s);
+        let named = s["checkouts"]["desktop"].as_str().unwrap();
+        assert!(checkouts.bound("desktop", named).is_ok(), "{named}");
+        assert_eq!(s["checkouts"]["lite"], "/nowhere");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

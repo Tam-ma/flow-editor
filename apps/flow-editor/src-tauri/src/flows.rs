@@ -746,6 +746,55 @@ mod tests {
         assert!(json[2]["message"].is_string());
     }
 
+    #[test]
+    fn refuses_contract_files_that_are_too_big_or_not_files() {
+        let t = TempDir::new();
+        let root = open_checkout("desktop", &checkout(&t)).unwrap();
+        fs::create_dir_all(flows_of(&root).join("shared-flow.schema.json")).unwrap();
+        let limit = usize::try_from(CONTRACT_LIMIT).unwrap();
+        put(
+            &flows_of(&root).join("flow-definition.v2.schema.json"),
+            &" ".repeat(limit),
+        );
+        put(
+            &flows_of(&root).join("flow-catalog.v1.json"),
+            &" ".repeat(limit + 1),
+        );
+        let files = contract(&root);
+        let ContractFile::Unreadable { message, .. } = &files[0] else {
+            panic!("a folder was read");
+        };
+        assert!(message.contains("not a file"), "{message}");
+        assert!(matches!(&files[1], ContractFile::Present { text, .. } if text.len() == limit));
+        let ContractFile::Unreadable { message, .. } = &files[2] else {
+            panic!("a file over the limit was read");
+        };
+        assert!(message.contains("larger than 4 MiB"), "{message}");
+    }
+
+    /// Reading a pipe would wait for ever.
+    #[cfg(unix)]
+    #[test]
+    fn refuses_a_contract_file_that_is_a_pipe() {
+        let t = TempDir::new();
+        let root = open_checkout("desktop", &checkout(&t)).unwrap();
+        fs::create_dir_all(flows_of(&root)).unwrap();
+        let made = std::process::Command::new("mkfifo")
+            .arg(flows_of(&root).join("flow-catalog.v1.json"))
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let (send, receive) = std::sync::mpsc::channel();
+        std::thread::spawn(move || send.send(contract(&root)));
+        let files = receive
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("reading the pipe hangs");
+        assert!(
+            matches!(&files[2], ContractFile::Unreadable { message, .. } if message.contains("not a file")),
+            "{files:?}"
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     fn refuses_contract_files_that_link_out_of_the_checkout() {
