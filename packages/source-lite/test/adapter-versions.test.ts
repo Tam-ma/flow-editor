@@ -210,14 +210,10 @@ describe("the versions of a Lite pack", () => {
 
   it("have the gateways that can run them, from the release manifests", () => {
     const releases = Object.entries(releaseText).map(([p, t]) => parseLiteRelease(p, t));
-    const lite = liteCatalog({
-      ...pinnedContract,
-      releases,
-      build: { gateway: "0.3.0", engine: 4 },
-    });
-    const matrix = (part?: string) =>
+    const build = { gateway: "0.3.0", engine: 4 };
+    const lite = liteCatalog({ ...pinnedContract, releases, build });
+    const matrix = (part?: string, lite = liteCatalog({ ...pinnedContract, releases, build })) =>
       releaseMatrix(
-        part ? `sample-pack/${part}` : "sample-pack",
         historyOf(versions, files, { catalog: lite, ...(part ? { part } : {}) }),
         versions.releases?.(lite) ?? null,
       );
@@ -230,12 +226,19 @@ describe("the versions of a Lite pack", () => {
       ["0.3.0", true],
     ]);
     expect(m.rows.map((r) => [r.version, r.lowest, r.cells.at(-1)])).toEqual([
-      // The manifest says it needs engine 2, which came with 0.2.0.
+      // It says that it needs engine 2, which came with 0.2.0.
       ["1.1.1", "0.2.0", "runs"],
       ["1.1.0", "0.1.0", "runs"],
       ["1.0.0", "0.1.0", "runs"],
     ]);
     const pack = matrix();
-    expect(pack.known && pack.rows.map((r) => r.cells[1])).toEqual(["ships", "ships", "ships"]);
+    expect(pack.known && pack.rows.map((r) => r.cells[1])).toEqual(["runs", "runs", "runs"]);
+    // Packs live in the flows repository now: a manifest lists none, and runs what it did.
+    const bare = Object.entries(releaseText).map(([p, t]) =>
+      parseLiteRelease(p, JSON.stringify({ ...JSON.parse(t), packs: [] })),
+    );
+    const empty = liteCatalog({ ...pinnedContract, releases: bare, build });
+    expect(matrix("paper-plane", empty)).toEqual(m);
+    expect(matrix(undefined, empty)).toEqual(pack);
   });
 });

@@ -10,7 +10,13 @@ import {
   type VersionFile,
 } from "@flow-editor/core";
 import { describe, expect, it } from "vitest";
-import { type BrainFlow, brainCatalog, checkFlowSet, ROLLBACK_OF } from "../src/index.ts";
+import {
+  type BrainFlow,
+  brainCatalog,
+  checkFlowSet,
+  ROLLBACK_OF,
+  readReleaseManifest,
+} from "../src/index.ts";
 import { readBrainCheckout } from "../src/node.ts";
 import {
   adapter,
@@ -196,14 +202,22 @@ describe("the versions of a Brain flow", () => {
       d.requires.engine = ">=3";
     });
     const rows = historyOf(versions, [...files, file(text(needy), false)], { catalog: cells });
-    const m = releaseMatrix("sample-build", rows, versions.releases?.(cells) ?? null);
+    const m = releaseMatrix(rows, versions.releases?.(cells) ?? null);
     if (!m.known) throw new Error("not known");
     expect(m.product).toBe("Brain cell");
     expect(m.rows.map((r) => [r.version, r.lowest, r.cells])).toEqual([
       ["2.0.0", null, ["no"]],
-      ["1.1.0", "sample-cell@1.0.0", ["ships"]],
-      ["1.0.0", "sample-cell@1.0.0", ["ships"]],
+      ["1.1.0", "sample-cell@1.0.0", ["runs"]],
+      ["1.0.0", "sample-cell@1.0.0", ["runs"]],
     ]);
+    // Its engine decides, as in the cell: not the flows the manifest lists, which may be none.
+    const bare = contract.releases!.map((r) => {
+      const read = readReleaseManifest(JSON.stringify({ ...r, flows: [] }));
+      if ("error" in read) throw new Error(read.error);
+      return read.manifest;
+    });
+    const empty = brainCatalog({ ...contract, releases: bare });
+    expect(releaseMatrix(rows, versions.releases?.(empty) ?? null)).toEqual(m);
     // Without a manifest nothing is known.
     expect(versions.releases?.(brainCatalog({ ...contract, releases: [] })) ?? null).toBeNull();
   });
