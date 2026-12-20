@@ -202,6 +202,35 @@ Owner model, the same for all three sources:
   versions by product release (from each release's manifest); and warns when a publish raises the
   minimum app version.
 
+**What is built:** the **Versions** tab, for the flow that is open. The logic is in
+`packages/core/src/versions` and has no views; each source says what its documents hold through
+`SourceAdapter.versions` (its content without version and note, its fields by name, its calls, what
+it needs). A file with several flows gives each by id: a playbook has its own versions, and the pack
+has its own.
+
+- **History:** each version newest first, with whether it is published, its note, what it needs, and
+  the bump from the one before with the reasons. A bump that is too small is marked. A version that
+  is only on `origin/main` is named, without its content.
+- **Compare:** any two versions, and the open text as it is being typed, as one graph, side by side
+  or inline. The changes are listed in words, and those that break callers are marked by the same
+  rules that set the bump. Two versions that differ in formatting or key order only are said to be
+  the same flow. The graph is drawn by `FlowCanvas`, which the flow's own graph uses too; what is
+  added, removed, changed or moved has a sign, a word and a line of its own besides the colour. A
+  whole pack is compared as text.
+- **Go back:** makes a new, unsaved version with the old content, above every version there is, at
+  the bump that takes from the newest. Nothing is written until it is saved. Brain's has
+  `tamma:rollbackOf`. Brain's definitions and Desktop's format 1 have no place for a note, so it is
+  not asked for there.
+- **Callers:** the newest version of every flow of every source that calls this one, with its range,
+  the version that range gets and whether a chosen version leaves it behind. An id means a flow of
+  the caller's own tier first, then a shared one. Callers left behind are updated as new, unsaved
+  versions of those flows, with a range of the same shape. Brain's are shown, and cannot be changed
+  here until Brain is in the app.
+- **Releases:** worked out from what a version needs against the engine and gateway each release of
+  the product has. The flows or packs that a release manifest lists are never used: they are in
+  another repository, so an empty list says nothing. A version that says no needs, or a product that
+  gives no data (Desktop today), is "not known".
+
 ## Contracts and stubs
 
 Until Desktop #962 and #963 land, the Desktop source builds against what the Desktop coordinator
@@ -414,7 +443,8 @@ report. Review and merge-when-green happen there as usual; the editor never merg
 - **Tier view:** a job's Local, Lite and Full versions side by side (FLOW-CATALOG rule 8), and
   each shared local flow once, with its callers from every tier.
 - **Search** across all three sources, and **where-used**: callers from Brain, Lite and other
-  flows, found by each adapter's references.
+  flows, found by each adapter's references. Where-used is built, as **Callers** in the Versions
+  tab; a source whose flows cannot be read is named there, so that nobody takes the list as whole.
 
 ## Cross-platform rules
 
@@ -441,8 +471,9 @@ report. Review and merge-when-green happen there as usual; the editor never merg
 3. **Run and debug:** runner client and fake runner; dry run against a chosen project; sandbox run
    with step-through, breakpoints, inputs and outputs and live events; replay with outcome
    differences; replay across two versions; choose the engine version.
-4. **Versions:** history, graph and JSON diff between any two versions and against shipped,
-   required bump with reasons, changelog, rollback, runs per version, product release matrix.
+4. **Versions:** history, graph and JSON diff between any two versions, required bump with
+   reasons, changelog, rollback, callers and their updates, product release matrix (built); then
+   runs per version.
 5. **Publish:** branch, tests, PR with diff and report; caller range updates; installers for
    macOS and Windows built in CI.
 6. **Across sources:** workspace index, cross-source search, where-used, tier view.

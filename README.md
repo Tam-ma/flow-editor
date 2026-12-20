@@ -81,6 +81,11 @@ read-only and offers **New version**, with the smallest version its changes allo
 say what is published, the app says so and asks before each save over an existing file. It reads
 what git fetched last; it does not fetch. See [docs/DESIGN.md](docs/DESIGN.md#the-flows-checkout).
 
+The **Versions** tab has the history of the open flow, a comparison of any two versions as a graph or
+as text, going back to an old one as a new version, who calls the flow, and which product releases
+can run each version. `pnpm dev` with `?seed=versions` opens made-up flows that have a history.
+See [docs/DESIGN.md](docs/DESIGN.md#versions).
+
 Definitions are checked against the schemas and the action catalog of the product checkout, read by
 fixed name. A file the checkout does not have is replaced by the bundled copy, and
 a banner names it. A file that is there but cannot be used is an error, in a banner and on every
