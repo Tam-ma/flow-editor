@@ -49,6 +49,11 @@ describe("agreement with tamma-brain-flows validate --packs", () => {
             return [file, issues!.filter((x) => x.severity === "error")];
           }),
         );
+        if (c.fileManager) {
+          // tamma-brain skips these since #58, which is after the pinned commit.
+          expect([typeof theirs.refused, problems]).toEqual(["string", []]);
+          return;
+        }
         if (typeof theirs.refused === "string") {
           // It names the first one, and the editor each.
           expect(problems.map((p) => `${p.file}: ${p.message}`).join("\n")).toContain(
@@ -113,6 +118,17 @@ describe("reading a folder of packs", () => {
         "sample-pack/a.txt",
         "sample-pack/b.txt",
       ]);
+    }));
+
+  it("is silent about what Finder and Explorer leave there, and nothing else", () =>
+    inTemp((dir) => {
+      const names = [".DS_Store", "._1.0.0.json", "Thumbs.db", "thumbs.DB", "desktop.ini"];
+      const others = [".DS_Store.txt", "_1.0.0", "x.ini"];
+      const all = [...names, ...others].map((n) => [`sample-pack/${n}`, "x"] as const);
+      makeFolder(dir, { name: "", files: Object.fromEntries(all) });
+      const { files, problems } = readPackFolder(dir);
+      expect(files.map((f) => f.file)).toEqual(["sample-pack/1.0.0.json"]);
+      expect(problems.map((p) => p.file)).toEqual(others.map((n) => `sample-pack/${n}`));
     }));
 
   it("refuses a folder that is not there, or is a file", () =>
