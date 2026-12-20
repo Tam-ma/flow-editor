@@ -97,18 +97,40 @@ describe("the in-memory host", () => {
     const h = host();
     await h.loadSettings();
     expect(await h.readFlow("desktop", "project.b", "2.0.0")).toBe("{\r\n}\r\n");
-    await h.writeFlow("desktop", "project.b", "2.0.0", '{\n  "a": 1\n}\n', "replace");
+    await h.writeFlow("desktop", "/m/desktop", "project.b", "2.0.0", '{\n  "a": 1\n}\n', "replace");
     expect(await h.readFlow("desktop", "project.b", "2.0.0")).toBe('{\n  "a": 1\n}\n');
-    const path = await h.writeFlow("desktop", "project.n", "1.0.0", "{\n}\n", "create");
+    const path = await h.writeFlow(
+      "desktop",
+      "/m/desktop",
+      "project.n",
+      "1.0.0",
+      "{\n}\n",
+      "create",
+    );
     expect(path).toBe(`${FLOWS}/project.n/1.0.0.json`);
     expect(h.files.get(path)).toBe("{\n}\n");
+  });
+
+  it("refuses a write meant for another checkout than the one it has now", async () => {
+    const h = host();
+    await h.loadSettings();
+    h.files.set("/other/crates/tamma-workflows/flows/project.a/1.0.0.json", "theirs");
+    await h.setCheckout("desktop", "/other");
+    const e = await failure(
+      h.writeFlow("desktop", "/m/desktop", "project.a", "1.0.0", "mine", "replace"),
+    );
+    expect(e.kind).toBe("checkout-changed");
+    expect(e.message).toContain("/m/desktop");
+    expect([...h.files.values()]).not.toContain("mine");
   });
 
   it("tells a missing flow apart, and never replaces a file it creates", async () => {
     const h = host();
     await h.loadSettings();
     expect((await failure(h.readFlow("desktop", "project.x", "1.0.0"))).kind).toBe("missing");
-    const e = await failure(h.writeFlow("desktop", "project.a", "1.0.0", "new", "create"));
+    const e = await failure(
+      h.writeFlow("desktop", "/m/desktop", "project.a", "1.0.0", "new", "create"),
+    );
     expect(e.kind).toBe("exists");
     expect(h.files.get(`${FLOWS}/project.a/1.0.0.json`)).toBe("{}\n");
   });
