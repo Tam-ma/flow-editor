@@ -1406,10 +1406,16 @@ pub(super) mod tests {
         runner.adopt(&json!({ "runners": { "desktop": new, "lite": 7 } }));
         let found = runner.find("desktop", Ok(dir.clone())).unwrap();
         assert_eq!(found.program, new);
-        assert!(found.real.unwrap().picked);
+        assert_eq!(found.real.unwrap().from, Origin::Picked);
         fs::remove_file(&new).unwrap();
         let (_, picked) = missing(runner.find("desktop", Ok(dir.clone())));
         assert_eq!(picked, Some(text(&new)));
+        // Forgetting it goes back to the checkout's: Desktop's never comes with the editor.
+        let gone = runner.find("desktop", Ok(dir.clone()));
+        assert!(
+            matches!(gone, Err(Status::Missing { instead: Some(Origin::Checkout), .. })),
+            "{gone:?}"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1446,7 +1452,7 @@ pub(super) mod tests {
     fn the_status_reads_as_the_page_has_it() {
         let program = Program {
             path: "/x/tamma".into(),
-            picked: false,
+            from: Origin::Checkout,
             version: "tamma 1".into(),
             uses: vec![],
         };
@@ -1464,7 +1470,7 @@ pub(super) mod tests {
             json!({
                 "state": "ready",
                 "simulated": false,
-                "program": { "path": "/x/tamma", "picked": false, "version": "tamma 1" },
+                "program": { "path": "/x/tamma", "from": "checkout", "version": "tamma 1" },
                 "supports": {
                     "modes": {
                         "dry-run": {

@@ -243,7 +243,19 @@ export const liteRun = (name: string) =>
     "utf8",
   );
 
-/** What Lite's runner lacks on a computer where nothing is built yet. */
+/** What the runner that came with the editor lacks on a computer without Node. */
+export const liteNoNode: RunnerStatus = {
+  state: "missing",
+  why: "Lite's runner cannot start yet:",
+  needs: [
+    {
+      what: "Node 22.12 or newer, with npx, was not found. The runner starts its gateway with it.",
+      commands: ["brew install node"],
+    },
+  ],
+};
+
+/** What Lite's runner lacks in a build for development, where nothing of it is built yet. */
 export const liteNeeds: RunnerStatus = {
   state: "missing",
   why: "Lite's runner cannot start yet:",

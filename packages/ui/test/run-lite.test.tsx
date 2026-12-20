@@ -77,11 +77,12 @@ describe("running a Lite flow", () => {
     expect(screen.queryByTestId("simulated")).toBeNull();
   });
 
-  it("is unavailable on Windows, with the reason, and the flow can still be edited", async () => {
-    await open({ state: "unavailable", why: "Lite's runner works on macOS and Linux only." });
+  it("is unavailable on another system, with the reason, and the flow can still be edited", async () => {
+    const why = "Lite's runner works on macOS, Windows and Linux only.";
+    await open({ state: "unavailable", why });
     const note = await screen.findByTestId("no-runner");
     expect(note.textContent).toContain("Not on this computer");
-    expect(note.textContent).toContain("macOS and Linux only");
+    expect(note.textContent).toContain("macOS, Windows and Linux only");
     expect(screen.queryByTestId("pick-runner")).toBeNull();
     click("side-inspector");
     const title = screen.getByLabelText("Title") as HTMLInputElement;
@@ -95,9 +96,40 @@ describe("running a Lite flow", () => {
     expect(screen.getByTestId("run-panel").textContent).toContain("every step passes");
     expect(screen.queryByTestId("stand-ins")).toBeNull();
     const program = screen.getByTestId("run-program");
-    expect(program.textContent).toContain("tamma-brain-flows");
+    expect(program.title).toContain("tamma-brain-flows");
     expect(program.title).toContain("Worker: /");
     expect(program.title).toContain("Node: /");
+  });
+
+  it("names the runner that came with the editor, and another can still be chosen", async () => {
+    await open(liteReady());
+    const program = await screen.findByTestId("run-program");
+    expect(program.textContent).toBe("Came with the editor");
+    expect(program.title.split("\n").slice(0, 2)).toEqual([
+      "/Applications/Tamma Flow Editor.app/Contents/MacOS/tamma-brain-flows",
+      "engine 3",
+    ]);
+    expect(screen.queryByTestId("forget-runner")).toBeNull();
+    expect(text("pick-runner")).toBe("Change…");
+  });
+
+  it("names a program chosen in its place by its path, and can let go of it", async () => {
+    const ready = liteReady();
+    if (ready.state !== "ready" || !ready.program) throw new Error("it is");
+    const path = "/Users/owner/code/tamma-brain/target/release/tamma-brain-flows";
+    await open({ ...ready, program: { ...ready.program, path, from: "picked" } });
+    expect((await screen.findByTestId("run-program")).textContent).toBe(path);
+    expect(screen.getByTestId("forget-runner").title).toBe("Stop using the program you chose");
+  });
+
+  it("goes back to the editor's own when a chosen program is no runner", async () => {
+    const picked = "/Users/owner/bin/old";
+    const why = `${picked} cannot run flows.`;
+    await open({ state: "missing", why, picked, instead: "editor" });
+    expect((await screen.findByTestId("forget-runner")).textContent).toBe("Use the editor's own");
+    cleanup();
+    await open({ state: "missing", why, picked, instead: "checkout" });
+    expect((await screen.findByTestId("forget-runner")).textContent).toBe("Use the checkout's");
   });
 
   it("runs the playbook, pauses, steps and aborts, as its runner wrote it", async () => {

@@ -33,6 +33,14 @@ for (const mode of ["light", "dark"] as const) {
       );
     });
 
+    test("the list of Lite's runs", () => {
+      mkdirSync(`${OUT}lite-runner/${mode}-mode`, { recursive: true });
+      writeFileSync(
+        `${OUT}lite-runner/${mode}-mode/README.md`,
+        `# Lite's test runs, in the ${mode} mode\n\nThe whole window at ${SIZE.width}×${SIZE.height}, with the made-up pack. Every run is played from what Lite's real runner wrote for it. Written by \`modes.pictures.ts\`.\n\n${listOf(inFolder("lite-runner"))}\n`,
+      );
+    });
+
     for (const scene of SCENES) {
       test(scene.name, async ({ page }) => {
         await scene.go(page);

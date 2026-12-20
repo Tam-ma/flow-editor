@@ -2,12 +2,18 @@ import { expect, type Page } from "@playwright/test";
 import { ACTION_SCENES } from "./actions.ts";
 import { openBuild } from "./brain.ts";
 import {
+  asPaused,
+  asSandbox,
   changedReview,
   crowded,
   keptRoute,
+  liteNeeds,
+  liteNoNode,
+  liteRun,
   long,
   nobodyKnows,
   openFlow,
+  openLite,
   openRunPanel,
   recordRun,
   seed,
@@ -1083,7 +1089,100 @@ export const SCENES: Scene[] = [
     },
   },
   ...ACTION_SCENES,
+  ...LITE_SCENES(),
 ];
+
+/** Lite's runs, each played from what its real runner wrote for the made-up pack. */
+function LITE_SCENES(): Scene[] {
+  const status = (page: Page) => page.getByTestId("run-status");
+  const paused = async (page: Page) => {
+    await openLite(page, { run: "paused-aborted", code: 3 });
+    await asPaused(page);
+    await page.getByTestId("run").click();
+    await expect(status(page)).toHaveText("Paused");
+  };
+  const sandbox = async (page: Page) => {
+    await openLite(page, { run: "sandbox" });
+    await asSandbox(page);
+  };
+  return (
+    [
+      {
+        name: "lite-run-ready",
+        says: "The Run tab of a Lite playbook, with the runner that came with the editor.",
+        go: async (page) => {
+          await openLite(page);
+          await expect(page.getByTestId("run-program")).toHaveText("Came with the editor");
+        },
+      },
+      {
+        name: "lite-run-paused",
+        says: "A dry run paused at a breakpoint, on the playbook's graph.",
+        go: paused,
+      },
+      {
+        name: "lite-run-aborted",
+        says: "The same run, stepped, resumed and then aborted: each step says how it ended.",
+        go: async (page) => {
+          await paused(page);
+          await page.getByTestId("order-step").click();
+          await expect(page.getByTestId("ran-fly-1")).toBeVisible();
+          await page.getByTestId("order-resume").click();
+          await expect(page.getByTestId("ran-judge-1")).toBeVisible();
+          await page.getByTestId("order-abort").click();
+          await expect(status(page)).toHaveText("Aborted");
+        },
+      },
+      {
+        name: "lite-run-sandbox-ready",
+        says: "A sandbox run before it starts, with a result for a step and a person's answer.",
+        go: sandbox,
+      },
+      {
+        name: "lite-run-sandbox-finished",
+        says: "That sandbox run, finished: a step that failed, and one that needs attention.",
+        go: async (page) => {
+          await sandbox(page);
+          await page.getByTestId("run").click();
+          await expect(status(page)).toHaveText("Finished");
+        },
+      },
+      {
+        name: "lite-run-replay-differs",
+        says: "A replay compared with its recording, with the differences at their visits.",
+        go: async (page) => {
+          await openLite(page, { run: "replay-differs", code: 1 });
+          await setNext(page, {
+            recording: {
+              path: "/Users/owner/recordings/paper-plane.jsonl",
+              text: liteRun("sandbox"),
+            },
+          });
+          await page.getByTestId("mode-replay").click();
+          await page.getByTestId("pick-recording").click();
+          await page.getByTestId("run").click();
+          await expect(page.getByTestId("diff-summary")).toContainText("difference");
+        },
+      },
+      {
+        name: "lite-run-no-node",
+        says: "On a computer without Node: the one thing the editor's runner still needs.",
+        go: async (page) => {
+          await openLite(page, { status: liteNoNode });
+          await expect(page.getByTestId("runner-need")).toHaveCount(1);
+        },
+      },
+      {
+        name: "lite-run-not-built",
+        says: "In a build for development, which brings no runner: what to build in tamma-brain.",
+        go: async (page) => {
+          await openLite(page, { status: liteNeeds });
+          await expect(page.getByTestId("runner-need")).toHaveCount(3);
+        },
+      },
+    ] satisfies Scene[]
+  ).map((s) => ({ ...s, folder: "lite-runner" }));
+}
 
 /** The lists that a system draws itself when they open, and a page cannot be seen with open. */
 export const NOT_PICTURED = [

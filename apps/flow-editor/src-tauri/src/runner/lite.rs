@@ -461,13 +461,85 @@ mod tests {
     const SOON: Duration = Duration::from_secs(15);
 
     #[test]
-    fn windows_has_no_lite_runner_and_can_still_edit() {
-        for os in ["macos", "linux"] {
+    fn lite_runs_on_macos_windows_and_linux_and_elsewhere_it_can_still_be_edited() {
+        for os in ["macos", "linux", "windows"] {
             assert_eq!(unavailable(os), None);
         }
-        let why = unavailable("windows").unwrap();
-        assert!(why.contains("macOS and Linux only"), "{why}");
+        let why = unavailable("freebsd").unwrap();
+        assert!(why.contains("macOS, Windows and Linux only"), "{why}");
         assert!(why.contains("editing"), "{why}");
+    }
+
+    #[test]
+    fn the_pin_is_one_commit_of_one_release() {
+        let pin = pin();
+        assert_eq!(pin.commit.len(), 40);
+        assert!(pin.commit.bytes().all(|b| b.is_ascii_hexdigit()), "{}", pin.commit);
+        assert_eq!(pin.release, format!("flow-runner-{}", &pin.commit[..7]));
+    }
+
+    #[test]
+    fn on_windows_node_is_looked_for_where_its_installers_put_it() {
+        let dir = scratch("lite-windows-node");
+        let (roaming, local) = (dir.join("Roaming"), dir.join("Local"));
+        for v in ["v20.1.0", "v22.12.0", "settings.txt"] {
+            fs::create_dir_all(roaming.join("nvm").join(v)).unwrap();
+        }
+        fs::create_dir_all(local.join("Volta/tools/image/node/22.12.0")).unwrap();
+        fs::create_dir_all(roaming.join("fnm/node-versions/v24.0.0/installation")).unwrap();
+        let var = |name: &str| match name {
+            "ProgramFiles" => Some(PathBuf::from(r"C:\Program Files")),
+            "APPDATA" => Some(roaming.clone()),
+            "LOCALAPPDATA" => Some(local.clone()),
+            "USERPROFILE" => Some(dir.join("me")),
+            _ => None,
+        };
+        let on_path = [r"C:\tools\node", "relative", r"C:\tools\node", r"\\share\node"];
+        let places = windows_node_places(on_path.map(PathBuf::from).into(), var);
+        assert_eq!(
+            places,
+            [
+                PathBuf::from(r"C:\tools\node"),
+                PathBuf::from(r"\\share\node"),
+                PathBuf::from(r"C:\Program Files\nodejs"),
+                roaming.join("nvm/v22.12.0"),
+                roaming.join("nvm/v20.1.0"),
+                local.join("Volta/tools/image/node/22.12.0"),
+                roaming.join("fnm/node-versions/v24.0.0/installation"),
+                dir.join("me/scoop/apps/nodejs/current"),
+            ]
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_run_gets_a_temporary_folder_of_its_own_and_on_windows_what_npx_needs() {
+        let var = |name: &str| Some(OsString::from(format!("<{name}>")));
+        let temp = Path::new("RUN/tmp");
+        assert_eq!(run_env(temp, false, var), [("TMPDIR".into(), temp.into())]);
+        let names = |env: Vec<(OsString, OsString)>| {
+            env.into_iter()
+                .map(|(k, v)| format!("{}={}", k.to_string_lossy(), v.to_string_lossy()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            names(run_env(temp, true, var)),
+            [
+                "TEMP=RUN/tmp",
+                "TMP=RUN/tmp",
+                "COMSPEC=<COMSPEC>",
+                "PATHEXT=<PATHEXT>",
+                "WINDIR=<WINDIR>",
+                "SYSTEMDRIVE=<SYSTEMDRIVE>",
+            ]
+        );
+        // What the editor does not have is not made up.
+        assert_eq!(names(run_env(temp, true, |_| None)), ["TEMP=RUN/tmp", "TMP=RUN/tmp"]);
+        assert_eq!(
+            windows_path(Path::new(r"C:\node"), Some(Path::new(r"C:\Windows"))),
+            OsString::from(r"C:\node;C:\Windows\System32;C:\Windows")
+        );
+        assert_eq!(windows_path(Path::new(r"C:\node"), None), OsString::from(r"C:\node"));
     }
 
     #[test]
@@ -735,29 +807,49 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    #[cfg(unix)]
-    use crate::runner::{process::Output, Found, Pick};
+    use crate::runner::{process::Output, Found, Origin, Pick};
     use crate::runner::{Runner, Status};
+
+    /// A runner that is a script: it answers as Lite's when asked, and otherwise does `run`.
+    #[cfg(unix)]
+    fn put_program(program: &Path, run: &str) {
+        let usage = OPTIONS.join(" ");
+        let line = json!({ "schema": SCHEMA, "engine": 3, "type": "error" });
+        put_script(
+            program,
+            &format!("[ $# = 1 ] && {{ echo '{usage}' >&2; echo '{line}'; exit 2; }}\n{run}"),
+        );
+    }
+
+    #[cfg(unix)]
+    fn put_worker(built: &Path) {
+        fs::create_dir_all(built).unwrap();
+        for name in ["index.js", "package.json"] {
+            fs::write(built.join(name), "{}").unwrap();
+        }
+    }
 
     /// A `tamma-brain` checkout with a built Worker and a runner that is a script.
     #[cfg(unix)]
     fn put_checkout(dir: &Path, run: &str) -> PathBuf {
-        let built = dir.join(WORKER);
-        fs::create_dir_all(&built).unwrap();
-        for name in ["index.js", "package.json"] {
-            fs::write(built.join(name), "{}").unwrap();
-        }
-        let usage = OPTIONS.join(" ");
-        let line = json!({ "schema": SCHEMA, "engine": 3, "type": "error" });
+        put_worker(&dir.join(WORKER));
         let program = dir.join("target/debug").join(PROGRAM);
-        put_script(
-            &program,
-            &format!("[ $# = 1 ] && {{ echo '{usage}' >&2; echo '{line}'; exit 2; }}\n{run}"),
-        );
+        put_program(&program, run);
         program
     }
 
+    /// What an installer puts in place: the program beside the editor's, and the Worker and COMMIT
+    /// in the editor's resources. Both folders.
     #[cfg(unix)]
+    fn put_bundle(dir: &Path, commit: &str) -> (PathBuf, PathBuf) {
+        let (programs, resources) = (dir.join("MacOS"), dir.join("Resources/lite-runner"));
+        put_program(&programs.join(PROGRAM), "exit 0");
+        put_worker(&resources.join("lite-worker"));
+        fs::write(resources.join("COMMIT"), format!("{commit}\n")).unwrap();
+        (programs, resources)
+    }
+
+    #[cfg_attr(not(unix), allow(dead_code))]
     fn missing(found: Result<Found, Status>) -> (String, Vec<Need>, Option<String>) {
         match found {
             Err(Status::Missing {
@@ -796,7 +888,7 @@ mod tests {
         let place = found.lite.unwrap();
         assert_eq!((found.program, &place.root), (program.clone(), &co));
         let real = found.real.unwrap();
-        assert_eq!((real.picked, &*real.version), (false, "engine 3"));
+        assert_eq!((real.from, &*real.version), (Origin::Checkout, "engine 3"));
         assert_eq!(
             real.uses.iter().map(|u| u.name).collect::<Vec<_>>(),
             ["Worker", "Node"]
@@ -806,7 +898,7 @@ mod tests {
         runner.adopt(&json!({ "runners": { "lite": program } }));
         let found = find(&runner, no_checkout()).unwrap();
         assert_eq!(found.lite.unwrap().root, co);
-        assert!(found.real.unwrap().picked);
+        assert_eq!(found.real.unwrap().from, Origin::Picked);
         let alone = dir.join("alone").join(PROGRAM);
         fs::create_dir_all(dir.join("alone")).unwrap();
         fs::copy(&program, &alone).unwrap();
@@ -855,23 +947,97 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[cfg(unix)]
     #[test]
-    fn on_windows_it_is_unavailable_whatever_is_there() {
-        let found = Runner::default().find_lite(Ok("/".into()), None, "windows", vec![]);
+    fn the_runner_that_came_with_the_editor_is_used_unless_one_was_picked() {
+        let dir = fs::canonicalize(scratch("lite-bundle")).unwrap();
+        let (programs, resources) = put_bundle(&dir, &pin().commit);
+        let node = put_node(&dir.join("node"), "22.12.0");
+        let runner = Runner::default();
+        runner.bundle_at(programs.clone(), resources.clone());
+        let no_checkout = || Err(HostError::new(ErrorKind::NotACheckout, "none"));
+        let find = |co| runner.find_lite(co, None, "macos", vec![node.clone()]);
+
+        // No checkout is needed, and the checkout's own comes after it.
+        let co = dir.join("co");
+        let built = put_checkout(&co, "exit 0");
+        for co in [no_checkout(), Ok(co.clone())] {
+            let found = find(co).unwrap();
+            assert_eq!(found.program, programs.join(PROGRAM));
+            let place = found.lite.unwrap();
+            assert_eq!(place.worker, resources.join("lite-worker"));
+            assert_eq!(place.root, resources);
+            let real = found.real.unwrap();
+            assert_eq!(real.from, Origin::Editor);
+            assert_eq!(real.version, format!("{}, engine 3", &pin().commit[..7]));
+        }
+
+        // One the owner picked comes first, with its own checkout's Worker.
+        runner.adopt(&json!({ "runners": { "lite": built } }));
+        let found = find(no_checkout()).unwrap();
+        assert_eq!((&found.program, found.lite.unwrap().root), (&built, co));
+        assert_eq!(found.real.unwrap().from, Origin::Picked);
+        // When it is no runner, forgetting it goes back to the editor's own.
+        let alone = dir.join("alone").join(PROGRAM);
+        put_script(&alone, "exit 0");
+        runner.adopt(&json!({ "runners": { "lite": alone } }));
+        let gone = find(no_checkout());
+        assert!(
+            matches!(&gone, Err(Status::Missing { instead: Some(Origin::Editor), .. })),
+            "{gone:?}"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_runner_that_came_with_the_editor_and_is_not_whole_says_to_install_it_again() {
+        let dir = fs::canonicalize(scratch("lite-bundle-broken")).unwrap();
+        let node = put_node(&dir.join("node"), "22.12.0");
+        let no_checkout = || Err(HostError::new(ErrorKind::NotACheckout, "none"));
+        let needs = |programs: &Path, resources: &Path| {
+            let runner = Runner::default();
+            runner.bundle_at(programs.into(), resources.into());
+            let found = runner.find_lite(no_checkout(), None, "macos", vec![node.clone()]);
+            missing(found).1.into_iter().map(|n| n.what).collect::<Vec<_>>()
+        };
+
+        let (programs, resources) = put_bundle(&dir.join("other"), &"f".repeat(40));
+        let said = needs(&programs, &resources);
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].contains(&format!("of ffffffff, not {}", &pin().commit[..8])), "{said:?}");
+        assert!(said[0].contains("Install the editor again"), "{said:?}");
+
+        let (programs, resources) = put_bundle(&dir.join("half"), &pin().commit);
+        fs::remove_file(resources.join("lite-worker/index.js")).unwrap();
+        let said = needs(&programs, &resources);
+        assert!(said[0].contains("lite-worker"), "{said:?}");
+        assert!(said[0].contains("Install the editor again"), "{said:?}");
+
+        // A build for development has none beside it, and asks for the checkout.
+        let runner = Runner::default();
+        runner.bundle_at(dir.join("nowhere"), dir.join("nowhere"));
+        let (why, _, _) = missing(runner.find_lite(no_checkout(), None, "macos", vec![]));
+        assert!(why.contains("tamma-brain"), "{why}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn on_another_system_it_is_unavailable_whatever_is_there() {
+        let found = Runner::default().find_lite(Ok("/".into()), None, "freebsd", vec![]);
         assert!(
             matches!(found, Err(Status::Unavailable { .. })),
             "{found:?}"
         );
     }
 
-    #[cfg(unix)]
     fn marks(runner: &Runner, dir: &Path) -> PathBuf {
         *runner.marks.lock().unwrap() = Some(dir.join("config/runs"));
         dir.join("config/lite-runner.lock")
     }
 
     /// Follows a run to its end, giving `orders` at its pauses in turn: its lines and its code.
-    #[cfg(unix)]
+    #[cfg_attr(not(unix), allow(dead_code))]
     fn follow(
         runner: &Runner,
         run: u32,
@@ -977,19 +1143,64 @@ exit 3"#,
         text.lines().filter(|l| l.contains(of)).count()
     }
 
-    /// The real runner, on this Mac, with a made-up pack and the PATH an app opened from the
-    /// Finder has:
+    /// The processes that have the folder in their command line: those of a run, whose files and
+    /// temporary folder are in it.
+    #[cfg(windows)]
+    fn processes(of: &str) -> usize {
+        let out = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-Command"])
+            .arg("Get-CimInstance Win32_Process | ForEach-Object { $_.CommandLine }")
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        text.lines().filter(|l| l.contains(of)).count()
+    }
+
+    /// The folders of this process's runs that are still there, a little after their end: a
+    /// process that was stopped may hold its files for a moment.
+    #[cfg(any(target_os = "macos", windows))]
+    fn folders_left(mine: &str) -> usize {
+        let count = || {
+            let folders = fs::read_dir(std::env::temp_dir()).unwrap().flatten();
+            folders
+                .filter(|e| e.file_name().to_string_lossy().starts_with(mine))
+                .count()
+        };
+        let until = Instant::now() + Duration::from_secs(5);
+        while count() > 0 && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        count()
+    }
+
+    /// The real runner, with a made-up pack and the PATH an app opened from the Finder has (on
+    /// Windows, the PATH it has). Either a release's, unpacked as its archive is, which is how the
+    /// editor brings it (CI takes the pinned one), or one built in a checkout:
     ///
+    /// FLOW_EDITOR_LITE_BUNDLE=<an unpacked release> [FLOW_EDITOR_LITE_NODE=<Node's folder>] cargo test --lib real_lite -- --ignored --nocapture
     /// FLOW_EDITOR_LITE_CHECKOUT=<a built tamma-brain> [FLOW_EDITOR_LITE_TARGET=<where>] cargo test --lib real_lite -- --ignored --nocapture
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     #[test]
-    #[ignore = "needs a tamma-brain checkout with its runner and its Worker built"]
+    #[ignore = "needs Lite's runner: a release of it, or a tamma-brain checkout with it built"]
     fn the_real_lite_runner_runs_pauses_replays_and_leaves_nothing() {
-        let co = std::env::var_os("FLOW_EDITOR_LITE_CHECKOUT").expect("a checkout");
-        let co = fs::canonicalize(co).unwrap();
+        let var = |name: &str| std::env::var_os(name).map(PathBuf::from);
+        let real = |p: PathBuf| crate::published::plain(&fs::canonicalize(p).unwrap());
+        let bundle = var("FLOW_EDITOR_LITE_BUNDLE").map(real);
+        let co = var("FLOW_EDITOR_LITE_CHECKOUT").map(real);
+        assert!(bundle.is_some() || co.is_some(), "a release or a checkout");
         let target = std::env::var_os("FLOW_EDITOR_LITE_TARGET");
-        let dir = fs::canonicalize(scratch("lite-real")).unwrap();
-        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let dir = real(scratch("lite-real"));
+        #[cfg(windows)]
+        let mut places = {
+            let path = std::env::var_os("PATH").unwrap_or_default();
+            windows_node_places(std::env::split_paths(&path).collect(), var)
+        };
+        #[cfg(not(windows))]
+        let mut places = {
+            let bare = OsStr::new("/usr/bin:/bin:/usr/sbin:/sbin");
+            node_places(Some(bare), var("HOME").as_deref())
+        };
+        places.extend(var("FLOW_EDITOR_LITE_NODE"));
         let pack = include_str!(
             "../../../../../packages/source-lite/fixtures/packs/sample-pack/pack-1.1.1.json"
         );
@@ -997,11 +1208,15 @@ exit 3"#,
         let begin = |ask: serde_json::Value, recording: Option<String>| {
             let runner = Runner::default();
             marks(&runner, &dir);
-            let bare = OsStr::new("/usr/bin:/bin:/usr/sbin:/sbin");
-            let bare = node_places(Some(bare), home.as_deref());
+            if let Some(b) = &bundle {
+                runner.bundle_at(b.clone(), b.clone());
+            }
+            let co = co.clone().ok_or(HostError::new(ErrorKind::NotACheckout, "none"));
             let found = runner
-                .find_lite(Ok(co.clone()), target.clone(), std::env::consts::OS, bare)
+                .find_lite(co, target.clone(), std::env::consts::OS, places.clone())
                 .unwrap_or_else(|s| panic!("{s:?}"));
+            let from = found.real.as_ref().unwrap().from;
+            assert_eq!(from == Origin::Editor, bundle.is_some());
             let mut ask = request(ask);
             ask.workflow = Some("paper-plane".into());
             ask.definition = pack.into();
@@ -1029,7 +1244,7 @@ exit 3"#,
 
         // The first since the build, alone. The others go side by side.
         let (dry, code, ran) = go("dry run", json!({ "mode": "dry-run" }), None, &[]);
-        assert_eq!((code, ran.len()), (Some(0), 6));
+        assert_eq!((code, ran.len()), (Some(0), 6), "{dry:?}");
         assert_eq!(dry.last().unwrap()["outcome"], "succeeded");
         assert_eq!(dry[0]["pack_version"], "sample-pack@1.1.1");
         let receipts = json!({
@@ -1095,21 +1310,24 @@ exit 3"#,
         assert_eq!(processes(&mine), 0);
 
         // The editor is killed while the gateway starts, which its runner does not see: the next
-        // editor stops both.
-        let (runner, run) = begin(json!({ "mode": "dry-run" }), None);
-        std::thread::sleep(Duration::from_millis(1500));
-        let there = processes(&mine);
-        let began = Instant::now();
-        super::super::leftover::as_if_killed(&dir.join("config/runs"));
-        runner.watch(dir.join("config/runs"));
-        runner.swept();
-        let left = processes(&mine);
-        eprintln!(
-            "editor killed while it starts: {there} processes, then {left}, in {:.1} s",
-            began.elapsed().as_secs_f32()
-        );
-        assert!(there > 2 && left == 0);
-        runner.stop_run(run).unwrap();
+        // editor stops both. On Windows the system does that as the editor ends.
+        #[cfg(unix)]
+        {
+            let (runner, run) = begin(json!({ "mode": "dry-run" }), None);
+            std::thread::sleep(Duration::from_millis(1500));
+            let there = processes(&mine);
+            let began = Instant::now();
+            super::super::leftover::as_if_killed(&dir.join("config/runs"));
+            runner.watch(dir.join("config/runs"));
+            runner.swept();
+            let left = processes(&mine);
+            eprintln!(
+                "editor killed while it starts: {there} processes, then {left}, in {:.1} s",
+                began.elapsed().as_secs_f32()
+            );
+            assert!(there > 2 && left == 0);
+            runner.stop_run(run).unwrap();
+        }
 
         // Stopped by force at a pause: it is over once its gateway is gone too.
         let (runner, run) = begin(json!({ "mode": "dry-run", "step": true }), None);
@@ -1129,9 +1347,8 @@ exit 3"#,
             began.elapsed().as_secs_f32()
         );
         assert!(there > 2 && left == 0);
-        let folders = fs::read_dir(std::env::temp_dir()).unwrap().flatten();
-        let folders = folders.filter(|e| e.file_name().to_string_lossy().starts_with(&mine));
-        assert_eq!(folders.count(), 0);
+        drop(runner);
+        assert_eq!(folders_left(&mine), 0);
         let _ = fs::remove_dir_all(&dir);
     }
 }

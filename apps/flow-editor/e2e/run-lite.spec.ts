@@ -7,6 +7,7 @@ const status = (page: Page) => page.getByTestId("run-status");
 
 test("a run pauses, steps and is aborted, shown on the playbook's graph", async ({ page }) => {
   await openLite(page, { run: "paused-aborted", code: 3 });
+  await expect(page.getByTestId("run-program")).toHaveText("Came with the editor");
   await expect(page.getByTestId("pick-project")).toHaveCount(0);
   await asPaused(page);
   await page.getByTestId("run").click();
