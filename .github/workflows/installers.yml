@@ -51,6 +51,9 @@ jobs:
           workspaces: apps/flow-editor/src-tauri
       - run: pnpm install --frozen-lockfile
       - name: build the installer
+        env:
+          # Tauri leaves the DMG window plain on CI (no background, no places) unless told.
+          TAURI_BUNDLER_DMG_IGNORE_CI: "true"
         run: pnpm --filter @flow-editor/app tauri build ${{ matrix.args }} -- --locked
 
       # Real pictures of the installer's pages and of the DMG's window, for the README and for
