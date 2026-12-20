@@ -110,7 +110,9 @@ export interface LiteActionCatalog extends ActionCatalog {
 /** The floor of a catalog entry, named by the last part of its path. */
 export function floorOf(e: LiteFloorEntry): Floor {
   const last = e.path.split(".").at(-1) ?? e.path;
-  const f: Floor = { param: last.replace(/\[.*\]$/, "") };
+  // Drop a trailing selector, as in `stages[kind=fanout]` (no regex: paths come from a checkout).
+  const open = last.endsWith("]") ? last.indexOf("[") : -1;
+  const f: Floor = { param: open > 0 ? last.slice(0, open) : last };
   if (e.min !== undefined) f.min = e.min;
   if (e.max !== undefined) f.max = e.max;
   if (e.min_items !== undefined) f.minItems = e.min_items;

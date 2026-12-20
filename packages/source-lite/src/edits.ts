@@ -108,11 +108,17 @@ export function renameStage(doc: LitePack, wf: string, id: string, to: string): 
   return next;
 }
 
+/** Keys that would reach an object's prototype rather than one of its fields. */
+const NOT_FIELDS = new Set(["__proto__", "constructor", "prototype"]);
+
 function setPath(holder: Record<string, unknown>, path: string[], value: unknown): void {
   if (path.length === 0) throw new Error("no field named");
+  const bad = path.find((k) => NOT_FIELDS.has(k));
+  if (bad !== undefined) throw new Error(`${bad} is not a field`);
   let at = holder;
   for (const key of path.slice(0, -1)) {
-    if (!at[key] || typeof at[key] !== "object") at[key] = {};
+    const inner = Object.hasOwn(at, key) ? at[key] : undefined;
+    if (!inner || typeof inner !== "object") at[key] = {};
     at = at[key] as Record<string, unknown>;
   }
   const last = path[path.length - 1] as string;
