@@ -1,4 +1,4 @@
-import { findNodeAtLocation, type Node, parseTree } from "jsonc-parser";
+import { type Node, parseTree } from "jsonc-parser";
 
 export interface Position {
   /** 1-based. */
@@ -33,17 +33,37 @@ export function positionAt(text: string, offset: number): Position {
   return { line, column: offset - lineStart + 1 };
 }
 
-/** The offset of the value a pointer names, or of its nearest existing parent. */
+/** The child a key names; for a repeated key, the last one (the one JSON.parse keeps). */
+function child(node: Node, seg: string): Node | undefined {
+  if (node.type === "array") {
+    if (!/^(0|[1-9]\d*)$/.test(seg)) return undefined;
+    return node.children?.[Number(seg)];
+  }
+  if (node.type !== "object") return undefined;
+  let found: Node | undefined;
+  for (const prop of node.children ?? []) {
+    if (prop.children?.[0]?.value === seg && prop.children[1]) found = prop.children[1];
+  }
+  return found;
+}
+
+/**
+ * The offset of the value a pointer names, or of its nearest existing parent. Text too deeply
+ * nested to read gives offset 0.
+ */
 export function offsetOf(text: string, pointer: string): number {
-  const root = parseTree(text);
+  let root: Node | undefined;
+  try {
+    root = parseTree(text);
+  } catch {
+    return 0;
+  }
   if (!root) return 0;
   let node: Node = root;
   for (const seg of pointerSegments(pointer)) {
-    const key = node.type === "array" ? Number(seg) : seg;
-    if (node.type === "array" && !Number.isInteger(key)) break;
-    const child = findNodeAtLocation(node, [key]);
-    if (!child) break;
-    node = child;
+    const next = child(node, seg);
+    if (!next) break;
+    node = next;
   }
   return node.offset;
 }

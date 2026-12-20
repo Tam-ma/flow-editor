@@ -8,9 +8,10 @@ import {
 } from "../src/index.ts";
 
 describe("semver", () => {
-  it("parses full and integer versions", () => {
+  it("parses major.minor.patch only", () => {
     expect(parseVersion("1.2.3")).toEqual({ major: 1, minor: 2, patch: 3 });
-    expect(parseVersion(4)).toEqual({ major: 4, minor: 0, patch: 0 });
+    expect(parseVersion(4 as unknown as string)).toBeNull();
+    expect(parseVersion("01.2.3")).toBeNull();
     expect(parseVersion("1.2")).toBeNull();
     expect(parseVersion("x")).toBeNull();
   });

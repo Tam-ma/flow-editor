@@ -1,3 +1,4 @@
+import { parse as jsoncParse, type Node, type ParseError, parseTree } from "jsonc-parser";
 import { checkFloors, checkParams } from "./floors.ts";
 import { checkGraph } from "./graph.ts";
 import { locate, type Position, positionAt } from "./locate.ts";
@@ -25,8 +26,12 @@ export function stableStringify(value: unknown): string {
 }
 
 function place(text: string, issue: Issue): LocatedIssue {
-  if (issue.offset !== undefined) return { ...issue, ...positionAt(text, issue.offset) };
-  if (issue.pointer !== undefined) return { ...issue, ...locate(text, issue.pointer) };
+  try {
+    if (issue.offset !== undefined) return { ...issue, ...positionAt(text, issue.offset) };
+    if (issue.pointer !== undefined) return { ...issue, ...locate(text, issue.pointer) };
+  } catch {
+    // no position for this one
+  }
   return issue;
 }
 
@@ -72,18 +77,59 @@ export function validateText<Doc>(
   return { doc, graph, issues: located };
 }
 
-/** Parses JSON text, reporting where it stops making sense. */
+/** Parses JSON text, reporting where it stops making sense and any repeated key. Offsets are in `text`. */
 export function parseJson(text: string): { value: unknown; issues: Issue[] } {
-  const body = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+  const bom = text.charCodeAt(0) === 0xfeff ? 1 : 0;
+  const body = bom ? text.slice(1) : text;
+  let value: unknown;
   try {
-    return { value: JSON.parse(body), issues: [] };
+    value = JSON.parse(body);
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    const m = /position (\d+)/.exec(msg);
-    const offset = m ? Number(m[1]) : body.length;
+    const errors: ParseError[] = [];
+    try {
+      jsoncParse(body, errors, { allowTrailingComma: false, disallowComments: true });
+    } catch {
+      // too deep to read: no position
+    }
+    const offset = (errors[0]?.offset ?? body.length) + bom;
     return {
       value: undefined,
       issues: [{ code: "parse", severity: "error", message: `not valid JSON: ${msg}`, offset }],
     };
   }
+  return { value, issues: duplicateKeys(body, bom) };
+}
+
+function duplicateKeys(body: string, shift: number): Issue[] {
+  let root: Node | undefined;
+  try {
+    root = parseTree(body);
+  } catch {
+    return [];
+  }
+  const issues: Issue[] = [];
+  const stack: Node[] = root ? [root] : [];
+  while (stack.length) {
+    const node = stack.pop() as Node;
+    if (node.type === "object") {
+      const seen = new Set<string>();
+      for (const prop of node.children ?? []) {
+        const key = prop.children?.[0];
+        if (key && typeof key.value === "string") {
+          if (seen.has(key.value)) {
+            issues.push({
+              code: "parse",
+              severity: "error",
+              message: `key "${key.value}" appears twice in one object: only the last one counts`,
+              offset: key.offset + shift,
+            });
+          }
+          seen.add(key.value);
+        }
+      }
+    }
+    for (const c of node.children ?? []) stack.push(c);
+  }
+  return issues;
 }

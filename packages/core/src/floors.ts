@@ -10,28 +10,46 @@ const isRef = (v: unknown): v is { $param: string } =>
   Object.keys(v).length === 1 &&
   typeof (v as { $param?: unknown }).$param === "string";
 
-type Resolved = { ok: true; value: unknown } | { ok: false; missing: string[] };
+/** Stands for a parameter given at run time (it has no default). */
+export const RUNTIME = Symbol("runtime parameter");
 
-/** Replaces each `{ "$param": name }` with the parameter's default. */
+export interface Resolved {
+  value: unknown;
+  /** Parameters referred to that the flow does not declare. */
+  missing: string[];
+  /** JSON pointers (relative to the value) that hold a run-time parameter. */
+  runtime: string[];
+}
+
+/**
+ * Replaces each `{ "$param": name }` with the parameter's default, or with {@link RUNTIME} when the
+ * parameter has none (its value comes when the flow starts).
+ */
 export function resolveParams(value: unknown, g: FlowGraph): Resolved {
   const missing: string[] = [];
-  const walk = (v: unknown): unknown => {
+  const runtime: string[] = [];
+  const walk = (v: unknown, at: string): unknown => {
     if (isRef(v)) {
       const p = g.params[v.$param];
       if (!p) {
         missing.push(v.$param);
         return undefined;
       }
+      if (p.default === undefined) {
+        runtime.push(at);
+        return RUNTIME;
+      }
       return p.default;
     }
-    if (Array.isArray(v)) return v.map(walk);
+    if (Array.isArray(v)) return v.map((x, i) => walk(x, joinPointer(at, i)));
     if (v && typeof v === "object") {
-      return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]));
+      return Object.fromEntries(
+        Object.entries(v).map(([k, x]) => [k, walk(x, joinPointer(at, k))]),
+      );
     }
     return v;
   };
-  const value2 = walk(value);
-  return missing.length ? { ok: false, missing } : { ok: true, value: value2 };
+  return { value: walk(value, ""), missing, runtime };
 }
 
 function floorIssue(
@@ -41,6 +59,7 @@ function floorIssue(
   what: string,
   n?: FlowNode,
 ): Issue | null {
+  if (value === RUNTIME) return null; // the code floor still applies at run time
   const base = {
     code: "loosened-floor" as const,
     severity: "error" as const,
@@ -66,8 +85,10 @@ function floorIssue(
 }
 
 const paramsPointer = (n: FlowNode) => n.paramsPointer ?? joinPointer(n.pointer, "params");
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** Every value a code floor applies to tightens it, never loosens it. */
+/** Every value a code floor applies to tightens it, never loosens it; every reference is declared. */
 export function checkFloors(g: FlowGraph, catalog: ActionCatalog): Issue[] {
   const issues: Issue[] = [];
   for (const f of catalog.flowFloors) {
@@ -93,22 +114,20 @@ export function checkFloors(g: FlowGraph, catalog: ActionCatalog): Issue[] {
       );
       if (issue) issues.push(issue);
     }
-    const action = n.kind === "action" ? actionOf(catalog, n.action) : undefined;
-    if (!action || !n.params) continue;
+    if (n.params === undefined) continue;
     const resolved = resolveParams(n.params, g);
-    if (!resolved.ok) {
-      for (const name of resolved.missing) {
-        issues.push({
-          code: "unknown-param",
-          severity: "error",
-          message: `step ${n.id} refers to parameter ${name}, which the flow does not declare`,
-          nodeId: n.id,
-          pointer: paramsPointer(n),
-        });
-      }
-      continue;
+    for (const name of resolved.missing) {
+      issues.push({
+        code: "unknown-param",
+        severity: "error",
+        message: `step ${n.id} refers to parameter ${name}, which the flow does not declare`,
+        nodeId: n.id,
+        pointer: paramsPointer(n),
+      });
     }
-    const values = resolved.value as Record<string, unknown>;
+    const action = n.kind === "action" ? actionOf(catalog, n.action) : undefined;
+    if (!action || resolved.missing.length || !isObject(resolved.value)) continue;
+    const values = resolved.value;
     for (const f of action.floors) {
       if (!(f.param in values)) continue;
       const issue = floorIssue(
@@ -124,22 +143,42 @@ export function checkFloors(g: FlowGraph, catalog: ActionCatalog): Issue[] {
   return issues;
 }
 
-/** Each reachable action step's parameters are what its action takes. */
+const TYPE_SCHEMA: Record<string, object> = {
+  string: { type: "string" },
+  integer: { type: "integer" },
+  number: { type: "number" },
+  boolean: { type: "boolean" },
+  array: { type: "array" },
+  object: { type: "object" },
+};
+
+/**
+ * Each flow parameter's default has its declared type, and each reachable action step's
+ * parameters are what its action takes. A run-time parameter's value is not known here, so it is
+ * not checked against the action's inputs.
+ */
 export function checkParams(g: FlowGraph, catalog: ActionCatalog): Issue[] {
-  const live = reachable(g);
   const issues: Issue[] = [];
+  for (const [name, p] of Object.entries(g.params)) {
+    const schema = p.type ? TYPE_SCHEMA[p.type] : undefined;
+    if (!schema || p.default === undefined) continue;
+    const at = joinPointer(p.pointer ?? joinPointer("/params", name), "default");
+    for (const issue of checkSchema(schema, p.default, at, "bad-params")) {
+      issues.push({ ...issue, message: `parameter ${name}'s default ${issue.message}` });
+    }
+  }
+  const live = reachable(g, catalog);
   for (const n of g.nodes) {
     if (n.kind !== "action" || !live.has(n.id)) continue;
     const action = actionOf(catalog, n.action);
     if (!action) continue;
     const resolved = resolveParams(n.params ?? {}, g);
-    if (!resolved.ok) continue; // reported by checkFloors
-    for (const issue of checkSchema(
-      action.inputs,
-      resolved.value,
-      paramsPointer(n),
-      "bad-params",
-    )) {
+    if (resolved.missing.length) continue; // reported by checkFloors
+    const base = paramsPointer(n);
+    const runtime = new Set(resolved.runtime);
+    for (const issue of checkSchema(action.inputs, resolved.value, base, "bad-params")) {
+      const rel = (issue.pointer ?? base).slice(base.length);
+      if ([...runtime].some((r) => rel === r || rel.startsWith(`${r}/`))) continue;
       issues.push({ ...issue, nodeId: n.id, message: `step ${n.id}: ${issue.message}` });
     }
   }

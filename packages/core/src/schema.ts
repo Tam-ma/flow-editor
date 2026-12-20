@@ -46,8 +46,9 @@ export function checkSchema(
   if (fn(value)) return [];
   const seen = new Set<string>();
   const issues: Issue[] = [];
-  for (const e of fn.errors ?? []) {
-    if (WRAPPERS.has(e.keyword)) continue;
+  const all = fn.errors ?? [];
+  const specific = all.filter((e) => !WRAPPERS.has(e.keyword));
+  for (const e of specific.length ? specific : all) {
     const pointer = base + e.instancePath;
     const msg = message(e);
     const key = `${pointer}\u0000${msg}`;

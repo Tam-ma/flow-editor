@@ -1,7 +1,9 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import {
+  compareVersions,
   type LocatedIssue,
+  parseVersion,
   type SourceAdapter,
   type ValidationContext,
   validateText,
@@ -17,19 +19,62 @@ export interface CliIO {
 const USAGE = `usage: flow-editor validate [--source desktop] [--shipped <file>] [--json] <file|folder>...
 
 Checks flow definitions: schema, actions, reachability, outcomes, code floors, version and engine
-rules. A folder is searched for *.json definitions (schema files are skipped). Exit code 1 when
-any definition has an error.`;
+rules. A folder is searched for *.json definitions (schema and catalog files are skipped).
+
+Versions: a definition at <id>/<version>.json is checked against the highest earlier version in
+the same folder. --shipped <file> gives the baseline instead, for one flow (it must name the same
+flow id). Sub-flow calls are checked against the definitions given.
+
+Exit code 1 when any definition has an error, 2 on a wrong call.`;
 
 const SOURCES: Record<string, { adapter: SourceAdapter<unknown>; ctx: ValidationContext }> = {
-  desktop: { adapter: desktopAdapter as SourceAdapter<unknown>, ctx: { catalog: desktopCatalog } },
+  desktop: {
+    adapter: desktopAdapter as SourceAdapter<unknown>,
+    ctx: { catalog: desktopCatalog },
+  },
 };
+
+const SKIP = /(\.schema\.json|catalog[^/\\]*\.json)$/;
 
 function definitionFiles(path: string): string[] {
   if (!statSync(path).isDirectory()) return [path];
   return readdirSync(path, { recursive: true, encoding: "utf8" })
-    .filter((f) => f.endsWith(".json") && !f.endsWith(".schema.json"))
+    .filter((f) => f.endsWith(".json") && !SKIP.test(f))
     .sort()
     .map((f) => join(path, f));
+}
+
+interface Loaded {
+  file: string;
+  text: string;
+  id?: string;
+  version?: string;
+}
+
+function load(adapter: SourceAdapter<unknown>, file: string): Loaded {
+  const text = readFileSync(file, "utf8");
+  const doc = adapter.parse(text).doc as Record<string, unknown> | null;
+  const id = typeof doc?.id === "string" ? doc.id : undefined;
+  const version = typeof doc?.version === "string" ? doc.version : undefined;
+  return { file, text, ...(id ? { id } : {}), ...(version ? { version } : {}) };
+}
+
+/** The highest version below `x` among the files in `x`'s own folder that define the same flow. */
+function previousVersion(x: Loaded, all: Loaded[]): Loaded | undefined {
+  if (!x.id || !x.version || !parseVersion(x.version)) return undefined;
+  const v = x.version;
+  return all
+    .filter(
+      (y) =>
+        y !== x &&
+        dirname(y.file) === dirname(x.file) &&
+        y.id === x.id &&
+        y.version !== undefined &&
+        parseVersion(y.version) !== null &&
+        compareVersions(y.version, v) < 0,
+    )
+    .sort((a, b) => compareVersions(a.version as string, b.version as string))
+    .at(-1);
 }
 
 /** Runs the CLI; returns the exit code. */
@@ -54,21 +99,51 @@ export function run(argv: string[], io: CliIO): number {
     } else paths.push(a);
   }
   const chosen = SOURCES[source];
-  if (!chosen || paths.length === 0) {
-    io.err(chosen ? USAGE : `unknown source ${source} (known: ${Object.keys(SOURCES).join(", ")})`);
+  if (!chosen) {
+    io.err(`unknown source ${source} (known: ${Object.keys(SOURCES).join(", ")})`);
     return 2;
   }
-  const resolve = (p: string) =>
-    p.startsWith("/") || /^[A-Za-z]:[\\/]/.test(p) ? p : join(io.cwd, p);
-  const shippedText = shipped === undefined ? undefined : readFileSync(resolve(shipped), "utf8");
-  const files = paths.flatMap((p) => definitionFiles(resolve(p)));
+  if (paths.length === 0) {
+    io.err(USAGE);
+    return 2;
+  }
+  const { adapter } = chosen;
+  const files = paths.flatMap((p) => definitionFiles(resolve(io.cwd, p)));
+  const loaded = files.map((f) => load(adapter, f));
+
+  let baseline: Loaded | undefined;
+  if (shipped !== undefined) {
+    if (loaded.length !== 1) {
+      io.err("--shipped compares one definition: give exactly one file");
+      return 2;
+    }
+    baseline = load(adapter, resolve(io.cwd, shipped));
+    if (!baseline.id) {
+      io.err(`--shipped ${shipped} is not a flow definition that can be read`);
+      return 2;
+    }
+    if (baseline.id !== loaded[0]?.id) {
+      io.err(`--shipped ${shipped} is another flow (${baseline.id}, not ${loaded[0]?.id ?? "?"})`);
+      return 2;
+    }
+  }
+
+  const knownFlows = new Map<string, string[]>();
+  for (const x of loaded) {
+    if (x.id && x.version) knownFlows.set(x.id, [...(knownFlows.get(x.id) ?? []), x.version]);
+  }
+
   const report: { file: string; issues: LocatedIssue[] }[] = [];
-  for (const file of files) {
-    const text = readFileSync(file, "utf8");
-    const ctx = shippedText === undefined ? chosen.ctx : { ...chosen.ctx, shipped: shippedText };
+  for (const x of loaded) {
+    const prev = baseline ?? previousVersion(x, loaded);
+    const ctx: ValidationContext = {
+      ...chosen.ctx,
+      knownFlows,
+      ...(prev ? { shipped: prev.text } : {}),
+    };
     report.push({
-      file: relative(io.cwd, file) || file,
-      issues: validateText(chosen.adapter, text, ctx).issues,
+      file: relative(io.cwd, x.file) || basename(x.file),
+      issues: validateText(adapter, x.text, ctx).issues,
     });
   }
   const errors = report.reduce(

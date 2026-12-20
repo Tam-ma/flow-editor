@@ -1,5 +1,6 @@
+import { conditions, renameInExpression } from "./expressions.ts";
 import type { DesktopDoc, Stage } from "./index.ts";
-import { needsFormat2 } from "./index.ts";
+import { END_TARGET, needsFormat2 } from "./index.ts";
 
 /**
  * Edits are pure: each returns a new document and leaves the one it was given alone, so the
@@ -47,19 +48,24 @@ function index(doc: DesktopDoc, id: string): number {
   return i;
 }
 
-/** Turns a format-1 document into format 2 (semver version, `"format": 2` first). */
+/** Turns a format-1 document into format 2 (`"format": 2` first). */
 export function toFormat2(doc: DesktopDoc): DesktopDoc {
   if (doc.format === 2) return clone(doc);
   const { format: _f, ...rest } = clone(doc);
-  return {
-    format: 2,
-    ...rest,
-    version: typeof doc.version === "number" ? `${doc.version}.0.0` : doc.version,
-  };
+  return { format: 2, ...rest };
 }
+
+function refuseReserved(id: string): void {
+  if (id === END_TARGET)
+    throw new Error(`step id ${END_TARGET} is reserved for the end of the flow`);
+}
+
+/** Kinds that go on to the next step in the list when they name no `next`. */
+const FALLS_THROUGH = new Set(["action", "call", "join", "loop", "wait"]);
 
 /** Adds `stage` after step `after`, or first when `after` is null. */
 export function addStep(doc: DesktopDoc, stage: Stage, after: string | null): DesktopDoc {
+  refuseReserved(stage.stage_id);
   if (doc.stages.some((s) => s.stage_id === stage.stage_id)) {
     throw new Error(`step id ${stage.stage_id} is already used`);
   }
@@ -69,20 +75,31 @@ export function addStep(doc: DesktopDoc, stage: Stage, after: string | null): De
   return next;
 }
 
-/** Removes a step; every route to it goes where it would have gone instead. */
+/**
+ * Removes a step; every route to it goes where it would have gone instead. A step that fell
+ * through to it in list order keeps going to that same place, with an explicit `next` when the
+ * list order would now send it elsewhere.
+ */
 export function removeStep(doc: DesktopDoc, id: string): DesktopDoc {
-  const next = clone(doc);
+  let next = clone(doc);
   const i = index(next, id);
   const gone = next.stages[i] as Stage;
-  const following = next.stages[i + 1]?.stage_id ?? "end";
+  const following = next.stages[i + 1]?.stage_id ?? END_TARGET;
   const successor =
     gone.kind === "outcome" || gone.kind === "gate" || gone.kind === "branch"
-      ? "end"
+      ? END_TARGET
       : typeof gone.next === "string"
         ? gone.next
         : following;
+  const before = next.stages[i - 1] as Record<string, unknown> | undefined;
+  const fellThrough =
+    before !== undefined && FALLS_THROUGH.has(String(before.kind)) && before.next === undefined;
   next.stages.splice(i, 1);
   for (const s of next.stages) rewriteTargets(s, (t) => (t === id ? successor : t));
+  if (fellThrough && before && successor !== following) {
+    before.next = successor;
+    if (next.format !== 2) next = toFormat2(next);
+  }
   return next;
 }
 
@@ -96,11 +113,15 @@ export function moveStep(doc: DesktopDoc, id: string, to: number): DesktopDoc {
 
 /** Renames a step and every route that names it. */
 export function renameStep(doc: DesktopDoc, id: string, to: string): DesktopDoc {
+  refuseReserved(to);
   if (id === to) return clone(doc);
   if (doc.stages.some((s) => s.stage_id === to)) throw new Error(`step id ${to} is already used`);
   const next = clone(doc);
   (next.stages[index(next, id)] as Stage).stage_id = to;
-  for (const s of next.stages) rewriteTargets(s, (t) => (t === id ? to : t));
+  for (const s of next.stages) {
+    rewriteTargets(s, (t) => (t === id ? to : t));
+    for (const c of conditions(s)) setAt(s, c.at, renameInExpression(c.text, id, to));
+  }
   return next;
 }
 
@@ -124,4 +145,14 @@ export function setStepField(
   else holder[last] = clone(value);
   if (next.format !== 2 && needsFormat2(stage as Stage)) next = toFormat2(next);
   return next;
+}
+
+/** Sets the value at a JSON pointer inside `root` (the pointer must exist). */
+function setAt(root: Record<string, unknown>, pointer: string, value: unknown): void {
+  const segs = pointer.split("/").slice(1);
+  let holder: Record<string, unknown> | unknown[] = root;
+  for (const seg of segs.slice(0, -1)) {
+    holder = (holder as Record<string, unknown>)[seg] as Record<string, unknown>;
+  }
+  (holder as Record<string, unknown>)[segs[segs.length - 1] as string] = value;
 }

@@ -41,7 +41,11 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "engine": { "type": "string", "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$", "description": "The lowest engine version this flow runs on." }
+        "engine": {
+          "type": "string",
+          "pattern": "^>=[1-9][0-9]*$",
+          "description": "The lowest engine API version this flow runs on, as >=N."
+        }
       }
     },
     "changelog": {
@@ -117,7 +121,11 @@
   "$defs": {
     "stageId": {
       "type": "string",
-      "pattern": "^[a-z][a-z0-9_-]*$"
+      "pattern": "^[a-z][a-z0-9_-]*$",
+      "not": {
+        "const": "end"
+      },
+      "description": "A step id; end is reserved for the route that ends the flow."
     },
     "target": {
       "type": "string",

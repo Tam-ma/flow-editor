@@ -1,8 +1,8 @@
 {
   "source": "desktop",
   "origin": "stub",
-  "version": "stub-947-9f987ba",
-  "note": "STUB until tamma-desktop #962 exports the catalog. Actions, levels and floors are copied from PR #947 (shared_flows.rs PRIMITIVES, tamma-git repos.rs FLOORS, action-matrix-v2.toml). Outcomes and flow floors are assumptions to confirm with the Desktop coordinator.",
+  "version": "stub-947-shepherd-2026-12-20",
+  "note": "STUB until tamma-desktop #962 W0 generates crates/tamma-workflows/flows/flow-catalog.v1.json. Actions, levels, floors and outcomes confirmed by the Desktop coordinator from #947 (2026-12-20). Flow floors and engine features above 1 are assumptions for the format-2 stub; format 2 lands in #962 waves.",
   "actions": [
     {
       "id": "repos.find",
@@ -61,7 +61,6 @@
       },
       "outcomes": [
         "found",
-        "limited",
         "failed"
       ],
       "floors": [
@@ -105,6 +104,7 @@
       },
       "outcomes": [
         "recorded",
+        "skipped",
         "failed"
       ],
       "floors": []
@@ -147,25 +147,27 @@
     }
   ],
   "engine": {
-    "baseline": "1.0.0",
-    "current": "2.0.0",
-    "note": "STUB: engine 1.0.0 is the #947 shared-flow engine; 2.0.0 stands for the #962/#963 engine. Confirm with the Desktop coordinator.",
+    "baseline": 1,
+    "current": 2,
+    "note": "Engine API version is an integer (ENGINE_API_VERSION, owner ruling). 1 = #947. Kinds at 2 stand for the #962 waves (when: W2, loop: W3, call: W5, wait/gate: W6) and are assumptions until W0. No local flow needs parallel/join, so Desktop lists neither.",
     "features": {
-      "kind:branch": "2.0.0",
-      "kind:parallel": "2.0.0",
-      "kind:join": "2.0.0",
-      "kind:call": "2.0.0",
-      "kind:loop": "2.0.0",
-      "kind:wait": "2.0.0",
-      "kind:gate": "2.0.0",
-      "kind:outcome": "2.0.0",
-      "field:retry": "2.0.0",
-      "field:role": "2.0.0",
-      "field:params": "2.0.0",
-      "field:limits": "2.0.0",
-      "action:repos.find": "1.0.0",
-      "action:repos.record": "1.0.0",
-      "action:repos.report": "1.0.0"
+      "kind:action": 1,
+      "action:repos.find": 1,
+      "action:repos.record": 1,
+      "action:repos.report": 1,
+      "kind:branch": 2,
+      "kind:loop": 2,
+      "kind:call": 2,
+      "kind:wait": 2,
+      "kind:gate": 2,
+      "kind:outcome": 2,
+      "field:retry": 2,
+      "field:role": 2,
+      "field:params": 2,
+      "field:limits": 2,
+      "format:2": 2,
+      "field:on": 2,
+      "field:next": 2
     }
   }
 }

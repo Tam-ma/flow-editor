@@ -79,6 +79,8 @@ export interface FlowParam {
   type?: string;
   default?: unknown;
   description?: string;
+  /** JSON pointer to the parameter's declaration. */
+  pointer?: string;
 }
 
 export interface FlowGraph {
@@ -97,12 +99,18 @@ export interface FlowGraph {
   params: Record<string, FlowParam>;
   /** Names of what may start the flow. */
   triggers: string[];
+  /** Each trigger's rule, as stable JSON, when the source has rules: a changed rule is major. */
+  triggerRules?: Record<string, string>;
+  /** JSON pointer to the list of steps, for issues about the flow's steps as a whole. */
+  stepsPointer?: string;
+  /** Features the source knows the flow uses beyond its steps (such as `format:2`). */
+  features?: string[];
   /**
    * Outcomes the flow's triggers or callers rely on, each with where it is named
    * (a JSON pointer). Each must be an outcome the flow can end with.
    */
   expectedOutcomes: { outcome: string; pointer: string }[];
-  /** What the flow declares it needs to run. */
+  /** What the flow declares it needs to run: `engine` as written, such as `">=2"`. */
   requires?: { engine?: string; pointer: string };
   /** Flows this one calls, by id, with the range each call pins. */
   calls: { flow: string; range?: string; nodeId: string }[];
@@ -143,15 +151,17 @@ export interface ActionCatalog {
   /** Ceilings on flow-level limits and loop bounds. */
   flowFloors: Floor[];
   /**
-   * The engine versions that introduced each feature a flow can use: `kind:<step kind>`,
-   * `action:<action id>`, `field:<name>` (such as `field:retry`). A feature not listed needs no
-   * particular engine.
+   * The engine API version (an integer) that introduced each feature a flow can use:
+   * `kind:<step kind>`, `action:<action id>`, `field:<name>` (such as `field:retry`). Every step
+   * kind the engine runs is listed; a kind that is not listed is refused, and the editor does not
+   * offer it. Other features not listed need no particular engine.
    */
   engine?: {
-    /** What a flow that declares nothing runs on. */
-    baseline: string;
-    current: string;
-    features: Record<string, string>;
+    /** The engine a flow that declares nothing runs on. */
+    baseline: number;
+    /** The newest engine. */
+    current: number;
+    features: Record<string, number>;
   };
 }
 
@@ -191,6 +201,7 @@ export type IssueCode =
   | "unknown-param"
   | "unsatisfied-range"
   | "engine-too-low"
+  | "unsupported-kind"
   | "format";
 
 /** Everything a check may look at besides the document itself. */

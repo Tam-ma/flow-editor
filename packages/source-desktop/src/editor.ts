@@ -318,7 +318,7 @@ function duplicate(doc: DesktopDoc, id: string): DesktopDoc {
   }
   const next = clone(doc);
   next.id = id;
-  next.version = typeof doc.version === "number" ? 1 : "1.0.0";
+  next.version = "1.0.0";
   delete next.changelog;
   return next;
 }

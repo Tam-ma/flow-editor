@@ -18,9 +18,9 @@ export function actionOf(
   return id === undefined ? undefined : catalog.actions.find((a) => a.id === id);
 }
 
-export function outgoing(g: FlowGraph): Map<string, FlowEdge[]> {
+export function outgoing(g: FlowGraph, edges: FlowEdge[] = g.edges): Map<string, FlowEdge[]> {
   const out = new Map<string, FlowEdge[]>();
-  for (const e of g.edges) {
+  for (const e of edges) {
     const list = out.get(e.from) ?? [];
     list.push(e);
     out.set(e.from, list);
@@ -28,10 +28,34 @@ export function outgoing(g: FlowGraph): Map<string, FlowEdge[]> {
   return out;
 }
 
+/** The outcomes a step's fallback route (`next`) carries: those no outcome route handles. */
+function fallbackOutcomes(n: FlowNode, catalog: ActionCatalog | undefined): string[] | null {
+  if (n.kind !== "action" || !catalog) return null;
+  const action = actionOf(catalog, n.action);
+  if (!action) return null;
+  const routed = new Set(n.routedOutcomes ?? []);
+  return action.outcomes.filter((o) => !routed.has(o));
+}
+
+/**
+ * The routes a run can take: a step's fallback route is impossible when its outcome routes
+ * handle every outcome its action can produce.
+ */
+export function liveEdges(g: FlowGraph, catalog?: ActionCatalog): FlowEdge[] {
+  if (!catalog) return g.edges;
+  const byId = new Map(g.nodes.map((n) => [n.id, n]));
+  return g.edges.filter((e) => {
+    if (e.kind !== "next") return true;
+    const n = byId.get(e.from);
+    const left = n ? fallbackOutcomes(n, catalog) : null;
+    return left === null || left.length > 0 || !n?.routedOutcomes?.length;
+  });
+}
+
 /** The steps a run can reach from the entry. */
-export function reachable(g: FlowGraph): Set<string> {
+export function reachable(g: FlowGraph, catalog?: ActionCatalog): Set<string> {
   const ids = new Set(g.nodes.map((n) => n.id));
-  const out = outgoing(g);
+  const out = outgoing(g, liveEdges(g, catalog));
   const seen = new Set<string>();
   const stack = g.entry && ids.has(g.entry) ? [g.entry] : [];
   while (stack.length) {
@@ -56,62 +80,87 @@ export function endings(
   g: FlowGraph,
   catalog: ActionCatalog,
 ): { outcomes: Set<string>; complete: boolean } {
-  const live = reachable(g);
-  const out = outgoing(g);
+  const live = reachable(g, catalog);
+  const out = outgoing(g, liveEdges(g, catalog));
   const result = new Set<string>();
   let complete = true;
   for (const n of g.nodes) {
     if (!live.has(n.id)) continue;
     if (n.kind === "outcome" && n.outcome) result.add(n.outcome);
-    const ends = (out.get(n.id) ?? []).filter((e) => e.to === END);
-    if (ends.length === 0) continue;
-    const action = n.kind === "action" ? actionOf(catalog, n.action) : undefined;
-    for (const e of ends) {
+    for (const e of (out.get(n.id) ?? []).filter((x) => x.to === END)) {
       if (e.kind === "on" && e.label) result.add(e.label);
-      else if (action) for (const o of action.outcomes) result.add(o);
-      else if (n.kind === "action" || n.kind === "call") complete = false;
+      else if (n.kind === "action") {
+        const left = fallbackOutcomes(n, catalog);
+        if (left === null) complete = false;
+        else for (const o of left) result.add(o);
+      } else if (n.kind === "call") complete = false;
     }
   }
   return { outcomes: result, complete };
 }
 
-/** Strongly connected components (Tarjan), for cycle checks. */
-function components(g: FlowGraph): string[][] {
-  const out = outgoing(g);
-  const ids = new Set(g.nodes.map((n) => n.id));
-  let index = 0;
-  const idx = new Map<string, number>();
+/**
+ * The cycles a run can repeat without passing a loop step: strongly connected components of the
+ * graph with loop steps taken out (a loop step bounds every repeat through it). Iterative, so a
+ * long flow cannot overflow the stack.
+ */
+function unboundedCycles(g: FlowGraph, edges: FlowEdge[]): string[][] {
+  const loops = new Set(g.nodes.filter((n) => n.kind === "loop").map((n) => n.id));
+  const ids = g.nodes.map((n) => n.id).filter((id) => !loops.has(id));
+  const idSet = new Set(ids);
+  const succ = new Map<string, string[]>();
+  for (const e of edges) {
+    if (!idSet.has(e.from) || !idSet.has(e.to)) continue;
+    const list = succ.get(e.from) ?? [];
+    list.push(e.to);
+    succ.set(e.from, list);
+  }
+  let counter = 0;
+  const index = new Map<string, number>();
   const low = new Map<string, number>();
-  const on = new Set<string>();
+  const onStack = new Set<string>();
   const stack: string[] = [];
   const result: string[][] = [];
-  const visit = (v: string) => {
-    idx.set(v, index);
-    low.set(v, index);
-    index++;
-    stack.push(v);
-    on.add(v);
-    for (const e of out.get(v) ?? []) {
-      if (!ids.has(e.to)) continue;
-      if (!idx.has(e.to)) {
-        visit(e.to);
-        low.set(v, Math.min(low.get(v) as number, low.get(e.to) as number));
-      } else if (on.has(e.to)) {
-        low.set(v, Math.min(low.get(v) as number, idx.get(e.to) as number));
+  for (const root of ids) {
+    if (index.has(root)) continue;
+    const work: { v: string; i: number }[] = [{ v: root, i: 0 }];
+    index.set(root, counter);
+    low.set(root, counter++);
+    stack.push(root);
+    onStack.add(root);
+    while (work.length) {
+      const frame = work[work.length - 1] as { v: string; i: number };
+      const next = succ.get(frame.v) ?? [];
+      if (frame.i < next.length) {
+        const w = next[frame.i++] as string;
+        if (!index.has(w)) {
+          index.set(w, counter);
+          low.set(w, counter++);
+          stack.push(w);
+          onStack.add(w);
+          work.push({ v: w, i: 0 });
+        } else if (onStack.has(w)) {
+          low.set(frame.v, Math.min(low.get(frame.v) as number, index.get(w) as number));
+        }
+        continue;
+      }
+      work.pop();
+      const parent = work[work.length - 1];
+      if (parent)
+        low.set(parent.v, Math.min(low.get(parent.v) as number, low.get(frame.v) as number));
+      if (low.get(frame.v) === index.get(frame.v)) {
+        const comp: string[] = [];
+        let w: string;
+        do {
+          w = stack.pop() as string;
+          onStack.delete(w);
+          comp.push(w);
+        } while (w !== frame.v);
+        const selfLoop = comp.length === 1 && (succ.get(frame.v) ?? []).includes(frame.v);
+        if (comp.length > 1 || selfLoop) result.push(comp.reverse());
       }
     }
-    if (low.get(v) === idx.get(v)) {
-      const comp: string[] = [];
-      let w: string;
-      do {
-        w = stack.pop() as string;
-        on.delete(w);
-        comp.push(w);
-      } while (w !== v);
-      result.push(comp);
-    }
-  };
-  for (const n of g.nodes) if (!idx.has(n.id)) visit(n.id);
+  }
   return result;
 }
 
@@ -139,12 +188,14 @@ export function checkGraph(
       code: "no-entry",
       severity: "error",
       message: "the flow has no step to start at",
+      ...(g.stepsPointer !== undefined ? { pointer: g.stepsPointer } : {}),
     });
     return issues;
   }
   const byId = new Map(g.nodes.map((n) => [n.id, n]));
-  const out = outgoing(g);
-  const live = reachable(g);
+  const edges = liveEdges(g, catalog);
+  const out = outgoing(g, edges);
+  const live = reachable(g, catalog);
 
   for (const e of g.edges) {
     if (e.to !== END && !byId.has(e.to)) {
@@ -217,6 +268,14 @@ export function checkGraph(
         ...at(n),
       });
     }
+    if (n.kind === "loop" && exits.length > 0 && !exits.some((e) => e.kind !== "body")) {
+      issues.push({
+        code: "dead-end",
+        severity: "error",
+        message: `loop ${n.id} has no way out after its last iteration`,
+        ...at(n),
+      });
+    }
     if (n.kind === "parallel") {
       for (const e of exits.filter((x) => x.kind === "fork")) {
         if (!meetsJoin(e.to, n.join, byId, out)) {
@@ -234,16 +293,13 @@ export function checkGraph(
     }
   }
 
-  for (const comp of components(g)) {
-    const self = comp.length === 1 && g.edges.some((e) => e.from === comp[0] && e.to === comp[0]);
-    if (comp.length < 2 && !self) continue;
-    if (comp.some((id) => byId.get(id)?.kind === "loop")) continue;
+  for (const comp of unboundedCycles(g, edges)) {
     if (!comp.some((id) => live.has(id))) continue;
-    const first = byId.get(comp[comp.length - 1] as string) as FlowNode;
+    const first = byId.get(comp[0] as string) as FlowNode;
     issues.push({
       code: "unbounded-cycle",
       severity: "error",
-      message: `steps ${[...comp].reverse().join(" → ")} repeat with no bound: put the repeat inside a loop step`,
+      message: `steps ${comp.join(" → ")} can repeat with no bound: put the repeat inside a loop step`,
       ...at(first),
     });
   }
@@ -262,6 +318,7 @@ export function checkGraph(
   return issues;
 }
 
+/** Whether every path from `start` reaches the join (or, without one named, a join). */
 function meetsJoin(
   start: string,
   join: string | undefined,
@@ -274,12 +331,15 @@ function meetsJoin(
     const id = stack.pop() as string;
     if (seen.has(id)) continue;
     seen.add(id);
+    if (id === END) return false;
     const n = byId.get(id);
-    if (!n) continue;
-    if (n.kind === "join" && (join === undefined || n.id === join)) return true;
-    for (const e of out.get(id) ?? []) stack.push(e.to);
+    if (!n) return false;
+    if (n.kind === "join" && (join === undefined || n.id === join)) continue;
+    const exits = out.get(id) ?? [];
+    if (exits.length === 0) return false;
+    for (const e of exits) stack.push(e.to);
   }
-  return false;
+  return true;
 }
 
 function checkCall(n: FlowNode, known: ValidationContext["knownFlows"]): Issue[] {
