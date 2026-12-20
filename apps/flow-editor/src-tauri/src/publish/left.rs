@@ -2,6 +2,7 @@
 //! on this computer from just before the push until the pull request is open or the branch is
 //! gone, so that the next look finds it, also after a crash.
 
+use super::agent::is_known;
 use super::Plan;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -38,16 +39,33 @@ impl Notes {
         }
     }
 
+    fn word(&self, name: &str) -> Option<String> {
+        fs::read_to_string(self.0.as_ref()?.join(name)).ok()
+    }
+
+    fn keep_word(&self, name: &str, word: &str) {
+        if let Some(dir) = &self.0 {
+            // Nothing that is sent hangs on it.
+            let _ = write(&dir.join(name), word.as_bytes());
+        }
+    }
+
     /// The account that the last publish was sent with.
     pub fn account(&self) -> Option<String> {
-        fs::read_to_string(self.0.as_ref()?.join("account")).ok()
+        self.word("account")
     }
 
     pub fn signed(&self, account: &str) {
-        if let Some(dir) = &self.0 {
-            // Only a word to the person hangs on it.
-            let _ = write(&dir.join("account"), account.as_bytes());
-        }
+        self.keep_word("account", account);
+    }
+
+    /// The agent that the person chose to review with.
+    pub fn agent(&self) -> Option<String> {
+        self.word("agent").filter(|a| is_known(a))
+    }
+
+    pub fn chose(&self, agent: &str) {
+        self.keep_word("agent", agent);
     }
 
     pub fn drop(&self, commit: &str) {

@@ -149,7 +149,8 @@ pub struct Request {
     pub summary: String,
     /// The first gives the pull request its name.
     pub flows: Vec<Chosen>,
-    /// The agent to review with; else the first that is ready.
+    /// The agent to review with, from now on; else the one that was chosen before, or the first that
+    /// is ready.
     #[serde(default)]
     pub agent: Option<String>,
     /// What a review needs to judge them, each with its name: the schema, the catalog.
@@ -405,9 +406,10 @@ impl Publisher {
 
     /// The agents that can review, and why one cannot now.
     pub fn agents(&self, finder: &Finder) -> Result<Vec<Agent>, HostError> {
-        let (stop, marks) = (Arc::default(), self.places().0);
-        let shell = Shell::open(finder, &[], "none", shell::SHORT, marks, stop);
-        Ok(agent::all(&shell.map_err(progress::failed)?, finder))
+        let (marks, notes) = self.places();
+        let shell = Shell::open(finder, &[], "none", shell::SHORT, marks, Arc::default());
+        let shell = shell.map_err(progress::failed)?;
+        Ok(agent::all(&shell, finder, notes.agent().as_deref()))
     }
 
     /// Goes on from now on with what was published and is not merged yet.
@@ -442,6 +444,9 @@ impl Publisher {
             return Err(invalid("that agent is not known"));
         }
         let (marks, notes) = self.places();
+        if let Some(agent) = &request.agent {
+            notes.chose(agent);
+        }
         self.launch(move |job| job.publish(&setup, &request, &flows, marks, &notes))
     }
 
@@ -536,14 +541,16 @@ impl Publisher {
         })
     }
 
-    /// Another review, by this agent, before the question is asked again.
+    /// Another review, by this agent from now on, before the question is asked again.
     pub fn review(&self, job: u32, ask: u32, agent: &str) -> Result<(), HostError> {
         self.job(job)?.reply(ask, |plan| {
             if plan.pushed || !agent::is_known(agent) {
                 return Err(invalid("that cannot be reviewed now, or not by that agent"));
             }
             Ok((Step::Review, Reply::Review(agent.into())))
-        })
+        })?;
+        self.places().1.chose(agent);
+        Ok(())
     }
 
     /// Stops it, and removes what it made. Refused once the branch is being sent.

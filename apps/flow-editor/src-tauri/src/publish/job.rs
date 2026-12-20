@@ -175,7 +175,7 @@ impl Job {
         let mut account = hub::sign_in(&shell)?;
         let mut was = notes.account().filter(|a| *a != account.login);
         let words = words(request.summary.trim(), flows);
-        let (mut agent, mut last) = (request.agent.clone(), None);
+        let (mut agent, mut last) = (request.agent.clone().or_else(|| notes.agent()), None);
         let mut tries = 0;
         loop {
             self.step(Step::Fetch);

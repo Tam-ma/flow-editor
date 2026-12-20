@@ -26,6 +26,8 @@ pub struct Agent {
     pub name: &'static str,
     /// Why it cannot be used now.
     pub why: Option<String>,
+    /// It is the one that the person chose.
+    pub chosen: bool,
 }
 
 /// What an agent is asked.
@@ -305,11 +307,12 @@ fn home() -> Vec<(OsString, OsString)> {
 }
 
 /// Every agent there could be, and why it is not ready when it is not.
-pub(super) fn all(shell: &Shell, finder: &Finder) -> Vec<Agent> {
+pub(super) fn all(shell: &Shell, finder: &Finder, chosen: Option<&str>) -> Vec<Agent> {
     let of = |k: &Kind| Agent {
         id: k.id,
         name: k.name,
         why: k.ready(shell, finder).err(),
+        chosen: chosen == Some(k.id),
     };
     KINDS.iter().map(of).collect()
 }
