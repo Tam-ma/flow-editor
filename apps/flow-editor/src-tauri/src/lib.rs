@@ -1,7 +1,7 @@
 //! The Tauri host of the flow editor. It only does what the page cannot: pick folders and
 //! files, read and write definitions, and keep the checkouts' paths in the app config folder. The
-//! programs it starts are git, to read what is published (see `published`), and the sources' own
-//! flow runners (see `runner`).
+//! programs it starts are git, to read what is published (see `published`), the sources' own flow
+//! runners (see `runner`), and what publishing needs (see `publish`).
 //!
 //! The host owns the checkouts' roots: the page names a definition by source, id and version,
 //! never by path, and every read and write stays inside its folder (see `place` and `flows`).
@@ -362,10 +362,12 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
         .plugin(tauri_plugin_dialog::init())
         .manage(Checkouts::default())
         .manage(runner::Runner::default())
+        .manage(publish::Publisher::default())
         // A page that loads, again or anew, follows no run.
         .on_page_load(|webview, load| {
             if load.event() == PageLoadEvent::Started {
                 webview.state::<runner::Runner>().stop();
+                webview.state::<publish::Publisher>().abandon();
             }
         })
         .on_window_event(|window, event| {
@@ -399,7 +401,15 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             runner::run_start,
             runner::run_read,
             runner::run_order,
-            runner::run_stop
+            runner::run_stop,
+            publish::publish_info,
+            publish::publish_start,
+            publish::publish_read,
+            publish::publish_confirm,
+            publish::publish_cancel,
+            publish::progress::publish_progress,
+            publish::progress::publish_deploy,
+            publish::progress::publish_open,
         ])
 }
 
@@ -415,10 +425,14 @@ pub fn run() {
         .expect("error while starting the flow editor");
     if let Ok(dir) = app.path().app_local_data_dir() {
         app.state::<runner::Runner>().watch(dir.join("runs"));
+        app.state::<publish::Publisher>().watch(dir.join("runs"));
     }
     app.run(|app, event| {
         if let RunEvent::Exit = event {
             app.state::<runner::Runner>().stop();
+            // A pull request that is being opened is, or its branch would stay behind.
+            app.state::<publish::Publisher>()
+                .stop(std::time::Duration::from_secs(30));
         }
     });
 }
@@ -527,6 +541,36 @@ mod ipc_tests {
             assert_eq!(e["kind"], kind, "{cmd}: {e}");
         }
         assert_eq!(invoke(&w, "run_stop", json!({ "run": 1 })), Ok(Value::Null));
+        // None of these gets as far as a program.
+        let info = invoke(&w, "publish_info", json!({})).unwrap();
+        assert_eq!(info["repository"], "Tam-ma/flows");
+        assert_eq!(info["holds"][0]["folder"], "brain");
+        let commit = "main";
+        for (cmd, body, kind) in [
+            (
+                "publish_start",
+                json!({ "checkout": "/x", "request": { "summary": "x", "flows": [] } }),
+                "not-a-checkout",
+            ),
+            ("publish_read", json!({ "job": 1 }), "missing"),
+            (
+                "publish_confirm",
+                json!({ "job": 1, "commit": commit }),
+                "missing",
+            ),
+            ("publish_cancel", json!({ "job": 1 }), "missing"),
+            (
+                "publish_progress",
+                json!({ "folder": "x", "id": "x", "version": "1.0.0" }),
+                "invalid",
+            ),
+            ("publish_deploy", json!({ "commit": commit }), "invalid"),
+        ] {
+            let e = invoke(&w, cmd, body).unwrap_err();
+            assert_eq!(e["kind"], kind, "{cmd}: {e}");
+        }
+        let e = invoke(&w, "publish_open", json!({ "number": "x" })).unwrap_err();
+        assert!(e.to_string().contains("number"), "{e}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

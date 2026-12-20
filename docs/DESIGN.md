@@ -442,10 +442,56 @@ own .NET tests, and a run that did not check everything is an error, never a pas
 
 ## Publish
 
-Publish writes the definition (and, for a major bump, the caller updates the owner accepts) to a
-new branch in the source's checkout, runs that repo's own tests for flows, commits, pushes, and
-opens a PR with the diff, the required-bump reasoning, the changelog note and the validation
-report. Review and merge-when-green happen there as usual; the editor never merges.
+Publishing opens a pull request in the flows repository, for every source. Nothing is opened in a
+product's repository. Review, merge and deploy happen there; the editor never merges.
+
+**The page** (`packages/ui/src/publish`) says what is wrong before anything runs: the version must
+be new, above every published one, raised enough and without errors, and it needs a changelog note.
+Each playbook of a Lite pack with a new version needs its own `requires` and `changelog` as well.
+These rules are behind `PublishRules` (`rules.ts`), where the shared version rules of the Versions
+view are to be connected. Other drafts can come along. The pull request is then named for the flow
+that was open; its text has the note of each flow, that one first, and lists every file.
+
+**The host** (`src-tauri/src/publish`) does the rest, one publish at a time:
+
+1. **Look for the programs:** git, `gh`, Python 3.10 or newer and Node; also Rust for Lite and
+   .NET for Brain, whose checks are built in the product's checkout. An app opened from the Finder has no
+   shell's `PATH`, so each is looked for where its installers put it as well. What is missing is
+   named.
+2. **Sign in** with the person's own `gh`, which git uses as well. The app never reads, keeps or
+   logs a token, and takes sign-ins out of what it shows. The checkout's `origin` must be the flows
+   repository, and the account must be allowed to push there.
+3. **Fetch `main`** into a repository of its own, in a temporary folder, and put the chosen files
+   on it. The person's flows checkout is only read: its branch, index, stash, files and fetched
+   state stay as they are. A version that `main` has already is refused, and when the version has a
+   pull request already, that one is shown instead.
+4. **Run the flows repository's own check**, as it is on `main`, with each product checkout it
+   needs. Those get their `origin/main` fetched, and nothing else of them changes. Only a full
+   check without a problem goes on. A problem is shown under its file, and a check that could not
+   do everything is no pass.
+5. **Ask.** The dialog shows the account, the repository, the author, the branch, the files, the
+   title and the whole text. Nothing has been sent until the person says yes. If `main` moves
+   meanwhile, the check runs again, and then it asks again.
+6. **Push** one new branch, never by force, and **open** the pull request. When none comes of it,
+   the branch is removed again, if it is still the one that was pushed.
+
+A cancel, a failure and the end of the app stop every program it started and delete the temporary
+folder.
+
+**Holds.** `HOLDS` in `publish/mod.rs` has a line for each folder of the flows repository: nothing,
+or the reason why it takes no new versions for now, which the app shows. One flow of a folder on
+hold holds the whole publish. Brain is on hold.
+
+**Afterwards** the same dialog shows the pull request (checks, review, merged) and, for each
+product, its staging and its production: the version in use is that of the newest deploy that
+worked, and the last deploy is named beside it. This comes from GitHub's deployments and from the
+report of the deploy run (`progress.ts`). A deploy of Lite ends once the gateway has read the new
+versions, so it can take a while, and is "still deploying" until then. What GitHub does not say is
+"not known", with the reason. While the dialog is open it asks every minute, or every 20 seconds
+during a deploy, and stops when nothing more will change.
+
+The tests publish to bare repositories in a folder, with a made-up `gh` and a made-up check
+(`src-tauri/tests/publish`). They never reach GitHub.
 
 ## Across sources
 
@@ -589,8 +635,8 @@ by tests with made-up flows.
    differences; replay across two versions; choose the engine version.
 4. **Versions:** history, graph and JSON diff between any two versions and against shipped,
    required bump with reasons, changelog, rollback, runs per version, product release matrix.
-5. **Publish:** branch, tests, PR with diff and report; caller range updates; installers for
-   macOS and Windows built in CI.
+5. **Publish:** the flows repository's checks, a PR there, and where each version is in use; caller
+   range updates; installers for macOS and Windows built in CI.
 6. **Across sources:** workspace index, cross-source search, where-used, tier view.
 7. **Lite source:** pack adapter, catalog, offline workerd runner, publish to the flows repository.
 8. **Brain source:** Elsa adapter, checks, versions and CLI (built); then the client for Tamma's

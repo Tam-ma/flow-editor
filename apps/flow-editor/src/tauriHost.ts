@@ -11,6 +11,7 @@ import type {
 } from "@flow-editor/runner";
 import {
   type CheckoutOf,
+  type DeployAnswer,
   type FlowVersionFile,
   type Host,
   HostError,
@@ -19,6 +20,10 @@ import {
   type Listing,
   type OpenedFile,
   type Panels,
+  type PublishHost,
+  type PublishInfo,
+  type PublishRequest,
+  type PublishState,
   type Settings,
   settingsOf,
   type WriteMode,
@@ -53,10 +58,25 @@ const runner: RunnerHost = {
   stopRun: (run: number) => call<void>("run_stop", { run }),
 };
 
+/** Publishing, which the host does step by step (src-tauri/src/publish). */
+const publisher: PublishHost = {
+  info: () => call<PublishInfo>("publish_info"),
+  start: (checkout: string, request: PublishRequest) =>
+    call<number>("publish_start", { checkout, request }),
+  read: (job: number) => call<PublishState>("publish_read", { job }),
+  confirm: (job: number, commit: string) => call<void>("publish_confirm", { job, commit }),
+  cancel: (job: number) => call<void>("publish_cancel", { job }),
+  progress: (folder: string, id: string, version: string) =>
+    call<unknown>("publish_progress", { folder, id, version }),
+  deploy: (commit: string) => call<DeployAnswer>("publish_deploy", { commit }),
+  openPull: (number: number) => call<void>("publish_open", { number }),
+};
+
 /** The host inside the app: every call is a Rust command (src-tauri/src/lib.rs). */
 export class TauriHost implements Host {
   readonly kind = "tauri" as const;
   readonly runner = runner;
+  readonly publisher = publisher;
 
   /** Tells the host the window is drawn, which the installer check in CI waits for. */
   ready(): Promise<void> {

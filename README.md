@@ -4,7 +4,7 @@ An owner-only desktop app (macOS and Windows) for editing and testing every Tamm
 
 | Source      | What it edits                                       | Lives in                         | Runs against                                                                 | Publishes to            |
 | ----------- | --------------------------------------------------- | -------------------------------- | ---------------------------------------------------------------------------- | ----------------------- |
-| **Desktop** | Tamma Desktop's local flows (shared and not shared) | `Tam-ma/tamma-desktop`           | Desktop's headless runner (#963): dry run, sandbox, replay                   | a PR in `tamma-desktop` |
+| **Desktop** | Tamma Desktop's local flows (shared and not shared) | `Tam-ma/tamma-desktop`           | Desktop's headless runner (#963): dry run, sandbox, replay                   | a PR in the flows repo  |
 | **Lite**    | Lite tier playbooks (pack JSON)                     | `Tam-ma/tamma-brain`             | tamma-brain's offline workerd test path (never Cloudflare)                   | a PR in the flows repo  |
 | **Brain**   | Full-mode Elsa workflows (Desktop pool)             | `Tam-ma/tamma` `apps/tamma-elsa` | Tamma's headless runner, in memory, no Docker (never live cells)             | a PR in the flows repo  |
 
@@ -93,6 +93,12 @@ A version that is on the checkout's `origin/main` is published, and never change
 read-only and offers **New version**, with the smallest version its changes allow. When git cannot
 say what is published, the app says so and asks before each save over an existing file. It reads
 what git fetched last; it does not fetch. See [docs/DESIGN.md](docs/DESIGN.md#the-flows-checkout).
+
+**Publish** opens a pull request in the flows repository with the open version, and later shows where
+it is in use. It runs that repository's checks first, then shows all that it would send and asks.
+It needs git, the GitHub CLI (`gh`, signed in), Python 3.10 or newer and Node; also Rust for Lite
+and the .NET SDK for Brain; and the checkout of the product. Brain flows are on hold for now. See
+[docs/DESIGN.md](docs/DESIGN.md#publish).
 
 Definitions are checked against the schemas and the action catalog of the product checkout, read by
 fixed name. A file the checkout does not have is replaced by the bundled copy, and

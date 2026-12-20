@@ -2,7 +2,7 @@
 //! The host only asks, through the person's `gh`. The page says what the answers mean.
 
 use super::shell::{End, Said, Shell, LONG, SHORT};
-use super::tools::{Finder, Need, Tools};
+use super::tools::{Finder, Need};
 use super::{blocking, branch_of, HOLDS};
 use crate::flows::{self, ErrorKind, HostError, LIMIT};
 use crate::layout::is_flow_id;

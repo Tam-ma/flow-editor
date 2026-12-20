@@ -70,6 +70,7 @@ impl Need {
 
     /// What it is asked before it counts, and whether the answer will do. The first Python on a
     /// computer is often an old one, or only offers to install one.
+    #[allow(clippy::type_complexity)]
     fn asked(self) -> Option<(&'static [&'static str], fn(&str) -> bool)> {
         match self {
             Need::Python => Some((

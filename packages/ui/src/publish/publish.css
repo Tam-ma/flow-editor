@@ -1,0 +1,187 @@
+.dialog.publish {
+  width: min(720px, calc(100vw - 48px));
+  max-height: calc(100vh - 48px);
+  overflow: auto;
+}
+
+.dialog.publish:focus {
+  outline: none;
+}
+
+.dialog.publish h2 {
+  overflow-wrap: anywhere;
+}
+
+.publish-part,
+.publish-progress {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.dialog.publish label:not(.check) {
+  display: grid;
+  gap: 4px;
+}
+
+.dialog.publish textarea,
+.dialog.publish input:not([type="checkbox"]) {
+  width: 100%;
+  font: inherit;
+  font-weight: 400;
+  resize: vertical;
+}
+
+.dialog.publish ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+}
+
+.banner-note {
+  border-radius: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+}
+
+.banner-note.warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.publish-others {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 12px;
+  margin: 0;
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.publish-others legend {
+  font-weight: 600;
+  font-size: 12px;
+}
+
+.publish-other {
+  display: grid;
+  gap: 6px;
+}
+
+.publish-other .check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
+.publish-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 4px;
+}
+
+.publish-steps li::before {
+  display: inline-block;
+  width: 20px;
+  content: "○";
+  color: var(--muted);
+}
+
+.publish-steps li[data-is="later"] {
+  color: var(--muted);
+}
+
+.publish-steps li[data-is="now"] {
+  font-weight: 600;
+}
+
+.publish-steps li[data-is="now"]::before {
+  content: "●";
+  color: var(--accent);
+}
+
+.publish-steps li[data-is="done"]::before {
+  content: "✓";
+  color: var(--ok);
+}
+
+.dialog.publish .said {
+  min-height: 1.4em;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.publish-plan {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 14px;
+  margin: 0;
+}
+
+.publish-plan dt {
+  color: var(--muted);
+}
+
+.publish-plan dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.publish-plan dd code {
+  display: block;
+}
+
+.dialog.publish pre {
+  margin: 0;
+  max-height: 220px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--mono);
+  font-size: 12px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px;
+}
+
+.publish-checks li[data-status="failed"] {
+  color: var(--danger);
+}
+
+.publish-where {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.publish-where th,
+.publish-where td {
+  text-align: left;
+  vertical-align: top;
+  padding: 8px;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.publish-where td[data-at="active"] strong {
+  color: var(--ok);
+}
+
+.publish-where td[data-at="failed"] strong {
+  color: var(--danger);
+}
+
+.publish-where td[data-at="deploying"] strong {
+  color: var(--accent);
+}
+
+.publish-where td[data-at="unknown"] strong {
+  color: var(--warn);
+}

@@ -37,6 +37,8 @@ import {
   type WriteMode,
 } from "./host.ts";
 import { isShortcut } from "./keys.ts";
+import { PublishDialog, publishLabel } from "./publish/PublishDialog.tsx";
+import { PublishSession, usePublishJob } from "./publish/session.ts";
 import { RunMarksContext, SimulatedBadge } from "./run/marks.tsx";
 import { RunPanel, runsAs } from "./run/RunPanel.tsx";
 import { RunSession } from "./run/session.ts";
@@ -359,7 +361,10 @@ export function App(props: {
 
   const error = useCallback((text: string) => setNote({ kind: "error", text }), []);
 
-  const asking = question !== null || dupOpen;
+  const [publisher] = useState(() => new PublishSession(host.publisher));
+  const publishJob = usePublishJob(publisher);
+  const [publishing, setPublishing] = useState(false);
+  const asking = question !== null || dupOpen || publishing;
   useFocusBack(asking, "main");
   const askSeq = useRef(0);
   const ask = useCallback(
@@ -1282,6 +1287,24 @@ export function App(props: {
       : entry?.versions.some((v) => v.version === version)
         ? "here"
         : null;
+  // Only a file of the flows checkout goes to the flows repository.
+  const toPublish =
+    open && entry?.folder && !isNew && contract && listing && state
+      ? {
+          from: {
+            source,
+            contract,
+            listing,
+            unsaved: (path: string) => sessions.current.get(path)?.store.getState().dirty ?? false,
+          },
+          open: {
+            folder: entry.folder,
+            id: open.flowId,
+            version: open.version,
+            published: state.published === true,
+          },
+        }
+      : null;
   const target = open ? saveTarget(open) : null;
   const saveLabel = !target?.moved
     ? "Save"
@@ -1338,6 +1361,8 @@ export function App(props: {
           onImport={() => void doImport()}
           onExport={() => void doExport()}
           onDuplicate={() => setDupOpen(true)}
+          {...(toPublish || publishJob ? { onPublish: () => setPublishing(true) } : {})}
+          publishLabel={publishLabel(publishJob, toPublish?.open.published ?? false)}
           canImport={!!checkout && !switching}
           engines={engines}
           engine={engine}
@@ -1540,6 +1565,14 @@ export function App(props: {
             if (!why) setDupOpen(false);
             return why;
           }}
+        />
+      ) : null}
+      {publishing ? (
+        <PublishDialog
+          host={host}
+          session={publisher}
+          target={toPublish}
+          onClose={() => setPublishing(false)}
         />
       ) : null}
       {question ? <QuestionDialog key={question.id} question={question} /> : null}

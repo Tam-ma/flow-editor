@@ -34,6 +34,9 @@ export function TopBar(props: {
   onImport: () => void;
   onExport: () => void;
   onDuplicate: () => void;
+  /** Opens the publish dialog; none for a file that is not in the flows checkout. */
+  onPublish?: () => void;
+  publishLabel: string;
   canImport: boolean;
   engines: { version: number; note: string }[];
   engine: number;
@@ -94,6 +97,15 @@ export function TopBar(props: {
           title={`Duplicate this ${props.duplicates}`}
         >
           Duplicate…
+        </button>
+        <button
+          type="button"
+          onClick={props.onPublish}
+          disabled={!props.onPublish}
+          title="Publish this version, or see where it is"
+          data-testid="publish-open"
+        >
+          {props.publishLabel}
         </button>
         <span className="sep" />
         {props.store ? (
