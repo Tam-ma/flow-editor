@@ -788,7 +788,7 @@ export const SCENES: Scene[] = [
         host.next.folder = "/memory/tamma-desktop";
       });
       await changeFolder(page, "product");
-      await expect(page.getByTestId("note")).toContainText("permission denied");
+      await expect(page.getByTestId("list-error")).toContainText("permission denied");
     },
   },
   {

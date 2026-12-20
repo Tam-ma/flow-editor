@@ -132,7 +132,7 @@ function StepIssues(props: { issues: LocatedIssue[] }) {
     <ul className="step-issues">
       {props.issues.map((i) => (
         <li key={`${i.code}:${i.pointer ?? ""}:${i.message}`} className={i.severity}>
-          <strong className="what" title={i.code}>
+          <strong className="what">
             {issueWords(i)}
           </strong>{" "}
           {i.message}

@@ -41,7 +41,18 @@ function OwnCopies(props: {
           : props.noFolder
             ? `No ${name} folder is chosen, so the open flow is checked by the editor's own copy of:`
             : lacks.length
-              ? `The ${name} folder does not have ${lacks.join(" or ")}, so the open flow is checked by the editor's own copy of:`
+              ? (
+                  <>
+                    The {name} folder does not have{" "}
+                    {lacks.map((f, i) => (
+                      <span key={f}>
+                        {i ? " or " : null}
+                        <code>{f}</code>
+                      </span>
+                    ))}
+                    , so the open flow is checked by the editor's own copy of:
+                  </>
+                )
               : `The ${name} folder lacks a file these go with, so the open flow is checked by the editor's own copy of:`}
       </p>
       <ul>

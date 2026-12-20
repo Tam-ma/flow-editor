@@ -490,7 +490,7 @@ describe("the fields of a Brain flow", () => {
     const { now } = show(brainFlow, "WriteDocs");
     const at = () => field("Task").closest<HTMLElement>(".field")!;
     expect(at().textContent).toContain("The text is not JSON.");
-    expect(at().textContent).toContain("The catalog does not say what this JSON holds");
+    expect(at().textContent).toContain("Nothing says what this JSON holds");
     set("Task", '{"a": 1}');
     expect(at().textContent).not.toContain("The text is not JSON.");
     expect(activity(now(), "WriteDocs").taskJson.expression.value).toBe('{"a": 1}');

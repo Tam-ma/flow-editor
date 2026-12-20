@@ -1119,7 +1119,7 @@ function LogRow(props: { entry: LogEntry }) {
         <li>
           <details>
             <summary>
-              <span className="mono">{e.type}</span>{" "}
+              <code className="mono">{e.type}</code>{" "}
               <span className="muted">{about.join(" · ")}</span>
               {e.known ? null : <span className="tag new">unknown type</span>}
               {e.type === "stub.undeclared" ? (
