@@ -132,6 +132,19 @@ describe("the fields of an action's inputs", () => {
     expect(defaultParams(action({ inputs }))).toEqual({ depth: 2, mode: "fast", dry: false });
   });
 
+  it("start at 0 where a number may be, whatever the smallest one is", () => {
+    const inputs = {
+      required: ["a", "b", "c", "d"],
+      properties: {
+        a: { type: "integer", format: "int32" },
+        b: { type: "integer", format: "uint8", minimum: 2 },
+        c: { type: "integer", maximum: -3 },
+        d: { type: "integer", minimum: -5 },
+      },
+    };
+    expect(defaultParams(action({ inputs }))).toEqual({ a: 0, b: 2, c: -3, d: 0 });
+  });
+
   it("are none when the inputs have none", () => {
     expect(inputFields({ type: "object" })).toEqual({ properties: {}, required: [] });
     expect(inputFields(undefined)).toEqual({ properties: {}, required: [] });
