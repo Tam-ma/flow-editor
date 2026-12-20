@@ -128,6 +128,15 @@ describe("the inspector of a Brain flow", () => {
     expect(textOf(screen.getByTestId("loosened-retriesJson"))).toContain("compile");
   });
 
+  it("says in words which numbers outside its bound mean something else", () => {
+    setup("Begin");
+    const said = (name: string) =>
+      textOf(screen.getByLabelText(name).closest(".field")!.querySelector(".field-hint"));
+    expect(said("maxProbes")).toBe("below 0 means the default");
+    expect(said("waitSeconds")).toBe("0 or less means no timeout");
+    expect(said("maxSteps")).toBe("");
+  });
+
   it("shows another kind of expression as it is", () => {
     const text = read("flows/sample-build/1.1.0.json").replace(
       '"type": "Literal",\n            "value": "docs"',
