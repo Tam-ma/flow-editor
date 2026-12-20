@@ -422,15 +422,15 @@ version, and the release manifests as they are in the working tree.
 **Brain contract:** see [contracts/brain.md](contracts/brain.md). A flow is an Elsa workflow definition,
 one file per version. The schema and the activity catalog come from the product checkout, and the
 flows from a flows folder; the two are separate inputs everywhere. The copies in
-`packages/source-brain/contract` are pinned to tamma `569ace21`, with every activity that only one
+`packages/source-brain/contract` are pinned to tamma `a11ddeba`, with every activity that only one
 real flow uses left out.
 
 - **Editing:** like a Lite document, a Brain document remembers its text, and a write changes only what
   was edited.
 - **Version rules** are Tamma's own, through `checkVersion`, `readsVersion` and `requiredBump`. What is
-  published is an input: the files at a git revision, Tamma's lock, or both, each checked on its own.
-- **Brain is off in the sidebar** until the app part is built. The inspector prints an action's level
-  and whether it changes things; Brain has neither, so it must learn to leave them out first.
+  published is an input: the files at a git revision.
+- **In the app** the host, the source table and the store take Brain's flows and its `tamma` checkout
+  like the other sources'. **It is off in the sidebar** until the window's own part is merged.
 
 **What Brain added to core**, all of it optional:
 
@@ -485,7 +485,7 @@ pack. These flags are Lite-only, or mean something else for it:
 `--source brain` takes flow files, or the whole flows folder. Its flags are `--flows <folder>`,
 `--checkout <tamma>`, `--base <rev>`, `--tamma-check` and `--dotnet <path>`:
 [contracts/brain.md](contracts/brain.md#command-line) describes them. `--tamma-check` runs Tamma's
-own .NET tests, and a run that did not check everything is an error, never a pass.
+own .NET tests on the flows folder, and a run that did not check everything is an error, never a pass.
 
 ## Publish
 
