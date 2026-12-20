@@ -243,8 +243,7 @@ export const liteVersions: SourceVersions<LitePack> = {
   },
   nextVersion: nextLiteVersion,
   stamp: (content, options) => settlePack(liteVersions, content, { ...options, fresh: true }),
-  raise: (doc, { files, catalog, taken }) =>
-    settlePack(liteVersions, doc, { files, catalog, ...(taken ? { taken } : {}), fresh: false }),
+  raise: (doc, options) => settlePack(liteVersions, doc, { ...options, fresh: false }),
   amend(doc, options) {
     const settled = settlePack(liteVersions, doc, { ...options, fresh: false });
     if (!settled) throw new Error("a pack with a note is always settled");

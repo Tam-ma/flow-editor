@@ -28,8 +28,12 @@ export interface HistoryRow {
   rollbackOf?: string;
   /** The versions of the files that hold it: more than one for a flow a pack left as it was. */
   files: string[];
+  /** Those files themselves, or the open text; the first one has the content of this row. */
+  held: readonly VersionFile[];
   /** The version before it. */
   before?: string;
+  /** The file of that version. */
+  beforeFile?: VersionFile;
   /** How far its number went from there. */
   took?: Bump;
   /** How far it had to, and why; left out when one of the two cannot be read. */
@@ -123,6 +127,7 @@ export function historyOf<Doc>(
       published: file.published,
       state: doc === null ? "unreadable" : "here",
       files: [],
+      held: [],
       ...(file.unsaved ? { unsaved: true } : {}),
       ...(first && doc !== null ? { reused: first.files[0]?.version ?? name } : {}),
     };
@@ -140,6 +145,7 @@ export function historyOf<Doc>(
   const fill = (g: Group<Doc>, before: Group<Doc> | undefined) => {
     const { row } = g;
     row.files = g.files.filter((f) => !f.unsaved).map((f) => f.version);
+    row.held = g.files;
     row.published = anyPublished(g.files);
     if (g.files.every((f) => f.away)) row.away = true;
     if (g.files.some((f) => f.differs)) row.differs = true;
@@ -151,6 +157,7 @@ export function historyOf<Doc>(
     }
     if (!before) return;
     row.before = before.version;
+    row.beforeFile = before.files[0] as VersionFile;
     row.took = bumpTaken(before.version, g.version);
     if (g.doc === null || before.doc === null) return;
     const earlier = docs.slice(0, placeOf.get(before.doc));

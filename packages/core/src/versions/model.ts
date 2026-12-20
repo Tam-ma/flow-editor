@@ -100,6 +100,11 @@ export interface AmongVersions<Doc> {
   taken?: readonly string[];
 }
 
+export interface RaiseOptions<Doc> extends AmongVersions<Doc> {
+  /** It becomes a version of its own, after every one there is, whatever version it has now. */
+  next?: boolean;
+}
+
 export interface StampOptions<Doc> extends AmongVersions<Doc> {
   note: string;
   /** Set for a rollback: the version whose content this is. */
@@ -184,7 +189,7 @@ export interface SourceVersions<Doc = unknown> {
    * `doc`, a version that may still change, with the smallest versions that are enough; null when
    * it has them. Its own file is not among `files`.
    */
-  raise(doc: Doc, options: AmongVersions<Doc>): Stamped<Doc> | null;
+  raise(doc: Doc, options: RaiseOptions<Doc>): Stamped<Doc> | null;
   /**
    * For a file whose flows call each other: `doc`, a version that may still change, after an edit
    * of one of its calls, with the versions and notes that its flows have to have for it.

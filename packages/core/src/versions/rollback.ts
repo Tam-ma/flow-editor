@@ -7,6 +7,7 @@ import {
   bumpCovers,
   largerBump,
   newestFile,
+  type RaiseOptions,
   type SourceVersions,
   type Stamped,
   type VersionFile,
@@ -75,9 +76,9 @@ export function versionFor<Doc>(
 export function neededVersion<Doc>(
   versions: Rules<Doc> & Pick<SourceVersions<Doc>, "versionOf">,
   doc: Doc,
-  options: AmongVersions<Doc>,
+  options: RaiseOptions<Doc>,
 ): VersionStep | null {
-  const { files, catalog } = options;
+  const { files, catalog, next = false } = options;
   const saved = files.filter((f) => !f.unsaved);
   const taken = new Set([...files.map((f) => f.version), ...(options.taken ?? [])]);
   const top = newestFile(versions, saved, (f) => f.published === true);
@@ -112,15 +113,17 @@ export function neededVersion<Doc>(
     );
   const now = versions.versionOf(doc);
   const reads = now !== undefined && versions.reads(now);
-  if (reads && !taken.has(now) && !short(now)) return null;
+  if (!next && reads && !taken.has(now) && !short(now)) return null;
 
   let version = now;
   let why: { bump: Bump; reasons: string[] } = { bump: "none", reasons: [] };
-  const from = reads ? short(now) : (top ?? newestFile(versions, saved));
+  const last = newestFile(versions, saved);
+  const from = next ? last : reads ? short(now) : (top ?? last);
   if (from) {
     why = needFrom(from);
-    version = versions.nextVersion(from.version, why.bump, []) ?? undefined;
+    version = versions.nextVersion(from.version, why.bump, next ? [...taken] : []) ?? undefined;
   } else if (!reads) return null;
+  else if (next) version = versions.nextVersion(now, "patch", [...taken]) ?? undefined;
   for (;;) {
     if (version === undefined) throw new Error(`there is no version after ${from?.version ?? now}`);
     const base = short(version);

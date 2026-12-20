@@ -6,11 +6,11 @@
  */
 import {
   type ActionCatalog,
-  type AmongVersions,
   adoptSource,
   type Bump,
   cloneTracked,
   neededVersion,
+  type RaiseOptions,
   type SourceVersions,
   type Stamped,
   type VersionFile,
@@ -34,7 +34,7 @@ type Json = Record<string, unknown>;
 
 const RANK: Record<Bump, number> = { none: 0, patch: 1, minor: 2, major: 3 };
 
-export interface SettleOptions extends AmongVersions<LitePack> {
+export interface SettleOptions extends RaiseOptions<LitePack> {
   /** A new version: each playbook that changed gets one. Otherwise one that is enough stays. */
   fresh: boolean;
   /** Puts in what a new version needs, with this note where a playbook changed. */

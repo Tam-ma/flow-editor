@@ -97,6 +97,15 @@ describe("the version an edited text needs", () => {
     expect(need(toy("x", "1.1.0", [step("a")]), [v10, v11], ["2.0.0"])?.version).toBe("2.0.1");
   });
 
+  it("is after every version there is for one that becomes the next", () => {
+    const draft = file(toy("x", "1.3.0", v11.doc?.steps), { published: false });
+    const next = (doc: ToyFlow) =>
+      neededVersion(toyVersions, doc, { files: [v10, v11, draft], catalog, next: true })?.version;
+    expect(next(v10.doc!)).toBe("2.0.0");
+    expect(next(v11.doc!)).toBe("1.3.1");
+    expect(next(toy("x", "9.0.0", v11.doc?.steps))).toBe("1.3.1");
+  });
+
   it("counts from an unpublished version before it as well", () => {
     const draft = file(toy("x", "1.2.0", [...(v11.doc?.steps ?? []), step("d")]), {
       published: false,
