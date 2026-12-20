@@ -26,25 +26,30 @@ def fail(message, code=1):
 if args[:2] == ["api", "user"]:
     if (home / "signed-out").exists():
         fail("To get started with GitHub CLI, please run:  gh auth login", 4)
-    print("someone")
+    print(read("login", "someone"))
 elif args[:2] == ["api", REPO]:
     print(json.dumps(read("repo", {"name": "Tam-ma/flows", "push": True})))
 elif args[0] == "api" and args[1].startswith(REPO + "/pulls?"):
     if (home / "no-answer").exists():
         fail("connection reset")
-    print(json.dumps(read("pulls", [])))
+    only = [{"number": p["number"], "html_url": p["html_url"], "head": p["head"]["sha"]} for p in read("pulls", [])]
+    print(json.dumps(only))
 elif args[:4] == ["api", "--method", "POST", REPO + "/pulls"]:
     body = json.loads(Path(args[args.index("--input") + 1]).read_text("utf-8"))
     (home / "opened").write_text(json.dumps(body), "utf-8")
-    pull = {"number": 7, "html_url": "https://github.com/Tam-ma/flows/pull/7", "state": "open"}
+    pull = {"number": 7, "html_url": "https://github.com/Tam-ma/flows/pull/7", "head": {"sha": body["head"]}}
     if (home / "refuses").exists():
         fail("gh: Validation Failed (HTTP 422)")
     if (home / "loses-answer").exists():
+        hub = home.parent / "hub/Tam-ma/flows.git"
+        sha = subprocess.run(["git", "-C", str(hub), "rev-parse", body["head"]], capture_output=True, check=True)
+        pull["head"]["sha"] = sha.stdout.decode().strip()
         (home / "pulls").write_text(json.dumps([pull]), "utf-8")
         fail("connection reset")
     print(json.dumps(pull))
 elif args[:2] == ["api", "graphql"]:
-    print((home / "graphql").read_text("utf-8"))
+    none = {"nodes": [], "pageInfo": {"hasNextPage": False, "endCursor": None}}
+    print(json.dumps(read("graphql", {"data": {"repository": {"open": none}}})))
 elif args[0] == "api" and "/actions/workflows/deploy.yml/runs?" in args[1]:
     print(json.dumps(read("runs", {"workflow_runs": []})))
 elif args[:2] == ["run", "download"]:

@@ -1,13 +1,17 @@
 """A stand-in for the flows repository's tools/check.py: the same options and report, and made-up rules.
 
 A new file that says REFUSE has a problem; one that says PRODUCT fails the product's checks, PARTIAL makes the
-report partial, SLOW takes a minute, and EXTRA writes a file nobody chose.
+report partial, SLOW takes a minute, EXTRA writes a file nobody chose, OTHERBYTES is reported as if it had other
+contents, and OTHERCOMMIT as checked with another commit of the product. Like the real one, it clones the product
+from the folder it is given, and checks out the commits by itself.
 """
 import argparse
+import hashlib
 import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -18,8 +22,13 @@ a = ap.parse_args()
 root = Path(__file__).resolve().parent.parent
 
 
-def git(*args):
-    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, check=True).stdout.decode()
+def git(*args, at=root):
+    return subprocess.run(["git", "-C", str(at), *args], capture_output=True, check=True).stdout.decode()
+
+
+def sha(file):
+    data = file.read_bytes()
+    return hashlib.sha256(data + (b" " if b"OTHERBYTES" in data else b"")).hexdigest()
 
 
 published = git("ls-tree", "-r", "--name-only", "refs/remotes/origin/main").split()
@@ -31,12 +40,13 @@ for path in git("ls-files", "-co", "--exclude-standard").split():
     text = (root / path).read_text("utf-8")
     new = path not in published
     flows.append({"source": source, "id": flow, "version": name[:-5], "path": path,
-                  "state": "new" if new else "published", "sha256": ""})
+                  "state": "new" if new else "published", "sha256": sha(root / path)})
     if new:
         texts += text
         if "REFUSE" in text:
             problems.append(f"{path}: refused, on purpose")
 tooling = dict(t.partition("=")[::2] for t in a.tooling)
+layout = json.loads((root / "flows.json").read_text("utf-8"))
 changed = {f["source"] for f in flows if f["state"] == "new"}
 checks = []
 for source in sorted(changed & {"brain", "lite"}):
@@ -45,9 +55,20 @@ for source in sorted(changed & {"brain", "lite"}):
         child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
         (Path(os.environ["TMPDIR" if os.name != "nt" else "TEMP"]) / "child").write_text(str(child.pid))
         time.sleep(60)
-    status = "not_run" if source not in tooling else "failed" if "PRODUCT" in texts else "passed"
-    checks.append({"source": source, "repository": f"Tam-ma/{source}", "product": "main", "commit": "0" * 40,
-                   "status": status})
+    print("fatal: https://someone:hunter2@example.invalid/x was not read", file=sys.stderr)
+    tool = layout["sources"][source]["tooling"]
+    todo = [("released", tool["released"])]
+    if source in tooling:
+        todo.append(("main", git("rev-parse", "refs/remotes/origin/main", at=tooling[source]).strip()))
+    for product, commit in todo:
+        status = "not_run"
+        if source in tooling:
+            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+                git("clone", "-q", "--no-checkout", tooling[source], tmp + "/product")
+                git("checkout", "-q", "--detach", commit, at=tmp + "/product")
+            status = "failed" if "PRODUCT" in texts else "passed"
+        checks.append({"source": source, "repository": tool["repository"], "product": product,
+                       "commit": "0" * 40 if "OTHERCOMMIT" in texts else commit, "status": status})
 if "EXTRA" in texts:
     (root / "extra.txt").write_text("x")
 ok = not problems and all(c["status"] == "passed" for c in checks)
