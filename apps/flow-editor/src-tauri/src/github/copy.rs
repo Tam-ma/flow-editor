@@ -409,6 +409,20 @@ pub fn helper_answer(asked: &str, url: &str, token: Option<&str>) -> Option<Stri
     fits.then(|| format!("username=x-access-token\npassword={token}\n"))
 }
 
+/// The token the helper gives: the keychain's. A debug build, and only a debug build, takes
+/// [`TEST_TOKEN`] from its environment instead, for the tests that start the real program as
+/// git would; a release build never reads it.
+fn helper_token() -> Option<String> {
+    #[cfg(debug_assertions)]
+    if let Some(t) = std::env::var_os(TEST_TOKEN) {
+        return t.into_string().ok();
+    }
+    System.get().ok().flatten().map(|t| t.reveal().to_owned())
+}
+
+/// See [`helper_token`]: read in debug builds alone.
+pub const TEST_TOKEN: &str = "FLOW_EDITOR_HELPER_TEST_TOKEN";
+
 /// Runs as git's credential helper: answers `get` from the keychain, and nothing else. What it is
 /// asked is on stdin; it writes the token only to git, on stdout.
 pub fn run_helper(op: Option<&str>, url: &str) -> i32 {
@@ -424,8 +438,8 @@ pub fn run_helper(op: Option<&str>, url: &str) -> i32 {
     {
         return 1;
     }
-    let token = System.get().ok().flatten();
-    match helper_answer(&asked, url, token.as_ref().map(|t| t.reveal())) {
+    let token = helper_token();
+    match helper_answer(&asked, url, token.as_deref()) {
         Some(answer) => i32::from(std::io::stdout().write_all(answer.as_bytes()).is_err()),
         None => 0,
     }
