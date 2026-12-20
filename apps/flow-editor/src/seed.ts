@@ -31,6 +31,7 @@ const LAYOUT = {
  */
 export function seededHost(): MemoryHost {
   return new MemoryHost({
+    stepMs: 80,
     settings: { flows: MEMORY_FLOWS, checkouts: { desktop: MEMORY_CHECKOUT } },
     files: {
       [`${MEMORY_FLOWS}/flows.json`]: `${JSON.stringify(LAYOUT, null, 2)}\n`,

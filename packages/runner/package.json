@@ -1,0 +1,14 @@
+{
+  "name": "@flow-editor/runner",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./simulated": "./src/simulated.ts"
+  },
+  "dependencies": {
+    "@flow-editor/core": "workspace:*",
+    "@flow-editor/source-desktop": "workspace:*"
+  }
+}

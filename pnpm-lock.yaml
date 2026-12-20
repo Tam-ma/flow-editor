@@ -29,6 +29,9 @@ importers:
       '@flow-editor/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@flow-editor/runner':
+        specifier: workspace:*
+        version: link:../../packages/runner
       '@flow-editor/ui':
         specifier: workspace:*
         version: link:../../packages/ui
@@ -98,6 +101,15 @@ importers:
         specifier: 8.20.0
         version: 8.20.0
 
+  packages/runner:
+    dependencies:
+      '@flow-editor/core':
+        specifier: workspace:*
+        version: link:../core
+      '@flow-editor/source-desktop':
+        specifier: workspace:*
+        version: link:../source-desktop
+
   packages/source-brain:
     dependencies:
       '@flow-editor/core':
@@ -139,6 +151,9 @@ importers:
       '@flow-editor/core':
         specifier: workspace:*
         version: link:../core
+      '@flow-editor/runner':
+        specifier: workspace:*
+        version: link:../runner
       '@flow-editor/source-brain':
         specifier: workspace:*
         version: link:../source-brain

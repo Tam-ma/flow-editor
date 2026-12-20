@@ -72,6 +72,8 @@ export function DiffGraph(props: {
               onSelect={props.onSelect}
               held={held}
               fit={fit}
+              // This view is of one pair: an edit of the open text does not move it.
+              flow={held}
             />
           </TipProvider>
         </div>

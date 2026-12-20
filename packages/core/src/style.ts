@@ -1,5 +1,5 @@
 import type { SourceAdapter } from "./model.ts";
-import { stableStringify } from "./validate.ts";
+import { canonicalSource } from "./source-text.ts";
 
 /** How a file is written: a byte-order mark and its line endings. */
 export interface TextStyle {
@@ -23,7 +23,7 @@ export function applyStyle(text: string, style: TextStyle): string {
  */
 export function writeLike<Doc>(original: string, doc: Doc, adapter: SourceAdapter<Doc>): string {
   const before = adapter.parse(original);
-  if (before.doc !== null && stableStringify(before.doc) === stableStringify(doc)) {
+  if (before.doc !== null && canonicalSource(before.doc) === canonicalSource(doc)) {
     return original;
   }
   return applyStyle(adapter.serialize(doc), styleOf(original));

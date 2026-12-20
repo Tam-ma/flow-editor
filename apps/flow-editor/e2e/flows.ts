@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { simulateRun } from "@flow-editor/runner/simulated";
 import { expect, type Page } from "@playwright/test";
 
 const CHECKOUT = "/memory/tamma-desktop";
@@ -131,4 +134,44 @@ export async function documentText(page: Page): Promise<string> {
 export async function stages(page: Page): Promise<Record<string, unknown>[]> {
   await page.getByTestId("tab-json").click();
   return JSON.parse(await documentText(page)).stages;
+}
+
+const review = readFileSync(
+  fileURLToPath(
+    new URL(
+      "../../../packages/source-desktop/fixtures/flows/sample.review/1.2.0.json",
+      import.meta.url,
+    ),
+  ),
+  "utf8",
+);
+
+/** The sample flow's next version: it wants more repositories before it goes on. */
+export const changedReview: { id: string; version: string } = JSON.parse(
+  review.replace('"1.2.0"', '"1.3.0"').replace("count > 0", "count > 5"),
+);
+
+/** A simulated run of the sample flow, as a recording. Its lines say that it is simulated. */
+export async function recordRun(): Promise<string> {
+  const lines: string[] = [];
+  await simulateRun({ mode: "sandbox", definition: review, emit: (l) => lines.push(l) }).done;
+  return lines.join("\n");
+}
+
+/** What the next picker of the runner answers. */
+export async function setNext(
+  page: Page,
+  next: { project?: string; recording?: { path: string; text: string } },
+) {
+  await page.evaluate((n) => {
+    const { __memoryHost: host } = window as unknown as {
+      __memoryHost: { runner: { next: object } };
+    };
+    Object.assign(host.runner.next, n);
+  }, next);
+}
+
+export async function openRunPanel(page: Page) {
+  await page.getByTestId("side-run").click();
+  await expect(page.getByTestId("run")).toBeVisible();
 }

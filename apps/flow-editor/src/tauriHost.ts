@@ -1,4 +1,14 @@
 import type { ContractFile, SourceId } from "@flow-editor/core";
+import type {
+  Order,
+  Picked,
+  PickedRecording,
+  RunnerHost,
+  RunnerStatus,
+  RunOutput,
+  RunRequest,
+  Started,
+} from "@flow-editor/runner";
 import {
   type CheckoutOf,
   type FlowVersionFile,
@@ -26,9 +36,27 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
   }
 }
 
+/** The sources' runners, which the host finds, starts and stops (src-tauri/src/runner.rs). */
+const runner: RunnerHost = {
+  runnerStatus: (source: SourceId) => call<RunnerStatus>("runner_status", { source }),
+  pickProject: () => call<Picked | null>("pick_project"),
+  pickRecording: () => call<PickedRecording | null>("pick_recording"),
+  saveStandIns: (suggestedName: string, text: string) =>
+    call<string | null>("save_stand_ins", { suggestedName, text }),
+  openStandIns: () => call<{ path: string; text: string } | null>("open_stand_ins"),
+  pickRunner: (source: SourceId) => call<boolean>("pick_runner", { source }),
+  forgetRunner: (source: SourceId) => call<void>("forget_runner", { source }),
+  reserveRun: () => call<number>("run_reserve"),
+  startRun: (run: number, request: RunRequest) => call<Started>("run_start", { run, request }),
+  readRun: (run: number) => call<RunOutput[]>("run_read", { run }),
+  sendOrder: (run: number, order: Order) => call<string>("run_order", { run, order }),
+  stopRun: (run: number) => call<void>("run_stop", { run }),
+};
+
 /** The host inside the app: every call is a Rust command (src-tauri/src/lib.rs). */
 export class TauriHost implements Host {
   readonly kind = "tauri" as const;
+  readonly runner = runner;
 
   /** Tells the host the window is drawn, which the installer check in CI waits for. */
   ready(): Promise<void> {
