@@ -139,7 +139,7 @@ const canTell = (feature: string) =>
 export function engineDoubt(catalog: ActionCatalog): string | undefined {
   const strange = Object.keys(catalog.engine?.features ?? {}).filter((f) => !canTell(f));
   if (!strange.length) return undefined;
-  return `the checkout's catalog lists engine features this editor does not know (${strange.sort().join(", ")}), so whether the flow says the engine it needs cannot be judged here: \`tamma flow check\` in that checkout decides`;
+  return `the Desktop folder lists engine features this editor does not know (${strange.sort().join(", ")}), so whether the flow says the engine it needs cannot be judged here: Desktop's own check of the flow decides`;
 }
 
 export function engineIssues(doc: object, catalog: ActionCatalog): Issue[] {

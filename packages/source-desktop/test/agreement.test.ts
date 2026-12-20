@@ -372,7 +372,7 @@ describe("the engine a flow needs", () => {
       expect.objectContaining({
         severity: "warning",
         pointer: "/requires/engine",
-        message: expect.stringMatching(new RegExp(`${name}.*tamma flow check`)),
+        message: expect.stringMatching(new RegExp(`${name}.*own check of the flow decides`)),
       }),
     ]);
     const [need] = of.adapter.versions!.head(flow as never, of.catalog)!.needs;

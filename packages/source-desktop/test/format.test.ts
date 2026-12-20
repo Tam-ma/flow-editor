@@ -17,7 +17,7 @@ function withFeatures(...more: string[]) {
 const ALL = ["branch", "loop", "wait", "gate", "call", "outcome"]
   .map((k) => `kind:${k}`)
   .concat(["role", "retry", "on", "next", "params", "limits"].map((f) => `field:${f}`));
-const REASON = /format 2.*this Desktop checkout.*format 1/;
+const REASON = /format 2.*this Desktop folder.*format 1/;
 
 const OFF: [what: string, files: Parameters<typeof checkout>[0]][] = [
   ["a catalog of format 1", {}],
@@ -184,7 +184,7 @@ describe("with format 2, and only branches of it", () => {
       ["a limit", () => ed.setField(branched, ["limits", "max_steps"], 3)],
       ["a parameter", () => ed.setField(branched, ["params", "x"], { type: "string" })],
     ];
-    for (const [what, edit] of edits) expect(edit, what).toThrow(/Desktop checkout/);
+    for (const [what, edit] of edits) expect(edit, what).toThrow(/Desktop folder/);
   });
   const titled = structuredClone(branched);
   titled.stages[0]!.title = "Look";
@@ -221,7 +221,7 @@ describe("with format 2, and only branches of it", () => {
         code: "format",
         severity: "warning",
         pointer: "/stages/0/retry",
-        message: expect.stringContaining("tamma flow check"),
+        message: expect.stringContaining("Desktop's own check of the flow decides"),
       }),
     );
   });

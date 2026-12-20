@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { type DesktopDoc, desktopContract } from "../src/index.ts";
 import { catalog, checkout, flow } from "./desktop/catalog.ts";
 
-const REASON = /format 2.*this Desktop checkout.*format 1/;
+const REASON = /format 2.*this Desktop folder.*format 1/;
 const { adapter, catalog: read } = desktopContract(checkout());
 const ed = adapter.editor!;
 const versions = adapter.versions!;

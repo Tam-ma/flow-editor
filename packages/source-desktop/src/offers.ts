@@ -17,9 +17,9 @@ const obj = (v: unknown): Json | undefined =>
   v && typeof v === "object" && !Array.isArray(v) ? (v as Json) : undefined;
 
 /** Why nothing of format 2 can be used, when the open checkout does not offer it. */
-export const NO_FORMAT_2 = "it needs flow format 2, and this Desktop checkout offers only format 1";
-const NO_FEATURE = "the engine of this Desktop checkout does not list it";
-const NOT_IN_FORMAT = "the flow format of this Desktop checkout does not have it";
+export const NO_FORMAT_2 = "it needs flow format 2, and this Desktop folder offers only format 1";
+const NO_FEATURE = "the engine of this Desktop folder does not list it";
+const NOT_IN_FORMAT = "the flow format of this Desktop folder does not have it";
 
 /** Flow-level fields only format 2 has. */
 export const V2_FLOW_FIELDS = ["params", "limits", "changelog"] as const;
@@ -170,7 +170,7 @@ export function fieldIssues(doc: DesktopDoc, offers: Offers): Issue[] {
     .map((u) => ({
       code: "format",
       severity: "warning",
-      message: `${u.step === undefined ? "the flow" : `step ${u.step}`} uses ${u.what}, but ${u.why}: \`tamma flow check\` in that checkout decides`,
+      message: `${u.step === undefined ? "the flow" : `step ${u.step}`} uses ${u.what}, but ${u.why}: Desktop's own check of the flow decides`,
       pointer: u.pointer,
       ...(u.step === undefined ? {} : { nodeId: u.step }),
     }));
