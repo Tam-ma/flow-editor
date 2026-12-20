@@ -153,3 +153,26 @@ pub fn is_flow_id(s: &str) -> bool {
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
     }) && !reserved(s)
 }
+
+/// An id of a Desktop flow. Its schema's own pattern, `^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$`, also
+/// takes `--` and a `-` at the end of a word. One with no dot, which Desktop does not load, is still
+/// read, so that the editor can say so.
+pub fn is_desktop_id(s: &str) -> bool {
+    let of_schema = s.contains('.')
+        && s.split('.').all(|word| {
+            word.starts_with(|c: char| c.is_ascii_lowercase())
+                && word
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        })
+        && !reserved(s);
+    of_schema || is_flow_id(s)
+}
+
+/// A flow id of a folder of the flows checkout: Desktop's are in `local` and `shared`.
+pub fn is_id_in(folder: &str, id: &str) -> bool {
+    match folder {
+        "local" | "shared" => is_desktop_id(id),
+        _ => is_flow_id(id),
+    }
+}

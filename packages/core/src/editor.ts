@@ -1,6 +1,6 @@
 import type { ValueControl } from "./fields.ts";
 import { floorOn } from "./floors.ts";
-import { pointerSegments } from "./locate.ts";
+import { joinPointer, pointerSegments } from "./locate.ts";
 import type {
   ActionCatalog,
   CatalogAction,
@@ -11,7 +11,7 @@ import type {
   Issue,
   NodeKind,
 } from "./model.ts";
-import { inputFields } from "./schema.ts";
+import { checkSchema, inputFields } from "./schema.ts";
 
 /**
  * A place a route leaves a step from: the graph view draws one handle per slot, and dragging
@@ -64,6 +64,8 @@ export interface StepField {
   control: FieldControl;
   required?: boolean;
   hint?: string;
+  /** Why the field cannot be used here: it is shown, and takes no change. */
+  off?: string;
   /**
    * Each member of a group is written by itself, at its own path: a change of one does not write
    * the others again (a step's outputs, of which one may be in a form no field can show).
@@ -131,6 +133,10 @@ export interface SourceEditor<Doc> {
    * `flows` are the ids of the flows there are, for a field that names some.
    */
   flowFields?(doc: Doc, flows?: readonly string[]): readonly StepField[];
+  /** Why a field of the flow itself cannot be used here, by its path: it takes no change. */
+  fieldOff?(path: readonly string[]): string | undefined;
+  /** Why a document is only to be read in the form and the graph: its JSON text can be edited. */
+  locked?(doc: Doc): string | undefined;
   /** A copy of the flow under a new id, with its version reset. */
   duplicate(doc: Doc, id: string): Doc;
   /** The step ids, in list order. */
@@ -201,8 +207,10 @@ export function defaultValue(schema: unknown, floor?: Floor): unknown {
       return false;
     case "string":
       return "";
-    case "array":
-      return [];
+    case "array": {
+      const least = typeof s.minItems === "number" ? Math.min(s.minItems, 100) : 0;
+      return Array.from({ length: least }, () => defaultValue(s.items));
+    }
     case "object":
       return {};
     default:
@@ -214,11 +222,21 @@ export function floorOf(action: CatalogAction, param: string): Floor | undefined
   return floorOn(action.floors, param);
 }
 
-/** Parameters for a new step running `action`: each required input gets a value. */
+/**
+ * Parameters for a new step running `action`: each required input gets a value that its schema
+ * takes. One that nothing there gives a value for is left out, so the form shows it as not set.
+ */
 export function defaultParams(action: CatalogAction): Record<string, unknown> {
   const { properties, required } = inputFields(action.inputs);
   const out: Record<string, unknown> = {};
-  for (const name of required) out[name] = defaultValue(properties[name], floorOf(action, name));
+  for (const name of required) {
+    const value = defaultValue(properties[name], floorOf(action, name));
+    const at = joinPointer("", name);
+    const refused = checkSchema(action.inputs, { [name]: value }).some(
+      ({ pointer }) => pointer === at || pointer?.startsWith(`${at}/`),
+    );
+    if (!refused) out[name] = value;
+  }
   return out;
 }
 

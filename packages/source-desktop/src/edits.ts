@@ -1,4 +1,4 @@
-import { adoptSource, cloneTracked as clone } from "@flow-editor/core";
+import { adoptSource, cloneTracked as clone, writePlainly } from "@flow-editor/core";
 import { conditions, renameInExpression } from "./expressions.ts";
 import type { DesktopDoc, Stage } from "./index.ts";
 import { END_TARGET, needsFormat2 } from "./index.ts";
@@ -73,8 +73,14 @@ export function setKey(holder: Record<string, unknown>, key: string, value: unkn
   const next = clone(value);
   adoptSource(next, holder[key], identify);
   holder[key] = next;
+  // Desktop reads 2.0 as a decimal, so the person who sets 2 over it means another number.
+  if (typeof next === "number") writePlainly(holder, key);
 }
 
+/**
+ * Desktop's schema takes a step called `end`, and so does the check of a file that has one. No edit
+ * makes one, though: as a route, `end` is the end of the flow, so no route could reach that step.
+ */
 function refuseReserved(id: string): void {
   if (id === END_TARGET)
     throw new Error(`step id ${END_TARGET} is reserved for the end of the flow`);
@@ -128,9 +134,10 @@ export function addStep(doc: DesktopDoc, stage: Stage, after: string | null): De
 /**
  * Removes a step; every route to it goes where it would have gone instead. A step that fell
  * through to it in list order keeps going to that same place, with an explicit `next` when the
- * list order would now send it elsewhere.
+ * list order would now send it elsewhere. Without `canRoute`, where no step may have a `next`, it
+ * takes the list order.
  */
-export function removeStep(doc: DesktopDoc, id: string): DesktopDoc {
+export function removeStep(doc: DesktopDoc, id: string, canRoute = true): DesktopDoc {
   let next = clone(doc);
   const i = index(next, id);
   const gone = next.stages[i] as Stage;
@@ -146,7 +153,7 @@ export function removeStep(doc: DesktopDoc, id: string): DesktopDoc {
     before !== undefined && FALLS_THROUGH.has(String(before.kind)) && before.next === undefined;
   next.stages.splice(i, 1);
   for (const s of next.stages) rewriteTargets(s, (t) => (t === id ? successor : t));
-  if (fellThrough && before && successor !== following) {
+  if (canRoute && fellThrough && before && successor !== following) {
     before.next = successor;
     if (next.format !== 2) next = toFormat2(next);
   }

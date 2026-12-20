@@ -69,8 +69,9 @@ export function versionFor<Doc>(
 
 /**
  * The smallest version `doc`, which may still change, can be saved as: above every published one,
- * and as far as it has to be from that and from the version before it. Null when the one it has
- * is enough, or when there is none to count from. Open texts that are not
+ * and as far as it has to be from that and from the version before it. Where that makes the number
+ * of the saved version after it too small, it goes past that one. Null when the one it has is
+ * enough, or when there is none to count from. Open texts that are not
  * saved only take their versions.
  */
 export function neededVersion<Doc>(
@@ -103,14 +104,29 @@ export function neededVersion<Doc>(
   };
   const before = (v: string) =>
     newestFile(versions, saved, (f) => versions.compare(f.version, v) < 0);
-  /** The version that `v` is not far enough from. */
-  const short = (v: string) =>
-    [top, before(v)].find(
-      (base) =>
-        base !== undefined &&
-        (versions.compare(v, base.version) <= 0 ||
-          !bumpCovers(bumpTaken(base.version, v), needFrom(base).bump)),
+  /** The oldest saved version after `v`, when this content there makes its number too small. */
+  const passed = (v: string) => {
+    const after = saved
+      .filter((f) => versions.reads(f.version) && versions.compare(f.version, v) > 0)
+      .sort((a, b) => versions.compare(a.version, b.version))[0];
+    if (!after?.doc) return undefined;
+    const earlier = docsBefore(versions, saved, v);
+    const need = verdictOf(versions.findings(doc, after.doc, catalog, undefined, earlier));
+    if (bumpCovers(bumpTaken(v, after.version), need.bump)) return undefined;
+    const least = versions.nextVersion(v, need.bump, []) ?? "a later one";
+    const why = `${after.version}, the version after it, would have to be ${least}: ${need.reasons.join("; ")}`;
+    return { base: after, need: { bump: needFrom(after).bump, reasons: [why] } };
+  };
+  /** The version that `v` is not far enough from, and how far it has to be. */
+  const short = (v: string) => {
+    const base = [top, before(v)].find(
+      (f) =>
+        f !== undefined &&
+        (versions.compare(v, f.version) <= 0 ||
+          !bumpCovers(bumpTaken(f.version, v), needFrom(f).bump)),
     );
+    return base ? { base, need: needFrom(base) } : passed(v);
+  };
   const now = versions.versionOf(doc);
   const reads = now !== undefined && versions.reads(now);
   if (!next && reads && !taken.has(now) && !short(now)) return null;
@@ -118,18 +134,21 @@ export function neededVersion<Doc>(
   let version = now;
   let why: { bump: Bump; reasons: string[] } = { bump: "none", reasons: [] };
   const last = newestFile(versions, saved);
-  const from = next ? last : reads ? short(now) : (top ?? last);
+  const start = next ? last : (top ?? last);
+  const from = !next && reads ? short(now) : start && { base: start, need: needFrom(start) };
   if (from) {
-    why = needFrom(from);
-    version = versions.nextVersion(from.version, why.bump, next ? [...taken] : []) ?? undefined;
+    why = from.need;
+    version =
+      versions.nextVersion(from.base.version, why.bump, next ? [...taken] : []) ?? undefined;
   } else if (!reads) return null;
   else if (next) version = versions.nextVersion(now, "patch", [...taken]) ?? undefined;
   for (;;) {
-    if (version === undefined) throw new Error(`there is no version after ${from?.version ?? now}`);
-    const base = short(version);
-    if (!base && !taken.has(version)) return { ...why, version };
-    if (base) {
-      const need = needFrom(base);
+    if (version === undefined)
+      throw new Error(`there is no version after ${from?.base.version ?? now}`);
+    const near = short(version);
+    if (!near && !taken.has(version)) return { ...why, version };
+    if (near) {
+      const { base, need } = near;
       if (largerBump(why.bump, need.bump) !== why.bump) why = need;
       version = versions.nextVersion(base.version, need.bump, []) ?? undefined;
     } else version = versions.nextVersion(version, "patch", []) ?? undefined;

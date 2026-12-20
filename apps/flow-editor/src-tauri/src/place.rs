@@ -2,7 +2,7 @@
 //! Every read and write of a definition goes through here, and stays in those folders.
 
 use crate::flows::{self, ErrorKind, HostError, WriteMode};
-use crate::layout::{is_flow_id, Layout};
+use crate::layout::{is_desktop_id, is_flow_id, Layout};
 use crate::{legacy, published};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashSet};
@@ -212,6 +212,19 @@ fn is_file_managers(name: &str, kind: fs::FileType) -> bool {
             || [".ds_store", "thumbs.db", "desktop.ini"].contains(&name.as_str()))
 }
 
+/// Why something in a folder of flows is not in its place, as Desktop tells it.
+enum Stray {
+    /// Desktop's loader does not look at it.
+    Passed,
+    /// A folder whose name is no flow id.
+    NoId,
+    /// A `.json` entry of a flow's folder whose name is no version, or that is a folder: its loader
+    /// reads it anyway.
+    NoVersion(String),
+    /// A version's file that is a link: Desktop reads what it leads to, the editor follows none.
+    Link(String),
+}
+
 /// A flow found in a folder: its version files, as version and file name.
 struct Found {
     id: String,
@@ -245,7 +258,7 @@ impl Place {
                 let Some(id) = entry.file_name().to_str().map(str::to_owned) else {
                     continue;
                 };
-                if self.kind == Kind::Flows && !is_flow_id(&id) {
+                if self.kind == Kind::Flows && !self.is_id(&id) {
                     continue;
                 }
                 let (versions, odd) = self.versions_in(&entry.path())?;
@@ -263,50 +276,93 @@ impl Place {
         Ok(out)
     }
 
-    /// What is in Lite's folder of the flows checkout and should not be, by name. A link, or
-    /// another file among the packs, and `tamma-brain-flows --packs` checks none of them.
+    /// What is in Lite's or Desktop's folders of the flows checkout and should not be, by name. A
+    /// link, or another file among the packs, and `tamma-brain-flows --packs` checks none of them;
+    /// `tamma flow check` refuses a folder with another file in it.
     fn strays(&self) -> Result<Vec<String>, HostError> {
         let mut out = vec![];
-        if self.kind != Kind::Flows || self.source != "lite" {
-            return Ok(out);
-        }
+        let what = match (self.kind, self.source.as_str()) {
+            (Kind::Flows, "lite") => "pack",
+            (Kind::Flows, "desktop") => "flow",
+            _ => return Ok(out),
+        };
         for folder in &self.folders {
             let dir = match flows::folder_inside(&self.root, &folder.path, false) {
                 Ok(dir) => dir,
                 Err(e) if e.kind == ErrorKind::Missing => continue,
                 Err(e) => return Err(e),
             };
-            let mut stray = |name: &Path| {
-                out.push(format!(
-                    "{} is out of place: this folder holds only <pack id>/<version>.json files, \
-                     and no links",
-                    published::slashed(&folder.path.join(name)),
-                ));
+            let desktop = what == "flow";
+            let mut stray = |name: &Path, why: Stray| {
+                let shown = published::slashed(&folder.path.join(name));
+                out.push(match why {
+                    _ if !desktop => format!(
+                        "{shown} is out of place: this folder holds only <{what} id>/<version>.json \
+                         files, and no links"
+                    ),
+                    Stray::Passed => format!(
+                        "{shown} isn't a flow: Desktop passes over it, but `tamma flow check` \
+                         refuses it until it is removed or moved"
+                    ),
+                    Stray::NoId => format!(
+                        "{shown} isn't a flow id: Desktop loads nothing in it, and `tamma flow \
+                         check` refuses it until it is renamed or moved"
+                    ),
+                    Stray::NoVersion(id) => format!(
+                        "{shown} isn't a version of {id}: Desktop turns the flow {id} off until it \
+                         is removed or moved"
+                    ),
+                    Stray::Link(id) => format!(
+                        "{shown} is a link: Desktop reads it as a version of {id}, but the editor \
+                         follows no link, so it shows none until it is a file"
+                    ),
+                });
+            };
+            // Desktop's check passes over only what starts with a dot; tamma-brain's, the files
+            // that file managers leave, and a hidden folder beside the packs.
+            let skipped = |name: &str, kind: fs::FileType, top: bool| {
+                if desktop {
+                    name.starts_with('.')
+                } else {
+                    is_file_managers(name, kind) || (top && kind.is_dir() && name.starts_with('.'))
+                }
             };
             for (name, kind) in entries(&dir)? {
                 let (path, shown) = (Path::new(&name), name.to_string_lossy());
+                if skipped(&shown, kind, true) {
+                    continue;
+                }
                 if kind.is_dir() {
-                    if shown.starts_with('.') {
-                        continue;
-                    }
-                    if !is_flow_id(&shown) {
-                        stray(path);
+                    if !self.is_id(&shown) {
+                        stray(path, Stray::NoId);
                         continue;
                     }
                     for (inner, kind) in entries(&dir.join(path))? {
                         let name = inner.to_string_lossy();
-                        if is_file_managers(&name, kind) {
+                        if skipped(&name, kind, false) {
                             continue;
                         }
-                        let version = name.strip_suffix(".json").filter(|_| kind.is_file());
-                        if !version.is_some_and(|v| self.is_version(v)) {
-                            stray(&path.join(&inner));
+                        let json = name.strip_suffix(".json");
+                        let named = json.is_some_and(|v| self.is_version(v));
+                        if named && kind.is_file() {
+                            continue;
                         }
+                        // Desktop's loader reads every .json of a flow's folder as a version of it,
+                        // a folder too, which it cannot; a link it follows.
+                        let why = if !desktop || json.is_none() {
+                            Stray::Passed
+                        } else if named && kind.is_symlink() {
+                            Stray::Link(shown.to_string())
+                        } else {
+                            Stray::NoVersion(shown.to_string())
+                        };
+                        stray(&path.join(&inner), why);
                     }
-                } else if !is_file_managers(&shown, kind)
-                    && (kind.is_symlink() || shown.to_ascii_lowercase().ends_with(".json"))
+                } else if desktop
+                    || kind.is_symlink()
+                    || shown.to_ascii_lowercase().ends_with(".json")
                 {
-                    stray(path);
+                    stray(path, Stray::Passed);
                 }
             }
         }
@@ -356,6 +412,7 @@ impl Place {
 
     fn is_id(&self, id: &str) -> bool {
         match self.kind {
+            Kind::Flows if self.source == "desktop" => is_desktop_id(id),
             Kind::Flows => is_flow_id(id),
             Kind::Old => flows::plain_segment(id),
         }
