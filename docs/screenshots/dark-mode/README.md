@@ -97,8 +97,8 @@ Every screen, dialog and state at 1440×900, with made-up flows. Runs are simula
 - [github-signed-out.png](github-signed-out.png): Signed out: the copy can still be read, and Sign in is beside the state.
 - [github-settings.png](github-settings.png): Settings: the account, where the copy is, and folders for developers.
 - [github-details.png](github-details.png): Details: the copy's commit, and the version of every source's rules and runner.
-- [github-fetch-failed.png](github-fetch-failed.png): Lite's rules could not be fetched: the copy from before is used, and the window says so.
-- [github-fetch-failed-details.png](github-fetch-failed-details.png): Details of rules that failed their SHA-256 check.
+- [github-fetch-failed.png](github-fetch-failed.png): Lite's rules could not be downloaded: the copy from before is used, and the window says so.
+- [github-fetch-failed-details.png](github-fetch-failed-details.png): Details of rules whose download was not the file expected, with their checksum.
 
 Not pictured:
 

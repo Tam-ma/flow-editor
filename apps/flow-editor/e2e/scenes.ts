@@ -213,7 +213,7 @@ const GITHUB_SCENES: Scene[] = [
   },
   {
     name: "github-fetch-failed",
-    says: "Lite's rules could not be fetched: the copy from before is used, and the window says so.",
+    says: "Lite's rules could not be downloaded: the copy from before is used, and the window says so.",
     go: async (page) => {
       await withCopy(page, "fetch-failed");
       await expect(page.getByTestId("github-note")).toBeVisible();
@@ -221,11 +221,11 @@ const GITHUB_SCENES: Scene[] = [
   },
   {
     name: "github-fetch-failed-details",
-    says: "Details of rules that failed their SHA-256 check.",
+    says: "Details of rules whose download was not the file expected, with their checksum.",
     go: async (page) => {
       await withCopy(page, "fetch-failed");
       await page.getByTestId("copy-status").getByRole("button", { name: "Details" }).click();
-      await dialog(page, "did not match its checksum");
+      await dialog(page, "was not the file expected");
     },
     still: true,
   },

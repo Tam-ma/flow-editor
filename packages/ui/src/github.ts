@@ -126,7 +126,7 @@ function fetchedOf(failed: boolean): Fetched[] {
           version: "8a2f6d4",
           sha256: null,
           state: "failed",
-          why: "The download did not match its checksum",
+          why: "The download was not the file expected",
           kept: { version: "71c0b3e", when: "18 Dec" },
         }
       : {

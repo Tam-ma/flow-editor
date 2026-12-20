@@ -223,7 +223,7 @@ export function copyNote(status: GitHubStatus, fetchedFailed: Fetched | undefine
   if (status.reach === "no-access")
     return "This GitHub account cannot open the flows any more. You can still read the copy on this computer.";
   if (fetchedFailed)
-    return `${NAMES[fetchedFailed.source]}'s ${fetchedFailed.what} could not be fetched. The editor uses the copy from ${fetchedFailed.kept?.when ?? "before"} until it can.`;
+    return `${NAMES[fetchedFailed.source]}'s ${fetchedFailed.what} could not be downloaded. The editor uses the copy from ${fetchedFailed.kept?.when ?? "before"} until it can.`;
   return null;
 }
 

@@ -3142,6 +3142,7 @@ textarea.condition {
 
 .copy-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 0 4px;
@@ -3164,12 +3165,9 @@ textarea.condition {
   background: var(--side-muted);
 }
 
+/* The words are whole: the buttons go to the next line when they do not fit. */
 .copy-words {
-  flex: 1;
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  flex: 1 0 auto;
 }
 
 .copy-row button {
