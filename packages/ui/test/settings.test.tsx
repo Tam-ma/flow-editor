@@ -163,6 +163,7 @@ describe("the sidebar", () => {
     const card = screen.getByTestId("unlisted");
     expect(card.textContent).toContain("No flows to show");
     expect(card.textContent).not.toContain("undefined");
+    expect(screen.getByTestId("flow-list").textContent).toBe("No flows to show yet.");
     fireEvent.click(within(card).getByRole("button", { name: "Open settings" }));
     expect(settings()).toBeTruthy();
   });
