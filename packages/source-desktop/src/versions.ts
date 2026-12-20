@@ -94,8 +94,12 @@ function calls(doc: DesktopDoc): FlowCall[] {
   return [...steps, ...pinned];
 }
 
+/** The schema of format 1 refuses a note. */
+const takesNote = (doc: DesktopDoc) => doc.format === 2;
+
 /** The document with a note, which stands before the steps when it is new. */
 function withNote(doc: DesktopDoc, note: string): DesktopDoc {
+  if (!takesNote(doc)) return doc;
   if (doc.changelog !== undefined) return { ...doc, changelog: note };
   const out: Json = {};
   for (const [k, v] of Object.entries(doc)) {
@@ -111,6 +115,7 @@ export const desktopVersions: SourceVersions<DesktopDoc> = {
   reads: (v) => parseVersion(v) !== null,
   compare: compareVersions,
   satisfies,
+  takesNote,
   versionOf: (doc) => str(doc.version),
   head(doc, catalog) {
     const note = str(doc.changelog);

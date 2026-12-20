@@ -8,6 +8,7 @@ import {
   rollback,
   updateRanges,
   type VersionFile,
+  validateText,
 } from "@flow-editor/core";
 import { describe, expect, it } from "vitest";
 import {
@@ -99,10 +100,19 @@ describe("the versions of a Desktop flow", () => {
   it("go back as a new version", () => {
     const r = rollback(versions, files, { to: "1.0.0", catalog });
     expect(r).toMatchObject({ version: "3.0.0", bump: "major" });
-    expect(r.doc.changelog).toBe("Goes back to 1.0.0");
-    const { version: _v, changelog: _c, ...content } = r.doc;
-    const { version: _w, ...was } = list;
-    expect(content).toEqual(was);
+    // A format-1 flow has no place for a note: the schema refuses one.
+    expect(versions.takesNote?.(list)).toBe(false);
+    expect(r.doc).toEqual({ ...list, version: "3.0.0" });
+    const written = validateText(desktopAdapter, desktopAdapter.serialize(r.doc), { catalog });
+    expect(written.issues.filter((i) => i.severity === "error")).toEqual([]);
+  });
+
+  it("go back with a note in format 2, which has a place for it", () => {
+    const { changelog: _c, ...first } = review;
+    const next: DesktopDoc = { ...review, version: "1.2.1", title: "Another title" };
+    const r = rollback(versions, [file(first as DesktopDoc), file(next)], { to: "1.2.0", catalog });
+    expect(versions.takesNote?.(first as DesktopDoc)).toBe(true);
+    expect(r.doc).toEqual({ ...first, version: "1.2.2", changelog: "Goes back to 1.2.0" });
     // The note is where a person looks for it, not after the steps.
     const keys = Object.keys(r.doc);
     expect(keys.indexOf("changelog")).toBeLessThan(keys.indexOf("stages"));

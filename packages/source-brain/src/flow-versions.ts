@@ -154,7 +154,7 @@ function next(from: string, bump: Bump, taken: readonly string[]): string | null
 export const brainVersions: SourceVersions<BrainFlow> = {
   numbers: "written",
   // The file has no place for one: a rollback has the exact content of the version it goes back to.
-  noNotes: true,
+  takesNote: () => false,
   reads: (v) => parseBrainVersion(v) !== null,
   compare,
   satisfies: brainSatisfies,

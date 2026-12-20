@@ -46,7 +46,7 @@ describe("the versions of a Brain flow", () => {
     ]);
     expect(h[0]?.reasons).toEqual(["step 'Summarise' added"]);
     expect(h[0]?.needs).toEqual([{ name: "engine", least: "1", declared: true }]);
-    expect(versions.noNotes).toBe(true);
+    expect(versions.takesNote?.(files[0]!.doc!)).toBe(false);
   });
 
   it("are compared in words", () => {

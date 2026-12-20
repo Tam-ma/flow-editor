@@ -128,8 +128,8 @@ export interface ProductReleases {
 export interface SourceVersions<Doc = unknown> {
   /** Whether two ways to write a number are two values (0.70 and 0.7), for a source that says so. */
   numbers: "value" | "written";
-  /** Set when a file has no place for a changelog note. */
-  noNotes?: boolean;
+  /** Whether such a file has a place for a changelog note; each has one when this is left out. */
+  takesNote?(doc: Doc): boolean;
   /** Whether a text is a version of this source. */
   reads(version: string): boolean;
   /** Below 0 when `a` is older. Both must be versions it reads. */
