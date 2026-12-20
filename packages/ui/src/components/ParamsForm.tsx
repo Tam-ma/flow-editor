@@ -292,6 +292,9 @@ export function ParamsForm(props: {
             hint={
               raw === undefined && required.has(name) ? (
                 <span className="warn-text">required: not set</span>
+              ) : floor?.unset ? (
+                // It takes numbers outside its bound too, so the bound alone would be misleading.
+                floor.note
               ) : undefined
             }
           >
