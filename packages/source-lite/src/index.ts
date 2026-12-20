@@ -1,4 +1,5 @@
 import {
+  type ActionCatalog,
   adoptSource,
   applyStyle,
   cloneTracked,
@@ -16,7 +17,7 @@ import {
   writeTracked,
 } from "@flow-editor/core";
 import { checkPack } from "./checks.ts";
-import { liteInfo } from "./contract.ts";
+import { liteInfo, pinnedCatalog } from "./contract.ts";
 import { liteEditor } from "./editor.ts";
 import { selectWorkflow, toGraph, type WorkflowSelector } from "./graph.ts";
 import { checkRequires } from "./requires.ts";
@@ -72,6 +73,7 @@ const CODES: Record<string, Issue["code"]> = {
   "range-missing": "unsatisfied-range",
   "requires-missing": "engine-too-low",
   "requires-too-low": "engine-too-low",
+  "requires-unverified": "engine-too-low",
 };
 
 /** tamma-brain's version findings as issues. */
@@ -88,9 +90,13 @@ export function versionIssues(findings: readonly VersionFinding[]): Issue[] {
  * The Lite source, for one workflow of a pack (by id, or by its index in `workflows`). The pack
  * file is the document: every workflow's adapter reads and writes the whole file, and its graph
  * is that workflow, `<pack_id>/<workflow_id>`. Issues about the pack as a whole come with every
- * workflow; {@link validatePack} reports each once.
+ * workflow; {@link validatePack} reports each once. `catalog` is the checkout's: edits fill in
+ * values from it, so it must be the one the checks and the inspector use.
  */
-export function liteAdapter(which: WorkflowSelector): SourceAdapter<LitePack> {
+export function liteAdapter(
+  which: WorkflowSelector,
+  catalog: ActionCatalog = pinnedCatalog,
+): SourceAdapter<LitePack> {
   const index = (doc: LitePack) => selectWorkflow(doc, which)?.index;
   const pick = (doc: LitePack) => selectWorkflow(doc, which)?.w;
   return {
@@ -139,7 +145,7 @@ export function liteAdapter(which: WorkflowSelector): SourceAdapter<LitePack> {
       );
     },
     readsVersion: (version) => parseLiteVersion(version) !== null,
-    editor: liteEditor(which),
+    editor: liteEditor(which, catalog),
     requiredBump(before, after, catalog) {
       // The same workflow in both, by its id: its place in the list may have moved.
       const b = pick(after);

@@ -1,7 +1,7 @@
 import type { ActionCatalog, CatalogAction, Floor } from "@flow-editor/core";
 import catalogJson from "../contract/lite-catalog.json" with { type: "json" };
 import schemaJson from "../contract/lite-pack.schema.json" with { type: "json" };
-import { LITE_RELEASE_SCHEMA, type LiteRelease } from "./releases.ts";
+import { LITE_RELEASE_SCHEMA, type LiteBuild, type LiteRelease } from "./releases.ts";
 
 /** Where tamma-brain exports the Lite contract, relative to its checkout. */
 export const LITE_SCHEMA_PATH = "schemas/flows/v1/lite-pack.schema.json";
@@ -76,11 +76,16 @@ export interface LiteContract {
   schema: object;
   catalog: LiteCatalogFile;
   /**
-   * The release manifests, which say the gateway each engine came with. Without them the gateway
-   * a playbook needs is not known, and only its engine is checked.
+   * The release manifests, which say the gateway each engine came with. `requires` must be checked
+   * against the published ones: a manifest in a working tree may have been changed.
    */
   releases?: LiteRelease[];
-  /** The manifests that could not be read. */
+  /**
+   * The gateway this contract's source builds, with its engine. Without it the lowest gateway a
+   * playbook may ask for is not known, and a new `requires` is refused as unverified.
+   */
+  build?: LiteBuild;
+  /** What could not be read: a manifest, or the version of the gateway. */
   releaseProblems?: ReleaseProblem[];
   /** `exported`: read from a tamma-brain checkout; `stub`: the copies pinned here for tests. */
   origin: "stub" | "exported";
@@ -93,6 +98,8 @@ const PINNED_GATEWAYS = [
   ["0.1.0", 1],
   ["0.2.0", 3],
 ] as const;
+/** The gateway {@link PINNED_COMMIT} builds. */
+const PINNED_BUILD: LiteBuild = { gateway: "0.2.0", engine: 3 };
 
 /** The copies under contract/, pinned to {@link PINNED_COMMIT}: test fixtures, and the fallback. */
 export const pinnedContract: LiteContract = {
@@ -104,6 +111,7 @@ export const pinnedContract: LiteContract = {
     engine,
     packs: [],
   })),
+  build: PINNED_BUILD,
   origin: "stub",
   commit: PINNED_COMMIT,
 };

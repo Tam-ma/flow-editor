@@ -18,11 +18,11 @@ import {
   type LiteRelease,
   liteAdapter,
   liteCatalog,
+  liteInfo,
   packTag,
   parseLiteRelease,
   pinnedContract,
   type ReleaseProblem,
-  trustedReleases,
   validatePacks,
 } from "@flow-editor/source-lite";
 import { readLiteContract } from "@flow-editor/source-lite/node";
@@ -61,9 +61,9 @@ contents, and each version against the earlier ones of its pack.
                      counts (all of packs/ in tamma-brain's layout), also those not given.
   --checkout <dir>   a tamma-brain checkout: read the Lite schema, catalog and release
                      manifests from it, take its packs at <rev> as the published ones, and also
-                     run its own checks over all of it, \`tamma-brain-flows validate\` and
-                     \`versions --base <rev>\`
-                     (cargo run -p tamma-brain-flows, or --flows-bin), next to the editor's.
+                     run its own checks over all of it, \`tamma-brain-flows validate\`,
+                     \`versions --base <rev>\` and \`release --check\` (cargo run
+                     -p tamma-brain-flows, or --flows-bin), next to the editor's.
                      <rev> is --base, or origin/main.
 
 Exit code 1 when any definition has an error, 2 on a wrong call.`;
@@ -233,8 +233,8 @@ function validate(argv: string[], io: CliIO): number {
         return 2;
       }
       releaseProblems = contract.releaseProblems ?? [];
-      const released = publishedReleases(exec, rev, root);
-      contract = { ...contract, releases: trustedReleases(released, contract.releases ?? []) };
+      // A manifest in the working tree may have been changed: the published ones count.
+      contract = { ...contract, releases: publishedReleases(exec, rev, root) };
     }
     catalog = liteCatalog(contract);
   }
@@ -300,6 +300,9 @@ function validate(argv: string[], io: CliIO): number {
             ? resolve(io.cwd, flowsBin)
             : flowsBin,
           loaded.map((x) => ({ file: x.file, tag: `${x.id}@${x.version}` })),
+          liteInfo(catalog).declaresEngine
+            ? `${LITE_RELEASES_PATH}/${liteInfo(catalog).contract.build?.gateway ?? "?"}.json`
+            : undefined,
         )
       : undefined;
   const unmatched = tools?.other ?? [];

@@ -342,7 +342,7 @@ describe("requires in the editor", () => {
     const declared = writePack(original, ed.setField(read(original), ["requires"], requires));
     // After the workflow's last member, its stages.
     const end = "\n      ]\n    },\n";
-    const at = original.indexOf(end);
+    const at = original.lastIndexOf(end, original.indexOf('"quick-card"'));
     expect(at).toBeGreaterThan(0);
     const insertion =
       ',\n      "requires": {\n        "engine": ">=3",\n        "gateway": ">=0.2.0"\n      }';

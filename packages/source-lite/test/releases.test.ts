@@ -89,13 +89,14 @@ describe("a release manifest", () => {
     expect(read(note('"why"')).note).toBe("why");
     expect(read(note("null"))).not.toHaveProperty("note");
     for (const v of ["false", "0", "{}", "[]"]) expect(() => read(note(v)), v).toThrow("note");
-    for (const twice of [
+    expect(() => read(`\uFEFF${good}`)).toThrow("byte order mark");
+    for (const [once, twice] of [
       ['"gateway":"0.3.0"', '"gateway":"0.3.0","gateway":"0.3.0"'],
       ['"version":"1.0.0"', '"version":"1.0.0","version":"1.0.0"'],
       ['"flow_id":"a"', '"flow_id":"a","flow_id":"a"'],
       ['"engine":">=1"', '"engine":">=1","engine":">=1"'],
     ] as const) {
-      expect(() => read(good.replace(...twice)), twice[1]).toThrow("twice");
+      expect(() => read(good.replace(once, twice)), twice).toThrow("twice");
     }
   });
 
@@ -130,7 +131,7 @@ describe("a release manifest", () => {
     const r = readLiteReleases(root);
     expect(r.releases.map((x) => x.gateway)).toEqual(["0.9.0", "0.10.0"]);
     expect(r.problems).toEqual([
-      { file: path("0.2.0"), message: expect.stringContaining("not JSON") },
+      { file: path("0.2.0"), message: expect.stringContaining("not valid JSON") },
     ]);
     expect(readLiteReleases(checkout({}))).toEqual({ releases: [], problems: [] });
   });

@@ -5,14 +5,14 @@
 import { type ActionCatalog, type Issue, joinPointer, type Requirement } from "@flow-editor/core";
 import { liteInfo } from "./contract.ts";
 import { workflowFeatures } from "./graph.ts";
-import { gatewayFor, newestGateway } from "./releases.ts";
+import { gatewayFor } from "./releases.ts";
 import { compareLiteVersions, parseLiteVersion } from "./semver.ts";
 import { obj, parseRequires, str, workflowsOf } from "./types.ts";
 import type { VersionFinding } from "./versions.ts";
 
 export interface MinimumRequires {
   engine: number;
-  /** The oldest released gateway with that engine; undefined when no release is known. */
+  /** The oldest released gateway with that engine; undefined when that cannot be worked out. */
   gateway: string | undefined;
   /** The features that need that engine. */
   because: string[];
@@ -25,7 +25,8 @@ export interface MinimumRequires {
  * gateway that is too old.
  */
 export function minimumRequires(w: unknown, catalog: ActionCatalog, engine = 0): MinimumRequires {
-  const table = liteInfo(catalog).contract.catalog.engine;
+  const { contract } = liteInfo(catalog);
+  const table = contract.catalog.engine;
   const used = workflowFeatures({ ...obj(w), requires: { engine: "", gateway: "" } }, catalog);
   let need = table.baseline;
   let because: string[] = [];
@@ -38,7 +39,7 @@ export function minimumRequires(w: unknown, catalog: ActionCatalog, engine = 0):
   }
   return {
     engine: need,
-    gateway: gatewayFor(Math.max(need, engine), liteInfo(catalog).contract.releases ?? []),
+    gateway: gatewayFor(Math.max(need, engine), contract.releases ?? [], contract.build),
     because,
   };
 }
@@ -69,7 +70,8 @@ export function checkRequires(
     if (!declared && !published) continue;
     const least = minimumRequires(w, catalog, declared?.engine);
     const engine = Math.max(least.engine, declared?.engine ?? 0);
-    const write = `{"engine": ">=${engine}", "gateway": ">=${least.gateway ?? "<the one with that engine>"}"} or higher`;
+    const gateway = least.gateway ?? "<the one with that engine>";
+    const write = `{"engine": ">=${engine}", "gateway": ">=${gateway}"} or higher`;
     const at = (...more: string[]) => joinPointer("/workflows", index, "requires", ...more);
     const finding = (code: string, message: string, pointer: string) =>
       out.push({ code, pack, workflow: id, message: `${message}: ${write}`, pointer });
@@ -81,6 +83,14 @@ export function checkRequires(
         "requires is lower than the features it uses need",
         at(declared.engine < least.engine ? "engine" : "gateway"),
       );
+    } else if (least.gateway === undefined) {
+      out.push({
+        code: "requires-unverified",
+        pack,
+        workflow: id,
+        message: `the gateway this checkout builds is not known, so the lowest one with engine ${engine} cannot be worked out`,
+        pointer: at("gateway"),
+      });
     }
   }
   return out;
@@ -88,7 +98,7 @@ export function checkRequires(
 
 /**
  * What the compiler itself refuses in a workflow's `requires`: a value that is not a minimum, and
- * a gateway newer than any there is. (A newer engine is the shared check's, which stops at it.)
+ * a gateway newer than the one it is built into. (A newer engine is the shared check's, which stops at it.)
  */
 export function checkDeclared(
   w: Record<string, unknown>,
@@ -117,13 +127,13 @@ export function checkDeclared(
     wrong("gateway", ">=major.minor.patch");
     return issues;
   }
-  const newest = newestGateway(info.contract.releases ?? []);
-  const known = parseLiteVersion(newest);
+  const built = info.contract.build?.gateway;
+  const known = parseLiteVersion(built);
   if (known && compareLiteVersions(gateway, known) > 0) {
     issues.push({
       code: "needs-newer-engine",
       severity: "error",
-      message: `workflow ${name} needs gateway ${r.gateway}; the newest release is ${newest}`,
+      message: `workflow ${name} needs gateway ${r.gateway}; this one is ${built}`,
       pointer: joinPointer(at, "requires", "gateway"),
     });
   }
@@ -158,10 +168,10 @@ export function requirementsOf(w: unknown, catalog: ActionCatalog): Requirement[
       label: "Gateway",
       ...declared("gateway"),
       ...(least.gateway !== undefined ? { minimum: `>=${least.gateway}` } : {}),
-      met: gateway !== null && !olderGateway(gateway, least.gateway),
+      met: gateway !== null && least.gateway !== undefined && !olderGateway(gateway, least.gateway),
       why:
         least.gateway === undefined
-          ? "no release manifest says which gateway has which engine"
+          ? "the gateway this checkout builds is not known, so this cannot be checked"
           : `the oldest released gateway with engine ${has}`,
     },
   ];

@@ -4,6 +4,7 @@
  * branch never changes. They say which gateway an engine came with, and so the gateway a playbook
  * needs, and they are the rows of the release matrix.
  */
+import { canonicalSource, parseJson, trackSource, U32_MAX } from "@flow-editor/core";
 import { compareLiteVersions, formatLiteVersion, parseLiteVersion } from "./semver.ts";
 import { type LiteRequires, obj, parseRequires, str } from "./types.ts";
 
@@ -25,7 +26,7 @@ export interface LiteReleasedPack {
   playbooks: LiteReleasedPlaybook[];
 }
 
-/** One manifest. `packs` is what the build has; what Lite serves of them is its signed channel. */
+/** One manifest. `packs` is what the build has. */
 export interface LiteRelease {
   schema: typeof LITE_RELEASE_SCHEMA;
   /** The gateway version, SemVer. */
@@ -33,6 +34,12 @@ export interface LiteRelease {
   engine: number;
   packs: LiteReleasedPack[];
   note?: string;
+}
+
+/** The gateway a checkout builds, and its engine: the release it would make. */
+export interface LiteBuild {
+  gateway: string;
+  engine: number;
 }
 
 const byGateway = (a: string, b: string): number => {
@@ -47,31 +54,35 @@ export const sortReleases = (releases: readonly LiteRelease[]): LiteRelease[] =>
 
 /**
  * Reads the manifest at `path` (relative to the checkout). Fields it does not know are left out,
- * as tamma-brain does; anything else that is off throws, naming the file.
+ * as tamma-brain does; anything else that is off throws, naming the file. The engine is read as it
+ * is written: Rust takes 3 for a u32, and neither 3.0 nor 3e0.
  */
 export function parseLiteRelease(path: string, text: string): LiteRelease {
   const bad = (why: string): never => {
     throw new Error(`${path} is not a ${LITE_RELEASE_SCHEMA} manifest: ${why}`);
   };
-  let value: unknown;
-  try {
-    value = JSON.parse(text);
-  } catch (e) {
-    bad(`it is not JSON (${e instanceof Error ? e.message : e})`);
-  }
+  // A repeated key is an issue too: Rust refuses it.
+  const { value, issues } = parseJson(text);
+  if (issues[0]) bad(issues[0].message);
+  if (text.startsWith("\uFEFF")) bad("it starts with a byte order mark");
   const text_ = (v: unknown, what: string): string => str(v) ?? bad(`${what} is not text`);
   const items = (v: unknown, what: string): Record<string, unknown>[] => {
     if (!Array.isArray(v)) return bad(`${what} is not a list`);
     return v.map((x, i) => obj(x) ?? bad(`${what}[${i}] is not an object`));
   };
-  const r = obj(value) ?? bad("it is not an object");
+  const r = obj(trackSource(text, value)) ?? bad("it is not an object");
   if (r.schema !== LITE_RELEASE_SCHEMA) bad(`its schema is ${JSON.stringify(r.schema)}`);
   const gateway = text_(r.gateway, "gateway");
   if (!parseLiteVersion(gateway)) bad(`gateway ${gateway} is not major.minor.patch`);
   if (path !== `${LITE_RELEASES_PATH}/${gateway}.json`) bad(`it is for gateway ${gateway}`);
-  const engine = r.engine;
-  if (typeof engine !== "number" || !Number.isInteger(engine) || engine < 1) {
-    return bad("engine is not a whole number of 1 or more");
+  const others = Object.keys(r).filter((k) => k !== "engine");
+  const written = /^\{"engine":([1-9]\d*)\}$/.exec(canonicalSource(r, others))?.[1];
+  const engine = Number(written ?? 0);
+  if (engine < 1 || engine > U32_MAX) {
+    return bad(`engine is not a whole number from 1 to ${U32_MAX}, written as one`);
+  }
+  if (r.note !== undefined && r.note !== null && typeof r.note !== "string") {
+    bad("note is not text");
   }
   return {
     schema: LITE_RELEASE_SCHEMA,
@@ -96,34 +107,32 @@ export function parseLiteRelease(path: string, text: string): LiteRelease {
   };
 }
 
-/** The newest released gateway. */
-export const newestGateway = (releases: readonly LiteRelease[]): string | undefined =>
-  sortReleases(releases).at(-1)?.gateway;
-
 /**
- * The oldest gateway with engine `engine` or newer; the newest there is when none has it (as
- * tamma-brain does), and undefined when no release is known.
+ * The releases `requires` is checked against, as tamma-brain has them: those on the base branch,
+ * which cannot change, and the build itself, whatever its own manifest says. A manifest added by
+ * hand counts for nothing: one that gave an old gateway a newer engine would lower what a
+ * playbook needs.
  */
-export function gatewayFor(engine: number, releases: readonly LiteRelease[]): string | undefined {
-  return sortReleases(releases).find((r) => r.engine >= engine)?.gateway ?? newestGateway(releases);
+export function trustedReleases(base: readonly LiteRelease[], build: LiteBuild): LiteRelease[] {
+  const { gateway, engine } = build;
+  return sortReleases([
+    ...base.filter((r) => r.gateway !== gateway),
+    { schema: LITE_RELEASE_SCHEMA, gateway, engine, packs: [] },
+  ]);
 }
 
 /**
- * The releases `requires` is checked against: those on the base branch, which cannot change, and
- * the newest of the working tree when it is newer than them all, which is the release this change
- * makes. Any other manifest in the tree counts for nothing: one that gave an old gateway a newer
- * engine would lower what a playbook needs.
+ * The oldest gateway with engine `engine` or newer, or the one being built when none has it.
+ * Undefined when the build is not known: an answer from the manifests alone could be too low.
  */
-export function trustedReleases(
-  base: readonly LiteRelease[],
-  head: readonly LiteRelease[],
-): LiteRelease[] {
-  const released = sortReleases(base);
-  const newest = sortReleases(head).at(-1);
-  const last = released.at(-1);
-  return newest && (!last || byGateway(newest.gateway, last.gateway) > 0)
-    ? [...released, newest]
-    : released;
+export function gatewayFor(
+  engine: number,
+  releases: readonly LiteRelease[],
+  build: LiteBuild | undefined,
+): string | undefined {
+  if (!build) return undefined;
+  const has = trustedReleases(releases, build).find((r) => r.engine >= engine);
+  return (has ?? build).gateway;
 }
 
 /** One playbook version over every release: a row of the release matrix. */
