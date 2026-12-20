@@ -20,7 +20,13 @@ const channel = (
   last: deployed ? { at: "2026-12-20T10:00:00Z", state: "done" } : null,
 });
 
-function shown(use: Use, merged: boolean, staging: boolean, production: boolean) {
+function shown(
+  use: Use,
+  merged: boolean,
+  staging: boolean,
+  production: boolean,
+  product = "desktop",
+) {
   const none: Where = { at: "unknown", why: "there is no deploy run of it" };
   const where = (deployed: boolean): Where => (deployed ? { at: "active" } : none);
   const progress: PublishProgress = {
@@ -33,7 +39,7 @@ function shown(use: Use, merged: boolean, staging: boolean, production: boolean)
         id: "sample.made",
         version: "1.2.0",
         file: "local/sample.made/1.2.0.json",
-        product: "desktop",
+        product,
         use,
         merged,
         channels: [
@@ -62,6 +68,12 @@ describe("where a version is", () => {
     shown({ reads: false, note: NOTE }, true, true, false);
     expect(screen.getByTestId("where-sample.made-staging").textContent).toContain("Last deploy");
     expect(screen.getByTestId("where-sample.made-production").textContent).toBe("No deploy here");
+  });
+
+  it("names the product as the window names its source", () => {
+    shown({ reads: false, note: NOTE }, true, false, false, "brain");
+    expect(screen.getByRole("rowheader").textContent).toContain("Brain");
+    expect(screen.getByRole("rowheader").textContent).not.toContain("Full");
   });
 
   it("is both channels for a product that reads it", () => {
