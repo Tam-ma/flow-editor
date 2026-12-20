@@ -519,7 +519,7 @@ export function FlowCanvas(props: FlowCanvasProps) {
     if (end) {
       const from = new Map<string, string[]>();
       for (const e of graph.edges) {
-        const outcome = routeText(e) || e.kind;
+        const outcome = marks?.route(e)?.text || routeText(e) || e.kind;
         if (e.to === END) from.set(outcome, [...(from.get(outcome) ?? []), e.from]);
       }
       const ways = [...from].map(([outcome, steps]) => `${outcome}: ${steps.join(", ")}`);

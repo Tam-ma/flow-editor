@@ -964,6 +964,15 @@ textarea.bad {
     padding: 4px 6px;
   }
 
+  .add-word {
+    display: none;
+  }
+
+  .step-word {
+    display: inline-block;
+    text-transform: capitalize;
+  }
+
   /* No room for it: the inspector beside it says the same. */
   .stale-pill {
     display: none;

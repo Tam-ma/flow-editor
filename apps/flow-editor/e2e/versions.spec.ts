@@ -28,6 +28,8 @@ test("draws both versions in one graph, told apart without colours", async ({ pa
     "stroke-dasharray",
     "6px, 4px",
   );
+  await graph.getByTestId("node-end").hover();
+  await expect(page.getByRole("tooltip")).toContainText("− next: note");
   await page.getByRole("button", { name: /Step note was removed/ }).click();
   await expect(gone).toHaveClass(/selected/);
   // The graph of the flow itself keeps its own choice and has no marks.

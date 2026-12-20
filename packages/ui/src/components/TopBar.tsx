@@ -282,9 +282,11 @@ export function AddStepMenu(props: {
         aria-expanded={open}
         disabled={props.disabled}
         onClick={() => setOpen(!open)}
+        aria-label="Add step"
         data-testid="add-step"
       >
-        + Add step
+        + <span className="add-word">Add </span>
+        <span className="step-word">step</span>
       </button>
       {open ? (
         <div className="menu" role="menu">

@@ -573,6 +573,7 @@ test("the controls over the graph stay beside the inspector in the smallest wind
   page,
 }) => {
   await page.setViewportSize({ width: 1100, height: 680 });
+  await wideLetters(page);
   await openSplit(page);
   const room = (await page.locator(".tabbar").boundingBox())!;
   const last = (await page.getByRole("button", { name: /Add step/ }).boundingBox())!;
