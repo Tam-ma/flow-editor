@@ -33,11 +33,15 @@ jobs:
       - run: pnpm test
       - name: the precompiled validators match the schemas
         if: runner.os == 'Linux'
-        run: pnpm gen:validators && git diff --exit-code -- packages/core/src/generated packages/source-desktop/src/generated
+        run: pnpm gen:validators && git diff --exit-code -- packages/core/src/generated packages/source-desktop/src/generated packages/source-lite/src/generated
       - name: "validate the #947 definition against the engine Desktop runs"
         run: pnpm validate packages/source-desktop/fixtures/flows/project.repos.discover
       - name: "validate the format-2 stub sample against engine 2"
         run: pnpm validate --engine 2 packages/source-desktop/fixtures/flows
+      - name: "validate the Lite reference pack 1.1.1 against 1.1.0"
+        run: pnpm validate --source lite --shipped packages/source-lite/fixtures/packs/reference/pack-1.1.0.json packages/source-lite/fixtures/packs/reference/pack-1.1.1.json
+      - name: "validate the Lite reference pack 1.0.0 against engine 1"
+        run: pnpm validate --source lite --engine 1 packages/source-lite/fixtures/packs/reference/pack.json
 
   e2e:
     name: e2e (${{ matrix.os }})

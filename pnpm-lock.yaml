@@ -72,6 +72,9 @@ importers:
       '@flow-editor/source-desktop':
         specifier: workspace:*
         version: link:../source-desktop
+      '@flow-editor/source-lite':
+        specifier: workspace:*
+        version: link:../source-lite
 
   packages/core:
     dependencies:
@@ -90,6 +93,12 @@ importers:
         version: 7.8.0
 
   packages/source-desktop:
+    dependencies:
+      '@flow-editor/core':
+        specifier: workspace:*
+        version: link:../core
+
+  packages/source-lite:
     dependencies:
       '@flow-editor/core':
         specifier: workspace:*

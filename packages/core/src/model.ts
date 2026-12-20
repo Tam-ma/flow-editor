@@ -72,6 +72,11 @@ export interface FlowEdge {
   to: string;
   kind: EdgeKind;
   label?: string;
+  /**
+   * The source's own name for where the route goes, when it says more than `to`: Lite's
+   * `goto`, `retry` (back to the same step), and `complete`, `escalate` or `halt` (to the end).
+   */
+  target?: string;
 }
 
 /** A parameter the flow declares, with its default. Steps may refer to it. */
@@ -96,6 +101,13 @@ export interface FlowGraph {
   edges: FlowEdge[];
   /** Flow-level limits (tighten-only against the catalog's flow floors). */
   limits: Record<string, number>;
+  /** JSON pointer to the limits object; defaults to `/limits`. */
+  limitsPointer?: string;
+  /**
+   * Set when the source lets steps repeat without a loop step (Lite: routes may go back to an
+   * earlier stage, and its run limits bound the run): no `unbounded-cycle` is reported.
+   */
+  cyclesAllowed?: boolean;
   params: Record<string, FlowParam>;
   /** Names of what may start the flow. */
   triggers: string[];
@@ -116,7 +128,11 @@ export interface FlowGraph {
   calls: { flow: string; range?: string; nodeId: string }[];
 }
 
-/** A numeric code ceiling (or floor) on one parameter: a flow may tighten it, never loosen it. */
+/**
+ * A code ceiling (or floor) on one parameter: a flow may tighten it, never loosen it. Numbers
+ * have `min` and `max`; lists have an item count; text has a length in characters or UTF-8
+ * bytes, and may be held to a set of characters.
+ */
 export interface Floor {
   /** The parameter (or limit) name. */
   param: string;
@@ -124,6 +140,27 @@ export interface Floor {
   max?: number;
   /** The value may not be below this. */
   min?: number;
+  /** A list may not have fewer items. */
+  minItems?: number;
+  /** A list may not have more items. */
+  maxItems?: number;
+  /** Text may not be shorter, in characters (code points). */
+  minChars?: number;
+  /** Text may not be longer, in characters (code points). */
+  maxChars?: number;
+  /** Text may not be shorter, in UTF-8 bytes. */
+  minBytes?: number;
+  /** Text may not be longer, in UTF-8 bytes. */
+  maxBytes?: number;
+  /**
+   * The characters text may use, as a source's catalog writes them: space-separated ranges
+   * (`A-Z`) and characters (`-_.:`).
+   */
+  chars?: string;
+  /** `unbounded`: the number 0 means no bound, and is always allowed. */
+  zero?: "unbounded";
+  /** Where the bound applies, in the source's own terms (such as `workflows[].limits.run_ttl_ms`). */
+  path?: string;
   note?: string;
 }
 
@@ -232,6 +269,23 @@ export interface SourceAdapter<Doc = unknown> {
   validateSource(doc: Doc, ctx: ValidationContext): Issue[];
   /** The document without the parts that do not change behaviour, for the version rules. */
   canonical(doc: Doc): unknown;
+  /**
+   * Whether the source's runtime can read a version, when it reads them another way than
+   * `major.minor.patch` with u32 numbers (Lite: u64 numbers and pre-releases). Such a source
+   * reports the versions it cannot read in {@link validateSource}.
+   */
+  readsVersion?(version: string): boolean;
+  /**
+   * The source's own version rules, run in place of the shared ones when the context has a
+   * shipped version (Lite follows tamma-brain's).
+   */
+  checkVersion?(doc: Doc, shipped: Doc, ctx: ValidationContext): Issue[];
+  /** The smallest bump from `before` to `after` by the source's own rules, with the reasons. */
+  requiredBump?(
+    before: Doc,
+    after: Doc,
+    catalog: ActionCatalog,
+  ): { bump: "none" | "patch" | "minor" | "major"; reasons: string[] };
   /** Structured edits, for the graph view and the inspector; a source without it is read-only. */
   editor?: SourceEditor<Doc>;
 }

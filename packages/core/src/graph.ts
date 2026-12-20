@@ -293,7 +293,7 @@ export function checkGraph(
     }
   }
 
-  for (const comp of unboundedCycles(g, edges)) {
+  for (const comp of g.cyclesAllowed ? [] : unboundedCycles(g, edges)) {
     if (!comp.some((id) => live.has(id))) continue;
     const first = byId.get(comp[0] as string) as FlowNode;
     issues.push({
