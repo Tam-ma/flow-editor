@@ -49,6 +49,8 @@ pnpm screenshots   # full-window screenshots into docs/screenshots
 pnpm app           # the Tauri app (needs Rust; see below)
 ```
 
+Ctrl/⌘ B hides the sidebar and Ctrl/⌘ Shift B the inspector, to give the graph and the JSON the room.
+
 The app is `apps/flow-editor`: a Tauri 2 shell around the React views in `packages/ui`. The views
 reach the machine only through a `Host`: the app gives the Tauri one (Rust commands in
 `apps/flow-editor/src-tauri`), and tests, Playwright and `pnpm dev` give the in-memory one. The

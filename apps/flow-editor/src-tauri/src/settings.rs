@@ -77,7 +77,14 @@ mod tests {
     fn keeps_the_panels_next_to_the_checkouts() {
         let d = dir("panels");
         save(&d, &json!({ "checkouts": { "desktop": "/x" } })).unwrap();
-        save_panels(&d, Panels { sidebar: false, inspector: true }).unwrap();
+        save_panels(
+            &d,
+            Panels {
+                sidebar: false,
+                inspector: true,
+            },
+        )
+        .unwrap();
         assert_eq!(
             load(&d).unwrap(),
             json!({

@@ -51,6 +51,14 @@ apps/flow-editor         (PR 2) the Tauri app: one window, three source sections
   The graph view and the JSON view both derive from the current document after every edit, so
   they cannot drift. Undo and redo keep document states. Typing in the JSON view re-parses; while
   the text does not parse, the graph keeps the last good state and the error shows at its line.
+- **The graph opens fitted to its pane**, the whole flow visible, and fits again when the pane's size
+  changes, unless the person has panned or zoomed since. Fit gives it back. The zoom controls are in
+  the tab bar, so no step is ever under them. Text is drawn no smaller than a readable size on
+  screen: labels are scaled against the zoom, and one that would meet another is left out. Every
+  port and route names itself in full on hover and on keyboard focus, and the inspector shows a
+  branch's whole conditions.
+- **The sidebar and the inspector collapse**, by a button or Ctrl/⌘ B and Ctrl/⌘ Shift B. The app's
+  settings keep which are closed.
   A source offers its edits through the adapter's optional `editor` capability (new step by kind,
   add, remove, move, rename, set a step field, connect a route slot, set a flow field,
   duplicate, plus the inspector's fields and the route slots of each kind), so the UI never
