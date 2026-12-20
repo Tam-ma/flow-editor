@@ -13,7 +13,7 @@
 
 use super::block::Block;
 use super::hub::{self, Check, Copy, Request};
-use super::left::{self, fits, is_hash, noted, read, write, BROKEN};
+use super::left::{self, fits, is_hash, noted, read, write, Lock, BROKEN};
 use super::review::FileHash;
 use super::shell::{End, Shell, Stop};
 use super::tools::{Finder, Need};
@@ -26,7 +26,7 @@ use std::fs;
 use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub use super::hub::Passed;
 
@@ -215,53 +215,19 @@ pub struct Follow {
     pub every: Duration,
 }
 
-/// A file that is locked for as long as this is there, also for other programs. The system lets go
-/// of it when the editor ends in any way.
-struct Lock(fs::File);
-
-impl Drop for Lock {
-    fn drop(&mut self) {
-        // A program that is just being started may have the file open for a moment longer.
-        let _ = self.0.unlock();
-    }
-}
-
 /// The notes of the pull requests, a file for each, and nothing else that knows of them.
 #[derive(Clone)]
 struct Records(PathBuf);
 
 impl Records {
-    fn try_lock(&self, name: &str) -> io::Result<Option<Lock>> {
-        left::folder(&self.0)?;
-        let mut how = fs::File::options();
-        let file = how.create(true).truncate(false).write(true);
-        let file = file.open(self.0.join(name))?;
-        match file.try_lock() {
-            Ok(()) => Ok(Some(Lock(file))),
-            Err(fs::TryLockError::WouldBlock) => Ok(None),
-            Err(fs::TryLockError::Error(e)) => Err(e),
-        }
-    }
-
     /// Held by whoever reads a note to write it anew: for a moment.
     fn lock(&self) -> io::Result<Lock> {
-        let until = Instant::now() + Duration::from_secs(5);
-        loop {
-            if let Some(lock) = self.try_lock("notes.lock")? {
-                return Ok(lock);
-            }
-            if Instant::now() > until {
-                return Err(io::Error::other(
-                    "another editor does not let go of the notes",
-                ));
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        left::lock(&self.0)
     }
 
     /// Held by the one editor that goes on with the merges.
     fn lead(&self) -> io::Result<Option<Lock>> {
-        self.try_lock("merges.lock")
+        left::try_lock(&self.0, "merges.lock")
     }
 
     fn file(&self, pull: u64) -> PathBuf {

@@ -871,7 +871,10 @@ fn what_must_be_fixed_is_still_there_after_a_restart() {
         panic!("{:?}", plan.review)
     };
     assert!(found.earlier && found.finding.message == "It says nothing.");
-    assert!(w.publisher.confirm(job, plan.ask, Answers::default()).is_err());
+    assert!(w
+        .publisher
+        .confirm(job, plan.ask, Answers::default())
+        .is_err());
     stop(&w, job);
     // No text of a flow is kept, only what was found and the hashes.
     let dir = w.dir.join("data/merges");
@@ -880,7 +883,10 @@ fn what_must_be_fixed_is_still_there_after_a_restart() {
         .flatten()
         .map(|e| fs::read_to_string(e.path()).unwrap_or_default())
         .collect();
-    assert!(all.contains("It says nothing.") && !all.contains("\"fine\""), "{all}");
+    assert!(
+        all.contains("It says nothing.") && !all.contains("\"fine\""),
+        "{all}"
+    );
 
     // What cannot be read of it asks for a review again, and is never taken for nothing to fix.
     let file = dir.join("findings.json");
@@ -898,7 +904,10 @@ fn what_must_be_fixed_is_still_there_after_a_restart() {
         let (job, plan) = w.asked();
         let why = plan.review.why.clone().unwrap_or_default();
         assert!(why.contains("again"), "{bad}: {:?}", plan.review);
-        assert!(w.publisher.confirm(job, plan.ask, Answers::default()).is_err());
+        assert!(w
+            .publisher
+            .confirm(job, plan.ask, Answers::default())
+            .is_err());
         // Another review is one again, and starts from nothing it could not read.
         w.publisher.review(job, plan.ask, "claude").unwrap();
         let State::Confirm { plan } = w.until(
