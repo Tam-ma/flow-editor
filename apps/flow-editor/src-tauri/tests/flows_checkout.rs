@@ -395,25 +395,30 @@ fn desktop_names_what_is_out_of_place_in_its_folders() {
     put(&root.join("local/sample.note/notes.txt"), "local");
     put(&root.join("local/stray.json"), "local");
     put(&root.join("shared/Not An Id/1.0.0.json"), "shared");
+    put(&root.join("shared/README.md"), "shared");
+    put(&root.join("local/.hidden"), "local");
+    put(&root.join("local/sample.note/.hidden"), "local");
     let listed = place::of("desktop", Some(&root), None)
         .unwrap()
         .list()
         .unwrap();
     assert_eq!(listed.flows.len(), 1);
-    let named = [
-        "local/sample.note/1.0.json",
-        "local/sample.note/notes.txt",
-        "local/stray.json",
-        "shared/Not An Id",
-    ];
-    assert_eq!(listed.problems.len(), named.len(), "{:?}", listed.problems);
-    for (said, name) in listed.problems.iter().zip(named) {
-        assert!(
-            said.starts_with(&format!("{name} is out of place")),
-            "{said}"
-        );
-        assert!(said.contains("<flow id>/<version>.json"), "{said}");
-    }
+    let passed = "isn't a flow: Desktop passes over it, but `tamma flow check` refuses it until \
+                  it is removed or moved";
+    assert_eq!(
+        listed.problems,
+        [
+            "local/sample.note/1.0.json isn't a version of sample.note: Desktop turns the flow \
+             sample.note off until it is removed or moved"
+                .to_owned(),
+            format!("local/sample.note/notes.txt {passed}"),
+            format!("local/stray.json {passed}"),
+            "shared/Not An Id isn't a flow id: Desktop loads nothing in it, and `tamma flow check` \
+             refuses it until it is renamed or moved"
+                .to_owned(),
+            format!("shared/README.md {passed}"),
+        ]
+    );
 }
 
 #[test]
@@ -510,7 +515,18 @@ fn an_empty_or_missing_folder_is_no_error() {
             .list()
             .unwrap();
         assert!(listed.flows.is_empty(), "{source}");
-        assert!(listed.problems.is_empty(), "{source}");
+        // Desktop's `tamma flow check` refuses any file beside its flows, and says so.
+        let named: Vec<_> = listed
+            .problems
+            .iter()
+            .map(|p| p.split(' ').next())
+            .collect();
+        let expected: &[Option<&str>] = if source == "desktop" {
+            &[Some("shared/README.md")]
+        } else {
+            &[]
+        };
+        assert_eq!(named, expected, "{source}");
         assert!(listed.published.known, "{source}");
     }
     let brain = place::of("brain", Some(&root), None).unwrap();
@@ -817,7 +833,10 @@ fn names_what_should_not_be_in_the_folder_of_lites_packs() {
         // These are nothing to it.
         "lite/README.md",
         "lite/.hidden/x.txt",
-        // Nor is another source's folder held to this.
+        // Nor is another source's folder held to this: Desktop's check passes over a hidden
+        // file, which Lite's refuses.
+        "local/sample.one/.notes",
+        // What Desktop's own check refuses, it names in its own words.
         "local/sample.one/notes.txt",
     ] {
         put(&root.join(name), "{}");
@@ -850,7 +869,11 @@ fn names_what_should_not_be_in_the_folder_of_lites_packs() {
         "{problems:?}"
     );
     let p = place::of("desktop", Some(&root), None).unwrap();
-    assert!(p.list().unwrap().problems.is_empty());
+    assert_eq!(
+        p.list().unwrap().problems,
+        ["local/sample.one/notes.txt isn't a flow: Desktop passes over it, but `tamma flow check` \
+          refuses it until it is removed or moved"]
+    );
 }
 
 /// A stray file is no pack: the old folder is still the one with the packs.
