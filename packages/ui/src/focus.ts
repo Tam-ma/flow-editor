@@ -21,6 +21,15 @@ export function useFocusBack(open: boolean, fallback: string): void {
   }, [open, fallback]);
 }
 
+/**
+ * Ends what is being typed in the inspector, so that it is written to the flow it was typed for.
+ * For before another flow takes its place, which may be a while after it was asked for.
+ */
+export function leaveField(): void {
+  const at = document.activeElement;
+  if (at instanceof HTMLElement && at.closest(".inspector")) at.blur();
+}
+
 const FOCUSABLE = "button, input, select, textarea, a[href], [tabindex]";
 
 /** Tab goes round inside a dialog: from its last control to its first, and back. */

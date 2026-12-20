@@ -29,7 +29,7 @@ import { JsonView } from "./components/JsonView.tsx";
 import { type FlowListItem, type PartAt, Sidebar } from "./components/Sidebar.tsx";
 import { AddStepMenu, TopBar, type VersionChoice } from "./components/TopBar.tsx";
 import { VersionNotes } from "./components/VersionNotes.tsx";
-import { useFocusBack } from "./focus.ts";
+import { leaveField, useFocusBack } from "./focus.ts";
 import type { View } from "./geometry.ts";
 import {
   type CheckoutOf,
@@ -567,6 +567,7 @@ export function App(props: {
   const seenSeq = useRef(0);
   const showSource = (id: SourceId) => {
     if (id === sourceId || locked.current) return;
+    leaveField();
     shown.current.set(sourceId, { listing, contract, headings, openPath });
     const was = shown.current.get(id);
     // Answers about the source left behind are dropped.
@@ -583,6 +584,7 @@ export function App(props: {
 
   /** Opens a session: of the drafts of its flow, it is now the one seen last. */
   const show = useCallback((s: Session) => {
+    leaveField();
     s.seen = ++seenSeq.current;
     setOpenPath(s.path);
   }, []);
@@ -591,6 +593,7 @@ export function App(props: {
   const showPart = useCallback((s: Session, part: number) => {
     const { contract } = context.current;
     if (part < 0 || part === s.part || !contract) return;
+    leaveField();
     s.part = part;
     s.store.setContract(contract.adapter(part), contract.catalog);
     s.store.select(null);
@@ -1222,8 +1225,9 @@ export function App(props: {
     return () => window.removeEventListener("keydown", onKey);
   }, [togglePanel, inVersions]);
 
-  // Keyboard: undo, redo, save, delete the selected step.
-  useEffect(() => {
+  // Keyboard: undo, redo, save, delete the selected step. From the moment a flow is drawn: a later
+  // effect would let a key pressed at once act on the flow that was here before.
+  useLayoutEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!store || locked.current || e.defaultPrevented || e.isComposing) return;
       const mod = isShortcut(e);
@@ -1611,6 +1615,8 @@ export function App(props: {
               />
             ) : store ? (
               <Inspector
+                // Another flow's boxes are others, so none keeps what was typed here.
+                key={`${store.uid}:${open?.part}`}
                 store={store}
                 catalog={catalog}
                 flowIds={source.callsFlows ? entries.map((e) => e.id) : []}
