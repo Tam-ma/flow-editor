@@ -85,6 +85,31 @@ describe("inputs", () => {
     ).toThrow(/nope/);
   });
 
+  it("changes only the variable when another one is picked", () => {
+    const odd = build.replace(
+      '"resultJson": {\n          "typeName": "String",\n          "expression": {\n            "type": "Variable",',
+      '"resultJson": {\n          "typeName": "String",\n          "note": 1,\n          "expression": {\n            "metadata": { "kept": true },\n            "type": "Variable",',
+    );
+    expect(odd).not.toBe(build);
+    const next = editor.setStepField(open(odd), "Record", ["params", "resultJson"], {
+      $variable: "answerVariable",
+    });
+    expect(step(next, "Record").resultJson).toMatchObject({
+      typeName: "String",
+      note: 1,
+      expression: { metadata: { kept: true }, type: "Variable", value: { id: "answerVariable" } },
+    });
+    const { out } = diff(next, odd);
+    expect(out.join("\n")).not.toMatch(/metadata|note|typeName": "String",\n.*expression/);
+    // The same when it is written out instead.
+    const text = editor.setStepField(open(odd), "Record", ["params", "resultJson"], "{}");
+    expect(step(text, "Record").resultJson).toEqual({
+      typeName: "String",
+      note: 1,
+      expression: { metadata: { kept: true }, type: "Literal", value: "{}" },
+    });
+  });
+
   it("writes a bounded number again when the cell cannot read it as it is, and else leaves it", () => {
     const at = ["params", "maxSteps"];
     for (const written of ["30.0", "3e1"]) {
@@ -289,6 +314,72 @@ describe("layout", () => {
 });
 
 describe("what the inspector offers for a step", () => {
+  it("is no variable that cannot become what the input takes", () => {
+    const doc = open();
+    const types = ["String", "Boolean", "Int32", "Object", "DateTime"];
+    doc.variables = types.flatMap((typeName) => [
+      { id: typeName, name: typeName, typeName, value: null },
+      { id: `${typeName}[]`, name: `${typeName}[]`, typeName, isArray: true, value: null },
+    ]) as BrainFlow["variables"];
+    const ids = (step: string, input: string) =>
+      editor.variablesFor!(doc, step, input).map((v) => v.id);
+    // A list may also be the JSON of one, in a text.
+    expect(ids("Split", "branches")).toEqual([
+      "String",
+      "String[]",
+      "Boolean[]",
+      "Int32[]",
+      "Object",
+      "Object[]",
+      "DateTime[]",
+    ]);
+    expect(ids("Meet", "mode")).toEqual(["String", "Int32", "Object"]);
+    expect(ids("RunTask", "strict")).toEqual(["Boolean", "Object"]);
+    expect(ids("RunTask", "taskJson")).toHaveLength(10);
+    // Of any of them it can be said what it is called.
+    expect(editor.variableName!(doc, "Boolean[]")).toBe("Boolean[]");
+    expect(editor.variableName!(doc, "nope")).toBeUndefined();
+  });
+
+  it("is found without going through the flow again for each step", () => {
+    const size = 400;
+    const doc = JSON.parse(build) as BrainFlow;
+    const [first] = doc.root.activities;
+    let read = 0;
+    const counted = <T extends object>(all: T[]): T[] =>
+      new Proxy(all, {
+        get(target, key, self) {
+          if (typeof key === "string" && /^\d+$/.test(key)) read++;
+          return Reflect.get(target, key, self);
+        },
+      });
+    doc.root.activities = counted(
+      Array.from({ length: size }, (_, i) => ({ ...structuredClone(first!), id: `s${i}` })),
+    );
+    doc.root.connections = counted(
+      Array.from({ length: size - 1 }, (_, i) => ({
+        source: { activity: `s${i}`, port: "Done" },
+        target: { activity: `s${i + 1}` },
+      })),
+    );
+    const work = (of: (id: string) => void) => {
+      read = 0;
+      for (let i = 0; i < size; i++) of(`s${i}`);
+      return read;
+    };
+    const asked = {
+      slots: (id: string) => editor.routeSlots(doc, id, catalog),
+      step: (id: string) => editor.step(doc, id),
+      outcomes: (id: string) => editor.outcomes!(doc, id),
+      variables: (id: string) => editor.variablesFor!(doc, id, "stateJson"),
+    };
+    expect(editor.routeSlots(doc, "s3", catalog).map((s) => s.handle)).toEqual(["next"]);
+    expect(editor.step(doc, "s3")).toMatchObject({ id: "s3", on: { Done: "s4" } });
+    for (const [name, of] of Object.entries(asked)) {
+      expect(work(of), name).toBeLessThanOrEqual(4 * size);
+    }
+  });
+
   it("is the variables an input can be taken from, and none for one with a safety bound", () => {
     const ids = (step: string, input: string) =>
       editor.variablesFor!(open(), step, input).map((v) => v.id);

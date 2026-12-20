@@ -9,7 +9,9 @@ import {
   END,
   flowOutcomes,
   locate,
+  MAX_DEPTH,
   parseJson,
+  readValue,
   satisfies,
   validRange,
 } from "../src/index.ts";
@@ -242,6 +244,27 @@ describe("text positions", () => {
   it("very deep JSON gives a position or none, never a crash", () => {
     const deep = `${"[".repeat(20000)}${"]".repeat(20000)}`;
     expect(() => locate(deep, "/0/0/0")).not.toThrow();
+  });
+
+  it("refuses a text nested deeper than any reader of a flow takes, at that place", () => {
+    const nested = (n: number) => `${"[".repeat(n)}${"]".repeat(n)}`;
+    expect(parseJson(nested(MAX_DEPTH)).issues).toEqual([]);
+    expect(parseJson(`{"a": ${nested(MAX_DEPTH)}}`)).toEqual({
+      value: undefined,
+      issues: [
+        {
+          code: "parse",
+          severity: "error",
+          message: expect.stringContaining(`nested more than ${MAX_DEPTH} levels deep`),
+          offset: 6 + MAX_DEPTH - 1,
+        },
+      ],
+    });
+    // Brackets in a text are no nesting, nor are those that closed.
+    expect(parseJson(JSON.stringify(["[".repeat(3000), '\\"{'])).issues).toEqual([]);
+    expect(parseJson(`[${Array(3000).fill("[]").join(",")}]`).issues).toEqual([]);
+    expect(() => readValue(nested(3000))).toThrow(/nested/);
+    expect(readValue('\uFEFF{"a": 1}')).toEqual({ a: 1 });
   });
 });
 

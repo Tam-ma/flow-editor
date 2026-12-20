@@ -805,8 +805,29 @@ mod tests {
             mode: WriteMode,
             meanwhile: &dyn Fn(),
         ) -> Result<FlowVersionFile, HostError> {
+            self.write_as_read(version, mode, None, meanwhile)
+        }
+        fn write_as_read(
+            &self,
+            version: &str,
+            mode: WriteMode,
+            seen: Option<&Seen>,
+            meanwhile: &dyn Fn(),
+        ) -> Result<FlowVersionFile, HostError> {
             let place = of("lite", Some(&self.0), None).unwrap();
-            place.write_while("sample-pack", version, "mine", mode, None, meanwhile)
+            place.write_while("sample-pack", version, "mine", mode, None, seen, meanwhile)
+        }
+        /// The pack's folder as the page read it, with the text of each file that is not published.
+        fn seen(&self) -> Seen {
+            let file = |name: String| SeenFile {
+                text: (name != "1.0.0.json")
+                    .then(|| fs::read_to_string(self.pack(&name[..name.len() - 5])).unwrap()),
+                file: format!("lite/sample-pack/{name}"),
+            };
+            Seen {
+                revision: published::revision(&self.0).ok(),
+                files: self.names().into_iter().map(file).collect(),
+            }
         }
     }
     impl Drop for Checkout {
@@ -847,6 +868,42 @@ mod tests {
         let e = c.write("1.2.0", WriteMode::Replace, &gone).unwrap_err();
         assert_eq!(e.kind, ErrorKind::PublishedUnknown, "{e}");
         assert_eq!(c.temporary(), 0);
+    }
+
+    /// The page counted a new version among the files it read: one that came in since, at whatever
+    /// moment, makes the count wrong, and nothing is written.
+    #[test]
+    fn writes_only_into_a_folder_that_is_as_it_was_read() {
+        let c = Checkout::new("seen");
+        fs::write(c.pack("1.1.0"), "draft").unwrap();
+        let seen = c.seen();
+        let refused = |meanwhile: &dyn Fn(), version: &str, mode| {
+            let e = c.write_as_read(version, mode, Some(&seen), meanwhile);
+            assert_eq!(e.unwrap_err().kind, ErrorKind::FolderChanged);
+            assert_eq!(c.temporary(), 0);
+        };
+        let theirs = || fs::write(c.pack("1.1.1"), "theirs").unwrap();
+        refused(&theirs, "1.2.0", WriteMode::Create);
+        assert_eq!(c.names(), ["1.0.0.json", "1.1.0.json", "1.1.1.json"]);
+        refused(&|| {}, "1.1.0", WriteMode::Replace);
+        fs::remove_file(c.pack("1.1.1")).unwrap();
+
+        // Another text of a file that was read, or no file.
+        let changed = || fs::write(c.pack("1.1.0"), "other").unwrap();
+        refused(&changed, "1.1.0", WriteMode::Replace);
+        assert_eq!(fs::read_to_string(c.pack("1.1.0")).unwrap(), "other");
+        let gone = || fs::remove_file(c.pack("1.1.0")).unwrap();
+        refused(&gone, "1.2.0", WriteMode::Create);
+
+        // Or something else was published.
+        fs::write(c.pack("1.1.0"), "draft").unwrap();
+        c.git(&["commit", "-q", "--allow-empty", "-m", "x"]);
+        refused(&|| c.fetch(), "1.2.0", WriteMode::Create);
+
+        let seen = c.seen();
+        c.write_as_read("1.2.0", WriteMode::Create, Some(&seen), &|| {})
+            .unwrap();
+        assert_eq!(c.names(), ["1.0.0.json", "1.1.0.json", "1.2.0.json"]);
     }
 
     /// Anything but a version in a pack's folder fails every later check of the packs.
@@ -971,7 +1028,8 @@ mod tests {
         c.commit();
         fs::remove_dir_all(c.0.join("lite").join("other-pack")).unwrap();
         let fetch = || c.fetch();
-        let e = place.write_while("other-pack", "1.0.0", "x", WriteMode::Create, None, &fetch);
+        let create = WriteMode::Create;
+        let e = place.write_while("other-pack", "1.0.0", "x", create, None, None, &fetch);
         assert_eq!(e.unwrap_err().kind, ErrorKind::Published);
         assert!(!c.0.join("lite").join("other-pack").exists());
     }

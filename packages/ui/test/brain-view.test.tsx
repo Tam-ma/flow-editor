@@ -3,11 +3,13 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { FlowNode } from "@flow-editor/core";
 import { brainCheckoutContract, createBrainAdapter } from "@flow-editor/source-brain";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { brainSeed, TAMMA } from "../fixtures/brain.ts";
 import { App } from "../src/App.tsx";
+import { subtitleOf } from "../src/components/GraphView.tsx";
 import { Inspector } from "../src/components/Inspector.tsx";
 import { MemoryHost } from "../src/memoryHost.ts";
 import { sourceOf } from "../src/sources.ts";
@@ -105,6 +107,53 @@ describe("the inspector of a Brain flow", () => {
     expect(input.selectedOptions[0]!.textContent).toBe("variable resultVariable (missing)");
   });
 
+  it("says of a declared variable that it is of another type, not that it is missing", () => {
+    const text = read("flows/sample-build/1.1.0.json").replace(
+      '"type": "Literal",\n            "value": false',
+      '"type": "Variable",\n            "value": { "id": "stateVariable", "name": "State", "typeName": "String" }',
+    );
+    expect(text).not.toBe(read("flows/sample-build/1.1.0.json"));
+    setup("Begin", text);
+    const input = screen.getByLabelText("dryRun") as HTMLSelectElement;
+    expect(input.selectedOptions[0]!.textContent).toBe("variable State (another type)");
+  });
+
+  it("shows a value as the file has it, with the verdict of the check", () => {
+    const odd = (name: string, from: string, to: string) => {
+      const text = read("flows/sample-build/1.1.0.json");
+      const at = text.indexOf(`"${name}": {`);
+      const next = text.slice(0, at) + text.slice(at).replace(`"value": ${from}`, `"value": ${to}`);
+      expect(next).not.toBe(text);
+      cleanup();
+      return setup("Begin", next);
+    };
+    const field = (name: string) => screen.getByLabelText(name) as HTMLInputElement;
+    const wrong = (name: string) => field(name).closest(".field")!.className.includes("invalid");
+    const issues = (s: ReturnType<typeof setup>) => s.store.getState().issues.map((i) => i.code);
+
+    // A number and a yes may be written as text: the cell reads them.
+    let s = odd("maxSteps", "30", '"30"');
+    expect(issues(s)).toEqual([]);
+    expect([field("maxSteps").value, wrong("maxSteps")]).toEqual(["30", false]);
+    s = odd("dryRun", "false", '"true"');
+    expect(issues(s)).toEqual([]);
+    expect([field("dryRun").checked, wrong("dryRun")]).toEqual([true, false]);
+
+    // 30.0 is no whole number to the cell.
+    s = odd("maxSteps", "30", "30.0");
+    expect(issues(s)).toEqual(["bad-params"]);
+    expect([field("maxSteps").value, wrong("maxSteps")]).toEqual(["30.0", true]);
+    expect(textOf(field("maxSteps").closest(".field")!)).toContain("written plainly");
+    set("maxSteps", "30");
+    expect(issues(s)).toEqual([]);
+    expect([field("maxSteps").value, wrong("maxSteps")]).toEqual(["30", false]);
+
+    // What no field can show is there as JSON.
+    s = odd("dryRun", "false", '"perhaps"');
+    expect(issues(s)).toEqual(["bad-params"]);
+    expect([field("dryRun").value, wrong("dryRun")]).toEqual(['"perhaps"', true]);
+  });
+
   it("offers no variable for an input with a safety bound, or of another type", () => {
     setup("Begin");
     for (const name of ["maxSteps", "retriesJson", "priority", "dryRun"]) {
@@ -160,12 +209,29 @@ describe("the inspector of a Brain flow", () => {
       store.setStepField("Pick", ["on", "Run"], ["RunTask", "AskPerson"]);
     });
     expect(shown()).toBe("RunTask and AskPerson, side by side");
-    act(() => void store.setStepField("Pick", ["on", "Run"], undefined));
+    set("on Run", "");
     expect(shown()).toBe("(nowhere)");
     const options = [...(screen.getByLabelText("on Run") as HTMLSelectElement).options];
     // It ends at its own last step.
     expect(options.map((o) => o.value)).not.toContain("end");
     expect(options.map((o) => o.value)).toContain("End");
+  });
+});
+
+describe("what a join waits for, in the graph", () => {
+  const join = { id: "Meet", kind: "join" } as FlowNode;
+  it.each([
+    ["WaitAny", "waits for any"],
+    ["WaitAll", "waits for all"],
+    ["WaitAllActive", "waits for all"],
+  ])("is what its mode %s says", (mode, said) => {
+    expect(subtitleOf(join, { params: { mode } })).toBe(said);
+  });
+  it("is what Desktop's mode says, and all when there is none", () => {
+    expect(subtitleOf(join, { mode: "any" })).toBe("waits for any");
+    expect(subtitleOf(join, {})).toBe("waits for all");
+    // Only the run knows.
+    expect(subtitleOf(join, { params: { mode: { $variable: "m" } } })).toBe("waits for branches");
   });
 });
 
