@@ -96,6 +96,24 @@ describe("a checkout with contract files", () => {
 });
 
 describe("a catalog that lists all Desktop can do", () => {
+  it("is read with the head Desktop gives it", () => {
+    const head = {
+      source: "tamma-desktop",
+      version: 1,
+      definitionFormat: 1,
+      triggers: [{ id: "person-request" }],
+    };
+    const { origin: _, note: __, ...cat } = JSON.parse(catalog);
+    cat.engine.features["trigger:person-request"] = 1;
+    const c = desktopContract(files({ [CATALOG]: JSON.stringify({ ...cat, ...head }) }));
+    expect(c.errors).toEqual([]);
+    expect(c.catalog).toMatchObject({ source: "desktop", version: "1", origin: "exported" });
+    for (const wrong of [{ source: "tamma-brain" }, { version: 1.5 }, { version: "" }]) {
+      const text = JSON.stringify({ ...cat, ...head, ...wrong });
+      expect(desktopContract(files({ [CATALOG]: text })).errors).toHaveLength(1);
+    }
+  });
+
   it("is used, and a step may only run what a flow can call", () => {
     const cat = JSON.parse(catalog);
     const {
