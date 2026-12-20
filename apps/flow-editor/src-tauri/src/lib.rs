@@ -129,9 +129,11 @@ fn app_ready() -> Result<(), HostError> {
 fn load_settings<R: Runtime>(
     app: AppHandle<R>,
     checkouts: State<Checkouts>,
+    runner: State<runner::Runner>,
 ) -> Result<serde_json::Value, HostError> {
     let mut s = settings::load(&config_dir(&app)?).map_err(io)?;
     adopt(&checkouts, &mut s);
+    runner.adopt(&s);
     Ok(s)
 }
 
@@ -347,9 +349,13 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             runner::pick_recording,
             runner::save_stand_ins,
             runner::open_stand_ins,
+            runner::pick_runner,
+            runner::forget_runner,
+            runner::run_reserve,
             runner::run_start,
             runner::run_read,
-            runner::run_order
+            runner::run_order,
+            runner::run_stop
         ])
 }
 
@@ -360,14 +366,17 @@ fn context<R: Runtime>() -> tauri::Context<R> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    app(tauri::Builder::default())
+    let app = app(tauri::Builder::default())
         .build(context())
-        .expect("error while starting the flow editor")
-        .run(|app, event| {
-            if let RunEvent::Exit = event {
-                app.state::<runner::Runner>().stop();
-            }
-        });
+        .expect("error while starting the flow editor");
+    if let Ok(dir) = app.path().app_local_data_dir() {
+        app.state::<runner::Runner>().watch(dir.join("runs"));
+    }
+    app.run(|app, event| {
+        if let RunEvent::Exit = event {
+            app.state::<runner::Runner>().stop();
+        }
+    });
 }
 
 #[cfg(test)]
@@ -450,14 +459,22 @@ mod ipc_tests {
         );
         let run = json!({ "source": "desktop", "mode": "sandbox", "definition": "{}" });
         let order = json!({ "run": 1, "order": { "type": "resume" } });
+        let reserved = invoke(&w, "run_reserve", json!({})).unwrap();
         for (cmd, body, kind) in [
-            ("run_start", json!({ "request": run }), "no-runner"),
+            ("run_start", json!({ "run": 77, "request": run }), "missing"),
+            (
+                "run_start",
+                json!({ "run": reserved, "request": run }),
+                "no-runner",
+            ),
             ("run_read", json!({ "run": 1 }), "missing"),
             ("run_order", order, "missing"),
+            ("pick_runner", json!({ "source": "brain" }), "invalid"),
         ] {
             let e = invoke(&w, cmd, body).unwrap_err();
             assert_eq!(e["kind"], kind, "{cmd}: {e}");
         }
+        assert_eq!(invoke(&w, "run_stop", json!({ "run": 1 })), Ok(Value::Null));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

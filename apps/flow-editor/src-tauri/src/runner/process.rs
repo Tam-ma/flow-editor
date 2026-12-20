@@ -57,6 +57,8 @@ pub struct Limits {
     pub total: u64,
     /// How long an aborted program has to end by itself.
     pub grace: Duration,
+    /// How long an order may take to be written. Longer is a program that does not read them.
+    pub order: Duration,
 }
 
 pub const LIMITS: Limits = Limits {
@@ -65,13 +67,22 @@ pub const LIMITS: Limits = Limits {
     waiting_bytes: 8 * 1024 * 1024,
     total: 128 * 1024 * 1024,
     grace: Duration::from_secs(3),
+    order: Duration::from_secs(5),
 };
+
+/// All that a program gets of the editor's own environment: where programs are, and where the
+/// person's and the temporary files go. What else is there, such as a token, stays here.
+#[cfg(not(windows))]
+const ENVIRONMENT: &[&str] = &["PATH", "HOME", "TMPDIR"];
+#[cfg(windows)]
+const ENVIRONMENT: &[&str] = &["PATH", "USERPROFILE", "LOCALAPPDATA", "TEMP", "SYSTEMROOT"];
 
 /// What to start. The arguments go to the program as they are: there is no shell.
 pub struct Spec {
     pub program: PathBuf,
     pub args: Vec<OsString>,
     pub dir: PathBuf,
+    /// Besides [`ENVIRONMENT`].
     pub env: Vec<(OsString, OsString)>,
 }
 
@@ -160,21 +171,33 @@ pub struct Process {
     over: Arc<Over>,
     /// It was stopped by the host, so its exit code says nothing.
     stopped: Arc<AtomicBool>,
-    orders: SyncSender<String>,
+    orders: SyncSender<(String, SyncSender<io::Result<()>>)>,
 }
 
 impl Process {
-    /// Starts the program. `keep` is dropped once the whole tree has ended: its files.
-    pub fn start<K: Send + 'static>(spec: Spec, limits: Limits, keep: K) -> io::Result<Process> {
+    /// Starts the program. What `keep` makes of its process id is dropped once the whole tree has
+    /// ended: its files.
+    pub fn start<K: Send + 'static>(
+        spec: Spec,
+        limits: Limits,
+        keep: impl FnOnce(u32) -> K,
+    ) -> io::Result<Process> {
         let mut command = Command::new(&spec.program);
         command
             .args(&spec.args)
             .current_dir(&spec.dir)
+            .env_clear()
+            .envs(
+                ENVIRONMENT
+                    .iter()
+                    .filter_map(|name| Some((name, std::env::var_os(name)?))),
+            )
             .envs(spec.env)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let (mut child, tree) = tree::spawn(&mut command)?;
+        let keep = keep(child.id());
         let (mut stdin, stdout, stderr) = (
             child.stdin.take().expect("stdin is piped"),
             child.stdout.take().expect("stdout is piped"),
@@ -188,15 +211,17 @@ impl Process {
         });
         let over = Arc::new(Over::default());
         let stopped = Arc::new(AtomicBool::new(false));
-        let (orders, ordered) = sync_channel::<String>(64);
+        let (orders, ordered) = sync_channel::<(String, SyncSender<io::Result<()>>)>(64);
 
         // A program that does not read its stdin holds up this thread, not the page.
         std::thread::spawn(move || {
-            for line in ordered {
-                if writeln!(stdin, "{line}")
-                    .and_then(|()| stdin.flush())
-                    .is_err()
-                {
+            for (line, done) in ordered {
+                let written = stdin
+                    .write_all(format!("{line}\n").as_bytes())
+                    .and_then(|()| stdin.flush());
+                let failed = written.is_err();
+                let _ = done.send(written);
+                if failed {
                     return;
                 }
             }
@@ -254,16 +279,21 @@ impl Process {
         self.over.wait(Duration::ZERO)
     }
 
-    /// Writes one line to the program's stdin, after those before it.
+    /// Writes one line to the program's stdin, after those before it. Done once it is written.
     pub fn order(&self, line: String) -> io::Result<()> {
+        let (done, written) = sync_channel(1);
         self.orders
-            .try_send(line)
-            .map_err(|_| io::Error::other("the runner does not take orders now"))
+            .try_send((line, done))
+            .map_err(|_| io::Error::other("the runner takes no more orders"))?;
+        match written.recv_timeout(self.queue.limits.order) {
+            Ok(written) => written,
+            Err(_) => Err(io::Error::other("the runner does not read its orders")),
+        }
     }
 
-    /// Asks the program to abort, and stops it when it has not ended after the grace period.
-    pub fn abort(&self) {
-        let _ = self.order("abort".into());
+    /// Gives the order to abort, and stops the program when it has not ended after the grace
+    /// period, also when it never got the order.
+    pub fn abort(&self, line: String) -> io::Result<()> {
         let (over, tree, stopped) = (self.over.clone(), self.tree.clone(), self.stopped.clone());
         let grace = self.queue.limits.grace;
         std::thread::spawn(move || {
@@ -272,14 +302,15 @@ impl Process {
                 tree.kill();
             }
         });
+        self.order(line)
     }
 
-    /// Stops the whole tree now, and waits a moment for its end.
-    pub fn stop(&self) {
+    /// Stops the whole tree now, and waits a moment for its end: whether it came.
+    pub fn stop(&self) -> bool {
         self.stopped.store(true, Ordering::SeqCst);
         self.queue.shut();
         self.tree.kill();
-        self.over.wait(Duration::from_secs(2));
+        self.over.wait(Duration::from_secs(5))
     }
 }
 
@@ -454,6 +485,23 @@ pub mod tests {
                 }
                 std::process::exit(0);
             }
+            "environment" => {
+                say("");
+                for (name, _) in std::env::vars_os() {
+                    say(&format!("has {}", name.to_string_lossy()));
+                }
+                std::process::exit(0);
+            }
+            "deaf" => {
+                // Closes its stdin and goes on.
+                #[cfg(unix)]
+                // SAFETY: nothing here reads stdin.
+                unsafe {
+                    libc::close(0);
+                }
+                say("\nready");
+                std::thread::sleep(Duration::from_secs(60));
+            }
             "echo" => {
                 say("\nready");
                 for line in io::stdin().lines() {
@@ -516,7 +564,7 @@ pub mod tests {
 
     #[test]
     fn passes_on_each_line_and_the_exit_code() {
-        let p = Process::start(spec("say", Path::new("")), LIMITS, ()).unwrap();
+        let p = Process::start(spec("say", Path::new("")), LIMITS, |_| ()).unwrap();
         let all = rest(&p);
         assert!(all.contains(&Output::Stderr {
             text: "a warning".into()
@@ -538,10 +586,10 @@ pub mod tests {
     #[test]
     fn stopping_it_stops_what_it_started() {
         let file = scratch("tree");
-        let p = Process::start(spec("tree", &file), LIMITS, ()).unwrap();
+        let p = Process::start(spec("tree", &file), LIMITS, |_| ()).unwrap();
         until_line(&p, "ready");
         assert!(still_beats(&file));
-        p.stop();
+        assert!(p.stop());
         assert!(p.is_over());
         assert!(!still_beats(&file));
         let _ = fs::remove_file(&file);
@@ -550,7 +598,7 @@ pub mod tests {
     #[test]
     fn dropping_it_stops_what_it_started() {
         let file = scratch("drop");
-        let p = Process::start(spec("tree", &file), LIMITS, ()).unwrap();
+        let p = Process::start(spec("tree", &file), LIMITS, |_| ()).unwrap();
         until_line(&p, "ready");
         drop(p);
         assert!(!still_beats(&file));
@@ -560,7 +608,7 @@ pub mod tests {
     #[test]
     fn what_it_leaves_running_ends_with_it() {
         let file = scratch("leave");
-        let p = Process::start(spec("leave", &file), LIMITS, ()).unwrap();
+        let p = Process::start(spec("leave", &file), LIMITS, |_| ()).unwrap();
         assert_eq!(rest(&p).last(), Some(&Output::Exit { code: Some(0) }));
         assert!(!still_beats(&file));
         let _ = fs::remove_file(&file);
@@ -568,11 +616,11 @@ pub mod tests {
 
     #[test]
     fn orders_arrive_in_turn_and_an_abort_lets_it_end_by_itself() {
-        let p = Process::start(spec("echo", Path::new("")), LIMITS, ()).unwrap();
+        let p = Process::start(spec("echo", Path::new("")), LIMITS, |_| ()).unwrap();
         until_line(&p, "ready");
         p.order("breakpoints a".into()).unwrap();
         p.order("resume".into()).unwrap();
-        p.abort();
+        p.abort("abort".into()).unwrap();
         assert_eq!(
             rest(&p),
             [
@@ -591,12 +639,56 @@ pub mod tests {
             grace: Duration::from_millis(200),
             ..LIMITS
         };
-        let p = Process::start(spec("tree", &file), limits, ()).unwrap();
+        let p = Process::start(spec("tree", &file), limits, |_| ()).unwrap();
         until_line(&p, "ready");
-        p.abort();
+        p.abort("abort".into()).unwrap();
         assert_eq!(rest(&p).last(), Some(&Output::Exit { code: None }));
         assert!(!still_beats(&file));
         let _ = fs::remove_file(&file);
+    }
+
+    #[test]
+    fn it_gets_a_few_variables_and_nothing_else_of_the_editors() {
+        std::env::set_var("FLOW_EDITOR_MADE_UP_TOKEN", "not for a runner");
+        let p = Process::start(spec("environment", Path::new("")), LIMITS, |_| ()).unwrap();
+        let has: Vec<String> = rest(&p)
+            .into_iter()
+            .filter_map(|o| match o {
+                Output::Line { text } => Some(text.strip_prefix("has ")?.to_uppercase()),
+                _ => None,
+            })
+            .collect();
+        assert!(has.contains(&"PATH".into()), "{has:?}");
+        // macOS gives each process one of its own.
+        let strange: Vec<_> = has
+            .iter()
+            .filter(|n| !ENVIRONMENT.contains(&n.as_str()) && *n != CHILD && *n != FILE)
+            .filter(|n| *n != "__CF_USER_TEXT_ENCODING")
+            .filter(|n| std::env::var_os(n).is_some())
+            .collect();
+        assert!(strange.is_empty(), "{strange:?}");
+        assert!(!has.contains(&"FLOW_EDITOR_MADE_UP_TOKEN".into()));
+    }
+
+    #[test]
+    fn an_order_after_its_end_is_not_taken_for_given() {
+        let p = Process::start(spec("say", Path::new("")), LIMITS, |_| ()).unwrap();
+        rest(&p);
+        assert!(p.order("resume".into()).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_order_it_cannot_get_fails_and_an_abort_still_stops_it() {
+        let limits = Limits {
+            grace: Duration::from_millis(200),
+            ..LIMITS
+        };
+        let p = Process::start(spec("deaf", Path::new("")), limits, |_| ()).unwrap();
+        until_line(&p, "ready");
+        assert!(p.order("resume".into()).is_err());
+        assert!(p.abort("abort".into()).is_err());
+        assert_eq!(rest(&p).last(), Some(&Output::Exit { code: None }));
     }
 
     #[test]
@@ -605,7 +697,7 @@ pub mod tests {
             line: 1000,
             ..LIMITS
         };
-        let p = Process::start(spec("long", Path::new("")), limits, ()).unwrap();
+        let p = Process::start(spec("long", Path::new("")), limits, |_| ()).unwrap();
         assert_eq!(
             rest(&p),
             [
@@ -623,7 +715,7 @@ pub mod tests {
             waiting: 100,
             ..LIMITS
         };
-        let p = Process::start(spec("many", &file), limits, ()).unwrap();
+        let p = Process::start(spec("many", &file), limits, |_| ()).unwrap();
         std::thread::sleep(Duration::from_millis(500));
         assert!(p.queue.waiting.lock().unwrap().out.len() <= 100);
         assert!(!file.exists(), "it did not wait");
@@ -639,7 +731,7 @@ pub mod tests {
             total: 10_000,
             ..LIMITS
         };
-        let p = Process::start(spec("many", &scratch("flood")), limits, ()).unwrap();
+        let p = Process::start(spec("many", &scratch("flood")), limits, |_| ()).unwrap();
         let all = rest(&p);
         assert!(all.len() < 2000);
         assert!(all.iter().any(|o| matches!(o, Output::Note { .. })));

@@ -24,6 +24,10 @@
     "allow-open-stand-ins",
     "allow-run-start",
     "allow-run-read",
-    "allow-run-order"
+    "allow-run-order",
+    "allow-run-stop",
+    "allow-run-reserve",
+    "allow-pick-runner",
+    "allow-forget-runner"
   ]
 }

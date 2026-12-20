@@ -22,6 +22,10 @@ const COMMANDS: &[&str] = &[
     "run_start",
     "run_read",
     "run_order",
+    "run_stop",
+    "run_reserve",
+    "pick_runner",
+    "forget_runner",
 ];
 
 fn main() {
