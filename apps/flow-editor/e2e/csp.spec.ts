@@ -60,6 +60,7 @@ test("checks flows against the schema and catalog of the checkout", async ({ pag
   const schema = JSON.parse(contract("shared-flow.schema.v1.json"));
   schema.required.push("owner");
   const catalog = JSON.parse(contract("action-catalog.stub.json"));
+  catalog.definitionFormat = 2;
   catalog.engine.current = 2;
 
   await page.goto("/");
