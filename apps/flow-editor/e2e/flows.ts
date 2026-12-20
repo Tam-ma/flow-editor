@@ -211,7 +211,31 @@ export const liteNeeds: RunnerStatus = {
   ],
 };
 
-/** Opens the made-up playbook and its Run tab. A run plays what the real runner once wrote. */
+/** The breakpoints that the recorded run `paused-aborted` was made with. */
+export async function asPaused(page: Page) {
+  for (const stage of ["fold", "judge"])
+    await page.getByTestId("add-breakpoint").selectOption(stage);
+}
+
+/** The results and answers that the recorded run `sandbox` was made with. */
+export async function asSandbox(page: Page) {
+  const label = (text: string) => page.getByLabel(text, { exact: true });
+  await page.getByTestId("mode-sandbox").click();
+  await page.getByTestId("add-stand-in").selectOption("fly");
+  await label("Outcome for fly, visit 1").selectOption("fail");
+  await page.getByTestId("add-stand-in").selectOption("show");
+  await label("Outcome for show, visit 1").selectOption("needs_approval");
+  await page.getByTestId("add-answer-show").click();
+  await label("Answer for show, visit 1").selectOption("deny");
+  await label("Words with the answer for show, visit 1").fill("not yet");
+  await page.getByTestId("add-stand-in").selectOption("judge");
+  await page.getByTestId("add-answer-judge").click();
+  await label("Remove the result of judge, visit 1").click();
+  await label("Answer for judge, visit 1").selectOption("resume");
+}
+
+/** Opens the made-up playbook and its Run tab. A run plays what the real runner once wrote, and only
+ * when it is asked for as that one was. */
 export async function openLite(
   page: Page,
   {

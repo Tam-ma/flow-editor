@@ -478,7 +478,7 @@ orders. `packages/runner` (no DOM) holds what differs:
 | `clients/` | one file per source: its field names, its lines for each order, its exit codes, its stand-ins file, and how its lines and flows are known |
 | `events.ts` | reads a JSON line into one event, by the source's own field names |
 | `state.ts` | the state of a run, from its events, the orders given and its runner's end |
-| `recording.ts` | reads a recording in batches, so that the window stays usable |
+| `recording.ts` | reads a recording in batches, so that the window stays usable, in every form the source's runner takes |
 | `diff.ts` | a replay against its recording, or two versions against each other, step by step |
 | `control.ts`, `standins.ts` | the orders and the stand-in results, the same for every source |
 | `runner.ts` | `RunnerHost`, what the app gives the page, what a runner declares it can do, and what is missing |
@@ -496,6 +496,11 @@ orders. `packages/runner` (no DOM) holds what differs:
 - **A run can be given up from the first moment.** The page takes a place at the host before
   anything else, and the host looks at it once more, under its lock, when it starts the program.
   A run that can no longer be read is stopped and waited for.
+- **What a runner can do belongs to its source and checkout.** While the host still looks for the
+  one now shown, there is no form and nothing can be started. A start that finds something gone says
+  what, and the panel goes back to the list of what is missing.
+- **A runner that ends before its run started**, with the code that says so and nothing written, was
+  aborted when the owner asked for it, and otherwise `stopped`: neither a failure nor a result.
 - **Changing a checkout stops the run first**, and does not happen when the run does not end. That
   holds for the product checkout of the run's source, whose program it is, and for the flows
   checkout: a run under way has its own copy of the definition, but one about to start may still be
@@ -509,9 +514,13 @@ orders. `packages/runner` (no DOM) holds what differs:
   text (however it is written) as the version chosen in the panel; otherwise the panel says why not.
 - **A comparison says what it does not know.** A step that a cut-off, partly unreadable or
   too long run does not settle is `unknown`, and then it reads "Comparison incomplete", never "No
-  difference". Two versions are compared with each other, not by what each one's runner says about
+  difference". A run that was refused or ended in an error has no result, so it cannot be compared
+  at all, and the panel says why. A difference the runner reports goes to the visit it names. The
+  ids of the runs a step started are new each time, and no difference. Two versions are compared with each other, not by what each one's runner says about
   the recording. The whole run comes first, the first difference stands out, and steps only one of
   them reached are quieter, since they mostly follow from it.
+- **A step's mark follows its outcome**, in its shape and not only its colour, in the list and in the
+  graph: ✓, ✕ for one that failed, was denied or is used up, and ! for one still to be decided.
 - A source without a runner says so, and why: Desktop names `Tam-ma/tamma-desktop#963`. Lite's lists
   each thing that is missing, with the commands that build it and the folder to run them in; the
   editor builds nothing itself. A runner may also not run on this system, and then only the Run tab
@@ -561,7 +570,13 @@ stdout fails, it cancels the run, ends all it started and exits (Desktop with co
 already). Windows ends the job with the editor in any case; on macOS nothing else would. As a second
 line, the host notes each run in its data folder (who runs it, the process id, its program and its
 start time), and the next start of the editor stops a run whose editor is gone, when the process is
-still the same one.
+still the same one. It then waits 7 s for what the runner started in other process groups, known by
+working in the run's own folder, and stops what is left. No run starts before that is done.
+
+The limit of it: an editor that is killed while a runner does not watch its stdin leaves both there
+until the next editor starts. Lite's, up to `7aa3167`, does not while its gateway starts, which may
+take 90 s; after that it ends at the next step or pause. tamma-brain has changed that, and not
+merged it yet.
 
 **Desktop's contract** is settled with #963: the program and its probe, the environment, `stageId`,
 the exit codes (0 the run ended, whatever its outcome; 1 a replay with differences; 2 it could not
@@ -593,10 +608,14 @@ in `src-tauri/src/runner/lite.rs`, and differs from Desktop's in what it needs:
 - **The first run after a build goes alone**, since two that unpack the Worker's tools at once can
   fail with "text file busy". Later ones may overlap, also those of another editor window. A lock
   file beside the marks of the runs sees to it, and a run that cannot start because of it says so.
-- **Windows** has no runner for Lite. The tab says so and why, and everything else works.
+- **Windows** has no runner for Lite. The tab says so and why, and everything else works. Which
+  systems have one is decided in one place, `SYSTEMS` in `lite.rs`.
 
 What it cannot do yet: a run cannot be saved as a recording from the panel, so a recording to replay
-comes from the command line (`… run dry-run … > run.jsonl`).
+comes from the command line (`… run dry-run … > run.jsonl`). A run the gateway kept the events of can
+be replayed too. Those say where it went and not how its steps ended, so the comparison is
+incomplete, and says so: a step both runs reached is the same way, and differences are only those
+that the runner reports.
 
 Brain's runner is not started by the app yet; its lines, orders and files are covered by tests with
 made-up flows.

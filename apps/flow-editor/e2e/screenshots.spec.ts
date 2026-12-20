@@ -1,6 +1,8 @@
 import { fileURLToPath } from "node:url";
 import { expect, type Page, test } from "@playwright/test";
 import {
+  asPaused,
+  asSandbox,
   changedReview,
   crowded,
   liteNeeds,
@@ -250,6 +252,7 @@ for (const size of [...SIZES, SMALLEST]) {
       await openLite(page, { run: "paused-aborted", code: 3 });
       await expect(page.getByTestId("run")).toBeVisible();
       await shot(page, "ready", folder);
+      await asPaused(page);
       await page.getByTestId("run").click();
       await expect(status(page)).toHaveText("Paused");
       await shot(page, "paused", folder);
@@ -264,11 +267,7 @@ for (const size of [...SIZES, SMALLEST]) {
 
     test("a sandbox with an answer", async ({ page }) => {
       await openLite(page, { run: "sandbox" });
-      await page.getByTestId("mode-sandbox").click();
-      await page.getByTestId("add-stand-in").selectOption("show");
-      await page.getByLabel("Outcome for show, visit 1").selectOption("needs_approval");
-      await page.getByTestId("add-answer-show").click();
-      await page.getByLabel("Answer for show, visit 1", { exact: true }).selectOption("deny");
+      await asSandbox(page);
       await shot(page, "sandbox-ready", folder);
       await page.getByTestId("run").click();
       await expect(status(page)).toHaveText("Finished");

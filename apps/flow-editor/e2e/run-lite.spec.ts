@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { liteNeeds, liteRun, openLite, setNext } from "./flows.ts";
+import { asPaused, asSandbox, liteNeeds, liteRun, openLite, setNext } from "./flows.ts";
 
 /** Lite's Run tab. The runs are played from what its real runner wrote for the made-up pack. */
 
@@ -8,6 +8,7 @@ const status = (page: Page) => page.getByTestId("run-status");
 test("a run pauses, steps and is aborted, shown on the playbook's graph", async ({ page }) => {
   await openLite(page, { run: "paused-aborted", code: 3 });
   await expect(page.getByTestId("pick-project")).toHaveCount(0);
+  await asPaused(page);
   await page.getByTestId("run").click();
   await expect(status(page)).toHaveText("Paused");
   await page.getByTestId("order-step").click();
@@ -22,14 +23,12 @@ test("a run pauses, steps and is aborted, shown on the playbook's graph", async 
 
 test("a sandbox run with a result and the person's answer", async ({ page }) => {
   await openLite(page, { run: "sandbox" });
-  await page.getByTestId("mode-sandbox").click();
-  await page.getByTestId("add-stand-in").selectOption("show");
-  await page.getByLabel("Outcome for show, visit 1").selectOption("needs_approval");
-  await page.getByTestId("add-answer-show").click();
-  await page.getByLabel("Answer for show, visit 1", { exact: true }).selectOption("deny");
+  await asSandbox(page);
   await page.getByTestId("run").click();
   await expect(status(page)).toHaveText("Finished");
   await expect(page.getByTestId("run-mark-shelve")).toBeVisible();
+  await expect(page.getByTestId("ran-fly-1").locator(".run-sign")).toHaveText("✕");
+  await expect(page.getByTestId("run-mark-show")).toHaveText("!");
 });
 
 test("a replay is compared with its recording", async ({ page }) => {
