@@ -1,5 +1,6 @@
-import { readValue, stableStringify } from "@flow-editor/core";
+import { parseJson, stableStringify } from "@flow-editor/core";
 import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { WORDS } from "./fieldWords.ts";
 
 /**
  * Text the owner is typing, kept apart from the document until it means something: a value
@@ -51,8 +52,9 @@ export function NumberInput(props: {
   value: number | undefined;
   onChange: (v: number | undefined) => void;
   optional?: boolean;
-  integer?: boolean;
-  min?: number;
+  integer?: boolean | undefined;
+  min?: number | undefined;
+  max?: number | undefined;
   placeholder?: string;
   label?: string;
   /** How the file writes the number, when that is known: `30.0` is not 30 to every reader. */
@@ -81,6 +83,7 @@ export function NumberInput(props: {
       aria-label={props.label}
       value={draft}
       min={props.min}
+      max={props.max}
       step={props.integer ? 1 : "any"}
       placeholder={props.placeholder}
       onChange={(e) => {
@@ -123,10 +126,10 @@ export function TextInput(props: {
   value: string | undefined;
   onChange: (v: string | undefined) => void;
   optional?: boolean;
-  multiline?: boolean;
-  placeholder?: string;
+  multiline?: boolean | undefined;
+  placeholder?: string | undefined;
   label?: string;
-  mono?: boolean;
+  mono?: boolean | undefined;
   /** Offered while typing. */
   suggest?: readonly string[] | undefined;
 }) {
@@ -238,6 +241,10 @@ export function ConditionInput(props: {
 const texts = (v: unknown): v is string[] =>
   Array.isArray(v) && v.every((x) => typeof x === "string");
 
+/** Whether a box with a line for each text shows a value as it is. */
+export const showsLines = (v: unknown): v is string[] =>
+  texts(v) && v.every((x) => x.trim() !== "" && !BREAK.test(x));
+
 /** A list of strings, one per line; as JSON when lines would show another list. */
 export function LinesInput(props: {
   id: string;
@@ -246,11 +253,7 @@ export function LinesInput(props: {
   label?: string;
 }) {
   const value = props.value ?? [];
-  return texts(value) && value.every((x) => x.trim() !== "" && !BREAK.test(x)) ? (
-    <LinesBox {...props} value={value} />
-  ) : (
-    <JsonInput {...props} />
-  );
+  return showsLines(value) ? <LinesBox {...props} value={value} /> : <JsonInput {...props} />;
 }
 
 function LinesBox(props: {
@@ -280,46 +283,74 @@ function LinesBox(props: {
   );
 }
 
-/** Free JSON, written when it parses. */
+/**
+ * A text that is written when the person leaves the box, if `wrong` finds nothing in it. While it
+ * is typed, nothing that depends on the value takes the box away.
+ */
+export function LateText(props: {
+  id: string;
+  label?: string | undefined;
+  value: string;
+  /** Why the text cannot be written, or undefined. */
+  wrong: (text: string) => string | undefined;
+  onCommit: (text: string) => void;
+}) {
+  const [draft, setDraft] = useState(props.value);
+  useEffect(() => setDraft(props.value), [props.value]);
+  const why = draft === props.value ? undefined : props.wrong(draft);
+  return (
+    <>
+      <textarea
+        id={props.id}
+        aria-label={props.label}
+        aria-invalid={why !== undefined}
+        className={why ? "mono bad" : "mono"}
+        rows={Math.min(Math.max(2, draft.split("\n").length), 8)}
+        value={draft}
+        spellCheck={false}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={() => {
+          if (draft !== props.value && why === undefined) props.onCommit(draft);
+        }}
+      />
+      {why ? (
+        <div className="field-hint warn-text" role="status">
+          {why}
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+/** Any value as JSON. Nothing in the box takes the value away. */
 export function JsonInput(props: {
   id: string;
   value: unknown;
   onChange: (v: unknown) => void;
-  label?: string;
-  rows?: number;
+  label?: string | undefined;
 }) {
-  const parse = (s: string): { ok: true; value: unknown } | { ok: false } => {
-    try {
-      return { ok: true, value: readValue(s) };
-    } catch {
-      return { ok: false };
-    }
-  };
-  const [draft, setDraft] = useDraft(
-    props.value,
-    (v) => (v === undefined ? "" : JSON.stringify(v, null, 1).replace(/\n\s*/g, " ")),
-    parse,
-  );
-  const bad = !parse(draft).ok && draft.trim() !== "";
+  const shown =
+    props.value === undefined ? "" : JSON.stringify(props.value, null, 1).replace(/\n\s*/g, " ");
   return (
-    <textarea
+    <LateText
       id={props.id}
-      aria-label={props.label}
-      aria-invalid={bad}
-      className={bad ? "mono bad" : "mono"}
-      rows={props.rows ?? 2}
-      value={draft}
-      onChange={(e) => {
-        setDraft(e.target.value);
-        const p = parse(e.target.value);
-        if (p.ok) props.onChange(p.value);
-      }}
+      label={props.label}
+      value={shown}
+      wrong={(text) => (text.trim() && parseJson(text).issues.length ? WORDS.badJson : undefined)}
+      onCommit={(text) => props.onChange(text.trim() ? parseJson(text).value : undefined)}
     />
   );
 }
 
-/** A step id box: renames on Enter or when it loses focus. */
-export function IdInput(props: { id: string; value: string; onCommit: (v: string) => boolean }) {
+/** A box for a name that others go by, such as a step's id: it renames on Enter or when left. */
+export function IdInput(props: {
+  id?: string;
+  label?: string;
+  /** The `datalist` with what is offered while typing. */
+  list?: string | undefined;
+  value: string;
+  onCommit: (v: string) => boolean;
+}) {
   const [draft, setDraft] = useState(props.value);
   useEffect(() => setDraft(props.value), [props.value]);
   const commit = () => {
@@ -331,6 +362,8 @@ export function IdInput(props: { id: string; value: string; onCommit: (v: string
       id={props.id}
       type="text"
       className="mono"
+      aria-label={props.label}
+      list={props.list}
       data-until-left
       value={draft}
       spellCheck={false}

@@ -4,10 +4,12 @@ import {
   checkSchema,
   type Floor,
   floorProblems,
+  type JsonText,
   listed,
   type NodeKind,
   readJson,
   readSchema,
+  titleOf,
 } from "@flow-editor/core";
 import catalogJson from "../contract/activity-catalog.json" with { type: "json" };
 import schemaJson from "../contract/brain-flow.schema.json" with { type: "json" };
@@ -38,6 +40,7 @@ export interface BrainInput {
   type: string;
   /** The first engine whose cell has this input. */
   since_engine: number;
+  display_name?: string;
   description?: string;
   default?: unknown;
   safety_bounds?: BrainSafetyBounds;
@@ -51,7 +54,7 @@ export interface BrainActivityEntry {
   display_name?: string;
   description?: string;
   inputs: BrainInput[];
-  outputs: { name: string; type: string; description?: string }[];
+  outputs: { name: string; type: string; display_name?: string; description?: string }[];
   /** The ports a connection can leave from; none for a step that ends the flow. */
   outcomes: string[];
   /** Whether the run waits here: for a client, a person or an event. */
@@ -269,13 +272,50 @@ const JSON_TYPES: Record<string, string> = {
 /** A type without the mark of one that may be empty (`Int32?`). */
 export const plainType = (type: string) => (type.endsWith("?") ? type.slice(0, -1) : type);
 
+/** A title of at most this length fits above a field. */
+const TITLE = 48;
+
+/**
+ * The title of an input or an output: the name the catalog shows it by, its description when that
+ * is as short as a title, or else the words of its name.
+ */
+export function titleFor(i: { name: string; display_name?: string; description?: string }): string {
+  const about = i.description?.trim().replace(/\.$/, "");
+  if (i.display_name) return i.display_name;
+  const short = about && about.length <= TITLE && !/[.(){}[\]|:]/.test(about);
+  return short ? about : titleOf(i.name);
+}
+
+/**
+ * What a text holds that is JSON, by its name, such as `stateJson`. Its bounds say that it has
+ * numbers by name; of the others the catalog has no more than a sentence.
+ */
+function jsonIn(i: BrainInput): JsonText | undefined {
+  if (plainType(i.type) !== "String" || (!i.name.endsWith("Json") && !i.safety_bounds)) return;
+  if (!i.safety_bounds) return {};
+  const { min, max } = i.safety_bounds;
+  const number = {
+    type: "integer",
+    ...(min !== undefined ? { minimum: min } : {}),
+    ...(max !== undefined ? { maximum: max } : {}),
+  };
+  return { of: { type: "object", additionalProperties: number } };
+}
+
+/** What Elsa's join can wait for. The catalog gives the type alone. */
+const JOIN_MODES = ["WaitAll", "WaitAllActive", "WaitAny"];
+
 /** The JSON Schema of an input's value; an empty one for a type the editor does not know. */
 function inputSchema(i: BrainInput): Record<string, unknown> {
   const type = plainType(i.type);
-  const base = type.endsWith("[]") ? { type: "array" } : undefined;
-  const known = Object.hasOwn(JSON_TYPES, type) ? JSON_TYPES[type] : undefined;
+  const known = (name: string) =>
+    Object.hasOwn(JSON_TYPES, name) ? { type: JSON_TYPES[name] } : undefined;
+  const base = type.endsWith("[]")
+    ? { type: "array", items: known(type.slice(0, -2)) ?? {} }
+    : undefined;
   return {
-    ...(base ?? (known ? { type: known } : {})),
+    title: titleFor(i),
+    ...(type === "FlowJoinMode" ? { enum: JOIN_MODES } : (base ?? known(type))),
     ...(i.description ? { description: i.description } : {}),
     ...(i.default !== undefined ? { default: i.default } : {}),
   };
@@ -349,6 +389,12 @@ export function brainCatalog(contract: BrainContract = pinnedContract): BrainAct
       },
       outcomes: a.outcomes,
       floors: floorsOf(a),
+      jsonTexts: Object.fromEntries(
+        a.inputs.flatMap((i) => {
+          const json = jsonIn(i);
+          return json ? [[i.name, json]] : [];
+        }),
+      ),
     }),
   );
   return {

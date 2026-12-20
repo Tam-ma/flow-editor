@@ -1,3 +1,4 @@
+import type { ValueControl } from "./fields.ts";
 import { floorOn } from "./floors.ts";
 import { pointerSegments } from "./locate.ts";
 import type {
@@ -45,14 +46,16 @@ export type FieldControl =
   | { type: "retry" }
   /** A catalog action id. */
   | { type: "action" }
+  /** What a step gives the flow it calls, typed by what that flow declares. */
+  | { type: "callParams" }
   /** The step's parameters, typed by its action's inputs. */
   | { type: "params" }
   | { type: "role" }
   | { type: "boolean" }
   /** A flow id (sub-flow calls). */
   | { type: "flow" }
-  /** Free JSON. */
-  | { type: "json" };
+  /** A value shown by what it is: see {@link ValueControl}. */
+  | { type: "value"; of: ValueControl };
 
 export interface StepField {
   /** Path inside the step, as `setStepField` takes it. */
@@ -111,16 +114,20 @@ export interface SourceEditor<Doc> {
   /**
    * The inspector fields of the flow itself, for a source whose flow is not shaped like Desktop's.
    * `setField` takes their paths, and `limits` with its floors has its own place in the inspector.
+   * `flows` are the ids of the flows there are, for a field that names some.
    */
-  flowFields?: readonly StepField[];
+  flowFields?(doc: Doc, flows?: readonly string[]): readonly StepField[];
   /** A copy of the flow under a new id, with its version reset. */
   duplicate(doc: Doc, id: string): Doc;
   /** The step ids, in list order. */
   stepIds(doc: Doc): string[];
   /** The step as stored, for the inspector. */
   step(doc: Doc, id: string): Record<string, unknown> | undefined;
-  /** The inspector fields of a kind of step, after its id and kind. */
-  stepFields(kind: NodeKind): StepField[];
+  /**
+   * The inspector fields of a kind of step, after its id and kind; with `at`, those of that step,
+   * which can have fewer, or know more of what they take.
+   */
+  stepFields(kind: NodeKind, at?: { doc: Doc; id: string }): StepField[];
   /**
    * The variables that input `name` of step `id` can be taken from, for a source whose steps pass
    * values on by variable. The step then has `{ "$variable": id }` as the input's value.

@@ -1,15 +1,20 @@
 import {
   type CatalogAction,
+  controlOf,
   type Floor,
   type FlowGraph,
   floorOf,
   inputFields,
+  jsonTextControl,
   type LocatedIssue,
   pointerSegments,
+  type ValueControl,
   writtenNumber,
 } from "@flow-editor/core";
-import { useId, useMemo } from "react";
-import { Field, JsonInput, LinesInput, NumberInput, TextInput } from "./controls.tsx";
+import { type ReactNode, useId, useMemo, useState } from "react";
+import { Field, JsonInput, LinesInput, NumberInput, showsLines, TextInput } from "./controls.tsx";
+import { WORDS } from "./fieldWords.ts";
+import { isFramed, ValueField } from "./ValueField.tsx";
 
 type Schema = Record<string, unknown>;
 
@@ -91,9 +96,59 @@ export function FloorNote(props: {
   );
 }
 
+/**
+ * Whether an input has a control of one line, below its name: a list of texts has a line for each.
+ * The others have the form of what their schema describes.
+ */
+function isPlain(schema: Schema): boolean {
+  if (Array.isArray(schema.enum)) return true;
+  if (schema.type === "array") return obj(schema.items)?.type === "string";
+  return ["string", "integer", "number", "boolean"].includes(String(schema.type));
+}
+
+/** What is said under an input: what is wrong or special first, then its own words. */
+function hintOf(name: string, schema: Schema, first?: ReactNode): ReactNode {
+  const about = typeof schema.description === "string" ? schema.description : undefined;
+  const titled = typeof schema.title === "string";
+  if (!first && !about && !titled) return undefined;
+  return (
+    <>
+      {first ? <div>{first}</div> : null}
+      {about && about !== schema.title ? <div>{about}</div> : null}
+      {titled ? <div className="mono">{name}</div> : null}
+    </>
+  );
+}
+
+const key = (o: unknown) => (typeof o === "string" ? o : JSON.stringify(o));
+
+const yesOrNo = (v: unknown) => (typeof v === "string" ? v.trim().toLowerCase() : String(v));
+
+/**
+ * Whether the control of one line shows a value: what it cannot show is there as the file has it.
+ * Brain also reads a number, and a yes or no, that is written as a text.
+ */
+function showsPlain(schema: Schema, value: unknown): boolean {
+  if (value === undefined || value === null) return true;
+  if (Array.isArray(schema.enum)) return schema.enum.some((o) => key(o) === key(value));
+  switch (schema.type) {
+    case "integer":
+    case "number":
+      return (
+        typeof value === "number" ||
+        (typeof value === "string" && /^\s*-?\d+(\.\d+)?\s*$/.test(value))
+      );
+    case "boolean":
+      return ["true", "false"].includes(yesOrNo(value));
+    case "array":
+      return showsLines(value);
+    default:
+      return typeof value === "string";
+  }
+}
+
 function ParamControl(props: {
   id: string;
-  name: string;
   schema: Schema;
   value: unknown;
   /** How the file writes it, when it is a number. */
@@ -101,14 +156,13 @@ function ParamControl(props: {
   required: boolean;
   onChange: (v: unknown) => void;
 }) {
-  const { schema, value, id, name } = props;
+  const { schema, value, id } = props;
   const unset = value === undefined || value === null;
-  /** What its own control would not show, as the file has it. */
-  const raw = <JsonInput id={id} value={value} onChange={props.onChange} label={name} />;
+  if (!showsPlain(schema, value)) {
+    return <JsonInput id={id} value={value} onChange={props.onChange} />;
+  }
   if (Array.isArray(schema.enum)) {
     const options = schema.enum as unknown[];
-    const key = (o: unknown) => (typeof o === "string" ? o : JSON.stringify(o));
-    if (!unset && !options.some((o) => key(o) === key(value))) return raw;
     return (
       <select
         id={id}
@@ -132,8 +186,7 @@ function ParamControl(props: {
     case "integer":
     case "number": {
       // Brain reads a number that is written as a text.
-      const text = typeof value === "string" && /^\s*-?\d+(\.\d+)?\s*$/.test(value);
-      if (!unset && typeof value !== "number" && !text) return raw;
+      const text = typeof value === "string";
       return (
         <NumberInput
           id={id}
@@ -147,10 +200,7 @@ function ParamControl(props: {
       );
     }
     case "boolean": {
-      // And so a yes or no.
-      const said = typeof value === "string" ? value.trim().toLowerCase() : String(value);
-      if (!unset && said !== "true" && said !== "false") return raw;
-      const on = said === "true";
+      const on = yesOrNo(value) === "true";
       return (
         <label className="check">
           <input
@@ -163,8 +213,9 @@ function ParamControl(props: {
         </label>
       );
     }
-    case "string":
-      if (!unset && typeof value !== "string") return raw;
+    case "array":
+      return <LinesInput id={id} value={value} onChange={props.onChange} />;
+    default:
       return (
         <TextInput
           id={id}
@@ -173,14 +224,42 @@ function ParamControl(props: {
           onChange={props.onChange}
         />
       );
-    case "array":
-      if (obj(schema.items)?.type === "string") {
-        return <LinesInput id={id} value={value} onChange={props.onChange} />;
-      }
-      return raw;
-    default:
-      return raw;
   }
+}
+
+/**
+ * Whether an input says itself what is wrong with a part of it: rows do, for a number in them that
+ * is out of its bound.
+ */
+const saidInside = (issue: LocatedIssue | undefined, control: ValueControl, value: unknown) =>
+  issue?.code === "loosened-floor" && isFramed(control, value);
+
+/** The place to name one more parameter. */
+function AddParam(props: { id: string; taken: string[]; onAdd: (name: string) => void }) {
+  const [name, setName] = useState("");
+  const add = () => {
+    const n = name.trim();
+    if (!n || props.taken.includes(n)) return;
+    props.onAdd(n);
+    setName("");
+  };
+  return (
+    <div className="add-row">
+      <input
+        id={props.id}
+        aria-label="new parameter"
+        placeholder="new parameter name"
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.nativeEvent.isComposing) add();
+        }}
+      />
+      <button type="button" onClick={add}>
+        Add
+      </button>
+    </div>
+  );
 }
 
 /**
@@ -200,22 +279,29 @@ export function ParamsForm(props: {
   written?: (name: string) => string | undefined;
   /** What is wrong with the step's inputs. */
   issues?: readonly LocatedIssue[];
-  onChange: (name: string, value: unknown) => void;
+  /** Nobody knows what it takes: any name can be given, and any value. */
+  open?: boolean;
+  /** `part` names what was changed inside the value. */
+  onChange: (name: string, value: unknown, part?: string) => void;
 }) {
   const base = useId();
   const fields = useMemo(() => inputFields(props.action.inputs), [props.action.inputs]);
-  const { properties } = fields;
+  const properties: Record<string, Schema> = props.open
+    ? Object.fromEntries(Object.keys(props.params).map((n) => [n, {}]))
+    : fields.properties;
   const required = new Set(fields.required);
   const names = Object.keys(properties);
   const extra = Object.keys(props.params).filter((n) => !Object.hasOwn(properties, n));
-  if (names.length === 0 && extra.length === 0) {
-    return <p className="muted small">This action takes no parameters.</p>;
+  if (names.length === 0 && extra.length === 0 && !props.open) {
+    return <p className="muted small">It takes no parameters.</p>;
   }
   return (
     <div className="params">
       {names.map((name) => {
         const id = `${base}-${name}`;
         const raw = props.params[name];
+        const schema = properties[name] ?? {};
+        const label = typeof schema.title === "string" ? schema.title : name;
         const floor = floorOf(props.action, name);
         if (isRef(raw)) {
           const p = props.graph?.params[raw.$param];
@@ -224,7 +310,8 @@ export function ParamsForm(props: {
             <Field
               key={name}
               id={id}
-              label={name}
+              label={label}
+              hint={hintOf(name, schema)}
               invalid={!p || (floor ? loosens(floor, resolved) !== null : false)}
               aside={<FloorNote name={name} floor={floor} value={resolved} />}
             >
@@ -237,7 +324,7 @@ export function ParamsForm(props: {
                   type="button"
                   className="link"
                   onClick={() => props.onChange(name, structuredClone(resolved))}
-                  aria-label={`unlink ${name} from parameter ${raw.$param}`}
+                  aria-label={`unlink ${label} from parameter ${raw.$param}`}
                 >
                   Unlink
                 </button>
@@ -257,19 +344,23 @@ export function ParamsForm(props: {
             <Field
               key={name}
               id={id}
-              label={name}
+              label={label}
               invalid={issue !== undefined}
               aside={
                 <button
                   type="button"
                   className="link"
                   onClick={() => props.onChange(name, undefined)}
-                  aria-label={`write out ${name}`}
+                  aria-label={`write out ${label}`}
                 >
                   Write it out
                 </button>
               }
-              hint={issue ? <span className="warn-text">{issue.message}</span> : undefined}
+              hint={hintOf(
+                name,
+                schema,
+                issue ? <span className="warn-text">{issue.message}</span> : undefined,
+              )}
             >
               <select
                 id={id}
@@ -290,50 +381,81 @@ export function ParamsForm(props: {
             </Field>
           );
         }
-        const schema = properties[name] ?? {};
+        const issue = issueAt(props.issues, name);
         // The checks know how the runner reads the value. A floor says the same in fewer words.
-        const said = issueAt(props.issues, name)?.message ?? null;
+        const said = issue?.message ?? null;
         const why = floor && typeof raw === "number" ? (loosens(floor, raw) ?? said) : said;
+        const written = props.written?.(name) ?? writtenNumber(props.params, name);
         const first = variables[0];
-        const beside = floor && !first;
-        return (
-          <Field
-            key={name}
-            id={id}
-            label={required.has(name) ? name : `${name}`}
-            invalid={why !== null}
-            aside={
-              first ? (
-                <button
-                  type="button"
-                  className="link"
-                  onClick={() => props.onChange(name, { $variable: first.id })}
-                  aria-label={`take ${name} from a variable`}
-                >
-                  Variable
-                </button>
-              ) : (
-                <FloorNote name={name} floor={floor} value={raw} why={why} />
-              )
-            }
-            hint={
-              raw === undefined && required.has(name) ? (
-                <span className="warn-text">required: not set</span>
-              ) : why && !beside ? (
-                <span className="warn-text">{why}</span>
-              ) : floor?.unset ? (
-                // It takes numbers outside its bound too, so the bound alone would be misleading.
-                floor.note
-              ) : undefined
-            }
+        const json = props.action.jsonTexts?.[name];
+        const plain = isPlain(schema) && !json && !obj(raw)?.$expression;
+        /** Whether the limit stands beside the label, with what is wrong. */
+        const beside = plain && floor !== undefined && !first;
+        const aside = first ? (
+          <button
+            type="button"
+            className="link"
+            onClick={() => props.onChange(name, { $variable: first.id })}
+            aria-label={`take ${label} from a variable`}
           >
+            Variable
+          </button>
+        ) : props.open ? (
+          <button
+            type="button"
+            className="link"
+            aria-label={`remove ${name}`}
+            onClick={() => props.onChange(name, undefined)}
+          >
+            Remove
+          </button>
+        ) : (
+          <FloorNote name={name} floor={floor} value={raw} why={beside ? why : null} />
+        );
+        const hint = hintOf(
+          name,
+          schema,
+          raw === undefined && required.has(name) ? (
+            <span className="warn-text">required: not set</span>
+          ) : plain && why && !beside ? (
+            <span className="warn-text">{why}</span>
+          ) : plain && !showsPlain(schema, raw) ? (
+            WORDS.raw
+          ) : floor?.unset ? (
+            // It takes numbers outside its bound too, so the bound alone would be misleading.
+            floor.note
+          ) : undefined,
+        );
+        if (!plain) {
+          // An expression of another kind has no control of its own.
+          const control: ValueControl = obj(raw)?.$expression
+            ? { type: "text" }
+            : json
+              ? jsonTextControl(json)
+              : controlOf(schema, floor);
+          return (
+            <ValueField
+              key={name}
+              id={id}
+              label={label}
+              control={control}
+              value={raw}
+              written={written}
+              required={required.has(name)}
+              aside={aside}
+              hint={hint}
+              problem={why && !saidInside(issue, control, raw) ? why : undefined}
+              onChange={(v, part) => props.onChange(name, v, part)}
+            />
+          );
+        }
+        return (
+          <Field key={name} id={id} label={label} invalid={why !== null} aside={aside} hint={hint}>
             <ParamControl
               id={id}
-              name={name}
-              // An expression of another kind has no control of its own.
-              schema={obj(raw)?.$expression ? {} : schema}
+              schema={schema}
               value={raw}
-              written={props.written?.(name) ?? writtenNumber(props.params, name)}
+              written={written}
               required={required.has(name)}
               onChange={(v) => props.onChange(name, v)}
             />
@@ -353,9 +475,18 @@ export function ParamsForm(props: {
               Remove
             </button>
           </div>
+          <JsonInput
+            id={`${base}-x-${name}`}
+            label={name}
+            value={props.params[name]}
+            onChange={(v) => props.onChange(name, v)}
+          />
           <div className="field-hint">not an input of {props.action.id}</div>
         </div>
       ))}
+      {props.open ? (
+        <AddParam taken={names} onAdd={(name) => props.onChange(name, "")} id={`${base}-new`} />
+      ) : null}
     </div>
   );
 }

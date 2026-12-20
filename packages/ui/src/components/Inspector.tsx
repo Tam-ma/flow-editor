@@ -10,8 +10,9 @@ import {
   requiredEngine,
   type SourceEditor,
   type StepField,
+  type ValueControl,
 } from "@flow-editor/core";
-import { useId, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import type { EditorStore } from "../store.ts";
 import { useEditorState } from "../useStore.ts";
 import {
@@ -25,6 +26,7 @@ import {
 } from "./controls.tsx";
 import { KindBadge } from "./kinds.tsx";
 import { FloorNote, ParamsForm } from "./ParamsForm.tsx";
+import { ValueField } from "./ValueField.tsx";
 
 const obj = (v: unknown): Record<string, unknown> | undefined =>
   v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
@@ -36,6 +38,8 @@ export interface InspectorProps {
   catalog: ActionCatalog;
   /** Flow ids known in the checkout, for sub-flow calls. */
   flowIds?: string[];
+  /** What the flow a step calls takes, by JSON Schema; null when that is not known. */
+  readParams?: (flow: string, range: string) => Promise<Record<string, unknown> | null>;
 }
 
 /** Names in one sentence: `a, b and c`. */
@@ -60,6 +64,8 @@ export function Inspector(props: InspectorProps) {
     state.selected && state.doc !== null && editor
       ? editor.step(state.doc, state.selected)
       : undefined;
+  const flowFields =
+    state.doc === null ? undefined : editor?.flowFields?.(state.doc, props.flowIds);
   return (
     <aside className="inspector" data-testid="inspector" aria-label="Inspector">
       {state.stale && state.doc !== null ? (
@@ -88,11 +94,11 @@ export function Inspector(props: InspectorProps) {
             graph={state.graph}
             issues={state.issues}
           />
-        ) : editor.flowFields ? (
+        ) : flowFields ? (
           <FieldsPanel
             {...props}
             editor={editor}
-            fields={editor.flowFields}
+            fields={flowFields}
             doc={state.doc}
             graph={state.graph}
           />
@@ -183,7 +189,7 @@ function StepInspector(
           {kind}
         </div>
       </div>
-      {editor.stepFields(kind).map((f) => (
+      {editor.stepFields(kind, { doc, id }).map((f) => (
         <StepFieldEditor
           key={f.path.join(".")}
           {...props}
@@ -618,11 +624,39 @@ function StepFieldEditor(
             variableName={(v) => props.editor.variableName?.(store.getState().doc, v)}
             written={(name) => props.editor.writtenInput?.(store.getState().doc, id, name)}
             issues={props.issues}
-            onChange={(name, v) => set(v, [...field.path, name])}
+            onChange={(name, v, part) =>
+              put([...field.path, name], v, `${merge}.${name}${part ? `.${part}` : ""}`)
+            }
           />
         </fieldset>
       );
     }
+    case "callParams":
+      return (
+        <fieldset className="group">
+          <legend>{field.label}</legend>
+          {obj(value) || value === undefined ? (
+            <CallParams
+              readParams={props.readParams}
+              flow={str(step.flow)}
+              range={str(step.range)}
+              params={obj(value) ?? {}}
+              graph={props.graph}
+              onChange={(name, v, part) =>
+                put([...field.path, name], v, `${merge}.${name}${part ? `.${part}` : ""}`)
+              }
+            />
+          ) : (
+            <ValueField
+              id={fid}
+              label={field.label}
+              control={{ type: "record", fields: [] }}
+              value={value}
+              onChange={(v) => set(v)}
+            />
+          )}
+        </fieldset>
+      );
     case "role": {
       const action = actionOf(catalog, str(step.action));
       const roles = action?.roles ?? [];
@@ -654,11 +688,17 @@ function StepFieldEditor(
           />
         </Field>
       );
-    case "json":
+    case "value":
       return (
-        <Field id={fid} label={field.label} hint={field.hint}>
-          <JsonInput id={fid} value={value} onChange={(v) => set(v)} />
-        </Field>
+        <ValueField
+          id={fid}
+          label={field.label}
+          hint={field.hint}
+          control={c.of}
+          value={value}
+          required={field.required}
+          onChange={(v, part) => put([...field.path], v, part ? `${merge}.${part}` : merge)}
+        />
       );
     default:
       return null;
@@ -765,6 +805,77 @@ function FieldsPanel(
         </div>
       ) : null}
     </div>
+  );
+}
+
+const ANY: ValueControl = { type: "any" };
+/** The control for a parameter's default, by its type. */
+const DEFAULTS: Record<string, ValueControl> = {
+  string: { type: "text" },
+  integer: { type: "number", integer: true },
+  number: { type: "number" },
+  boolean: {
+    type: "choice",
+    options: [
+      { value: true, label: "yes" },
+      { value: false, label: "no" },
+    ],
+  },
+  array: { type: "rows", item: ANY, noun: "item", start: "", unset: "No default." },
+  object: { type: "entries", key: { label: "name" }, value: ANY, noun: "value", start: "" },
+};
+
+/**
+ * The parameters a step gives the flow it calls: the ones that flow declares, or any name while
+ * it is not known what it declares.
+ */
+function CallParams(
+  props: Pick<InspectorProps, "readParams"> & {
+    flow: string | undefined;
+    range: string | undefined;
+    params: Record<string, unknown>;
+    graph: FlowGraph | null;
+    onChange: (name: string, value: unknown, part?: string) => void;
+  },
+) {
+  const { flow, range, readParams } = props;
+  const [read, setRead] = useState<{ of: string; params: Record<string, unknown> | null }>();
+  const of = JSON.stringify([flow, range]);
+  useEffect(() => {
+    let on = true;
+    const done = (params: Record<string, unknown> | null) => on && setRead({ of, params });
+    if (!flow || !range || !readParams) done(null);
+    else readParams(flow, range).then(done, () => done(null));
+    return () => {
+      on = false;
+    };
+  }, [of, flow, range, readParams]);
+  const declared = read?.of === of ? read.params : null;
+  const action = useMemo(
+    (): CatalogAction => ({
+      id: flow ?? "the flow",
+      title: flow ?? "",
+      inputs: { type: "object", properties: declared ?? {} },
+      outcomes: [],
+      floors: [],
+    }),
+    [flow, declared],
+  );
+  return (
+    <>
+      {declared ? null : (
+        <p className="muted small">
+          {flow ? `What ${flow} takes is not known here, so any name can be given.` : ""}
+        </p>
+      )}
+      <ParamsForm
+        action={action}
+        params={props.params}
+        graph={props.graph}
+        open={!declared}
+        onChange={props.onChange}
+      />
+    </>
   );
 }
 
@@ -922,37 +1033,20 @@ function FlowPanel(
                   Remove
                 </button>
               </div>
-              <Field id={`${base}-p-${name}-default`} label={`${name} default`}>
-                {p.default !== undefined &&
-                typeof p.default !== (type === "integer" ? "number" : type) ? (
-                  <JsonInput
-                    id={`${base}-p-${name}-default`}
-                    value={p.default}
-                    onChange={(v) => set(["params", name, "default"], v)}
-                  />
-                ) : type === "integer" || type === "number" ? (
-                  <NumberInput
-                    id={`${base}-p-${name}-default`}
-                    value={typeof p.default === "number" ? p.default : undefined}
-                    integer={type === "integer"}
-                    optional
-                    onChange={(v) => set(["params", name, "default"], v)}
-                  />
-                ) : type === "string" ? (
-                  <TextInput
-                    id={`${base}-p-${name}-default`}
-                    value={str(p.default)}
-                    optional
-                    onChange={(v) => set(["params", name, "default"], v)}
-                  />
-                ) : (
-                  <JsonInput
-                    id={`${base}-p-${name}-default`}
-                    value={p.default}
-                    onChange={(v) => set(["params", name, "default"], v)}
-                  />
-                )}
-              </Field>
+              <ValueField
+                id={`${base}-p-${name}-default`}
+                label={`${name} default`}
+                control={DEFAULTS[type ?? ""] ?? ANY}
+                value={p.default}
+                hint={str(p.description)}
+                onChange={(v, part) =>
+                  store.setField(
+                    ["params", name, "default"],
+                    v,
+                    `flow:params.${name}.default${part ? `.${part}` : ""}`,
+                  )
+                }
+              />
             </div>
           );
         })}

@@ -2032,6 +2032,105 @@ textarea.bad {
   gap: 10px;
 }
 
+/* ---------- fields for lists and groups ---------- */
+
+.group-aside {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.group > p {
+  margin: 0;
+}
+
+/* A group in another is named like a field: its name may be the file's, where capitals count. */
+.group .group > legend {
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--text-2);
+}
+
+.checks,
+.rows,
+.any-value {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* What it is beside the value, where that is one control. */
+.any-value:has(> input, > .check) {
+  grid-template-columns: 108px minmax(0, 1fr);
+}
+
+/* One item of a list: a line when it is one control, else a frame with its fields. */
+.row-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 6px;
+  align-items: start;
+}
+
+.row-line > .field-hint,
+.row-line > .loosened {
+  grid-column: 1 / -1;
+}
+
+.row-group {
+  margin: 0;
+  min-width: 0;
+  padding: 8px;
+  display: grid;
+  gap: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--sunken);
+}
+
+.row-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.row-tools {
+  display: flex;
+  gap: 4px;
+}
+
+.row-tools button,
+.entry-row > button {
+  padding: 3px 8px;
+}
+
+.row-add {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+/* A name, the button that takes it away, and below both the value. */
+.entry-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: center;
+  padding-bottom: 8px;
+  border-bottom: 1px dashed var(--line);
+}
+
+.entry-value {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
 .param-ref {
   display: flex;
   justify-content: space-between;
@@ -2056,6 +2155,7 @@ textarea.bad {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
+  align-items: end;
 }
 
 .case-row {

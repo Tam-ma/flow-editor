@@ -147,7 +147,7 @@ function stepFields(kind: NodeKind): StepField[] {
           control: { type: "text", placeholder: "^1.2" },
           required: true,
         },
-        { path: ["params"], label: "Parameters", control: { type: "json" } },
+        { path: ["params"], label: "Parameters", control: { type: "callParams" } },
         retry,
         routes,
         next,
