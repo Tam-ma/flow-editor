@@ -607,6 +607,26 @@ test("a flow too long for its pane opens where it starts, with its names, and st
   expect(await inPane("step_20")).toBe(true);
 });
 
+test("the flows and the steps both keep room for a few rows in a low window", async ({ page }) => {
+  await seed(page, long);
+  await openFlow(page, long.id);
+  for (const height of [900, 680, 600]) {
+    await page.setViewportSize({ width: 1100, height });
+    for (const list of [".flow-list", ".step-list"]) {
+      const box = (await page.locator(list).boundingBox())!;
+      // Three rows whole, as tall as the system draws them: Windows draws them taller.
+      const row = (await page.locator(`${list} > li`).first().boundingBox())!;
+      const rows = `${list} at ${height}: ${box.height} for rows of ${row.height}`;
+      expect(box.height, rows).toBeGreaterThanOrEqual(Math.max(60, 3 * row.height));
+    }
+    // Both ends of the steps can be reached and clicked.
+    for (const id of ["finish", "step_01"]) {
+      await page.getByTestId(`step-item-${id}`).click();
+      await expect(page.getByTestId(`step-item-${id}`)).toHaveClass(/selected/);
+    }
+  }
+});
+
 test("the end is a plain shape like the steps when it is too small for its word", async ({
   page,
 }) => {

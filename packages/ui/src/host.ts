@@ -124,6 +124,7 @@ export type HostErrorKind =
   | "exists"
   | "published"
   | "published-unknown"
+  | "folder-changed"
   | "outside"
   | "busy"
   | "no-runner"
@@ -145,6 +146,17 @@ export class HostError extends Error {
  * `replace-unchecked` is the owner, told so, going ahead.
  */
 export type WriteMode = "create" | "replace" | "replace-unchecked";
+
+/**
+ * A flow's folder as it was read: what a new version's place among the others was counted from.
+ * A version that came in since makes that count wrong.
+ */
+export interface FolderSeen {
+  /** The commit that said what is published; null when nobody could. */
+  revision: string | null;
+  /** Each version file, with its text; null where the text was not read, or is not the one used. */
+  files: { file: string; text: string | null }[];
+}
 
 /**
  * What the views need from the machine. The app gives a Tauri host (Rust commands); tests,
@@ -187,7 +199,8 @@ export interface Host {
   /**
    * Writes a flow version's text byte for byte, creating its folder; says where. `opened` is the
    * file the flow was opened from, or was to be made as: the host refuses the write when that is
-   * in another checkout or folder now. The host still makes the path.
+   * in another checkout or folder now. The host still makes the path. With `seen`, it refuses too
+   * (`folder-changed`) unless the flow's folder is as it was read when the file takes its place.
    */
   writeFlow(
     source: SourceId,
@@ -197,6 +210,7 @@ export interface Host {
     text: string,
     mode: WriteMode,
     folder?: string,
+    seen?: FolderSeen,
   ): Promise<FlowVersionFile>;
   /** Asks for a folder; null when the owner cancels. */
   pickFolder(): Promise<string | null>;

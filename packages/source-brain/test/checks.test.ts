@@ -633,6 +633,26 @@ describe("an input that comes from a variable", () => {
     }
   });
 
+  it("refuses one that cannot become a list, or a word of a fixed set", () => {
+    const takes = (input: string, name: string, typeName: string, more: object = {}) =>
+      brief(
+        after((d) => {
+          d.variables.push({ id: "v", name: "V", typeName, value: null, ...more });
+          const at = input === "branches" ? "Split" : "Meet";
+          step(d, at)[input] = {
+            typeName: name,
+            expression: { type: "Variable", value: { id: "v", name: "V" } },
+          };
+        }),
+      ).filter((i) => i.includes("expression/value"));
+    expect(takes("branches", "String[]", "Boolean")).toHaveLength(1);
+    expect(takes("branches", "String[]", "String", { isArray: true })).toEqual([]);
+    expect(takes("branches", "String[]", "String")).toEqual([]);
+    expect(takes("mode", "FlowJoinMode", "Boolean")).toHaveLength(1);
+    expect(takes("mode", "FlowJoinMode", "String", { isArray: true })).toHaveLength(1);
+    expect(takes("mode", "FlowJoinMode", "String")).toEqual([]);
+  });
+
   it("looks at every variable of one id: Elsa takes the last", () => {
     const found = after((d) => {
       d.variables.push({ id: "dry", name: "Dry", typeName: "Boolean", value: "true" });

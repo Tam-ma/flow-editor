@@ -58,6 +58,8 @@ apps/flow-editor         (PR 2) the Tauri app: one window, three source sections
   The graph view and the JSON view both derive from the current document after every edit, so
   they cannot drift. Undo and redo keep document states. Typing in the JSON view re-parses; while
   the text does not parse, the graph keeps the last good state and the error shows at its line.
+  A text nested more than 200 levels deep is one of those (`MAX_DEPTH`): no runner reads it, and
+  whatever walks a value calls itself for each level.
 - **The graph opens fitted to its pane**, the whole flow visible, and fits again when the pane's size
   changes, unless the person has panned or zoomed since. Fit gives it back. It never goes below the
   zoom where the steps show their names: a flow too large for that opens at its first step, or at the
@@ -189,6 +191,9 @@ does not fetch.
   right one. An unpublished version's own file can be written over while its version is enough; a
   published version and any other file that is there cannot. The checks count the checkout's other
   unpublished versions as well, so the issues and Save say the same.
+- The flow's folder is read again for each save, and the saves of a flow go one after another. The
+  host writes only if the folder, and what is published, is then still as it was read
+  (`folder-changed`); if not, the version and its place in the history are worked out again.
 - Without git, a repository or `origin/main`, the state is **unknown**, never "new". The app says
   why, and saving over an existing file then asks every time. **Save as a new version** is the
   default answer.
@@ -258,8 +263,8 @@ differ. What could not be read is named with the reason, and never left out in s
   the caller's own tier first, then a shared one. Callers left behind are updated as new, unsaved
   versions of those flows, with a range of the same shape. The open texts that are not saved count
   too. While some caller was not read, the view says which and never that there are none. An update
-  is refused when the checkout, the flow or the call has changed since the list was made. Brain's are
-  shown, and cannot be changed here until Brain is in the app.
+  is refused when the checkout, the flow or the call has changed since the list was made. Another
+  source's are shown, and are changed from a flow of that source.
 - **Releases:** worked out from what a version needs against the engine and gateway each release of
   the product has. The flows or packs that a release manifest lists are never used: they are in
   another repository, so an empty list says nothing. A version whose needs are missing, malformed or
@@ -314,7 +319,8 @@ that names it is refused (`unknown-action`). No `callable` means true. The edito
 they are there, each action's `description`, `group: {id, title}`, `matrix_action` (the action whose
 approval level it uses) and `outcome_descriptions`, and the file's
 `levels: [{level, title, description}]`. These are only shown: one that cannot be read is left out,
-and the catalog still counts. `inputs`, `outcomes` or `floors` on an action with `callable: false`
+and the catalog still counts. A name in `levels` covers every level from just after the one before it
+up to its own. `inputs`, `outcomes` or `floors` on an action with `callable: false`
 are ignored.
 
 - A file the checkout does not have is replaced by the bundled copy. Settings names exactly
@@ -441,14 +447,21 @@ real flow uses left out.
   was edited.
 - **Version rules** are Tamma's own, through `checkVersion`, `readsVersion` and `requiredBump`. What is
   published is an input: the files at a git revision.
-- **In the app** the host, the source table and the store take Brain's flows and its `tamma` checkout
-  like the other sources'. **It is off in the sidebar** until the window's own part is merged.
+- **In the app** Brain's flows and its `tamma` checkout are like the other sources'. The inspector
+  shows the flow's own fields, and for a step:
+  - an input that comes from a variable, with the flow's variables that fit it to choose from. One
+    with a safety bound offers none, because a cell takes none there;
+  - the outcomes the step really has: a fork's are its branches. One that leads to several steps says
+    so, and is changed as a whole.
+- **Not in the app yet:** running a Brain flow, and publishing one.
 
 **What Brain added to core**, all of it optional:
 
 - `Floor.unset`: numbers below a limit mean "not set", and are always allowed.
 - `CatalogAction.level` and `mutating` may be left out by a source that has none.
 - `FlowGraph.calls[]`: `nodeId` may be left out, and `pointer` says where a range is pinned.
+- `SourceEditor.variablesFor` and `outcomes`, for what the inspector offers, and where an outcome
+  without a route leads (`routes.unset`).
 - The issue code `invalid-loop`, and `unboundedCycles`, which Brain uses for a warning.
 
 **CLI:** `flow-editor validate` checks each `<id>/<version>.json` against the highest earlier
@@ -680,6 +693,39 @@ flow.
   flows, found by each adapter's references. Where-used is built, as **Callers** in the Versions
   tab; a source whose flows cannot be read is named there, so that nobody takes the list as whole.
 
+## Actions
+
+**Actions** in the sidebar, above the flows, opens every action of the chosen source in place of the
+flow: the list in the middle, and the one picked where the inspector is. The same list picks a step's
+action in the inspector, and opens with **Add step**, under the other kinds of step. It is in
+`packages/ui/src/actions/`.
+
+- **Filled from the catalog only**, the checkout's or the copy the editor came with, which it says. A
+  fact the catalog does not have is named in one line ("Not given by Lite: approval level,
+  outcomes."); nothing is worked out for it. An action no flow can call is listed with the reason,
+  without inputs, outcomes or limits, for nobody knows them.
+- **The sources differ.** Lite has Steps (its stage kinds) and Actions (what a stage runs, which
+  cannot be added as a step). Brain has its categories.
+- **An approval level is in words.** Tamma does an action on its own when the person's automation
+  level is at least the action's, and asks first otherwise. A level that the catalog
+  names goes by that name. One between two names borrows neither, for each is true of its own level
+  alone: it says "Runs on its own if your automation level is high enough". When no name is at or
+  above it, the window says that there are no words for it. A level without a name is passed over.
+  The number is under Details.
+- **A new step comes into the way forward** of the one it is added after, in every source and by
+  either list, as one undo: what that led to, the new one leads to now. Only the plain way moves:
+  Desktop's `next` or the order of the list, Lite's `on_pass`, Brain's `Done` or only outcome. A new
+  step with several ways goes on by its first one, a gate by its yes. One with no way on is not put
+  in between, for that would cut off the rest, unless the order of the list alone leads to it.
+- **Used by** counts the newest published version of each flow as it is on origin/main, the newest in
+  the checkout when that is not published, and what is open and not saved. It opens the text that was
+  counted: when the checkout lacks a published version, or has another text of it, the published one
+  opens, and never changes. The checkout's are read with the list of flows, and a published one once
+  for each commit. A stage of Lite that names no calls counts for those it runs by its kind.
+- **By key:** the focus is in the search box, and the arrow keys go through the list. Enter goes to
+  the button that adds the action; Escape goes back, a step at a time, to where the focus was.
+- A list of more than 40 starts folded, the groups with something a flow can use first.
+
 ## Light and dark
 
 The app follows the system, or is light or dark as picked at the top right of the sidebar. The
@@ -848,9 +894,8 @@ by tests with made-up flows.
    range updates; installers for macOS and Windows built in CI.
 6. **Across sources:** workspace index, cross-source search, where-used, tier view.
 7. **Lite source:** pack adapter, catalog, offline workerd runner, publish to the flows repository.
-8. **Brain source:** Elsa adapter, checks, versions and CLI (built); then the client for Tamma's
-   headless runner (in memory, no Docker), the section in the app, and publish to the
-   flows repository.
+8. **Brain source:** Elsa adapter, checks, versions, CLI and the section in the app (built); then the
+   client for Tamma's headless runner (in memory, no Docker), and publish to the flows repository.
 
 Each PR: tests first, one review by a different model, fixes, merge when every check is green on a
 head that contains `main` (main merged in, never rebased).

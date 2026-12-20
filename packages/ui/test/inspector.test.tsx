@@ -40,6 +40,12 @@ function setup(
   return { store, doc, stage };
 }
 
+/** Picks an action from the list its button opens. */
+const pick = (label: string, id: string) => {
+  fireEvent.click(screen.getByLabelText(label));
+  fireEvent.click(screen.getByTestId(`action-step:${id}`));
+};
+
 beforeAll(() => {
   // What jsdom lacks and the condition box uses.
   globalThis.ResizeObserver ??= class {
@@ -94,8 +100,8 @@ describe("the step inspector", () => {
     expect(screen.queryByText(/not an input of/)).toBeNull();
     expect(screen.getByLabelText("Max depth")).toHaveProperty("type", "number");
     expect(screen.getByLabelText("Roots").tagName).toBe("TEXTAREA");
-    fireEvent.change(screen.getByLabelText("Action"), { target: { value: "repos.record" } });
-    fireEvent.change(screen.getByLabelText("Action"), { target: { value: "repos.find" } });
+    pick("Action", "repos.record");
+    pick("Action", "repos.find");
     expect(stage("scan").params.max_depth).toBe(6);
     expect(stage("scan").params.roots).toEqual([]);
   });
@@ -155,7 +161,7 @@ describe("the step inspector", () => {
 
   it("picks another action and resets its parameters", () => {
     const { stage } = setup(listing, "note");
-    fireEvent.change(screen.getByLabelText("Action"), { target: { value: "repos.report" } });
+    pick("Action", "repos.report");
     expect(stage("note").action).toBe("repos.report");
     expect(stage("note").params).toEqual({});
   });
@@ -219,7 +225,7 @@ describe("a Lite stage", () => {
 
   it("sets its stage kind where Lite keeps it, and adds no parameters", () => {
     const { stage, was } = setup();
-    fireEvent.change(screen.getByLabelText("Stage kind"), { target: { value: "verify" } });
+    pick("Stage kind", "verify");
     expect(stage()).toEqual({ ...was, kind: "verify" });
   });
 

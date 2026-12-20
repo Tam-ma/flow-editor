@@ -1,4 +1,4 @@
-import { type SourceId, stableStringify } from "@flow-editor/core";
+import { readValue, type SourceId, stableStringify } from "@flow-editor/core";
 import { differs, isAbsent } from "@flow-editor/runner";
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 import type { RunMarks, StepMark } from "./marks.tsx";
@@ -37,7 +37,7 @@ function meaningOf(text: string): string | null {
   if (known !== undefined) return known;
   let says: string | null = null;
   try {
-    says = stableStringify(JSON.parse(text.replace(/^\uFEFF/, "")));
+    says = stableStringify(readValue(text));
   } catch {}
   read.set(text, says);
   for (const old of read.keys()) {

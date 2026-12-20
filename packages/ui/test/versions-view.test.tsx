@@ -345,8 +345,9 @@ describe("the callers", () => {
     expect(textOf(screen.getByTestId("caller-desktop-sample.nightly"))).not.toContain(
       "Left behind",
     );
-    // Brain's flows cannot be opened here yet.
+    // Another source's flows are changed in their own section.
     const other = screen.getByTestId("caller-brain-sample-build");
+    expect(textOf(other)).toContain("open that source");
     expect(within(other).queryByRole("button")).toBeNull();
     pressed(/new version/i, screen.getByTestId("caller-desktop-sample.digest"));
     await waitFor(() => expect(textOf(screen.getByTestId("flow-id"))).toBe("sample.digest"));

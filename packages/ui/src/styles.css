@@ -1,5 +1,6 @@
 @import "./colors.css";
 @import "./versions/versions.css";
+@import "./actions/actions.css";
 
 :root {
   --mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
@@ -313,6 +314,7 @@ textarea.bad {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  overflow-y: auto;
   border-right: 1px solid var(--side-edge);
 }
 
@@ -429,30 +431,24 @@ textarea.bad {
   border-color: var(--side-open-line);
 }
 
-.sidebar .source-button:disabled {
-  background: none;
-  border-color: transparent;
-  color: var(--side-muted);
-}
-
 .source-meta {
   color: var(--side-muted);
   font-size: 11.5px;
 }
 
-.not-yet {
-  font-size: 10.5px;
-  border: 1px solid var(--side-control);
-  border-radius: 10px;
-  padding: 0 7px;
-  color: var(--side-muted);
-}
-
+/* In a low window the flows give way to the steps; past that, the whole sidebar scrolls. */
 .flows-section {
+  flex: 0 1 auto;
   display: flex;
   flex-direction: column;
   max-height: 38%;
-  min-height: 140px;
+  /* Never less than its heading and three rows of flows: in a low window the sidebar scrolls. */
+  min-height: auto;
+}
+
+/* Three rows: a title, a line under it with its tags, and the padding; as tall as the letters are drawn. */
+.flows-section .flow-list {
+  min-height: calc(3 * (1.3em + 1lh + 22px));
 }
 
 .sidebar input.filter {
@@ -602,7 +598,7 @@ textarea.bad {
 }
 
 .steps-section {
-  flex: 1;
+  flex: 1 0 140px;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -1576,6 +1572,12 @@ textarea.bad {
 .react-flow__node:has(:focus-visible) {
   /* biome-ignore lint/complexity/noImportantStyles: React Flow sets it on the element itself */
   z-index: 6 !important;
+}
+
+/* The ring of a step's name lies over the step's own marks too, such as how it changed. */
+.step .step-id:focus-visible {
+  position: relative;
+  z-index: 1;
 }
 
 /* Around the dot, not the larger area to press, which reaches under the words of a route. */

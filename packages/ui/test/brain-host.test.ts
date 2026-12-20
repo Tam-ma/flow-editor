@@ -32,10 +32,6 @@ const seed = (over: MemoryHostSeed = {}): MemoryHostSeed => ({
 const contractOf = async (host: MemoryHost) => brain.contract!(await host.readContract("brain"));
 
 describe("Brain's flows and tooling", () => {
-  it("stay off in the window for now", () => {
-    expect(brain.available).toBe(false);
-  });
-
   it("come from two checkouts: the flows from one, the schema and catalog from a tamma one", async () => {
     const host = new MemoryHost(seed());
     const { flows, place } = await host.listFlows("brain");
@@ -147,5 +143,45 @@ describe("Brain's flows and tooling", () => {
       version: 3,
       requires: { flows: { "sample-check": "^2.0.0" } },
     });
+  });
+});
+
+describe("a write into a folder that is not as it was read", () => {
+  const dir = "/f/brain/sample-build";
+  const text = read("flows/sample-build/1.1.0.json");
+  const opened = {
+    checkout: "/f",
+    id: "sample-build",
+    version: "1.1.0",
+    file: "brain/sample-build/1.1.0.json",
+  };
+  const seenBy = (host: MemoryHost) => ({
+    revision: host.revision,
+    files: [
+      { file: "brain/sample-build/1.0.0.json", text: null },
+      { file: "brain/sample-build/1.1.0.json", text },
+    ],
+  });
+  const write = (host: MemoryHost) =>
+    host
+      .writeFlow("brain", opened, "sample-build", "1.2.0", "{}", "create", undefined, seenBy(host))
+      .then(
+        () => "written",
+        (e: unknown) => (e as HostError).kind,
+      );
+
+  it("is made while the folder is as it was read", async () => {
+    expect(await write(new MemoryHost(seed()))).toBe("written");
+  });
+
+  it.each([
+    ["has another file", (h: MemoryHost) => h.files.set(`${dir}/1.1.1.json`, "{}")],
+    ["misses one", (h: MemoryHost) => h.files.delete(`${dir}/1.1.0.json`)],
+    ["has another text", (h: MemoryHost) => h.files.set(`${dir}/1.1.0.json`, "{}")],
+  ])("is refused when it %s", async (_, change) => {
+    const host = new MemoryHost(seed());
+    change(host);
+    expect(await write(host)).toBe("folder-changed");
+    expect(host.files.has(`${dir}/1.2.0.json`)).toBe(false);
   });
 });

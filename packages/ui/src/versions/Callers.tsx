@@ -113,8 +113,7 @@ export function Callers(props: CallersProps) {
   const blocked = ({ first }: Group): string | null => {
     if (!exists) return `${version} is not made yet.`;
     if (first.source !== source) {
-      const { displayName, available } = sourceOf(first.source);
-      return `${displayName} flows cannot be changed in this window${available ? ": open that source" : " yet"}.`;
+      return `${sourceOf(first.source).displayName} flows are not changed from here: open that source.`;
     }
     if (first.within) {
       if (first.version !== open.now) return `Open ${first.version} to change it.`;

@@ -35,11 +35,11 @@ const stepOrder = (page: Page) =>
     .locator("li")
     .evaluateAll((els) => els.map((e) => e.getAttribute("data-testid")?.replace("step-item-", "")));
 
-test("shows the three sources, with Brain not yet available", async ({ page }) => {
+test("shows the three sources, each of which can be opened", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("button", { name: /^Desktop/ })).toBeEnabled();
   await expect(page.getByRole("button", { name: /^Lite/ })).toBeEnabled();
-  await expect(page.getByRole("button", { name: /^Brain/ })).toBeDisabled();
+  await expect(page.getByRole("button", { name: /^Brain/ })).toBeEnabled();
   // Which of the editor's own copies is used shows only in the settings, and only for what is open.
   await expect(page.getByText(/stub|contract/i)).toHaveCount(0);
   const settings = await openSettings(page);
@@ -57,7 +57,7 @@ test("checks against the engine chosen, and the palette follows it", async ({ pa
   await closeSettings(page);
   await expect(page.getByRole("button", { name: /Problem: Needs a newer engine/ })).toBeVisible();
   await page.getByTestId("add-step").click();
-  await expect(page.getByTestId("add-action")).toBeVisible();
+  await expect(page.getByTestId("action-step:repos.find")).toBeVisible();
   await expect(page.getByTestId("add-branch")).toHaveCount(0);
   await page.getByTestId("add-step").click();
   await pickSetting(page, "engine", "2");
@@ -118,7 +118,7 @@ test("adds, removes and reorders steps", async ({ page }) => {
   await page.getByTestId("node-scan").click();
   await page.getByTestId("add-step").click();
   await expect(page.getByTestId("add-branch")).toHaveCount(0); // not on engine 1
-  await page.getByTestId("add-action").click();
+  await page.getByTestId("action-step:repos.find").click();
   await expect(page.getByTestId("node-action_1")).toBeVisible();
   expect(await stepOrder(page)).toEqual(["scan", "action_1", "note", "share"]);
 
@@ -140,7 +140,7 @@ test("undo and redo cover every edit", async ({ page }) => {
   await expect(save).toBeDisabled();
   await page.getByTestId("node-note").click();
   await page.getByTestId("add-step").click();
-  await page.getByTestId("add-action").click();
+  await page.getByTestId("action-step:repos.find").click();
   await expect(page.getByTestId("node-action_1")).toBeVisible();
   await page.getByTestId("node-scan").click();
   await page.getByLabel("Max depth").fill("5");

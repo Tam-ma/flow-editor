@@ -106,6 +106,8 @@ pub enum ErrorKind {
     Published,
     /// Nobody can say whether the version is published, so it is not replaced unasked.
     PublishedUnknown,
+    /// The flow's folder is not as the page read it: its versions have to be counted again.
+    FolderChanged,
     /// The path leads outside the folder, or through a link (a symlink or junction).
     Outside,
     /// A run is still going.

@@ -130,3 +130,28 @@ describe("Lite edits", () => {
     expect(workflow(next, WF).limits.max_loops).toBe(5);
   });
 });
+
+describe("a stage added after another", () => {
+  const plain = { ...sort, on_pass: "complete" } as LiteStage;
+
+  it("comes into its way on pass, and leaves its other ways", () => {
+    const next = addStage(pack("1.1.1"), WF, plain, "draw");
+    const draw = stage(pack("1.1.1"), WF, "draw");
+    expect(stage(next, WF, "draw")).toEqual({ ...draw, on_pass: { goto: "sort" } });
+    expect(stage(next, WF, "sort").on_pass).toEqual({ goto: "cut" });
+    expect(clean(next)).toEqual([]);
+  });
+
+  it("goes where the last one went", () => {
+    const next = addStage(pack("1.1.1"), WF, plain, "file");
+    expect(stage(next, WF, "file").on_pass).toEqual({ goto: "sort" });
+    expect(stage(next, WF, "sort").on_pass).toBe("complete");
+  });
+
+  it("keeps a way of its own", () => {
+    const own = { ...sort, on_pass: { goto: "press" } } as LiteStage;
+    expect(stage(addStage(pack("1.1.1"), WF, own, "draw"), WF, "sort").on_pass).toEqual({
+      goto: "press",
+    });
+  });
+});

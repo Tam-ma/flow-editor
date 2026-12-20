@@ -1,6 +1,6 @@
 import { END, edgeHandles } from "@flow-editor/core";
 import { describe, expect, it } from "vitest";
-import { type BrainFlow, toGraph, writeFlow } from "../src/index.ts";
+import { type BrainFlow, kindOf, toGraph, writeFlow } from "../src/index.ts";
 import { adapter, build, catalog, issuesOf, step } from "./helpers.ts";
 
 const editor = adapter.editor!;
@@ -83,6 +83,31 @@ describe("inputs", () => {
     expect(() =>
       editor.setStepField(open(), "WriteDocs", ["params", "taskJson"], { $variable: "nope" }),
     ).toThrow(/nope/);
+  });
+
+  it("changes only the variable when another one is picked", () => {
+    const odd = build.replace(
+      '"resultJson": {\n          "typeName": "String",\n          "expression": {\n            "type": "Variable",',
+      '"resultJson": {\n          "typeName": "String",\n          "note": 1,\n          "expression": {\n            "metadata": { "kept": true },\n            "type": "Variable",',
+    );
+    expect(odd).not.toBe(build);
+    const next = editor.setStepField(open(odd), "Record", ["params", "resultJson"], {
+      $variable: "answerVariable",
+    });
+    expect(step(next, "Record").resultJson).toMatchObject({
+      typeName: "String",
+      note: 1,
+      expression: { metadata: { kept: true }, type: "Variable", value: { id: "answerVariable" } },
+    });
+    const { out } = diff(next, odd);
+    expect(out.join("\n")).not.toMatch(/metadata|note|typeName": "String",\n.*expression/);
+    // The same when it is written out instead.
+    const text = editor.setStepField(open(odd), "Record", ["params", "resultJson"], "{}");
+    expect(step(text, "Record").resultJson).toEqual({
+      typeName: "String",
+      note: 1,
+      expression: { metadata: { kept: true }, type: "Literal", value: "{}" },
+    });
   });
 
   it("writes a bounded number again when the cell cannot read it as it is, and else leaves it", () => {
@@ -288,6 +313,110 @@ describe("layout", () => {
   });
 });
 
+describe("what the inspector offers for a step", () => {
+  it("is no variable that cannot become what the input takes", () => {
+    const doc = open();
+    const types = ["String", "Boolean", "Int32", "Object", "DateTime"];
+    doc.variables = types.flatMap((typeName) => [
+      { id: typeName, name: typeName, typeName, value: null },
+      { id: `${typeName}[]`, name: `${typeName}[]`, typeName, isArray: true, value: null },
+    ]) as BrainFlow["variables"];
+    const ids = (step: string, input: string) =>
+      editor.variablesFor!(doc, step, input).map((v) => v.id);
+    // A list may also be the JSON of one, in a text.
+    expect(ids("Split", "branches")).toEqual([
+      "String",
+      "String[]",
+      "Boolean[]",
+      "Int32[]",
+      "Object",
+      "Object[]",
+      "DateTime[]",
+    ]);
+    expect(ids("Meet", "mode")).toEqual(["String", "Int32", "Object"]);
+    expect(ids("RunTask", "strict")).toEqual(["Boolean", "Object"]);
+    expect(ids("RunTask", "taskJson")).toHaveLength(10);
+    // Of any of them it can be said what it is called.
+    expect(editor.variableName!(doc, "Boolean[]")).toBe("Boolean[]");
+    expect(editor.variableName!(doc, "nope")).toBeUndefined();
+  });
+
+  it("is found without going through the flow again for each step", () => {
+    const size = 400;
+    const doc = JSON.parse(build) as BrainFlow;
+    const [first] = doc.root.activities;
+    let read = 0;
+    const counted = <T extends object>(all: T[]): T[] =>
+      new Proxy(all, {
+        get(target, key, self) {
+          if (typeof key === "string" && /^\d+$/.test(key)) read++;
+          return Reflect.get(target, key, self);
+        },
+      });
+    doc.root.activities = counted(
+      Array.from({ length: size }, (_, i) => ({ ...structuredClone(first!), id: `s${i}` })),
+    );
+    doc.root.connections = counted(
+      Array.from({ length: size - 1 }, (_, i) => ({
+        source: { activity: `s${i}`, port: "Done" },
+        target: { activity: `s${i + 1}` },
+      })),
+    );
+    const work = (of: (id: string) => void) => {
+      read = 0;
+      for (let i = 0; i < size; i++) of(`s${i}`);
+      return read;
+    };
+    const asked = {
+      slots: (id: string) => editor.routeSlots(doc, id, catalog),
+      step: (id: string) => editor.step(doc, id),
+      outcomes: (id: string) => editor.outcomes!(doc, id),
+      variables: (id: string) => editor.variablesFor!(doc, id, "stateJson"),
+    };
+    expect(editor.routeSlots(doc, "s3", catalog).map((s) => s.handle)).toEqual(["next"]);
+    expect(editor.step(doc, "s3")).toMatchObject({ id: "s3", on: { Done: "s4" } });
+    for (const [name, of] of Object.entries(asked)) {
+      expect(work(of), name).toBeLessThanOrEqual(4 * size);
+    }
+  });
+
+  it("is the variables an input can be taken from, and none for one with a safety bound", () => {
+    const ids = (step: string, input: string) =>
+      editor.variablesFor!(open(), step, input).map((v) => v.id);
+    expect(ids("Pick", "stateJson")).toEqual(open().variables.map((v) => v.id));
+    expect(editor.variablesFor!(open(), "Pick", "stateJson")[0]).toEqual({
+      id: "stateVariable",
+      name: "State",
+    });
+    // Elsa makes no number or yes and no of a text.
+    expect(ids("Begin", "priority")).toEqual([]);
+    expect(ids("RunTask", "strict")).toEqual([]);
+    expect(ids("Begin", "maxSteps")).toEqual([]);
+    for (const [step, input] of [
+      ["Begin", "nothing"],
+      ["Nobody", "stateJson"],
+    ] as const) {
+      expect(ids(step, input)).toEqual([]);
+    }
+    const counted = open(build.replace('"typeName": "String"', '"typeName": "Int32"'));
+    expect(editor.variablesFor!(counted, "Begin", "priority").map((v) => v.id)).toEqual([
+      "stateVariable",
+    ]);
+  });
+
+  it("is the outcomes it can end with, and any other that leads somewhere", () => {
+    const outcomes = (step: string, doc = open()) => editor.outcomes!(doc, step);
+    expect(outcomes("Pick")).toEqual(["Run", "Ask", "End"]);
+    // A fork ends with its branches, whatever the catalog lists.
+    expect(outcomes("Split")).toEqual(["docs", "package"]);
+    expect(outcomes("Begin")).toEqual(["Done"]);
+    expect(outcomes("End")).toEqual([]);
+    expect(outcomes("Nobody")).toEqual([]);
+    const old = open(build.replace('"port": "Ask"', '"port": "Asked"'));
+    expect(outcomes("Pick", old)).toEqual(["Run", "Ask", "End", "Asked"]);
+  });
+});
+
 describe("the flow itself", () => {
   it("sets its version, title and engine where Brain keeps them", () => {
     let d = editor.setField(open(), ["version"], "1.0.1");
@@ -300,6 +429,57 @@ describe("the flow itself", () => {
       customProperties: { "tamma:flowVersion": "1.0.1" },
       requires: { engine: ">=1", flows: { "sample-check": "~1.0.0" } },
     });
+  });
+
+  it("has its own fields, each read and set where Brain keeps it", () => {
+    const doc = open();
+    const flow = editor.flow!(doc)!;
+    const at = (o: unknown, path: readonly string[]) =>
+      path.reduce<unknown>((v, k) => (v as Record<string, unknown> | undefined)?.[k], o);
+    const fields = editor.flowFields!;
+    expect(fields.map((f) => [f.path.join("."), at(flow, f.path)])).toEqual([
+      ["title", "Sample Build"],
+      ["description", doc.description],
+      ["version", "1.0.0"],
+      ["elsaVersion", 1],
+      ["requires.engine", ">=1"],
+      ["requires.flows", { "sample-check": "^1.0.0" }],
+      ["customProperties.tamma:pools", ["desktop"]],
+      ["variables", doc.variables],
+    ]);
+    for (const f of fields) {
+      const value = at(flow, f.path);
+      // Setting a field to what it has changes no byte.
+      expect(adapter.serialize(editor.setField(doc, [...f.path], value))).toBe(build);
+    }
+    expect(editor.flow!(open("[]"))).toBeUndefined();
+  });
+
+  it("says which engine its steps need", () => {
+    const needs = (text: string) => editor.requirements!(open(text), catalog);
+    expect(needs(build)).toEqual([
+      {
+        path: ["requires", "engine"],
+        label: "Engine",
+        declared: ">=1",
+        minimum: ">=1",
+        met: true,
+        why: expect.any(String),
+      },
+    ]);
+    const summary = build.replace(
+      '"type": "Sample.ReportActivity"',
+      '"type": "Sample.SummaryActivity"',
+    );
+    expect(needs(summary)).toMatchObject([
+      { minimum: ">=2", met: false, why: "it uses Sample.SummaryActivity" },
+    ]);
+    expect(needs(summary.replace('"engine": ">=1"', '"engine": ">=1.1"'))).toMatchObject([
+      { declared: ">=1.1", met: true },
+    ]);
+    const silent = needs(build.replace('"engine": ">=1"', '"engine": 1'));
+    expect(silent).toMatchObject([{ minimum: ">=1", met: false }]);
+    expect(silent[0]).not.toHaveProperty("declared");
   });
 
   it("leaves steps and connections to their own edits", () => {
@@ -318,5 +498,52 @@ describe("the flow itself", () => {
       "tamma:pools": ["desktop"],
     });
     expect(() => editor.duplicate(open(), "Sample Copy")).toThrow(/id/);
+  });
+});
+
+describe("a step added after another", () => {
+  const add = (type: string, after: string, text = build) => {
+    const kind = kindOf(catalog.brain.activities.get(type)!);
+    return editor.addStep(open(text), editor.newStep(kind, "New", catalog, type), after);
+  };
+
+  it("comes into that step's plain way forward", () => {
+    const next = add("Sample.ReportActivity", "Report");
+    expect(routes(next, "Report")).toEqual(["->New"]);
+    expect(routes(next, "New")).toEqual(["->End"]);
+    expect(issuesOf(adapter.serialize(next)).filter((i) => i.severity === "error")).toEqual([]);
+  });
+
+  it("moves the plain way alone when there are others, and none when there is no plain one", () => {
+    const next = add("Sample.SummaryActivity", "Pick");
+    expect(routes(next, "Pick")).toEqual(routes(open(), "Pick"));
+    expect(routes(next, "New")).toEqual([]);
+  });
+
+  it("goes on from the first outcome of a step with several", () => {
+    const next = add("Sample.AskActivity", "Report");
+    expect(routes(next, "Report")).toEqual(["->New"]);
+    expect(routes(next, "New")).toEqual(["Answered>End"]);
+  });
+
+  it("goes on to every step the one before it led to", () => {
+    const text = build.replace(
+      /"connections": \[/,
+      `"connections": [{"source": {"activity": "Report"}, "target": {"activity": "Meet"}},`,
+    );
+    const next = add("Sample.SummaryActivity", "Report", text);
+    expect(routes(next, "Report")).toEqual(["->New"]);
+    expect(routes(next, "New").sort()).toEqual(["->End", "->Meet"]);
+  });
+
+  it("cuts nothing off when it ends the flow", () => {
+    expect(routes(add("Elsa.Finish", "Report"), "Report")).toEqual(["->End"]);
+  });
+
+  it("has the name of the activity picked, with a number when a step has it already", () => {
+    const next = add("Sample.SummaryActivity", "Record");
+    expect(step(next, "New").name).toBe("Summary");
+    expect(step(add("Sample.ReportActivity", "Record"), "New").name).toBe("Report 2");
+    expect(() => editor.newStep("action", "x", catalog, "No.Such")).toThrow(/No\.Such/);
   });
 });

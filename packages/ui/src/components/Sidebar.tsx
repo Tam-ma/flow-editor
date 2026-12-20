@@ -1,5 +1,5 @@
 import type { SourceId } from "@flow-editor/core";
-import { Fragment, useState } from "react";
+import { Fragment, type ReactNode, useState } from "react";
 import type { FilePart, SourceDef } from "../sources.ts";
 import type { EditorStore } from "../store.ts";
 import { useEditorState } from "../useStore.ts";
@@ -112,6 +112,8 @@ export function Sidebar(props: {
   // biome-ignore lint/suspicious/noExplicitAny: any source's document
   store: EditorStore<any> | null;
   hidden?: boolean;
+  /** The way to the actions of the source. */
+  actions?: ReactNode;
 }) {
   const [filter, setFilter] = useState("");
   const f = filter.trim().toLowerCase();
@@ -159,20 +161,15 @@ export function Sidebar(props: {
               <button
                 type="button"
                 className={s.id === props.active ? "source-button active" : "source-button"}
-                disabled={!s.available}
                 onClick={() => props.onSource(s.id)}
                 data-testid={`source-${s.id}`}
                 aria-current={s.id === props.active ? "true" : undefined}
-                title={s.available ? s.repo : `${s.displayName}: not yet (a later PR)`}
+                title={s.repo}
               >
                 <span className="source-name">{s.displayName}</span>
-                {s.available ? (
-                  <span className="source-meta">
-                    {s.id === props.active ? props.flows.length : ""}
-                  </span>
-                ) : (
-                  <span className="not-yet">not yet</span>
-                )}
+                <span className="source-meta">
+                  {s.id === props.active ? props.flows.length : ""}
+                </span>
               </button>
             </li>
           ))}
@@ -195,6 +192,7 @@ export function Sidebar(props: {
           </button>
         )
       ) : null}
+      {props.actions}
       <div className="side-section flows-section">
         <h4>{cap(props.words.file)}s</h4>
         <input

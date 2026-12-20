@@ -1,9 +1,10 @@
-import type {
-  ActionCatalog,
-  ContractFile,
-  OwnCopy,
-  SourceAdapter,
-  SourceId,
+import {
+  type ActionCatalog,
+  type ContractFile,
+  type OwnCopy,
+  readValue,
+  type SourceAdapter,
+  type SourceId,
 } from "@flow-editor/core";
 import {
   BRAIN_CATALOG_PATH,
@@ -56,7 +57,6 @@ export interface SourceDef {
   displayName: string;
   /** The repository its product checkout is a clone of. */
   repo: string;
-  available: boolean;
   /** What a file is, and what it holds, in this source's words. */
   words: { file: string; part?: string };
   /** The contract files its checkout may have, by name. */
@@ -87,7 +87,6 @@ export const SOURCES: readonly SourceDef[] = [
     id: "desktop",
     displayName: "Desktop",
     repo: "Tam-ma/tamma-desktop",
-    available: true,
     words: { file: "flow" },
     contractFiles: Object.values(DESKTOP_CONTRACT_FILES),
     judgedBy: {
@@ -109,7 +108,6 @@ export const SOURCES: readonly SourceDef[] = [
     id: "lite",
     displayName: "Lite",
     repo: "Tam-ma/tamma-brain",
-    available: true,
     words: { file: "pack", part: "playbook" },
     contractFiles: LITE_CONTRACT_FILES,
     judgedBy: { schemas: () => [LITE_SCHEMA_PATH], catalog: LITE_CATALOG_PATH },
@@ -136,11 +134,9 @@ export const SOURCES: readonly SourceDef[] = [
     id: "brain",
     displayName: "Brain",
     repo: "Tam-ma/tamma",
-    available: false,
     words: { file: "flow" },
     contractFiles: BRAIN_CONTRACT_FILES,
     judgedBy: { schemas: () => [BRAIN_SCHEMA_PATH], catalog: BRAIN_CATALOG_PATH },
-    // Its flows are not opened in the window yet, but they are read for the flows they call.
     contract(files) {
       const contract = brainCheckoutContract(files);
       const adapter = createBrainAdapter(contract.catalog, contract.errors);
@@ -161,7 +157,7 @@ export function headOf(source: SourceDef, text: string): FileHead {
 /** The value of a file's text, or undefined. */
 export function parsed(text: string): unknown {
   try {
-    return JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
+    return readValue(text);
   } catch {
     return undefined;
   }
