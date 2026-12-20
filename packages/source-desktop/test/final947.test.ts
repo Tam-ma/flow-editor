@@ -82,3 +82,72 @@ describe("a file outside the layout", () => {
     expect(issues).toEqual([]);
   });
 });
+
+describe("review of PR #2", () => {
+  const ctxAt = (file: string, extra = {}) => ({ catalog: desktopCatalog, file, ...extra });
+  const layout = "crates/tamma-workflows/flows/project.repos.discover/1.0.0.json";
+
+  it("never throws on odd ids or versions with a versioned path", () => {
+    for (const field of ["id", "version"]) {
+      const doc = JSON.parse(discover);
+      doc[field] = { toString: 5 };
+      expect(() => validateText(desktopAdapter, JSON.stringify(doc), ctxAt(layout))).not.toThrow();
+    }
+  });
+
+  it("checks the version before the engine, as Desktop does", () => {
+    for (const version of ["01.0.0", undefined]) {
+      const doc = JSON.parse(discover);
+      doc.version = version;
+      doc.requires = { engine: ">=2" };
+      const codes = validateText(desktopAdapter, JSON.stringify(doc), {
+        catalog: desktopCatalog,
+      }).issues.map((i) => i.code);
+      expect(codes).not.toContain("needs-newer-engine");
+      expect(codes).toContain("schema");
+    }
+  });
+
+  it("holds a file inside flows/<id>/ to an exact <version>.json name", () => {
+    const bad = validateText(
+      desktopAdapter,
+      discover,
+      ctxAt("crates/tamma-workflows/flows/project.repos.discover/v1.0.0.json"),
+    );
+    expect(bad.issues.map((i) => i.code)).toEqual(["path-mismatch"]);
+  });
+
+  it("does not treat drive roots, shares or import folders as the layout", () => {
+    for (const file of [
+      "C:\\1.0.0.json",
+      "\\\\host\\share\\1.0.0.json",
+      "/tmp/import/1.0.0.json",
+    ]) {
+      expect(validateText(desktopAdapter, discover, ctxAt(file)).issues).toEqual([]);
+    }
+  });
+
+  it("reports when no running engine is known instead of skipping silently", () => {
+    const { engine: _e, ...noEngine } = desktopCatalog;
+    const doc = JSON.parse(discover);
+    doc.requires = { engine: ">=2" };
+    const issues = validateText(desktopAdapter, JSON.stringify(doc), { catalog: noEngine }).issues;
+    expect(issues.some((i) => i.code === "needs-newer-engine")).toBe(true);
+  });
+
+  it("follows Desktop's u32 bounds", () => {
+    const big = JSON.parse(discover);
+    big.requires = { engine: ">=99999999999" };
+    const codes = validateText(desktopAdapter, JSON.stringify(big), {
+      catalog: desktopCatalog,
+    }).issues.map((i) => i.code);
+    expect(codes).not.toContain("needs-newer-engine");
+    const v = JSON.parse(discover);
+    v.version = "4294967296.0.0";
+    expect(
+      validateText(desktopAdapter, JSON.stringify(v), { catalog: desktopCatalog }).issues.map(
+        (i) => i.code,
+      ),
+    ).toContain("version-bump");
+  });
+});
