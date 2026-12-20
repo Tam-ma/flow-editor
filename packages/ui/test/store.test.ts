@@ -78,7 +78,7 @@ describe("opening a flow", () => {
     const { store, s } = make();
     store.open({ path: "/c/flows/y.json", text: discover, isNew: true });
     expect(s().dirty).toBe(true);
-    store.markSaved();
+    store.markSaved(store.savePoint());
     expect(s().dirty).toBe(false);
     expect(s().isNew).toBe(false);
   });
@@ -248,16 +248,33 @@ describe("the JSON text", () => {
     expect(s().graph?.nodes.map((n) => n.id)).toEqual(["find", "keep", "report"]);
   });
 
-  it("applies structured edits to the last good document while the text is broken", () => {
+  it("refuses structured edits while the text does not parse, keeping the text", () => {
     const { store, s } = make();
-    store.setText(`${s().text}}`);
+    const broken = `${s().text}}`;
+    store.setText(broken);
     expect(s().stale).toBe(true);
-    store.setField(["title"], "Fixed");
+    expect(store.setField(["title"], "Fixed")).toBe(false);
+    expect(store.setStepField("find", ["title"], "x")).toBe(false);
+    expect(store.addStep("action")).toBe(false);
+    expect(store.removeStep("find")).toBe(false);
+    expect(s().text).toBe(broken);
+    expect(s().stale).toBe(true);
+    expect(s().error).toMatch(/does not parse/);
+  });
+
+  it("discards text that does not parse and goes back to the last good version", () => {
+    const { store, s } = make();
+    store.setField(["title"], "Good");
+    const good = s().text;
+    store.setText(`${good}}`);
+    expect(s().stale).toBe(true);
+    store.restoreLastGood();
+    expect(s().text).toBe(good);
     expect(s().stale).toBe(false);
-    expect(s().graph?.title).toBe("Fixed");
+    expect(s().error).toBeNull();
+    // The discard is one undo step: undo brings the unfinished text back.
     store.undo();
-    expect(s().stale).toBe(true);
-    expect(s().graph?.title).toBe("Find the project's repositories");
+    expect(s().text).toBe(`${good}}`);
   });
 
   it("coalesces typing into one undo step", () => {
@@ -331,5 +348,68 @@ describe("issues", () => {
     off();
     store.select(null);
     expect(calls).toBe(2);
+  });
+});
+
+describe("saving", () => {
+  it("marks only the text that was written clean", () => {
+    const { store, s } = make();
+    store.setField(["title"], "First");
+    const point = store.savePoint();
+    expect(point.text).toBe(s().text);
+    // An edit made while the write is still under way.
+    store.setField(["title"], "Second");
+    store.markSaved(point);
+    expect(s().dirty).toBe(true);
+    expect(JSON.parse(store.savePoint().bytes).title).toBe("Second");
+    store.setField(["title"], "First");
+    expect(s().dirty).toBe(false);
+  });
+
+  it("starts a new undo step after each save", () => {
+    const { store, s, clock } = make();
+    store.setText(`${discover} `);
+    store.markSaved(store.savePoint());
+    clock.now = 100;
+    store.setText(`${discover}  `);
+    store.undo();
+    expect(s().text).toBe(`${discover} `);
+  });
+
+  it("refuses to save text that does not parse", () => {
+    const { store, s } = make();
+    store.setText(`${s().text}}`);
+    expect(() => store.savePoint()).toThrow(/not valid JSON/);
+  });
+
+  it("does not reuse the file's bytes when they had duplicate keys", () => {
+    const withDuplicate = discover.replace(
+      '"title": "Find the project\'s repositories",',
+      '"title": "Old title",\n  "title": "Find the project\'s repositories",',
+    );
+    expect(withDuplicate).not.toBe(discover);
+    const { store } = make(withDuplicate);
+    const bytes = store.savePoint().bytes;
+    expect(bytes).not.toBe(withDuplicate);
+    expect(bytes.match(/"title"/g)).toHaveLength(1);
+    expect(JSON.parse(bytes).title).toBe("Find the project's repositories");
+  });
+
+  it("reuses the file's bytes when nothing changed and they parse cleanly", () => {
+    const crlf = discover.replace(/\n/g, "\r\n");
+    const { store } = make(crlf);
+    expect(store.savePoint().bytes).toBe(crlf);
+  });
+
+  it("follows the file to where it was saved", () => {
+    const { store, s } = make();
+    store.setField(["version"], "1.1.0");
+    expect(s().issues.some((i) => i.code === "path-mismatch")).toBe(false);
+    store.setFile("crates/tamma-workflows/flows/project.repos.discover/1.0.0.json");
+    expect(s().issues.some((i) => i.code === "path-mismatch")).toBe(true);
+    store.markSaved(store.savePoint(), "/c/flows/project.repos.discover/1.1.0.json");
+    store.setFile("crates/tamma-workflows/flows/project.repos.discover/1.1.0.json");
+    expect(s().path).toBe("/c/flows/project.repos.discover/1.1.0.json");
+    expect(s().issues.some((i) => i.code === "path-mismatch")).toBe(false);
   });
 });

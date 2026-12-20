@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type DesktopDoc, desktopAdapter, desktopCatalog } from "@flow-editor/source-desktop";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 import { Inspector } from "../src/components/Inspector.tsx";
 import { EditorStore } from "../src/store.ts";
@@ -15,11 +16,12 @@ const fixture = (name: string) =>
 const discover = fixture("project.repos.discover/1.0.0.json");
 const sample = fixture("project.review.sample/1.2.0.json");
 
-function setup(text = discover, select: string | null = null) {
+function setup(text = discover, select: string | null = null, engine?: number) {
   const store = new EditorStore({
     adapter: desktopAdapter,
     catalog: desktopCatalog,
     knownFlows: new Map([["project.repos.discover", ["1.0.0"]]]),
+    ...(engine ? { engine } : {}),
   });
   store.open({ path: "/c/x.json", text });
   if (select) store.select(select);
@@ -184,5 +186,78 @@ describe("the flow panel", () => {
   it("shows the engine the flow needs", () => {
     setup(sample);
     expect(screen.getByTestId("engine-needed").textContent).toMatch(/>=2/);
+  });
+});
+
+describe("entries the schema does not allow", () => {
+  it("shows a branch whose cases are not all cases, and leaves them to the JSON", () => {
+    const broken = sample.replace(
+      '"cases": [\n        {',
+      '"cases": [\n        null,\n        "x",\n        {',
+    );
+    expect(broken).not.toBe(sample);
+    const { store } = setup(broken, "any", 2);
+    expect(store.getState().stale).toBe(false);
+    expect(screen.getByLabelText("case 3 when")).toHaveProperty(
+      "value",
+      "steps.find.output.count > 0",
+    );
+    expect(screen.getAllByTestId("malformed")).toHaveLength(2);
+    // Editing a good case keeps the malformed ones as they are.
+    fireEvent.change(screen.getByLabelText("case 3 when"), { target: { value: "true" } });
+    const any = (store.getState().doc as DesktopDoc).stages.find((x) => x.stage_id === "any");
+    expect((any as unknown as { cases: unknown[] }).cases).toEqual([
+      null,
+      "x",
+      { when: "true", goto: "discover" },
+    ]);
+  });
+
+  it("shows triggers, parameters, limits and routes that are not objects", () => {
+    const broken = discover
+      .replace('"project-added": {}', '"project-added": null')
+      .replace('"skip_if_completed_within_secs": 600,', '"skip_if_completed_within_secs": "soon",')
+      .replace(/"outcomes": \[\s*"changed",\s*"unchanged"\s*\]/, '"outcomes": [1, null, "changed"]');
+    expect(broken).not.toBe(discover);
+    setup(broken);
+    expect(screen.getByTestId("trigger-project-added")).toBeTruthy();
+    expect(screen.getAllByLabelText("Expects outcomes")[1]).toHaveProperty("value", "changed");
+  });
+
+  it("shows a step whose routes and retry are not objects", () => {
+    const broken = discover.replace(
+      '"stage_id": "find",',
+      '"stage_id": "find",\n      "on": ["x"],\n      "retry": 3,\n      "params": null,',
+    );
+    const { store } = setup(broken, "find");
+    expect(store.getState().doc).not.toBeNull();
+    expect(screen.getByLabelText("Id")).toHaveProperty("value", "find");
+  });
+});
+
+describe("trigger outcomes", () => {
+  it("keeps what is typed, commas and all, and splits it on leaving the field", async () => {
+    const { doc } = setup();
+    const input = screen.getAllByLabelText("Expects outcomes")[0] as HTMLInputElement;
+    await userEvent.type(input, "changed, failed");
+    expect(input.value).toBe("changed, failed");
+    await userEvent.tab();
+    expect(doc().triggers?.["project-added"]).toEqual({ outcomes: ["changed", "failed"] });
+    expect(input.value).toBe("changed, failed");
+  });
+});
+
+describe("while the JSON does not parse", () => {
+  it("shows the last good version read-only, with a way back to it", () => {
+    const { store } = setup(discover, "find");
+    act(() => store.setText(`${store.getState().text}}`));
+    expect(screen.getByTestId("stale-banner").textContent).toMatch(/does not parse/);
+    expect(screen.getByLabelText("Id")).toHaveProperty("disabled", true);
+    expect(screen.getByLabelText("max_depth")).toHaveProperty("disabled", true);
+    expect(screen.getByRole("button", { name: "Remove step" })).toHaveProperty("disabled", true);
+    fireEvent.click(screen.getByRole("button", { name: /Discard the text/ }));
+    expect(store.getState().stale).toBe(false);
+    expect(store.getState().text).toBe(discover);
+    expect(screen.getByLabelText("Id")).toHaveProperty("disabled", false);
   });
 });

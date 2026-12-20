@@ -205,3 +205,29 @@ describe("the Desktop editor capability", () => {
     expect(() => ed.duplicate(v2, "Bad Id")).toThrow(/id/);
   });
 });
+
+describe("paths that would reach an object's prototype", () => {
+  const BAD = [
+    ["__proto__", "polluted"],
+    ["constructor", "prototype", "polluted"],
+    ["triggers", "__proto__", "polluted"],
+    ["params", "constructor"],
+    ["prototype"],
+  ];
+
+  it("are refused by flow and step field edits", () => {
+    const doc = load(DISCOVER);
+    for (const path of BAD) {
+      expect(() => ed.setField(doc, path, 1), path.join(".")).toThrow(/not a field/);
+      expect(() => ed.setStepField(doc, "find", path, 1), path.join(".")).toThrow(/not a field/);
+    }
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    expect((Object.prototype as Record<string, unknown>).polluted).toBeUndefined();
+  });
+
+  it("are refused for an action outcome route", () => {
+    const doc = load(DISCOVER);
+    expect(() => ed.connect(doc, "find", "on:__proto__", "record")).toThrow();
+    expect((Object.prototype as Record<string, unknown>).record).toBeUndefined();
+  });
+});
