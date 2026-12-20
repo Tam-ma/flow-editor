@@ -18,6 +18,7 @@ import {
   setTitle,
   start,
 } from "./flows-app.tsx";
+import { ROOT as HISTORY, seeded as history, tidy } from "./versions-app.tsx";
 
 beforeAll(fillJsdom);
 afterEach(() => {
@@ -339,6 +340,83 @@ describe("publishing a draft", () => {
     expect(button("Check it").disabled).toBe(true);
     fireEvent.click(button("See where it is"));
     expect(await screen.findByTestId("pull")).toHaveProperty("dataset.state", "merged");
+  });
+});
+
+describe("callers that a version leaves behind", () => {
+  const behind = () => within(screen.getByTestId("publish-behind"));
+  const caller = (id: string) => behind().getByTestId(`publish-caller-${id}`);
+
+  /** The shared flow of the made-up history, whose next version breaks three callers. */
+  async function publishTidy(host = history()) {
+    await tidy(host);
+    await waitFor(() =>
+      expect(screen.getByTestId("publish-open")).toHaveProperty("disabled", false),
+    );
+    click("publish-open");
+    await screen.findByTestId("publish-behind");
+    return host;
+  }
+
+  it("go along in the new versions that the Callers page makes for them", async () => {
+    const host = await publishTidy();
+    expect(caller("sample.digest").textContent).toContain("^1.1");
+    // One that takes any version from 1.1.0 is not left behind.
+    expect(behind().queryByTestId("publish-caller-sample.nightly")).toBe(null);
+    // Another source's flow is named, and cannot be changed here.
+    expect(within(caller("sample-build")).queryByRole("button")).toBe(null);
+    expect(caller("sample-build").textContent).toContain("cannot be changed in this window");
+    const path = `${HISTORY}/local/sample.digest/1.1.1.json`;
+    expect(host.files.has(path)).toBe(false);
+    fireEvent.click(within(caller("sample.digest")).getByRole("button"));
+    const also = await screen.findByTestId("publish-also-sample.digest");
+    expect(also).toHaveProperty("checked", true);
+    expect(JSON.parse(host.files.get(path)!).stages[0].range).toBe("^2.0");
+    await waitFor(() => expect(behind().queryByTestId("publish-caller-sample.digest")).toBe(null));
+    await waitFor(() => expect(button("Check it").disabled).toBe(false));
+    click("publish-check");
+    await until("confirm");
+    expect(host.publisher.request?.flows.map((f) => [f.file, f.note])).toEqual([
+      ["shared/sample.tidy/2.0.0.json", "Stops recording: callers read the report."],
+      ["local/sample.digest/1.1.1.json", "Calls sample.tidy 2.0.0"],
+    ]);
+  });
+
+  it("stay as they are when nobody asks, and do not stop the publish", async () => {
+    const host = history();
+    const before = new Map(host.files);
+    await publishTidy(host);
+    await waitFor(() => expect(button("Check it").disabled).toBe(false));
+    click("publish-check");
+    await until("confirm");
+    expect(host.publisher.request?.flows.map((f) => f.id)).toEqual(["sample.tidy"]);
+    expect(host.files).toEqual(before);
+  });
+
+  it("are left alone while they are open with changes", async () => {
+    const host = history();
+    await tidy(host);
+    click("flow-sample.monday");
+    await waitFor(() => expect(screen.getByTestId("flow-id").textContent).toBe("sample.monday"));
+    await waitFor(() => expect(screen.getByLabelText("Title")).toHaveProperty("disabled", true));
+    fireEvent.click(screen.getByRole("button", { name: "New version" }));
+    await waitFor(() => expect(screen.getByLabelText("Title")).toHaveProperty("disabled", false));
+    click("flow-sample.tidy");
+    await waitFor(() => expect(screen.getByTestId("flow-id").textContent).toBe("sample.tidy"));
+    click("publish-open");
+    await screen.findByTestId("publish-behind");
+    // Both the file and the open text have the old range.
+    const said = behind().getAllByTestId(/^publish-caller-sample\.monday/);
+    for (const row of said) expect(within(row).queryByRole("button")).toBe(null);
+    expect(said.map((r) => r.textContent).join()).toContain("not saved");
+  });
+
+  it("say why when the new version cannot be saved", async () => {
+    const host = await publishTidy();
+    host.failNext.writeFlow = new Error("the disk is full");
+    fireEvent.click(within(caller("sample.digest")).getByRole("button"));
+    expect((await behind().findByRole("alert")).textContent).toContain("the disk is full");
+    expect(screen.queryByTestId("publish-also-sample.digest")).toBe(null);
   });
 });
 

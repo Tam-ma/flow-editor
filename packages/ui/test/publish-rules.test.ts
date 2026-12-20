@@ -8,19 +8,22 @@ const desktop = sourceOf("desktop");
 const packRules = rulesOf(lite, lite.contract!([]));
 const flowRules = rulesOf(desktop, desktop.contract!([]));
 
-const OLD = ["pack.json", "pack-1.1.0.json"].map(packText);
+/** A version that is on origin/main, with its text there. */
+const shipped = (version: string, text: string) => ({
+  version,
+  published: true,
+  text,
+  doc: JSON.parse(text),
+});
+const OLD = [
+  shipped("1.0.0", packText("pack.json")),
+  shipped("1.1.0", packText("pack-1.1.0.json")),
+];
 /** The newest sample pack, with its playbooks changed. */
 function pack(change: (w: Record<string, unknown>, i: number) => void = () => {}): Candidate {
   const doc = JSON.parse(packText("pack-1.1.1.json"));
   for (const [i, w] of doc.workflows.entries()) change(w, i);
-  return {
-    id: "sample-pack",
-    version: "1.1.1",
-    text: JSON.stringify(doc, null, 2),
-    published: ["1.0.0", "1.1.0"],
-    base: OLD[1]!,
-    earlier: OLD.map((t) => JSON.parse(t)),
-  };
+  return { version: "1.1.1", text: JSON.stringify(doc, null, 2), published: OLD };
 }
 const NEEDS = { engine: ">=3", gateway: ">=0.2.0" };
 const ready = () =>
@@ -45,12 +48,28 @@ describe("a Lite pack", () => {
   });
 
   it("needs both in its first version too, for every playbook", () => {
-    const first = { ...pack(), published: [], earlier: [] };
-    delete (first as Partial<Candidate>).base;
-    const said = packRules.problems(first);
+    const plain = pack((w) => {
+      delete w.changelog;
+    });
+    const said = packRules.problems({ ...plain, published: [] });
     for (const id of ["paper-plane", "quick-card"]) {
-      expect(said.some((p) => p.startsWith(`${id}: `) && p.includes("requires"))).toBe(true);
+      for (const what of ["requires", "changelog note"]) {
+        expect(said.some((p) => p.includes(`workflow ${id}`) && p.includes(what))).toBe(true);
+      }
     }
+  });
+
+  it("measures each playbook from the last version it had, not only from the newest pack", () => {
+    // Gone in 1.1.0, and back as it was, but under another version.
+    const without = JSON.parse(OLD[1]!.text);
+    const [back] = without.workflows.splice(1, 1);
+    const c = ready();
+    const doc = JSON.parse(c.text);
+    doc.version = "1.2.0";
+    doc.workflows[1] = { ...back, version: "7.0.0", changelog: "Is back", requires: NEEDS };
+    const published = [OLD[0]!, shipped("1.1.0", JSON.stringify(without))];
+    const said = packRules.problems({ version: "1.2.0", text: JSON.stringify(doc), published });
+    expect(said.join("\n")).toContain("unchanged since");
   });
 
   it("names each changed playbook when there are several notes", () => {
@@ -66,18 +85,16 @@ describe("a Lite pack", () => {
 
 describe("any version", () => {
   const next = (version: string, title = "Other"): Candidate => ({
-    id: "sample.one",
     version,
     text: JSON.stringify({ ...JSON.parse(flow("sample.one", version)), title }, null, 2),
-    published: ["1.0.0"],
-    base: flow("sample.one"),
-    earlier: [],
+    published: [shipped("1.0.0", flow("sample.one"))],
   });
 
   it("is new, above every published one, and raised enough", () => {
     expect(flowRules.problems(next("1.0.1"))).toEqual([]);
     expect(flowRules.problems(next("1.0.0"))[0]).toContain("published already");
-    expect(flowRules.problems({ ...next("1.0.1"), published: ["1.0.0", "1.2.0"] })[0]).toBe(
+    const newer = [...next("1.0.1").published, shipped("1.2.0", flow("sample.one", "1.2.0"))];
+    expect(flowRules.problems({ ...next("1.0.1"), published: newer })[0]).toBe(
       "1.2.0 is published, and newer",
     );
     const renamed = next("1.0.1");
@@ -85,6 +102,25 @@ describe("any version", () => {
     doc.stages[0].stage_id = "renamed-step";
     const said = flowRules.problems({ ...renamed, text: JSON.stringify(doc) });
     expect(said.join("\n")).toContain("major");
+  });
+
+  it("is not measured against a published one that cannot be read", () => {
+    const published = [
+      { version: "1.0.0", published: true, text: null, doc: null, why: "git said no" },
+    ];
+    expect(flowRules.problems({ ...next("1.0.1"), published })).toContain(
+      "1.0.0 is published, and cannot be read: git said no",
+    );
+  });
+
+  it("does not take the note of the version before it for its own", () => {
+    const noted = (version: string, changelog: string) =>
+      JSON.stringify({ ...JSON.parse(flow("sample.one", version)), format: 2, changelog });
+    const published = [shipped("1.0.0", noted("1.0.0", "Starts."))];
+    const note = (changelog: string) =>
+      flowRules.note({ version: "1.0.1", text: noted("1.0.1", changelog), published });
+    expect(note("Starts.")).toBe("");
+    expect(note(" Lists more. ")).toBe("Lists more.");
   });
 
   it("is refused with each error the editor shows", () => {
