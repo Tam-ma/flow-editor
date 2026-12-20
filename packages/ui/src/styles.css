@@ -3225,6 +3225,24 @@ textarea.condition {
   gap: 10px;
 }
 
+.settings-label.wide {
+  flex: 1;
+  white-space: nowrap;
+}
+
+.settings-row select {
+  flex: none;
+  width: 200px;
+}
+
+.settings-folder + .settings-folder {
+  margin-top: 4px;
+}
+
+.settings-folder p {
+  margin: 2px 0 0;
+}
+
 .settings-label {
   flex: 0 0 64px;
   color: var(--muted);

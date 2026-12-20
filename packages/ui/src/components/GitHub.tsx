@@ -2,7 +2,7 @@ import type { SourceId } from "@flow-editor/core";
 import { type ReactNode, useState } from "react";
 import { trapTab } from "../focus.ts";
 import type { DeviceCode, Fetched, GitHubHost, GitHubStatus } from "../github.ts";
-import type { CheckoutOf } from "../host.ts";
+import type { CheckoutOf, Mode } from "../host.ts";
 
 const NAMES: Record<SourceId, string> = { desktop: "Desktop", lite: "Lite", brain: "Brain" };
 
@@ -231,6 +231,8 @@ function Dialog(props: {
   id: string;
   title: string;
   wide?: boolean;
+  /** The words of the button that closes it. */
+  done?: string;
   onClose: () => void;
   children: ReactNode;
 }) {
@@ -252,7 +254,7 @@ function Dialog(props: {
         <div className="dialog-actions">
           {/* biome-ignore lint/a11y/noAutofocus: the dialog only shows things */}
           <button type="button" className="primary" autoFocus onClick={props.onClose}>
-            Close
+            {props.done ?? "Close"}
           </button>
         </div>
       </div>
@@ -260,25 +262,46 @@ function Dialog(props: {
   );
 }
 
-/** The account, where the copy is, and the folders a developer may use instead. */
+const MODES: [Mode, string][] = [
+  ["system", "As the system"],
+  ["light", "Light"],
+  ["dark", "Dark"],
+];
+
+/**
+ * Settings, laid out as the dialog of #28 (fix/plain-window) has them: a folder is its name and
+ * a button on one line, the whole path under them, and what it is for. The account and the copy
+ * come first; the folders are for developers. Once #28 is in main, these sections go into its
+ * dialog.
+ */
 export function SettingsDialog(props: {
   status: GitHubStatus;
   github: GitHubHost;
   folders: Partial<Record<CheckoutOf, string>>;
   onFolder: (what: CheckoutOf) => void;
+  mode: Mode;
+  onMode: (mode: Mode) => void;
   onClose: () => void;
 }) {
   const { status, github } = props;
-  const rows: [CheckoutOf, string][] = [
-    ["flows", "Flows"],
-    ["desktop", "Desktop"],
-    ["lite", "Lite"],
-    ["brain", "Brain"],
+  const rows: [CheckoutOf, string, string][] = [
+    [
+      "flows",
+      "Flows folder",
+      "A copy of the flows repository of your own, instead of the editor's.",
+    ],
+    [
+      "desktop",
+      "Desktop folder",
+      "Desktop's own repository: its rules for checking flows, and the program that runs them.",
+    ],
+    ["lite", "Lite folder", "Lite's own repository, for its rules and its runner."],
+    ["brain", "Brain folder", "Brain's own repository, for its rules and its runner."],
   ];
   return (
-    <Dialog id="settings" title="Settings" wide onClose={props.onClose}>
+    <Dialog id="settings" title="Settings" done="Done" wide onClose={props.onClose}>
       <section className="settings-part" aria-labelledby="s-account">
-        <h3 id="s-account">Account</h3>
+        <h3 id="s-account">GitHub account</h3>
         <div className="settings-row">
           <span>
             {status.account ? (
@@ -300,37 +323,62 @@ export function SettingsDialog(props: {
       <section className="settings-part" aria-labelledby="s-copy">
         <h3 id="s-copy">The flows on this computer</h3>
         <div className="settings-row">
-          <span className="settings-path mono" title={status.place}>
-            {status.place}
-          </span>
+          <span className="settings-label wide">Kept in</span>
           <button type="button" onClick={() => void github.check()}>
             Check for changes
           </button>
         </div>
+        <div className="settings-path mono" title={status.place}>
+          {status.place}
+        </div>
+        <p className="muted small">
+          The editor's own copy of {status.repository}. Your edits are saved here until you publish
+          them.
+        </p>
       </section>
       <section className="settings-part" aria-labelledby="s-dev">
-        <h3 id="s-dev">For developers: folders on this computer</h3>
+        <h3 id="s-dev">For developers: folders</h3>
         <p className="muted small">
           A folder chosen here is used instead of what the editor gets from GitHub.
         </p>
-        {rows.map(([what, label]) => {
+        {rows.map(([what, label, about]) => {
           const path = props.folders[what];
           return (
-            <div className="settings-row" key={what} data-testid={`folder-${what}`}>
-              <span className="settings-label">{label}</span>
-              <span className={path ? "settings-path mono" : "settings-path muted"}>
-                {path ?? "From GitHub"}
-              </span>
-              <button
-                type="button"
-                onClick={() => props.onFolder(what)}
-                aria-label={`Choose a folder for ${label}`}
-              >
-                Choose…
-              </button>
+            <div className="settings-folder" key={what} data-testid={`folder-${what}`}>
+              <div className="settings-row">
+                <span className="settings-label wide">{label}</span>
+                <button
+                  type="button"
+                  onClick={() => props.onFolder(what)}
+                  aria-label={`${path ? "Change" : "Choose"} the ${label.toLowerCase()}`}
+                >
+                  {path ? "Change…" : "Choose…"}
+                </button>
+              </div>
+              <div className={path ? "settings-path mono" : "settings-path muted"}>
+                {path ?? "None: from GitHub"}
+              </div>
+              <p className="muted small">{about}</p>
             </div>
           );
         })}
+      </section>
+      <section className="settings-part" aria-labelledby="s-colours">
+        <h3 id="s-colours">Colours</h3>
+        <label className="settings-row" htmlFor="s-mode">
+          <span className="settings-label wide">Light or dark</span>
+          <select
+            id="s-mode"
+            value={props.mode}
+            onChange={(e) => props.onMode(e.target.value as Mode)}
+          >
+            {MODES.map(([m, text]) => (
+              <option key={m} value={m}>
+                {text}
+              </option>
+            ))}
+          </select>
+        </label>
       </section>
     </Dialog>
   );

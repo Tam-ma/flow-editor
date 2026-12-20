@@ -1486,6 +1486,8 @@ export function App(props: {
         // The in-memory host's folders stand for the copy and what is fetched: none is chosen.
         folders={host.kind === "memory" ? {} : folders}
         onFolder={(what) => void changeCheckout(what)}
+        mode={mode ?? "system"}
+        onMode={pickMode}
         onClose={() => setPanel(null)}
       />
     ) : gh && github && panel === "details" ? (
