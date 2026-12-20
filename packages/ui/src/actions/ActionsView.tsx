@@ -1,13 +1,14 @@
 import type { ActionCatalog, NodeKind } from "@flow-editor/core";
-import { useMemo, useState } from "react";
-import type { Host, Listing } from "../host.ts";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { Listing } from "../host.ts";
 import type { SourceContract, SourceDef } from "../sources.ts";
 import type { EditorStore } from "../store.ts";
+import type { Reader } from "../versions/read.ts";
 import { ActionList, type ListPlace } from "./ActionList.tsx";
 import { ActionPage, type Adding } from "./ActionPage.tsx";
 import { addAction, afterOf } from "./edit.ts";
-import { ACTION_WORDS, type ActionEntry, entriesOf } from "./entries.ts";
-import { type UsedIn, useUsage } from "./usage.ts";
+import { type ActionEntry, entriesOf } from "./entries.ts";
+import { type Draft, type Heading, type UsedIn, useUsage } from "./usage.ts";
 
 const usable = (e: ActionEntry) => e.use !== "none";
 
@@ -35,16 +36,18 @@ function whyNot(
  * is known of the one picked where the inspector is.
  */
 export function ActionsView(props: {
-  host: Host;
+  reader: Reader;
   source: SourceDef;
   catalog: ActionCatalog;
   /** Null until the checkout has been read. */
   contract: SourceContract | null;
   listing: Listing | null;
+  /** The newest version of each flow, as the list of flows was read with it. */
+  headings: Readonly<Record<string, Heading>>;
   loading: boolean;
   /** The product checkout the catalog is read from, when one is chosen. */
   product: string | undefined;
-  drafts: readonly { source: string; id: string; version: string; doc: unknown }[];
+  drafts: readonly Draft[];
   // biome-ignore lint/suspicious/noExplicitAny: any source's document
   store: EditorStore<any> | null;
   /** The name of the open flow. */
@@ -59,12 +62,12 @@ export function ActionsView(props: {
   onClose: () => void;
 }) {
   const { source, catalog, contract, store, place } = props;
-  const words = ACTION_WORDS[source.id];
   const entries = useMemo(() => entriesOf(catalog), [catalog]);
   const usage = useUsage(props);
   /** The editor's own copy is asked for, as the checkout's cannot be read. */
-  const [copy, setCopy] = useState(false);
+  const [copyFor, setCopyFor] = useState<string | null>(null);
   const broken = contract?.errors.find((e) => e.file.includes("catalog"));
+  const copy = broken !== undefined && copyFor === broken.message;
   const reading = contract === null && props.loading;
   const picked = entries.find((e) => e.key === place.at);
   const flowWord = source.words.part ?? source.words.file;
@@ -73,16 +76,33 @@ export function ActionsView(props: {
     why !== null ? { why } : { after: store ? afterOf(store) : null, flow: props.flow };
   const count = entries.filter(usable).length;
   const listed = !reading && (!broken || copy) && entries.length > 0;
+  const view = useRef<HTMLDivElement>(null);
+  const aside = useRef<HTMLElement>(null);
+  /** Enter was pressed on an action: the focus goes to its page once that is drawn. */
+  const toPage = useRef(false);
+  const [, draw] = useState(0);
+  useEffect(() => {
+    if (!toPage.current) return;
+    toPage.current = false;
+    const add = aside.current?.querySelector<HTMLElement>("[data-testid=add-action]:enabled");
+    (add ?? aside.current)?.focus();
+  });
   return (
-    <div className="actions-view">
-      <section
-        className="center actions-center"
-        aria-label={`${source.displayName}: ${words.more}`}
-      >
+    // biome-ignore lint/a11y/noStaticElementInteractions: Escape, from whatever has the focus
+    <div
+      className="actions-view"
+      ref={view}
+      onKeyDown={(e) => {
+        if (e.key !== "Escape" || e.defaultPrevented) return;
+        e.preventDefault();
+        const box = view.current?.querySelector<HTMLElement>("[data-testid=action-search]");
+        if (box && aside.current?.contains(document.activeElement)) box.focus();
+        else props.onClose();
+      }}
+    >
+      <section className="center actions-center" aria-label={`${source.displayName}: actions`}>
         <div className="tabbar">
-          <h2 className="actions-title">
-            {source.displayName}: {words.title.toLowerCase()}
-          </h2>
+          <h2 className="actions-title">{source.displayName}: actions</h2>
           {listed ? (
             <span className="muted" data-testid="actions-count">
               {count < entries.length
@@ -100,17 +120,20 @@ export function ActionsView(props: {
             {broken
               ? `The editor's own copy, which may be another than ${source.displayName} has.`
               : props.product
-                ? `This ${source.displayName} folder has no list of its ${words.more}. These are the ones the editor came with.`
-                : `No ${source.displayName} folder is chosen. These are the ${words.more} the editor came with.`}
+                ? `This ${source.displayName} folder has no list of its actions. These are the ones the editor came with.`
+                : `No ${source.displayName} folder is chosen. These are the actions the editor came with.`}
           </div>
         ) : null}
         {listed ? (
           <ActionList
             entries={entries}
-            words={words}
             place={place}
             onPlace={props.onPlace}
-            onPick={() => {}}
+            onPick={(_, by) => {
+              if (by !== "key") return;
+              toPage.current = true;
+              draw((n) => n + 1);
+            }}
             follow
             usable={usable}
             usableWord="Usable in a flow"
@@ -125,14 +148,14 @@ export function ActionsView(props: {
                 <>
                   <h2>The list cannot be read</h2>
                   <p className="muted">
-                    {source.displayName}'s own list of its {words.more} is there, but cannot be
-                    used: {broken.message}.
+                    {source.displayName}'s own list of its actions is there, but cannot be used:{" "}
+                    {broken.message}.
                   </p>
                   <div className="empty-actions">
                     <button type="button" className="primary" onClick={props.onReadAgain}>
                       Read it again
                     </button>
-                    <button type="button" onClick={() => setCopy(true)}>
+                    <button type="button" onClick={() => setCopyFor(broken.message)}>
                       Show the editor's own copy
                     </button>
                   </div>
@@ -140,9 +163,7 @@ export function ActionsView(props: {
               ) : (
                 <>
                   <h2>Nothing in the list</h2>
-                  <p className="muted">
-                    {source.displayName}'s list of its {words.more} is empty.
-                  </p>
+                  <p className="muted">{source.displayName}'s list of its actions is empty.</p>
                 </>
               )}
             </div>
@@ -150,7 +171,12 @@ export function ActionsView(props: {
         )}
       </section>
       <div className="inspector-slot">
-        <aside className="inspector action-page" aria-label={`The ${words.one} picked`}>
+        <aside
+          ref={aside}
+          tabIndex={-1}
+          className="inspector action-page"
+          aria-label="The action picked"
+        >
           {picked && listed ? (
             <ActionPage
               key={picked.key}

@@ -31,7 +31,7 @@ export function ActionPage(props: {
           <>
             {e.use === "step" ? (
               <button type="button" className="primary" disabled data-testid="add-action">
-                Add to the flow
+                Add to the {props.flowWord}
               </button>
             ) : null}
             <p className={e.use === "none" ? "ap-off" : "muted small"} data-testid="why-not">
@@ -47,7 +47,7 @@ export function ActionPage(props: {
               onClick={props.onAdd}
               data-testid="add-action"
             >
-              Add to the flow
+              Add to the {props.flowWord}
             </button>
             <p className="muted small">
               {adding.after === null ? (
@@ -61,12 +61,18 @@ export function ActionPage(props: {
           </>
         )}
       </div>
-      {e.level || e.effect || e.waits ? (
+      {e.level || e.unnamedLevel || e.effect || e.waits ? (
         <dl className="ap-facts">
           {e.level ? (
             <Fact name="Approval">
-              {e.level.long}
+              {e.level.name}
               {e.level.about ? <span className="ap-about">{e.level.about}</span> : null}
+            </Fact>
+          ) : null}
+          {e.unnamedLevel ? (
+            <Fact name="Approval">
+              It cannot be shown in words: {props.source}'s list has no name for its level. The
+              number is under Details.
             </Fact>
           ) : null}
           {e.effect ? <Fact name="Effect">{e.effect}</Fact> : null}
@@ -138,7 +144,7 @@ export function ActionPage(props: {
           ) : used.length ? (
             <ul className="ap-uses">
               {used.map((u) => (
-                <li key={`${u.flowId}:${u.part?.at ?? ""}`}>
+                <li key={`${u.path}:${u.part?.at ?? ""}`}>
                   <button
                     type="button"
                     onClick={() => props.onOpen(u)}
@@ -146,7 +152,8 @@ export function ActionPage(props: {
                   >
                     <span className="ap-use-title">{u.title}</span>
                     <span className="muted small">
-                      {u.version}, {plural(u.steps, "step")}
+                      {u.version}, {u.note ? `${u.note}, ` : ""}
+                      {plural(u.steps, "step")}
                     </span>
                   </button>
                 </li>

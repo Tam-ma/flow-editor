@@ -313,7 +313,8 @@ that names it is refused (`unknown-action`). No `callable` means true. The edito
 they are there, each action's `description`, `group: {id, title}`, `matrix_action` (the action whose
 approval level it uses) and `outcome_descriptions`, and the file's
 `levels: [{level, title, description}]`. These are only shown: one that cannot be read is left out,
-and the catalog still counts. `inputs`, `outcomes` or `floors` on an action with `callable: false`
+and the catalog still counts. A name in `levels` covers every level from just after the one before it
+up to its own. `inputs`, `outcomes` or `floors` on an action with `callable: false`
 are ignored.
 
 - A file the checkout does not have is replaced by the bundled copy, and the stub banner names
@@ -579,6 +580,30 @@ the real one with the app's own code, as far as the question.
 - **Search** across all three sources, and **where-used**: callers from Brain, Lite and other
   flows, found by each adapter's references. Where-used is built, as **Callers** in the Versions
   tab; a source whose flows cannot be read is named there, so that nobody takes the list as whole.
+
+## Actions
+
+**Actions** in the sidebar, above the flows, opens every action of the chosen source in place of the
+flow: the list in the middle, and the one picked where the inspector is. The same list picks a step's
+action in the inspector, and opens with **Add step**, under the other kinds of step. It is in
+`packages/ui/src/actions/`.
+
+- **Filled from the catalog only**, the checkout's or the copy the editor came with, which it says. A
+  fact the catalog does not have is named in one line ("Not given by Lite: approval level,
+  outcomes."); nothing is worked out for it. An action no flow can call is listed with the reason,
+  without inputs, outcomes or limits, for nobody knows them.
+- **The sources differ.** Lite has Steps (its stage kinds) and Actions (what a stage runs, which
+  cannot be added as a step). Brain has its categories.
+- **An approval level is in words.** Tamma does an action on its own when the person's automation
+  level is at least the action's, and asks first otherwise. An action goes by the first named level at
+  or above its own, never by the one below, which would say that less is asked than is. When none
+  covers it, the window says that there are no words for it. The number is under Details.
+- **Used by** counts the newest version of each flow, the published one when that is older, and what
+  is open and not saved. The newest ones are read with the list of flows, and a published one once for
+  each commit, so opening the view reads no file again.
+- **By key:** the focus is in the search box, and the arrow keys go through the list. Enter goes to
+  the button that adds the action; Escape goes back, a step at a time, to where the focus was.
+- A list of more than 40 starts folded, the groups with something a flow can use first.
 
 ## Light and dark
 

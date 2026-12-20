@@ -1,7 +1,7 @@
 import type { ActionCatalog } from "@flow-editor/core";
 import { useMemo, useRef, useState } from "react";
 import { ActionList, type ListPlace, START } from "./ActionList.tsx";
-import { ACTION_WORDS, type ActionEntry, entriesOf, keyOf } from "./entries.ts";
+import { type ActionEntry, entriesOf, keyOf } from "./entries.ts";
 
 export const isStep = (e: ActionEntry) => e.use === "step";
 /** Where something is to be picked, what cannot be is out of the way at first. */
@@ -49,11 +49,19 @@ export function ActionPick(props: {
         </span>
       </button>
       {open ? (
-        <div className="pick-panel" data-testid="pick-panel">
+        // biome-ignore lint/a11y/noStaticElementInteractions: Escape, from whatever in it has the focus
+        <div
+          className="pick-panel"
+          data-testid="pick-panel"
+          onKeyDown={(e) => {
+            if (e.key !== "Escape" || e.defaultPrevented) return;
+            e.preventDefault();
+            close();
+          }}
+        >
           <ActionList
             small
             entries={entries}
-            words={ACTION_WORDS[catalog.source]}
             place={place}
             onPlace={setPlace}
             usable={isStep}

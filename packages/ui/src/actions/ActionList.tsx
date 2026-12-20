@@ -1,5 +1,14 @@
-import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
-import { type ActionEntry, type ActionWords, grouped, searched } from "./entries.ts";
+import {
+  memo,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { type ActionEntry, grouped, searched } from "./entries.ts";
 
 /** With more than this, the groups start folded. */
 const FOLD_ABOVE = 40;
@@ -23,7 +32,7 @@ type Row = { id: string; group: string; open: boolean } | { id: string; entry: A
 
 /** What is said beside an action's name, as far as its source says it. */
 function marksOf(e: ActionEntry): string[] {
-  return [e.level?.short, e.effect, e.waits ? "Waits here" : undefined].filter(
+  return [e.level?.name, e.effect, e.waits ? "Waits here" : undefined].filter(
     (x): x is string => x !== undefined,
   );
 }
@@ -34,11 +43,10 @@ function marksOf(e: ActionEntry): string[] {
  */
 export function ActionList(props: {
   entries: readonly ActionEntry[];
-  words: ActionWords;
   place: ListPlace;
   onPlace: (place: ListPlace) => void;
   /** An action was clicked, or Enter pressed on it. */
-  onPick: (entry: ActionEntry) => void;
+  onPick: (entry: ActionEntry, by: "click" | "key") => void;
   /** Says what the arrow keys are on, for a page beside the list that follows them. */
   follow?: boolean;
   /** Which can be picked, and how that is called. */
@@ -52,7 +60,7 @@ export function ActionList(props: {
   children?: ReactNode;
   onEscape?: () => void;
 }) {
-  const { entries, words, place, usable } = props;
+  const { entries, place, usable } = props;
   const base = useId();
   const scroller = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLInputElement>(null);
@@ -82,6 +90,12 @@ export function ActionList(props: {
     const row = at === null ? null : document.getElementById(domId(at));
     row?.scrollIntoView?.({ block: "nearest" });
   }, [at]);
+
+  // The list was asked for, and opens ready to type; not when it only came after what is typed in
+  // the sidebar meanwhile.
+  useEffect(() => {
+    if (!document.activeElement?.closest(".sidebar input")) box.current?.focus();
+  }, []);
 
   const turn = (group: string) => {
     const { turned } = place;
@@ -113,9 +127,19 @@ export function ActionList(props: {
     if (!row) return;
     if ("entry" in row) {
       mark(row);
-      if (props.follow || usable(row.entry)) props.onPick(row.entry);
+      if (props.follow || usable(row.entry)) props.onPick(row.entry, "key");
     } else turn(row.group);
   };
+  const click = (e: ActionEntry) => {
+    mark({ id: e.key, entry: e });
+    if (props.follow || usable(e)) props.onPick(e, "click");
+  };
+  // The same function each time, or every row would be drawn again for one that changes.
+  const clicked = useRef(click);
+  useEffect(() => {
+    clicked.current = click;
+  });
+  const onRow = useCallback((e: ActionEntry) => clicked.current(e), []);
   const hidden = found.length - listed.length;
   return (
     <div className={props.small ? "action-list small-list" : "action-list"}>
@@ -124,14 +148,12 @@ export function ActionList(props: {
           ref={box}
           type="search"
           role="combobox"
-          aria-label={`Search ${words.more}`}
+          aria-label="Search actions"
           aria-expanded="true"
           aria-haspopup="tree"
           aria-controls={`${base}-tree`}
           aria-activedescendant={at === null ? undefined : domId(at)}
-          placeholder={`Search ${words.more}`}
-          // biome-ignore lint/a11y/noAutofocus: the list was asked for, and opens ready to type
-          autoFocus
+          placeholder="Search actions"
           value={place.query}
           onChange={(e) => look({ query: e.target.value })}
           data-testid="action-search"
@@ -173,10 +195,10 @@ export function ActionList(props: {
       {props.children}
       <div className="al-scroll" ref={scroller}>
         {listed.length ? (
-          <div role="tree" id={`${base}-tree`} aria-label={words.title} tabIndex={-1}>
+          <div role="tree" id={`${base}-tree`} aria-label="Actions" tabIndex={-1}>
             {groups.map((g) => (
               // biome-ignore lint/a11y/useSemanticElements: a group of a tree
-              <div key={g.id} role="group" aria-label={g.title || words.title}>
+              <div key={g.id} role="group" aria-label={g.title || "Actions"}>
                 {g.title ? (
                   // biome-ignore lint/a11y/useKeyWithClickEvents: the search box has the keys
                   // biome-ignore lint/a11y/useFocusableInteractive: it keeps the focus too
@@ -212,10 +234,7 @@ export function ActionList(props: {
                         current={props.current === e.key}
                         off={!usable(e)}
                         small={props.small ?? false}
-                        onClick={() => {
-                          mark({ id: e.key, entry: e });
-                          if (props.follow || usable(e)) props.onPick(e);
-                        }}
+                        onClick={onRow}
                       />
                     ))
                   : null}
@@ -224,9 +243,7 @@ export function ActionList(props: {
           </div>
         ) : (
           <div className="al-none" role="status" data-testid="no-match">
-            <strong>
-              No {words.one} has “{place.query.trim()}” in it.
-            </strong>
+            <strong>No action has “{place.query.trim()}” in it.</strong>
             {hidden ? (
               <button type="button" onClick={() => look({ shown: "all" })}>
                 Show {hidden} that cannot be used here
@@ -241,14 +258,14 @@ export function ActionList(props: {
   );
 }
 
-function ActionRow(props: {
+const ActionRow = memo(function ActionRow(props: {
   id: string;
   entry: ActionEntry;
   at: boolean;
   current: boolean;
   off: boolean;
   small: boolean;
-  onClick: () => void;
+  onClick: (entry: ActionEntry) => void;
 }) {
   const { entry: e } = props;
   const none = e.use === "none";
@@ -266,7 +283,7 @@ function ActionRow(props: {
       aria-disabled={(props.small && props.off) || undefined}
       className={classes.join(" ")}
       onMouseDown={(ev) => ev.preventDefault()}
-      onClick={props.onClick}
+      onClick={() => props.onClick(e)}
       data-testid={`action-${e.key}`}
     >
       <span className="al-text">
@@ -287,4 +304,4 @@ function ActionRow(props: {
       ) : null}
     </div>
   );
-}
+});

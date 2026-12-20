@@ -2,32 +2,33 @@ import type { ActionCatalog, Floor } from "@flow-editor/core";
 
 const fmt = (n: number) => n.toLocaleString("en-US");
 
-/** The level that asks every time, in every catalog that has levels. */
-const ALWAYS = 101;
-
 /**
- * An approval level in words: its name, or for one between two names its number and the nearest
- * named one below it.
+ * An approval level in words: the named level it falls under. An entry covers every level from
+ * just after the one before it up to its own, so it is the first at or above. Never the one below,
+ * which would say that less is asked than is. Undefined when no entry covers it.
  */
 export function levelWords(
   level: number,
   levels: ActionCatalog["levels"],
-): { short: string; long: string; about?: string } {
-  const named = levels?.find((l) => l.level === level);
-  if (named) {
-    return {
-      short: named.title,
-      long: `${named.title} (level ${level})`,
-      ...(named.description ? { about: named.description } : {}),
-    };
-  }
-  if (level === ALWAYS) return { short: "Always asks", long: `Always asks (level ${level})` };
-  const below = (levels ?? []).filter((l) => l.level < level).sort((a, b) => b.level - a.level)[0];
-  return {
-    short: `Level ${level}`,
-    long: below ? `Level ${level}, above “${below.title}” (${below.level})` : `Level ${level}`,
-  };
+): { name: string; about?: string } | undefined {
+  const named = (levels ?? [])
+    .filter((l) => l.level >= level)
+    .reduce<NonNullable<typeof levels>[number] | undefined>(
+      (low, l) => (low && low.level <= l.level ? low : l),
+      undefined,
+    );
+  if (!named) return undefined;
+  return { name: named.title, ...(named.description ? { about: named.description } : {}) };
 }
+
+/** The highest automation level there is. */
+const HIGHEST = 100;
+
+/** An approval level as its number, for the details. */
+export const levelNumber = (level: number): string =>
+  level > HIGHEST
+    ? `Never runs on its own (level ${level})`
+    : `Runs on its own from automation level ${level}`;
 
 export const effectWords = (mutating: boolean) => (mutating ? "Changes things" : "Read-only");
 

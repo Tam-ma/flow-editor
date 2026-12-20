@@ -42,7 +42,7 @@ export interface InspectorProps {
 /** What the catalog says of an action; not every source gives it a level or says what it changes. */
 const aboutAction = (a: CatalogAction, levels: ActionCatalog["levels"]) =>
   [
-    a.level === undefined ? "" : levelWords(a.level, levels).short,
+    a.level === undefined ? "" : (levelWords(a.level, levels)?.name ?? ""),
     a.mutating === undefined ? "" : a.mutating ? "changes things" : "read-only",
     a.outcomes?.length ? `outcomes: ${a.outcomes.join(", ")}` : "",
   ]

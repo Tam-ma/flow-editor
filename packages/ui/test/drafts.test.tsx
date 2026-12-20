@@ -276,10 +276,11 @@ describe("the playbooks of a pack", () => {
     const host = await lite();
     await openPart("quick-card");
     click("step-item-draw");
-    const kind = screen.getByLabelText("Stage kind") as HTMLSelectElement;
-    expect(kind.value).toBe("work");
-    fireEvent.change(kind, { target: { value: "review" } });
-    expect(kind.value).toBe("review");
+    const kind = () => screen.getByLabelText<HTMLButtonElement>("Stage kind");
+    expect(kind().value).toBe("work");
+    fireEvent.click(kind());
+    click("action-step:review");
+    expect(kind().value).toBe("review");
     click("raise");
     fireEvent.click(saveButton());
     const was = JSON.parse(packText("pack-1.1.1.json"));

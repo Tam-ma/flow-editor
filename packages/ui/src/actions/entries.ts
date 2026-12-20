@@ -6,7 +6,6 @@ import {
   inputFields,
   type NodeKind,
   type OtherAction,
-  type SourceId,
 } from "@flow-editor/core";
 import {
   type BrainActionCatalog,
@@ -15,7 +14,7 @@ import {
   kindOf,
 } from "@flow-editor/source-brain";
 import type { LiteActionCatalog } from "@flow-editor/source-lite";
-import { effectWords, floorWords, inputWords, levelWords } from "./words.ts";
+import { effectWords, floorWords, inputWords, levelNumber, levelWords } from "./words.ts";
 
 /** How a flow can use an action: as a step, inside a step, or not at all. */
 export type Use = "step" | "inside" | "none";
@@ -46,7 +45,9 @@ export interface ActionEntry {
   why?: string;
   /** The step that runs it. */
   kind: NodeKind;
-  level?: { short: string; long: string; about?: string };
+  level?: { name: string; about?: string };
+  /** Its source gives a level, but no name that covers it. */
+  unnamedLevel?: true;
   effect?: string;
   /** The run waits at it. */
   waits?: boolean;
@@ -64,23 +65,6 @@ export interface ActionEntry {
   raw: unknown;
 }
 
-/** What a source calls its actions, and what a step of its flows is. */
-export interface ActionWords {
-  title: string;
-  one: string;
-  more: string;
-}
-
-export const ACTION_WORDS: Record<SourceId, ActionWords> = {
-  desktop: { title: "Actions", one: "action", more: "actions" },
-  lite: {
-    title: "Stage kinds and actions",
-    one: "stage kind or action",
-    more: "stage kinds and actions",
-  },
-  brain: { title: "Activities", one: "activity", more: "activities" },
-};
-
 /** What is said of an action no flow can call when its source gives no reason. */
 export const NO_STEP = "No flow step does this yet";
 
@@ -93,12 +77,14 @@ const missingOf = (facts: [name: string, there: boolean][]): string[] =>
 
 /** The facts every catalog has a place for, whether a flow can call the action or not. */
 function common(a: ActionFacts, catalog: ActionCatalog) {
+  const level = a.level === undefined ? undefined : levelWords(a.level, catalog.levels);
   return {
     id: a.id,
     title: a.title || a.id,
     ...(a.description ? { description: a.description } : {}),
     ...(a.group ? { group: a.group } : {}),
-    ...(a.level !== undefined ? { level: levelWords(a.level, catalog.levels) } : {}),
+    ...(level ? { level } : {}),
+    ...(a.level !== undefined && !level ? { unnamedLevel: true as const } : {}),
     ...(a.mutating !== undefined ? { effect: effectWords(a.mutating) } : {}),
   };
 }
@@ -162,8 +148,8 @@ function desktopEntry(a: CatalogAction, catalog: ActionCatalog): ActionEntry {
     ]),
     details: [
       ["Id", a.id],
-      ...(a.matrix_action ? [["Approval level of", a.matrix_action] as [string, string]] : []),
-      ...(a.level !== undefined ? [["Level", String(a.level)] as [string, string]] : []),
+      ...(a.matrix_action ? [["Approval as for", a.matrix_action] as [string, string]] : []),
+      ...(a.level !== undefined ? [["Approval", levelNumber(a.level)] as [string, string]] : []),
       ...(a.group ? [["Group", a.group.id] as [string, string]] : []),
       ...(since !== undefined ? [["Since engine", String(since)] as [string, string]] : []),
       ...notes(a.floors),
@@ -188,15 +174,15 @@ function otherEntry(a: OtherAction, catalog: ActionCatalog): ActionEntry {
     ]),
     details: [
       ["Id", a.id],
-      ...(a.level !== undefined ? [["Level", String(a.level)] as [string, string]] : []),
+      ...(a.level !== undefined ? [["Approval", levelNumber(a.level)] as [string, string]] : []),
       ...(a.group ? [["Group", a.group.id] as [string, string]] : []),
     ],
     raw: a,
   };
 }
 
-const STAGES = { id: "stage_kinds", title: "Stage kinds" };
-const CALLS = { id: "actions", title: "Actions inside a stage" };
+const STAGES = { id: "stage_kinds", title: "Steps" };
+const CALLS = { id: "actions", title: "Actions" };
 
 /**
  * Lite has two lists: the kinds of stage, which are its steps, and the few actions a stage can
@@ -244,7 +230,7 @@ function liteEntries(catalog: LiteActionCatalog): ActionEntry[] {
       ...(given?.description ? { description: given.description } : {}),
       group: CALLS,
       use: "inside",
-      why: "It is no stage of its own: a stage runs it, under Exact calls",
+      why: "It is no step of its own: a step runs it, under Exact calls",
       kind: "action",
       ...(given?.mutating !== undefined ? { effect: effectWords(given.mutating) } : {}),
       ...(inputs ? { inputs } : {}),
@@ -318,8 +304,16 @@ function brainEntry(a: BrainActivityEntry, catalog: BrainActionCatalog): ActionE
 const isLite = (c: ActionCatalog): c is LiteActionCatalog => "lite" in c;
 const isBrain = (c: ActionCatalog): c is BrainActionCatalog => "brain" in c;
 
+const made = new WeakMap<ActionCatalog, readonly ActionEntry[]>();
+
 /** Every action of a catalog, those a flow can use first and otherwise in the catalog's order. */
-export function entriesOf(catalog: ActionCatalog): ActionEntry[] {
+export function entriesOf(catalog: ActionCatalog): readonly ActionEntry[] {
+  const entries = made.get(catalog) ?? entriesFrom(catalog);
+  made.set(catalog, entries);
+  return entries;
+}
+
+function entriesFrom(catalog: ActionCatalog): ActionEntry[] {
   if (isLite(catalog)) return liteEntries(catalog);
   if (isBrain(catalog)) {
     return [...catalog.brain.activities.values()].map((a) => brainEntry(a, catalog));

@@ -9,19 +9,23 @@ import type { Scene } from "./scenes.ts";
 const ROOT = "/memory/tamma-desktop";
 const FLOWS = `${ROOT}/crates/tamma-workflows/flows`;
 
+/** As long as Desktop's own names are, so that what does not fit shows. */
 const LEVELS = [
   { level: 0, title: "Never asks", description: "It runs without a question, whatever is chosen." },
-  { level: 25, title: "Asks in a new workshop" },
   {
-    level: 50,
-    title: "Asks on careful",
-    description: "It asks when the workshop is set to careful.",
+    level: 75,
+    title: "Goes ahead at the level most people use",
+    description: "It runs when the workshop is trusted that far. At a lower level it asks first.",
   },
-  { level: 75, title: "Asks on almost every setting" },
+  {
+    level: 100,
+    title: "Asks first, unless you raise the level",
+    description: "It asks on the level most people use. Only the highest one lets it go ahead.",
+  },
   {
     level: 101,
     title: "Always asks",
-    description: "It asks a person each time, on every setting.",
+    description: "It asks a person each time, on every level.",
   },
 ];
 
@@ -200,7 +204,7 @@ const ACTIONS = [
     "sample.kites.lend",
     "Lend a kite",
     "Gives a kite to a visitor until the evening.",
-    75,
+    100,
     true,
   ]),
   cannot([
@@ -239,7 +243,7 @@ const ACTIONS = [
     0,
     false,
   ]),
-  cannot(["sample.kitchen.boil", "Boil water", "Heats a kettle of water.", 75, true]),
+  cannot(["sample.kitchen.boil", "Boil water", "Heats a kettle of water.", 90, true]),
   cannot([
     "sample.kitchen.bake",
     "Bake bread",
@@ -302,7 +306,7 @@ const many = () => {
     ["List", "Lists", 0, false],
     ["Clean", "Cleans", 25, true],
     ["Move", "Moves", 50, true],
-    ["Lend out", "Lends out", 75, true],
+    ["Lend out", "Lends out", 100, true],
   ];
   const all = places.flatMap((place) =>
     things.flatMap((thing) =>
@@ -415,10 +419,10 @@ export async function workshop(page: Page, actions: object[] = ACTIONS, text?: s
   await page.getByRole("button", { name: "Dismiss" }).click();
 }
 
-const entry = (page: Page, id: string) => page.getByTestId(`action-step:${id}`);
+export const entry = (page: Page, id: string) => page.getByTestId(`action-step:${id}`);
 
 /** The view of the made-up actions, with a flow open behind it. */
-async function browse(page: Page, flowId = "sample.kite", actions?: object[]) {
+export async function browse(page: Page, flowId = "sample.kite", actions?: object[]) {
   await workshop(page, actions);
   await openFlow(page, flowId);
   const steps = page.getByTestId("step-list").locator("li");
@@ -551,7 +555,7 @@ export const ACTION_SCENES: Scene[] = (
     },
     {
       name: "lite",
-      says: "Lite: its stage kinds, and the actions a stage can run.",
+      says: "Lite: its kinds of step, and the actions a step can run.",
       go: async (page) => {
         await page.goto("/");
         await page.getByTestId("source-lite").click();
@@ -559,12 +563,12 @@ export const ACTION_SCENES: Scene[] = (
         await expect(page.getByTestId("flow-id")).toContainText("paper-plane");
         await page.getByTestId("actions").click();
         await page.getByTestId("action-inside:provider_turn").click();
-        await expect(page.getByTestId("used-by-paper-plane")).toBeVisible();
+        await expect(page.getByTestId("used-by-paper-plane").first()).toBeVisible();
       },
     },
     {
       name: "brain",
-      says: "Brain: its activities, by category.",
+      says: "Brain: its actions, by category.",
       go: async (page) => {
         await page.goto("/?seed=brain");
         await page.getByTestId("source-brain").click();

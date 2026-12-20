@@ -21,7 +21,7 @@ import { ActionsRow } from "./actions/ActionsRow.tsx";
 import { ActionsView } from "./actions/ActionsView.tsx";
 import { AddStep } from "./actions/AddStep.tsx";
 import { addAction } from "./actions/edit.ts";
-import type { UsedIn } from "./actions/usage.ts";
+import type { Heading, UsedIn } from "./actions/usage.ts";
 import {
   type Choice,
   DuplicateDialog,
@@ -116,12 +116,6 @@ type Draft = OpenText & { path: string };
 interface Note {
   kind: "ok" | "warn" | "error";
   text: string;
-}
-
-/** What is known of a file before it is opened: its title, and the flows it holds. */
-interface Heading {
-  title: string;
-  parts: FilePart[];
 }
 
 /** What is kept of a source while another one is shown. */
@@ -395,6 +389,7 @@ export function App(props: {
   const [dialog, setDialog] = useState<ReactNode>(null);
   const asking = question !== null || dupOpen || dialog !== null;
   useFocusBack(asking, "main");
+  useFocusBack(browsing, "main");
   const askSeq = useRef(0);
   const ask = useCallback(
     (title: string, body: string, choices: Choice[]) =>
@@ -530,11 +525,13 @@ export function App(props: {
         list.flows.map(async (e) => {
           const latest = e.versions[e.versions.length - 1];
           if (!latest) return;
+          const { version } = latest;
           try {
-            const doc = parsed(await host.readFlow(sourceId, e.id, latest.version));
-            t[e.id] = { title: source.head(doc).title ?? "", parts: source.parts?.(doc) ?? [] };
+            const doc = parsed(await host.readFlow(sourceId, e.id, version));
+            const { title = "" } = source.head(doc);
+            t[e.id] = { title, parts: source.parts?.(doc) ?? [], version, doc };
           } catch {
-            t[e.id] = { title: "", parts: [] };
+            t[e.id] = { title: "", parts: [], version, doc: undefined };
           }
         }),
       );
@@ -708,10 +705,7 @@ export function App(props: {
     );
   };
 
-  /** The step to select once its flow is open. */
-  const toSelect = useRef<UsedIn | null>(null);
   const openFlow = (flowId: string, part?: PartAt) => {
-    toSelect.current = null;
     const s = sessionOf(flowId);
     if (s) {
       openSeq.current++;
@@ -724,15 +718,15 @@ export function App(props: {
   };
 
   const openUse = (use: UsedIn) => {
-    openFlow(use.flowId, use.part);
-    toSelect.current = use;
+    const { flowId, path, part, step } = use;
+    const files = entries.find((e) => e.id === flowId)?.versions;
+    const file = sessions.current.get(path) ?? files?.find((v) => v.path === path);
+    if (!file) return;
+    if (tab === "versions") setTab("graph");
+    void openVersion(flowId, file, part).then(() => {
+      sessions.current.get(path)?.store.select(step);
+    });
   };
-  useEffect(() => {
-    const use = toSelect.current;
-    if (!use || !open || browsing || open.flowId !== use.flowId) return;
-    toSelect.current = null;
-    open.store.select(use.step);
-  });
 
   // Rerender when any open flow changes (its unsaved dot, the Save button). A layout effect, so
   // no edit can land between drawing a flow just opened and listening to it.
@@ -1472,7 +1466,6 @@ export function App(props: {
         hidden={!panels.sidebar}
         actions={
           <ActionsRow
-            source={sourceId}
             catalog={contract?.errors.some((e) => e.file.includes("catalog")) ? null : catalog}
             open={browsing}
             onOpen={() => {
@@ -1700,11 +1693,12 @@ export function App(props: {
           {browsing && !switching?.to ? (
             <ActionsView
               key={sourceId}
-              host={host}
+              reader={reader}
               source={source}
               catalog={catalog}
               contract={contract}
               listing={listing}
+              headings={headings}
               loading={loading}
               product={product}
               drafts={drafts}

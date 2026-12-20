@@ -1,10 +1,9 @@
-import type { ActionCatalog, SourceId } from "@flow-editor/core";
+import type { ActionCatalog } from "@flow-editor/core";
 import { useMemo } from "react";
-import { ACTION_WORDS, entriesOf } from "./entries.ts";
+import { entriesOf } from "./entries.ts";
 
 /** The way to a source's actions, in the sidebar above its flows. */
 export function ActionsRow(props: {
-  source: SourceId;
   /** Null when the number is not known. */
   catalog: ActionCatalog | null;
   open: boolean;
@@ -21,7 +20,7 @@ export function ActionsRow(props: {
         onClick={props.onOpen}
         data-testid="actions"
       >
-        <span className="source-name">{ACTION_WORDS[props.source].title}</span>
+        <span className="source-name">Actions</span>
         <span className="source-meta">{count}</span>
       </button>
     </div>

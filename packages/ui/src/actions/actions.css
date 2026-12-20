@@ -53,6 +53,7 @@
 }
 
 .action-list {
+  container: actions / inline-size;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -220,7 +221,7 @@
 .al-marks {
   flex: none;
   display: grid;
-  grid-template-columns: 176px 100px;
+  grid-template-columns: 190px 100px;
   gap: 2px 8px;
   color: var(--text-2);
   font-size: 12px;
@@ -245,6 +246,24 @@
   padding: 48px 16px;
   text-align: center;
   overflow-wrap: anywhere;
+}
+
+/* Where there is no room beside its name, what is said of an action goes under it. */
+@container actions (max-width: 660px) {
+  .al-row {
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .al-text {
+    width: 100%;
+  }
+
+  .al-marks {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 12px;
+  }
 }
 
 /* In the inspector and where a step is added: what is said of an action goes under its name. */

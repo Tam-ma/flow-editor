@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { KIND_INFO } from "../components/kinds.tsx";
 import { ActionList } from "./ActionList.tsx";
 import { isStep, PICKING } from "./ActionPick.tsx";
-import { ACTION_WORDS, type ActionEntry, entriesOf } from "./entries.ts";
+import { type ActionEntry, entriesOf } from "./entries.ts";
 
 /** Adds a step after the selected one: one that runs an action, or one of another kind. */
 export function AddStep(props: {
@@ -71,7 +71,6 @@ export function AddStep(props: {
           <ActionList
             small
             entries={entries}
-            words={ACTION_WORDS[catalog.source]}
             place={place}
             onPlace={setPlace}
             usable={isStep}
