@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import type { RunnerStatus } from "@flow-editor/runner";
 import { simulateRun } from "@flow-editor/runner/simulated";
 import { expect, type Page } from "@playwright/test";
+import { liteReady } from "../../../packages/ui/src/run/memoryRunner.ts";
 
 const CHECKOUT = "/memory/tamma-desktop";
 
@@ -174,4 +176,58 @@ export async function setNext(
 export async function openRunPanel(page: Page) {
   await page.getByTestId("side-run").click();
   await expect(page.getByTestId("run")).toBeVisible();
+}
+
+/** What Lite's real runner wrote for the made-up pack. */
+export const liteRun = (name: string) =>
+  readFileSync(
+    fileURLToPath(new URL(`../../../packages/runner/fixtures/lite/${name}.jsonl`, import.meta.url)),
+    "utf8",
+  );
+
+/** What Lite's runner lacks on a computer where nothing is built yet. */
+export const liteNeeds: RunnerStatus = {
+  state: "missing",
+  why: "Lite's runner cannot start yet:",
+  needs: [
+    {
+      what: "The runner, tamma-brain-flows, is not built.",
+      dir: "/Users/owner/code/tamma-brain",
+      commands: ["cargo build -p tamma-brain-flows"],
+    },
+    {
+      what: "The Lite Worker is not built: crates/tamma-brain-lite-worker/build is missing.",
+      dir: "/Users/owner/code/tamma-brain",
+      commands: [
+        "cargo install worker-build --version 0.9.0 --locked",
+        "rustup target add wasm32-unknown-unknown",
+        "(cd crates/tamma-brain-lite-worker && worker-build --release)",
+      ],
+    },
+    {
+      what: "Node 22.12 or newer, with npx, was not found. The runner starts its gateway with it.",
+      commands: ["brew install node"],
+    },
+  ],
+};
+
+/** Opens the made-up playbook and its Run tab. A run plays what the real runner once wrote. */
+export async function openLite(
+  page: Page,
+  {
+    status = liteReady(),
+    run = "",
+    code = 0,
+  }: { status?: RunnerStatus; run?: string; code?: number },
+) {
+  await page.goto("/");
+  const lite = { status, play: run ? { text: liteRun(run), code } : null };
+  await page.evaluate((to) => {
+    const { __memoryHost: host } = window as unknown as { __memoryHost: { runner: object } };
+    Object.assign(host.runner, { lite: to });
+  }, lite);
+  await page.getByTestId("source-lite").click();
+  await page.getByTestId("part-paper-plane").click();
+  await expect(page.getByTestId("flow-id")).toContainText("paper-plane");
+  await page.getByTestId("side-run").click();
 }

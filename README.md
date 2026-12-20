@@ -58,11 +58,17 @@ pnpm app           # the Tauri app (needs Rust; see below)
 ⌘B hides the sidebar and ⇧⌘B the inspector (Ctrl+B and Ctrl+Shift+B on Windows), to give the graph
 and the JSON the room.
 
-The **Run** tab beside the inspector runs the open flow, unsaved edits included: a dry run against a
-project you pick, a sandbox run in a new empty folder, or a replay of a recorded run, with
-breakpoints and steps. It needs a runner: the one built in the source's checkout, or a program you
-choose. Desktop's is being built (tamma-desktop#963), and until then the tab says there is none. To work on the tab, `pnpm dev` has a
-**simulated** runner, and so does the app in a development build:
+The **Run** tab beside the inspector runs the open flow, unsaved edits included: a dry run, a sandbox
+run or a replay of a recorded run, with breakpoints and steps. It needs a runner: the one built in
+the source's checkout, or a program you choose.
+
+- **Lite** (macOS and Linux) uses `tamma-brain-flows`. It also needs the built Lite Worker and Node
+  22.12 or newer. The tab lists what is missing and the commands that build it. It runs offline, on
+  this computer only.
+- **Desktop's** is being built (tamma-desktop#963), and until then the tab says there is none.
+
+To work on the tab, `pnpm dev` has a **simulated** runner for Desktop, and so does the app in a
+development build:
 
 ```sh
 FLOW_EDITOR_SIMULATED_RUNNER=1 pnpm app

@@ -3,9 +3,12 @@ import { expect, type Page, test } from "@playwright/test";
 import {
   changedReview,
   crowded,
+  liteNeeds,
+  liteRun,
   long,
   nobodyKnows,
   openFlow,
+  openLite,
   openRunPanel,
   recordRun,
   seed,
@@ -232,6 +235,73 @@ for (const size of [...SIZES, SMALLEST]) {
       await page.getByTestId("save").click();
       await expect(page.getByRole("dialog")).toBeVisible();
       await shot(page, "desktop-unknown-save", FOLDER);
+    });
+  });
+}
+
+// Every run here is played from what Lite's real runner wrote for the made-up pack.
+for (const size of [...SIZES, SMALLEST]) {
+  test.describe(`Lite runs at ${size.width}x${size.height}`, () => {
+    test.use({ viewport: size });
+    const folder = "lite-runner";
+    const status = (page: Page) => page.getByTestId("run-status");
+
+    test("ready, paused and aborted", async ({ page }) => {
+      await openLite(page, { run: "paused-aborted", code: 3 });
+      await expect(page.getByTestId("run")).toBeVisible();
+      await shot(page, "ready", folder);
+      await page.getByTestId("run").click();
+      await expect(status(page)).toHaveText("Paused");
+      await shot(page, "paused", folder);
+      await page.getByTestId("order-step").click();
+      await expect(page.getByTestId("ran-fly-1")).toBeVisible();
+      await page.getByTestId("order-resume").click();
+      await expect(page.getByTestId("ran-judge-1")).toBeVisible();
+      await page.getByTestId("order-abort").click();
+      await expect(status(page)).toHaveText("Aborted");
+      await shot(page, "aborted", folder);
+    });
+
+    test("a sandbox with an answer", async ({ page }) => {
+      await openLite(page, { run: "sandbox" });
+      await page.getByTestId("mode-sandbox").click();
+      await page.getByTestId("add-stand-in").selectOption("show");
+      await page.getByLabel("Outcome for show, visit 1").selectOption("needs_approval");
+      await page.getByTestId("add-answer-show").click();
+      await page.getByLabel("Answer for show, visit 1", { exact: true }).selectOption("deny");
+      await shot(page, "sandbox-ready", folder);
+      await page.getByTestId("run").click();
+      await expect(status(page)).toHaveText("Finished");
+      await shot(page, "sandbox-finished", folder);
+    });
+
+    test("a replay with differences", async ({ page }) => {
+      await openLite(page, { run: "replay-differs", code: 1 });
+      await setNext(page, {
+        recording: { path: "/Users/owner/recordings/paper-plane.jsonl", text: liteRun("sandbox") },
+      });
+      await page.getByTestId("mode-replay").click();
+      await page.getByTestId("pick-recording").click();
+      await page.getByTestId("run").click();
+      await expect(page.getByTestId("diff-summary")).toContainText("difference");
+      await shot(page, "replay-differs", folder);
+    });
+
+    test("what is missing", async ({ page }) => {
+      await openLite(page, { status: liteNeeds });
+      await expect(page.getByTestId("no-runner")).toBeVisible();
+      await shot(page, "missing", folder);
+    });
+
+    test("not on Windows", async ({ page }) => {
+      await openLite(page, {
+        status: {
+          state: "unavailable",
+          why: "Lite's runner works on macOS and Linux only. Everything else works here: editing, checking and saving Lite's flows.",
+        },
+      });
+      await expect(page.getByTestId("no-runner")).toBeVisible();
+      await shot(page, "unavailable", folder);
     });
   });
 }
