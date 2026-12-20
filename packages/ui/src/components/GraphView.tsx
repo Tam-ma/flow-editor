@@ -23,7 +23,7 @@ import {
   useStore,
 } from "@xyflow/react";
 import { memo, useEffect, useMemo } from "react";
-import { layoutGraph } from "../layout.ts";
+import { layoutGraph, panAcross } from "../layout.ts";
 import type { EditorStore } from "../store.ts";
 import { useEditorState } from "../useStore.ts";
 import { EDGE_COLORS, KIND_INFO } from "./kinds.tsx";
@@ -236,8 +236,8 @@ function Graph(props: GraphViewProps) {
   const height = useStore((s) => s.height);
 
   // Place the flow when another flow opens, the number of steps changes or the view is resized:
-  // as large as fits, up to 1, but never below OPEN_ZOOM. What does not fit pans: centred on
-  // the selected step (or the first) across, its top shown down.
+  // as large as fits, up to 1, but never below OPEN_ZOOM. What does not fit pans: across, as
+  // many whole steps as fit with the selected step (or the first) among them; down, its top.
   // biome-ignore lint/correctness/useExhaustiveDependencies: refit on these changes only
   useEffect(() => {
     if (!width || !height || positions.size === 0) return;
@@ -251,14 +251,10 @@ function Graph(props: GraphViewProps) {
     const zoom = Math.min(1, Math.max(OPEN_ZOOM, fit));
     const first = graph?.nodes[0] ? positions.get(graph.nodes[0].id) : undefined;
     const focus = (selected ? positions.get(selected) : undefined) ?? first ?? boxes[0]!;
-    let x: number;
-    if ((right - left) * zoom + 2 * pad <= width) {
-      x = (width - (right - left) * zoom) / 2 - left * zoom;
-    } else {
-      x = width / 2 - (focus.x + focus.width / 2) * zoom;
-      // No empty space past either side of the flow.
-      x = Math.min(pad - left * zoom, Math.max(width - pad - right * zoom, x));
-    }
+    const x =
+      (right - left) * zoom + 2 * pad <= width
+        ? (width - (right - left) * zoom) / 2 - left * zoom
+        : panAcross(boxes, focus, zoom, width, pad);
     const y =
       (bottom - top) * zoom + 2 * pad > height
         ? pad - top * zoom

@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { END } from "@flow-editor/core";
 import { type DesktopDoc, desktopAdapter, desktopCatalog } from "@flow-editor/source-desktop";
 import { describe, expect, it } from "vitest";
-import { layoutGraph } from "../src/layout.ts";
+import { layoutGraph, panAcross } from "../src/layout.ts";
 
 const graphOf = (name: string) => {
   const text = readFileSync(
@@ -45,5 +45,24 @@ describe("automatic layout", () => {
     const g = graphOf("project.repos.discover/1.0.0.json");
     const pos = layoutGraph({ ...g, edges: g.edges.filter((e) => e.to !== END) });
     expect(pos.has(END)).toBe(false);
+  });
+});
+
+describe("panning a flow wider than the view", () => {
+  const box = (x: number) => ({ x, y: 0, width: 200, height: 60 });
+  it("shows as many whole steps as fit, with the focused one among them", () => {
+    // Three columns 0, 250, 500; a view 480 wide at zoom 1 fits two of them.
+    const boxes = [box(0), box(0), box(250), box(500)];
+    const x = panAcross(boxes, box(250), 1, 480, 20);
+    const whole = boxes.filter((b) => b.x + x >= 0 && b.x + b.width + x <= 480);
+    expect(whole).toHaveLength(3);
+    expect(250 + x).toBeGreaterThanOrEqual(0);
+  });
+
+  it("keeps the focused step whole even when another pan shows more", () => {
+    const boxes = [box(0), box(0), box(0), box(500)];
+    const x = panAcross(boxes, box(500), 1, 480, 20);
+    expect(500 + x).toBeGreaterThanOrEqual(0);
+    expect(700 + x).toBeLessThanOrEqual(480);
   });
 });

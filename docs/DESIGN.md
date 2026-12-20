@@ -138,6 +138,9 @@ confirmed on 2026-12-20 (facts from #947, and rulings for #962 and #963):
 When #962 W0 lands, the app reads `crates/tamma-workflows/flows/flow-catalog.v1.json` and the
 format-2 schema from the configured checkout (no copy to drift; CI there fails a stale one), and
 the stubs remain only as test fixtures. The app shows a banner while a source runs on a stub.
+The app's CSP forbids compiling code at run time, and its validators are compiled ahead of time
+(`pnpm gen:validators`): a schema read from the checkout then has to be checked by the Rust host,
+or compiled when the app is built against the checkout's pinned contract.
 
 **#947's format (final at `319d1d797`, not merged yet; the copies here are test fixtures pinned to that commit, and the app reads the checkout's own files):** `version` is strict `major.minor.patch`; `requires` is
 `{"engine": ">=N"}` exactly (no spaces, no leading zeros) and Desktop runs engine 1; a file's id and

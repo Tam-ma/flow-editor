@@ -39,3 +39,30 @@ export function layoutGraph(g: FlowGraph): Map<string, Box> {
   }
   return out;
 }
+
+/**
+ * The horizontal pan for a flow wider than the view: the one, among those that line a step's
+ * edge up with the view's, that shows the most whole steps while `focus` is whole; the nearest
+ * to centring `focus` wins a tie.
+ */
+export function panAcross(boxes: Box[], focus: Box, zoom: number, width: number, pad: number) {
+  const whole = (b: Box, x: number) => b.x * zoom + x >= 0 && (b.x + b.width) * zoom + x <= width;
+  const centred = width / 2 - (focus.x + focus.width / 2) * zoom;
+  const candidates = [
+    centred,
+    ...boxes.flatMap((b) => [pad - b.x * zoom, width - pad - (b.x + b.width) * zoom]),
+  ].filter((x) => whole(focus, x));
+  let best = centred;
+  let bestCount = -1;
+  for (const x of candidates) {
+    const count = boxes.filter((b) => whole(b, x)).length;
+    if (
+      count > bestCount ||
+      (count === bestCount && Math.abs(x - centred) < Math.abs(best - centred))
+    ) {
+      best = x;
+      bestCount = count;
+    }
+  }
+  return best;
+}
