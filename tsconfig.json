@@ -17,6 +17,7 @@
   "include": [
     "packages/*/src",
     "packages/*/test",
+    "packages/*/scripts",
     "apps/flow-editor/src",
     "apps/flow-editor/e2e",
     "apps/flow-editor/*.ts",

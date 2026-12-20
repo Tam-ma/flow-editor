@@ -18,7 +18,12 @@ describe("precompiled validators", () => {
     registerPrecompiled([[schemaKey(schema), fake]]);
     expect(isPrecompiled({ ...schema })).toBe(true);
     expect(checkSchema(schema, {}, "/base")).toEqual([
-      { code: "schema", severity: "error", message: "from the precompiled one", pointer: "/base/a" },
+      {
+        code: "schema",
+        severity: "error",
+        message: "from the precompiled one",
+        pointer: "/base/a",
+      },
     ]);
   });
 

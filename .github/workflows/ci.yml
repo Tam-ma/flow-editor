@@ -5,6 +5,9 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -28,6 +31,9 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
+      - name: the precompiled validators match the schemas
+        if: runner.os == 'Linux'
+        run: pnpm gen:validators && git diff --exit-code -- packages/core/src/generated packages/source-desktop/src/generated
       - name: "validate the #947 definition against the engine Desktop runs"
         run: pnpm validate packages/source-desktop/fixtures/flows/project.repos.discover
       - name: "validate the format-2 stub sample against engine 2"

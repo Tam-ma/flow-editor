@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { isPrecompiled } from "@flow-editor/core";
 import { describe, expect, it } from "vitest";
-import { renderCore, renderDesktop } from "../../../scripts/gen-validators.ts";
+import { renderCore, renderDesktop } from "../../core/scripts/gen-validators.ts";
 import { desktopCatalog, desktopSchemas } from "../src/index.ts";
 
 const file = (rel: string) =>

@@ -13,6 +13,7 @@
     "lint": "biome check .",
     "format": "biome format --write .",
     "validate": "tsx packages/cli/src/main.ts validate",
+    "gen:validators": "pnpm --filter @flow-editor/core exec tsx scripts/gen-validators.ts",
     "e2e": "pnpm --filter @flow-editor/app e2e",
     "screenshots": "pnpm --filter @flow-editor/app screenshots",
     "dev": "pnpm --filter @flow-editor/app dev",

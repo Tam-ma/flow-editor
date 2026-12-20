@@ -10,7 +10,8 @@
       "!**/*.md",
       "!**/src-tauri/gen",
       "!**/test-results",
-      "!**/playwright-report"
+      "!**/playwright-report",
+      "!**/src/generated"
     ]
   },
   "formatter": {
