@@ -47,12 +47,15 @@ Every screen, dialog and state at 1440×900, with made-up flows. Runs are simula
 - [crowded-branch.png](crowded-branch.png): A branch with 14 cases.
 - [connecting.png](connecting.png): A route is being drawn from one step to another.
 - [engine-too-old.png](engine-too-old.png): A flow that needs a newer engine than the one chosen.
-- [filter-nothing.png](filter-nothing.png): Empty: no flow has the words of the filter.
-- [unsaved-switch.png](unsaved-switch.png): The question before unsaved changes are dropped for another checkout.
-- [checkout-unreadable.png](checkout-unreadable.png): The checkout cannot be read.
-- [not-a-checkout.png](not-a-checkout.png): The folder picked is no checkout.
-- [no-checkout.png](no-checkout.png): Empty: no checkout of the flows has any for this source.
-- [schema-unreadable.png](schema-unreadable.png): The schema in the checkout is broken: the editor says what it checks against.
+- [filter-nothing.png](filter-nothing.png): Empty: no flow has the words of the filter, while one is open.
+- [unsaved-switch.png](unsaved-switch.png): The question before unsaved changes are dropped for another folder.
+- [checkout-unreadable.png](checkout-unreadable.png): The Desktop folder cannot be read.
+- [not-a-checkout.png](not-a-checkout.png): The folder picked is not the right one.
+- [no-checkout.png](no-checkout.png): The first start: no flows folder is chosen yet, and one button chooses it.
+- [settings.png](settings.png): The settings: the folders, the editor's own copies the open flow is checked by, the engine, the colours.
+- [folder-unreadable.png](folder-unreadable.png): The sidebar says in a word that the flows folder cannot be read.
+- [messages.png](messages.png): Several messages: the most serious above the work, the others at the top of the problems.
+- [schema-unreadable.png](schema-unreadable.png): A rule file in the Desktop folder is broken: the editor says what it checks against.
 - [save-failed.png](save-failed.png): A save that failed.
 - [saved.png](saved.png): A save that went well.
 - [save-refused.png](save-refused.png): A save that is refused: the version is not enough for the change.
@@ -61,7 +64,7 @@ Every screen, dialog and state at 1440×900, with made-up flows. Runs are simula
 - [buttons-focus.png](buttons-focus.png): The keyboard is on Save.
 - [sidebar-focus.png](sidebar-focus.png): The keyboard is on the flow that is open, in the sidebar.
 - [sidebar-hover.png](sidebar-hover.png): The pointer is on a flow in the sidebar.
-- [mode-focus.png](mode-focus.png): The keyboard is on the choice of light, dark or as the system.
+- [mode-focus.png](mode-focus.png): The keyboard is on the choice of light, dark or as the system, in the settings.
 - [run-empty.png](run-empty.png): The Run panel with no flow opened.
 - [run-stand-ins.png](run-stand-ins.png): Stand-in results, one of which cannot be read.
 - [run-graph.png](run-graph.png): A paused run in the graph, with the panel closed.
@@ -70,7 +73,7 @@ Every screen, dialog and state at 1440×900, with made-up flows. Runs are simula
 - [run-list.png](run-list.png): The runs there were, under what a next one needs.
 - [run-replay-ready.png](run-replay-ready.png): The Run panel before a replay, with a recording chosen.
 - [run-replay-cut-off.png](run-replay-cut-off.png): A replay of a recording that was cut off: nothing can be said of the rest.
-- [run-no-runner.png](run-no-runner.png): The Run panel where the checkout has no runner.
+- [run-no-runner.png](run-no-runner.png): The Run panel where the Desktop folder has no runner.
 - [run-going-elsewhere.png](run-going-elsewhere.png): A run that is going, said beside the Versions view.
 - [versions-empty.png](versions-empty.png): Versions: a flow with one version has nothing to compare.
 - [versions-history-origin.png](versions-history-origin.png): Versions: a version that is on origin/main only.
