@@ -226,7 +226,7 @@ export interface ActionCatalog {
   actions: CatalogAction[];
   /** The other actions the product has, when the catalog lists them. */
   notCallable?: OtherAction[];
-  /** The approval levels that have a name; a level between two of them has none. */
+  /** The approval levels that have a name. Each name is of its own level alone, none between two. */
   levels?: { level: number; title: string; description?: string }[];
   /** Ceilings on flow-level limits and loop bounds. */
   flowFloors: Floor[];

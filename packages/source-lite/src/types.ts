@@ -140,6 +140,15 @@ export function targetOf(v: unknown): LiteTarget | undefined {
     : undefined;
 }
 
+/**
+ * The actions a stage runs by its kind, as the compiler writes them for one that names none: a
+ * fan-out runs none, every other kind a model turn, and a check its gate too.
+ */
+export function callsByKind(s: Record<string, unknown>): string[] {
+  if (Array.isArray(s.exact_calls) || s.kind === "fanout") return [];
+  return s.kind === "verify" ? ["provider_turn", "verify_gate"] : ["provider_turn"];
+}
+
 /** What a `requires` says, or null when it is not two minimums (as tamma-brain reads it). */
 export function parseRequires(v: unknown): { engine: number; gateway: LiteVersion } | null {
   const r = obj(v);

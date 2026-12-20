@@ -2,9 +2,7 @@ import {
   type ActionCatalog,
   actionOf,
   type CatalogAction,
-  defaultParams,
   type FlowGraph,
-  inputFields,
   issueNodeId,
   type LocatedIssue,
   requiredEngine,
@@ -19,6 +17,9 @@ import {
   writtenNumber,
 } from "@flow-editor/core";
 import { useEffect, useId, useMemo, useState } from "react";
+import { ActionPick } from "../actions/ActionPick.tsx";
+import { setAction } from "../actions/edit.ts";
+import { levelWords } from "../actions/words.ts";
 import type { EditorStore } from "../store.ts";
 import { useEditorState } from "../useStore.ts";
 import {
@@ -54,9 +55,9 @@ const listed = (names: readonly string[]) =>
   names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 
 /** What the catalog says of an action; not every source gives it a level or says what it changes. */
-const aboutAction = (a: CatalogAction) =>
+const aboutAction = (a: CatalogAction, levels: ActionCatalog["levels"]) =>
   [
-    a.level === undefined ? "" : `level ${a.level}`,
+    a.level === undefined ? "" : (levelWords(a.level, levels)?.name ?? ""),
     a.mutating === undefined ? "" : a.mutating ? "changes things" : "read-only",
     a.outcomes?.length ? `outcomes: ${a.outcomes.join(", ")}` : "",
   ]
@@ -578,47 +579,23 @@ function StepFieldEditor(
           label={field.label}
           hint={
             current ? (
-              <span>{aboutAction(current)}</span>
+              <span>{aboutAction(current, catalog.levels)}</span>
             ) : (
               <span className="warn-text">not in the catalog</span>
             )
           }
         >
-          <select
+          <ActionPick
             id={fid}
-            value={str(value) ?? ""}
-            onChange={(e) => {
-              const next = actionOf(catalog, e.target.value);
-              if (!next) return;
-              // A source whose steps have no parameters by the catalog keeps the id alone.
+            source={props.store.source}
+            catalog={catalog}
+            value={str(value)}
+            onPick={(picked) => {
+              const next = actionOf(catalog, picked);
               const kind = props.graph?.nodes.find((n) => n.id === id)?.kind ?? "action";
-              if (!props.editor.stepFields(kind).some((f) => f.control.type === "params")) {
-                set(next.id);
-                return;
-              }
-              const old = obj(step.params) ?? {};
-              const takes = inputFields(next.inputs).properties;
-              const params = { ...defaultParams(next) };
-              for (const [k, v] of Object.entries(old)) {
-                if (Object.hasOwn(takes, k)) params[k] = v;
-              }
-              store.edit((d, ed) =>
-                ed.setStepField(
-                  ed.setStepField(d, id, field.path, next.id),
-                  id,
-                  ["params"],
-                  params,
-                ),
-              );
+              if (next) setAction(store, { id, kind }, next);
             }}
-          >
-            {current ? null : <option value={str(value) ?? ""}>{str(value) || "(choose)"}</option>}
-            {catalog.actions.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.id} — {a.title}
-              </option>
-            ))}
-          </select>
+          />
         </Field>
       );
     }

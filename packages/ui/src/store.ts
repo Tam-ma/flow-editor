@@ -9,6 +9,7 @@ import {
   type NodeKind,
   type SourceAdapter,
   type SourceEditor,
+  type SourceId,
   styleOf,
   type TextStyle,
   uniqueStepId,
@@ -337,6 +338,10 @@ export class EditorStore<Doc = unknown> {
       good,
     );
     return true;
+  }
+
+  get source(): SourceId {
+    return this.adapter.source;
   }
 
   addStep(kind: NodeKind): boolean {

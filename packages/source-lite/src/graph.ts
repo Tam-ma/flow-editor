@@ -7,7 +7,17 @@ import {
   joinPointer,
 } from "@flow-editor/core";
 import { type LiteActionCatalog, liteInfo } from "./contract.ts";
-import { list, obj, ROUTE_FIELDS, stageId, stagesOf, str, targetOf, workflowsOf } from "./types.ts";
+import {
+  callsByKind,
+  list,
+  obj,
+  ROUTE_FIELDS,
+  stageId,
+  stagesOf,
+  str,
+  targetOf,
+  workflowsOf,
+} from "./types.ts";
 
 /** A flow's id in the editor: one workflow of a pack. */
 export const flowId = (packId: string, workflowId: string) => `${packId}/${workflowId}`;
@@ -173,9 +183,7 @@ export function featuresOf(
   const W = joinPointer("/workflows", index);
   for (const [f, p] of workflowFeatures(w, catalog, W)) add(f, p);
   for (const { s, index: i } of stagesOf(w)) {
-    if (Array.isArray(s.exact_calls) || s.kind === "fanout") continue;
-    add("call:provider_turn", joinPointer(W, "stages", i));
-    if (s.kind === "verify") add("call:verify_gate", joinPointer(W, "stages", i));
+    for (const call of callsByKind(s)) add(`call:${call}`, joinPointer(W, "stages", i));
   }
   return out;
 }

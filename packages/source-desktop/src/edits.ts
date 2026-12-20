@@ -83,15 +83,45 @@ function refuseReserved(id: string): void {
 /** Kinds that go on to the next step in the list when they name no `next`. */
 const FALLS_THROUGH = new Set(["action", "call", "join", "loop", "wait"]);
 
-/** Adds `stage` after step `after`, or first when `after` is null. */
+/** Where a new step that names no plain `next` leads on: a gate by its yes, a branch by each way. */
+function leadOn(stage: Stage, to: string): void {
+  const s = stage as unknown as Record<string, unknown>;
+  const on = (t: unknown) => (t === END_TARGET ? to : t);
+  if (s.kind === "gate") s.approved = on(s.approved);
+  if (s.kind !== "branch") return;
+  s.else = on(s.else);
+  for (const c of (s.cases as { goto: unknown }[] | undefined) ?? []) c.goto = on(c.goto);
+}
+
+/**
+ * Adds `stage` after step `after`, or first when `after` is null. It comes into the way `after`
+ * goes on by: its `next`, or the step that follows in the list.
+ */
 export function addStep(doc: DesktopDoc, stage: Stage, after: string | null): DesktopDoc {
   refuseReserved(stage.stage_id);
   if (doc.stages.some((s) => s.stage_id === stage.stage_id)) {
     throw new Error(`step id ${stage.stage_id} is already used`);
   }
-  const next = needsFormat2(stage) ? toFormat2(doc) : clone(doc);
+  let next = needsFormat2(stage) ? toFormat2(doc) : clone(doc);
   const at = after === null ? 0 : index(next, after) + 1;
-  next.stages.splice(at, 0, clone(stage));
+  const added = clone(stage) as Stage & { next?: string };
+  const before = next.stages[at - 1] as (Stage & { next?: string }) | undefined;
+  const following = next.stages[at]?.stage_id ?? END_TARGET;
+  next.stages.splice(at, 0, added);
+  if (!before || !FALLS_THROUGH.has(before.kind)) return next;
+  const to = before.next ?? following;
+  const falls = FALLS_THROUGH.has(added.kind);
+  // The list alone already leads to the new step.
+  if (before.next !== undefined) {
+    if (!falls && added.kind !== "gate" && added.kind !== "branch" && to !== END_TARGET)
+      return next;
+    before.next = added.stage_id;
+    if (falls && added.next === undefined && to !== following) {
+      added.next = to;
+      if (next.format !== 2) next = toFormat2(next);
+    }
+  }
+  leadOn(added, to);
   return next;
 }
 

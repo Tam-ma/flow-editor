@@ -73,7 +73,7 @@ for (const size of [
       await page.getByTestId("inspector").getByLabel("Title").fill("A changed step");
       await expect.poll(() => documentText(page)).toContain('"title": "A changed step"');
       await page.getByTestId("add-step").click();
-      await page.locator('[role="menuitem"]').first().click();
+      await page.getByTestId("action-step:work").click();
       await expect(steps).toHaveCount(6);
       await page.getByRole("button", { name: "Undo" }).click();
       await expect(steps).toHaveCount(5);
