@@ -1,14 +1,20 @@
 //! The Tauri host of the flow editor. It only does what the page cannot: pick folders and
-//! files, read and write definitions, and keep each source's checkout path in the app config
-//! folder. It spawns no processes.
+//! files, read and write definitions, and keep the checkouts' paths in the app config folder. The
+//! one program it starts is git, to read what is published (see `published`).
 //!
-//! The host owns each source's checkout root: the page names a definition by source, id and
-//! version, never by path, and every read and write stays inside the root (see `flows`).
+//! The host owns the checkouts' roots: the page names a definition by source, id and version,
+//! never by path, and every read and write stays inside its folder (see `place` and `flows`).
 
 pub mod flows;
+pub mod layout;
+pub mod legacy;
+pub mod place;
+pub mod published;
 pub mod settings;
 
 use flows::{ErrorKind, HostError, WriteMode};
+use layout::Layout;
+use place::Place;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -16,13 +22,25 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Builder, Manager, Runtime, State};
 use tauri_plugin_dialog::DialogExt;
 
-/// Each source's checkout root, canonical, as `flows::open_checkout` returned it.
 #[derive(Default)]
-struct Checkouts(Mutex<HashMap<String, PathBuf>>);
+struct Roots {
+    /// The flows checkout as it was chosen. It is opened again for each use: one that can no
+    /// longer be read says so, and is never passed over for an old folder.
+    flows: Option<PathBuf>,
+    /// Each source's product checkout, canonical, as `flows::open_checkout` returned it.
+    products: HashMap<String, PathBuf>,
+}
+
+/// The checkouts in use.
+#[derive(Default)]
+struct Checkouts(Mutex<Roots>);
 
 impl Checkouts {
-    fn root(&self, source: &str) -> Result<PathBuf, HostError> {
-        self.0.lock().unwrap().get(source).cloned().ok_or_else(|| {
+    /// The checkout of the source's own repository: its schema, catalog and runner, never its
+    /// flows (but for `legacy`).
+    fn product_checkout(&self, source: &str) -> Result<PathBuf, HostError> {
+        let roots = self.0.lock().unwrap();
+        roots.products.get(source).cloned().ok_or_else(|| {
             HostError::new(
                 ErrorKind::NotACheckout,
                 format!("choose a {source} checkout first"),
@@ -30,18 +48,27 @@ impl Checkouts {
         })
     }
 
-    /// The source's root, when it still is the `checkout` the page opened the flow from. The page
-    /// only names what it means: the path written to is always made from the root kept here.
-    fn bound(&self, source: &str, checkout: &str) -> Result<PathBuf, HostError> {
-        let root = self.root(source)?;
-        if text(&root) == checkout {
-            return Ok(root);
+    /// Where the source's flows are now.
+    fn place(&self, source: &str) -> Result<Place, HostError> {
+        let (flows, product) = {
+            let roots = self.0.lock().unwrap();
+            (roots.flows.clone(), roots.products.get(source).cloned())
+        };
+        place::of(source, flows.as_deref(), product.as_deref())
+    }
+
+    /// The source's place, when it still is in the `checkout` the page opened the flow from. The
+    /// page only names what it means: the path written to is always made from the root kept here.
+    fn bound(&self, source: &str, checkout: &str) -> Result<Place, HostError> {
+        let place = self.place(source)?;
+        if text(&place.root) == checkout {
+            return Ok(place);
         }
         Err(HostError::new(
             ErrorKind::CheckoutChanged,
             format!(
-                "the checkout is now {}, and this was opened from {checkout}",
-                root.display()
+                "the flows are now in {}, and this was opened from {checkout}",
+                place.root.display()
             ),
         ))
     }
@@ -52,11 +79,15 @@ fn text(root: &Path) -> String {
     root.to_string_lossy().into_owned()
 }
 
-/// Each checkout kept in the settings that still is one becomes its source's root, and is named
-/// in `settings` as that root, which is how the page names it when it writes.
+/// The checkouts kept in the settings become the ones in use, each named in `settings` as the host
+/// names it, which is how the page names it when it writes.
 fn adopt(checkouts: &Checkouts, settings: &mut serde_json::Value) {
-    let mut roots = checkouts.0.lock().unwrap();
-    roots.clear();
+    let mut roots = Roots::default();
+    if let Some(folder) = settings["flows"].as_str().map(PathBuf::from) {
+        let root = Layout::open(&folder).map_or(folder, |l| l.root);
+        settings["flows"] = serde_json::Value::String(text(&root));
+        roots.flows = Some(root);
+    }
     let kept = settings
         .get_mut("checkouts")
         .and_then(|c| c.as_object_mut());
@@ -66,9 +97,10 @@ fn adopt(checkouts: &Checkouts, settings: &mut serde_json::Value) {
             .and_then(|f| flows::open_checkout(source, Path::new(f)).ok());
         if let Some(root) = root {
             *folder = serde_json::Value::String(text(&root));
-            roots.insert(source.clone(), root);
+            roots.products.insert(source.clone(), root);
         }
     }
+    *checkouts.0.lock().unwrap() = roots;
 }
 
 fn io(e: impl std::fmt::Display) -> HostError {
@@ -89,7 +121,7 @@ fn app_ready() -> Result<(), HostError> {
     }
 }
 
-/// The settings, and each kept checkout that still is one becomes the source's root.
+/// The settings, and the checkouts kept in them are the ones in use.
 #[tauri::command]
 fn load_settings<R: Runtime>(
     app: AppHandle<R>,
@@ -100,30 +132,45 @@ fn load_settings<R: Runtime>(
     Ok(s)
 }
 
-/// The folder as it would be kept as the source's checkout, if it is one. Changes nothing.
-#[tauri::command]
-fn check_checkout(source: String, folder: String) -> Result<String, HostError> {
-    let root = flows::open_checkout(&source, Path::new(&folder))?;
-    Ok(text(&root))
+/// What a folder is chosen as: the flows checkout, or a source's product checkout.
+const FLOWS: &str = "flows";
+
+fn open_as(what: &str, folder: &str) -> Result<PathBuf, HostError> {
+    let folder = Path::new(folder);
+    if what == FLOWS {
+        Layout::open(folder).map(|l| l.root)
+    } else {
+        flows::open_checkout(what, folder)
+    }
 }
 
-/// Makes `folder` the source's checkout, if it is one, and keeps it in the settings.
+/// The folder as it would be kept as the flows checkout (`what` is `flows`) or as the product
+/// checkout of the source `what`, if it is one. Changes nothing.
+#[tauri::command]
+fn check_checkout(what: String, folder: String) -> Result<String, HostError> {
+    Ok(text(&open_as(&what, &folder)?))
+}
+
+/// Makes `folder` the flows checkout or a source's product checkout, if it is one, and keeps it in
+/// the settings.
 #[tauri::command]
 fn set_checkout<R: Runtime>(
     app: AppHandle<R>,
     checkouts: State<Checkouts>,
-    source: String,
+    what: String,
     folder: String,
 ) -> Result<serde_json::Value, HostError> {
-    let root = flows::open_checkout(&source, Path::new(&folder))?;
+    let root = open_as(&what, &folder)?;
     let dir = config_dir(&app)?;
     let mut s = settings::load(&dir).map_err(io)?;
-    if !s["checkouts"].is_object() {
-        s["checkouts"] = serde_json::json!({});
-    }
-    s["checkouts"][&source] = serde_json::Value::String(text(&root));
+    settings::set_checkout(&mut s, &what, &text(&root));
     settings::save(&dir, &s).map_err(io)?;
-    checkouts.0.lock().unwrap().insert(source, root);
+    let mut roots = checkouts.0.lock().unwrap();
+    if what == FLOWS {
+        roots.flows = Some(root);
+    } else {
+        roots.products.insert(what, root);
+    }
     Ok(s)
 }
 
@@ -133,47 +180,52 @@ fn save_panels<R: Runtime>(app: AppHandle<R>, panels: settings::Panels) -> Resul
     settings::save_panels(&config_dir(&app)?, panels).map_err(io)
 }
 
-/// The source's contract files (schemas and catalog) by their fixed names. Reads only.
-#[tauri::command]
+/// The source's contract files (schemas and catalog) by their fixed names, from its product
+/// checkout. Reads only.
+#[tauri::command(async)]
 fn read_contract(
     checkouts: State<Checkouts>,
     source: String,
 ) -> Result<Vec<flows::ContractFile>, HostError> {
-    flows::read_contract(&source, &checkouts.root(&source)?)
+    flows::read_contract(&source, &checkouts.product_checkout(&source)?)
 }
 
-#[tauri::command]
-fn list_flows(
-    checkouts: State<Checkouts>,
-    source: String,
-) -> Result<Vec<flows::FlowEntry>, HostError> {
-    flows::list_flows(&source, &checkouts.root(&source)?).map_err(io)
+// Those that ask git run off the main thread: it may have to wait for it.
+
+/// The source's flows, where they are, and which versions are published.
+#[tauri::command(async)]
+fn list_flows(checkouts: State<Checkouts>, source: String) -> Result<place::Listing, HostError> {
+    checkouts.place(&source)?.list()
 }
 
-#[tauri::command]
+/// Where a flow version is, or would be: in `folder` of `flows.json`, when the flow is new.
+#[tauri::command(async)]
 fn flow_path(
     checkouts: State<Checkouts>,
     source: String,
     id: String,
     version: String,
-) -> Result<String, HostError> {
-    let p = flows::flow_path(&source, &checkouts.root(&source)?, &id, &version)?;
-    Ok(p.to_string_lossy().into_owned())
+    folder: Option<String>,
+) -> Result<place::FlowVersionFile, HostError> {
+    checkouts
+        .place(&source)?
+        .path(&id, &version, folder.as_deref())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn read_flow(
     checkouts: State<Checkouts>,
     source: String,
     id: String,
     version: String,
 ) -> Result<String, HostError> {
-    flows::read_flow(&source, &checkouts.root(&source)?, &id, &version)
+    checkouts.place(&source)?.read(&id, &version)
 }
 
 /// Writes a flow version in `checkout`, the root it was opened from; refused when the source's
-/// checkout is another one now.
-#[tauri::command]
+/// flows are in another one now, and when the version is published.
+#[tauri::command(async)]
+#[allow(clippy::too_many_arguments)]
 fn write_flow(
     checkouts: State<Checkouts>,
     source: String,
@@ -182,16 +234,11 @@ fn write_flow(
     version: String,
     text: String,
     mode: WriteMode,
+    folder: Option<String>,
 ) -> Result<String, HostError> {
-    let p = flows::write_flow(
-        &source,
-        &checkouts.bound(&source, &checkout)?,
-        &id,
-        &version,
-        &text,
-        mode,
-    )?;
-    Ok(p.to_string_lossy().into_owned())
+    let place = checkouts.bound(&source, &checkout)?;
+    let path = place.write(&id, &version, &text, mode, folder.as_deref())?;
+    Ok(self::text(&path))
 }
 
 // The dialogs block until the owner answers, so these run off the main thread (async).
@@ -345,7 +392,7 @@ mod ipc_tests {
         let root = invoke(
             &w,
             "check_checkout",
-            json!({ "source": "desktop", "folder": dir }),
+            json!({ "what": "desktop", "folder": dir }),
         );
         assert_eq!(
             root,
@@ -384,11 +431,12 @@ mod ipc_tests {
         let checkouts = Checkouts::default();
         let is_now = |root: &Path| {
             let mut roots = checkouts.0.lock().unwrap();
-            roots.insert("desktop".into(), root.to_owned());
+            roots.products.insert("desktop".into(), root.to_owned());
         };
         is_now(&old);
         let opened_from = text(&old);
-        assert_eq!(checkouts.bound("desktop", &opened_from), Ok(old.clone()));
+        let bound = checkouts.bound("desktop", &opened_from).unwrap();
+        assert_eq!(bound.root, old);
         is_now(&new);
         let e = checkouts.bound("desktop", &opened_from).unwrap_err();
         assert_eq!(e.kind, ErrorKind::CheckoutChanged);
@@ -397,6 +445,14 @@ mod ipc_tests {
             serde_json::to_value(e.kind).unwrap(),
             json!("checkout-changed")
         );
+        // Also when the flows moved to the flows checkout meanwhile.
+        let flows = dir.join("flows");
+        std::fs::create_dir_all(&flows).unwrap();
+        let layout = json!({ "layout_version": 1, "sources": { "local": { "path": "local" } } });
+        std::fs::write(flows.join("flows.json"), layout.to_string()).unwrap();
+        checkouts.0.lock().unwrap().flows = Some(flows);
+        let e = checkouts.bound("desktop", &text(&new)).unwrap_err();
+        assert_eq!(e.kind, ErrorKind::CheckoutChanged);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -412,6 +468,16 @@ mod ipc_tests {
         let named = s["checkouts"]["desktop"].as_str().unwrap();
         assert!(checkouts.bound("desktop", named).is_ok(), "{named}");
         assert_eq!(s["checkouts"]["lite"], "/nowhere");
+        // The checkout from before there was a flows checkout is Desktop's product checkout now.
+        assert!(checkouts.product_checkout("desktop").is_ok());
+        assert!(checkouts.product_checkout("lite").is_err());
+
+        // A flows checkout that is gone stays the one chosen, and says what is wrong.
+        let mut s = json!({ "flows": dir.join("gone"), "checkouts": { "desktop": dir } });
+        adopt(&checkouts, &mut s);
+        let e = checkouts.place("desktop").unwrap_err();
+        assert!(e.message.contains("gone"), "{e}");
+        assert!(checkouts.product_checkout("desktop").is_ok());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

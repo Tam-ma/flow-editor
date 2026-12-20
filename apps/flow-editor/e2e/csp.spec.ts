@@ -86,8 +86,8 @@ test("checks flows against the schema and catalog of the checkout", async ({ pag
       },
       [root, files] as const,
     );
-    await page.getByTestId("change-checkout").click();
-    await expect(page.getByTestId("checkout-path")).toHaveText(root);
+    await page.getByTestId("change-product").click();
+    await expect(page.getByTestId("product-path")).toHaveText(root);
     await page.getByTestId("flow-sample.repos.list").click();
     await expect(page.getByTestId("node-scan")).toBeVisible();
   };

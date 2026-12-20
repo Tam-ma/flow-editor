@@ -1,8 +1,10 @@
 import type { SourceId } from "@flow-editor/core";
 import { useState } from "react";
+import type { CheckoutOf, Listing, Settings } from "../host.ts";
 import type { SourceDef } from "../sources.ts";
 import type { EditorStore } from "../store.ts";
 import { useEditorState } from "../useStore.ts";
+import { Checkouts } from "./Checkouts.tsx";
 import { KIND_INFO } from "./kinds.tsx";
 
 export interface FlowListItem {
@@ -14,23 +16,17 @@ export interface FlowListItem {
   isNew: boolean;
 }
 
-/** The middle of a long path, elided, so both ends stay readable. */
-function elide(path: string, max = 34): string {
-  if (path.length <= max) return path;
-  const keep = Math.floor((max - 1) / 2);
-  return `${path.slice(0, keep)}…${path.slice(path.length - keep)}`;
-}
-
 export function Sidebar(props: {
   sources: readonly SourceDef[];
   active: SourceId;
-  checkout: string | undefined;
+  settings: Settings | null;
+  listing: Listing | null;
   flows: FlowListItem[];
   openId: string | null;
   loading: boolean;
   /** Nothing here can be used for now. */
   inert?: boolean;
-  onChangeCheckout: () => void;
+  onChangeCheckout: (what: CheckoutOf) => void;
   onOpen: (id: string) => void;
   // biome-ignore lint/suspicious/noExplicitAny: any source's document
   store: EditorStore<any> | null;
@@ -82,22 +78,14 @@ export function Sidebar(props: {
           ))}
         </ul>
       </div>
-      <div className="side-section">
-        <h4>Checkout</h4>
-        <div className="checkout">
-          <span
-            className="checkout-path mono"
-            title={props.checkout ?? ""}
-            data-testid="checkout-path"
-          >
-            {props.checkout ? elide(props.checkout) : "No checkout chosen"}
-          </span>
-          <button type="button" onClick={props.onChangeCheckout} data-testid="change-checkout">
-            {props.checkout ? "Change…" : "Choose…"}
-          </button>
-        </div>
-        {active ? <div className="checkout-hint">{active.repo}</div> : null}
-      </div>
+      {active ? (
+        <Checkouts
+          source={active}
+          settings={props.settings}
+          listing={props.listing}
+          onChange={props.onChangeCheckout}
+        />
+      ) : null}
       <div className="side-section flows-section">
         <h4>Flows</h4>
         <input

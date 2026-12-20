@@ -1,10 +1,12 @@
 import type { ContractFile, SourceId } from "@flow-editor/core";
 import {
-  type FlowEntry,
+  type CheckoutOf,
+  type FlowVersionFile,
   type Host,
   HostError,
   type HostErrorKind,
   type ImportedFile,
+  type Listing,
   type Panels,
   type Settings,
   type WriteMode,
@@ -24,6 +26,7 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
 
 /** The settings file as the views read it; a person may have edited it. */
 const settingsOf = (s: Partial<Settings> | null): Settings => ({
+  ...(s?.flows ? { flows: s.flows } : {}),
   checkouts: s?.checkouts ?? {},
   panels: {
     sidebar: s?.panels?.sidebar !== false,
@@ -44,12 +47,12 @@ export class TauriHost implements Host {
     return settingsOf(await call<Partial<Settings> | null>("load_settings"));
   }
 
-  checkCheckout(source: SourceId, folder: string): Promise<string> {
-    return call("check_checkout", { source, folder });
+  checkCheckout(what: CheckoutOf, folder: string): Promise<string> {
+    return call("check_checkout", { what, folder });
   }
 
-  async setCheckout(source: SourceId, folder: string): Promise<Settings> {
-    return settingsOf(await call<Partial<Settings> | null>("set_checkout", { source, folder }));
+  async setCheckout(what: CheckoutOf, folder: string): Promise<Settings> {
+    return settingsOf(await call<Partial<Settings> | null>("set_checkout", { what, folder }));
   }
 
   savePanels(panels: Panels): Promise<void> {
@@ -60,12 +63,17 @@ export class TauriHost implements Host {
     return call("read_contract", { source });
   }
 
-  listFlows(source: SourceId): Promise<FlowEntry[]> {
+  listFlows(source: SourceId): Promise<Listing> {
     return call("list_flows", { source });
   }
 
-  flowPath(source: SourceId, id: string, version: string): Promise<string> {
-    return call("flow_path", { source, id, version });
+  flowPath(
+    source: SourceId,
+    id: string,
+    version: string,
+    folder?: string,
+  ): Promise<FlowVersionFile> {
+    return call("flow_path", { source, id, version, folder });
   }
 
   readFlow(source: SourceId, id: string, version: string): Promise<string> {
@@ -79,8 +87,9 @@ export class TauriHost implements Host {
     version: string,
     text: string,
     mode: WriteMode,
+    folder?: string,
   ): Promise<string> {
-    return call("write_flow", { source, checkout, id, version, text, mode });
+    return call("write_flow", { source, checkout, id, version, text, mode, folder });
   }
 
   pickFolder(): Promise<string | null> {

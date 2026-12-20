@@ -93,7 +93,7 @@ export async function seed(page: Page, ...flows: { id: string; version: string }
       ]),
     },
   );
-  await page.getByTestId("change-checkout").click();
+  await page.getByTestId("change-product").click();
   for (const f of flows) await expect(page.getByTestId(`flow-${f.id}`)).toBeVisible();
   await page.getByTestId("engine").selectOption("2");
 }
