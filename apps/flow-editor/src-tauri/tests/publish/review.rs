@@ -1008,11 +1008,11 @@ fn a_yes_is_asked_again_when_another_editor_found_something_meanwhile() {
     a.publisher
         .confirm(job, plan.ask, Answers::default())
         .unwrap();
-    let State::Confirm { plan: again } = a.until(
-        job,
-        |s| !matches!(s, State::Confirm { plan: p } if p.ask == plan.ask),
-    ) else {
-        panic!("it was taken")
+    let asked = |s: &State| matches!(s, State::Confirm { plan: p } if p.ask == plan.ask);
+    let settled = |s: &State| !asked(s) && !matches!(s, State::Working { .. });
+    let again = a.until(job, settled);
+    let State::Confirm { plan: again } = again else {
+        panic!("it was taken: {again:?}")
     };
     let [found] = &again.review.findings[..] else {
         panic!("{:?}", again.review)
