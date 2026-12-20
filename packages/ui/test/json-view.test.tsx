@@ -10,7 +10,7 @@ import { useLayoutEffect } from "react";
 import { afterEach, beforeAll, expect, it } from "vitest";
 import { JsonView } from "../src/components/JsonView.tsx";
 import { EditorStore } from "../src/store.ts";
-import { fillJsdom } from "./flows-app.tsx";
+import { fillJsdom, flow } from "./flows-app.tsx";
 
 beforeAll(fillJsdom);
 afterEach(cleanup);
@@ -29,7 +29,7 @@ const worded = (title: string) => {
 const editor = () =>
   EditorView.findFromDOM(document.querySelector(".cm-editor") as HTMLElement) as EditorView;
 
-/** Acts after the first drawing, and before the effect that makes the editor. */
+/** Acts once it is drawn. Put before the JSON view, that is before the editor is made. */
 function Meanwhile({ act }: { act: () => void }) {
   useLayoutEffect(act, [act]);
   return null;
@@ -47,8 +47,8 @@ it("keeps what was written after it was drawn and before its editor was there", 
   };
   render(
     <>
-      <JsonView store={store} />
       <Meanwhile act={write} />
+      <JsonView store={store} />
     </>,
   );
   expect(store.getState().text).toBe(worded("Written meanwhile"));
@@ -69,4 +69,29 @@ it("keeps each key of several that come before it is drawn again", () => {
   expect(view.state.doc.toString()).toBe(`${text}\n \n`);
   expect(store.getState().text).toBe(`${text}\n \n`);
   expect(view.state.selection.main.head).toBe(text.length + 3);
+});
+
+const storeOf = (id: string) => {
+  const store = new EditorStore({ adapter: desktopAdapter, catalog: desktopCatalog });
+  store.open({ path: `/${id}`, text: flow(id) });
+  return store;
+};
+
+const typed = `${flow("sample.two")}\n`;
+/** Types as soon as a flow is drawn, before the effects that come after that. */
+function AtOnce({ store, type }: { store: ReturnType<typeof storeOf>; type?: boolean }) {
+  useLayoutEffect(() => {
+    if (!type) return;
+    const view = EditorView.findFromDOM(document.querySelector<HTMLElement>(".cm-editor")!)!;
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: typed } });
+  }, [type]);
+  return <JsonView store={store} />;
+}
+
+it("is the editor of the flow that is drawn, from the moment it is drawn", () => {
+  const [one, two] = [storeOf("sample.one"), storeOf("sample.two")];
+  const { rerender } = render(<AtOnce store={one} />);
+  rerender(<AtOnce store={two} type />);
+  expect(one.getState().text).toBe(flow("sample.one"));
+  expect(two.getState().text).toBe(typed);
 });
