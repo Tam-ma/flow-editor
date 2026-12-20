@@ -1,83 +1,30 @@
 // @vitest-environment jsdom
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { VERSIONS_ROOT as ROOT, versionsSeed } from "../fixtures/versions.ts";
+import { versionsSeed } from "../fixtures/versions.ts";
 import { App } from "../src/App.tsx";
 import { HostError } from "../src/host.ts";
-import { MemoryHost, type MemoryHostSeed } from "../src/memoryHost.ts";
+import { fillJsdom } from "./flows-app.tsx";
+import {
+  CRAFT,
+  changes,
+  choose,
+  click,
+  craft,
+  openVersion,
+  pressed,
+  ROOT,
+  rows,
+  seeded,
+  setTitle,
+  TIDY,
+  textOf,
+  tidy,
+  versions,
+} from "./versions-app.tsx";
 
-const here = dirname(fileURLToPath(import.meta.url));
-const brain = readFileSync(
-  join(here, "../../source-brain/fixtures/flows/sample-build/1.1.0.json"),
-  "utf8",
-);
-const TIDY = `${ROOT}/shared/sample.tidy`;
-const CRAFT = `${ROOT}/lite/craft-pack`;
-
-function seeded(seed: MemoryHostSeed = {}): MemoryHost {
-  const { files, published } = versionsSeed(brain);
-  return new MemoryHost({
-    settings: { flows: ROOT, checkouts: {} },
-    published,
-    ...seed,
-    files: { ...files, ...seed.files },
-  });
-}
-
-beforeAll(() => {
-  globalThis.ResizeObserver ??= class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  } as unknown as typeof ResizeObserver;
-  Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
-  Range.prototype.getBoundingClientRect ??= () => new DOMRect();
-});
+beforeAll(fillJsdom);
 afterEach(cleanup);
-
-const click = (id: string) => fireEvent.click(screen.getByTestId(id));
-const textOf = (el: Element | null) => (el?.textContent ?? "").replace(/\s+/g, " ").trim();
-const setTitle = (v: string) =>
-  fireEvent.change(screen.getByLabelText("Title"), { target: { value: v } });
-const choose = (id: string, value: string) =>
-  fireEvent.change(screen.getByTestId(id), { target: { value } });
-const pressed = (name: string | RegExp, inside: HTMLElement = document.body) =>
-  fireEvent.click(within(inside).getByRole("button", { name }));
-const openVersion = () => textOf(screen.getByTestId("flow-version"));
-
-async function tidy(host = seeded()) {
-  render(<App host={host} initialTab="json" />);
-  fireEvent.click(await screen.findByTestId("flow-sample.tidy"));
-  await waitFor(() => expect(textOf(screen.getByTestId("flow-id"))).toBe("sample.tidy"));
-  return host;
-}
-
-async function craft(part: string, host = seeded()) {
-  render(<App host={host} initialTab="json" />);
-  fireEvent.click(await screen.findByTestId("source-lite"));
-  fireEvent.click(await screen.findByTestId(`part-${part}`));
-  await waitFor(() => expect(textOf(screen.getByTestId("flow-id"))).toContain(part));
-  return host;
-}
-
-/** Opens the Versions view, and one of its pages once everything has been read. */
-async function versions(page?: "history" | "compare" | "callers" | "releases") {
-  click("tab-versions");
-  await screen.findByTestId("history");
-  if (page && page !== "history") {
-    click(`versions-${page}`);
-    await screen.findByTestId(page);
-  }
-}
-
-const rows = () =>
-  within(screen.getByTestId("history"))
-    .getAllByRole("listitem")
-    .map((li) => li.getAttribute("data-version"));
-const changes = () => screen.getAllByTestId("change").map((li) => textOf(li));
 
 describe("the history", () => {
   it("has every version, newest first, with what each is and why", async () => {
