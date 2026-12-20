@@ -37,9 +37,14 @@
   border-bottom-color: var(--accent);
 }
 
-.v-page:hover:not(.active) {
+.v-page:hover:not(:disabled) {
   background: none;
+  border-color: transparent;
   border-bottom-color: var(--control);
+}
+
+.v-page.active:hover {
+  border-bottom-color: var(--accent);
 }
 
 .v-scope {
@@ -437,7 +442,11 @@
 .graph.diff .port-button {
   color: var(--muted);
   border-color: var(--control);
-  background: var(--raised);
+}
+
+.graph.diff .port:hover .port-dot,
+.graph.diff .port-dot:hover:not(:disabled) {
+  box-shadow: 0 0 0 1px currentColor;
 }
 
 .graph.diff .port .out-handle {
