@@ -5,7 +5,7 @@ import {
   callersOf,
   checkParams,
   diffVersions,
-  earlierDocs,
+  earlierOf,
   historyOf,
   type KnownFlow,
   neededVersion,
@@ -275,9 +275,9 @@ describe("a comparison", () => {
       file(toy("x", "1.1.0", [step("a"), step("b"), step("c")])),
       file(toy("x", "1.1.1", [step("a"), step("b")])),
     ];
-    const [row] = historyOf(back, files, { catalog });
-    expect(row).toMatchObject({ needed: "patch", reasons: ["rollback"] });
-    const earlier = earlierDocs(back, files, "1.1.0", { catalog });
+    const rows = historyOf(back, files, { catalog });
+    expect(rows[0]).toMatchObject({ needed: "patch", reasons: ["rollback"] });
+    const earlier = earlierOf<ToyFlow>(rows, rows[1]!);
     expect(earlier).toEqual([files[0]?.doc]);
     const d = diffVersions(back, files[1]!.doc!, files[2]!.doc!, { catalog, earlier });
     expect(d).toMatchObject({ bump: "patch", reasons: ["rollback"] });
@@ -315,6 +315,44 @@ describe("a flow whose steps have versions of their own", () => {
       ["1.0.0", ["1.1.0"], "1.0.0", "patch", false],
       ["1.0.0", ["1.0.0", "1.2.0"], undefined, undefined, undefined],
     ]);
+  });
+
+  it("counts both as earlier than the next one, in the history and in a comparison", () => {
+    const files = [
+      pack("1.0.0", "1.0.0", "A"),
+      pack("1.1.0", "1.0.0", "B"),
+      pack("1.2.0", "1.0.1", "C"),
+    ];
+    const rows = historyOf(part, files, { catalog, part: "one" });
+    expect(earlierOf(rows, rows[0]!)).toEqual([files[0]?.doc, files[1]?.doc]);
+    expect(earlierOf(rows, rows[1]!)).toEqual([files[0]?.doc]);
+    // What is open comes after the version it is measured from.
+    const open = { ...pack("1.1.1", "1.0.1", "D"), published: false, unsaved: true };
+    const [first] = historyOf(part, [open, ...files], { catalog, part: "one" });
+    expect(earlierOf([first!, ...rows], first!)).toEqual([files[0]?.doc, files[1]?.doc]);
+  });
+
+  it("goes back to the one that is meant", () => {
+    const whole = {
+      ...part,
+      withPart: (_: ToyFlow, from: ToyFlow) => from,
+      stamp: (doc: ToyFlow) => ({
+        doc,
+        version: "9.0.0",
+        raised: [],
+        bump: "major" as const,
+        reasons: [],
+      }),
+    };
+    const files = [
+      pack("1.0.0", "1.0.0", "A"),
+      pack("1.1.0", "1.0.0", "B"),
+      pack("1.2.0", "1.0.1", "C"),
+    ];
+    const back = (file?: string) =>
+      rollback(whole, files, { to: "1.0.0", part: "one", catalog, ...(file ? { file } : {}) }).doc;
+    expect(back("1.0.0")).toBe(files[0]?.doc);
+    expect(back()).toBe(files[1]?.doc);
   });
 
   it("keeps an open text that does not parse", () => {

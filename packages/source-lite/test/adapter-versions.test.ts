@@ -1,7 +1,7 @@
 import {
   callersOf,
   diffVersions,
-  earlierDocs,
+  earlierOf,
   historyOf,
   type KnownFlow,
   leftBehind,
@@ -348,7 +348,8 @@ describe("the versions of a Lite pack", () => {
       w.version = "1.2.0";
     });
     const all = [file(v111), file(gone), file(back, false)];
-    const [row] = historyOf(versions, all, { catalog });
+    const rows = historyOf(versions, all, { catalog });
+    const [row] = rows;
     expect(row).toMatchObject({ took: "minor", needed: "major", enough: false });
     const codes = checkPackSet([back], [v111, gone], catalog).map((f) => f.code);
     expect(codes).toContain("bump-too-small");
@@ -360,7 +361,7 @@ describe("the versions of a Lite pack", () => {
     expect(shown?.map((i) => i.message).join()).toContain("needs a major bump");
     const d = diffVersions(versions, gone, back, {
       catalog,
-      earlier: earlierDocs(versions, all, "2.0.0", { catalog }),
+      earlier: earlierOf<LitePack>(rows, rows[1]!),
     });
     expect(d.bump).toBe("major");
     expect(d.reasons).toEqual(row?.reasons);

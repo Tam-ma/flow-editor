@@ -1,7 +1,7 @@
 import {
   callersOf,
   diffVersions,
-  earlierDocs,
+  earlierOf,
   historyOf,
   type KnownFlow,
   leftBehind,
@@ -226,9 +226,9 @@ describe("the versions of a Brain flow", () => {
   it("are a rollback in the comparison as they are in the history", () => {
     const back = rollback(versions, files, { to: "1.0.0", catalog });
     const all = [...files, { version: back.version, published: false, doc: back.doc }];
-    const [row] = historyOf(versions, all, { catalog });
-    expect(row).toMatchObject({ needed: "patch", enough: true });
-    const earlier = earlierDocs(versions, all, "1.1.0", { catalog });
+    const rows = historyOf(versions, all, { catalog });
+    expect(rows[0]).toMatchObject({ needed: "patch", enough: true });
+    const earlier = earlierOf<typeof back.doc>(rows, rows[1]!);
     const d = diffVersions(versions, files[1]!.doc!, back.doc, { catalog, earlier });
     expect(d).toMatchObject({ bump: "patch", reasons: ["rollback to 1.0.0"] });
     const published = files.map((f) => f.doc);
