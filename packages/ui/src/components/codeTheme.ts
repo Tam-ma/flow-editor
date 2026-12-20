@@ -57,6 +57,13 @@ const look = EditorView.theme({
   ".cm-activeLineGutter": { backgroundColor: "var(--code-line-gutter)", color: "var(--text-2)" },
   ".cm-selectionBackground, &.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground":
     { background: "var(--selection)" },
+  // A fill that the text can be read on is too close to the code around it: the edge tells them
+  // apart, drawn once around all the lines.
+  ".cm-selectionLayer": {
+    filter: ["1px 0", "-1px 0", "0 1px", "0 -1px"]
+      .map((by) => `drop-shadow(${by} 0 var(--accent))`)
+      .join(" "),
+  },
   "&.cm-focused .cm-matchingBracket": { backgroundColor: "var(--bracket)" },
   "&.cm-focused .cm-nonmatchingBracket": { backgroundColor: "var(--danger-strong)" },
   ".cm-foldPlaceholder": {

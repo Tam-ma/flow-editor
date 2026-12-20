@@ -101,6 +101,9 @@ const MAX_ZOOM = 1.6;
 /** The room kept around a fitted flow, on screen. */
 const PAD = 22;
 
+/** The room that the ring around what has the focus takes. */
+const RING = 5;
+
 function subtitleOf(n: FlowNode, step: Record<string, unknown> | undefined): string {
   switch (n.kind) {
     case "action":
@@ -657,12 +660,12 @@ export function FlowCanvas(props: FlowCanvasProps) {
     else go(view);
   }, [positions, ports, width, height, rf, held, fit, flow]);
 
-  /** Brings a step that is not whole in the pane to its middle. */
+  /** Brings a step that is not whole in the pane, with its ring, to the pane's middle. */
   const bring = (id: string) => {
     const b = positions.get(id);
     if (!b || !width || !height) return;
     const view = held.current ?? rf.getViewport();
-    if (isInside(view, b, width, height)) return;
+    if (isInside(view, b, width, height, RING)) return;
     const { zoom } = view;
     const x = width / 2 - (b.x + b.width / 2) * zoom;
     const y = height / 2 - (b.y + b.height / 2) * zoom;
@@ -806,12 +809,17 @@ function RouteLabels(props: {
         if (!l) return null;
         const { edge } = of[0]!;
         const from = of.map((r) => r.edge.from).join(", ");
-        const taken = of.some((r) => live.has(r.edge) || (marks && !marks.route(r.edge)?.quiet));
+        // Between two versions, what did not change says nothing by its colour.
+        const told = of.find((r) => {
+          if (!marks) return live.has(r.edge);
+          const mark = marks.route(r.edge);
+          return mark && !mark.quiet;
+        });
         return (
           <button
             key={id}
             type="button"
-            className={taken ? "route-label nopan" : "route-label nopan faded"}
+            className={told ? "route-label nopan" : "route-label nopan faded"}
             aria-label={`${from} to ${edge.to === END ? "the end" : edge.to}: ${text}`}
             tabIndex={l.text === text ? -1 : 0}
             style={{
@@ -820,7 +828,9 @@ function RouteLabels(props: {
               width: l.width,
               height: l.height,
               fontSize: l.font,
-              ...(taken ? { color: marks?.route(edge)?.color ?? TONES[toneOfEdge(edge)] } : {}),
+              ...(told
+                ? { color: marks?.route(told.edge)?.color ?? TONES[toneOfEdge(told.edge)] }
+                : {}),
             }}
             onClick={() => onSelect(edge.from)}
             {...tip(of.length > 1 ? `${text}, from ${from}` : text)}
