@@ -9,8 +9,10 @@ import {
 } from "@flow-editor/core";
 import {
   Background,
+  BaseEdge,
   type Connection,
   type Edge,
+  type EdgeProps,
   getSmoothStepPath,
   Handle,
   MarkerType,
@@ -28,6 +30,7 @@ import {
   fitWhole,
   isInside,
   keepInside,
+  laneCorners,
   PORT_FONT,
   PORT_Y,
   type Port,
@@ -38,10 +41,11 @@ import {
   portRects,
   portsOf,
   type RouteLabel,
+  roundedPath,
   stepView,
   type View,
 } from "../geometry.ts";
-import { type Box, layoutGraph } from "../layout.ts";
+import { type Box, layoutFlow, type Point } from "../layout.ts";
 import type { EditorStore } from "../store.ts";
 import { useEditorState } from "../useStore.ts";
 import { EDGE_COLORS, KIND_INFO } from "./kinds.tsx";
@@ -243,6 +247,26 @@ function EndNode() {
 
 const nodeTypes = { step: StepNode, end: EndNode };
 
+/** A route that passes other steps: down its lane beside them. */
+function LaneEdge(props: EdgeProps) {
+  const { lane, boxes } = props.data as { lane: Point[]; boxes: Box[] };
+  const corners = laneCorners(
+    { x: props.sourceX, y: props.sourceY },
+    { x: props.targetX, y: props.targetY },
+    lane,
+    boxes,
+  );
+  return (
+    <BaseEdge
+      path={roundedPath(corners)}
+      {...(props.style ? { style: props.style } : {})}
+      {...(props.markerEnd ? { markerEnd: props.markerEnd } : {})}
+    />
+  );
+}
+
+const edgeTypes = { lane: LaneEdge };
+
 export interface GraphViewProps {
   // biome-ignore lint/suspicious/noExplicitAny: the graph works on any source's document
   store: EditorStore<any>;
@@ -269,6 +293,8 @@ interface Route {
   id: string;
   edge: FlowEdge;
   handle: string;
+  /** The way beside the steps, when the route passes any. */
+  lane?: Point[] | undefined;
 }
 
 function Graph(props: GraphViewProps) {
@@ -292,7 +318,11 @@ function Graph(props: GraphViewProps) {
     return m;
   }, [issues, graph]);
 
-  const positions = useMemo(() => (graph ? layoutGraph(graph) : new Map<string, Box>()), [graph]);
+  const layout = useMemo(
+    () => (graph ? layoutFlow(graph) : { boxes: new Map<string, Box>(), lanes: new Map() }),
+    [graph],
+  );
+  const positions = layout.boxes;
 
   const ports = useMemo(
     () =>
@@ -345,16 +375,23 @@ function Graph(props: GraphViewProps) {
     const handles = edgeHandles(graph.edges);
     return graph.edges.flatMap((edge, i) =>
       positions.has(edge.from) && positions.has(edge.to)
-        ? [{ id: `${edge.from}->${edge.to}#${i}`, edge, handle: handles[i]! }]
+        ? [
+            {
+              id: `${edge.from}->${edge.to}#${i}`,
+              edge,
+              handle: handles[i]!,
+              lane: layout.lanes.get(i),
+            },
+          ]
         : [],
     );
-  }, [graph, positions]);
+  }, [graph, positions, layout]);
 
   const live = useMemo(() => new Set(graph ? liveEdges(graph, catalog) : []), [graph, catalog]);
 
   const edges = useMemo<Edge[]>(
     () =>
-      routes.map(({ id, edge: e, handle }) => {
+      routes.map(({ id, edge: e, handle, lane }) => {
         const color = EDGE_COLORS[e.kind];
         const faded = !live.has(e);
         return {
@@ -363,9 +400,9 @@ function Graph(props: GraphViewProps) {
           target: e.to,
           sourceHandle: handle,
           targetHandle: "in",
-          type: "smoothstep",
+          type: lane ? "lane" : "smoothstep",
           className: faded ? "faded" : undefined,
-          data: { text: routeText(e) },
+          data: { text: routeText(e), ...(lane ? { lane, boxes: [...positions.values()] } : {}) },
           style: {
             stroke: color,
             strokeWidth: 1.6,
@@ -375,7 +412,7 @@ function Graph(props: GraphViewProps) {
           ...(faded ? { ariaLabel: "impossible route: every outcome is routed" } : {}),
         };
       }),
-    [routes, live],
+    [routes, live, positions],
   );
 
   const width = useStore((s) => s.width);
@@ -407,6 +444,7 @@ function Graph(props: GraphViewProps) {
       b,
       ...portRects(b, ports.get(id) ?? [], 1),
     ]);
+    for (const p of [...layout.lanes.values()].flat()) around.push({ ...p, width: 0, height: 0 });
     go(fitWhole(around, width, height, PAD));
   }, [positions, ports, width, height, rf, held, fit]);
 
@@ -438,6 +476,7 @@ function Graph(props: GraphViewProps) {
       nodes={nodes}
       edges={edges}
       nodeTypes={nodeTypes}
+      edgeTypes={edgeTypes}
       nodesDraggable={false}
       nodesConnectable={!!editor && !stale}
       elementsSelectable
@@ -493,7 +532,7 @@ function RouteLabels(props: {
       b,
       ...portRects(b, ports.get(id) ?? [], zoom),
     ]);
-    const labels = routes.flatMap(({ id, edge, handle }): RouteLabel[] => {
+    const labels = routes.flatMap(({ id, edge, handle, lane }): RouteLabel[] => {
       const text = routeText(edge);
       const from = positions.get(edge.from)!;
       const to = positions.get(edge.to)!;
@@ -513,6 +552,10 @@ function RouteLabels(props: {
       });
       const clear = 16 / zoom;
       const down = ty > sy;
+      if (lane) {
+        // Near where it leaves: further down its lane, it would seem to be another step's.
+        return [{ id, text, at: [{ x: sx, y: sy + clear }, ...lane.slice(0, 2)] }];
+      }
       return [
         {
           id,

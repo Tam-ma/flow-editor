@@ -208,6 +208,7 @@ for (const viewport of [
     test("a crowded branch routes the case that was dragged, or none", async ({ page }) => {
       await seed(page, crowded);
       await openFlow(page, crowded.id);
+      await page.getByRole("button", { name: "Hide the inspector" }).click();
       for (const tab of ["split", "graph"]) {
         await page.getByTestId(`tab-${tab}`).click();
         await page.getByRole("button", { name: "Fit view" }).click();
@@ -249,8 +250,9 @@ for (const viewport of [
             .evaluate((h) => h.classList.contains("connectable"));
         let open = await isOpen();
         if (tab === "graph" && !open) {
-          // The smallest window: zooming in gives the ports their room.
-          await page.getByRole("button", { name: "Zoom in" }).click();
+          // A small window: zooming in gives the ports their room.
+          for (let i = 0; i < 3 && !(await isOpen()); i++)
+            await page.getByRole("button", { name: "Zoom in" }).click();
           await page.getByTestId("step-item-pick").click();
           await settled(page);
           open = await isOpen();
@@ -388,6 +390,36 @@ for (const height of [680, 800]) {
     }
   });
 }
+
+test("no route runs behind a step it has nothing to do with", async ({ page }) => {
+  await seed(page, long, crowded);
+  for (const id of [long.id, crowded.id, "sample.review"]) {
+    await openFlow(page, id);
+    await settled(page);
+    const behind = await page.evaluate(() => {
+      const boxes = [...document.querySelectorAll<HTMLElement>(".react-flow__node")].map((n) => ({
+        id: n.dataset.id ?? "",
+        r: n.getBoundingClientRect(),
+      }));
+      return [...document.querySelectorAll<SVGGElement>(".react-flow__edge")].flatMap((edge) => {
+        const path = edge.querySelector<SVGPathElement>(".react-flow__edge-path")!;
+        const [from, to] = (edge.dataset.id ?? "").replace(/#\d+$/, "").split("->");
+        const toScreen = path.getScreenCTM()!;
+        const length = path.getTotalLength();
+        const hit = new Set<string>();
+        for (let at = 0; at <= length; at += 4) {
+          const p = path.getPointAtLength(at).matrixTransform(toScreen);
+          for (const { id: step, r } of boxes) {
+            if (step === from || step === to) continue;
+            if (p.x > r.left && p.x < r.right && p.y > r.top && p.y < r.bottom) hit.add(step);
+          }
+        }
+        return [...hit].map((step) => `${from} to ${to} behind ${step}`);
+      });
+    });
+    expect(behind, id).toEqual([]);
+  }
+});
 
 test("the keyboard reaches a condition where only names fit", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });

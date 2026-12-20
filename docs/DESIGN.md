@@ -68,6 +68,8 @@ apps/flow-editor         (PR 2) the Tauri app: one window, three source sections
   long to read in one window is an overview, and zooming in gives the words back.
 - **Every port has its own area to press**, never wider than halfway to the next one. Where that is
   too small to hit, the port takes no drag and says so: the person zooms in, or uses the inspector.
+- **A route that passes other steps goes down a lane beside them**, the way the layout engine (dagre)
+  makes room for it, so no route runs behind a step it has nothing to do with.
 - **A view the person set stays** when the pane changes size, moved only as far as it takes to keep
   a selected step in sight that was in sight before.
 - **The sidebar and the inspector collapse**, by a button or ⌘B and ⇧⌘B (Ctrl+B and Ctrl+Shift+B on

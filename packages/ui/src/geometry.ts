@@ -1,5 +1,5 @@
 import type { EdgeKind } from "@flow-editor/core";
-import { type Box, NODE_HEIGHT, NODE_WIDTH } from "./layout.ts";
+import { type Box, NODE_HEIGHT, NODE_WIDTH, type Point } from "./layout.ts";
 import { cutTo, textWidth } from "./measure.ts";
 
 // The graph's geometry, in the flow's own units unless it says "on screen". It is worked out
@@ -282,4 +282,66 @@ export function placeLabels(
   };
   for (const r of routes) place(r);
   return placed;
+}
+
+/** How far from a step a lane turns, and how round. */
+const TURN = 14;
+const ROUND = 6;
+
+/** The height to cross over at between two points: clear of every step, near the middle. */
+function crossing(a: number, b: number, boxes: readonly Rect[]): number {
+  const middle = (a + b) / 2;
+  const free = (y: number) => boxes.every((r) => y < r.y - 4 || y > r.y + r.height + 12);
+  for (let d = 0; d <= Math.abs(b - a) / 2; d += 2) {
+    if (free(middle - d)) return middle - d;
+    if (free(middle + d)) return middle + d;
+  }
+  return middle;
+}
+
+/** The corners of a route that goes from a port down its lane, beside the steps, to a step. */
+export function laneCorners(
+  from: Point,
+  to: Point,
+  lane: readonly Point[],
+  boxes: readonly Rect[],
+): Point[] {
+  const out: Point[] = [from];
+  let x = from.x;
+  let y = from.y;
+  const turn = (nextX: number, at: number) => {
+    if (Math.abs(nextX - x) < 1) return;
+    out.push({ x, y: at }, { x: nextX, y: at });
+    x = nextX;
+  };
+  lane.forEach((p, i) => {
+    turn(p.x, i === 0 ? from.y + TURN : crossing(y, p.y, boxes));
+    y = p.y;
+  });
+  turn(to.x, to.y - TURN - 4);
+  out.push(to);
+  return out;
+}
+
+/** An SVG path along corners, rounded. */
+export function roundedPath(corners: readonly Point[]): string {
+  const [start, ...rest] = corners;
+  if (!start) return "";
+  let d = `M${start.x},${start.y}`;
+  let was = start;
+  rest.forEach((c, i) => {
+    const next = rest[i + 1];
+    if (!next) {
+      d += `L${c.x},${c.y}`;
+      return;
+    }
+    const toward = (p: Point) => {
+      const length = Math.hypot(p.x - c.x, p.y - c.y) || 1;
+      const r = Math.min(ROUND, length / 2) / length;
+      return `${c.x + (p.x - c.x) * r},${c.y + (p.y - c.y) * r}`;
+    };
+    d += `L${toward(was)}Q${c.x},${c.y} ${toward(next)}`;
+    was = c;
+  });
+  return d;
 }
