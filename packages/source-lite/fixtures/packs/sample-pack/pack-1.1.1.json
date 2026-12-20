@@ -1,0 +1,419 @@
+{
+  "pack_id": "sample-pack",
+  "version": "1.1.1",
+  "orc": {
+    "role_providers": {
+      "reviewer": [
+        "provider-b"
+      ]
+    },
+    "cross_provider_review": true
+  },
+  "workflows": [
+    {
+      "workflow_id": "paper-plane",
+      "version": "1.1.1",
+      "title": "Sample: fold a paper plane",
+      "min_protocol": 2,
+      "changelog": "Fold slowly",
+      "entry": "measure",
+      "limits": {
+        "max_total_steps": 30,
+        "max_loops": 3,
+        "run_ttl_ms": 7200000,
+        "step_ttl_ms": 600000,
+        "wait_ttl_ms": 900000,
+        "suspension_ttl_ms": 900000
+      },
+      "gates": {
+        "ambiguity": {
+          "pass_at": 0.7,
+          "revise_at": 0.4
+        },
+        "plan": {
+          "pass_at": 0.75,
+          "revise_at": 0.5
+        },
+        "gate": {
+          "pass_at": 0.8,
+          "revise_at": 0.6
+        },
+        "autonomy": {
+          "guided": 0.5,
+          "autonomous": 0.9
+        }
+      },
+      "stages": [
+        {
+          "stage_id": "measure",
+          "title": "Measure the sheet",
+          "role": "planner",
+          "tier": "fast",
+          "kind": "work",
+          "template": "Sample prompt · write down the size of {{issue.title}}.",
+          "acceptance_checks": [
+            "The size is written down"
+          ],
+          "max_retries": 1,
+          "requires": {
+            "documents": [
+              "plan"
+            ],
+            "document_aliases": {
+              "plan": [
+                "summary"
+              ]
+            }
+          },
+          "on_pass": {
+            "goto": "mark"
+          },
+          "on_fail": "retry",
+          "on_exhausted": "escalate"
+        },
+        {
+          "stage_id": "mark",
+          "title": "Mark the folds",
+          "role": "planner",
+          "tier": "balanced",
+          "kind": "work",
+          "template": "Sample prompt: mark where the folds of {{issue.title}} go.",
+          "max_retries": 2,
+          "requires": {
+            "documents": [
+              "plan"
+            ]
+          },
+          "on_pass": {
+            "goto": "fold"
+          },
+          "on_fail": "retry",
+          "on_exhausted": "escalate"
+        },
+        {
+          "stage_id": "fold",
+          "title": "Fold the plane",
+          "role": "implementer",
+          "tier": "balanced",
+          "kind": "work",
+          "template": "Sample prompt: Fold the sheet along the marks, slowly. Attempt {{attempt}}.",
+          "max_retries": 2,
+          "requires": {
+            "documents": [
+              "patch"
+            ]
+          },
+          "on_pass": {
+            "goto": "fly"
+          },
+          "on_fail": "retry",
+          "on_exhausted": "escalate",
+          "exact_calls": [
+            {
+              "type": "provider_turn",
+              "role": "implementer",
+              "tier": "balanced",
+              "allowed_tools": [
+                "paper_tray",
+                "ruler"
+              ],
+              "max_turns": 25
+            },
+            {
+              "type": "git_action",
+              "action_key": "status"
+            }
+          ]
+        },
+        {
+          "stage_id": "fly",
+          "title": "Fly it once",
+          "role": "tester",
+          "tier": "fast",
+          "kind": "verify",
+          "template": "Sample prompt: throw the plane and note how far it went.",
+          "max_retries": 0,
+          "requires": {
+            "tests_pass": true,
+            "lint_pass": true,
+            "documents": [
+              "test_report"
+            ]
+          },
+          "on_pass": {
+            "goto": "judge"
+          },
+          "on_fail": {
+            "goto": "smooth"
+          },
+          "exact_calls": [
+            {
+              "type": "provider_turn",
+              "role": "tester",
+              "tier": "fast",
+              "allowed_tools": [
+                "stopwatch"
+              ]
+            },
+            {
+              "type": "verify_gate",
+              "gate_id": "sample-gate",
+              "required_checks": [
+                "flies",
+                "lands"
+              ]
+            }
+          ]
+        },
+        {
+          "stage_id": "smooth",
+          "title": "Smooth the creases",
+          "role": "repairer",
+          "tier": "balanced",
+          "kind": "work",
+          "template": "Sample prompt: the plane fell because {{prior.summary}}. Smooth it.",
+          "max_retries": 2,
+          "requires": {
+            "documents": [
+              "patch"
+            ]
+          },
+          "on_pass": {
+            "goto": "fly"
+          },
+          "on_fail": "retry",
+          "on_exhausted": "escalate"
+        },
+        {
+          "stage_id": "judge",
+          "title": "Judge the plane",
+          "role": "reviewer",
+          "tier": "frontier",
+          "kind": "review",
+          "template": "Sample prompt: say whether the plane may be shown.",
+          "max_retries": 1,
+          "requires": {
+            "documents": [
+              "review"
+            ]
+          },
+          "on_pass": {
+            "goto": "show"
+          },
+          "on_fail": "retry",
+          "on_revise": {
+            "goto": "fold"
+          },
+          "on_exhausted": "escalate",
+          "exact_calls": [
+            {
+              "type": "provider_turn",
+              "role": "reviewer",
+              "tier": "frontier",
+              "allowed_tools": [
+                "ruler"
+              ]
+            }
+          ]
+        },
+        {
+          "stage_id": "show",
+          "title": "Show the plane",
+          "role": "implementer",
+          "tier": "fast",
+          "kind": "deliver",
+          "template": "Sample prompt: put the plane in the window.",
+          "max_retries": 1,
+          "requires": {},
+          "on_pass": "complete",
+          "on_fail": "retry",
+          "on_exhausted": "escalate",
+          "on_denied": {
+            "goto": "shelve"
+          },
+          "exact_calls": [
+            {
+              "type": "git_action",
+              "action_key": "open_pull_request"
+            }
+          ]
+        },
+        {
+          "stage_id": "shelve",
+          "title": "Put it on the shelf",
+          "role": "implementer",
+          "tier": "fast",
+          "kind": "deliver",
+          "template": "Sample prompt: put the plane on the shelf.",
+          "max_retries": 1,
+          "requires": {},
+          "on_pass": {
+            "goto": "stack"
+          },
+          "on_fail": "retry",
+          "on_exhausted": "escalate",
+          "on_denied": "escalate",
+          "exact_calls": [
+            {
+              "type": "git_action",
+              "action_key": "push"
+            }
+          ]
+        },
+        {
+          "stage_id": "stack",
+          "title": "Add it to the stack",
+          "role": "implementer",
+          "tier": "fast",
+          "kind": "deliver",
+          "template": "Sample prompt: add the plane to the others.",
+          "max_retries": 1,
+          "requires": {},
+          "on_pass": "complete",
+          "on_fail": "retry",
+          "on_exhausted": "escalate",
+          "on_denied": "complete",
+          "exact_calls": [
+            {
+              "type": "git_action",
+              "action_key": "merge"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "workflow_id": "quick-card",
+      "version": "1.1.0",
+      "title": "Sample: make a card",
+      "min_protocol": 2,
+      "entry": "draw",
+      "limits": {
+        "max_total_steps": 30,
+        "max_loops": 3,
+        "run_ttl_ms": 7200000,
+        "step_ttl_ms": 600000,
+        "wait_ttl_ms": 900000,
+        "suspension_ttl_ms": 900000
+      },
+      "gates": {
+        "ambiguity": {
+          "pass_at": 0.7,
+          "revise_at": 0.4
+        },
+        "plan": {
+          "pass_at": 0.75,
+          "revise_at": 0.5
+        },
+        "gate": {
+          "pass_at": 0.8,
+          "revise_at": 0.6
+        },
+        "autonomy": {
+          "guided": 0.5,
+          "autonomous": 0.9
+        }
+      },
+      "stages": [
+        {
+          "stage_id": "draw",
+          "title": "Draw the card",
+          "role": "tester",
+          "tier": "fast",
+          "kind": "work",
+          "template": "Sample prompt: draw {{issue.title}} on a card.",
+          "max_retries": 1,
+          "requires": {
+            "documents": [
+              "test_report"
+            ]
+          },
+          "on_pass": {
+            "goto": "cut"
+          },
+          "on_fail": "retry",
+          "on_exhausted": "escalate"
+        },
+        {
+          "stage_id": "cut",
+          "title": "Cut it out",
+          "role": "implementer",
+          "tier": "balanced",
+          "kind": "work",
+          "template": "Sample prompt: cut the card out.",
+          "max_retries": 2,
+          "requires": {
+            "documents": [
+              "patch"
+            ]
+          },
+          "on_pass": {
+            "goto": "press"
+          },
+          "on_fail": "retry",
+          "on_exhausted": "escalate"
+        },
+        {
+          "stage_id": "press",
+          "title": "Press it flat",
+          "role": "tester",
+          "tier": "fast",
+          "kind": "verify",
+          "template": "Sample prompt: check that the card lies flat.",
+          "max_retries": 0,
+          "requires": {
+            "tests_pass": true
+          },
+          "on_pass": {
+            "goto": "wrap"
+          },
+          "on_fail": {
+            "goto": "cut"
+          }
+        },
+        {
+          "stage_id": "wrap",
+          "title": "Wrap the card",
+          "role": "implementer",
+          "tier": "fast",
+          "kind": "deliver",
+          "template": "Sample prompt: wrap the card.",
+          "max_retries": 1,
+          "requires": {},
+          "on_pass": {
+            "goto": "file"
+          },
+          "on_fail": "retry",
+          "on_exhausted": "escalate",
+          "on_denied": "complete",
+          "exact_calls": [
+            {
+              "type": "git_action",
+              "action_key": "push"
+            }
+          ]
+        },
+        {
+          "stage_id": "file",
+          "title": "File the card",
+          "role": "implementer",
+          "tier": "fast",
+          "kind": "deliver",
+          "template": "Sample prompt: file the card.",
+          "max_retries": 1,
+          "requires": {},
+          "on_pass": "complete",
+          "on_fail": "retry",
+          "on_exhausted": "escalate",
+          "on_denied": "escalate",
+          "exact_calls": [
+            {
+              "type": "git_action",
+              "action_key": "merge"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

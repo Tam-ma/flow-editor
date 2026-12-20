@@ -1,0 +1,261 @@
+// The engine and gateway a playbook needs, as tamma-brain-flows works them out (its
+// src/requires.rs), and how the editor reads, checks and sets `requires`.
+import { validateText } from "@flow-editor/core";
+import { describe, expect, it } from "vitest";
+import {
+  checkVersions,
+  type LiteActionCatalog,
+  type LitePack,
+  type LiteRelease,
+  liteAdapter,
+  liteCatalog,
+  liteEditor,
+  minimumRequires,
+  parseRequires,
+  pinnedContract,
+  validatePack,
+  validatePacks,
+  workflowFeatures,
+  writePack,
+} from "../src/index.ts";
+import { changed, pack, packText, text } from "./helpers.ts";
+
+const catalog = liteCatalog(pinnedContract);
+const release = (gateway: string, engine: number): LiteRelease => ({
+  schema: "tamma.lite-release.v1",
+  gateway,
+  engine,
+  packs: [],
+});
+/** The pinned contract with other releases, and an engine 4 feature. */
+function later(releases: LiteRelease[] | undefined): LiteActionCatalog {
+  const c = structuredClone(pinnedContract.catalog);
+  c.engine.current = 4;
+  c.engine.features["field:WorkflowDef.child_only"] = 4;
+  const { releases: _, ...rest } = pinnedContract;
+  return liteCatalog({ ...rest, catalog: c, ...(releases ? { releases } : {}) });
+}
+const three = [release("0.1.0", 1), release("0.2.0", 3), release("0.3.0", 4)];
+const declare = (engine: string, gateway: string, more: (p: LitePack) => void = () => {}) =>
+  changed("1.1.1", (p) => {
+    p.version = "1.1.2";
+    p.workflows[0]!.version = "1.1.2";
+    p.workflows[0]!.changelog = "Says what it needs";
+    p.workflows[0]!.requires = { engine, gateway };
+    more(p);
+  });
+const requiresCodes = (p: LitePack, cat = catalog) =>
+  checkVersions(p, [pack("1.1.1")], cat)
+    .map((f) => f.code)
+    .filter((c) => c.startsWith("requires"));
+
+describe("requires", () => {
+  it("is two minimums", () => {
+    expect(parseRequires({ engine: ">=3", gateway: ">=0.2.0" })).toMatchObject({
+      engine: 3,
+      gateway: { major: 0n, minor: 2n, patch: 0n },
+    });
+    for (const [engine, gateway] of [
+      ["3", ">=0.2.0"],
+      [">=0", ">=0.2.0"],
+      [">=+3", ">=0.2.0"],
+      ["^3", ">=0.2.0"],
+      [">=", ">=0.2.0"],
+      [">=3", "0.2.0"],
+      [">=3", ">=0.2"],
+    ]) {
+      expect(parseRequires({ engine, gateway }), `${engine} ${gateway}`).toBeNull();
+    }
+    expect(parseRequires({ engine: ">=3" })).toBeNull();
+    expect(parseRequires({ engine: ">=3", gateway: ">=0.2.0", more: 1 })).toBeNull();
+    expect(parseRequires(null)).toBeNull();
+  });
+
+  it("finds every feature the shipped packs use in the catalog", () => {
+    const known = pinnedContract.catalog.engine.features;
+    const kinds = new Set<string>();
+    for (const version of ["1.0.0", "1.1.0", "1.1.1"] as const) {
+      for (const w of pack(version).workflows) {
+        for (const f of workflowFeatures(w, catalog).keys()) {
+          expect(known[f], `${version} ${f}`).toBeDefined();
+          kinds.add(f.split(":")[0] as string);
+        }
+      }
+    }
+    const all = new Set(Object.keys(known).map((k) => k.split(":")[0]));
+    all.delete("event_field");
+    expect([...kinds].sort()).toEqual([...all].sort());
+  });
+
+  it("follows the checkout's schema to a field this editor has never heard of", () => {
+    const schema = structuredClone(pinnedContract.schema) as {
+      definitions: Record<string, { properties: Record<string, unknown> }>;
+    };
+    schema.definitions.SpawnDef!.properties.budget = { $ref: "#/definitions/BudgetDef" };
+    schema.definitions.BudgetDef = { properties: { turns: { type: "integer" } } };
+    const cat = liteCatalog({ ...pinnedContract, schema });
+    const w = changed("1.0.0", (p) => {
+      const s = p.workflows[2]!.stages.find((x) => x.spawn?.length)!;
+      (s.spawn![0] as unknown as Record<string, unknown>).budget = { turns: 3 };
+    }).workflows[2]!;
+    const used = workflowFeatures(w, cat);
+    expect(used.get("field:BudgetDef.turns")).toMatch(/\/spawn\/0\/budget\/turns$/);
+  });
+
+  it("needs the oldest engine with its features, and the oldest gateway with that engine", () => {
+    const cat = later(three);
+    const [w] = pack("1.1.1").workflows;
+    // Declaring requires is itself an engine 3 feature.
+    expect(minimumRequires(w, cat)).toEqual({
+      engine: 3,
+      gateway: "0.2.0",
+      because: [
+        "field:RequiresDef.engine",
+        "field:RequiresDef.gateway",
+        "field:WorkflowDef.requires",
+      ],
+    });
+    expect(minimumRequires({ ...w, child_only: true }, cat)).toEqual({
+      engine: 4,
+      gateway: "0.3.0",
+      because: ["field:WorkflowDef.child_only"],
+    });
+  });
+
+  it("is checked on new versions, and left alone on published ones", () => {
+    const cat = later(three);
+    const base = pack("1.1.1");
+    expect(checkVersions(base, [base], cat)).toEqual([]);
+    const missing = declare(">=3", ">=0.2.0", (p) => void delete p.workflows[0]!.requires);
+    expect(requiresCodes(missing, cat)).toEqual(["requires-missing"]);
+    expect(requiresCodes(declare(">=2", ">=0.2.0"), cat)).toEqual(["requires-too-low"]);
+    expect(requiresCodes(declare(">=3", ">=0.1.0"), cat)).toEqual(["requires-too-low"]);
+    expect(requiresCodes(declare(">=3", ">=0.2.0"), cat)).toEqual([]);
+    expect(requiresCodes(declare(">=4", ">=0.3.0"), cat)).toEqual([]);
+    // Engine 4 came with gateway 0.3.0.
+    expect(requiresCodes(declare(">=4", ">=0.2.0"), cat)).toEqual(["requires-too-low"]);
+  });
+
+  it("is refused with what to write, at its place", () => {
+    const at = (p: LitePack) =>
+      validatePack(text(p), { catalog, shipped: packText["1.1.1"] }).map((i) => [
+        i.code,
+        i.severity,
+        i.pointer,
+        i.message,
+      ]);
+    const write = '{"engine": ">=3", "gateway": ">=0.2.0"} or higher (workflow paper-plane)';
+    const missing = declare("", "", (p) => {
+      p.workflows[0]!.title = "Another title";
+      delete p.workflows[0]!.requires;
+    });
+    expect(at(missing)).toEqual([
+      [
+        "engine-too-low",
+        "error",
+        "/workflows/0/requires",
+        `requires-missing: a new version declares requires: ${write}`,
+      ],
+    ]);
+    const low = `requires-too-low: requires is lower than the features it uses need: ${write}`;
+    expect(at(declare(">=2", ">=0.2.0"))).toEqual([
+      ["engine-too-low", "error", "/workflows/0/requires/engine", low],
+    ]);
+    expect(at(declare(">=3", ">=0.1.0"))).toEqual([
+      ["engine-too-low", "error", "/workflows/0/requires/gateway", low],
+    ]);
+    expect(at(declare(">=3", ">=0.2.0"))).toEqual([]);
+  });
+
+  it("is checked in the open flow too, once", () => {
+    const doc = text(declare(">=2", ">=0.2.0"));
+    for (const shipped of [undefined, packText["1.1.1"]]) {
+      const r = validateText(liteAdapter("paper-plane"), doc, {
+        catalog,
+        ...(shipped ? { shipped } : {}),
+      });
+      expect(r.issues.map((i) => i.code)).toEqual(["engine-too-low"]);
+      expect(r.issues[0]?.message).toContain("requires-too-low");
+    }
+  });
+
+  it("is not asked of a version when nothing says what was published", () => {
+    expect(validatePack(packText["1.1.1"], { catalog })).toEqual([]);
+    expect(validatePacks([{ text: packText["1.1.1"] }], { catalog })).toEqual([[]]);
+    const low = { text: text(declare(">=2", ">=0.2.0")) };
+    expect(validatePacks([low], { catalog })[0]?.map((i) => i.code)).toEqual(["engine-too-low"]);
+  });
+
+  it("still names the engine when no release manifest is known", () => {
+    const f = checkVersions(declare(">=2", ">=0.2.0"), [pack("1.1.1")], later(undefined));
+    expect(f.map((x) => x.code)).toEqual(["requires-too-low"]);
+    expect(f[0]?.message).toContain('"engine": ">=3"');
+    expect(requiresCodes(declare(">=3", ">=0.0.1"), later(undefined))).toEqual([]);
+  });
+
+  it("is not asked by a checkout whose packs cannot say it", () => {
+    const schema = structuredClone(pinnedContract.schema) as {
+      definitions: { WorkflowDef: { properties: Record<string, unknown> } };
+    };
+    delete schema.definitions.WorkflowDef.properties.requires;
+    const cat = liteCatalog({ ...pinnedContract, schema });
+    expect(checkVersions(pack("1.1.1"), [pack("1.1.0")], cat)).toEqual([]);
+    expect(liteEditor(0, cat).requirements?.(pack("1.1.1"), cat)).toEqual([]);
+  });
+
+  it("gates a workflow by the chosen engine", () => {
+    const doc = text(declare(">=3", ">=0.2.0"));
+    const at = (engine: number) =>
+      validatePack(doc, { catalog, engine }).map((i) => [i.code, i.pointer]);
+    expect(at(3)).toEqual([]);
+    expect(at(2)).toEqual([["needs-newer-engine", "/workflows/0/requires/engine"]]);
+  });
+});
+
+describe("requires in the editor", () => {
+  const ed = liteEditor("paper-plane", catalog);
+
+  it("is read with the lowest values allowed", () => {
+    const of = (p: LitePack) =>
+      ed.requirements?.(p, catalog).map((r) => [r.path.join("."), r.declared, r.minimum, r.met]);
+    expect(of(pack("1.1.1"))).toEqual([
+      ["requires.engine", undefined, ">=3", false],
+      ["requires.gateway", undefined, ">=0.2.0", false],
+    ]);
+    expect(of(declare(">=3", ">=0.1.0"))).toEqual([
+      ["requires.engine", ">=3", ">=3", true],
+      ["requires.gateway", ">=0.1.0", ">=0.2.0", false],
+    ]);
+    const [engine, gateway] = ed.requirements?.(pack("1.1.1"), catalog) ?? [];
+    expect(engine?.why).toContain("field:WorkflowDef.requires");
+    expect(gateway?.why).toContain("engine 3");
+    // A higher engine needs a gateway that has it.
+    const cat = later(three);
+    const r = liteEditor(0, cat).requirements?.(declare(">=4", ">=0.2.0"), cat);
+    expect(r?.[1]).toMatchObject({ minimum: ">=0.3.0", met: false });
+  });
+
+  it("sets one value and fills in the other, which the format asks for", () => {
+    const one = ed.setField(pack("1.1.1"), ["requires", "engine"], ">=3");
+    expect(one.workflows[0]?.requires).toEqual({ engine: ">=3", gateway: ">=0.2.0" });
+    const other = ed.setField(pack("1.1.1"), ["requires", "gateway"], ">=1.0.0");
+    expect(other.workflows[0]?.requires).toEqual({ engine: ">=3", gateway: ">=1.0.0" });
+    // What is there already is the person's.
+    const kept = ed.setField(declare(">=3", ">=0.9.0"), ["requires", "engine"], ">=5");
+    expect(kept.workflows[0]?.requires).toEqual({ engine: ">=5", gateway: ">=0.9.0" });
+    const whole = ed.setField(kept, ["requires"], { engine: ">=3", gateway: ">=0.2.0" });
+    expect(whole.workflows[0]?.requires).toEqual({ engine: ">=3", gateway: ">=0.2.0" });
+    expect(ed.setField(whole, ["requires"], undefined).workflows[0]).not.toHaveProperty("requires");
+  });
+
+  it("writes only that", () => {
+    const before = liteAdapter(0).parse(packText["1.1.1"]).doc as LitePack;
+    const after = ed.setField(before, ["requires"], { engine: ">=3", gateway: ">=0.2.0" });
+    const lines = writePack(packText["1.1.1"], after).split("\n");
+    const old = new Set(packText["1.1.1"].split("\n"));
+    expect(lines.filter((l) => !old.has(l)).map((l) => l.trim())).toEqual(
+      expect.arrayContaining(['"requires": {', '"engine": ">=3",', '"gateway": ">=0.2.0"']),
+    );
+    expect(lines.length - packText["1.1.1"].split("\n").length).toBe(4);
+  });
+});

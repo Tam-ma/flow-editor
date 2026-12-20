@@ -19,7 +19,7 @@ const errors = <T extends { severity: string }>(issues: T[]) =>
 
 describe("the pack file is the document of record", () => {
   for (const v of ["1.0.0", "1.1.0", "1.1.1"] as const) {
-    it(`writes reference@${v} back byte for byte when nothing changed`, () => {
+    it(`writes sample-pack@${v} back byte for byte when nothing changed`, () => {
       const parsed = liteAdapter(0).parse(packText[v]);
       expect(parsed.issues).toEqual([]);
       expect(writePack(packText[v], parsed.doc as LitePack)).toBe(packText[v]);
@@ -45,101 +45,101 @@ describe("the pack file is the document of record", () => {
 
 describe("one workflow of a pack is one flow", () => {
   it("is addressed as <pack_id>/<workflow_id>", () => {
-    expect(flowId("reference", "issue-to-pr")).toBe("reference/issue-to-pr");
-    expect(parseFlowId("reference/issue-to-pr")).toEqual({
-      pack: "reference",
-      workflow: "issue-to-pr",
+    expect(flowId("sample-pack", "paper-plane")).toBe("sample-pack/paper-plane");
+    expect(parseFlowId("sample-pack/paper-plane")).toEqual({
+      pack: "sample-pack",
+      workflow: "paper-plane",
     });
     expect(parseFlowId("no-slash")).toBeNull();
     expect(workflowIds(pack("1.0.0"))).toEqual([
-      "issue-to-pr",
-      "bugfix-fast",
-      "parallel-feature",
-      "subtask",
-      "recursive-decompose",
+      "paper-plane",
+      "quick-card",
+      "many-planes",
+      "one-fold",
+      "nested-boxes",
     ]);
   });
 
   it("picks the workflow by id or by its place in the pack", () => {
     const doc = pack("1.1.1");
-    const byId = liteAdapter("bugfix-fast").toGraph(doc, catalog);
+    const byId = liteAdapter("quick-card").toGraph(doc, catalog);
     const byIndex = liteAdapter(1).toGraph(doc, catalog);
     expect(byId).toEqual(byIndex);
-    expect(byId.id).toBe("reference/bugfix-fast");
+    expect(byId.id).toBe("sample-pack/quick-card");
     expect(byId.version).toBe("1.1.0");
     expect(byId.title).toBe(doc.workflows[1]!.title);
   });
 
   it("projects stages to steps and routes to edges", () => {
-    const g = liteAdapter("issue-to-pr").toGraph(pack("1.1.1"), catalog);
+    const g = liteAdapter("paper-plane").toGraph(pack("1.1.1"), catalog);
     expect(g.source).toBe("lite");
-    expect(g.entry).toBe("clarify");
+    expect(g.entry).toBe("measure");
     expect(g.stepsPointer).toBe("/workflows/0/stages");
     expect(g.limitsPointer).toBe("/workflows/0/limits");
     expect(g.cyclesAllowed).toBe(true);
     expect(g.nodes.map((n) => [n.id, n.kind, n.action, n.role])).toEqual([
-      ["clarify", "action", "work", "planner"],
-      ["plan", "action", "work", "planner"],
-      ["implement", "action", "work", "implementer"],
-      ["verify", "action", "verify", "tester"],
-      ["repair", "action", "work", "repairer"],
-      ["review", "action", "review", "reviewer"],
-      ["push", "action", "deliver", "implementer"],
-      ["open_pr", "action", "deliver", "implementer"],
-      ["merge_local", "action", "deliver", "implementer"],
+      ["measure", "action", "work", "planner"],
+      ["mark", "action", "work", "planner"],
+      ["fold", "action", "work", "implementer"],
+      ["fly", "action", "verify", "tester"],
+      ["smooth", "action", "work", "repairer"],
+      ["judge", "action", "review", "reviewer"],
+      ["show", "action", "deliver", "implementer"],
+      ["shelve", "action", "deliver", "implementer"],
+      ["stack", "action", "deliver", "implementer"],
     ]);
-    const clarify = g.nodes[0]!;
-    expect(clarify).toMatchObject({
+    const measure = g.nodes[0]!;
+    expect(measure).toMatchObject({
       pointer: "/workflows/0/stages/0",
-      title: "Clarify the request",
+      title: "Measure the sheet",
       retry: { max: 1 },
       routedOutcomes: ["pass", "fail", "exhausted"],
     });
-    expect(clarify.params).toBeUndefined();
-    expect(g.edges.filter((e) => e.from === "clarify")).toEqual([
-      { from: "clarify", to: "plan", kind: "on", label: "pass", target: "goto" },
-      { from: "clarify", to: "clarify", kind: "on", label: "fail", target: "retry" },
-      { from: "clarify", to: END, kind: "on", label: "exhausted", target: "escalate" },
+    expect(measure.params).toBeUndefined();
+    expect(g.edges.filter((e) => e.from === "measure")).toEqual([
+      { from: "measure", to: "mark", kind: "on", label: "pass", target: "goto" },
+      { from: "measure", to: "measure", kind: "on", label: "fail", target: "retry" },
+      { from: "measure", to: END, kind: "on", label: "exhausted", target: "escalate" },
     ]);
-    expect(g.edges.filter((e) => e.from === "push")).toContainEqual({
-      from: "push",
-      to: "merge_local",
+    expect(g.edges.filter((e) => e.from === "show")).toContainEqual({
+      from: "show",
+      to: "shelve",
       kind: "on",
       label: "denied",
       target: "goto",
     });
-    expect(g.edges.filter((e) => e.from === "open_pr")[0]).toEqual({
-      from: "open_pr",
+    expect(g.edges.filter((e) => e.from === "show")[0]).toEqual({
+      from: "show",
       to: END,
       kind: "on",
       label: "pass",
       target: "complete",
     });
     expect(g.limits).toEqual({
-      max_total_steps: 40,
-      max_loops: 4,
-      run_ttl_ms: 86400000,
-      step_ttl_ms: 7200000,
-      wait_ttl_ms: 1800000,
-      suspension_ttl_ms: 1800000,
+      max_total_steps: 30,
+      max_loops: 3,
+      run_ttl_ms: 7200000,
+      step_ttl_ms: 600000,
+      wait_ttl_ms: 900000,
+      suspension_ttl_ms: 900000,
     });
   });
 
   it("maps a fan-out's children to calls within the pack", () => {
-    const g = liteAdapter("parallel-feature").toGraph(pack("1.0.0"), catalog);
+    const g = liteAdapter("many-planes").toGraph(pack("1.0.0"), catalog);
     expect(g.calls).toEqual([
-      { flow: "reference/subtask", nodeId: "delegate" },
-      { flow: "reference/subtask", nodeId: "delegate" },
+      { flow: "sample-pack/one-fold", nodeId: "share" },
+      { flow: "sample-pack/one-fold", nodeId: "share" },
     ]);
-    const delegate = g.nodes.find((n) => n.id === "delegate");
-    expect(delegate?.routedOutcomes).toEqual(["pass", "fail", "depth_limit"]);
+    const share = g.nodes.find((n) => n.id === "share");
+    expect(share?.routedOutcomes).toEqual(["pass", "fail", "depth_limit"]);
     const ranged = changed("1.0.0", (p) => {
       p.workflows[2]!.stages[1]!.spawn![0]!.version = "^1.0";
     });
-    expect(liteAdapter("parallel-feature").toGraph(ranged, catalog).calls[0]).toEqual({
-      flow: "reference/subtask",
+    expect(liteAdapter("many-planes").toGraph(ranged, catalog).calls[0]).toEqual({
+      flow: "sample-pack/one-fold",
       range: "^1.0",
-      nodeId: "delegate",
+      nodeId: "share",
     });
   });
 
@@ -147,7 +147,7 @@ describe("one workflow of a pack is one flow", () => {
     const g = liteAdapter("nope").toGraph(pack("1.1.1"), catalog);
     expect(g.nodes).toEqual([]);
     expect(g.entry).toBeNull();
-    expect(g.id).toBe("reference/nope");
+    expect(g.id).toBe("sample-pack/nope");
   });
 });
 
@@ -217,7 +217,8 @@ describe("the Lite catalog as an action catalog", () => {
   });
 
   it("maps the engine table, with the one step kind Lite graphs use", () => {
-    expect(catalog.engine?.current).toBe(2);
+    expect(catalog.engine?.baseline).toBe(1);
+    expect(catalog.engine?.current).toBe(3);
     expect(catalog.engine?.features["kind:action"]).toBe(1);
     expect(catalog.engine?.features["stage_kind:deliver"]).toBe(1);
     expect(catalog.engine?.features["field:WorkflowDef.changelog"]).toBe(2);
@@ -228,9 +229,9 @@ describe("engine", () => {
   it("works out the engine each workflow needs from the features it uses", () => {
     const doc = pack("1.1.1");
     const need = (wf: string) => requiredEngine(liteAdapter(wf).toGraph(doc, catalog), catalog);
-    expect(need("issue-to-pr")).toEqual({ version: 2, because: ["field:WorkflowDef.changelog"] });
-    expect(need("bugfix-fast")?.version).toBe(1);
-    const g = liteAdapter("issue-to-pr").toGraph(doc, catalog);
+    expect(need("paper-plane")).toEqual({ version: 2, because: ["field:WorkflowDef.changelog"] });
+    expect(need("quick-card")?.version).toBe(1);
+    const g = liteAdapter("paper-plane").toGraph(doc, catalog);
     expect(g.features).toEqual(
       expect.arrayContaining([
         "stage_kind:deliver",
@@ -254,22 +255,22 @@ describe("engine", () => {
     expect(validatePack(packText["1.1.0"], { catalog, engine: 1 })).toEqual([]);
   });
 
-  it("needs no declaration while the pack format has none", () => {
-    expect(validatePack(packText["1.1.1"], { catalog })).toEqual([]);
+  it("asks no declaration of the versions published before there was one", () => {
+    for (const t of Object.values(packText)) expect(validatePack(t, { catalog })).toEqual([]);
   });
 });
 
 describe("validation", () => {
   for (const v of ["1.0.0", "1.1.0", "1.1.1"] as const) {
-    it(`passes reference@${v}, as tamma-brain does`, () => {
+    it(`passes sample-pack@${v}, as tamma-brain does`, () => {
       expect(validatePack(packText[v], { catalog })).toEqual([]);
     });
   }
 
   it("validates one workflow through the shared validateText", () => {
-    const r = validateText(liteAdapter("bugfix-fast"), packText["1.1.1"], { catalog });
+    const r = validateText(liteAdapter("quick-card"), packText["1.1.1"], { catalog });
     expect(r.issues).toEqual([]);
-    expect(r.graph?.id).toBe("reference/bugfix-fast");
+    expect(r.graph?.id).toBe("sample-pack/quick-card");
   });
 
   it("reports a problem in one workflow once, at its line", () => {
@@ -279,7 +280,7 @@ describe("validation", () => {
       }),
     );
     const issues = validatePack(t, { catalog });
-    expect(issues.map((i) => [i.code, i.nodeId])).toEqual([["unknown-target", "reproduce"]]);
+    expect(issues.map((i) => [i.code, i.nodeId])).toEqual([["unknown-target", "draw"]]);
     expect(issues[0]?.line).toBeGreaterThan(1);
   });
 

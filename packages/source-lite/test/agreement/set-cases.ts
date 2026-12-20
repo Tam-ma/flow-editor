@@ -11,9 +11,9 @@ export interface SetCase {
 }
 
 const published = {
-  "reference/pack.json": packText["1.0.0"],
-  "reference/pack-1.1.0.json": packText["1.1.0"],
-  "reference/pack-1.1.1.json": packText["1.1.1"],
+  "sample-pack/pack.json": packText["1.0.0"],
+  "sample-pack/pack-1.1.0.json": packText["1.1.0"],
+  "sample-pack/pack-1.1.1.json": packText["1.1.1"],
 };
 const from = (v: keyof typeof packText, change: (p: LitePack) => void) => text(changed(v, change));
 const retitled = (p: LitePack) => {
@@ -32,27 +32,27 @@ export const setCases: SetCase[] = [
   {
     name: "a published pack changed in place",
     base: published,
-    head: { "reference/pack-1.1.1.json": from("1.1.1", retitled) },
+    head: { "sample-pack/pack-1.1.1.json": from("1.1.1", retitled) },
   },
   {
     name: "a published pack laid out another way",
     base: published,
     head: {
-      "reference/pack-1.1.1.json": JSON.stringify(JSON.parse(packText["1.1.1"])),
+      "sample-pack/pack-1.1.1.json": JSON.stringify(JSON.parse(packText["1.1.1"])),
     },
   },
   {
     name: "a published number written another way",
     base: published,
     head: {
-      "reference/pack-1.1.1.json": packText["1.1.1"].replace('"pass_at": 0.7', '"pass_at": 0.70'),
+      "sample-pack/pack-1.1.1.json": packText["1.1.1"].replace('"pass_at": 0.7', '"pass_at": 0.70'),
     },
   },
   {
     name: "a published whole number made a decimal",
     base: published,
     head: {
-      "reference/pack-1.1.1.json": packText["1.1.1"].replace(
+      "sample-pack/pack-1.1.1.json": packText["1.1.1"].replace(
         '"max_retries": 1',
         '"max_retries": 1.0',
       ),
@@ -61,13 +61,13 @@ export const setCases: SetCase[] = [
   {
     name: "a published number changed beyond 2^53",
     base: {
-      "reference/pack-1.1.1.json": packText["1.1.1"].replace(
+      "sample-pack/pack-1.1.1.json": packText["1.1.1"].replace(
         '"max_retries": 1',
         '"max_retries": 9007199254740992',
       ),
     },
     head: {
-      "reference/pack-1.1.1.json": packText["1.1.1"].replace(
+      "sample-pack/pack-1.1.1.json": packText["1.1.1"].replace(
         '"max_retries": 1',
         '"max_retries": 9007199254740993',
       ),
@@ -76,7 +76,7 @@ export const setCases: SetCase[] = [
   {
     name: "two files with one version",
     base: published,
-    head: { "reference/pack-copy.json": packText["1.1.1"] },
+    head: { "sample-pack/pack-copy.json": packText["1.1.1"] },
   },
   {
     name: "two packs, one workflow version, two contents",
@@ -111,10 +111,35 @@ export const setCases: SetCase[] = [
     },
   },
   {
+    name: "a new pack, each playbook with what it requires",
+    base: published,
+    head: {
+      "other/pack-2.0.0.json": from("1.1.1", (p) => {
+        p.pack_id = "other";
+        p.version = "2.0.0";
+        for (const w of p.workflows) {
+          w.version = "2.0.0";
+          w.changelog = "New";
+          w.requires = { engine: ">=3", gateway: ">=0.2.0" };
+        }
+        p.workflows[1]!.requires!.gateway = ">=0.1.0";
+      }),
+    },
+  },
+  {
+    name: "a published pack changed in place to add requires",
+    base: published,
+    head: {
+      "sample-pack/pack-1.1.1.json": from("1.1.1", (p) => {
+        p.workflows[0]!.requires = { engine: ">=3", gateway: ">=0.2.0" };
+      }),
+    },
+  },
+  {
     name: "a new version below the published one",
     base: published,
     head: {
-      "reference/pack-1.0.5.json": from("1.0.0", (p) => {
+      "sample-pack/pack-1.0.5.json": from("1.0.0", (p) => {
         p.version = "1.0.5";
       }),
     },
@@ -123,16 +148,16 @@ export const setCases: SetCase[] = [
     name: "two new versions in one change",
     base: published,
     head: {
-      "reference/pack-1.1.2.json": next("1.1.2", "Second"),
-      "reference/pack-1.1.3.json": next("1.1.3", "Third"),
+      "sample-pack/pack-1.1.2.json": next("1.1.2", "Second"),
+      "sample-pack/pack-1.1.3.json": next("1.1.3", "Third"),
     },
   },
   {
     name: "the second of two new versions reuses the first's changelog",
     base: published,
     head: {
-      "reference/pack-1.1.2.json": next("1.1.2", "Same"),
-      "reference/pack-1.1.3.json": next("1.1.3", "Same"),
+      "sample-pack/pack-1.1.2.json": next("1.1.2", "Same"),
+      "sample-pack/pack-1.1.3.json": next("1.1.3", "Same"),
     },
   },
 ];

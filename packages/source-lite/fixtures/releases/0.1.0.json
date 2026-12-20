@@ -1,0 +1,76 @@
+{
+  "schema": "tamma.lite-release.v1",
+  "gateway": "0.1.0",
+  "engine": 1,
+  "packs": [
+    {
+      "pack_id": "sample-pack",
+      "version": "1.0.0",
+      "playbooks": [
+        {
+          "flow_id": "paper-plane",
+          "flow_version": "1.0.0",
+          "requires": {
+            "engine": ">=1",
+            "gateway": ">=0.1.0"
+          }
+        },
+        {
+          "flow_id": "quick-card",
+          "flow_version": "1.0.0",
+          "requires": {
+            "engine": ">=1",
+            "gateway": ">=0.1.0"
+          }
+        },
+        {
+          "flow_id": "many-planes",
+          "flow_version": "1.0.0",
+          "requires": {
+            "engine": ">=1",
+            "gateway": ">=0.1.0"
+          }
+        },
+        {
+          "flow_id": "one-fold",
+          "flow_version": "1.0.0",
+          "requires": {
+            "engine": ">=1",
+            "gateway": ">=0.1.0"
+          }
+        },
+        {
+          "flow_id": "nested-boxes",
+          "flow_version": "1.0.0",
+          "requires": {
+            "engine": ">=1",
+            "gateway": ">=0.1.0"
+          }
+        }
+      ]
+    },
+    {
+      "pack_id": "sample-pack",
+      "version": "1.1.0",
+      "playbooks": [
+        {
+          "flow_id": "paper-plane",
+          "flow_version": "1.1.0",
+          "requires": {
+            "engine": ">=1",
+            "gateway": ">=0.1.0"
+          }
+        },
+        {
+          "flow_id": "quick-card",
+          "flow_version": "1.1.0",
+          "requires": {
+            "engine": ">=1",
+            "gateway": ">=0.1.0"
+          }
+        }
+      ]
+    }
+  ],
+  "note": "A sample manifest for tests."
+}
