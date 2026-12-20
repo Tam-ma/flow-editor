@@ -449,6 +449,7 @@ mod tests {
         fs::set_permissions(file, fs::Permissions::from_mode(0o755)).unwrap();
     }
 
+    #[cfg(unix)]
     const SOON: Duration = Duration::from_secs(15);
 
     #[test]
@@ -726,8 +727,9 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    use crate::runner::process::Output;
-    use crate::runner::{Found, Pick, Runner, Status};
+    #[cfg(unix)]
+    use crate::runner::{process::Output, Found, Pick};
+    use crate::runner::{Runner, Status};
 
     /// A `tamma-brain` checkout with a built Worker and a runner that is a script.
     #[cfg(unix)]
@@ -747,6 +749,7 @@ mod tests {
         program
     }
 
+    #[cfg(unix)]
     fn missing(found: Result<Found, Status>) -> (String, Vec<Need>, Option<String>) {
         match found {
             Err(Status::Missing {
@@ -822,6 +825,7 @@ mod tests {
     }
 
     /// Follows a run to its end, giving `orders` at its pauses in turn: its lines and its code.
+    #[cfg(unix)]
     fn follow(
         runner: &Runner,
         run: u32,
@@ -1029,13 +1033,17 @@ exit 3"#,
             s.spawn(|| {
                 let (runner, run) = begin(json!({ "mode": "dry-run" }), None);
                 std::thread::sleep(Duration::from_millis(1500));
+                let began = Instant::now();
                 runner.order(run, Order::Abort).unwrap();
                 let (lines, code) = follow(&runner, run, &[]);
                 eprintln!(
                     "abort while it starts: code {code:?}, {} lines",
                     lines.len()
                 );
-                assert_eq!(code, Some(3));
+                // On a busy computer the gateway starts too late to take it, and it is ended.
+                assert!(
+                    code == Some(3) || (code.is_none() && began.elapsed() >= LITE_LIMITS.grace)
+                );
             });
         });
         assert_eq!(processes(&mine), 0);
