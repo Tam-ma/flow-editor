@@ -135,6 +135,10 @@ jobs:
           }
           if (-not (Test-Path $env:FLOW_EDITOR_READY_FILE)) { throw 'the app window never finished loading' }
           Stop-Process -Id $app.Id -Force
+          # Stopped by force, the app leaves its WebView2 helpers to end by themselves: they are
+          # waited for, as a person who closes it would, before the uninstall is checked.
+          Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Wait-Process -Timeout 20 -ErrorAction SilentlyContinue
+          Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 
       - name: uninstall it, and check nothing is left (Windows)
         if: runner.os == 'Windows'
