@@ -87,8 +87,11 @@ describe("publishing a draft", () => {
           ],
         },
       ],
-      // These flows have no Desktop checkout to judge them with.
-      reference: [],
+      // These flows have no Desktop checkout: the editor's own copies, as the checks used.
+      reference: [
+        [`bundled/${DESKTOP_CONTRACT_FILES.schemaV1}`, expect.any(String)],
+        [`bundled/${DESKTOP_CONTRACT_FILES.catalog}`, expect.any(String)],
+      ],
     });
     const plan = screen.getByTestId("plan").textContent;
     for (const s of [
