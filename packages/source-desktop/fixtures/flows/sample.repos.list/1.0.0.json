@@ -1,0 +1,54 @@
+{
+  "id": "sample.repos.list",
+  "version": "1.0.0",
+  "requires": {
+    "engine": ">=1"
+  },
+  "title": "List the sample repositories",
+  "description": "A made-up flow for tests and for trying the editor: three actions in order.",
+  "triggers": {
+    "person-request": {},
+    "project-opened": {
+      "skip_if_completed_within_secs": 60,
+      "outcomes": [
+        "changed",
+        "unchanged"
+      ]
+    }
+  },
+  "stages": [
+    {
+      "kind": "action",
+      "stage_id": "scan",
+      "action": "repos.find",
+      "params": {
+        "roots": [
+          "."
+        ],
+        "max_depth": 1,
+        "skip": [
+          "tmp",
+          "cache"
+        ],
+        "skip_case": "platform",
+        "descend_into_repos": false,
+        "max_entries": 500,
+        "deadline_ms": 750
+      }
+    },
+    {
+      "kind": "action",
+      "stage_id": "note",
+      "action": "repos.record",
+      "params": {
+        "on_gone": "mark_missing"
+      }
+    },
+    {
+      "kind": "action",
+      "stage_id": "share",
+      "action": "repos.report",
+      "params": {}
+    }
+  ]
+}

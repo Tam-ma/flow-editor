@@ -5,6 +5,7 @@ import {
   HostError,
   type HostErrorKind,
   type ImportedFile,
+  type Panels,
   type Settings,
   type WriteMode,
 } from "@flow-editor/ui";
@@ -21,7 +22,14 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
   }
 }
 
-const settingsOf = (s: Partial<Settings> | null): Settings => ({ checkouts: s?.checkouts ?? {} });
+/** The settings file as the views read it; a person may have edited it. */
+const settingsOf = (s: Partial<Settings> | null): Settings => ({
+  checkouts: s?.checkouts ?? {},
+  panels: {
+    sidebar: s?.panels?.sidebar !== false,
+    inspector: s?.panels?.inspector !== false,
+  },
+});
 
 /** The host inside the app: every call is a Rust command (src-tauri/src/lib.rs). */
 export class TauriHost implements Host {
@@ -42,6 +50,10 @@ export class TauriHost implements Host {
 
   async setCheckout(source: SourceId, folder: string): Promise<Settings> {
     return settingsOf(await call<Partial<Settings> | null>("set_checkout", { source, folder }));
+  }
+
+  savePanels(panels: Panels): Promise<void> {
+    return call("save_panels", { panels });
   }
 
   readContract(source: SourceId): Promise<ContractFile[]> {

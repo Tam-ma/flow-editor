@@ -1,0 +1,447 @@
+import { expect, type Locator, type Page, test } from "@playwright/test";
+import { crowded, long, openFlow, seed, stages, wordy } from "./flows.ts";
+
+const CONDITION = "steps.scan.output.count > 0";
+
+async function openSplit(page: Page, id = "sample.review") {
+  await page.goto("/");
+  await page.getByTestId("engine").selectOption("2");
+  await page.getByTestId(`flow-${id}`).click();
+  await expect(page.getByTestId("flow-id")).toHaveText(id);
+  await page.getByTestId("tab-split").click();
+  await expect(page.getByTestId("node-scan")).toBeVisible();
+}
+
+/** What the graph shows, measured on screen. */
+async function measure(page: Page) {
+  return page.evaluate(() => {
+    const box = (e: Element) => {
+      const r = e.getBoundingClientRect();
+      return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+    };
+    const all = (q: string) => [...document.querySelectorAll<HTMLElement>(q)];
+    /** The words themselves, not the box they are in. */
+    const words = (e: HTMLElement) => {
+      const r = document.createRange();
+      r.selectNodeContents(e);
+      const w = r.getBoundingClientRect();
+      const c = e.getBoundingClientRect();
+      return {
+        left: Math.max(w.left, c.left),
+        top: w.top,
+        right: Math.min(w.right, c.right),
+        bottom: w.bottom,
+      };
+    };
+    const px = (e: HTMLElement) =>
+      (Number.parseFloat(getComputedStyle(e).fontSize) * e.getBoundingClientRect().height) /
+      e.offsetHeight;
+    const text = (e: HTMLElement) => ({
+      name: e.textContent ?? "",
+      step: e.closest<HTMLElement>("[data-testid^=node-]")?.dataset.testid ?? "",
+      tab: e.tabIndex,
+      cut: e.scrollWidth > e.clientWidth + 1 || /…$/.test(e.textContent ?? ""),
+      px: px(e),
+      ...box(e),
+    });
+    return {
+      pane: box(document.querySelector("[data-testid=graph]")!),
+      controls: box(document.querySelector("[data-testid=zoom-controls]")!),
+      nodes: all("[data-testid=graph] [data-testid^=node-]").map((e) => ({
+        name: e.dataset.testid ?? "",
+        ...box(e),
+      })),
+      labels: all(".port-label, .route-label").map(text),
+      spill: all(".port-label, .route-label")
+        .filter((e) => e.scrollWidth > e.clientWidth + 1)
+        .map((e) => e.textContent),
+      titles: all(".step-id")
+        .filter((e) => e.textContent)
+        .map((e) => ({ ...text(e), ...words(e) })),
+      subs: all(".step-sub").map((e) => ({ ...text(e), ...words(e) })),
+      view: document.querySelector<HTMLElement>(".react-flow__viewport")!.style.transform,
+    };
+  });
+}
+
+type Measured = Awaited<ReturnType<typeof measure>>;
+type Box = Measured["pane"];
+const meet = (a: Box, b: Box) =>
+  a.left < b.right - 0.5 &&
+  b.left < a.right - 0.5 &&
+  a.top < b.bottom - 0.5 &&
+  b.top < a.bottom - 0.5;
+
+function expectWhole(m: Measured) {
+  expect(m.nodes).toHaveLength(10);
+  for (const n of m.nodes) {
+    expect(n.left, `${n.name} left`).toBeGreaterThanOrEqual(m.pane.left);
+    expect(n.top, `${n.name} top`).toBeGreaterThanOrEqual(m.pane.top);
+    expect(n.right, `${n.name} right`).toBeLessThanOrEqual(m.pane.right);
+    expect(n.bottom, `${n.name} bottom`).toBeLessThanOrEqual(m.pane.bottom);
+    expect(meet(n, m.controls), `${n.name} under the controls`).toBe(false);
+  }
+}
+
+/** Every word is readable, on one step or route only, and cut words are stops for the keyboard. */
+function expectClear(m: Measured) {
+  const wrong: string[] = m.spill.map((t) => `${t} is wider than its label`);
+  const steps = new Map(m.nodes.map((n) => [n.name, n]));
+  for (const t of m.titles) {
+    const n = steps.get(t.step)!;
+    if (t.px < 10.9) wrong.push(`${t.name} is ${t.px} px`);
+    if (t.top < n.top - 0.5 || t.bottom > n.bottom + 0.5) wrong.push(`${t.name} leaves its step`);
+  }
+  for (const [i, a] of m.labels.entries()) {
+    if (a.px < 9.4) wrong.push(`${a.name} is ${a.px} px`);
+    if (a.tab !== (a.cut ? 0 : -1)) wrong.push(`${a.name} has tab index ${a.tab}`);
+    for (const b of [...m.labels.slice(i + 1), ...m.titles, ...m.subs]) {
+      if (meet(a, b)) wrong.push(`${a.name} is on ${b.name}`);
+    }
+  }
+  // One check for all: there are thousands of pairs.
+  expect(wrong).toEqual([]);
+}
+
+/** Drags from a port of `pick` to the top of a step. */
+async function drag(page: Page, handle: string, to: string) {
+  const a = await page
+    .locator(`[data-testid="node-pick"] [data-handleid="${handle}"]`)
+    .boundingBox();
+  const b = await page.locator(`[data-testid="node-${to}"] .in-handle`).boundingBox();
+  if (!a || !b) throw new Error("no boxes");
+  await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 12 });
+  await page.mouse.up();
+}
+
+/** Puts the focus on an element as the Tab key does. */
+async function tabTo(page: Page, to: Locator) {
+  await to.focus();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
+  await expect(to).toBeFocused();
+}
+
+/** The measurements once the graph has settled in its pane. */
+async function settled(page: Page): Promise<Measured> {
+  let last = "";
+  await expect
+    .poll(
+      async () => {
+        const now = JSON.stringify(await measure(page));
+        const same = now === last;
+        last = now;
+        return same;
+      },
+      { intervals: [60] },
+    )
+    .toBe(true);
+  return JSON.parse(last);
+}
+
+for (const viewport of [
+  { width: 1100, height: 680 },
+  { width: 1280, height: 800 },
+  { width: 1440, height: 900 },
+]) {
+  test.describe(`split view at ${viewport.width}×${viewport.height}`, () => {
+    test.use({ viewport });
+
+    test("opens with the whole flow in the pane, clear of the controls", async ({ page }) => {
+      await openSplit(page);
+      expectWhole(await settled(page));
+    });
+
+    test("keeps its text readable, and no label on another or on a step's text", async ({
+      page,
+    }) => {
+      await openSplit(page);
+      let seen = 0;
+      for (const [button, times] of [
+        ["Zoom out", 4],
+        ["Fit view", 1],
+        ["Zoom in", 4],
+      ] as const) {
+        for (let i = 0; i < times; i++) {
+          if (button !== "Zoom out" || i) await page.getByRole("button", { name: button }).click();
+          const m = await settled(page);
+          seen += m.labels.length;
+          expectClear(m);
+        }
+      }
+      expect(seen).toBeGreaterThan(20);
+    });
+
+    test("keeps a flow of 28 steps readable, or names its steps on hover and focus", async ({
+      page,
+    }) => {
+      await seed(page, long);
+      await openFlow(page, long.id);
+      for (const tab of ["graph", "split"]) {
+        await page.getByTestId(`tab-${tab}`).click();
+        const m = await settled(page);
+        expect(m.nodes).toHaveLength(28);
+        expectClear(m);
+        const step = page.getByTestId("node-step_04");
+        const tip = page.getByRole("tooltip");
+        if (!m.titles.some((t) => t.step === "node-step_04" && !t.cut)) {
+          await step.hover();
+          await expect(tip).toContainText("Choose how to go on after 3");
+          await page.mouse.move(2, 2);
+          await expect(tip).toHaveCount(0);
+          await tabTo(page, step.getByRole("button", { name: /Choose how to go on after 3/ }));
+          await expect(tip).toContainText("Choose how to go on after 3");
+          await page.keyboard.press("Enter");
+          await expect(page.getByLabel("Id", { exact: true })).toHaveValue("step_04");
+          await page.keyboard.press("Escape");
+        }
+        for (let i = 0; i < 8; i++) {
+          await page.getByRole("button", { name: "Zoom in" }).click();
+          expectClear(await settled(page));
+        }
+        await page.getByRole("button", { name: "Fit view" }).click();
+      }
+    });
+
+    test("a crowded branch routes the case that was dragged, or none", async ({ page }) => {
+      await seed(page, crowded);
+      await openFlow(page, crowded.id);
+      for (const tab of ["split", "graph"]) {
+        await page.getByTestId(`tab-${tab}`).click();
+        await page.getByRole("button", { name: "Fit view" }).click();
+        await settled(page);
+        for (const zoomIn of [0, 3]) {
+          for (let i = 0; i < zoomIn; i++)
+            await page.getByRole("button", { name: "Zoom in" }).click();
+          await settled(page);
+          const wrong = await page.evaluate(() => {
+            const all = [
+              ...document.querySelectorAll<HTMLElement>('[data-testid="node-pick"] .out-handle'),
+            ];
+            const xs = all.map((h) => h.getBoundingClientRect().x).sort((a, b) => a - b);
+            const near = Math.min(...xs.slice(1).map((x, i) => x - xs[i]!));
+            return (
+              all
+                .flatMap((h) => {
+                  const r = h.getBoundingClientRect();
+                  const at = (dx: number) =>
+                    document
+                      .elementFromPoint(r.left + r.width / 2 + dx, r.top + r.height / 2)
+                      ?.closest<HTMLElement>(".port")
+                      ?.querySelector<HTMLElement>(".out-handle")?.dataset.handleid;
+                  // Almost halfway to the next port, where a port is large enough to press.
+                  const edge = h.classList.contains("connectable") ? near / 2 - 1 : 0;
+                  return [-edge, 0, edge].map((dx) => [h.dataset.handleid, at(dx)]);
+                })
+                // A port that the pane cuts off has nothing to press.
+                .filter(([own, got]) => got !== undefined && own !== got)
+            );
+          });
+          expect(wrong, `${tab}, zoomed in ${zoomIn} times`).toEqual([]);
+        }
+        await page.getByRole("button", { name: "Fit view" }).click();
+        await settled(page);
+        const isOpen = () =>
+          page
+            .locator('[data-testid="node-pick"] [data-handleid="case:0"]')
+            .evaluate((h) => h.classList.contains("connectable"));
+        let open = await isOpen();
+        if (tab === "graph" && !open) {
+          // The smallest window: zooming in gives the ports their room.
+          await page.getByRole("button", { name: "Zoom in" }).click();
+          await page.getByTestId("step-item-pick").click();
+          await settled(page);
+          open = await isOpen();
+          expect(open).toBe(true);
+        }
+        const gotos = (doc: unknown) =>
+          (doc as { cases: { goto: string }[] }).cases.map((c) => c.goto);
+        const before = gotos(crowded.stages[0]);
+        await drag(page, "case:0", "odd");
+        expect(gotos((await stages(page))[0])).toEqual(open ? ["odd", ...before.slice(1)] : before);
+      }
+    });
+
+    test("fits again when a panel closes, unless the person moved the graph", async ({ page }) => {
+      await openSplit(page);
+      const before = await settled(page);
+      await page.getByRole("button", { name: "Hide the inspector" }).click();
+      await page.keyboard.press("ControlOrMeta+b");
+      await expect(page.getByTestId("sidebar")).toBeHidden();
+      const wide = await settled(page);
+      expectWhole(wide);
+      expect(wide.view).not.toBe(before.view);
+
+      await page.getByRole("button", { name: "Zoom in" }).click();
+      const zoomed = await settled(page);
+      expect(zoomed.view).not.toBe(wide.view);
+      await page.keyboard.press("ControlOrMeta+b");
+      await expect(page.getByTestId("sidebar")).toBeVisible();
+      expect((await settled(page)).view).toBe(zoomed.view);
+
+      await page.getByRole("button", { name: "Fit view" }).click();
+      expectWhole(await settled(page));
+    });
+  });
+}
+
+test("a panned graph stays where it was put when the pane changes", async ({ page }) => {
+  await openSplit(page);
+  const fitted = await settled(page);
+  const pane = (await page.locator(".react-flow__pane").boundingBox())!;
+  await page.mouse.move(pane.x + 6, pane.y + pane.height - 6);
+  await page.mouse.down();
+  await page.mouse.move(pane.x + 46, pane.y + pane.height - 36, { steps: 4 });
+  await page.mouse.up();
+  const panned = await settled(page);
+  const [was, is] = [fitted, panned].map((m) => m.nodes.find((n) => n.name === "node-scan")!);
+  expect(is!.left - was!.left).toBeCloseTo(40, 0);
+  expect(is!.top - was!.top).toBeCloseTo(-30, 0);
+  await page.getByRole("button", { name: "Hide the inspector" }).click();
+  expect((await settled(page)).view).toBe(panned.view);
+});
+
+test("a step picked in the list stays in sight when the pane changes", async ({ page }) => {
+  await openSplit(page);
+  await settled(page);
+  for (let i = 0; i < 5; i++) await page.getByRole("button", { name: "Zoom in" }).click();
+  await page.getByTestId("step-item-rejected").click();
+  const inSight = async () => {
+    const m = await settled(page);
+    const n = m.nodes.find((x) => x.name === "node-rejected")!;
+    expect(n.left).toBeGreaterThanOrEqual(m.pane.left);
+    expect(n.top).toBeGreaterThanOrEqual(m.pane.top);
+    expect(n.right).toBeLessThanOrEqual(m.pane.right);
+    expect(n.bottom).toBeLessThanOrEqual(m.pane.bottom);
+    return m;
+  };
+  const picked = await inSight();
+  await page.getByRole("button", { name: "Hide the inspector" }).click();
+  expect((await inSight()).view).toBe(picked.view);
+  await page.getByRole("button", { name: "Show the inspector" }).click();
+  await inSight();
+  await page.setViewportSize({ width: 1200, height: 680 });
+  await inSight();
+
+  // Moved away from on purpose, it does not come back by itself.
+  const pane = (await page.locator(".react-flow__pane").boundingBox())!;
+  await page.mouse.move(pane.x + 6, pane.y + 6);
+  await page.mouse.down();
+  await page.mouse.move(pane.x + 6, pane.y + pane.height - 6, { steps: 4 });
+  await page.mouse.up();
+  const away = await settled(page);
+  expect(away.view).not.toBe(picked.view);
+  await page.getByRole("button", { name: "Hide the inspector" }).click();
+  expect((await settled(page)).view).toBe(away.view);
+});
+
+test("a refused route says why with both side panels closed", async ({ page }) => {
+  await seed(page, wordy);
+  await openFlow(page, wordy.id);
+  await page.getByTestId("node-again").click();
+  await page.getByRole("button", { name: "Hide the inspector" }).click();
+  await page.getByRole("button", { name: "Hide the sidebar" }).click();
+  await settled(page);
+  const a = (await page
+    .locator('[data-testid="node-again"] [data-handleid="body"]')
+    .boundingBox())!;
+  const b = (await page.locator('[data-testid="node-end"] .in-handle').boundingBox())!;
+  await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 12 });
+  await page.mouse.up();
+  await expect(page.getByRole("alert")).toContainText("loop body cannot end the flow");
+  await expect(page.getByRole("alert")).toBeInViewport({ ratio: 1 });
+});
+
+for (const height of [680, 800]) {
+  test(`wide letters fit their labels, and a very long tip stays in a ${height} px window`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: height === 680 ? 1100 : 1280, height });
+    await seed(page, wordy);
+    await openFlow(page, wordy.id);
+    await page.getByTestId("tab-split").click();
+    for (let i = 0; i < 3; i++) {
+      expectClear(await settled(page));
+      await page.getByRole("button", { name: "Zoom in" }).click();
+    }
+    await page.getByRole("button", { name: "Fit view" }).click();
+    await settled(page);
+    const port = page.getByRole("button", { name: /^choose: steps\.scan/ });
+    await tabTo(page, port);
+    const tip = page.getByRole("tooltip");
+    await expect(tip).toContainText("== 59");
+    const box = (await tip.boundingBox())!;
+    const { width } = page.viewportSize()!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    expect(box.y + box.height).toBeLessThanOrEqual(height);
+    // What does not fit can be scrolled to from the keyboard.
+    const over = await tip.evaluate((e) => e.scrollHeight - e.clientHeight);
+    if (over > 1) {
+      for (let i = 0; i < 40; i++) await page.keyboard.press("ArrowDown");
+      expect(await tip.evaluate((e) => e.scrollTop)).toBeGreaterThanOrEqual(over - 1);
+    }
+  });
+}
+
+test("the keyboard reaches a condition where only names fit", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openSplit(page);
+  await settled(page);
+  await expect(page.getByTestId("node-any")).toHaveClass(/\bname\b/);
+  await tabTo(page, page.getByRole("button", { name: `any: ${CONDITION}` }));
+  await expect(page.getByRole("tooltip")).toContainText(CONDITION);
+});
+
+test("the tip belongs to what is hovered, then to what has the focus", async ({ page }) => {
+  await openSplit(page);
+  await settled(page);
+  const tip = page.getByRole("tooltip");
+  const described = page.locator('[aria-describedby="graph-tip"]');
+  await expect(described).toHaveCount(0);
+  await tabTo(page, page.getByRole("button", { name: `any: ${CONDITION}` }));
+  await expect(tip).toContainText(CONDITION);
+  await expect(described).toHaveCount(1);
+  await page.locator('[data-testid="node-ask"] [data-handleid="approved"]').hover();
+  await expect(tip).toContainText("approved");
+  await expect(described).toHaveCount(1);
+  await page.mouse.move(2, 2);
+  await expect(tip).toContainText(CONDITION);
+  await expect(described).toHaveCount(1);
+  await expect(described).toHaveAccessibleName(`any: ${CONDITION}`);
+  await page.keyboard.press("Escape");
+  await expect(tip).toHaveCount(0);
+  await expect(described).toHaveCount(0);
+});
+
+test("a long condition is whole on hover, on keyboard focus and in the inspector", async ({
+  page,
+}) => {
+  await openSplit(page);
+  await settled(page);
+  const tip = page.getByRole("tooltip");
+  await expect(tip).toHaveCount(0);
+  await page.locator('[data-testid="node-any"] [data-handleid="case:0"]').hover();
+  await expect(tip).toContainText(CONDITION);
+  await page.mouse.move(2, 2);
+  await expect(tip).toHaveCount(0);
+
+  const port = page.getByRole("button", { name: `any: ${CONDITION}` });
+  await tabTo(page, port);
+  await expect(tip).toContainText(CONDITION);
+  await page.keyboard.press("Escape");
+  await expect(tip).toHaveCount(0);
+
+  await port.press("Enter");
+  const when = page.getByLabel("case 1 when");
+  await expect(when).toHaveValue(CONDITION);
+  const cut = await when.evaluate(
+    (e) => e.scrollWidth > e.clientWidth || e.scrollHeight > e.clientHeight,
+  );
+  expect(cut).toBe(false);
+});

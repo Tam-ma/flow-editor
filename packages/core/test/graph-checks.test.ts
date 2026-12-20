@@ -7,8 +7,8 @@ const codes = (issues: { code: string }[]) => issues.map((i) => i.code).sort();
 describe("checkGraph", () => {
   it("accepts a linear flow ending in an action with outcomes", () => {
     const g = graph(
-      [node("find"), node("report", { action: "repos.report" })],
-      [next("find", "report"), next("report", END)],
+      [node("scan"), node("share", { action: "repos.report" })],
+      [next("scan", "share"), next("share", END)],
     );
     expect(checkGraph(g, { catalog })).toEqual([]);
   });

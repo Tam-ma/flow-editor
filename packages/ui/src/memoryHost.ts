@@ -5,6 +5,7 @@ import {
   type Host,
   HostError,
   type ImportedFile,
+  type Panels,
   type Settings,
   type WriteMode,
 } from "./host.ts";
@@ -41,6 +42,7 @@ export type MemoryOp =
   | "loadSettings"
   | "checkCheckout"
   | "setCheckout"
+  | "savePanels"
   | "readContract"
   | "listFlows"
   | "flowPath"
@@ -182,6 +184,12 @@ export class MemoryHost implements Host {
       };
       this.roots.set(source, root);
       return structuredClone(this.settings);
+    });
+  }
+
+  savePanels(panels: Panels): Promise<void> {
+    return this.run("savePanels", () => {
+      this.settings = { ...this.settings, panels: { ...panels } };
     });
   }
 
