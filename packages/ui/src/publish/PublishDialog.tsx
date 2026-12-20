@@ -1,9 +1,9 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { trapTab } from "../focus.ts";
 import { failure, type Host } from "../host.ts";
-import { type Choice, type PublishSource, useChoices } from "./candidates.ts";
+import { type Choice, useChoices } from "./candidates.ts";
 import type { OtherPull, PublishFailure, PublishInfo, PublishPlan, PublishStep } from "./host.ts";
-import { LeftBehind } from "./LeftBehind.tsx";
+import { LeftBehind, type WithCallers } from "./LeftBehind.tsx";
 import { ProgressView } from "./ProgressView.tsx";
 import type { PublishedVersion } from "./progress.ts";
 import { summaryOf } from "./rules.ts";
@@ -44,7 +44,7 @@ export function publishLabel(job: PublishJob | null, published: boolean, left: b
 
 /** The version that is open in the editor. */
 export interface PublishTarget {
-  from: PublishSource;
+  from: WithCallers;
   open: PublishedVersion & { published: boolean };
 }
 
@@ -242,7 +242,7 @@ const keyOf = (c: Choice) => c.file;
 function Draft(props: {
   host: Host;
   session: PublishSession;
-  from: PublishSource;
+  from: WithCallers;
   open: PublishedVersion;
   onClose: () => void;
 }) {

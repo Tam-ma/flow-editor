@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { type FlowEntry, type FlowVersionFile, failure, type Listing } from "../host.ts";
 import type { SourceContract, SourceDef } from "../sources.ts";
-import { type OpenText, type Reader, readVersions } from "../versions/read.ts";
+import { type Reader, readVersions } from "../versions/read.ts";
 import { type Candidate, type PublishRules, rulesOf } from "./rules.ts";
 
 /** A version that is not published, as the dialog lists it. */
@@ -21,12 +21,8 @@ export interface PublishSource {
   contract: SourceContract;
   listing: Listing;
   reader: Reader;
-  /** The texts of every source that are open and not saved. */
-  drafts: readonly OpenText[];
   /** Whether the file, by its path, is open with changes that are not saved. */
   unsaved(path: string): boolean;
-  /** Lists the flows again, after one was saved here. */
-  onSaved(): void;
 }
 
 async function read(

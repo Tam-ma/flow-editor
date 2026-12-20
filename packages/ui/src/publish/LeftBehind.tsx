@@ -2,9 +2,17 @@ import { callersOf, leftBehind, widen } from "@flow-editor/core";
 import { useState } from "react";
 import { failure, type Host } from "../host.ts";
 import { sourceOf } from "../sources.ts";
-import { useKnownFlows } from "../versions/read.ts";
+import { type OpenText, useKnownFlows } from "../versions/read.ts";
 import { blockedWhy, type Group, groupsOf, updatedCaller } from "../versions/update.ts";
 import type { Choice, PublishSource } from "./candidates.ts";
+
+/** What the callers are looked for in, and saved to. */
+export interface WithCallers extends PublishSource {
+  /** The texts of every source that are open and not saved. */
+  drafts: readonly OpenText[];
+  /** Lists the flows again, after one was saved here. */
+  onSaved(): void;
+}
 
 /**
  * The flows that would not get a version that is to be published, each with a way to send it along:
@@ -12,7 +20,7 @@ import type { Choice, PublishSource } from "./candidates.ts";
  */
 export function LeftBehind(props: {
   host: Host;
-  from: PublishSource;
+  from: WithCallers;
   chosen: readonly Choice[];
   /** Takes a file along that was saved here. */
   onMade: (file: string) => void;
