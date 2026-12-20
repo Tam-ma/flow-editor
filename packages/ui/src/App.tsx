@@ -38,7 +38,7 @@ import {
 } from "./host.ts";
 import { isShortcut } from "./keys.ts";
 import { PublishDialog, publishLabel } from "./publish/PublishDialog.tsx";
-import { PublishSession, usePublishJob } from "./publish/session.ts";
+import { PublishSession, useLeft, usePublishJob } from "./publish/session.ts";
 import { RunMarksContext, SimulatedBadge } from "./run/marks.tsx";
 import { RunPanel, runsAs } from "./run/RunPanel.tsx";
 import { RunSession } from "./run/session.ts";
@@ -363,6 +363,8 @@ export function App(props: {
 
   const [publisher] = useState(() => new PublishSession(host.publisher));
   const publishJob = usePublishJob(publisher);
+  const unfinished = useLeft(publisher).length > 0;
+  useEffect(() => void publisher.lookForLeft(), [publisher]);
   const [publishing, setPublishing] = useState(false);
   const asking = question !== null || dupOpen || publishing;
   useFocusBack(asking, "main");
@@ -1301,6 +1303,7 @@ export function App(props: {
             folder: entry.folder,
             id: open.flowId,
             version: open.version,
+            file: entry.versions.find((v) => v.version === open.version)?.file ?? "",
             published: state.published === true,
           },
         }
@@ -1361,8 +1364,10 @@ export function App(props: {
           onImport={() => void doImport()}
           onExport={() => void doExport()}
           onDuplicate={() => setDupOpen(true)}
-          {...(toPublish || publishJob ? { onPublish: () => setPublishing(true) } : {})}
-          publishLabel={publishLabel(publishJob, toPublish?.open.published ?? false)}
+          {...(toPublish || publishJob || unfinished
+            ? { onPublish: () => setPublishing(true) }
+            : {})}
+          publishLabel={publishLabel(publishJob, toPublish?.open.published ?? false, unfinished)}
           canImport={!!checkout && !switching}
           engines={engines}
           engine={engine}

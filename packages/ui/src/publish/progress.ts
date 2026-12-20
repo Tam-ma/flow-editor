@@ -2,6 +2,7 @@
  * What became of published versions, read from GitHub's answers. What cannot be told is
  * `unknown`, with the reason: nothing here is a guess.
  */
+import { compareSemver } from "../host.ts";
 import type { DeployAnswer } from "./host.ts";
 
 /** The product that each folder of `flows.json` is deployed to, as the environments name it. */
@@ -27,7 +28,12 @@ export interface PublishedVersion {
   folder: string;
   id: string;
   version: string;
+  /** Its path in the flows repository. */
+  file: string;
 }
+
+/** The deploy runs that were asked for, each by the commit of `main` it deployed. */
+export type Deploys = ReadonlyMap<string, DeployAnswer>;
 
 export interface PullStatus {
   number: number;
@@ -41,18 +47,19 @@ export interface PullStatus {
   blocked: string | null;
   /** The commit of `main` it became. */
   commit: string | null;
+  mergedAt: string | null;
+  files: string[];
 }
 
 /** Where a version is in one channel of its product. */
 export type Where =
   /** It is the one in use. */
   | { at: "active" }
-  /** The product has it not yet, and a deploy is on its way. */
-  | { at: "deploying"; why: string }
-  | { at: "failed"; why: string }
-  /** Not merged, left out, or nothing deployed. */
-  | { at: "not-there"; why: string }
-  | { at: "unknown"; why: string };
+  /**
+   * `deploying`: the product has it not yet, and a deploy is on its way. `not-there`: not merged,
+   * left out, or replaced. `run` is the deploy run that says so.
+   */
+  | { at: "deploying" | "failed" | "not-there" | "unknown"; why: string; run?: number };
 
 export interface ChannelStatus {
   channel: Channel;
@@ -72,8 +79,8 @@ export interface PublishProgress {
   /** Null when the repository has no pull request of that branch. */
   pull: PullStatus | null;
   versions: VersionProgress[];
-  /** The deploy run's page. */
-  run: string | null;
+  /** The open pull requests, with their files. */
+  others: PullStatus[];
   /** Nothing more will change by itself. */
   settled: boolean;
 }
@@ -97,8 +104,10 @@ function unpack(v: unknown): Json | undefined {
   return obj(value);
 }
 
-export function readPull(answer: unknown): PullStatus | null {
-  const p = obj(list(obj(obj(answer)?.pullRequests)?.nodes)[0]);
+const nodes = (v: unknown): unknown[] => list(obj(v)?.nodes);
+
+function readPull(node: unknown): PullStatus | null {
+  const p = obj(node);
   const number = p?.number;
   if (!p || typeof number !== "number") return null;
   const state = str(p.state);
@@ -135,12 +144,49 @@ export function readPull(answer: unknown): PullStatus | null {
           ? "main has moved: update the branch"
           : null,
     commit: str(obj(p.mergeCommit)?.oid) ?? null,
+    mergedAt: str(p.mergedAt) ?? null,
+    files: nodes(p.files).flatMap((f) => str(obj(f)?.path) ?? []),
   };
 }
+
+/** What a version's file came to `main` with, or is to come with. */
+interface Origin {
+  /** Null when there is none with the file. */
+  pull: PullStatus | null;
+  /** The commit of `main` with it. */
+  commit: string | null;
+}
+
+/**
+ * The commit that put the file on `main` counts most, then an open pull request with the file, and
+ * last the one of the version's own branch, when it has the file.
+ */
+function originOf(answer: unknown, file: string): Origin {
+  const a = obj(answer);
+  const there = obj(nodes(obj(a?.main)?.history)[0]);
+  const on = str(there?.oid);
+  if (on !== undefined) {
+    const pull = readPull(nodes(there?.associatedPullRequests)[0]);
+    return pull?.state === "merged"
+      ? { pull, commit: pull.commit ?? on }
+      : { pull: null, commit: on };
+  }
+  const has = (p: PullStatus | null) => p?.files.includes(file) ?? false;
+  const own = readPull(nodes(a?.pullRequests)[0]);
+  const pull =
+    [own, ...openOnes(a)].find((p) => has(p) && p?.state !== "closed") ?? (has(own) ? own : null);
+  return { pull, commit: pull?.commit ?? null };
+}
+
+const openOnes = (answer: unknown): PullStatus[] =>
+  nodes(obj(answer)?.open).flatMap((n) => readPull(n) ?? []);
 
 /** One deploy to a channel. */
 interface Attempt {
   at: string;
+  /** The commit it deployed, and the run that did. */
+  commit: string | undefined;
+  run: string;
   state: "done" | "running" | "failed";
   /** The versions in use after it, by flow id; undefined when its record cannot be read. */
   active: Json | undefined;
@@ -158,6 +204,8 @@ function readAttempts(answer: unknown, product: string, channel: Channel) {
       payload?.schema === DEPLOYMENT && payload.target === product && payload.channel === channel;
     return {
       at: str(node?.createdAt) ?? "",
+      commit: str(node?.commitOid),
+      run: `${payload?.run_id}/${payload?.run_attempt}`,
       state:
         state === "SUCCESS"
           ? "done"
@@ -199,68 +247,152 @@ function activeOf(
     : { why: "the record of the last deploy cannot be read" };
 }
 
+/** What names a run, and each time it was run: one that is run again says something new. */
+export const runKey = (run: DeployAnswer["run"]) => `${run?.id}/${run?.run_attempt}`;
+
+type Run = NonNullable<DeployAnswer["run"]>;
+const ended = (run: Run) => run.status === "completed";
+
 /** What the gateway does after a deploy, which is why a run of Lite takes longer. */
 const waits = (product: string) =>
   product === "lite" ? ", which ends once the gateway has read the new versions" : "";
+
+/** The newest deploy that worked, when it left the version in use. */
+function newestWith(attempts: ReturnType<typeof readAttempts>, v: PublishedVersion) {
+  const done = attempts?.attempts.find((a) => a.state === "done");
+  return done?.active?.[v.id] === v.version ? done : undefined;
+}
+
+/** The run that made a deploy, when it was asked for. */
+function runOf(attempt: Attempt, deploys: Deploys): Run | undefined {
+  const run = deploys.get(attempt.commit ?? "")?.run;
+  return run && runKey(run) === attempt.run ? run : undefined;
+}
+
+/**
+ * A deploy of Lite is in its store before the gateway has read it: the run that says so waits for
+ * that, and the version is in use when such a run has ended well.
+ */
+function inGateway(own: Run | null | undefined, attempt: Attempt, deploys: Deploys): Where {
+  const runs = [own, runOf(attempt, deploys)].filter((r) => !!r) as Run[];
+  if (runs.some((r) => ended(r) && r.conclusion === "success")) return { at: "active" };
+  const now = runs.find((r) => !ended(r));
+  const link = (r: Run | undefined) => (r?.id === undefined ? {} : { run: r.id });
+  if (now) return { at: "deploying", why: `the deploy is running${waits("lite")}`, ...link(now) };
+  const why = runs.length
+    ? "it is in the store, and its deploy run did not end well: the gateway may not have it"
+    : "it is in the store, and nothing says whether the gateway has read it";
+  return { at: "unknown", why, ...link(runs.at(-1)) };
+}
+
+/** How long after a merge its deploy run may take to show. */
+const SOON_MS = 30 * 60_000;
 
 function whereOf(
   v: PublishedVersion,
   product: string,
   channel: Channel,
-  active: ReturnType<typeof activeOf>,
   attempts: ReturnType<typeof readAttempts>,
-  pull: PullStatus | null,
-  deploy: DeployAnswer | null,
+  { pull, commit }: Origin,
+  deploys: Deploys,
+  now: number,
 ): Where {
-  if ("version" in active && active.version === v.version) return { at: "active" };
-  if (!pull) return { at: "unknown", why: "its pull request was not found" };
-  if (pull.state === "closed") return { at: "not-there", why: "its pull request was closed" };
-  if (pull.state !== "merged") return { at: "not-there", why: "it is not merged yet" };
-  const run = deploy?.run;
-  if (!run) return { at: "deploying", why: "its deploy has not started yet" };
-  if (run.status !== "completed") {
-    return { at: "deploying", why: `the deploy is running${waits(product)}` };
+  const active = activeOf(attempts, v.id);
+  const using = newestWith(attempts, v);
+  if (commit === null) {
+    if (using) {
+      return { at: "unknown", why: "the last deploy names it, and it is not found on main" };
+    }
+    if (!pull) return { at: "unknown", why: "its pull request was not found" };
+    if (pull.state === "closed") return { at: "not-there", why: "its pull request was closed" };
+    return { at: "not-there", why: "it is not merged yet" };
   }
-  const said = readReport(deploy.report, product, channel);
+  const deploy = deploys.get(commit);
+  const run = deploy?.run;
+  if (using) return product === "lite" ? inGateway(run, using, deploys) : { at: "active" };
+  if (!run) {
+    const merged = Date.parse(pull?.mergedAt ?? "");
+    return now - merged < SOON_MS
+      ? { at: "deploying", why: "its deploy has not started yet" }
+      : { at: "unknown", why: "there is no deploy run of it" };
+  }
+  const link = run.id === undefined ? {} : { run: run.id };
+  if (!ended(run)) {
+    return { at: "deploying", why: `the deploy is running${waits(product)}`, ...link };
+  }
+  const said = readReport(deploy?.report ?? null, product, channel);
   const reason = str(said?.reason);
   switch (said?.status) {
     case "failed":
-      return { at: "failed", why: reason ?? "the deploy failed" };
+      return { at: "failed", why: reason ?? "the deploy failed", ...link };
     case "skipped":
-      return { at: "not-there", why: reason ?? "the deploy left it out" };
+      return { at: "not-there", why: reason ?? "the deploy left it out", ...link };
     case "deployed":
     case "unchanged": {
       const then = obj(said.active)?.[v.id];
-      if ("version" in active && active.version !== null && then === v.version) {
-        return { at: "not-there", why: `${active.version} took its place` };
+      const last = attempts?.attempts.find((a) => a.state === "done");
+      const is = "version" in active ? active.version : null;
+      // A later deploy may have put a newer version there, and never an older one.
+      if (then === v.version && is && last?.commit !== commit && compareSemver(is, v.version) > 0) {
+        return { at: "not-there", why: `${is} took its place` };
       }
-      return { at: "unknown", why: "its deploy worked, and the record names another version" };
+      const why = "the report of its deploy and the record of deploys do not say the same";
+      return { at: "unknown", why, ...link };
     }
   }
-  if (attempts?.attempts[0]?.state === "running") {
-    return { at: "deploying", why: "another deploy is running" };
-  }
-  return run.conclusion === "success"
-    ? { at: "unknown", why: "the report of its deploy is not there" }
-    : { at: "failed", why: `its deploy ended as ${run.conclusion ?? "unknown"}, with no report` };
+  const how = run.conclusion ?? "unknown";
+  return { at: "unknown", why: `its deploy ended as ${how}, and has no report of this`, ...link };
 }
 
-/** Puts GitHub's answers together. `deploy` is null when it was not asked for. */
+/** The commit that each version came to `main` with; the first names the pull request. */
+function originsOf(versions: readonly PublishedVersion[], answer: unknown): Origin[] {
+  const [first] = versions;
+  if (!first) return [];
+  const own = originOf(answer, first.file);
+  return versions.map((v) =>
+    v === first || own.pull?.files.includes(v.file) ? own : { pull: null, commit: null },
+  );
+}
+
+/** A commit whose deploy run has to be known to say where the versions are, and is not yet. */
+export function runToAsk(
+  versions: readonly PublishedVersion[],
+  answer: unknown,
+  deploys: Deploys,
+): string | null {
+  const origins = originsOf(versions, answer);
+  for (const [i, v] of versions.entries()) {
+    const commit = origins[i]?.commit;
+    if (!commit) continue;
+    if (!deploys.has(commit)) return commit;
+    const run = deploys.get(commit)?.run;
+    if (v.folder !== "lite" || (run && (!ended(run) || run.conclusion === "success"))) continue;
+    for (const channel of CHANNELS) {
+      const using = newestWith(readAttempts(answer, "lite", channel), v)?.commit;
+      if (using !== undefined && !deploys.has(using)) return using;
+    }
+  }
+  return null;
+}
+
+/** Puts GitHub's answers together. */
 export function readProgress(
   versions: readonly PublishedVersion[],
   answer: unknown,
-  deploy: DeployAnswer | null,
+  deploys: Deploys,
+  now = Date.now(),
 ): PublishProgress {
-  const pull = readPull(answer);
-  const out = versions.map((v): VersionProgress => {
+  const origins = originsOf(versions, answer);
+  const out = versions.map((v, i): VersionProgress => {
     const product = PRODUCT[v.folder] ?? v.folder;
     const channels = CHANNELS.map((channel): ChannelStatus => {
       const attempts = readAttempts(answer, product, channel);
       const active = activeOf(attempts, v.id);
       const last = attempts?.attempts[0];
+      const origin = origins[i] ?? { pull: null, commit: null };
       return {
         channel,
-        where: whereOf(v, product, channel, active, attempts, pull, deploy),
+        where: whereOf(v, product, channel, attempts, origin, deploys, now),
         active: "version" in active ? active.version : undefined,
         last: last ? { at: last.at, state: last.state } : null,
       };
@@ -268,10 +400,11 @@ export function readProgress(
     return { ...v, product, channels };
   });
   const waiting = out.some((v) => v.channels.some((c) => c.where.at === "deploying"));
+  const { pull = null, commit = null } = origins[0] ?? {};
   return {
     pull,
     versions: out,
-    run: deploy?.run?.html_url ?? null,
-    settled: pull === null || pull.state === "closed" || (pull.state === "merged" && !waiting),
+    others: openOnes(answer),
+    settled: commit === null ? !pull || pull.state === "closed" : !waiting,
   };
 }

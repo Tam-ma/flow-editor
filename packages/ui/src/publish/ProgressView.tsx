@@ -44,13 +44,23 @@ const time = (iso: string) => {
   return Number.isNaN(at.getTime()) ? iso : at.toLocaleString();
 };
 
-function ChannelCell(props: { version: VersionProgress; status: ChannelStatus }) {
-  const { version: v, status: s } = props;
+function ChannelCell(props: {
+  version: VersionProgress;
+  status: ChannelStatus;
+  onRun: (run: number) => void;
+}) {
+  const { version: v, status: s, onRun } = props;
   const { where, active, last } = s;
+  const run = "run" in where ? where.run : undefined;
   return (
     <td data-testid={`where-${v.id}-${s.channel}`} data-at={where.at}>
       <strong>{WHERE[where.at]}</strong>
       {"why" in where ? <div>{where.why}</div> : null}
+      {run !== undefined ? (
+        <button type="button" className="link" onClick={() => onRun(run)}>
+          See the run
+        </button>
+      ) : null}
       <div className="muted small">
         {active === undefined
           ? "The version in use is not known"
@@ -95,7 +105,7 @@ export function ProgressView(props: { looked: Looked; host: PublishHost }) {
               <button
                 type="button"
                 className="link"
-                onClick={() => void props.host.openPull(pull.number).catch(() => {})}
+                onClick={() => void props.host.open("pull", pull.number).catch(() => {})}
                 title={pull.url}
               >
                 Pull request #{pull.number}
@@ -104,7 +114,7 @@ export function ProgressView(props: { looked: Looked; host: PublishHost }) {
             </p>
           ) : (
             <p className="muted" data-testid="pull" data-state="none">
-              The flows repository has no pull request of this version's branch.
+              The flows repository has no pull request with this version.
             </p>
           )}
           <table className="publish-where">
@@ -126,7 +136,12 @@ export function ProgressView(props: { looked: Looked; host: PublishHost }) {
                     <div className="muted small">{PRODUCT_NAME[v.product] ?? v.product}</div>
                   </th>
                   {v.channels.map((s) => (
-                    <ChannelCell key={s.channel} version={v} status={s} />
+                    <ChannelCell
+                      key={s.channel}
+                      version={v}
+                      status={s}
+                      onRun={(run) => void props.host.open("run", run).catch(() => {})}
+                    />
                   ))}
                 </tr>
               ))}

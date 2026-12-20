@@ -22,6 +22,7 @@ import {
   type Panels,
   type PublishHost,
   type PublishInfo,
+  type PublishPlan,
   type PublishRequest,
   type PublishState,
   type Settings,
@@ -64,12 +65,16 @@ const publisher: PublishHost = {
   start: (checkout: string, request: PublishRequest) =>
     call<number>("publish_start", { checkout, request }),
   read: (job: number) => call<PublishState>("publish_read", { job }),
-  confirm: (job: number, commit: string) => call<void>("publish_confirm", { job, commit }),
+  confirm: (job: number, ask: number) => call<void>("publish_confirm", { job, ask }),
   cancel: (job: number) => call<void>("publish_cancel", { job }),
-  progress: (folder: string, id: string, version: string) =>
-    call<unknown>("publish_progress", { folder, id, version }),
-  deploy: (commit: string) => call<DeployAnswer>("publish_deploy", { commit }),
-  openPull: (number: number) => call<void>("publish_open", { number }),
+  unfinished: () => call<PublishPlan[]>("publish_unfinished"),
+  finish: (commit: string, how: "open" | "remove") =>
+    call<number>("publish_finish", { commit, how }),
+  progress: (folder: string, id: string, version: string, file: string) =>
+    call<unknown>("publish_progress", { folder, id, version, file }),
+  deploy: (commit: string, have: string | null) =>
+    call<DeployAnswer>("publish_deploy", { commit, have }),
+  open: (what: "pull" | "run", number: number) => call<void>("publish_open", { what, number }),
 };
 
 /** The host inside the app: every call is a Rust command (src-tauri/src/lib.rs). */

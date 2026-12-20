@@ -2,11 +2,17 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { trapTab } from "../focus.ts";
 import { failure, type Host } from "../host.ts";
 import { type Choice, type PublishSource, useChoices } from "./candidates.ts";
-import type { PublishFailure, PublishInfo, PublishPlan, PublishStep } from "./host.ts";
+import type { OtherPull, PublishFailure, PublishInfo, PublishPlan, PublishStep } from "./host.ts";
 import { ProgressView } from "./ProgressView.tsx";
 import type { PublishedVersion } from "./progress.ts";
 import { summaryOf } from "./rules.ts";
-import { type PublishJob, type PublishSession, useProgress, usePublishJob } from "./session.ts";
+import {
+  type PublishJob,
+  type PublishSession,
+  useLeft,
+  useProgress,
+  usePublishJob,
+} from "./session.ts";
 
 const STEPS: [PublishStep, string][] = [
   ["tools", "Look for the programs"],
@@ -19,7 +25,7 @@ const STEPS: [PublishStep, string][] = [
 const stepName = (step: PublishStep) => STEPS.find(([s]) => s === step)?.[1] ?? step;
 
 /** The words on the button that opens the dialog. */
-export function publishLabel(job: PublishJob | null, published: boolean): string {
+export function publishLabel(job: PublishJob | null, published: boolean, left: boolean): string {
   switch (job?.state.state) {
     case "working":
       return "Publishing…";
@@ -30,6 +36,7 @@ export function publishLabel(job: PublishJob | null, published: boolean): string
     case "opened":
       return "Pull request…";
     default:
+      if (left) return "Unfinished publish…";
       return published ? "Deploys…" : "Publish…";
   }
 }
@@ -49,25 +56,30 @@ export function PublishDialog(props: {
 }) {
   const { session, target, onClose } = props;
   const job = usePublishJob(session);
+  const left = useLeft(session);
   const ref = useRef<HTMLDivElement>(null);
-  const state = job?.state.state ?? (target?.open.published ? "published" : "draft");
+  const state =
+    job?.state.state ?? (!target ? "left" : target.open.published ? "published" : "draft");
   // Each part of it starts with the focus on the dialog, not on what is gone.
   // biome-ignore lint/correctness/useExhaustiveDependencies: another state is another part
   useEffect(() => {
     if (!ref.current?.contains(document.activeElement)) ref.current?.focus();
   }, [state]);
   // A publish of another flow, done with, leaves nothing to show.
-  const nothing = !job && !target;
+  const nothing = !job && !target && !left.length;
   useEffect(() => {
     if (nothing) onClose();
   }, [nothing, onClose]);
   const named = job?.versions[0] ?? target?.open;
+  const shown = named ? `${named.folder}/${named.id}@${named.version}` : left[0]?.branch;
+  // A job that goes on is not left yet, and one that opens it says so itself.
+  const over = !job || job.state.state === "failed" || job.state.state === "cancelled";
   /** What is over is done with; what is not goes on, and the button in the toolbar says so. */
   const close = () => {
     session.clear();
     onClose();
   };
-  if (!named) return null;
+  if (!shown) return null;
   return (
     <div className="dialog-backdrop">
       <div
@@ -88,16 +100,17 @@ export function PublishDialog(props: {
       >
         <h2 id="publish-title">
           {state === "published" || state === "opened" ? "" : "Publish "}
-          <span className="mono">
-            {named.folder}/{named.id}@{named.version}
-          </span>
+          <span className="mono">{shown}</span>
         </h2>
         {job?.refused ? (
           <div className="error-note" role="alert">
             {job.refused}
           </div>
         ) : null}
-        <Part {...props} job={job} onClose={close} />
+        {over
+          ? left.map((plan) => <Unfinished key={plan.commit} plan={plan} session={session} />)
+          : null}
+        <Part {...props} job={job} left={left.length > 0} onClose={close} />
       </div>
     </div>
   );
@@ -108,9 +121,10 @@ function Part(props: {
   session: PublishSession;
   target: PublishTarget | null;
   job: PublishJob | null;
+  left: boolean;
   onClose: () => void;
 }) {
-  const { host, session, target, job, onClose } = props;
+  const { host, session, target, job, left, onClose } = props;
   const state = job?.state;
   switch (state?.state) {
     case "working":
@@ -130,6 +144,7 @@ function Part(props: {
           telling={job?.telling ?? false}
           onYes={() => void session.confirm()}
           onCancel={() => void session.cancel()}
+          onPull={(number) => void host.publisher.open("pull", number).catch(() => {})}
         />
       );
     case "opened":
@@ -148,7 +163,11 @@ function Part(props: {
     case "cancelled":
       return (
         <>
-          <p data-testid="cancelled">Cancelled. Nothing was sent, and nothing is left behind.</p>
+          <p data-testid="cancelled">
+            {left
+              ? "Cancelled. No pull request was opened."
+              : "No pull request was opened, and nothing is left behind."}
+          </p>
           <div className="dialog-actions">
             <button type="button" onClick={() => session.clear()}>
               Back
@@ -160,11 +179,38 @@ function Part(props: {
         </>
       );
   }
-  if (!target) return null;
+  if (!target) {
+    return (
+      <div className="dialog-actions">
+        <button type="button" className="primary" onClick={onClose}>
+          Close
+        </button>
+      </div>
+    );
+  }
   return target.open.published ? (
     <Published host={host} versions={[target.open]} onClose={onClose} />
   ) : (
     <Draft host={host} session={session} {...target} onClose={onClose} />
+  );
+}
+
+/** A branch that a publish left without a pull request, as far as is known here. */
+function Unfinished(props: { plan: PublishPlan; session: PublishSession }) {
+  const { plan, session } = props;
+  return (
+    <div className="banner-note warn" role="note" data-testid="unfinished">
+      <strong>A publish was not finished.</strong> The branch <code>{plan.branch}</code> was sent to{" "}
+      {plan.repository}, and no pull request is known here. It has {plan.files.join(", ")}.
+      <div className="dialog-actions">
+        <button type="button" onClick={() => void session.finish(plan, "remove")}>
+          Remove the branch
+        </button>
+        <button type="button" onClick={() => void session.finish(plan, "open")}>
+          Open its pull request
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -236,6 +282,10 @@ function Draft(props: {
     chosen.length > 0 &&
     summary.trim() !== "" &&
     chosen.every((c) => c.problems.length === 0 && noteOf(c).trim() !== "");
+  /** Pull requests with what goes along. One with the main flow keeps it from starting. */
+  const same = (there.progress?.others ?? []).filter(
+    (p) => p.number !== pull?.number && chosen.some((c) => p.files.includes(c.file)),
+  );
   const start = () => {
     const request = {
       summary: summary.trim(),
@@ -247,7 +297,12 @@ function Draft(props: {
         note: noteOf(c).trim(),
       })),
     };
-    const versions = chosen.map(({ folder, id, version }) => ({ folder, id, version }));
+    const versions = chosen.map(({ folder, id, version, file }) => ({
+      folder,
+      id,
+      version,
+      file,
+    }));
     void session.start(from.listing.place.checkout, request, versions);
   };
   const noteField = (c: Choice, label: string) => (
@@ -347,6 +402,10 @@ function Draft(props: {
           })}
         </fieldset>
       ) : null}
+      <Others
+        of={same.map(({ number, title }) => ({ number, title, sure: true }))}
+        onPull={(number) => void host.publisher.open("pull", number).catch(() => {})}
+      />
       <div className="dialog-actions">
         <button type="button" onClick={props.onClose}>
           Cancel
@@ -421,12 +480,34 @@ const Row = (props: { name: string; children: ReactNode }) => (
   </>
 );
 
+/** Other open pull requests with the same files. */
+function Others(props: { of: OtherPull[]; onPull: (number: number) => void }) {
+  if (!props.of.length) return null;
+  return (
+    <div className="banner-note warn" role="note" data-testid="others">
+      <strong>Somebody may be publishing the same.</strong> Look at these open pull requests first:
+      <ul>
+        {props.of.map((o) => (
+          <li key={o.number}>
+            <button type="button" className="link" onClick={() => props.onPull(o.number)}>
+              #{o.number}
+            </button>{" "}
+            {o.title}
+            {o.sure ? null : " (it has too many files to tell)"}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 /** All that is about to be sent. */
 function Confirm(props: {
   plan: PublishPlan;
   telling: boolean;
   onYes: () => void;
   onCancel: () => void;
+  onPull: (number: number) => void;
 }) {
   const { plan } = props;
   return (
@@ -436,7 +517,18 @@ function Confirm(props: {
           main has moved since you said yes, so everything was checked again. Please look once more.
         </div>
       ) : null}
-      <p>The checks passed. Nothing has been sent yet. This is what goes to GitHub:</p>
+      {plan.was ? (
+        <div className="banner-note warn" role="note" data-testid="switched">
+          You said yes as <strong>{plan.was}</strong>, and now <strong>{plan.account}</strong> is
+          signed in to GitHub. Is that right?
+        </div>
+      ) : null}
+      <Others of={plan.others} onPull={props.onPull} />
+      <p>
+        {plan.pushed
+          ? "The branch is in the repository already. This opens its pull request:"
+          : "The checks passed. Nothing has been sent yet. This is what goes to GitHub:"}
+      </p>
       <dl className="publish-plan" data-testid="plan">
         <Row name="Repository">{plan.repository}</Row>
         <Row name="As">{plan.account}</Row>
@@ -455,8 +547,9 @@ function Confirm(props: {
           <pre tabIndex={0}>{plan.body}</pre>
         </Row>
         <Row name="Checked with">
-          {plan.checks.map((c) => `${c.repository} (${c.product})`).join(", ") ||
-            "the flows repository's own rules"}
+          {plan.checks
+            .map((c) => `${c.repository} ${c.product} (${c.commit.slice(0, 10)})`)
+            .join(", ") || "the flows repository's own rules"}
         </Row>
       </dl>
       <div className="dialog-actions">
@@ -520,8 +613,12 @@ function Failed(props: { failure: PublishFailure; onBack: () => void; onClose: (
         </ul>
       ) : null}
       {f.log.length ? (
-        <details>
+        <details data-testid="publish-log">
           <summary>What the check wrote last</summary>
+          <p className="muted small">
+            This stays on this computer. It may contain text of your flows: look before you share
+            it.
+          </p>
           {/* biome-ignore lint/a11y/noNoninteractiveTabindex: a long text is scrolled by keyboard */}
           <pre tabIndex={0}>{f.log.join("\n")}</pre>
         </details>
