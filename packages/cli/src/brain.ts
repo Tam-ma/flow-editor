@@ -1,7 +1,6 @@
-import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { type Issue, jsonOf, type LocatedIssue } from "@flow-editor/core";
+import type { Issue, LocatedIssue } from "@flow-editor/core";
 import {
   type BrainContract,
   brainAdapter,
@@ -10,11 +9,10 @@ import {
   flowTag,
   parseBrainVersion,
   pinnedContract,
-  publishedHash,
   validateFlows,
 } from "@flow-editor/source-brain";
 import { readBrainCheckout } from "@flow-editor/source-brain/node";
-import { runTammaTests, type TammaReport } from "./dotnet.ts";
+import { real, runTammaTests, type TammaReport } from "./dotnet.ts";
 import { type Exec, UsageError } from "./exec.ts";
 import { publishedFiles } from "./published.ts";
 
@@ -36,9 +34,8 @@ interface Io {
   exec: Exec;
 }
 
-const LOCK = "published.lock.json";
 /** Files that may be beside flows and are none. */
-const NOT_FLOWS = new Set([LOCK, "release-manifest.json", "flows.json"]);
+const NOT_FLOWS = new Set(["release-manifest.json", "flows.json"]);
 const isFlowFile = (path: string) => {
   const parts = path.split(/[\\/]/);
   const name = parts.at(-1) ?? "";
@@ -66,6 +63,21 @@ function filesIn(path: string, named: string): string[] {
 const folderOf = (file: string): string | undefined =>
   parseBrainVersion(basename(file, ".json")) ? dirname(dirname(file)) : undefined;
 
+/** Whether a file is where the cell looks for a flow: `<folder>/<id>/<version>.json`. */
+function isPlaced(folder: string, file: string): boolean {
+  return [relative(folder, file), relative(real(folder), real(file))].some((path) => {
+    const at = path.split(/[\\/]/);
+    return at.length === 2 && at[0] !== "..";
+  });
+}
+
+const MISPLACED: LocatedIssue = {
+  code: "path-mismatch",
+  severity: "error",
+  message: "a flow must be at <flows folder>/<id>/<version>.json: the cell reads no other file",
+  pointer: "",
+};
+
 function text(file: string): string {
   try {
     return readFileSync(file, "utf8");
@@ -73,29 +85,6 @@ function text(file: string): string {
     throw new UsageError(`${file} cannot be read: ${e instanceof Error ? e.message : e}`);
   }
 }
-
-/** The lock of a flows folder: in it, or beside it as Tamma has it today. */
-function lockOf(folder: string): Record<string, string> | undefined {
-  for (const file of [join(folder, LOCK), join(dirname(folder), LOCK)]) {
-    if (!statSync(file, { throwIfNoEntry: false })) continue;
-    let entries: unknown;
-    try {
-      entries = jsonOf(text(file));
-    } catch (e) {
-      throw new UsageError(`${file} cannot be read: ${e instanceof Error ? e.message : e}`);
-    }
-    const ok =
-      entries !== null &&
-      typeof entries === "object" &&
-      !Array.isArray(entries) &&
-      Object.values(entries).every((v) => typeof v === "string");
-    if (!ok) throw new UsageError(`${file} must be an object of <id>@<version> to a hash`);
-    return entries as Record<string, string>;
-  }
-  return undefined;
-}
-
-const sha256 = (s: string) => createHash("sha256").update(s, "utf8").digest("hex");
 
 /** Every flow file of a folder at a revision. One that is not JSON cannot be compared with. */
 function publishedAt(exec: Exec, rev: string, folder: string): FlowFile[] {
@@ -150,10 +139,12 @@ export function validateBrain(o: BrainOptions, io: Io, usage: string): number {
       ? [at(o.flows)]
       : [...new Set(places.filter((p): p is string => p !== undefined))];
   const given = new Set(files);
+  const isMisplaced = (file: string) => o.flows !== undefined && !isPlaced(at(o.flows), file);
+  const placed = files.filter((f) => !isMisplaced(f));
   const others = (o.flows !== undefined ? all : folders.flatMap((f) => filesIn(f, f)))
-    .filter((f) => !given.has(f))
+    .filter((f) => !given.has(f) && !isMisplaced(f))
     .map((f) => ({ text: text(f) }));
-  const head = files.map((file) => ({ file, text: text(file) }));
+  const head = placed.map((file) => ({ file, text: text(file) }));
 
   const ctx = {
     catalog: brainCatalog(contract),
@@ -161,15 +152,17 @@ export function validateBrain(o: BrainOptions, io: Io, usage: string): number {
   };
   const result =
     o.shipped !== undefined
-      ? againstShipped(at(o.shipped), o.shipped, head, others, ctx, lockIn(folders))
+      ? againstShipped(at(o.shipped), o.shipped, head, others, ctx)
       : validateFlows(head, ctx, {
           others,
           ...publishedIn(folders, o.base, io.exec),
           // One folder, and every file checked is in it: nothing else of the history can be missing.
           complete: folders.length === 1 && (o.flows !== undefined || !places.includes(undefined)),
         });
+  // One in another place is no flow to the cell, so it is in no history: only that is said of it.
+  const issuesOf = new Map(placed.map((file, i) => [file, result.files[i] ?? []]));
 
-  const tags = head.map((h) => flowTag(brainAdapter.parse(h.text).doc));
+  const tags = files.map((file) => flowTag(brainAdapter.parse(text(file)).doc));
   const tamma =
     o.tammaCheck && o.checkout !== undefined
       ? runTammaTests(
@@ -179,7 +172,8 @@ export function validateBrain(o: BrainOptions, io: Io, usage: string): number {
           o.dotnet !== undefined && /[\\/]/.test(o.dotnet) && !isAbsolute(o.dotnet)
             ? at(o.dotnet)
             : (o.dotnet ?? "dotnet"),
-          files.map((file, i) => ({ file, tag: `${tags[i]?.id}@${tags[i]?.version}` })),
+          folders,
+          files.map((file, i) => ({ file, at: `${tags[i]?.id}/${tags[i]?.version}.json` })),
         )
       : undefined;
 
@@ -189,7 +183,7 @@ export function validateBrain(o: BrainOptions, io: Io, usage: string): number {
     return {
       file: relative(io.cwd, file) || basename(file),
       ...(flow !== undefined ? { flow } : {}),
-      issues: result.files[i] ?? [],
+      issues: issuesOf.get(file) ?? [MISPLACED],
       ...(found.length ? { tamma: found } : {}),
     };
   });
@@ -241,35 +235,23 @@ function tammaLine(t: TammaReport | undefined): string {
     : `Tamma's own check: ${t.tests} test(s) passed`;
 }
 
-/** The lock of the folders, when one has it. */
-function lockIn(folders: readonly string[]) {
-  const locks = folders.map(lockOf).filter((l) => l !== undefined);
-  return locks.length
-    ? { lock: { entries: Object.assign({}, ...locks), hash: publishedHash(sha256) } }
-    : {};
-}
-
-/** What is published: at the revision named, and by the lock of the folder. */
+/** What is published: what the folders have at the revision named. */
 function publishedIn(folders: readonly string[], base: string | undefined, exec: Exec) {
   if (base !== undefined && folders.length === 0) {
     throw new UsageError("--base needs the flows folder: give it with --flows");
   }
-  return {
-    ...(base !== undefined
-      ? { published: folders.flatMap((f) => publishedAt(exec, base, f)) }
-      : {}),
-    ...lockIn(folders),
-  };
+  return base === undefined
+    ? {}
+    : { published: folders.flatMap((f) => publishedAt(exec, base, f)) };
 }
 
-/** One file against the one published version named, and the lock of its folder if it has one. */
+/** One file against the one published version named. */
 function againstShipped(
   path: string,
   named: string,
   head: readonly FlowFile[],
   others: readonly FlowFile[],
   ctx: Parameters<typeof validateFlows>[1],
-  lock: ReturnType<typeof lockIn>,
 ): ReturnType<typeof validateFlows> {
   if (head.length !== 1) {
     throw new UsageError("--shipped compares one definition: give exactly one file");
@@ -289,5 +271,5 @@ function againstShipped(
     if (t.id === undefined || t.version === undefined) continue;
     knownFlows.set(t.id, [...(knownFlows.get(t.id) ?? []), t.version]);
   }
-  return validateFlows(head, { ...ctx, knownFlows }, { published: [shipped], ...lock });
+  return validateFlows(head, { ...ctx, knownFlows }, { published: [shipped] });
 }

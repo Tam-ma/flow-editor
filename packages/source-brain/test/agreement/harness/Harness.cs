@@ -1,7 +1,8 @@
 // Asks Tamma's own code (and the Elsa it uses) about the agreement cases:
-//   dotnet run -p:TammaRoot=<tamma> -- <tamma> <cases.json> <answers.json>
-// The history and lock rules, and the walk over a file's activities, live in Tamma's tests
-// (BrainFlowDefinitionFileTests), which cannot be called from here, so the marked methods repeat them.
+//   dotnet run -p:TammaRoot=<tamma> -- <cases.json> <answers.json>
+// The history rules live in one of Tamma's tests (BrainFlowDefinitionFileTests), which cannot be called
+// from here, so HistoryHolds repeats it. The rest is Tamma's own code, private parts included.
+using System.Reflection;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -15,7 +16,6 @@ using Elsa.Workflows.Models;
 using Elsa.Workflows.Runtime;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using NJsonSchema;
 using Tamma.ElsaServer.BrainFlows;
 
 /// <summary>Keeps the number Elsa gives it.</summary>
@@ -31,9 +31,7 @@ public static class Harness
 {
     public static async Task<int> Main(string[] args)
     {
-        var schema = await JsonSchema.FromFileAsync(
-            Path.Combine(args[0], "apps/tamma-elsa/flows/brain/schema/brain-flow.schema.json"));
-        var cases = JsonNode.Parse(await File.ReadAllTextAsync(args[1]))!;
+        var cases = JsonNode.Parse(await File.ReadAllTextAsync(args[0]))!;
         var services = BrainFlowLoader.PrivateServices();
         string Text(JsonNode? n) => n!.GetValue<string>();
 
@@ -42,9 +40,11 @@ public static class Harness
         {
             var text = Text(c!["text"]);
             var parsed = Try(() => Parse(text, Text(c["path"])));
-            var valid = Try(() => schema.Validate(text).Count == 0 ? "" : null);
+            // The sample activities are not Tamma's, so of its validator only the schema rule counts here.
+            var problems = parsed is null ? null : Try(() => BrainFlowValidator.Validate(parsed, services));
+            var valid = problems is not null && problems.All(p => p.Rule != BrainFlowValidator.Schema);
             var loads = parsed is not null && Try(() => BrainFlowLoader.Load(parsed, services)) is not null;
-            files[Text(c["name"])] = new JsonObject { ["parses"] = parsed is not null, ["valid"] = valid is not null, ["loads"] = loads };
+            files[Text(c["name"])] = new JsonObject { ["parses"] = parsed is not null, ["valid"] = valid, ["loads"] = loads };
         }
 
         var bumps = new JsonObject();
@@ -81,13 +81,9 @@ public static class Harness
         foreach (var c in cases["sets"]!.AsArray())
         {
             var all = c!["files"]!.AsArray().Select(f => Parse(Text(f!["text"]), Text(f["path"]))).ToList();
-            var locked = c["lock"]!.AsObject().ToDictionary(
-                kv => kv.Key,
-                kv => Text(kv.Value) == "\0hash" ? all.FirstOrDefault(f => f.Key == kv.Key)?.Sha256 ?? "" : Text(kv.Value));
             sets[Text(c["name"])] = new JsonObject
             {
                 ["history"] = HistoryHolds(all),
-                ["lock"] = LockHolds(all, locked),
                 ["subflows"] = all.All(f => f.Subflows.All(s => all.Any(o => o.FlowId == s.Key && s.Value.Matches(o.Version)))),
             };
         }
@@ -95,22 +91,55 @@ public static class Harness
         var walks = new JsonObject();
         foreach (var c in cases["walks"]!.AsArray())
         {
-            var found = new List<string>();
-            Walk(JsonNode.Parse(Text(c!["text"]))?["root"], found);
+            var found = Private<IEnumerable<JsonObject>>("ActivitiesIn", JsonNode.Parse(Text(c!["text"]))?["root"])
+                .Select(a => $"{a["type"]} {string.Join(",", a.Where(kv => kv.Value is JsonObject v && v.ContainsKey("expression")).Select(kv => kv.Key))}");
             walks[Text(c["name"])] = new JsonArray(found.Order(StringComparer.Ordinal).Select(x => (JsonNode)x).ToArray());
+        }
+
+        var bounds = new JsonArray();
+        foreach (var c in cases["bounds"]!.AsArray())
+        {
+            var (type, name, bound) = BoundOf(Text(c!["kind"]));
+            var input = Text(c["input"])
+                .Replace("UNDER", $"{bound.Min - 1}").Replace("OVER", $"{bound.Max + 1}")
+                .Replace("MIN", $"{bound.Min}").Replace("MAX", $"{bound.Max}");
+            var activity = new JsonObject { [name] = JsonNode.Parse(input) };
+            // One it cannot even read is refused too, as BrainFlowValidator.Read does.
+            bounds.Add(Try(() => Private<IEnumerable<BrainFlowProblem>>("FloorProblems", type, activity).ToList()) is { Count: 0 });
         }
 
         var answers = new JsonObject
         {
             ["files"] = files, ["bumps"] = bumps, ["ranges"] = ranges, ["graphs"] = graphs, ["sets"] = sets,
             ["walks"] = walks, ["numbers"] = await Numbers(cases["numbers"]!.AsArray()),
+            ["bounds"] = bounds,
+            ["engines"] = new JsonArray(cases["engines"]!.AsArray().Select(t => (JsonNode)BrainFlowCatalog.ParseEngineRequirement(Text(t))).ToArray()),
         };
         var options = new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
-        await File.WriteAllTextAsync(args[2], answers.ToJsonString(options));
+        await File.WriteAllTextAsync(args[1], answers.ToJsonString(options));
         return 0;
     }
 
     private static BrainFlowFile Parse(string text, string? path) => BrainFlowCatalog.Parse(text, path);
+
+    private static T Private<T>(string method, params object?[] args)
+        => (T)typeof(BrainFlowValidator).GetMethod(method, BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, args)!;
+
+    /// <summary>An input of Tamma's whose safety bound is of a kind (see BoundCase in cases.ts).</summary>
+    private static (string Type, string Name, BrainSafetyBounds.Bound Bound) BoundOf(string kind)
+    {
+        bool Json(string name) => name.EndsWith("Json", StringComparison.OrdinalIgnoreCase);
+        return BrainSafetyBounds.ByActivity
+            .SelectMany(a => a.Value.Select(i => (Type: a.Key, Name: i.Key, Bound: i.Value)))
+            .First(x => kind switch
+            {
+                "plain" => !Json(x.Name) && !x.Bound.ZeroMeansUnset && x.Bound.Min == 1,
+                "zero or less" => !Json(x.Name) && x.Bound.ZeroMeansUnset && x.Bound.Min > 1,
+                "below zero" => !Json(x.Name) && x.Bound.ZeroMeansUnset && x.Bound.Min == 0,
+                "each number" => Json(x.Name) && x.Bound.Min == 0,
+                _ => throw new ArgumentException(kind),
+            });
+    }
 
     private static T? Try<T>(Func<T> f) where T : class?
     {
@@ -158,22 +187,6 @@ public static class Harness
         return read;
     }
 
-    // BrainFlowDefinitionFileTests.ActivitiesWithInputs, each as "<type> <input>,<input>"
-    private static void Walk(JsonNode? node, List<string> found)
-    {
-        switch (node)
-        {
-            case JsonObject o:
-                if (o["type"] is JsonValue t && t.TryGetValue<string>(out var type) && o.ContainsKey("id"))
-                    found.Add($"{type} {string.Join(",", o.Where(kv => kv.Value is JsonObject v && v.ContainsKey("expression")).Select(kv => kv.Key))}");
-                foreach (var (_, child) in o) Walk(child, found);
-                break;
-            case JsonArray a:
-                foreach (var child in a) Walk(child, found);
-                break;
-        }
-    }
-
     // Each_flow_history_is_linear_and_every_change_has_the_bump_it_needs
     private static bool HistoryHolds(IEnumerable<BrainFlowFile> files)
     {
@@ -190,13 +203,5 @@ public static class Harness
             }
         }
         return true;
-    }
-
-    // Published_versions_are_immutable
-    private static bool LockHolds(IReadOnlyList<BrainFlowFile> files, IReadOnlyDictionary<string, string> locked)
-    {
-        var current = files.ToDictionary(f => f.Key, f => f.Sha256);
-        return locked.All(kv => current.TryGetValue(kv.Key, out var sha) && sha == kv.Value)
-            && current.Keys.All(locked.ContainsKey);
     }
 }

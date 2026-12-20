@@ -1,46 +1,26 @@
 import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BRAIN_DIR } from "@flow-editor/source-brain";
 import type { Exec, ExecResult } from "./exec.ts";
 
 const PROJECT = "apps/tamma-elsa/tests/Tamma.Activities.Tests";
-const FILTER = "FullyQualifiedName~Tamma.Activities.Tests.BrainCell.BrainFlows";
-const DEFINITIONS = `${BRAIN_DIR}/definitions`;
+const FILTER =
+  "FullyQualifiedName~Tamma.Activities.Tests.BrainCell.BrainFlows.BrainFlowDefinitionFileTests";
+/** Names the folder of flows its tests run on, next to the made-up ones they have. */
+const FOLDER_VARIABLE = "TAMMA_FLOW_DEFINITIONS";
 
-/** The tests Tamma has for each flow file, named `<test>(<id>@<version>)`. */
-const PER_FILE = [
-  "Matches_the_published_schema",
-  "Loads_in_Elsa_and_names_only_registered_activities",
-  "Declares_at_least_the_engine_its_activities_and_inputs_need",
-  "Every_sub_flow_range_resolves_to_a_shipped_version",
-];
+/** The tests Tamma has for each flow file, named `<test>(definitions <id>/<version>.json)`. */
+const PER_FILE = ["Passes_the_validator", "Every_sub_flow_range_resolves_to_a_version"];
 /**
- * Its tests of all the files together, of what is generated from them, and of the cell that loads
- * them. Each must run: a name that is gone is a check that was lost, or one to rename here.
+ * Its tests of all the files together, and of the catalog this editor reads. Each must run: a name
+ * that is gone is a check that was lost, or one to rename here.
  */
 const TOGETHER = [
-  // BrainFlowDefinitionFileTests
-  "Each_flow_history_is_linear_and_every_change_has_the_bump_it_needs",
-  "Published_versions_are_immutable",
-  "Every_flow_the_bridge_starts_has_a_definition_file",
-  "The_cell_embeds_exactly_the_files_in_the_source_tree",
+  'Each_flow_history_is_linear_and_every_change_has_the_bump_it_needs("definitions")',
   "The_activity_catalog_is_current",
-  "The_release_manifest_is_current",
-  "The_catalog_lists_every_activity_the_files_use_with_typed_inputs_and_outcomes",
+  "The_catalog_lists_the_activities_with_typed_inputs_and_outcomes_and_no_flows",
   "Every_safety_bound_names_a_real_input",
-  // BrainFlowVersioningBridgeTests
-  "The_seeder_stamps_every_row_with_its_file_version_and_engine",
-  "The_seeder_loads_every_version_never_republishes_an_older_one_and_skips_versions_for_a_newer_engine",
-  "A_forced_seed_from_an_older_cell_never_publishes_below_a_newer_version",
-  "A_start_never_runs_an_unpublished_studio_draft",
-  "Only_the_versions_that_list_a_pool_are_seeded_in_it",
-  "The_parked_run_sweep_leaves_a_run_whose_child_needs_a_newer_cell",
-  "A_run_reports_its_flow_id_and_version_on_directives_and_events",
-  "A_run_keeps_its_version_and_its_sub_flow_pins_after_a_newer_version_is_published",
-  "A_run_pinned_to_a_version_that_needs_a_newer_cell_is_refused_untouched_and_resumes_on_one",
-  "A_start_skips_a_published_version_this_cell_cannot_run",
-  "The_release_manifest_lists_every_shipped_flow_version",
+  "The_manifest_lists_where_each_flow_is_used",
 ];
 
 export interface TammaFinding {
@@ -64,7 +44,7 @@ export interface TammaReport {
 interface TestResult {
   /** The test's method, without its class. */
   test: string;
-  /** What it was given, as `<id>@<version>`. */
+  /** What it was given, such as `definitions <id>/<version>.json`. */
   of: string | undefined;
   outcome: string;
   message: string;
@@ -143,7 +123,7 @@ function whyNot(r: ExecResult): string {
 }
 
 /** A path as the file system knows it, so two names of one file are equal. */
-function real(path: string): string {
+export function real(path: string): string {
   try {
     return realpathSync.native(path);
   } catch {
@@ -155,16 +135,17 @@ const firstLine = (s: string) =>
   s.trim().split(/\r?\n/)[0]?.trim() || "it failed without a message";
 
 /**
- * Runs Tamma's own tests of its flow files in its checkout `root`. They check the files in the
- * checkout and no others, so a file that is elsewhere is reported as not checked. The run counts
- * only when its results can be read, its exit code agrees with them, and every test that matters
- * for the files given ran.
+ * Runs Tamma's own tests of flow files in its checkout `root`, on the one flows folder there is. They
+ * check the files that are in it as `at` says, so one that is elsewhere is reported as not checked.
+ * The run counts only when its results can be read, its exit code agrees with them, and every test
+ * that matters for the files given ran.
  */
 export function runTammaTests(
   exec: Exec,
   root: string,
   dotnet: string,
-  files: readonly { file: string; tag: string }[],
+  folders: readonly string[],
+  files: readonly { file: string; at: string }[],
 ): TammaReport {
   const report: TammaReport = {
     tests: 0,
@@ -173,19 +154,25 @@ export function runTammaTests(
     files: files.map(() => []),
     other: [],
   };
+  const [folder] = folders;
+  if (folder === undefined || folders.length > 1) {
+    report.incomplete.push(
+      folders.length ? "it checks one flows folder at a time" : "the files are in no flows folder",
+    );
+    return report;
+  }
   const own = new Map<string, number>();
-  files.forEach(({ file, tag }, i) => {
-    const there = join(root, ...DEFINITIONS.split("/"), ...tag.split("@"));
-    if (real(`${there}.json`) === real(file)) own.set(tag, i);
+  files.forEach(({ file, at }, i) => {
+    if (real(join(folder, ...at.split("/"))) === real(file)) own.set(`definitions ${at}`, i);
     else {
       report.files[i]?.push({
         test: "did-not-run",
-        message: `Tamma only checks the flows in its own ${DEFINITIONS}, and this file is not there`,
+        message: "Tamma only checks a file that is at <flows folder>/<id>/<version>.json",
       });
     }
   });
   if (own.size < files.length) {
-    report.incomplete.push(`${files.length - own.size} file(s) are not in ${DEFINITIONS}`);
+    report.incomplete.push(`${files.length - own.size} file(s) are not where it looks`);
   }
   if (own.size === 0) return report;
 
@@ -207,7 +194,8 @@ export function runTammaTests(
       {
         cwd: root,
         env: {
-          // Only checks: with 1, these tests would rewrite the catalog, the manifest and the lock.
+          [FOLDER_VARIABLE]: folder,
+          // Only checks: with 1, these tests would rewrite the catalog.
           TAMMA_UPDATE_BRAIN_FLOWS: "0",
           // Leaves no build server running.
           MSBUILDDISABLENODEREUSE: "1",
@@ -264,7 +252,7 @@ function readResults(
   const nameOf = (t: TestResult) => (t.of === undefined ? t.test : `${t.test}(${t.of})`);
   const names = new Set(ran.map(nameOf));
   const needed = [
-    ...[...own.keys()].flatMap((tag) => PER_FILE.map((test) => `${test}(${tag})`)),
+    ...[...own.keys()].flatMap((of) => PER_FILE.map((test) => `${test}(${of})`)),
     ...TOGETHER,
   ];
   const missing = needed.filter((n) => !names.has(n));
