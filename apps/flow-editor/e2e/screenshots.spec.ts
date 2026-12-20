@@ -3,9 +3,9 @@ import { expect, type Page, test } from "@playwright/test";
 
 /**
  * Full-window screenshots for the pull request (`pnpm screenshots`), at the two window sizes
- * the owner uses. Written to docs/screenshots/pr2.
+ * the owner uses. Written to a folder of docs/screenshots for each pull request.
  */
-const OUT = fileURLToPath(new URL("../../../docs/screenshots/pr2/", import.meta.url));
+const OUT = fileURLToPath(new URL("../../../docs/screenshots/", import.meta.url));
 const SIZES = [
   { width: 1440, height: 900 },
   { width: 1280, height: 800 },
@@ -19,13 +19,13 @@ async function open(page: Page, id: string, engine = 1) {
   await expect(page.getByTestId("flow-id")).toHaveText(id);
 }
 
-async function shot(page: Page, name: string) {
+async function shot(page: Page, name: string, folder = "pr2") {
   const { width, height } = page.viewportSize() ?? { width: 0, height: 0 };
   // Show the inspector from its top, not wherever the last edit scrolled it.
   await page.getByTestId("inspector").evaluate((el) => el.scrollTo(0, 0));
   await page.mouse.move(0, height - 1);
   await page.waitForTimeout(400);
-  await page.screenshot({ path: `${OUT}${name}-${width}x${height}.png` });
+  await page.screenshot({ path: `${OUT}${folder}/${name}-${width}x${height}.png` });
 }
 
 for (const size of SIZES) {
@@ -54,6 +54,33 @@ for (const size of SIZES) {
       await expect(page.getByTestId("loosened-max_depth")).toBeVisible();
       await page.getByRole("spinbutton", { name: "max_depth" }).blur();
       await shot(page, "issues-loosened-floor");
+    });
+
+    test("a contract file in the checkout that cannot be used", async ({ page }) => {
+      await page.goto("/");
+      await page.evaluate(() => {
+        const host = (
+          window as unknown as {
+            __memoryHost: { files: Map<string, string>; next: { folder?: string } };
+          }
+        ).__memoryHost;
+        host.files.set(
+          "/memory/tamma-desktop/crates/tamma-workflows/flows/flow-catalog.v1.json",
+          '{ "source": "desktop", "version": "1", "actions": [',
+        );
+        host.next.folder = "/memory/tamma-desktop";
+      });
+      await page.getByTestId("change-checkout").click();
+      await expect(page.getByTestId("contract-error")).toBeVisible();
+      await page.getByRole("button", { name: "Dismiss" }).click();
+      await page.getByTestId("flow-project.repos.discover").click();
+      await expect(page.getByTestId("node-report")).toBeVisible();
+      await shot(page, "contract-error", "checkout-contract");
+    });
+
+    test("the note naming the bundled copies", async ({ page }) => {
+      await open(page, "project.repos.discover");
+      await shot(page, "stub-note", "checkout-contract");
     });
 
     test("JSON view with a lint marker", async ({ page }) => {

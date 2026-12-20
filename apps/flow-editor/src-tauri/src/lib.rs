@@ -88,6 +88,15 @@ fn set_checkout<R: Runtime>(
     Ok(s)
 }
 
+/// The source's contract files (schemas and catalog) by their fixed names. Reads only.
+#[tauri::command]
+fn read_contract(
+    checkouts: State<Checkouts>,
+    source: String,
+) -> Result<Vec<flows::ContractFile>, HostError> {
+    flows::read_contract(&source, &checkouts.root(&source)?)
+}
+
 #[tauri::command]
 fn list_flows(
     checkouts: State<Checkouts>,
@@ -213,6 +222,7 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             load_settings,
             check_checkout,
             set_checkout,
+            read_contract,
             list_flows,
             flow_path,
             read_flow,
@@ -295,6 +305,7 @@ mod ipc_tests {
         // Allowed, and answered by the command itself: no checkout chosen in this window yet.
         for (cmd, body) in [
             ("list_flows", json!({ "source": "desktop" })),
+            ("read_contract", json!({ "source": "desktop" })),
             (
                 "read_flow",
                 json!({ "source": "desktop", "id": "project.x", "version": "1.0.0" }),

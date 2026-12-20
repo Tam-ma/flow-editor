@@ -1,5 +1,6 @@
 import {
   type ActionCatalog,
+  type ContractFile,
   type NodeKind,
   type SourceId,
   supportedKinds,
@@ -12,7 +13,7 @@ import { JsonView } from "./components/JsonView.tsx";
 import { type FlowListItem, Sidebar } from "./components/Sidebar.tsx";
 import { AddStepMenu, TopBar } from "./components/TopBar.tsx";
 import { type FlowEntry, failure, type Host, HostError, type Settings } from "./host.ts";
-import { SOURCES } from "./sources.ts";
+import { SOURCES, type SourceContract, type SourceDef } from "./sources.ts";
 import { EditorStore } from "./store.ts";
 import { useEditorState } from "./useStore.ts";
 
@@ -83,6 +84,20 @@ export function kindRuns(catalog: ActionCatalog, kind: NodeKind, engine: number)
   return supported.has(kind) && since !== undefined && since <= engine;
 }
 
+/** The contract read from a checkout. When the host cannot read it, no file of it was read. */
+async function contractOf(host: Host, source: SourceDef): Promise<SourceContract | null> {
+  let files: ContractFile[];
+  try {
+    files = await host.readContract(source.id);
+  } catch (e) {
+    // No checkout to read: listing its flows says so.
+    if (e instanceof HostError && e.kind === "not-a-checkout") return null;
+    const message = failure(e);
+    files = source.contractFiles.map((name) => ({ state: "unreadable", name, message }));
+  }
+  return source.contract?.(files) ?? null;
+}
+
 const isEditable = (t: EventTarget | null) => {
   const el = t as HTMLElement | null;
   return (
@@ -106,7 +121,9 @@ export function App(props: { host: Host; initialTab?: Tab }) {
   const { host } = props;
   const [sourceId] = useState<SourceId>("desktop");
   const source = SOURCES.find((s) => s.id === sourceId) ?? SOURCES[0]!;
-  const catalog = source.catalog!;
+  /** What the checkout's definitions are checked against; null until it has been read. */
+  const [contract, setContract] = useState<SourceContract | null>(null);
+  const catalog = useMemo(() => (contract ?? source.contract!([])).catalog, [contract, source]);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [entries, setEntries] = useState<FlowEntry[]>([]);
   const [titles, setTitles] = useState<Record<string, string>>({});
@@ -117,7 +134,11 @@ export function App(props: { host: Host; initialTab?: Tab }) {
   const [, bump] = useState(0);
   const [tab, setTab] = useState<Tab>(props.initialTab ?? "graph");
   const engines = enginesOf(catalog);
-  const [engine, setEngine] = useState<number>(catalog.engine?.current ?? 1);
+  /** The engine chosen to check against; the catalog's current one until then. */
+  const [chosen, setChosen] = useState<number | null>(null);
+  const engine = engines.some((e) => e.version === chosen)
+    ? (chosen as number)
+    : (catalog.engine?.current ?? 1);
   const [note, setNote] = useState<Note | null>(null);
   const [dupOpen, setDupOpen] = useState(false);
   const [question, setQuestion] = useState<Question | null>(null);
@@ -128,14 +149,16 @@ export function App(props: { host: Host; initialTab?: Tab }) {
   const epoch = useRef(0);
   /** Bumped by each open: an open overtaken by a later one is dropped. */
   const openSeq = useRef(0);
+  /** Bumped by each reading of the checkout: one overtaken by a later one is dropped. */
+  const refreshSeq = useRef(0);
 
   const knownFlows = useMemo(
     () => new Map(entries.map((e) => [e.id, e.versions.map((v) => v.version)])),
     [entries],
   );
   // What a store made now is checked against: read when it is made, not when it was asked for.
-  const context = useRef({ engine, knownFlows, checkout });
-  context.current = { engine, knownFlows, checkout };
+  const context = useRef({ engine, knownFlows, checkout, contract });
+  context.current = { engine, knownFlows, checkout, contract };
 
   const error = useCallback((text: string) => setNote({ kind: "error", text }), []);
 
@@ -155,14 +178,23 @@ export function App(props: { host: Host; initialTab?: Tab }) {
 
   const refresh = useCallback(async () => {
     const at = epoch.current;
+    const seq = ++refreshSeq.current;
+    const live = () => at === epoch.current && seq === refreshSeq.current;
     if (!checkout) {
       setEntries([]);
       return;
     }
     setLoading(true);
+    // Set together with the list: no flow opens before its contract is known.
+    const reading = contractOf(host, source);
+    const adopt = async () => {
+      const c = await reading;
+      if (c && live()) setContract(c);
+    };
     try {
       const list = await host.listFlows(sourceId);
-      if (at !== epoch.current) return;
+      await adopt();
+      if (!live()) return;
       setEntries(list);
       const t: Record<string, string> = {};
       await Promise.all(
@@ -176,13 +208,14 @@ export function App(props: { host: Host; initialTab?: Tab }) {
           }
         }),
       );
-      if (at === epoch.current) setTitles(t);
+      if (live()) setTitles(t);
     } catch (e) {
-      if (at === epoch.current) error(`Could not list flows: ${failure(e)}`);
+      await adopt();
+      if (live()) error(`Could not list flows: ${failure(e)}`);
     } finally {
-      if (at === epoch.current) setLoading(false);
+      if (live()) setLoading(false);
     }
-  }, [host, sourceId, checkout, error]);
+  }, [host, source, sourceId, checkout, error]);
 
   useEffect(() => {
     host.loadSettings().then(setSettings, (e) => error(`Could not load settings: ${failure(e)}`));
@@ -198,22 +231,28 @@ export function App(props: { host: Host; initialTab?: Tab }) {
   }, [knownFlows]);
 
   useEffect(() => {
+    if (!contract) return;
+    for (const s of sessions.current.values()) {
+      s.store.setContract(contract.adapter, contract.catalog);
+    }
+  }, [contract]);
+
+  useEffect(() => {
     for (const s of sessions.current.values()) s.store.setEngine(engine);
   }, [engine]);
 
-  const newStore = useCallback(
-    (path: string) => {
-      const c = context.current;
-      return new EditorStore({
-        adapter: source.adapter!,
-        catalog,
-        knownFlows: c.knownFlows,
-        engine: c.engine,
-        file: relativeTo(c.checkout, path),
-      });
-    },
-    [source, catalog],
-  );
+  /** A store for a file, checked against what is known now; null before the contract is read. */
+  const newStore = useCallback((path: string) => {
+    const c = context.current;
+    if (!c.contract) return null;
+    return new EditorStore({
+      adapter: c.contract.adapter,
+      catalog: c.contract.catalog,
+      knownFlows: c.knownFlows,
+      engine: c.engine,
+      file: relativeTo(c.checkout, path),
+    });
+  }, []);
 
   const openVersion = useCallback(
     async (flowId: string, version: string, path: string) => {
@@ -239,6 +278,7 @@ export function App(props: { host: Host; initialTab?: Tab }) {
       if (seq !== openSeq.current || at !== epoch.current) return;
       if (!sessions.current.has(path)) {
         const st = newStore(path);
+        if (!st) return;
         st.open({ path, text });
         sessions.current.set(path, { flowId, version, path, store: st, saving: Promise.resolve() });
       }
@@ -348,6 +388,7 @@ export function App(props: { host: Host; initialTab?: Tab }) {
       }
       if (sessions.current.has(path)) return `${id} ${version} is already open`;
       const st = newStore(path);
+      if (!st) return `${label}: the checkout's schema and catalog have not been read yet`;
       st.open({ path, text, isNew: true });
       sessions.current.set(path, {
         flowId: id,
@@ -431,6 +472,8 @@ export function App(props: { host: Host; initialTab?: Tab }) {
     setOpenPath(null);
     setEntries([]);
     setTitles({});
+    setContract(null);
+    setChosen(null);
     setSettings(next);
     setListTick((n) => n + 1);
     setNote({ kind: "ok", text: `Checkout: ${root}` });
@@ -540,12 +583,27 @@ export function App(props: { host: Host; initialTab?: Tab }) {
           canImport={!!checkout}
           engines={engines}
           engine={engine}
-          onEngine={setEngine}
+          onEngine={setChosen}
         />
-        {source.stubNote ? (
+        {contract?.errors.length ? (
+          <div className="banner contract-error" role="alert" data-testid="contract-error">
+            <strong>Contract error</strong>
+            <span>
+              {contract.errors.map((e) => (
+                <span key={e.file} className="contract-file">
+                  <code>{e.file}</code> in this checkout cannot be used: {e.message}
+                </span>
+              ))}
+            </span>
+            <button type="button" onClick={() => setListTick((n) => n + 1)} disabled={loading}>
+              Read again
+            </button>
+          </div>
+        ) : null}
+        {contract?.stubNote ? (
           <div className="banner stub" role="note" data-testid="stub-banner">
             <strong>Stub contract</strong>
-            <span>{source.stubNote.replace(/^Stub contract: /, "")}</span>
+            <span>{contract.stubNote}</span>
           </div>
         ) : null}
         {target?.moved ? (
@@ -646,7 +704,7 @@ function Center(props: {
   tab: Tab;
   setTab: (t: Tab) => void;
   kinds: NodeKind[];
-  catalog: NonNullable<(typeof SOURCES)[number]["catalog"]>;
+  catalog: ActionCatalog;
 }) {
   const { store, tab, setTab } = props;
   const state = useEditorState(store);

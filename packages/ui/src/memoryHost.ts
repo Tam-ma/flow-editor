@@ -1,4 +1,4 @@
-import type { SourceId } from "@flow-editor/core";
+import type { ContractFile, SourceId } from "@flow-editor/core";
 import {
   compareSemver,
   type FlowEntry,
@@ -8,11 +8,16 @@ import {
   type Settings,
   type WriteMode,
 } from "./host.ts";
+import { SOURCES } from "./sources.ts";
 
 /** Where each source keeps its definitions inside its checkout. */
 const FLOWS_DIR: Partial<Record<SourceId, string>> = {
   desktop: "crates/tamma-workflows/flows",
 };
+
+/** The contract files in each source's flows folder: the only names `readContract` reads. */
+const contractFiles = (source: SourceId) =>
+  SOURCES.find((s) => s.id === source)?.contractFiles ?? [];
 
 /** The folder under a checkout that makes it one, per source. */
 const MARKER: Partial<Record<SourceId, string>> = {
@@ -36,6 +41,7 @@ export type MemoryOp =
   | "loadSettings"
   | "checkCheckout"
   | "setCheckout"
+  | "readContract"
   | "listFlows"
   | "flowPath"
   | "readFlow"
@@ -59,6 +65,8 @@ export interface MemoryHostSeed {
 export class MemoryHost implements Host {
   readonly kind = "memory" as const;
   readonly files = new Map<string, string>();
+  /** Files that are there but cannot be read: path to the reason. */
+  readonly unreadable = new Map<string, string>();
   private settings: Settings;
   /** Each source's checkout, as the host confines reads and writes to it. */
   private readonly roots = new Map<SourceId, string>();
@@ -173,6 +181,18 @@ export class MemoryHost implements Host {
       };
       this.roots.set(source, root);
       return structuredClone(this.settings);
+    });
+  }
+
+  readContract(source: SourceId): Promise<ContractFile[]> {
+    return this.run("readContract", () => {
+      const dir = `${this.root(source)}/${FLOWS_DIR[source]}`;
+      return contractFiles(source).map((name): ContractFile => {
+        const message = this.unreadable.get(`${dir}/${name}`);
+        if (message !== undefined) return { state: "unreadable", name, message };
+        const text = this.files.get(`${dir}/${name}`);
+        return text === undefined ? { state: "missing", name } : { state: "present", name, text };
+      });
     });
   }
 

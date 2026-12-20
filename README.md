@@ -30,8 +30,7 @@ pnpm lint          # biome
 pnpm validate <file-or-folder>   # check definitions from the command line
 pnpm dev           # the editor in a browser, on an in-memory checkout with the sample flows
 pnpm e2e           # Playwright against the Vite build (in-memory host)
-pnpm screenshots   # full-window screenshots into docs/screenshots/pr2
-pnpm gen:validators  # recompile the JSON Schemas after changing one (or the action catalog)
+pnpm screenshots   # full-window screenshots into docs/screenshots
 pnpm app           # the Tauri app (needs Rust; see below)
 ```
 
@@ -44,10 +43,15 @@ refused). Changing the checkout checks the folder first. Each source's checkout 
 app config folder. The page may call only the app's own commands (an app manifest in `build.rs`
 and `capabilities/default.json`).
 
-The app's CSP has no `unsafe-eval`, so nothing compiles code at run time: every JSON Schema the app
-checks (the definition schemas, each action's inputs, the parameter types) is compiled ahead of
-time into `packages/*/src/generated/validators.ts` by `pnpm gen:validators`. A test and CI fail
-while that output is stale. The end-to-end tests run against the build served with the app's CSP.
+Definitions are checked against the schemas and the action catalog of the checkout, read by fixed
+name from its flows folder. A file the checkout does not have is replaced by the bundled copy, and
+a banner names it. A file that is there but cannot be used is an error, in a banner and on every
+flow, until it is fixed. `pnpm validate` uses the bundled copies.
+
+The app's CSP has no `unsafe-eval`, so schemas are interpreted (`@cfworker/json-schema`, MIT), not
+compiled: `checkSchema` in `packages/core`. Ajv is only the tests' reference: the issues must be
+the ones it gives, for every fixture and for malformed documents. The end-to-end tests run against
+the build served with the app's CSP.
 
 Rust builds here use
 

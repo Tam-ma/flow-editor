@@ -1,5 +1,6 @@
 import {
   type ActionCatalog,
+  type ContractFile,
   checkSchema,
   END,
   type FlowEdge,
@@ -13,11 +14,21 @@ import {
   stableStringify,
   writeLike,
 } from "@flow-editor/core";
-import catalogJson from "../contract/action-catalog.stub.json" with { type: "json" };
-import schemaV2 from "../contract/flow-definition.v2.stub.schema.json" with { type: "json" };
-import schemaV1 from "../contract/shared-flow.schema.v1.json" with { type: "json" };
+import {
+  type ContractError,
+  type DesktopSchemas,
+  desktopSchemas,
+  readContractFiles,
+} from "./contract.ts";
 import { checkExpressionRefs } from "./expressions.ts";
 
+export {
+  type ContractError,
+  DESKTOP_CONTRACT_FILES,
+  type DesktopSchemas,
+  desktopCatalog,
+  desktopSchemas,
+} from "./contract.ts";
 export { desktopEditor } from "./editor.ts";
 export * from "./edits.ts";
 export * from "./expressions.ts";
@@ -54,10 +65,6 @@ export interface DesktopDoc {
   limits?: Record<string, number>;
   stages: Stage[];
 }
-
-export const desktopCatalog = catalogJson as unknown as ActionCatalog;
-
-export const desktopSchemas = { v1: schemaV1, v2: schemaV2 } as const;
 
 /** The route target that ends the flow; no step may use it as its id. */
 export const END_TARGET = "end";
@@ -291,10 +298,10 @@ function checkPath(doc: DesktopDoc, file: string | undefined): Issue[] {
   return issues;
 }
 
-function validateSource(doc: DesktopDoc, file?: string): Issue[] {
+function validateSource(doc: DesktopDoc, schemas: DesktopSchemas, file?: string): Issue[] {
   const issues: Issue[] = [...checkPath(doc, file)];
   const v2 = doc.format === 2;
-  issues.push(...checkSchema(v2 ? schemaV2 : schemaV1, doc));
+  issues.push(...checkSchema(v2 ? schemas.v2 : schemas.v1, doc));
   const list: unknown[] = Array.isArray(doc.stages) ? doc.stages : [];
   if (!v2) {
     list.forEach((raw, i) => {
@@ -334,37 +341,74 @@ function validateSource(doc: DesktopDoc, file?: string): Issue[] {
   return issues;
 }
 
-export const desktopAdapter: SourceAdapter<DesktopDoc> = {
-  source: "desktop",
-  displayName: "Desktop",
-  parse(text) {
-    const { value, issues } = parseJson(text);
-    if (value === undefined) return { doc: null, issues };
-    if (!obj(value)) {
-      return {
-        doc: null,
-        issues: [
-          ...issues,
-          {
-            code: "parse",
-            severity: "error",
-            message: "a flow definition is a JSON object",
-            pointer: "",
-          },
-        ],
-      };
-    }
-    return { doc: value as unknown as DesktopDoc, issues };
-  },
-  serialize: (doc) => `${JSON.stringify(doc, null, 2)}\n`,
-  toGraph: (doc) => toGraph(doc),
-  validateSource: (doc, ctx) => validateSource(doc, ctx.file),
-  canonical(doc) {
-    const { version: _v, changelog: _c, ...rest } = doc;
-    return rest;
-  },
-  editor: desktopEditor,
-};
+/**
+ * The adapter checking against a checkout's own schemas. While the checkout has a contract file
+ * that cannot be used, every definition carries an error for it: it was not checked against what
+ * Desktop would check it against.
+ */
+export function desktopAdapterFor(
+  schemas: DesktopSchemas,
+  errors: readonly ContractError[] = [],
+): SourceAdapter<DesktopDoc> {
+  const broken = errors.map(
+    (e): Issue => ({
+      code: "contract",
+      severity: "error",
+      message: `the checkout's ${e.file} cannot be used, so this is checked against the editor's own copy: ${e.message}`,
+      pointer: "",
+    }),
+  );
+  return {
+    source: "desktop",
+    displayName: "Desktop",
+    parse(text) {
+      const { value, issues } = parseJson(text);
+      if (value === undefined) return { doc: null, issues };
+      if (!obj(value)) {
+        return {
+          doc: null,
+          issues: [
+            ...issues,
+            {
+              code: "parse",
+              severity: "error",
+              message: "a flow definition is a JSON object",
+              pointer: "",
+            },
+          ],
+        };
+      }
+      return { doc: value as unknown as DesktopDoc, issues };
+    },
+    serialize: (doc) => `${JSON.stringify(doc, null, 2)}\n`,
+    toGraph: (doc) => toGraph(doc),
+    validateSource: (doc, ctx) => [...broken, ...validateSource(doc, schemas, ctx.file)],
+    canonical(doc) {
+      const { version: _v, changelog: _c, ...rest } = doc;
+      return rest;
+    },
+    editor: desktopEditor,
+  };
+}
+
+/** The adapter on the bundled schemas: for tests and the command line. */
+export const desktopAdapter = desktopAdapterFor(desktopSchemas);
+
+/** A source's contract as a checkout has it: what its definitions are checked against. */
+export interface DesktopContract {
+  adapter: SourceAdapter<DesktopDoc>;
+  catalog: ActionCatalog;
+  /** Which bundled copies stand in for files the checkout does not have. */
+  stubNote?: string;
+  /** The files it has that cannot be used. */
+  errors: ContractError[];
+}
+
+/** The contract of a checkout, from the files the host read ({@link DESKTOP_CONTRACT_FILES}). */
+export function desktopContract(files: readonly ContractFile[]): DesktopContract {
+  const { schemas, ...rest } = readContractFiles(files);
+  return { adapter: desktopAdapterFor(schemas, rest.errors), ...rest };
+}
 
 /** The text to save for `doc`, read from `original`: unchanged bytes when nothing changed. */
 export function writeDoc(original: string, doc: DesktopDoc): string {

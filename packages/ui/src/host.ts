@@ -1,4 +1,4 @@
-import type { SourceId } from "@flow-editor/core";
+import type { ContractFile, SourceId } from "@flow-editor/core";
 
 /** One version of a flow, as a file in the source's checkout. */
 export interface FlowVersionFile {
@@ -52,6 +52,8 @@ export interface Host {
   checkCheckout(source: SourceId, folder: string): Promise<string>;
   /** Makes the folder the source's checkout, if it is one; the settings as kept. */
   setCheckout(source: SourceId, folder: string): Promise<Settings>;
+  /** The source's contract files (its schemas and catalog, by fixed names), read-only. */
+  readContract(source: SourceId): Promise<ContractFile[]>;
   /** The flows of the source's checkout. */
   listFlows(source: SourceId): Promise<FlowEntry[]>;
   /** Where a flow version lives in the checkout (the file may not exist yet). */

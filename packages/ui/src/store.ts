@@ -94,8 +94,8 @@ const STALE_EDIT =
  * redo keep text states. While the text does not parse, the graph keeps the last good state.
  */
 export class EditorStore<Doc = unknown> {
-  private readonly adapter: SourceAdapter<Doc>;
-  private readonly catalog: ActionCatalog;
+  private adapter: SourceAdapter<Doc>;
+  private catalog: ActionCatalog;
   private knownFlows: ReadonlyMap<string, readonly string[]> | undefined;
   private readonly shipped: string | undefined;
   private engine: number | undefined;
@@ -429,6 +429,14 @@ export class EditorStore<Doc = unknown> {
 
   setKnownFlows(known: ReadonlyMap<string, readonly string[]>): void {
     this.knownFlows = known;
+    this.rederive();
+  }
+
+  /** Checks against another contract: the checkout's schema or catalog was read again. */
+  setContract(adapter: SourceAdapter<Doc>, catalog: ActionCatalog): void {
+    if (adapter === this.adapter && catalog === this.catalog) return;
+    this.adapter = adapter;
+    this.catalog = catalog;
     this.rederive();
   }
 

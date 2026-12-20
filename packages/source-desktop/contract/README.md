@@ -4,7 +4,9 @@
   not merged and may still change.
 - `flow-definition.v2.stub.schema.json` and `action-catalog.stub.json`: stubs of #962 W0.
 
-The app and the publish checks read the schema, the catalog and the definitions from the
-configured tamma-desktop checkout. They use these copies only when the checkout has no such
-file, and then show a "stub contract" banner. Tests use these copies, pinned to the commits
-named above. When #947 merges or #962 W0 lands, refresh these copies from tamma-desktop main.
+The app reads the schemas and the catalog from the configured tamma-desktop checkout
+(`shared-flow.schema.json`, `flow-definition.v2.schema.json` and `flow-catalog.v1.json` in
+`crates/tamma-workflows/flows/`). It uses one of these copies only when the checkout has no such
+file, and then names it in the "stub contract" banner; a file that is there but cannot be used is
+an error. Tests and `pnpm validate` use these copies, pinned to the commits named above. When #947
+merges or #962 W0 lands, refresh these copies from tamma-desktop main.

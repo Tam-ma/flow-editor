@@ -1,4 +1,4 @@
-import type { SourceId } from "@flow-editor/core";
+import type { ContractFile, SourceId } from "@flow-editor/core";
 import {
   type FlowEntry,
   type Host,
@@ -37,6 +37,10 @@ export class TauriHost implements Host {
 
   async setCheckout(source: SourceId, folder: string): Promise<Settings> {
     return settingsOf(await call<Partial<Settings> | null>("set_checkout", { source, folder }));
+  }
+
+  readContract(source: SourceId): Promise<ContractFile[]> {
+    return call("read_contract", { source });
   }
 
   listFlows(source: SourceId): Promise<FlowEntry[]> {

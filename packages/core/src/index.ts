@@ -1,3 +1,4 @@
+export * from "./catalog.ts";
 export * from "./editor.ts";
 export * from "./floors.ts";
 export * from "./graph.ts";

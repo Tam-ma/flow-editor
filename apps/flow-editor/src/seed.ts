@@ -13,7 +13,6 @@ export function seededHost(): MemoryHost {
     files: {
       [`${FLOWS}/project.repos.discover/1.0.0.json`]: discover,
       [`${FLOWS}/project.review.sample/1.2.0.json`]: sample,
-      [`${FLOWS}/flow-catalog.v1.json`]: "{}\n",
     },
   });
 }

@@ -122,7 +122,7 @@ confirmed on 2026-12-20 (facts from #947, and rulings for #962 and #963):
 - **Versions** are semver strings; no integer version ever ships. **`requires.engine`** is `">=N"`
   where N is the integer `ENGINE_API_VERSION` (1 for #947).
 - `contract/shared-flow.schema.v1.json`: format 1 copied verbatim from #947 at `319d1d797` (a test
-  fixture; the app reads the checkout's own schema).
+  fixture; the app reads the checkout's own schema when it has one).
 - `contract/flow-definition.v2.stub.schema.json`: a **stub** of #962's format 2 (defined in #962
   W0; each step kind lands in the wave that needs it: `when` W2, loops W3, `call` W5,
   `wait`/`gate` W6). Marked by `"format": 2`; keeps `stages`, `stage_id` and `params`. Field names
@@ -135,12 +135,24 @@ confirmed on 2026-12-20 (facts from #947, and rulings for #962 and #963):
   (`unsupported-kind`) and the editor does not offer it. Desktop lists no `parallel`/`join`: no
   local flow needs them.
 
-When #962 W0 lands, the app reads `crates/tamma-workflows/flows/flow-catalog.v1.json` and the
-format-2 schema from the configured checkout (no copy to drift; CI there fails a stale one), and
-the stubs remain only as test fixtures. The app shows a banner while a source runs on a stub.
-The app's CSP forbids compiling code at run time, and its validators are compiled ahead of time
-(`pnpm gen:validators`): a schema read from the checkout then has to be checked by the Rust host,
-or compiled when the app is built against the checkout's pinned contract.
+**The checkout's contract.** The app reads these files from `crates/tamma-workflows/flows/` in the
+configured checkout, by fixed name, confined to it like a definition:
+
+| File | What |
+| --- | --- |
+| `shared-flow.schema.json` | the format-1 schema (#947) |
+| `flow-definition.v2.schema.json` | the format-2 schema (#962 W0; the name is assumed until then) |
+| `flow-catalog.v1.json` | the action catalog (#962 W0), in the stub's shape |
+
+- A file the checkout does not have is replaced by the bundled copy, and the stub banner names
+  exactly those.
+- A file that is there but cannot be read, parsed or used (a broken schema, a catalog without what
+  the editor needs, a link out of the checkout) is an error: a banner says why, and every flow
+  carries a `contract` error. The bundled copy only keeps the views working; it never replaces
+  the file silently.
+- Schemas are interpreted, not compiled, so the strict CSP stays: draft 2020-12, or draft-07 when
+  `$schema` says so. `$ref` works inside one file; `$dynamicRef` is refused as unsupported.
+- The command line still uses the bundled copies.
 
 **#947's format (final at `319d1d797`, not merged yet; the copies here are test fixtures pinned to that commit, and the app reads the checkout's own files):** `version` is strict `major.minor.patch`; `requires` is
 `{"engine": ">=N"}` exactly (no spaces, no leading zeros) and Desktop runs engine 1; a file's id and
