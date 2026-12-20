@@ -384,9 +384,9 @@ describe("inputs against the catalog", () => {
   });
 
   it.each([
-    ["maxSteps", "Int32", "many"],
-    ["maxSteps", "Int32", 1.5],
-    ["maxSteps", "Int32", 3_000_000_000],
+    ["priority", "Int32", "many"],
+    ["priority", "Int32", 1.5],
+    ["priority", "Int32", 3_000_000_000],
     ["dryRun", "Boolean", "perhaps"],
     ["retriesJson", "String", { compile: 1 }],
   ])("refuses a value of the wrong type: %s", (name, type, value) => {

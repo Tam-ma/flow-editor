@@ -171,7 +171,9 @@ describe("the editor agrees with Tamma", () => {
       ).replace('"HERE"', value);
       const said = validateText(adapter, flow, { catalog }).issues;
       expect(said.every((x) => x.severity === "error")).toBe(true);
-      expect(said.length === 0, JSON.stringify(said)).toBe(tamma.bounds[i]);
+      // Tamma's validator takes a lone number for budgets, which the step then cannot read.
+      const alone = kind === "each number" && input.includes('"value":"MAX"');
+      expect(said.length === 0, JSON.stringify(said)).toBe(tamma.bounds[i] && !alone);
     },
   );
 

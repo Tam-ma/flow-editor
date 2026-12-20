@@ -219,6 +219,14 @@ export function brainEditor(catalog: ActionCatalog): SourceEditor<BrainFlow> {
       return;
     }
     if (old?.expression && same(shown(old), value)) return;
+    const bound = catalog.actions
+      .find((x) => x.id === s.type)
+      ?.floors.find((f) => f.param === name);
+    if (bound && obj(value)) {
+      throw new Error(
+        `${name} must be written out, from ${bound.min} to ${bound.max}: the cell takes no variable for it`,
+      );
+    }
     const expression = obj(old?.expression);
     const next = expressionOf(doc, value) as Record<string, unknown>;
     if (expression?.type === "Literal" && next.type === "Literal") {

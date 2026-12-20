@@ -578,6 +578,7 @@ function boundCases(): BoundCase[] {
     '"x"',
     '{"a":1,"a":2}',
     ' {"a":1} ',
+    "MAX",
   ];
   return [
     ...(["plain", "zero or less", "below zero"] as const).flatMap((kind) =>

@@ -29,21 +29,26 @@ const worded = (title: string) => {
 const editor = () =>
   EditorView.findFromDOM(document.querySelector(".cm-editor") as HTMLElement) as EditorView;
 
+/** Acts after the first drawing, and before the effect that makes the editor. */
+function Meanwhile({ act }: { act: () => void }) {
+  useLayoutEffect(act, [act]);
+  return null;
+}
+
 it("keeps what was written after it was drawn and before its editor was there", () => {
   const store = new EditorStore<DesktopDoc>({ adapter: desktopAdapter, catalog: desktopCatalog });
   store.open({ path: "/c/x.json", text });
-  // Runs after the first drawing, and before the effect that makes the editor.
-  function Meanwhile() {
-    useLayoutEffect(() => {
-      expect(document.querySelector(".cm-editor")).toBeNull();
-      store.setText(worded("Written meanwhile"));
-    }, []);
-    return null;
-  }
+  let written = false;
+  const write = () => {
+    if (written) return;
+    written = true;
+    expect(document.querySelector(".cm-editor")).toBeNull();
+    store.setText(worded("Written meanwhile"));
+  };
   render(
     <>
       <JsonView store={store} />
-      <Meanwhile />
+      <Meanwhile act={write} />
     </>,
   );
   expect(store.getState().text).toBe(worded("Written meanwhile"));

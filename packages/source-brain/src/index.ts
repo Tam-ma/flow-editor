@@ -54,7 +54,6 @@ export {
   checkFlowSet,
   type FlowEntry,
   type FlowSetOptions,
-  publishedHash,
   type VersionFinding,
 } from "./versions.ts";
 
@@ -118,7 +117,7 @@ export interface FlowFile {
   file?: string;
 }
 
-export interface FlowsOptions extends Pick<FlowSetOptions, "lock" | "complete"> {
+export interface FlowsOptions extends Pick<FlowSetOptions, "complete"> {
   /** The other files of the flows folder: known to the checks, and not checked themselves. */
   others?: readonly FlowFile[];
   /** What is published, when that is known (see {@link FlowSetOptions.published}). */
@@ -152,7 +151,6 @@ export function validateFlows(
   const found = checkFlowSet(head, {
     others,
     ...(options.published ? { published: entries(options.published) } : {}),
-    ...(options.lock ? { lock: options.lock } : {}),
     ...(options.complete ? { complete: true } : {}),
   });
   const { shipped: _s, file: _f, ...rest } = ctx;

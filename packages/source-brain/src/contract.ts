@@ -18,12 +18,14 @@ import { INT32_MAX } from "./types.ts";
 export const BRAIN_DIR = "apps/tamma-elsa/flows/brain";
 export const BRAIN_SCHEMA_PATH = `${BRAIN_DIR}/schema/brain-flow.schema.json`;
 export const BRAIN_CATALOG_PATH = `${BRAIN_DIR}/catalog/activity-catalog.json`;
-export const BRAIN_MANIFEST_PATH = `${BRAIN_DIR}/release-manifest.json`;
 
-/** The Tam-ma/tamma commit the copies under contract/ come from (its main after PR #772). */
-export const PINNED_COMMIT = "569ace21b813ee6a640ab396dfc0f7daa61f52da";
+/** The Tam-ma/tamma commit the copies under contract/ come from (its main after PR #778). */
+export const PINNED_COMMIT = "a11ddebacada5bf56f17145ec0bfda1262864b76";
 
-/** The range the cell clamps a number to, whatever a flow says: a flow can only tighten it. */
+/**
+ * The range a number must be in, written out in the flow: the cell refuses a flow that takes it from
+ * a variable or loosens it.
+ */
 export interface BrainSafetyBounds {
   min: number;
   max: number;
@@ -56,7 +58,7 @@ export interface BrainActivityEntry {
   suspends: boolean;
 }
 
-/** `catalog/activity-catalog.json`. Its `flows` table is not used here. */
+/** `catalog/activity-catalog.json`. */
 export interface BrainCatalogFile {
   catalog_version: 1;
   engine_version: number;
@@ -74,7 +76,7 @@ export interface BrainContract {
   /** The flow schema (JSON Schema draft-07). */
   schema: object;
   catalog: BrainCatalogFile;
-  /** The release manifests there are, oldest first: what each cell release has and ships. */
+  /** The manifests of cell releases, oldest first, when they are known. A checkout has none. */
   releases?: ReleaseManifest[];
   /** `exported`: read from a product checkout; `stub`: the cut-down copies kept here. */
   origin: "stub" | "exported";
@@ -312,7 +314,7 @@ export function brainCatalog(contract: BrainContract = pinnedContract): BrainAct
     version: `brain catalog format ${c.catalog_version}, engine ${c.engine_version}`,
     actions,
     flowFloors: [],
-    engine: { baseline, current: c.engine_version, features },
+    engine: { baseline, current: c.engine_version, features, parts: true },
     brain: { contract, activities: new Map(entries.map((a) => [a.type, a])) },
   };
 }

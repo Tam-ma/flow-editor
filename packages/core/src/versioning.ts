@@ -233,11 +233,27 @@ export function featuresOf(g: FlowGraph): Set<string> {
   return f;
 }
 
-/** Reads a `requires.engine` declaration, exactly `">=N"` (N a whole number, no leading zero). */
-export function parseEngineRequirement(text: string): number | null {
-  const m = /^>=([1-9]\d*)$/.exec(text);
-  const n = m ? Number(m[1]) : null;
-  return n !== null && n <= U32_MAX ? n : null;
+/** The largest engine a source whose engines have parts can hold (.NET's `int`). */
+const I32_MAX = 2147483647;
+
+/**
+ * The lowest engine that meets a `requires.engine` declaration, exactly `">=N"` (N a whole number,
+ * no leading zero). With `parts`, as Brain's cell reads it, `">=N.M"` too: engines are whole and a
+ * missing part counts as 0, so 1 meets `>=1.0`, and `>=1.1` needs 2.
+ */
+export function parseEngineRequirement(
+  text: string,
+  options: { parts?: boolean | undefined } = {},
+): number | null {
+  if (!options.parts) {
+    const m = /^>=([1-9]\d*)$/.exec(text);
+    const n = m ? Number(m[1]) : null;
+    return n !== null && n <= U32_MAX ? n : null;
+  }
+  if (!/^>=[1-9]\d*(\.\d+)*$/.test(text)) return null;
+  const [first = 0, ...rest] = text.slice(2).split(".").map(Number);
+  if ([first, ...rest].some((n) => n > I32_MAX)) return null;
+  return rest.some((n) => n > 0) ? Math.min(first + 1, I32_MAX) : first;
 }
 
 /** The lowest engine that runs every feature the flow uses, with the features that set it. */
@@ -268,7 +284,7 @@ export function requiredEngine(
 export function engineNeeds(g: FlowGraph, catalog: ActionCatalog): Need[] {
   const { engine } = catalog;
   const written = g.requires?.engine;
-  const declared = written === undefined ? null : parseEngineRequirement(written);
+  const declared = written === undefined ? null : parseEngineRequirement(written, engine);
   if (!engine && declared === null) return [];
   const uses = requiredEngine(g, catalog);
   const least = Math.max(uses?.version ?? 0, engine?.baseline ?? 0, declared ?? 0);
@@ -337,12 +353,13 @@ export function checkEngine(g: FlowGraph, catalog: ActionCatalog): Issue[] {
   if (!need) return issues;
   const pointer = g.requires?.pointer ?? "";
   const written = g.requires?.engine;
-  const declared = written === undefined ? engine.baseline : parseEngineRequirement(written);
+  const declared =
+    written === undefined ? engine.baseline : parseEngineRequirement(written, engine);
   if (declared === null) {
     issues.push({
       code: "engine-too-low",
       severity: "error",
-      message: `requires.engine is "${written}": write it as ">=N"`,
+      message: `requires.engine is "${written}": write it as ">=N"${engine.parts ? ' or ">=N.M"' : ""}`,
       pointer,
     });
   } else if (declared < need.version) {
