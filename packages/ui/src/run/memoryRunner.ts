@@ -8,6 +8,7 @@ import {
   type RunnerStatus,
   type RunOutput,
   type RunRequest,
+  type Started,
 } from "@flow-editor/runner";
 import { type SimulatedRun, simulateRun } from "@flow-editor/runner/simulated";
 
@@ -15,7 +16,14 @@ interface Going {
   sim: SimulatedRun;
   out: RunOutput[];
   wake: () => void;
+  /** Its process has ended, with this code. */
+  end: (code: number | null) => void;
+  ended: Promise<void>;
+  alive: boolean;
 }
+
+const orders = ["resume", "step", "pause", "abort", "breakpoints"] as const;
+const other = { orders, project: false, standIns: null, versions: false, script: false };
 
 /**
  * The runner of the in-memory host: the simulated one, inside the page. Pickers answer from
@@ -26,11 +34,22 @@ export class MemoryRunner implements RunnerHost {
     state: "ready",
     simulated: true,
     supports: {
-      modes: ["dry-run", "sandbox", "replay"],
-      orders: ["resume", "step", "pause", "abort", "breakpoints"],
-      project: true,
+      modes: {
+        "dry-run": {
+          ...other,
+          project: true,
+          standIns: {
+            everyVisit: true,
+            eachVisit: false,
+            normalVisit: false,
+            answers: false,
+            whole: true,
+          },
+        },
+        sandbox: other,
+        replay: other,
+      },
       engine: true,
-      standIns: { modes: ["dry-run", "sandbox"], everyVisit: true, normalVisit: true },
       validate: false,
     },
   };
@@ -38,6 +57,8 @@ export class MemoryRunner implements RunnerHost {
     project?: string | null;
     recording?: { path: string; text: string } | null;
     standIns?: { path: string; text: string } | null;
+    /** The status once the owner has picked a program, or why it is none. */
+    runner?: RunnerStatus | Error | null;
   } = {};
   /** The stand-in results saved, by file name. */
   readonly saved = new Map<string, string>();
@@ -46,11 +67,20 @@ export class MemoryRunner implements RunnerHost {
   readonly orders: string[] = [];
   /** The next run does not start, for this reason. */
   failNext: Error | null = null;
+  /** The next order is not written, or the next stop does not end the runner. */
+  failOrder: Error | null = null;
+  failStop: Error | null = null;
+  /** A start takes until then. */
+  startAfter: Promise<void> | null = null;
+  /** A runner that does not end after its last event, or that writes none. */
+  hangs = false;
+  silent = false;
   /** Output that comes first in every run, for a test. */
   extra: RunOutput[] = [];
   private broken: Error | null = null;
   private readonly recordings = new Map<string, string>();
-  private readonly runs = new Map<number, Going>();
+  /** The runs with a place, by id; null for one not started. */
+  private readonly runs = new Map<number, Going | null>();
   private count = 0;
 
   /** `stepMs`: how long a step seems to take. */
@@ -89,38 +119,106 @@ export class MemoryRunner implements RunnerHost {
     return file;
   }
 
-  async startRun(request: RunRequest): Promise<number> {
+  async pickRunner(source: SourceId): Promise<boolean> {
+    const picked = this.next.runner ?? null;
+    delete this.next.runner;
+    if (picked instanceof Error) throw picked;
+    if (!picked || source !== "desktop") return false;
+    this.status = picked;
+    return true;
+  }
+
+  async forgetRunner(): Promise<void> {
+    if (this.status.state === "ready") {
+      const { program: _, ...rest } = this.status;
+      this.status = rest;
+    }
+  }
+
+  /** How many runners are there now. */
+  get alive(): number {
+    return [...this.runs.values()].filter((r) => r?.alive).length;
+  }
+
+  async reserveRun(): Promise<number> {
+    if (this.alive) throw new Error("a run is still going: abort it first");
+    const id = ++this.count;
+    this.runs.set(id, null);
+    return id;
+  }
+
+  async startRun(run: number, request: RunRequest): Promise<Started> {
     this.requests.push(request);
+    await this.startAfter;
     const why = this.failNext;
     this.failNext = null;
     if (why) throw why;
-    const id = ++this.count;
+    const { status } = this;
+    if (status.state !== "ready") throw new Error(status.why);
+    if (this.runs.get(run) !== null) throw new Error("the run was stopped before it started");
     const recording = this.recordings.get(request.recording ?? "");
-    const going: Going = { out: [...this.extra], wake: () => {}, sim: undefined as never };
+    let ended = () => {};
+    const going: Going = {
+      out: [...this.extra],
+      wake: () => {},
+      sim: undefined as never,
+      alive: true,
+      ended: new Promise((r) => {
+        ended = r;
+      }),
+      end(code) {
+        if (!going.alive) return;
+        going.alive = false;
+        put({ kind: "exit", code });
+        ended();
+      },
+    };
     const put = (o: RunOutput) => {
       going.out.push(o);
       going.wake();
     };
+    const { hangs, silent } = this;
     going.sim = simulateRun({
       mode: request.mode,
       definition: request.definition,
+      ...(request.against === undefined ? {} : { against: request.against }),
       ...(request.engine === undefined ? {} : { engine: request.engine }),
       breakpoints: request.breakpoints,
       step: request.step,
       stepMs: this.stepMs,
       ...(recording === undefined ? {} : { recording }),
-      ...(request.standIns === undefined ? {} : { standIns: request.standIns }),
-      emit: (text) => put({ kind: "line", text }),
+      ...(request.standIns === undefined ? {} : { results: request.standIns }),
+      emit: (text) => {
+        if (!silent) put({ kind: "line", text });
+      },
     });
-    void going.sim.done.then((code) => put({ kind: "exit", code }));
-    this.runs.set(id, going);
-    return id;
+    // It may not go wrong, and if it does, the run has ended all the same.
+    const over = (code: number | null) => {
+      if (!hangs) going.end(code);
+    };
+    going.sim.done.then(over, () => over(null));
+    this.runs.set(run, going);
+    return { simulated: status.simulated, supports: status.supports };
+  }
+
+  async stopRun(run: number): Promise<void> {
+    const why = this.failStop;
+    this.failStop = null;
+    if (why) throw why;
+    const going = this.runs.get(run);
+    if (going) {
+      going.sim.inputEnded();
+      going.end(null);
+      await going.ended;
+    }
+    this.runs.delete(run);
+    going?.wake();
   }
 
   /** Whoever reads a run now gets this failure. */
   breakReading(why: Error): void {
     this.broken = why;
-    for (const r of this.runs.values()) r.wake();
+    for (const r of this.runs.values()) r?.wake();
   }
 
   async readRun(run: number): Promise<RunOutput[]> {
@@ -134,12 +232,21 @@ export class MemoryRunner implements RunnerHost {
     const why = this.broken;
     this.broken = null;
     if (why) throw why;
+    if (!this.runs.has(run)) throw new Error("that run is over");
     return going.out.splice(0);
   }
 
-  async sendOrder(run: number, order: Order): Promise<void> {
+  async sendOrder(run: number, order: Order): Promise<string> {
     const line = controlLine("desktop", order);
+    const why = this.failOrder;
+    this.failOrder = null;
+    const going = this.runs.get(run);
+    if (why) throw why;
+    if (!going?.alive) throw new Error("the runner takes no more orders");
     this.orders.push(line);
-    this.runs.get(run)?.sim.order(line);
+    going.sim.order(line);
+    // As the host does after a while with one that does not end.
+    if (order.type === "abort" && this.hangs) going.end(null);
+    return line;
   }
 }

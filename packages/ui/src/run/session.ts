@@ -1,23 +1,27 @@
 import type { SourceId } from "@flow-editor/core";
 import {
   compareRuns,
-  controlLine,
-  isOver,
+  hasExited,
+  type ModeSupports,
   type Order,
+  type OrderName,
   orders,
   type Picked,
   parseLine,
-  parseStream,
   type RunDiff,
   type RunEntry,
   type RunMode,
   type RunnerHost,
   type RunnerStatus,
+  type RunnerSupports,
   type RunOutput,
+  type RunRequest,
   type RunState,
+  readRecording,
   readStandIns,
   reduceRun,
   type StandIns,
+  type Started,
   type StepStandIns,
   standInsText,
   startRun,
@@ -34,14 +38,24 @@ export interface Recording extends Picked {
 export interface RunPart {
   /** The version, and what is special about it. */
   label: string;
+  /** The text that ran: what it did is true of this text only. */
+  definition: string;
   state: RunState;
 }
 
 /** A run made in this session. A replay against two versions has two parts. */
 export interface RunRecord {
   id: number;
+  source: SourceId;
+  /** The checkout the flow was opened from. */
+  checkout: string;
   mode: RunMode;
+  /** The runner's id of the flow. */
   flowId: string;
+  /** It was only acted out: known from its start, whatever its runner writes. */
+  simulated: boolean;
+  /** What its runner can do, however the runner's status changes later. */
+  supports: RunnerSupports;
   engine?: number;
   /** When it started, in ms. */
   at: number;
@@ -50,19 +64,27 @@ export interface RunRecord {
   /** How many steps had a stand-in result. */
   standIns?: number;
   parts: RunPart[];
+  /** Both parts are one run of a runner that takes two versions. */
+  together: boolean;
+  /** The part shown; null for the newest. */
+  part: number | null;
 }
 
 export interface StartOptions {
   source: SourceId;
+  checkout: string;
   mode: RunMode;
+  /** The runner's id of the flow. */
   flowId: string;
+  /** Which flow of the file it is, where a file holds several. */
+  workflow?: string;
   engine?: number;
   /** Pause before every step. */
   step: boolean;
   /** The steps the flow has: a breakpoint on one it no longer has is not sent. */
   stages: readonly string[];
   /** What to run: one version, or two to compare. */
-  versions: readonly { label: string; definition: string }[];
+  versions: readonly { label: string; definition: string | (() => Promise<string>) }[];
 }
 
 /** What the form that starts a run was last set to. */
@@ -75,20 +97,36 @@ export interface RunForm {
   against: string | null;
 }
 
+/** Outputs being written that are not a JSON object yet. */
+export interface Draft {
+  step: string;
+  /** Which of the step's, from 0. */
+  visit: number;
+  text: string;
+}
+
 export interface RunSessionState {
   form: RunForm;
   /** Null until the host has said whether there is a runner. */
   status: RunnerStatus | null;
   project: Picked | null;
   recording: Recording | null;
+  /** How much of a recording has been read, from 0 to 1; null when none is being read. */
+  readingRecording: number | null;
   /** The steps to pause before, by flow. */
   breakpoints: ReadonlyMap<string, ReadonlySet<string>>;
   /** The stand-in results of the next run, by flow. */
   standIns: ReadonlyMap<string, StandIns>;
+  /** By flow, what cannot be read of them: a run or a file would have what was there before. */
+  drafts: ReadonlyMap<string, readonly Draft[]>;
   /** The runs of this session, newest first. */
   runs: readonly RunRecord[];
-  /** The run that is going. */
+  /** A run is being started, and nothing of it is there to show yet. */
+  starting: boolean;
+  /** The run that is going: until its runner has ended, not only the flow. */
   going: number | null;
+  /** A pause was just ended or is just beginning: the next click may be meant for the last. */
+  held: boolean;
   /** The run shown; null for the form that starts one. */
   shown: number | null;
   error: string | null;
@@ -97,7 +135,29 @@ export interface RunSessionState {
 /** The runs kept. */
 export const MAX_RUNS = 20;
 
+/** How long the second click of a double click may take. */
+const DOUBLE_CLICK = 400;
+
 const NONE: ReadonlySet<string> = new Set();
+
+/** The run being started or followed. */
+interface Active {
+  /** Its place at the host; null while there is none. */
+  run: number | null;
+  /** Nobody wants it any more: nothing more of it starts. */
+  cancelled: boolean;
+  /** It is being stopped, so that it can no longer be read is no news. */
+  ending: boolean;
+  /** Tries again to stop a runner that did not end. */
+  retry: (() => void) | null;
+  /** The orders, one after another. */
+  giving: Promise<void>;
+  /** The breakpoints the runner is known to have, and how many orders with others are under way. */
+  confirmed: ReadonlySet<string>;
+  setting: number;
+  /** Resolves once its runner is gone. */
+  done: Promise<void>;
+}
 
 /**
  * The runs of this session and what the next is made with. It follows one run at a time and
@@ -109,20 +169,23 @@ export class RunSession {
     status: null,
     project: null,
     recording: null,
+    readingRecording: null,
     breakpoints: new Map(),
     standIns: new Map(),
+    drafts: new Map(),
     runs: [],
+    starting: false,
     going: null,
+    held: false,
     shown: null,
     error: null,
   };
   private readonly listeners = new Set<() => void>();
   private looks = 0;
   private count = 0;
-  /** A run is being started or followed. */
-  private busy = false;
-  /** The run going: its id at the host, and its source. */
-  private host: { run: number; source: SourceId } | null = null;
+  private active: Active | null = null;
+  private holding: ReturnType<typeof setTimeout> | undefined;
+  private reading: AbortController | null = null;
 
   constructor(private readonly runner: RunnerHost) {}
 
@@ -176,15 +239,41 @@ export class RunSession {
     }
   }
 
+  /** Asks for the program that runs the source's flows, or goes back to the checkout's own. */
+  async pickRunner(source: SourceId, from: "dialog" | "checkout" = "dialog"): Promise<void> {
+    try {
+      if (from === "checkout") await this.runner.forgetRunner(source);
+      else if (!(await this.runner.pickRunner(source))) return;
+      this.set({ error: null });
+      await this.look(source);
+    } catch (e) {
+      this.fail(`That program cannot run the flows: ${failure(e)}`);
+    }
+  }
+
   async pickRecording(source: SourceId): Promise<void> {
+    let reading: AbortController | null = null;
     try {
       const picked = await this.runner.pickRecording();
       if (!picked) return;
+      this.reading?.abort();
+      reading = new AbortController();
+      this.reading = reading;
+      this.set({ readingRecording: 0, error: null });
       const { id, path, text } = picked;
-      const state = reduceRun(startRun(source), parseStream(source, text));
-      this.set({ recording: { id, path, state }, error: null });
+      const state = await readRecording(source, text, {
+        signal: reading.signal,
+        onProgress: (part) => this.set({ readingRecording: part }),
+      });
+      this.set({ recording: { id, path, state } });
     } catch (e) {
+      // One picked after it is read instead.
+      if (reading?.signal.aborted) return;
       this.set({ error: `Could not read the recording: ${failure(e)}` });
+    }
+    if (reading && this.reading === reading) {
+      this.reading = null;
+      this.set({ readingRecording: null });
     }
   }
 
@@ -201,8 +290,36 @@ export class RunSession {
     if (run?.flowId === flowId) this.send({ type: "breakpoints", stages: [...of] });
   }
 
-  private setStandIns(flowId: string, all: StandIns): void {
-    this.set({ standIns: new Map(this.state.standIns).set(flowId, all) });
+  private setStandIns(flowId: string, all: StandIns, drafts: readonly Draft[] = []): void {
+    this.set({
+      standIns: new Map(this.state.standIns).set(flowId, all),
+      drafts: new Map(this.state.drafts).set(flowId, drafts),
+    });
+  }
+
+  draftsOf(flowId: string): readonly Draft[] {
+    return this.state.drafts.get(flowId) ?? [];
+  }
+
+  /** Keeps outputs that cannot be read, so that they are seen to be wrong; null once they can. */
+  setDraft(flowId: string, step: string, visit: number, text: string | null): void {
+    const rest = this.draftsOf(flowId).filter((d) => d.step !== step || d.visit !== visit);
+    const drafts = text === null ? rest : [...rest, { step, visit, text }];
+    this.set({ drafts: new Map(this.state.drafts).set(flowId, drafts) });
+  }
+
+  /** Why the stand-ins cannot be given to the source's runner, or saved (`source` null). */
+  standInsProblem(flowId: string, source: SourceId | null): string | null {
+    const [draft] = this.draftsOf(flowId);
+    if (draft) return `The outputs for ${draft.step} are not a JSON object: fix them first.`;
+    const given = this.state.standIns.get(flowId);
+    if (source === null || !given?.size) return null;
+    try {
+      toRunnerFile(source, flowId, given);
+      return null;
+    } catch (e) {
+      return `Stand-in for ${failure(e)}.`;
+    }
   }
 
   /** What a step reports in the next runs; null for its normal result. */
@@ -210,7 +327,9 @@ export class RunSession {
     const all = new Map(this.state.standIns.get(flowId));
     if (to) all.set(step, to);
     else all.delete(step);
-    this.setStandIns(flowId, all);
+    const visits = to?.results ? ("every" in to.results ? 1 : to.results.visits.length) : 0;
+    const drafts = this.draftsOf(flowId).filter((d) => d.step !== step || d.visit < visits);
+    this.setStandIns(flowId, all, drafts);
   }
 
   async saveStandIns(flowId: string): Promise<void> {
@@ -242,137 +361,290 @@ export class RunSession {
     return this.state.runs.find((r) => r.id === this.state.going);
   }
 
-  /** Sends an order to the run that is going, if it may be sent now. */
+  /** What its runner takes in this kind of run. */
+  private takes(run: RunRecord): ModeSupports | undefined {
+    return run.supports.modes[run.mode];
+  }
+
+  /** The orders that may be given to a run now. */
+  mayOrder(run: RunRecord): ReadonlySet<OrderName> {
+    if (run.id !== this.state.going) return new Set();
+    const state = live(run);
+    // Between two versions there is no runner, and there will be one.
+    if (hasExited(state)) return new Set<OrderName>(this.active?.cancelled ? [] : ["abort"]);
+    const may = orders(state, this.takes(run)?.orders ?? []);
+    if (this.state.held) {
+      may.delete("resume");
+      may.delete("step");
+    }
+    return may;
+  }
+
+  /** Gives an order to the run that is going, if it may be given now. */
   order(type: "resume" | "step" | "pause" | "abort"): void {
+    const run = this.running();
+    if (type === "abort" && this.active && (!run || hasExited(live(run)))) {
+      this.stop().catch((e) => this.fail(`The run did not stop: ${failure(e)}`));
+      return;
+    }
     this.send({ type });
   }
 
   private send(order: Order): void {
     const run = this.running();
-    const part = run?.parts.at(-1);
-    const { status } = this.state;
-    if (!run || !part || !this.host || status?.state !== "ready") return;
-    if (!orders(part.state, status.supports.orders).has(order.type)) return;
-    const { run: id, source } = this.host;
-    let line: string;
-    try {
-      line = controlLine(source, order);
-    } catch (e) {
-      this.set({ error: failure(e) });
-      return;
-    }
-    // Noted before it is sent: a second click finds the run no longer paused.
-    this.add(run.id, [{ kind: "sent", line }]);
-    this.runner.sendOrder(id, order).catch((e) => {
-      this.add(run.id, [{ kind: "note", text: `"${line}" was not sent: ${failure(e)}` }]);
-    });
+    const a = this.active;
+    if (!run || !a || !this.mayOrder(run).has(order.type)) return;
+    if (order.type === "resume" || order.type === "step") this.hold();
+    this.add(run.id, [{ kind: "order", order: order.type }]);
+    if (order.type !== "abort") {
+      if (order.type === "breakpoints") a.setting++;
+      a.giving = a.giving.then(() => this.give(a, run, order));
+    } else if (a.retry) a.retry();
+    // It does not wait for an order the runner is slow to take.
+    else void this.give(a, run, order);
   }
 
-  /** More happened in the last part of a run. */
-  private add(id: number, entries: RunEntry[]): void {
-    this.set({
-      runs: this.state.runs.map((r) =>
-        r.id === id
-          ? {
-              ...r,
-              parts: r.parts.map((p, i) =>
-                i === r.parts.length - 1 ? { ...p, state: reduceRun(p.state, entries) } : p,
-              ),
-            }
-          : r,
-      ),
-    });
+  /** Has the host write the order. What it changes is noted once it is written, not before. */
+  private async give(a: Active, run: RunRecord, order: Order): Promise<void> {
+    const all = order.type === "breakpoints" ? this.breakpointsOf(run.flowId) : NONE;
+    if (order.type === "breakpoints") a.setting--;
+    try {
+      const line = await this.runner.sendOrder(a.run as number, order);
+      this.add(run.id, [{ kind: "sent", order: order.type, line }]);
+      if (order.type === "breakpoints") a.confirmed = all;
+      return;
+    } catch (e) {
+      // It ended on its own first: there is nothing left to order.
+      const now = this.state.runs.find((r) => r.id === run.id);
+      if (!now || this.active !== a || hasExited(live(now))) return;
+      const why = failure(e);
+      if (order.type !== "abort") {
+        this.add(run.id, [{ kind: "unsent", order: order.type, why }]);
+        // Those set since then are still to be given, all of them.
+        if (order.type === "breakpoints" && !a.setting) {
+          this.set({ breakpoints: new Map(this.state.breakpoints).set(run.flowId, a.confirmed) });
+        }
+        this.fail(`“${ORDERS[order.type]}” did not reach the runner: ${why}`);
+        return;
+      }
+      this.add(run.id, [
+        { kind: "note", text: `the abort did not reach the runner, so it is stopped: ${why}` },
+      ]);
+    }
+    a.ending = true;
+    try {
+      await this.runner.stopRun(a.run as number);
+    } catch (e) {
+      this.add(run.id, [{ kind: "unsent", order: "abort", why: failure(e) }]);
+      this.fail(`The runner has not ended: ${failure(e)}`);
+    }
+  }
+
+  /**
+   * Stops whatever is being started or is going, and resolves once its runner is gone. Rejects
+   * when it is not: the run then goes on, and may be stopped again.
+   */
+  async stop(): Promise<void> {
+    const a = this.active;
+    if (!a) return;
+    a.cancelled = true;
+    a.ending = true;
+    const { going } = this.state;
+    if (going !== null) this.add(going, [{ kind: "order", order: "abort" }]);
+    if (a.run !== null) {
+      try {
+        await this.runner.stopRun(a.run);
+      } catch (e) {
+        if (going !== null) {
+          this.add(going, [{ kind: "unsent", order: "abort", why: failure(e) }]);
+        }
+        throw e;
+      }
+      a.retry?.();
+    }
+    await a.done;
+  }
+
+  private hold(): void {
+    clearTimeout(this.holding);
+    this.set({ held: true });
+    this.holding = setTimeout(() => this.set({ held: false }), DOUBLE_CLICK);
+  }
+
+  /** More happened in the run at the host: in the part it is about, or in both. */
+  private add(id: number, entries: readonly RunEntry[]): void {
+    const about = (run: RunRecord, i: number) => {
+      if (!run.together) return i === run.parts.length - 1 ? entries : [];
+      const side = i === 0 ? "a" : "b";
+      return entries.filter(
+        (e) => e.kind !== "event" || e.event.run === undefined || e.event.run === side,
+      );
+    };
+    this.change(id, (r) => ({
+      ...r,
+      parts: r.parts.map((p, i) => {
+        const state = reduceRun(p.state, about(r, i));
+        return state === p.state ? p : { ...p, state };
+      }),
+    }));
+  }
+
+  private change(id: number, to: (run: RunRecord) => RunRecord): void {
+    this.set({ runs: this.state.runs.map((r) => (r.id === id ? to(r) : r)) });
+  }
+
+  /** Shows one of the versions a replay was made with. */
+  showPart(id: number, part: number): void {
+    this.change(id, (r) => ({ ...r, part }));
   }
 
   /** Runs the flow, and follows it to its end. Does nothing while a run is going. */
   async start(opts: StartOptions): Promise<void> {
-    if (this.busy) return;
-    this.busy = true;
+    if (this.active) return;
+    let finished = () => {};
+    const a: Active = {
+      run: null,
+      cancelled: false,
+      ending: false,
+      retry: null,
+      giving: Promise.resolve(),
+      confirmed: this.breakpointsOf(opts.flowId),
+      setting: 0,
+      done: new Promise((r) => {
+        finished = r;
+      }),
+    };
+    this.active = a;
+    this.set({ starting: true, error: null });
     try {
-      await this.runAll(opts);
+      await this.runAll(a, opts);
+    } catch (e) {
+      if (!a.cancelled) this.fail(`The run did not start: ${failure(e)}`);
     } finally {
-      this.busy = false;
-      this.host = null;
-      this.set({ going: null });
+      this.active = null;
+      clearTimeout(this.holding);
+      this.set({ starting: false, going: null, held: false });
+      finished();
     }
   }
 
-  private async runAll(opts: StartOptions): Promise<void> {
-    const { project, recording } = this.state;
+  private async runAll(a: Active, opts: StartOptions): Promise<void> {
+    const { project, recording, status } = this.state;
+    const takes = status?.state === "ready" ? status.supports.modes[opts.mode] : undefined;
+    if (!takes) throw new Error("this source has no runner for that here");
+    const given = takes.standIns ? this.state.standIns.get(opts.flowId) : undefined;
+    const problem = takes.standIns ? this.standInsProblem(opts.flowId, opts.source) : null;
+    if (problem) throw new Error(problem);
     const id = ++this.count;
     const has = new Set(opts.stages);
-    this.set({ error: null });
-    const { status } = this.state;
-    const takes = status?.state === "ready" && status.supports.standIns?.modes.includes(opts.mode);
-    const given = takes ? this.state.standIns.get(opts.flowId) : undefined;
-    let standIns: string | undefined;
-    try {
-      if (given?.size) standIns = toRunnerFile(opts.source, opts.flowId, given);
-    } catch (e) {
-      this.fail(`The run did not start: ${failure(e)}`);
-      return;
-    }
-    for (const [n, version] of opts.versions.entries()) {
-      let run: number;
-      try {
-        run = await this.runner.startRun({
-          source: opts.source,
+    const together = takes.versions && opts.versions.length > 1;
+    let texts: string[] | undefined;
+    for (let n = 0; n < (together ? 1 : opts.versions.length); n++) {
+      const started = await this.launch(a, async () => {
+        // All of them before the first starts: a replay is not made half.
+        texts ??= await Promise.all(
+          opts.versions.map(async ({ definition: d }) => (typeof d === "string" ? d : await d())),
+        );
+        const about = {
           mode: opts.mode,
-          definition: version.definition,
+          definition: texts[n] as string,
+          ...(together ? { against: texts[1] as string } : {}),
           ...(opts.engine === undefined ? {} : { engine: opts.engine }),
           breakpoints: [...this.breakpointsOf(opts.flowId)].filter((s) => has.has(s)),
           step: opts.step,
-          ...(opts.mode === "dry-run" && project ? { project: project.id } : {}),
+          ...(takes.project && project ? { project: project.id } : {}),
           ...(opts.mode === "replay" && recording ? { recording: recording.id } : {}),
-          ...(standIns === undefined ? {} : { standIns }),
-        });
-      } catch (e) {
-        this.set({ error: `The run did not start: ${failure(e)}` });
-        return;
-      }
-      this.host = { run, source: opts.source };
-      const part: RunPart = { label: version.label, state: startRun(opts.source) };
+          ...(given?.size ? { standIns: toRunnerFile(opts.source, opts.flowId, given) } : {}),
+        };
+        a.confirmed = this.breakpointsOf(opts.flowId);
+        return opts.source === "lite"
+          ? { ...about, source: opts.source, workflow: opts.workflow ?? "" }
+          : { ...about, source: opts.source };
+      });
+      if (!started) return;
+      const parts = opts.versions.slice(n, together ? undefined : n + 1).map(
+        (v, i): RunPart => ({
+          label: v.label,
+          definition: texts?.[n + i] as string,
+          state: startRun(opts.source, opts.mode),
+        }),
+      );
       if (n === 0) {
         const record: RunRecord = {
           id,
+          source: opts.source,
+          checkout: opts.checkout,
           mode: opts.mode,
           flowId: opts.flowId,
+          simulated: started.simulated,
+          supports: started.supports,
           at: Date.now(),
-          parts: [part],
+          parts,
+          together,
+          part: null,
           ...(opts.engine === undefined ? {} : { engine: opts.engine }),
-          ...(opts.mode === "dry-run" && project ? { project: project.path } : {}),
+          ...(takes.project && project ? { project: project.path } : {}),
           ...(opts.mode === "replay" && recording ? { recording } : {}),
           ...(given?.size ? { standIns: given.size } : {}),
         };
         this.set({
           runs: [record, ...this.state.runs].slice(0, MAX_RUNS),
+          starting: false,
           going: id,
           shown: id,
         });
+        this.hold();
       } else {
-        this.set({
-          runs: this.state.runs.map((r) => (r.id === id ? { ...r, parts: [...r.parts, part] } : r)),
-        });
+        this.change(id, (r) => ({
+          ...r,
+          simulated: r.simulated || started.simulated,
+          parts: [...r.parts, ...parts],
+        }));
       }
-      await this.follow(id, run, opts.source);
+      await this.follow(a, id, opts.source);
       const ended = this.state.runs.find((r) => r.id === id)?.parts.at(-1)?.state;
-      if (ended?.status === "aborted") return;
+      if (a.cancelled || ended?.status === "aborted") return;
     }
   }
 
-  /** Reads what the run writes until it ends. */
-  private async follow(id: number, run: number, source: SourceId): Promise<void> {
+  /**
+   * Takes a place for a run and starts it there: null when it was given up meanwhile. The place
+   * comes first, so that there is something to stop from the beginning.
+   */
+  private async launch(a: Active, request: () => Promise<RunRequest>): Promise<Started | null> {
+    a.run = null;
+    const run = await this.runner.reserveRun();
+    a.run = run;
+    try {
+      if (!a.cancelled) {
+        const what = await request();
+        if (!a.cancelled) {
+          const started = await this.runner.startRun(run, what);
+          if (!a.cancelled) return started;
+        }
+      }
+    } catch (e) {
+      await this.runner.stopRun(run).catch(() => {});
+      throw e;
+    }
+    await this.runner.stopRun(run);
+    return null;
+  }
+
+  /** Reads what the run writes until its runner has ended. */
+  private async follow(a: Active, id: number, source: SourceId): Promise<void> {
+    const run = a.run as number;
     let line = 0;
     for (;;) {
       let out: RunOutput[];
       try {
         out = await this.runner.readRun(run);
       } catch (e) {
-        this.add(id, [
-          { kind: "note", text: `the run can no longer be followed: ${failure(e)}` },
-          { kind: "exit", code: null },
-        ]);
-        return;
+        if (!a.ending) {
+          const text = `the run can no longer be followed, so it is stopped: ${failure(e)}`;
+          this.add(id, [{ kind: "note", text }]);
+        }
+        break;
       }
       const entries = out.map((o): RunEntry => {
         if (o.kind === "line") return parseLine(source, o.text, ++line);
@@ -388,11 +660,56 @@ export class RunSession {
       if (entries.length) this.add(id, entries);
       if (out.at(-1)?.kind === "exit") return;
     }
+    // Whatever it does now cannot be seen. It is over once it is gone, and not before.
+    for (;;) {
+      try {
+        await this.runner.stopRun(run);
+        this.add(id, [{ kind: "exit", code: null }]);
+        return;
+      } catch (e) {
+        const why = failure(e);
+        this.add(id, [
+          { kind: "note", text: `the runner has not ended: ${why}. Abort tries again` },
+          { kind: "unsent", order: "abort", why },
+        ]);
+      }
+      await new Promise<void>((r) => {
+        a.retry = r;
+      });
+      a.retry = null;
+    }
   }
 }
 
+const ORDERS: Record<Exclude<OrderName, "abort">, string> = {
+  resume: "Resume",
+  step: "Step",
+  pause: "Pause",
+  breakpoints: "Breakpoints",
+};
+
+/** The part the runner is at: the first that has not ended, or the last. */
+const live = (run: RunRecord): RunState =>
+  (run.parts.find((p) => !hasExited(p.state)) ?? (run.parts.at(-1) as RunPart)).state;
+
+/** The part shown. */
+export const partOf = (run: RunRecord): RunPart =>
+  run.parts[run.part ?? run.parts.length - 1] ?? (run.parts[0] as RunPart);
+
+type Compared = { a: string; b: string; diff: RunDiff } | null;
+/** A run's record is made anew when it changes, so each is compared once. */
+const compared = new WeakMap<RunRecord, Compared>();
+
 /** A replay's comparison: with its recording, or one version with the other. */
-export function comparisonOf(run: RunRecord): { a: string; b: string; diff: RunDiff } | null {
+export function comparisonOf(run: RunRecord): Compared {
+  const known = compared.get(run);
+  if (known !== undefined) return known;
+  const c = compare(run);
+  compared.set(run, c);
+  return c;
+}
+
+function compare(run: RunRecord): Compared {
   const [first, second] = run.parts;
   if (!first || run.mode !== "replay") return null;
   if (second) {
@@ -408,7 +725,7 @@ export function comparisonOf(run: RunRecord): { a: string; b: string; diff: RunD
 
 /** Whether any of it was acted out. */
 export const isSimulated = (run: RunRecord): boolean =>
-  run.parts.some((p) => p.state.simulated) || !!run.recording?.state.simulated;
+  run.simulated || run.parts.some((p) => p.state.simulated) || !!run.recording?.state.simulated;
 
-/** Whether every part has ended. */
-export const hasEnded = (run: RunRecord): boolean => run.parts.every((p) => isOver(p.state));
+/** Whether the runner of every part has ended. */
+export const hasEnded = (run: RunRecord): boolean => run.parts.every((p) => hasExited(p.state));
