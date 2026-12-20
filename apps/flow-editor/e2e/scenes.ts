@@ -1,4 +1,5 @@
 import { expect, type Page } from "@playwright/test";
+import { ACTION_SCENES } from "./actions.ts";
 import { openBuild } from "./brain.ts";
 import {
   changedReview,
@@ -40,6 +41,8 @@ export interface Scene {
   go: (page: Page) => Promise<void>;
   /** The pointer or the focus is part of it: it is left where it is. */
   still?: boolean;
+  /** Its pictures are in a folder of their own. */
+  folder?: string;
 }
 
 interface Host {
@@ -529,7 +532,7 @@ export const SCENES: Scene[] = [
     go: async (page) => {
       await review(page);
       await page.getByTestId("add-step").click();
-      await page.getByTestId("add-action").click();
+      await page.getByTestId("action-step:repos.find").click();
       await expect(page.locator(".tag.dirty")).toBeVisible();
     },
   },
@@ -1158,6 +1161,7 @@ export const SCENES: Scene[] = [
       await reach(page, "published-unknown");
     },
   },
+  ...ACTION_SCENES,
 ];
 
 /** The lists that a system draws itself when they open, and a page cannot be seen with open. */

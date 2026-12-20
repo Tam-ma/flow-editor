@@ -53,11 +53,13 @@ const stagesById = perDocument((doc: DesktopDoc) => {
   return out;
 });
 
-function newStep(kind: NodeKind, id: string, catalog: ActionCatalog): Stage {
+function newStep(kind: NodeKind, id: string, catalog: ActionCatalog, runs?: string): Stage {
   const base = { kind, stage_id: id };
   switch (kind) {
     case "action": {
-      const action = catalog.actions[0];
+      const action =
+        runs === undefined ? catalog.actions[0] : catalog.actions.find((a) => a.id === runs);
+      if (runs !== undefined && !action) throw new Error(`${runs} is not in the catalog`);
       return action
         ? { ...base, action: action.id, params: defaultParams(action) }
         : { ...base, action: "", params: {} };

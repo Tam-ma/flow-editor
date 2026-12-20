@@ -1,10 +1,8 @@
-import type { NodeKind } from "@flow-editor/core";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { Panels } from "../host.ts";
 import { keysOf } from "../keys.ts";
 import type { EditorStore } from "../store.ts";
 import { useEditorState } from "../useStore.ts";
-import { KIND_INFO } from "./kinds.tsx";
 
 /** A version of the open flow that can be opened. */
 export interface VersionChoice {
@@ -13,6 +11,8 @@ export interface VersionChoice {
   version: string;
   /** It is open, with changes that are not saved. */
   unsaved: boolean;
+  /** It is the text on origin/main, and the checkout's file of that version has another. */
+  shipped?: boolean;
 }
 
 export function TopBar(props: {
@@ -270,7 +270,7 @@ function FlowTitle(props: {
             {props.versions.map((v) => (
               <option key={v.value} value={v.value}>
                 {v.value === props.version
-                  ? `${props.file?.word ?? "file"} ${v.version}`
+                  ? `${props.file?.word ?? "file"} ${v.version}${v.shipped ? " as published" : ""}`
                   : `open ${v.version}${v.unsaved ? " •" : ""}`}
               </option>
             ))}
@@ -332,66 +332,5 @@ function SaveButton(props: {
     >
       {props.label}
     </button>
-  );
-}
-
-/** The palette: add a step of a kind after the selected one. */
-export function AddStepMenu(props: {
-  kinds: NodeKind[];
-  onAdd: (kind: NodeKind) => void;
-  disabled?: boolean;
-}) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-    };
-    window.addEventListener("mousedown", close);
-    return () => window.removeEventListener("mousedown", close);
-  }, [open]);
-  return (
-    <div className="add-menu" ref={ref}>
-      <button
-        type="button"
-        className="accent"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        disabled={props.disabled}
-        onClick={() => setOpen(!open)}
-        aria-label="Add step"
-        data-testid="add-step"
-      >
-        + <span className="add-word">Add </span>
-        <span className="step-word">step</span>
-      </button>
-      {open ? (
-        <div className="menu" role="menu">
-          <div className="menu-head">Add after the selected step</div>
-          {props.kinds.map((k) => (
-            <button
-              key={k}
-              type="button"
-              role="menuitem"
-              className="menu-item"
-              data-testid={`add-${k}`}
-              onClick={() => {
-                setOpen(false);
-                props.onAdd(k);
-              }}
-            >
-              <span className={`menu-glyph k-${k}`} aria-hidden>
-                {KIND_INFO[k].glyph}
-              </span>
-              <span className="menu-text">
-                <span className="menu-kind">{k}</span>
-                <span className="menu-blurb">{KIND_INFO[k].blurb}</span>
-              </span>
-            </button>
-          ))}
-        </div>
-      ) : null}
-    </div>
   );
 }

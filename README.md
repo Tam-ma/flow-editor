@@ -57,6 +57,9 @@ pnpm app           # the Tauri app (needs Rust; see below)
 ⌘B hides the sidebar and ⇧⌘B the inspector (Ctrl+B and Ctrl+Shift+B on Windows), to give the graph
 and the JSON the room.
 
+**Actions** in the sidebar lists what the chosen source can do, with a search: what each action does,
+when it asks first, what it takes, and which flows use it. See [Actions](docs/DESIGN.md#actions).
+
 The app is light or dark: as the system, or as picked at the top right of the sidebar, which it
 remembers. See [Light and dark](docs/DESIGN.md#light-and-dark).
 
