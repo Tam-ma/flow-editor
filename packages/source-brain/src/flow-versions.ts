@@ -32,14 +32,10 @@ import {
   ROLLBACK_OF,
   str,
 } from "./types.ts";
-import { brainFindings, contentOf } from "./versions.ts";
+import { brainFindings, contentOf, placeIn } from "./versions.ts";
 
 const parse = (v: string) => parseBrainVersion(v) as BrainVersion;
 const compare = (a: string, b: string) => compareBrainVersions(parse(a), parse(b));
-const elsaOf = (doc: unknown) => {
-  const v = obj(doc)?.version;
-  return typeof v === "number" ? v : 0;
-};
 
 /** `maxSteps.expression.value` is the input `maxSteps`, and so on. */
 function short(path: readonly string[]): readonly string[] {
@@ -156,17 +152,28 @@ function next(from: string, bump: Bump, taken: readonly string[]): string | null
 }
 
 /**
- * Elsa's number of a version: its place in the history, after every lower version, those that are
- * only on origin/main included.
+ * `doc` with Elsa's number for its place among the files that are there, those only on origin/main
+ * included. An open text has no file yet, so it does not count, also when its version is taken.
  */
-function placeOf(
-  version: string,
-  among: { files: readonly VersionFile[]; taken?: readonly string[] },
-): number {
-  const lower = (v: string) => parseBrainVersion(v) !== null && compare(v, version) < 0;
-  const files = among.files.filter((f) => !f.unsaved && lower(f.version));
-  const before = new Set([...files.map((f) => f.version), ...(among.taken ?? []).filter(lower)]);
-  return Math.max(before.size, ...files.map((f) => elsaOf(f.doc))) + 1;
+function settled(doc: BrainFlow, files: readonly VersionFile[]): BrainFlow {
+  const version = parseBrainVersion(flowTag(doc).version);
+  if (!version) return doc;
+  const there = files.flatMap((f) => {
+    const v = f.unsaved ? null : parseBrainVersion(f.version);
+    return v ? [v] : [];
+  });
+  const place = placeIn(there, version);
+  if (doc.version === place) return doc;
+  const next = cloneTracked(doc);
+  next.version = place;
+  return next;
+}
+
+/** Whether a flow that says it goes back to a version is something else than that version by now. */
+function movedOn(doc: BrainFlow, files: readonly VersionFile[]): boolean {
+  const target = str(obj(doc.customProperties)?.[ROLLBACK_OF]);
+  const was = files.find((f) => !f.unsaved && f.version === target)?.doc;
+  return !!was && contentOf(was) !== contentOf(doc);
 }
 
 export const brainVersions: SourceVersions<BrainFlow> = {
@@ -219,17 +226,23 @@ export const brainVersions: SourceVersions<BrainFlow> = {
     const at = versionFor(brainVersions, doc, options);
     if (!at) return null;
     props[FLOW_VERSION] = at.version;
-    doc.version = placeOf(at.version, options);
-    return { ...at, doc, raised: [`${doc.definitionId} ${at.version}`] };
+    return {
+      ...at,
+      doc: settled(doc, options.files),
+      raised: [`${doc.definitionId} ${at.version}`],
+    };
   },
   raise(content, options) {
-    const at = neededVersion(brainVersions, content, options);
-    if (!at) return null;
     const doc = cloneTracked(content);
+    // A version of its own goes on from the rollback, and is none.
+    if (options.next || movedOn(doc, options.files)) delete doc.customProperties[ROLLBACK_OF];
+    const at = neededVersion(brainVersions, doc, options);
+    if (!at) return null;
     doc.customProperties[FLOW_VERSION] = at.version;
-    doc.version = placeOf(at.version, options);
-    return { ...at, doc, raised: [`${doc.definitionId} ${at.version}`] };
+    const raised = [`${doc.definitionId} ${at.version}`];
+    return { ...at, doc: settled(doc, options.files), raised };
   },
+  settle: settled,
   releases(catalog) {
     const releases = brainInfo(catalog).contract.releases ?? [];
     if (!releases.length) return null;

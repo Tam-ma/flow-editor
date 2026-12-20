@@ -12,7 +12,7 @@ import {
   validateFlows,
 } from "@flow-editor/source-brain";
 import { readBrainCheckout } from "@flow-editor/source-brain/node";
-import { runTammaTests, type TammaReport } from "./dotnet.ts";
+import { real, runTammaTests, type TammaReport } from "./dotnet.ts";
 import { type Exec, UsageError } from "./exec.ts";
 import { publishedFiles } from "./published.ts";
 
@@ -62,6 +62,21 @@ function filesIn(path: string, named: string): string[] {
 /** The flows folder a file is in by its place, `<folder>/<id>/<version>.json`. */
 const folderOf = (file: string): string | undefined =>
   parseBrainVersion(basename(file, ".json")) ? dirname(dirname(file)) : undefined;
+
+/** Whether a file is where the cell looks for a flow: `<folder>/<id>/<version>.json`. */
+function isPlaced(folder: string, file: string): boolean {
+  return [relative(folder, file), relative(real(folder), real(file))].some((path) => {
+    const at = path.split(/[\\/]/);
+    return at.length === 2 && at[0] !== "..";
+  });
+}
+
+const MISPLACED: LocatedIssue = {
+  code: "path-mismatch",
+  severity: "error",
+  message: "a flow must be at <flows folder>/<id>/<version>.json: the cell reads no other file",
+  pointer: "",
+};
 
 function text(file: string): string {
   try {
@@ -124,10 +139,12 @@ export function validateBrain(o: BrainOptions, io: Io, usage: string): number {
       ? [at(o.flows)]
       : [...new Set(places.filter((p): p is string => p !== undefined))];
   const given = new Set(files);
+  const isMisplaced = (file: string) => o.flows !== undefined && !isPlaced(at(o.flows), file);
+  const placed = files.filter((f) => !isMisplaced(f));
   const others = (o.flows !== undefined ? all : folders.flatMap((f) => filesIn(f, f)))
-    .filter((f) => !given.has(f))
+    .filter((f) => !given.has(f) && !isMisplaced(f))
     .map((f) => ({ text: text(f) }));
-  const head = files.map((file) => ({ file, text: text(file) }));
+  const head = placed.map((file) => ({ file, text: text(file) }));
 
   const ctx = {
     catalog: brainCatalog(contract),
@@ -142,8 +159,10 @@ export function validateBrain(o: BrainOptions, io: Io, usage: string): number {
           // One folder, and every file checked is in it: nothing else of the history can be missing.
           complete: folders.length === 1 && (o.flows !== undefined || !places.includes(undefined)),
         });
+  // One in another place is no flow to the cell, so it is in no history: only that is said of it.
+  const issuesOf = new Map(placed.map((file, i) => [file, result.files[i] ?? []]));
 
-  const tags = head.map((h) => flowTag(brainAdapter.parse(h.text).doc));
+  const tags = files.map((file) => flowTag(brainAdapter.parse(text(file)).doc));
   const tamma =
     o.tammaCheck && o.checkout !== undefined
       ? runTammaTests(
@@ -164,7 +183,7 @@ export function validateBrain(o: BrainOptions, io: Io, usage: string): number {
     return {
       file: relative(io.cwd, file) || basename(file),
       ...(flow !== undefined ? { flow } : {}),
-      issues: result.files[i] ?? [],
+      issues: issuesOf.get(file) ?? [MISPLACED],
       ...(found.length ? { tamma: found } : {}),
     };
   });

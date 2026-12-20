@@ -123,7 +123,7 @@ function whyNot(r: ExecResult): string {
 }
 
 /** A path as the file system knows it, so two names of one file are equal. */
-function real(path: string): string {
+export function real(path: string): string {
   try {
     return realpathSync.native(path);
   } catch {

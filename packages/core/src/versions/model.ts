@@ -103,6 +103,8 @@ export interface AmongVersions<Doc> {
 export interface RaiseOptions<Doc> extends AmongVersions<Doc> {
   /** It becomes a version of its own, after every one there is, whatever version it has now. */
   next?: boolean;
+  /** It has no file yet, so it comes after every one there is, as far as it has to be from that. */
+  last?: boolean;
 }
 
 export interface StampOptions<Doc> extends AmongVersions<Doc> {
@@ -190,6 +192,12 @@ export interface SourceVersions<Doc = unknown> {
    * it has them. Its own file is not among `files`.
    */
   raise(doc: Doc, options: RaiseOptions<Doc>): Stamped<Doc> | null;
+  /**
+   * For a source whose files say their place in the history: `doc` with the one it has among the
+   * files that are there when it is written; `doc` itself when it says that. Such a source has no
+   * new version below one that is there, which would take its place.
+   */
+  settle?(doc: Doc, files: readonly VersionFile<Doc>[]): Doc;
   /**
    * For a file whose flows call each other: `doc`, a version that may still change, after an edit
    * of one of its calls, with the versions and notes that its flows have to have for it.
