@@ -247,10 +247,19 @@ function rewrite(v: object, o: Origin, at: Layout): string {
           : rawOf(o, p); // an earlier copy of a repeated key
       out.push({ s, was: i });
     });
+    // A new member goes after the one it follows in the object, so a first one stays first.
+    const keys = out.map((m) => String(old[m.was]?.children?.[0]?.value));
+    let before: string | undefined;
     for (const [k, x] of rest) {
       if (!kept.has(k)) {
-        out.push({ s: `${JSON.stringify(k)}:${at.gap}${write(x, inner)}`, was: -1 });
+        const place = before === undefined ? 0 : keys.lastIndexOf(before) + 1;
+        keys.splice(place, 0, k);
+        out.splice(place, 0, {
+          s: `${JSON.stringify(k)}:${at.gap}${write(x, inner)}`,
+          was: -1,
+        });
       }
+      before = k;
     }
   }
 

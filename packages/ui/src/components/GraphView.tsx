@@ -26,7 +26,7 @@ import {
 } from "@xyflow/react";
 import { type CSSProperties, memo, type RefObject, useEffect, useMemo, useRef } from "react";
 import {
-  fitWhole,
+  fitReadable,
   isInside,
   keepInside,
   labelPlaces,
@@ -54,6 +54,7 @@ import {
   NODE_WIDTH,
   type Point,
 } from "../layout.ts";
+import { StepRunMarks, useStepMark } from "../run/marks.tsx";
 import type { EditorStore } from "../store.ts";
 import { LANE_COLOR, TONES, type Tone, toneOf, toneOfEdge } from "../tones.ts";
 import { useEditorState } from "../useStore.ts";
@@ -126,6 +127,7 @@ const StepNode = memo(function StepNode({ data }: NodeProps<StepNodeType>) {
   const { detail, labels } = view;
   const name = node.title ? node.title : node.id;
   const sub = node.title ? `${node.id} · ${subtitle}` : subtitle;
+  const ran = useStepMark(node.id);
   const tip = useTipProps();
   const about = `${name} (${node.kind})\n${sub}`;
   const onName = tip(about);
@@ -148,7 +150,7 @@ const StepNode = memo(function StepNode({ data }: NodeProps<StepNodeType>) {
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: hover only, the name has the focus
     <div
-      className={`step ${detail} k-${node.kind} ${status} ${selected ? "selected" : ""}`}
+      className={`step ${detail} k-${node.kind} ${status} ${selected ? "selected" : ""} ${ran.className}`}
       data-testid={`node-${node.id}`}
       data-issues={errors + warnings}
       onMouseEnter={onName.onMouseEnter}
@@ -186,6 +188,7 @@ const StepNode = memo(function StepNode({ data }: NodeProps<StepNodeType>) {
         {view.mark ? flag : null}
       </div>
       {view.subtitle ? <div className="step-sub">{sub}</div> : null}
+      <StepRunMarks stage={node.id} />
       {again.length ? <LoopMark id={node.id} again={again} zoom={zoom} tip={tip} /> : null}
       {ports.map((p) => {
         const tone = tones.get(p.handle) ?? toneOf(p);
@@ -339,6 +342,8 @@ export interface GraphViewProps {
   held: RefObject<View | null>;
   /** Changes when the person asks for the whole flow again. */
   fit: number;
+  /** Another one for each flow shown. */
+  flow: object;
 }
 
 /** The words on a route; none for a plain "next". */
@@ -363,7 +368,7 @@ interface Route {
 }
 
 function Graph(props: GraphViewProps) {
-  const { store, catalog, held, fit } = props;
+  const { store, catalog, held, fit, flow } = props;
   const state = useEditorState(store);
   const { graph, doc, selected, issues, stale } = state;
   const editor = store.editor;
@@ -514,26 +519,35 @@ function Graph(props: GraphViewProps) {
   const width = useStore((s) => s.width);
   const height = useStore((s) => s.height);
 
+  /** The view asked for last, which the graph may still be moving to. */
+  const asked = useRef<View | null>(null);
   const go = (view: View, duration = 0) => {
+    asked.current = view;
     // A view that is the person's stays theirs after the app moved it.
     if (held.current) held.current = view;
     void rf.setViewport(view, { duration });
   };
   const pane = useRef({ width: 0, height: 0 });
 
+  /** The flow and the fit for which only a part was shown, as the whole could not be read. */
+  const partly = useRef<{ flow: object; fit: number } | null>(null);
+
   // Fit the whole flow when it opens or changes and when the pane changes size, unless the
   // person panned or zoomed: then the view is theirs until they ask for the whole flow. Of
-  // theirs, a selected step that was in sight stays in sight as the pane changes.
+  // theirs, a selected step that was in sight stays in sight as the pane changes. So it is with a
+  // flow too large to be read whole: it opens where it starts, and an edit does not move it.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `fit` asks for it again
   useEffect(() => {
     if (!width || !height || positions.size === 0) return;
     const was = pane.current;
     pane.current = { width, height };
-    const view = held.current;
-    if (view) {
-      const b = selected ? positions.get(selected) : undefined;
+    const b = selected ? positions.get(selected) : undefined;
+    const stay = (view: View) => {
       const seen = b && (!was.width || isInside(view, b, was.width, was.height));
       go(seen ? keepInside(view, b, width, height, PAD) : view);
+    };
+    if (held.current) {
+      stay(held.current);
       return;
     }
     const around = [
@@ -541,8 +555,13 @@ function Graph(props: GraphViewProps) {
       ...[...(layout?.loops.keys() ?? [])].map((id) => loopRect(positions.get(id)!, 0.1)),
       ...[...(layout?.routes.values() ?? [])].flat().map((p) => ({ ...p, width: 0, height: 0 })),
     ];
-    go(fitWhole(around, width, height, PAD));
-  }, [positions, ports, width, height, rf, held, fit]);
+    const first = [...positions.values()].reduce((a, b) => (b.y < a.y ? b : a));
+    const { view, whole } = fitReadable(around, b ?? first, width, height, PAD);
+    const shown = partly.current;
+    partly.current = whole ? null : { flow, fit };
+    if (!whole && shown?.flow === flow && shown.fit === fit) stay(asked.current ?? view);
+    else go(view);
+  }, [positions, ports, width, height, rf, held, fit, flow]);
 
   /** Brings a step that is not whole in the pane to its middle. */
   const bring = (id: string) => {
@@ -745,7 +764,7 @@ export function ZoomControls(props: { held: RefObject<View | null>; onFit: () =>
       <button
         type="button"
         aria-label="Fit view"
-        title="Show the whole flow"
+        title="Show the whole flow, or as much of it as can be read"
         onClick={() => {
           props.held.current = null;
           props.onFit();

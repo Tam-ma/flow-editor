@@ -15,6 +15,18 @@ const COMMANDS: &[&str] = &[
     "pick_folder",
     "import_file",
     "export_file",
+    "runner_status",
+    "pick_project",
+    "pick_recording",
+    "save_stand_ins",
+    "open_stand_ins",
+    "run_start",
+    "run_read",
+    "run_order",
+    "run_stop",
+    "run_reserve",
+    "pick_runner",
+    "forget_runner",
 ];
 
 fn main() {

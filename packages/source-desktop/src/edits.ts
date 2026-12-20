@@ -1,13 +1,14 @@
+import { adoptSource, cloneTracked as clone } from "@flow-editor/core";
 import { conditions, renameInExpression } from "./expressions.ts";
 import type { DesktopDoc, Stage } from "./index.ts";
 import { END_TARGET, needsFormat2 } from "./index.ts";
 
 /**
  * Edits are pure: each returns a new document and leaves the one it was given alone, so the
- * editor can keep every state for undo and redo and re-derive the graph after each edit.
+ * editor can keep every state for undo and redo and re-derive the graph after each edit. The new
+ * document remembers the text of the one it was made from, so writing it changes only what was
+ * edited.
  */
-
-const clone = <T>(v: T): T => structuredClone(v);
 
 /** Fields that name another step (or "end"). */
 const SINGLE = ["next", "else", "join", "body", "on_timeout", "approved", "rejected"] as const;
@@ -52,7 +53,26 @@ function index(doc: DesktopDoc, id: string): number {
 export function toFormat2(doc: DesktopDoc): DesktopDoc {
   if (doc.format === 2) return clone(doc);
   const { format: _f, ...rest } = clone(doc);
-  return { format: 2, ...rest };
+  const next: DesktopDoc = { format: 2, ...rest };
+  adoptSource(next, doc);
+  return next;
+}
+
+/** What names an item of a list, so that a value given back whole keeps each item's text. */
+const identify = (item: unknown): unknown => {
+  const o = item && typeof item === "object" ? (item as Record<string, unknown>) : undefined;
+  return o?.stage_id ?? o?.when;
+};
+
+/** Sets (or, with undefined, removes) a field, keeping the text of what stays the same in it. */
+export function setKey(holder: Record<string, unknown>, key: string, value: unknown): void {
+  if (value === undefined) {
+    delete holder[key];
+    return;
+  }
+  const next = clone(value);
+  adoptSource(next, holder[key], identify);
+  holder[key] = next;
 }
 
 function refuseReserved(id: string): void {
@@ -158,8 +178,7 @@ export function setStepField(
   if (last === "__proto__" || last === "constructor" || last === "prototype") {
     throw new Error(`"${last}" is not a field of a definition`);
   }
-  if (value === undefined) delete holder[last];
-  else holder[last] = clone(value);
+  setKey(holder, last, value);
   if (next.format !== 2 && needsFormat2(stage as Stage)) next = toFormat2(next);
   return next;
 }

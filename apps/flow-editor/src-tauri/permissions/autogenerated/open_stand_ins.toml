@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-open-stand-ins"
+description = "Enables the open_stand_ins command without any pre-configured scope."
+commands.allow = ["open_stand_ins"]
+
+[[permission]]
+identifier = "deny-open-stand-ins"
+description = "Denies the open_stand_ins command without any pre-configured scope."
+commands.deny = ["open_stand_ins"]

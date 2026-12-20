@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-save-stand-ins"
+description = "Enables the save_stand_ins command without any pre-configured scope."
+commands.allow = ["save_stand_ins"]
+
+[[permission]]
+identifier = "deny-save-stand-ins"
+description = "Denies the save_stand_ins command without any pre-configured scope."
+commands.deny = ["save_stand_ins"]

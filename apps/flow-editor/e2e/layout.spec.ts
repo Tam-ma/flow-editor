@@ -449,6 +449,36 @@ for (const height of [680, 800]) {
   });
 }
 
+test("no route runs behind a step it has nothing to do with", async ({ page }) => {
+  await seed(page, long, crowded);
+  for (const id of [long.id, crowded.id, "sample.review"]) {
+    await openFlow(page, id);
+    await settled(page);
+    const behind = await page.evaluate(() => {
+      const boxes = [...document.querySelectorAll<HTMLElement>(".react-flow__node")].map((n) => ({
+        id: n.dataset.id ?? "",
+        r: n.getBoundingClientRect(),
+      }));
+      return [...document.querySelectorAll<SVGGElement>(".react-flow__edge")].flatMap((edge) => {
+        const path = edge.querySelector<SVGPathElement>(".react-flow__edge-path")!;
+        const [from, to] = (edge.dataset.id ?? "").replace(/#\d+$/, "").split("->");
+        const toScreen = path.getScreenCTM()!;
+        const length = path.getTotalLength();
+        const hit = new Set<string>();
+        for (let at = 0; at <= length; at += 4) {
+          const p = path.getPointAtLength(at).matrixTransform(toScreen);
+          for (const { id: step, r } of boxes) {
+            if (step === from || step === to) continue;
+            if (p.x > r.left && p.x < r.right && p.y > r.top && p.y < r.bottom) hit.add(step);
+          }
+        }
+        return [...hit].map((step) => `${from} to ${to} behind ${step}`);
+      });
+    });
+    expect(behind, id).toEqual([]);
+  }
+});
+
 test("the keyboard reaches a condition where only names fit", async ({ page }) => {
   await page.setViewportSize({ width: 1100, height: 680 });
   await openSplit(page);
@@ -519,6 +549,66 @@ test("a step that runs again says on which outcomes, on hover and focus", async 
   await expect(tip).toContainText("runs this step again");
   // No line goes round the step for it.
   await expect(page.locator('[data-testid^="rf__edge-fold->fold"]')).toHaveCount(0);
+});
+
+for (const letters of ["the usual", "wide"]) {
+  test(`every step of a playbook has its name under three notes in the smallest window, in ${letters} letters`, async ({
+    page,
+  }) => {
+    if (letters === "wide") await wideLetters(page);
+    await page.setViewportSize({ width: 1100, height: 680 });
+    await openPlaybook(page);
+    await page.getByTestId("version-select").selectOption("1.1.0");
+    await page.getByTestId("tab-graph").click();
+    await page.getByTestId("new-version").click();
+    await page.getByLabel("Title").fill("Sample: fold a better plane");
+    await expect(page.getByTestId("raise-note")).toBeVisible();
+    const m = await settled(page);
+    expectWhole(m, 10);
+    expectClear(m);
+    await expect(page.locator(".step.shape")).toHaveCount(0);
+    await expect(page.getByTestId("node-end")).toHaveText("End");
+    expect(await outcomesAtEnd(page)).toEqual(["denied", "exhausted", "pass"]);
+    for (const l of m.labels) expect(l.bottom, l.name).toBeLessThanOrEqual(m.pane.bottom);
+  });
+}
+
+test("a flow too long for its pane opens where it starts, with its names, and stays put in an edit", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1100, height: 680 });
+  await seed(page, long);
+  await openFlow(page, long.id);
+  await settled(page);
+  const at = (id: string) => page.getByTestId(`node-${id}`).boundingBox();
+  const pane = (await page.getByTestId("graph").boundingBox())!;
+  const inPane = async (id: string) => {
+    const b = (await at(id))!;
+    return b.y >= pane.y && b.y + b.height <= pane.y + pane.height;
+  };
+  await expect(page.locator(".step.shape")).toHaveCount(0);
+  await expect(page.getByTestId("node-step_01").locator(".step-id")).not.toHaveText("");
+  expect(await inPane("step_01")).toBe(true);
+  expect(await inPane("finish")).toBe(false);
+
+  // A step picked further down comes into sight; what is typed about it does not move the graph.
+  await page.getByTestId("step-item-step_20").click();
+  await settled(page);
+  expect(await inPane("step_20")).toBe(true);
+  const before = await at("step_20");
+  await page.getByTestId("inspector").getByLabel("Title").fill("Another title");
+  await expect(page.getByTestId("node-step_20")).toContainText("Another");
+  await settled(page);
+  expect(await at("step_20")).toEqual(before);
+
+  // The whole of it is still there for the person who zooms out.
+  for (let i = 0; i < 9; i++) await page.getByRole("button", { name: "Zoom out" }).click();
+  await settled(page);
+  expect((await inPane("step_01")) && (await inPane("finish"))).toBe(true);
+  await page.getByRole("button", { name: "Fit view" }).click();
+  await settled(page);
+  await expect(page.locator(".step.shape")).toHaveCount(0);
+  expect(await inPane("step_20")).toBe(true);
 });
 
 test("the end is a plain shape like the steps when it is too small for its word", async ({

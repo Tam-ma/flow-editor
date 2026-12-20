@@ -15,6 +15,7 @@ import {
   settingsOf,
   type WriteMode,
 } from "./host.ts";
+import { MemoryRunner } from "./run/memoryRunner.ts";
 import { SOURCES } from "./sources.ts";
 
 /** Each source's old folder in its product checkout, as the Tauri host's `legacy` has them. */
@@ -87,6 +88,8 @@ export interface MemoryHostSeed {
   settings?: Settings;
   /** Path (with `/`) to file text. */
   files?: Record<string, string>;
+  /** How long a step of a simulated run seems to take, in ms. */
+  stepMs?: number;
   /** The paths on origin/main; none by default. Null: that is unknown. */
   published?: readonly string[] | null;
   /** Their text there, by path: the file's own when not given. */
@@ -101,6 +104,7 @@ export interface MemoryHostSeed {
  */
 export class MemoryHost implements Host {
   readonly kind = "memory" as const;
+  readonly runner: MemoryRunner;
   readonly files = new Map<string, string>();
   /** The files on origin/main, by path; null when nobody can say what is published. */
   published: Set<string> | null;
@@ -123,6 +127,7 @@ export class MemoryHost implements Host {
   private readonly holds = new Map<MemoryOp, Promise<void>[]>();
 
   constructor(seed: MemoryHostSeed = {}) {
+    this.runner = new MemoryRunner(seed.stepMs);
     this.settings = settingsOf(structuredClone(seed.settings));
     for (const [p, t] of Object.entries(seed.files ?? {})) this.files.set(p, t);
     this.published = seed.published === null ? null : new Set(seed.published ?? []);
