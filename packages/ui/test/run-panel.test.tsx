@@ -100,6 +100,7 @@ describe("the Run panel", () => {
           orders: ["resume", "abort"],
           project: false,
           engine: false,
+          standIns: null,
           validate: false,
         },
       };
@@ -107,6 +108,7 @@ describe("the Run panel", () => {
     await screen.findByTestId("mode-sandbox");
     expect(screen.queryByTestId("mode-dry-run")).toBeNull();
     expect(screen.queryByTestId("run-engine")).toBeNull();
+    expect(screen.queryByTestId("stand-ins")).toBeNull();
     click("run-steps");
     await waitFor(() => expect(status()).toBe("Paused"));
     expect(screen.getByTestId("order-resume")).toBeDefined();
@@ -134,6 +136,62 @@ describe("the Run panel", () => {
     await waitFor(() => expect(status()).toBe("Finished"));
     click("ran-scan-1");
     expect(screen.getByTestId("step-detail").textContent).toContain("Outputs");
+  });
+
+  it("stands in for a step's result, visit by visit, and saves and loads it", async () => {
+    const host = await start();
+    await screen.findByTestId("mode-sandbox");
+    click("mode-sandbox");
+    fireEvent.change(screen.getByTestId("add-stand-in"), { target: { value: "scan" } });
+    const outputs = screen.getByLabelText("Outputs for scan");
+    fireEvent.change(outputs, { target: { value: '{"count": 9' } });
+    expect(outputs.getAttribute("aria-invalid")).toBe("true");
+    fireEvent.change(outputs, { target: { value: '{"count": 9}' } });
+    fireEvent.change(screen.getByTestId("add-stand-in"), { target: { value: "ask" } });
+    fireEvent.change(screen.getByLabelText("Answer for ask"), { target: { value: "rejected" } });
+    fireEvent.change(screen.getByLabelText("When ask gets it"), { target: { value: "visits" } });
+    expect(screen.getByLabelText("Answer for ask, visit 1")).toBeDefined();
+    click("run");
+    await waitFor(() => expect(status()).toBe("Finished"));
+    // Version 1.3.0 wants more than 5; and then the person says no.
+    expect(screen.getByTestId("ran-any-1").textContent).toContain("case 1");
+    expect(screen.getByTestId("ran-ask-1").textContent).toContain("rejected");
+    expect(screen.getByTestId("ran-ask-1").textContent).toContain("scripted");
+
+    click("run-back");
+    click("mode-sandbox");
+    click("save-stand-ins");
+    await waitFor(() => expect(host.runner.saved.size).toBe(1));
+    const [name, text] = [...host.runner.saved][0]!;
+    expect(name).toBe("sample.review-stand-ins.json");
+    fireEvent.click(screen.getByLabelText("Remove the stand-in for scan"));
+    expect(screen.queryByLabelText("Outputs for scan")).toBeNull();
+    host.runner.next.standIns = { path: "/saved/x.json", text };
+    click("load-stand-ins");
+    await waitFor(() =>
+      expect((screen.getByLabelText("Outputs for scan") as HTMLInputElement).value).toBe(
+        '{"count":9}',
+      ),
+    );
+    host.runner.next.standIns = { path: "/saved/x.json", text: text.replace("review", "other") };
+    click("load-stand-ins");
+    expect((await screen.findByTestId("run-error")).textContent).toContain("sample.other");
+  });
+
+  it("notes a step whose result is not declared, on the step and in the events", async () => {
+    const host = await start();
+    await screen.findByTestId("mode-sandbox");
+    click("mode-sandbox");
+    host.runner.extra = [
+      { kind: "line", text: '{"type":"stage.started","flowId":"sample.review","stage":"x"}' },
+      { kind: "line", text: '{"type":"stub.undeclared","flowId":"sample.review","stage":"x"}' },
+    ];
+    click("run");
+    await waitFor(() => expect(status()).toBe("Finished"));
+    click("ran-x-1");
+    expect(screen.getByTestId("undeclared").textContent).toContain("not declared");
+    click("run-tab-events");
+    expect(screen.getByTestId("run-log").textContent).toContain("result not declared");
   });
 
   it("runs the text as it is, with the changes not saved", async () => {

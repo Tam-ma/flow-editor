@@ -15,8 +15,13 @@ import {
   type RunnerStatus,
   type RunOutput,
   type RunState,
+  readStandIns,
   reduceRun,
+  type StandIns,
+  type StepStandIns,
+  standInsText,
   startRun,
+  toRunnerFile,
 } from "@flow-editor/runner";
 import { failure } from "../host.ts";
 
@@ -42,6 +47,8 @@ export interface RunRecord {
   at: number;
   project?: string;
   recording?: Recording;
+  /** How many steps had a stand-in result. */
+  standIns?: number;
   parts: RunPart[];
 }
 
@@ -65,6 +72,8 @@ export interface RunSessionState {
   recording: Recording | null;
   /** The steps to pause before, by flow. */
   breakpoints: ReadonlyMap<string, ReadonlySet<string>>;
+  /** The stand-in results of the next run, by flow. */
+  standIns: ReadonlyMap<string, StandIns>;
   /** The runs of this session, newest first. */
   runs: readonly RunRecord[];
   /** The run that is going. */
@@ -89,6 +98,7 @@ export class RunSession {
     project: null,
     recording: null,
     breakpoints: new Map(),
+    standIns: new Map(),
     runs: [],
     going: null,
     shown: null,
@@ -175,6 +185,43 @@ export class RunSession {
     if (run?.flowId === flowId) this.send({ type: "breakpoints", stages: [...of] });
   }
 
+  private setStandIns(flowId: string, all: StandIns): void {
+    this.set({ standIns: new Map(this.state.standIns).set(flowId, all) });
+  }
+
+  /** What a step reports in the next runs; null for its normal result. */
+  setStandIn(flowId: string, step: string, to: StepStandIns | null): void {
+    const all = new Map(this.state.standIns.get(flowId));
+    if (to) all.set(step, to);
+    else all.delete(step);
+    this.setStandIns(flowId, all);
+  }
+
+  async saveStandIns(flowId: string): Promise<void> {
+    const text = standInsText(flowId, this.state.standIns.get(flowId) ?? new Map());
+    try {
+      await this.runner.saveStandIns(`${flowId}-stand-ins.json`, text);
+    } catch (e) {
+      this.fail(`The stand-in results were not saved: ${failure(e)}`);
+    }
+  }
+
+  /** Replaces the flow's stand-ins with a saved file's. */
+  async loadStandIns(flowId: string): Promise<void> {
+    try {
+      const file = await this.runner.openStandIns();
+      if (!file) return;
+      const read = readStandIns(file.text);
+      if ("error" in read) throw new Error(read.error);
+      if (read.flow !== undefined && read.flow !== flowId) {
+        throw new Error(`they are for ${read.flow}`);
+      }
+      this.setStandIns(flowId, read.standIns);
+    } catch (e) {
+      this.fail(`The stand-in results were not loaded: ${failure(e)}`);
+    }
+  }
+
   private running(): RunRecord | undefined {
     return this.state.runs.find((r) => r.id === this.state.going);
   }
@@ -239,6 +286,16 @@ export class RunSession {
     const id = ++this.count;
     const has = new Set(opts.stages);
     this.set({ error: null });
+    const { status } = this.state;
+    const takes = status?.state === "ready" && status.supports.standIns?.modes.includes(opts.mode);
+    const given = takes ? this.state.standIns.get(opts.flowId) : undefined;
+    let standIns: string | undefined;
+    try {
+      if (given?.size) standIns = toRunnerFile(opts.source, opts.flowId, given);
+    } catch (e) {
+      this.fail(`The run did not start: ${failure(e)}`);
+      return;
+    }
     for (const [n, version] of opts.versions.entries()) {
       let run: number;
       try {
@@ -251,6 +308,7 @@ export class RunSession {
           step: opts.step,
           ...(opts.mode === "dry-run" && project ? { project: project.id } : {}),
           ...(opts.mode === "replay" && recording ? { recording: recording.id } : {}),
+          ...(standIns === undefined ? {} : { standIns }),
         });
       } catch (e) {
         this.set({ error: `The run did not start: ${failure(e)}` });
@@ -268,6 +326,7 @@ export class RunSession {
           ...(opts.engine === undefined ? {} : { engine: opts.engine }),
           ...(opts.mode === "dry-run" && project ? { project: project.path } : {}),
           ...(opts.mode === "replay" && recording ? { recording } : {}),
+          ...(given?.size ? { standIns: given.size } : {}),
         };
         this.set({
           runs: [record, ...this.state.runs].slice(0, MAX_RUNS),

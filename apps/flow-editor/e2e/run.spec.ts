@@ -79,6 +79,22 @@ test("a replay against an edited version shows where it goes another way", async
   await expect(page.getByTestId("run-mark-any")).toContainText("≠");
 });
 
+test("a stand-in result makes a step fail, and an undeclared result is noted", async ({ page }) => {
+  await page.getByTestId("mode-sandbox").click();
+  await page.getByTestId("run").click();
+  await expect(status(page)).toHaveText("Finished");
+  await expect(page.getByTestId("ran-listing-1")).toContainText("not declared");
+  await page.getByTestId("run-back").click();
+  await page.getByTestId("mode-sandbox").click();
+  await page.getByTestId("add-stand-in").selectOption("scan");
+  await page.getByLabel("Outcome for scan").selectOption("failed");
+  await page.getByTestId("run").click();
+  await expect(status(page)).toHaveText("Finished");
+  await expect(page.getByTestId("ran-scan-1")).toContainText("failed · scripted");
+  await expect(page.getByTestId("run-mark-rejected")).toBeVisible();
+  await expect(page.getByTestId("run-mark-any")).toHaveCount(0);
+});
+
 test("says so when the checkout has no runner", async ({ page }) => {
   await page.evaluate(() => {
     const { __memoryHost: host } = window as unknown as {

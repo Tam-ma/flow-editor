@@ -842,6 +842,7 @@ export function App(props: {
                       }
                     : null
                 }
+                catalog={catalog}
                 engines={engines}
                 engine={engine}
                 onEngine={setChosen}

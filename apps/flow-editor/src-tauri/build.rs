@@ -17,6 +17,8 @@ const COMMANDS: &[&str] = &[
     "runner_status",
     "pick_project",
     "pick_recording",
+    "save_stand_ins",
+    "open_stand_ins",
     "run_start",
     "run_read",
     "run_order",

@@ -48,6 +48,9 @@ const runner: RunnerHost = {
   runnerStatus: (source: SourceId) => call<RunnerStatus>("runner_status", { source }),
   pickProject: () => call<Picked | null>("pick_project"),
   pickRecording: () => call<PickedRecording | null>("pick_recording"),
+  saveStandIns: (suggestedName: string, text: string) =>
+    call<string | null>("save_stand_ins", { suggestedName, text }),
+  openStandIns: () => call<{ path: string; text: string } | null>("open_stand_ins"),
   startRun: (request: RunRequest) => call<number>("run_start", { request }),
   readRun: (run: number) => call<RunOutput[]>("run_read", { run }),
   sendOrder: (run: number, order: Order) => call<void>("run_order", { run, order }),

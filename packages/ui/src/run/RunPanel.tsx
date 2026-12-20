@@ -1,4 +1,4 @@
-import type { SourceId } from "@flow-editor/core";
+import type { ActionCatalog, SourceId } from "@flow-editor/core";
 import {
   type DiffKind,
   isOver,
@@ -15,6 +15,7 @@ import { failure, type Host } from "../host.ts";
 import type { EditorStore } from "../store.ts";
 import { useEditorState } from "../useStore.ts";
 import { signOf } from "./marks.tsx";
+import { StandInsForm } from "./StandIns.tsx";
 import { comparisonOf, isSimulated, type RunRecord, type RunSession } from "./session.ts";
 import { useRunSession } from "./useRunSession.ts";
 
@@ -59,6 +60,7 @@ export interface RunPanelProps {
   session: RunSession;
   source: SourceId;
   flow: OpenFlow | null;
+  catalog: ActionCatalog;
   engines: { version: number; note: string }[];
   engine: number;
   onEngine: (v: number) => void;
@@ -359,6 +361,16 @@ function RunForm(
         </select>
       </fieldset>
 
+      {supports.standIns?.modes.includes(mode) && editor.graph ? (
+        <StandInsForm
+          session={session}
+          flowId={flow.flowId}
+          graph={editor.graph}
+          catalog={props.catalog}
+          supports={supports.standIns}
+        />
+      ) : null}
+
       <div className="run-go">
         <button
           type="button"
@@ -523,6 +535,7 @@ function RunView(props: {
           <span className="muted">
             {part.label}
             {run.engine === undefined ? "" : ` · engine ${run.engine}`}
+            {run.standIns ? ` · ${count(run.standIns, "stand-in result")}` : ""}
           </span>
         </div>
         {run.project || run.recording ? (
@@ -538,6 +551,12 @@ function RunView(props: {
         {state.why ? (
           <p className="run-warn small" data-testid="run-why-ended">
             {state.why}
+          </p>
+        ) : null}
+        {state.unused.length ? (
+          <p className="run-warn small" data-testid="run-unused">
+            No step asked for the stand-in {state.unused.length === 1 ? "result" : "results"} for{" "}
+            <span className="mono">{state.unused.join(", ")}</span>.
           </p>
         ) : null}
         {over ? null : (
@@ -659,7 +678,10 @@ function Steps(props: { state: RunState; flowId: string; store: AnyStore }) {
                 {s.flowId === flowId ? "" : `${s.flowId} / `}
                 {s.stage}
               </span>
-              {s.occurrence > 1 ? <span className="muted small">pass {s.occurrence}</span> : null}
+              <span className="muted small">
+                {s.occurrence > 1 ? `pass ${s.occurrence}` : ""}
+                {s.undeclared ? <span className="tag undeclared">not declared</span> : null}
+              </span>
               <span className={`run-end ${s.status}`}>
                 {s.outcome ?? sign.says}
                 {s.from ? <span className="muted small"> · {s.from}</span> : null}
@@ -707,6 +729,12 @@ function StepDetail(props: { stage: StageRun }) {
         <div className="muted small">
           runs <span className="mono">{s.action}</span>
         </div>
+      ) : null}
+      {s.undeclared ? (
+        <p className="run-warn small" data-testid="undeclared">
+          Result not declared: nothing says what this step reports, so the run only took it as done.
+          Give it a stand-in result to try more.
+        </p>
       ) : null}
       <h4>Inputs</h4>
       <Json value={s.inputs} />
@@ -888,6 +916,9 @@ function LogRow(props: { entry: LogEntry }) {
               <span className="mono">{e.type}</span>{" "}
               <span className="muted">{about.join(" · ")}</span>
               {e.known ? null : <span className="tag new">unknown type</span>}
+              {e.type === "stub.undeclared" ? (
+                <span className="tag undeclared">result not declared</span>
+              ) : null}
             </summary>
             <Json value={e.raw} />
           </details>

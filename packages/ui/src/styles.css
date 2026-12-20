@@ -2013,6 +2013,78 @@ textarea.condition {
   text-overflow: ellipsis;
 }
 
+.stand-ins {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.stand-ins legend {
+  padding: 0;
+  margin-bottom: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #36425a;
+}
+
+.stand-ins select {
+  width: auto;
+  padding: 3px 6px;
+  font-size: 12px;
+}
+
+.stand-ins input {
+  padding: 3px 7px;
+  font-size: 12px;
+}
+
+.stand-ins input.bad {
+  border-color: var(--danger);
+}
+
+.stand-in {
+  display: grid;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.stand-in-head,
+.stand-in-tools,
+.stand-in-more {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.stand-in-head .mono {
+  flex: 1;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stand-in-visit {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-columns: auto;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+}
+
+.tag.undeclared {
+  background: var(--warn-soft);
+  color: var(--warn);
+  text-transform: none;
+  letter-spacing: 0;
+}
+
 .run-go {
   display: flex;
   gap: 8px;

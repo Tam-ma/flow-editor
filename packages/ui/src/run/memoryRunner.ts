@@ -30,11 +30,17 @@ export class MemoryRunner implements RunnerHost {
       orders: ["resume", "step", "pause", "abort", "breakpoints"],
       project: true,
       engine: true,
+      standIns: { modes: ["dry-run", "sandbox"], everyVisit: true, normalVisit: true },
       validate: false,
     },
   };
-  readonly next: { project?: string | null; recording?: { path: string; text: string } | null } =
-    {};
+  readonly next: {
+    project?: string | null;
+    recording?: { path: string; text: string } | null;
+    standIns?: { path: string; text: string } | null;
+  } = {};
+  /** The stand-in results saved, by file name. */
+  readonly saved = new Map<string, string>();
   /** What was asked to run, and the lines sent to the runner, in order. */
   readonly requests: RunRequest[] = [];
   readonly orders: string[] = [];
@@ -72,6 +78,17 @@ export class MemoryRunner implements RunnerHost {
     return { id, ...file };
   }
 
+  async saveStandIns(suggestedName: string, text: string): Promise<string | null> {
+    this.saved.set(suggestedName, text);
+    return `/saved/${suggestedName}`;
+  }
+
+  async openStandIns(): Promise<{ path: string; text: string } | null> {
+    const file = this.next.standIns ?? null;
+    delete this.next.standIns;
+    return file;
+  }
+
   async startRun(request: RunRequest): Promise<number> {
     this.requests.push(request);
     const why = this.failNext;
@@ -92,6 +109,7 @@ export class MemoryRunner implements RunnerHost {
       step: request.step,
       stepMs: this.stepMs,
       ...(recording === undefined ? {} : { recording }),
+      ...(request.standIns === undefined ? {} : { standIns: request.standIns }),
       emit: (text) => put({ kind: "line", text }),
     });
     void going.sim.done.then((code) => put({ kind: "exit", code }));

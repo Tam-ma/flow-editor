@@ -129,6 +129,19 @@ for (const size of SIZES) {
       await shot(page, "events", folder);
     });
 
+    test("stand-in results", async ({ page }) => {
+      await start(page);
+      await page.getByTestId("mode-sandbox").click();
+      await page.getByTestId("add-stand-in").selectOption("share");
+      await page.getByLabel("When share gets it").selectOption("visits");
+      await page.getByRole("button", { name: "+ visit 2" }).click();
+      await page.getByLabel("Outcome for share, visit 2").selectOption("limited");
+      await page.getByTestId("add-stand-in").selectOption("ask");
+      await page.getByLabel("Answer for ask").selectOption("rejected");
+      await page.getByLabel("Words with the answer for ask").fill("not yet");
+      await shot(page, "stand-ins", folder);
+    });
+
     test("a replay compared", async ({ page }) => {
       await start(page);
       await setNext(page, {

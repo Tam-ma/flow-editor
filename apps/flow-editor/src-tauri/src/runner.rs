@@ -47,7 +47,21 @@ pub struct Supports {
     orders: Vec<OrderName>,
     project: bool,
     engine: bool,
+    #[serde(rename = "standIns")]
+    stand_ins: Option<StandIns>,
     validate: bool,
+}
+
+/// How a runner takes results that stand in for its own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StandIns {
+    modes: Vec<Mode>,
+    every_visit: bool,
+    normal_visit: bool,
+    /// The option that names their file.
+    #[serde(skip)]
+    option: &'static str,
 }
 
 /// Whether a source's flows can be run here.
@@ -125,6 +139,7 @@ fn desktop_supports() -> Supports {
         orders: vec![Resume, Step, Abort, Breakpoints],
         project: true,
         engine: true,
+        stand_ins: None,
         validate: false,
     }
 }
@@ -147,6 +162,12 @@ fn simulated_desktop() -> Found {
         .join("simulated-runner.ts");
     let mut supports = desktop_supports();
     supports.orders.push(OrderName::Pause);
+    supports.stand_ins = Some(StandIns {
+        modes: vec![Mode::DryRun, Mode::Sandbox],
+        every_visit: true,
+        normal_visit: true,
+        option: "--stubs",
+    });
     Found {
         program: "node".into(),
         first: vec![script.into()],
@@ -195,6 +216,9 @@ pub struct Request {
     project: Option<String>,
     /// The pick that is the recording to replay.
     recording: Option<String>,
+    /// The results that stand in for steps' own, as the file this runner takes.
+    #[serde(rename = "standIns")]
+    stand_ins: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -379,6 +403,16 @@ impl Runner {
                 args.extend(["--events".into(), events.into()]);
             }
         }
+        if let Some(results) = &request.stand_ins {
+            let takes = supports.stand_ins.as_ref();
+            let Some(takes) = takes.filter(|s| s.modes.contains(&request.mode)) else {
+                return Err(invalid(
+                    "this runner takes no stand-in results in that kind of run".into(),
+                ));
+            };
+            let file = files.write("stand-ins.json", results).map_err(io)?;
+            args.extend([takes.option.into(), file.into()]);
+        }
         if let Some(n) = request.engine.filter(|_| supports.engine) {
             args.extend(["--engine".into(), n.to_string().into()]);
         }
@@ -465,7 +499,8 @@ pub(crate) fn runner_status(checkouts: State<crate::Checkouts>, source: String) 
 
 #[derive(Serialize)]
 pub struct Picked {
-    id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
     path: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     text: Option<Arc<str>>,
@@ -488,7 +523,7 @@ pub(crate) async fn pick_project<R: Runtime>(
     let dir = picked.into_path().map_err(io)?;
     Ok(Some(Picked {
         path: text(&dir),
-        id: runner.keep(Pick::Project(dir)),
+        id: Some(runner.keep(Pick::Project(dir))),
         text: None,
     }))
 }
@@ -510,7 +545,7 @@ pub(crate) async fn pick_recording<R: Runtime>(
     let path = picked.into_path().map_err(io)?;
     let recorded = read_recording(&path)?;
     Ok(Some(Picked {
-        id: runner.keep(Pick::Recording(recorded.clone())),
+        id: Some(runner.keep(Pick::Recording(recorded.clone()))),
         path: text(&path),
         text: Some(recorded),
     }))
@@ -529,6 +564,50 @@ fn read_recording(path: &Path) -> Result<Arc<str>, HostError> {
         ));
     }
     Ok(fs::read_to_string(path).map_err(io)?.into())
+}
+
+/// Writes stand-in results where the owner chooses; the path, or none when cancelled.
+#[tauri::command]
+pub(crate) async fn save_stand_ins<R: Runtime>(
+    app: AppHandle<R>,
+    suggested_name: String,
+    text: String,
+) -> Result<Option<String>, HostError> {
+    let Some(picked) = app
+        .dialog()
+        .file()
+        .set_title("Save the stand-in results")
+        .set_file_name(&suggested_name)
+        .add_filter("Stand-in results", &["json"])
+        .blocking_save_file()
+    else {
+        return Ok(None);
+    };
+    let path = picked.into_path().map_err(io)?;
+    crate::flows::write_export(&path, &text).map_err(io)?;
+    Ok(Some(crate::text(&path)))
+}
+
+/// A saved file of stand-in results.
+#[tauri::command]
+pub(crate) async fn open_stand_ins<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<Option<Picked>, HostError> {
+    let Some(picked) = app
+        .dialog()
+        .file()
+        .set_title("Load stand-in results")
+        .add_filter("Stand-in results", &["json"])
+        .blocking_pick_file()
+    else {
+        return Ok(None);
+    };
+    let path = picked.into_path().map_err(io)?;
+    Ok(Some(Picked {
+        id: None,
+        text: Some(crate::flows::read_text(&path).map_err(io)?.into()),
+        path: text(&path),
+    }))
 }
 
 /// Starts a run; its id.
@@ -650,7 +729,7 @@ mod tests {
                 "supports": {
                     "modes": ["dry-run", "sandbox", "replay"],
                     "orders": ["resume", "step", "abort", "breakpoints"],
-                    "project": true, "engine": true, "validate": false
+                    "project": true, "engine": true, "standIns": null, "validate": false
                 }
             })
         );
@@ -721,6 +800,33 @@ mod tests {
         );
         let kept = fs::read_to_string(files.dir.join("recorded.jsonl")).unwrap();
         assert_eq!(kept, "{}\n");
+    }
+
+    #[test]
+    fn stand_in_results_go_only_to_a_runner_that_takes_them() {
+        let runner = Runner::default();
+        let files = Files::new().unwrap();
+        let ask = |mode: &str, recording: &str| {
+            request(json!({ "mode": mode, "recording": recording, "standIns": "{\"steps\":{}}" }))
+        };
+        let supports = simulated_desktop().supports;
+        let sandbox = ask("sandbox", "");
+        let refused = runner.arguments(&desktop_supports(), &sandbox, &files);
+        assert!(refused.unwrap_err().message.contains("stand-in"));
+        let recording = runner.keep(Pick::Recording("".into()));
+        assert!(runner
+            .arguments(&supports, &ask("replay", &recording), &files)
+            .is_err());
+        let files = Files::new().unwrap();
+        let args = runner.arguments(&supports, &sandbox, &files).unwrap();
+        let file = files.dir.join("stand-ins.json");
+        let at = args.iter().position(|a| a == "--stubs").unwrap();
+        assert_eq!(args[at + 1], file.as_os_str());
+        assert_eq!(fs::read_to_string(&file).unwrap(), "{\"steps\":{}}");
+        assert_eq!(
+            serde_json::to_value(&supports).unwrap()["standIns"],
+            json!({ "modes": ["dry-run", "sandbox"], "everyVisit": true, "normalVisit": true })
+        );
     }
 
     #[test]

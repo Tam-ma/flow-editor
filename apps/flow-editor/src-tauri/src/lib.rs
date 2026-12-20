@@ -345,6 +345,8 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             runner::runner_status,
             runner::pick_project,
             runner::pick_recording,
+            runner::save_stand_ins,
+            runner::open_stand_ins,
             runner::run_start,
             runner::run_read,
             runner::run_order
