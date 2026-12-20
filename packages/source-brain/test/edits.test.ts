@@ -436,7 +436,7 @@ describe("the flow itself", () => {
     const flow = editor.flow!(doc)!;
     const at = (o: unknown, path: readonly string[]) =>
       path.reduce<unknown>((v, k) => (v as Record<string, unknown> | undefined)?.[k], o);
-    const fields = editor.flowFields!;
+    const fields = editor.flowFields!(doc);
     expect(fields.map((f) => [f.path.join("."), at(flow, f.path)])).toEqual([
       ["title", "Sample Build"],
       ["description", doc.description],

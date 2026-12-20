@@ -36,6 +36,9 @@ const value = (label: string) => (screen.getByLabelText(label) as HTMLInputEleme
 const set = (label: string, to: string) =>
   fireEvent.change(screen.getByLabelText(label), { target: { value: to } });
 
+/** What the catalog says `maxSteps` is. */
+const STEPS = "Steps before the run halts";
+
 describe("the inspector of a Brain flow", () => {
   type Doc = ReturnType<ReturnType<typeof createBrainAdapter>["parse"]>["doc"];
   function setup(select: string | null, text = read("flows/sample-build/1.1.0.json")) {
@@ -79,22 +82,22 @@ describe("the inspector of a Brain flow", () => {
 
   it("shows the variable an input is taken from, and takes another, or none", () => {
     const { step } = setup("Record");
-    const input = screen.getByLabelText("resultJson") as HTMLSelectElement;
+    const input = screen.getByLabelText("Result") as HTMLSelectElement;
     expect(input.tagName).toBe("SELECT");
     expect(input.selectedOptions[0]!.textContent).toBe("variable Result");
-    set("resultJson", "answerVariable");
+    set("Result", "answerVariable");
     expect(step("Record").resultJson).toMatchObject({
       expression: { type: "Variable", value: { id: "answerVariable", name: "Answer" } },
     });
-    pressed("write out resultJson");
+    pressed("write out Result");
     expect(step("Record")).not.toHaveProperty("resultJson");
-    expect(screen.getByLabelText("resultJson").tagName).toBe("INPUT");
-    set("resultJson", "{}");
+    expect(screen.getByLabelText("Result").tagName).toBe("TEXTAREA");
+    set("Result", "{}");
     expect(step("Record").resultJson).toMatchObject({
       expression: { type: "Literal", value: "{}" },
     });
-    pressed("take resultJson from a variable");
-    expect(value("resultJson")).toBe("stateVariable");
+    pressed("take Result from a variable");
+    expect(value("Result")).toBe("stateVariable");
   });
 
   it("names a variable the flow does not declare, rather than another", () => {
@@ -103,7 +106,7 @@ describe("the inspector of a Brain flow", () => {
       '"id": "otherVariable",\n      "name": "Result"',
     );
     setup("Record", text);
-    const input = screen.getByLabelText("resultJson") as HTMLSelectElement;
+    const input = screen.getByLabelText("Result") as HTMLSelectElement;
     expect(input.selectedOptions[0]!.textContent).toBe("variable resultVariable (missing)");
   });
 
@@ -114,7 +117,7 @@ describe("the inspector of a Brain flow", () => {
     );
     expect(text).not.toBe(read("flows/sample-build/1.1.0.json"));
     setup("Begin", text);
-    const input = screen.getByLabelText("dryRun") as HTMLSelectElement;
+    const input = screen.getByLabelText("Dry run") as HTMLSelectElement;
     expect(input.selectedOptions[0]!.textContent).toBe("variable State (another type)");
   });
 
@@ -134,29 +137,29 @@ describe("the inspector of a Brain flow", () => {
     // A number and a yes may be written as text: the cell reads them.
     let s = odd("maxSteps", "30", '"30"');
     expect(issues(s)).toEqual([]);
-    expect([field("maxSteps").value, wrong("maxSteps")]).toEqual(["30", false]);
+    expect([field(STEPS).value, wrong(STEPS)]).toEqual(["30", false]);
     s = odd("dryRun", "false", '"true"');
     expect(issues(s)).toEqual([]);
-    expect([field("dryRun").checked, wrong("dryRun")]).toEqual([true, false]);
+    expect([field("Dry run").checked, wrong("Dry run")]).toEqual([true, false]);
 
     // 30.0 is no whole number to the cell.
     s = odd("maxSteps", "30", "30.0");
     expect(issues(s)).toEqual(["bad-params"]);
-    expect([field("maxSteps").value, wrong("maxSteps")]).toEqual(["30.0", true]);
-    expect(textOf(field("maxSteps").closest(".field")!)).toContain("written plainly");
-    set("maxSteps", "30");
+    expect([field(STEPS).value, wrong(STEPS)]).toEqual(["30.0", true]);
+    expect(textOf(field(STEPS).closest(".field")!)).toContain("written plainly");
+    set(STEPS, "30");
     expect(issues(s)).toEqual([]);
-    expect([field("maxSteps").value, wrong("maxSteps")]).toEqual(["30", false]);
+    expect([field(STEPS).value, wrong(STEPS)]).toEqual(["30", false]);
 
     // What no field can show is there as JSON.
     s = odd("dryRun", "false", '"perhaps"');
     expect(issues(s)).toEqual(["bad-params"]);
-    expect([field("dryRun").value, wrong("dryRun")]).toEqual(['"perhaps"', true]);
+    expect([field("Dry run").value, wrong("Dry run")]).toEqual(['"perhaps"', true]);
   });
 
   it("offers no variable for an input with a safety bound, or of another type", () => {
     setup("Begin");
-    for (const name of ["maxSteps", "retriesJson", "priority", "dryRun"]) {
+    for (const name of [STEPS, "Retries", "Priority", "Dry run"]) {
       expect(screen.queryByRole("button", { name: `take ${name} from a variable` })).toBeNull();
     }
   });
@@ -164,26 +167,28 @@ describe("the inspector of a Brain flow", () => {
   it("flags a bounded input as the checks do: a low number is the default, and text has a bound too", () => {
     const { store } = setup("Begin");
     const codes = () => store.getState().issues.map((i) => i.code);
-    expect(value("maxProbes")).toBe("-1");
+    expect(value("Max probes")).toBe("-1");
     expect(codes()).toEqual([]);
     expect(document.querySelectorAll(".loosened")).toHaveLength(0);
-    set("maxSteps", "101");
+    set(STEPS, "101");
     expect(codes()).toEqual(["loosened-floor"]);
     expect(textOf(screen.getByTestId("loosened-maxSteps"))).toContain("100");
-    set("maxSteps", "100");
+    set(STEPS, "100");
     expect(document.querySelectorAll(".loosened")).toHaveLength(0);
-    set("retriesJson", '{"compile":9}');
+    set("compile", "9");
     expect(codes()).toEqual(["loosened-floor"]);
-    expect(textOf(screen.getByTestId("loosened-retriesJson"))).toContain("compile");
+    const row = screen.getByTestId("entry-compile");
+    expect(textOf(row.querySelector(".loosened"))).toBe("This must be 0 to 5.");
   });
 
   it("says in words which numbers outside its bound mean something else", () => {
     setup("Begin");
     const said = (name: string) =>
-      textOf(screen.getByLabelText(name).closest(".field")!.querySelector(".field-hint"));
-    expect(said("maxProbes")).toBe("below 0 means the default");
-    expect(said("waitSeconds")).toBe("0 or less means no timeout");
-    expect(said("maxSteps")).toBe("");
+      textOf(screen.getByLabelText(name).closest(".field")!.querySelector(".field-hint > div"));
+    expect(said("Max probes")).toBe("below 0 means the default");
+    expect(said("Wait seconds")).toBe("0 or less means no timeout");
+    // Nothing but its name in the file.
+    expect(said(STEPS)).toBe("maxSteps");
   });
 
   it("shows another kind of expression as it is", () => {
@@ -192,8 +197,8 @@ describe("the inspector of a Brain flow", () => {
       '"type": "Liquid",\n            "value": "{{ State }}"',
     );
     setup("WriteDocs", text);
-    expect(value("taskJson")).toContain('"$expression"');
-    expect(value("taskJson")).toContain("{{ State }}");
+    expect(value("Task")).toContain('"$expression"');
+    expect(value("Task")).toContain("{{ State }}");
   });
 
   it("routes each outcome a step really has, and says when one leads to several steps", () => {
@@ -264,7 +269,7 @@ describe("Brain in the window", () => {
     const host = await opened();
     const before = host.files.get(`${BUILD}/1.1.0.json`)!.split("\n");
     fireEvent.click(screen.getByTestId("step-item-Begin"));
-    set("maxSteps", "50");
+    set(STEPS, "50");
     click("save");
     await waitFor(() => expect(textOf(screen.getByTestId("note"))).toContain("Saved sample-build"));
     const after = host.files.get(`${BUILD}/1.1.0.json`)!.split("\n");

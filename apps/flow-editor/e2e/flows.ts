@@ -24,6 +24,37 @@ const flow = (id: string, stages: object[]) => ({
   stages,
 });
 
+/** A flow that others start, and what it takes. */
+export const tidy = {
+  ...flow("sample.tidy", [wait("settle", "end")]),
+  params: {
+    folder: { type: "string", default: "notes", description: "Where to tidy up." },
+    days: { type: "integer", default: 7, description: "Leave what is newer than this." },
+    dry_run: { type: "boolean", default: true },
+    keep: { type: "array", default: ["todo.md", "ideas.md"] },
+    words: { type: "object", default: { draft: "Draft", done: "Done" } },
+    anything: { default: 12 },
+  },
+};
+
+/** One that starts it, and one that nobody has. */
+export const tidies = flow("sample.tidies", [
+  {
+    kind: "call",
+    stage_id: "tidy",
+    flow: "sample.tidy",
+    range: "^1",
+    params: { folder: "inbox", days: 3, keep: ["todo.md"] },
+  },
+  {
+    kind: "call",
+    stage_id: "other",
+    flow: "sample.elsewhere",
+    range: "^2",
+    params: { since: 7, tags: ["a", "b"] },
+  },
+]);
+
 /** One branch with 14 cases, so that its ports crowd the step's edge. */
 export const crowded = flow("sample.crowded", [
   {
