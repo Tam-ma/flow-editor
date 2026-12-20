@@ -7,8 +7,9 @@ From the tamma-brain orchestrator, 2026-12-20. Its PRs, in order:
 - **P3, gateway and engine requirements:** https://github.com/Tam-ma/tamma-brain/pull/50, merged
   as `233f0da`.
 - **P4, offline workerd runner:** https://github.com/Tam-ma/tamma-brain/pull/51, merged as
-  `6388e1f`. The installers bring the release `flow-runner-b90edcc`, pinned with each archive's
-  SHA-256 in `apps/flow-editor/lite-runner.json`, and CI runs it on macOS and Windows. Before that
+  `6388e1f`. The installers bring the release pinned, with each archive's SHA-256, in
+  `apps/flow-editor/lite-runner.json` (the first was `flow-runner-8caf437`), and CI runs it on
+  macOS and Windows. Before that
   the editor's runs were tested with `7aa3167`
   (https://github.com/Tam-ma/tamma-brain/pull/58: `run --packs`, gateway 0.3.0).
 - **Checks on a plain folder of packs:** https://github.com/Tam-ma/tamma-brain/pull/55, merged as
@@ -190,7 +191,7 @@ tamma-brain-flows rollback --packs <flows>/lite --pack <id> --to <version> --not
 
 ## Runner (P4, merged)
 
-From `docs/FLOW-RUNNER.md` at `b90edcc`, and from what the runner of `232bfe4` wrote for the made-up
+From `docs/FLOW-RUNNER.md` at the pinned commit (`8caf437` when this was written), and from what the runner of `232bfe4` wrote for the made-up
 `sample-pack` (`packages/runner/fixtures/lite`), which is of the same format. The editor starts it in
 `apps/flow-editor/src-tauri/src/runner/lite.rs` and reads it in `packages/runner/src/clients/lite.ts`.
 
