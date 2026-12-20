@@ -21,11 +21,13 @@ import {
   type Mode,
   type OpenedFile,
   type Panels,
+  type Release,
+  type ReleaseHost,
   type Settings,
   settingsOf,
   type WriteMode,
 } from "@flow-editor/ui";
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 
 /** A Rust command; its `HostError` (`{ kind, message }`) becomes a {@link HostError}. */
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
@@ -55,10 +57,26 @@ const runner: RunnerHost = {
   stopRun: (run: number) => call<void>("run_stop", { run }),
 };
 
+/** The editor's own updates (src-tauri/src/release.rs). */
+const release: ReleaseHost = {
+  system: /Windows/i.test(navigator.userAgent) ? "windows" : "macos",
+  version: () => call<string>("release_version"),
+  check: () => call<Release | null>("release_check"),
+  download: (progress) => {
+    const channel = new Channel<number | null>();
+    channel.onmessage = progress;
+    return call<void>("release_download", { progress: channel });
+  },
+  restart: () => call<void>("release_restart"),
+  firstRun: () => call<boolean>("release_first_run"),
+  sawFirstRun: () => call<void>("release_saw_first_run"),
+};
+
 /** The host inside the app: every call is a Rust command (src-tauri/src/lib.rs). */
 export class TauriHost implements Host {
   readonly kind = "tauri" as const;
   readonly runner = runner;
+  readonly release = release;
 
   /** Tells the host the window is drawn, which the installer check in CI waits for. */
   ready(): Promise<void> {

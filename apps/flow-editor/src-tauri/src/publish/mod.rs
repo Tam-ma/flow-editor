@@ -609,6 +609,15 @@ impl Publisher {
             .end(until.saturating_duration_since(Instant::now()));
     }
 
+    /// Whether a publish is under way: the editor is not restarted over it.
+    pub fn is_busy(&self) -> bool {
+        self.job
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|j| !j.is_over())
+    }
+
     /// Cancels what is under way and can be, and waits for nothing: the page goes away.
     pub fn abandon(&self) {
         if let Some(job) = self.job.lock().unwrap().clone() {

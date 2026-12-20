@@ -720,6 +720,25 @@ choice is `mode` in the app's settings (`light`, `dark`, `system`; `system` when
 - **The window's frame and the system's dialogs** go by the window's mode. On Windows, the dialogs
   to pick a folder or a file are the system's own and follow the system, whatever is picked here.
 
+## Updates
+
+The editor updates itself from the releases of this repository, as Tamma Desktop does.
+
+- **Where from.** The Tauri updater reads `latest.json` of the newest GitHub release
+  (`plugins.updater` in `tauri.conf.json`). It installs only what is signed with the editor's own
+  updater key: the public half is in that config, and the private half is a secret of this
+  repository's (`TAURI_SIGNING_PRIVATE_KEY` and its `_PASSWORD`). It is never Desktop's key.
+- **When.** The page looks when the window opens and every 4 hours, downloads what it finds, and
+  says "Version X is ready" (`packages/ui/src/updates`). Settings › About has the version and
+  **Check for updates**.
+- **Never over work.** A restart waits while a flow has unsaved changes or a run is going (the page
+  knows), or a publish is under way (the host refuses it, `busy`, and the page tries again). It says
+  why it waits, and restarts by itself once that is done. **Don't restart** stops the wait.
+- **Failures** are said in plain words; what the updater said is behind **Details**.
+- **The first run.** The installers are signed by no known publisher, so each system warns the first
+  time. The first time an install opens, a note says what the warning was and why; Settings › About
+  shows it again. Updates install without the warning.
+
 ## Cross-platform rules
 
 - Paths go through Node or Rust path APIs, never string concatenation with `/`.

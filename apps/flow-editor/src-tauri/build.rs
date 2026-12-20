@@ -28,6 +28,12 @@ const COMMANDS: &[&str] = &[
     "run_reserve",
     "pick_runner",
     "forget_runner",
+    "release_version",
+    "release_check",
+    "release_download",
+    "release_restart",
+    "release_first_run",
+    "release_saw_first_run",
 ];
 
 fn main() {

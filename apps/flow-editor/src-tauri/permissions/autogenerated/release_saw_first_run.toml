@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-release-saw-first-run"
+description = "Enables the release_saw_first_run command without any pre-configured scope."
+commands.allow = ["release_saw_first_run"]
+
+[[permission]]
+identifier = "deny-release-saw-first-run"
+description = "Denies the release_saw_first_run command without any pre-configured scope."
+commands.deny = ["release_saw_first_run"]

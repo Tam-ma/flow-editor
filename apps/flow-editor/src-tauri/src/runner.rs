@@ -719,6 +719,11 @@ impl Runner {
         Ok(())
     }
 
+    /// Whether a run is going, or has its place taken to start.
+    pub fn is_going(&self) -> bool {
+        self.active.lock().unwrap().is_some()
+    }
+
     /// Stops what is running, with all it started: the window closes or the app ends.
     pub fn stop(&self) {
         let run = self.active.lock().unwrap().as_ref().map(|(id, _)| *id);
