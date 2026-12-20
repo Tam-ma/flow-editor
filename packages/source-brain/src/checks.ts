@@ -439,7 +439,7 @@ const WHOLE: Record<string, [number, number]> = {
 /** What a literal of a type must be, when `value` is not; undefined when it is fine. */
 function wrongType(type: string, value: unknown): string | undefined {
   const t = plainType(type);
-  const range = WHOLE[t];
+  const range = Object.hasOwn(WHOLE, t) ? WHOLE[t] : undefined;
   if (range) {
     const n = numberOf(value);
     // Elsa reads 40.0 as 40, and the text "40.0" as 0.

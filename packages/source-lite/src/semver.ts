@@ -91,6 +91,35 @@ export function bumpFrom(from: LiteVersion, to: LiteVersion): Bump | null {
   return "none"; // a pre-release to its release
 }
 
+/** The next version for a bump, within Lite's own limit; null when there is none. */
+function bumped({ major, minor, patch }: LiteVersion, bump: Bump): LiteVersion | null {
+  const next =
+    bump === "major"
+      ? { major: major + 1n, minor: 0n, patch: 0n, pre: "" }
+      : bump === "minor"
+        ? { major, minor: minor + 1n, patch: 0n, pre: "" }
+        : { major, minor, patch: patch + 1n, pre: "" };
+  return [next.major, next.minor, next.patch].every((n) => n <= U64_MAX) ? next : null;
+}
+
+/**
+ * The smallest release a change of `from` that needs `bump` may have, above all of `taken`. What
+ * comes after a pre-release is counted from the release it leads to. Null when there is none.
+ */
+export function nextLiteVersion(from: string, bump: Bump, taken: readonly string[]): string | null {
+  const was = parseLiteVersion(from);
+  if (!was) throw new Error(`not a version: ${from}`);
+  const least = bumped(was, bump === "none" ? "patch" : bump);
+  const last = taken
+    .map(parseLiteVersion)
+    .reduce((m, v) => (v && (!m || compareLiteVersions(v, m) > 0) ? v : m), null);
+  if (!least || !last || compareLiteVersions(least, last) > 0) {
+    return least && formatLiteVersion(least);
+  }
+  const next = last.pre ? { ...last, pre: "" } : bumped(last, "patch");
+  return next && formatLiteVersion(next);
+}
+
 interface LiteRange {
   lo: LiteVersion;
   /** Exclusive; absent for an exact range. */

@@ -185,10 +185,15 @@ does not fetch.
   the newest published one allow, above every version there is. As the changes grow, a note says
   when a larger bump is needed, and raises it on a click. In a pack this covers the pack's version
   and each changed playbook's.
+- **Save** refuses a version that is too small for its changes, in every source, and offers the
+  right one. An unpublished version's own file can be written over while its version is enough; a
+  published version and any other file that is there cannot. The checks count the checkout's other
+  unpublished versions as well, so the issues and Save say the same.
 - Without git, a repository or `origin/main`, the state is **unknown**, never "new". The app says
   why, and saving over an existing file then asks every time. **Save as a new version** is the
   default answer.
 - A version that is on `origin/main` but not in the checkout is named, and new versions go above it.
+  Its text is read with `read_published`.
 
 **The old folders.** `legacy.rs` still knows where Desktop and Lite kept their definitions in the
 product checkouts. A source uses its old folder only when no flows checkout is chosen or that has no
@@ -221,6 +226,48 @@ Owner model, the same for all three sources:
   minimum product version; lets a test run target an engine version; shows a matrix of flow
   versions by product release (from each release's manifest); and warns when a publish raises the
   minimum app version.
+
+**What is built:** the **Versions** tab, for the flow that is open. The logic is in
+`packages/core/src/versions` and has no views; each source says what its documents hold through
+`SourceAdapter.versions` (its content without version and note, its fields by name, its calls, what
+it needs). A file with several flows gives each by id: a playbook has its own versions, and the pack
+has its own.
+
+A published version is always read from `origin/main`, also when the checkout has a file of it, and
+one that is only there is read like any other. A file here that is not what was published is said to
+differ. What could not be read is named with the reason, and never left out in silence.
+
+- **History:** each version newest first, with whether it is published, its note, what it needs, and
+  the bump from the one before with the reasons. A bump that is too small is marked. A playbook
+  version that two packs give other content has a row for each.
+- **Compare:** any two versions, and the open text as it is being typed, as one graph, side by side
+  or inline. The changes are listed in words, and those that break callers are marked by the same
+  rules that set the bump. Two versions that differ in formatting or key order only are said to be
+  the same flow. The graph is drawn by `FlowCanvas`, which the flow's own graph uses too; what is
+  added, removed, changed or moved has a sign, a word and a line of its own besides the colour. It
+  shows no marks of a run. An open text that does not parse is compared as text. A whole pack is
+  compared as text. History, Compare and the version rules take the bump from one calculation.
+- **Go back:** makes a new, unsaved version with the old content, above every version there is, at
+  the bump that takes from the newest. Nothing is written until it is saved. Brain's has
+  `tamma:rollbackOf`. In Lite it also gets what the version rules ask of a new version and the old
+  content may lack: a range on each call, `requires`, and a note. What only a person can choose is
+  said before anything is made. Brain's definitions and Desktop's format 1 have no place for a
+  note, so it is not asked for there.
+- **Callers:** the newest version of every flow of every source that calls this one, with its range,
+  the version that range gets and whether a chosen version leaves it behind. An id means a flow of
+  the caller's own tier first, then a shared one. Callers left behind are updated as new, unsaved
+  versions of those flows, with a range of the same shape. The open texts that are not saved count
+  too. While some caller was not read, the view says which and never that there are none. An update
+  is refused when the checkout, the flow or the call has changed since the list was made. Brain's are
+  shown, and cannot be changed here until Brain is in the app.
+- **Releases:** worked out from what a version needs against the engine and gateway each release of
+  the product has. The flows or packs that a release manifest lists are never used: they are in
+  another repository, so an empty list says nothing. A version whose needs are missing, malformed or
+  lower than what it uses, or a product that gives no data (Desktop today), is "not known".
+
+While the Versions tab is open the editor's shortcuts do nothing to the open flow, but Save still
+works. A run that is going stays with the version it was started on: the tab names it, and shows or
+stops it.
 
 ## Contracts and stubs
 
@@ -498,7 +545,8 @@ The tests publish to bare repositories in a folder, with a made-up `gh` and a ma
 - **Tier view:** a job's Local, Lite and Full versions side by side (FLOW-CATALOG rule 8), and
   each shared local flow once, with its callers from every tier.
 - **Search** across all three sources, and **where-used**: callers from Brain, Lite and other
-  flows, found by each adapter's references.
+  flows, found by each adapter's references. Where-used is built, as **Callers** in the Versions
+  tab; a source whose flows cannot be read is named there, so that nobody takes the list as whole.
 
 ## Cross-platform rules
 
@@ -633,8 +681,9 @@ by tests with made-up flows.
 3. **Run and debug:** runner client and simulated runner; dry run against a chosen project; sandbox run
    with step-through, breakpoints, inputs and outputs and live events; replay with outcome
    differences; replay across two versions; choose the engine version.
-4. **Versions:** history, graph and JSON diff between any two versions and against shipped,
-   required bump with reasons, changelog, rollback, runs per version, product release matrix.
+4. **Versions:** history, graph and JSON diff between any two versions, required bump with
+   reasons, changelog, rollback, callers and their updates, product release matrix (built); then
+   runs per version.
 5. **Publish:** the flows repository's checks, a PR there, and where each version is in use; caller
    range updates; installers for macOS and Windows built in CI.
 6. **Across sources:** workspace index, cross-source search, where-used, tier view.

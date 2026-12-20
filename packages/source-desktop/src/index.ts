@@ -6,6 +6,7 @@ import {
   type FlowEdge,
   type FlowGraph,
   type FlowNode,
+  type FlowParam,
   type Issue,
   joinPointer,
   type NodeKind,
@@ -34,9 +35,10 @@ export {
 export { desktopEditor } from "./editor.ts";
 export * from "./edits.ts";
 export * from "./expressions.ts";
-export * from "./raise.ts";
+export { desktopVersions } from "./versions.ts";
 
 import { desktopEditor } from "./editor.ts";
+import { desktopVersions } from "./versions.ts";
 
 export interface TriggerRule {
   skip_if_completed_within_secs?: number;
@@ -100,7 +102,7 @@ const target = (v: unknown): string | undefined =>
 const stageId = (s: Record<string, unknown>, index: number): string =>
   typeof s.stage_id === "string" ? s.stage_id : `#${index + 1}`;
 
-function toGraph(doc: DesktopDoc): FlowGraph {
+export function desktopGraph(doc: DesktopDoc): FlowGraph {
   const list: unknown[] = Array.isArray(doc.stages) ? doc.stages : [];
   const stages = list
     .map((s, index) => ({ s: obj(s), index }))
@@ -200,9 +202,11 @@ function toGraph(doc: DesktopDoc): FlowGraph {
 
   const triggers = obj(doc.triggers) ?? {};
   const expectedOutcomes: FlowGraph["expectedOutcomes"] = [];
-  const triggerRules: Record<string, string> = {};
+  // From entries, so that a name such as `__proto__` is a field like any other.
+  const triggerRules = Object.fromEntries(
+    Object.entries(triggers).map(([name, rule]) => [name, stableStringify(rule ?? null)]),
+  );
   for (const [name, rule] of Object.entries(triggers)) {
-    triggerRules[name] = stableStringify(rule ?? null);
     const outcomes = obj(rule)?.outcomes;
     if (!Array.isArray(outcomes)) continue;
     outcomes.forEach((o, i) => {
@@ -214,20 +218,23 @@ function toGraph(doc: DesktopDoc): FlowGraph {
       }
     });
   }
-  const params: FlowGraph["params"] = {};
-  for (const [k, v] of Object.entries(obj(doc.params) ?? {})) {
-    const p = obj(v) ?? {};
-    params[k] = {
-      ...(str(p.type) ? { type: str(p.type) } : {}),
-      ...("default" in p ? { default: p.default } : {}),
-      ...(str(p.description) ? { description: str(p.description) } : {}),
-      pointer: joinPointer("/params", k),
-    };
-  }
-  const limits: Record<string, number> = {};
-  for (const [k, v] of Object.entries(obj(doc.limits) ?? {})) {
-    if (typeof v === "number") limits[k] = v;
-  }
+  const params: FlowGraph["params"] = Object.fromEntries(
+    Object.entries(obj(doc.params) ?? {}).map(([k, v]) => {
+      const p = obj(v) ?? {};
+      const param: FlowParam = {
+        ...(str(p.type) ? { type: str(p.type) as string } : {}),
+        ...(Object.hasOwn(p, "default") ? { default: p.default } : {}),
+        ...(str(p.description) ? { description: str(p.description) as string } : {}),
+        pointer: joinPointer("/params", k),
+      };
+      return [k, param];
+    }),
+  );
+  const limits = Object.fromEntries(
+    Object.entries(obj(doc.limits) ?? {}).filter((e): e is [string, number] => {
+      return typeof e[1] === "number";
+    }),
+  );
   const requires = obj(doc.requires);
   return {
     source: "desktop",
@@ -385,13 +392,14 @@ export function desktopAdapterFor(
     },
     // The text the document was read from, changed only where the document was.
     serialize: writeTracked,
-    toGraph: (doc) => toGraph(doc),
+    toGraph: (doc) => desktopGraph(doc),
     validateSource: (doc, ctx) => [...broken, ...validateSource(doc, schemas, ctx.file)],
     canonical(doc) {
       const { version: _v, changelog: _c, ...rest } = doc;
       return rest;
     },
     editor: desktopEditor,
+    versions: desktopVersions,
   };
 }
 

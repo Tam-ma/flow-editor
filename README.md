@@ -94,10 +94,16 @@ read-only and offers **New version**, with the smallest version its changes allo
 say what is published, the app says so and asks before each save over an existing file. It reads
 what git fetched last; it does not fetch. See [docs/DESIGN.md](docs/DESIGN.md#the-flows-checkout).
 
+The **Versions** tab has the history of the open flow, a comparison of any two versions as a graph or
+as text, going back to an old one as a new version, who calls the flow, and which product releases
+can run each version. `pnpm dev` with `?seed=versions` opens made-up flows that have a history.
+See [docs/DESIGN.md](docs/DESIGN.md#versions).
+
 **Publish** opens a pull request in the flows repository with the open version, and later shows where
 it is in use. It runs that repository's checks first, then shows all that it would send and asks.
 It needs git, the GitHub CLI (`gh`, signed in), Python 3.10 or newer and Node; also Rust for Lite
-and the .NET SDK for Brain; and the checkout of the product. Brain flows are on hold for now. See
+and the .NET SDK for Brain. It asks GitHub for the products itself, so it needs no checkout of them.
+Brain flows are on hold for now. See
 [docs/DESIGN.md](docs/DESIGN.md#publish).
 
 Definitions are checked against the schemas and the action catalog of the product checkout, read by

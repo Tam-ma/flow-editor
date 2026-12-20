@@ -84,6 +84,9 @@ const normalize = (text: string) => {
   return body.replace(/\r\n?/g, "\n");
 };
 
+/** Whether two files have the same text, whatever their line endings and BOM. */
+export const sameText = (a: string, b: string): boolean => normalize(a) === normalize(b);
+
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 const STALE_EDIT =
@@ -99,6 +102,8 @@ export class EditorStore<Doc = unknown> {
   private catalog: ActionCatalog;
   private knownFlows: ReadonlyMap<string, readonly string[]> | undefined;
   private shipped: string | undefined;
+  private published: readonly unknown[] = [];
+  private unpublished: readonly unknown[] = [];
   private shippedRead: { text: string; doc: Doc | null } | null = null;
   private engine: number | undefined;
   private file: string | undefined;
@@ -178,6 +183,8 @@ export class EditorStore<Doc = unknown> {
       catalog: this.catalog,
       ...(this.knownFlows ? { knownFlows: this.knownFlows } : {}),
       ...(this.shipped !== undefined ? { shipped: this.shipped } : {}),
+      ...(this.published.length ? { published: this.published } : {}),
+      ...(this.unpublished.length ? { unpublished: this.unpublished } : {}),
       ...(this.engine !== undefined ? { engine: this.engine } : {}),
       ...(this.file !== undefined ? { file: this.file } : {}),
     };
@@ -473,10 +480,27 @@ export class EditorStore<Doc = unknown> {
     this.rederive();
   }
 
-  /** The published text the version rules compare with; undefined when there is none. */
-  setShipped(text: string | undefined): void {
-    if (text === this.shipped) return;
+  /**
+   * The published text the version rules compare with, undefined when there is none, every
+   * published document, and the checkout's other versions that are not.
+   */
+  setShipped(
+    text: string | undefined,
+    published: readonly unknown[] = [],
+    unpublished: readonly unknown[] = [],
+  ): void {
+    const same = (a: readonly unknown[], b: readonly unknown[]) =>
+      a.length === b.length && a.every((d, i) => d === b[i]);
+    if (
+      text === this.shipped &&
+      same(published, this.published) &&
+      same(unpublished, this.unpublished)
+    ) {
+      return;
+    }
     this.shipped = text;
+    this.published = published;
+    this.unpublished = unpublished;
     this.rederive();
   }
 

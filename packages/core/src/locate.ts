@@ -47,25 +47,45 @@ function child(node: Node, seg: string): Node | undefined {
   return found;
 }
 
+/** The value a pointer names, or its nearest existing parent; nothing for text that is no JSON. */
+function nodeOf(text: string, pointer: string): Node | undefined {
+  let node: Node | undefined;
+  try {
+    node = parseTree(text);
+  } catch {
+    // too deeply nested to read
+    return undefined;
+  }
+  for (const seg of node ? pointerSegments(pointer) : []) {
+    const next = child(node as Node, seg);
+    if (!next) break;
+    node = next;
+  }
+  return node;
+}
+
 /**
  * The offset of the value a pointer names, or of its nearest existing parent. Text too deeply
  * nested to read gives offset 0.
  */
 export function offsetOf(text: string, pointer: string): number {
-  let root: Node | undefined;
-  try {
-    root = parseTree(text);
-  } catch {
-    return 0;
-  }
-  if (!root) return 0;
-  let node: Node = root;
-  for (const seg of pointerSegments(pointer)) {
-    const next = child(node, seg);
-    if (!next) break;
-    node = next;
-  }
-  return node.offset;
+  return nodeOf(text, pointer)?.offset ?? 0;
+}
+
+/**
+ * The text of the value a pointer names, moved to the left edge as if it stood alone; the whole
+ * text when it cannot be read.
+ */
+export function valueText(text: string, pointer: string): string {
+  const node = pointer === "" ? undefined : nodeOf(text, pointer);
+  if (!node) return text;
+  const lineStart = text.lastIndexOf("\n", node.offset - 1) + 1;
+  const indent = /^[ \t]*/.exec(text.slice(lineStart, node.offset))?.[0] ?? "";
+  return text
+    .slice(node.offset, node.offset + node.length)
+    .split("\n")
+    .map((line, i) => (i > 0 && line.startsWith(indent) ? line.slice(indent.length) : line))
+    .join("\n");
 }
 
 export function locate(text: string, pointer: string): Position {

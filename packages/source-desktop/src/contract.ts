@@ -39,14 +39,16 @@ const CEILINGS: Record<string, Record<string, number>> = {
 
 function looserThanCode(catalog: ActionCatalog): string[] {
   return catalog.actions.flatMap((a) =>
-    Object.entries(CEILINGS[a.id] ?? {}).flatMap(([param, ceiling]) => {
-      const max = floorOf(a, param)?.max;
-      if (max !== undefined && max <= ceiling) return [];
-      const says = max === undefined ? "no ceiling" : `a ceiling of ${max}`;
-      return [
-        `${param} of action ${a.id} has ${says}, looser than the ${ceiling} Desktop's code keeps`,
-      ];
-    }),
+    Object.entries(Object.hasOwn(CEILINGS, a.id) ? (CEILINGS[a.id] ?? {}) : {}).flatMap(
+      ([param, ceiling]) => {
+        const max = floorOf(a, param)?.max;
+        if (max !== undefined && max <= ceiling) return [];
+        const says = max === undefined ? "no ceiling" : `a ceiling of ${max}`;
+        return [
+          `${param} of action ${a.id} has ${says}, looser than the ${ceiling} Desktop's code keeps`,
+        ];
+      },
+    ),
   );
 }
 

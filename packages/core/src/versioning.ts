@@ -1,48 +1,133 @@
 import { flowOutcomes } from "./graph.ts";
-import type { ActionCatalog, FlowGraph, Issue } from "./model.ts";
+import type { ActionCatalog, FlowGraph, FlowNode, Issue } from "./model.ts";
 import { type Bump, bumpVersion, compareVersions, parseVersion, U32_MAX } from "./semver.ts";
+import { type BumpFinding, type Need, verdictOf } from "./versions/model.ts";
 
 /** What callers and runs depend on: a change here decides the size of a version bump. */
 export interface FlowContract {
-  inputs: Record<string, { type?: string; required: boolean }>;
+  inputs: ReadonlyMap<string, { type?: string; required: boolean }>;
   outcomes: Set<string>;
   /** Step id → what it is (`action:<id>`, `call:<flow>`, or the kind). */
-  steps: Record<string, string>;
+  steps: ReadonlyMap<string, string>;
   triggers: string[];
   /** Each trigger's rule, as stable JSON, when the source has rules. */
-  triggerRules: Record<string, string>;
+  triggerRules: ReadonlyMap<string, string>;
 }
 
 export function contractOf(g: FlowGraph, catalog: ActionCatalog): FlowContract {
-  const inputs: FlowContract["inputs"] = {};
-  for (const [name, p] of Object.entries(g.params)) {
-    inputs[name] = { ...(p.type ? { type: p.type } : {}), required: p.default === undefined };
-  }
-  const steps: Record<string, string> = {};
+  // Maps: a step or an input may be called `constructor`.
+  const inputs = Object.entries(g.params).map(
+    ([name, p]) =>
+      [name, { ...(p.type ? { type: p.type } : {}), required: p.default === undefined }] as const,
+  );
+  const steps = new Map<string, string>();
   for (const n of g.nodes) {
-    steps[n.id] =
+    const what =
       n.kind === "action"
         ? `action:${n.action ?? ""}`
         : n.kind === "call"
           ? `call:${n.callee ?? ""}`
           : n.kind;
+    steps.set(n.id, what);
   }
   return {
-    inputs,
+    inputs: new Map(inputs),
     outcomes: flowOutcomes(g, catalog),
     steps,
     triggers: [...g.triggers].sort(),
-    triggerRules: { ...(g.triggerRules ?? {}) },
+    triggerRules: new Map(Object.entries(g.triggerRules ?? {})),
   };
 }
 
 const RANK: Record<Bump, number> = { none: 0, patch: 1, minor: 2, major: 3 };
 
+/** Where a source's file has what the rules are about, as keys of its changes. */
+export interface FindingPlaces {
+  input(name: string): string;
+  trigger(name: string): string;
+  /** What a step does, when it is there in both versions. */
+  step(id: string, before: FlowNode, after: FlowNode): string;
+}
+
+const PLACES: FindingPlaces = {
+  input: (name) => `flow/params/${name}`,
+  trigger: (name) => `flow/triggers/${name}`,
+  step: (id, a, b) =>
+    `step:${id}/${a.kind !== b.kind ? "kind" : a.kind === "call" ? "flow" : "action"}`,
+};
+
 /**
- * The smallest bump a change needs. Major: a changed or removed input, outcome, step id or
+ * Why a change needs the bump it needs. Major: a changed or removed input, outcome, step id or
  * trigger, or a step that now does something else. Minor: added optional inputs, outcomes,
  * steps or triggers. Patch: any other change to the definition.
  */
+export function bumpFindings(
+  before: FlowGraph,
+  beforeCanonical: string,
+  after: FlowGraph,
+  afterCanonical: string,
+  catalog: ActionCatalog,
+  places: Partial<FindingPlaces> = {},
+): BumpFinding[] {
+  const a = contractOf(before, catalog);
+  const b = contractOf(after, catalog);
+  const at = { ...PLACES, ...places };
+  const out: BumpFinding[] = [];
+  const need = (bump: BumpFinding["bump"], reason: string, where?: string) =>
+    out.push({ bump, reason, ...(where === undefined ? {} : { at: where }) });
+  for (const [name, input] of a.inputs) {
+    const now = b.inputs.get(name);
+    const where = at.input(name);
+    if (!now) need("major", `input ${name} was removed`, where);
+    else if (now.type !== input.type) {
+      need(
+        "major",
+        `input ${name} changed type from ${input.type ?? "any"} to ${now.type ?? "any"}`,
+        `${where}/type`,
+      );
+    } else if (now.required && !input.required) {
+      need("major", `input ${name} is now required`, `${where}/default`);
+    } else if (!now.required && input.required) {
+      need("minor", `input ${name} is now optional`, `${where}/default`);
+    }
+  }
+  for (const [name, input] of b.inputs) {
+    if (a.inputs.has(name)) continue;
+    if (input.required) need("major", `required input ${name} was added`, at.input(name));
+    else need("minor", `optional input ${name} was added`, at.input(name));
+  }
+  for (const o of a.outcomes) if (!b.outcomes.has(o)) need("major", `outcome ${o} was removed`);
+  for (const o of b.outcomes) if (!a.outcomes.has(o)) need("minor", `outcome ${o} was added`);
+  const nodeOf = (g: FlowGraph, id: string) => g.nodes.findLast((n) => n.id === id) as FlowNode;
+  for (const [id, what] of a.steps) {
+    const now = b.steps.get(id);
+    if (now === undefined) need("major", `step ${id} was removed or renamed`, `step:${id}`);
+    else if (now !== what) {
+      const where = at.step(id, nodeOf(before, id), nodeOf(after, id));
+      need("major", `step ${id} changed from ${what} to ${now}`, where);
+    }
+  }
+  for (const id of b.steps.keys()) {
+    if (!a.steps.has(id)) need("minor", `step ${id} was added`, `step:${id}`);
+  }
+  for (const t of a.triggers) {
+    if (!b.triggers.includes(t)) need("major", `trigger ${t} was removed`, at.trigger(t));
+  }
+  for (const t of b.triggers) {
+    if (!a.triggers.includes(t)) need("minor", `trigger ${t} was added`, at.trigger(t));
+  }
+  for (const t of a.triggers) {
+    const was = a.triggerRules.get(t);
+    const now = b.triggerRules.get(t);
+    if (b.triggers.includes(t) && was !== undefined && now !== undefined && was !== now) {
+      need("major", `trigger ${t}'s rule changed`, at.trigger(t));
+    }
+  }
+  if (!out.length && beforeCanonical !== afterCanonical) need("patch", "the definition changed");
+  return out;
+}
+
+/** The smallest bump a change needs, with the reasons of that size (see {@link bumpFindings}). */
 export function requiredBump(
   before: FlowGraph,
   beforeCanonical: string,
@@ -50,45 +135,7 @@ export function requiredBump(
   afterCanonical: string,
   catalog: ActionCatalog,
 ): { bump: Bump; reasons: string[] } {
-  const a = contractOf(before, catalog);
-  const b = contractOf(after, catalog);
-  const major: string[] = [];
-  const minor: string[] = [];
-  for (const [name, input] of Object.entries(a.inputs)) {
-    const now = b.inputs[name];
-    if (!now) major.push(`input ${name} was removed`);
-    else if (now.type !== input.type)
-      major.push(`input ${name} changed type from ${input.type ?? "any"} to ${now.type ?? "any"}`);
-    else if (now.required && !input.required) major.push(`input ${name} is now required`);
-    else if (!now.required && input.required) minor.push(`input ${name} is now optional`);
-  }
-  for (const [name, input] of Object.entries(b.inputs)) {
-    if (a.inputs[name]) continue;
-    if (input.required) major.push(`required input ${name} was added`);
-    else minor.push(`optional input ${name} was added`);
-  }
-  for (const o of a.outcomes) if (!b.outcomes.has(o)) major.push(`outcome ${o} was removed`);
-  for (const o of b.outcomes) if (!a.outcomes.has(o)) minor.push(`outcome ${o} was added`);
-  for (const [id, what] of Object.entries(a.steps)) {
-    const now = b.steps[id];
-    if (now === undefined) major.push(`step ${id} was removed or renamed`);
-    else if (now !== what) major.push(`step ${id} changed from ${what} to ${now}`);
-  }
-  for (const id of Object.keys(b.steps)) if (!(id in a.steps)) minor.push(`step ${id} was added`);
-  for (const t of a.triggers) if (!b.triggers.includes(t)) major.push(`trigger ${t} was removed`);
-  for (const t of b.triggers) if (!a.triggers.includes(t)) minor.push(`trigger ${t} was added`);
-  for (const t of a.triggers) {
-    const was = a.triggerRules[t];
-    const now = b.triggerRules[t];
-    if (b.triggers.includes(t) && was !== undefined && now !== undefined && was !== now) {
-      major.push(`trigger ${t}'s rule changed`);
-    }
-  }
-  if (major.length) return { bump: "major", reasons: major };
-  if (minor.length) return { bump: "minor", reasons: minor };
-  if (beforeCanonical !== afterCanonical)
-    return { bump: "patch", reasons: ["the definition changed"] };
-  return { bump: "none", reasons: [] };
+  return verdictOf(bumpFindings(before, beforeCanonical, after, afterCanonical, catalog));
 }
 
 export interface VersionedGraph {
@@ -203,7 +250,7 @@ export function requiredEngine(
   let version: number | null = null;
   let because: string[] = [];
   for (const feature of featuresOf(g)) {
-    const v = table[feature];
+    const v = Object.hasOwn(table, feature) ? table[feature] : undefined;
     if (v === undefined) continue;
     if (version === null || v > version) {
       version = v;
@@ -211,6 +258,45 @@ export function requiredEngine(
     } else if (v === version) because.push(feature);
   }
   return version === null ? null : { version, because: because.sort() };
+}
+
+/**
+ * The engine a flow needs, for its history and the releases that run it: what it declares. Where
+ * that is missing, cannot be read or is less than what its features need, it is the lowest that
+ * has those, and says why it is not to be relied on.
+ */
+export function engineNeeds(g: FlowGraph, catalog: ActionCatalog): Need[] {
+  const { engine } = catalog;
+  const written = g.requires?.engine;
+  const declared = written === undefined ? null : parseEngineRequirement(written);
+  if (!engine && declared === null) return [];
+  const uses = requiredEngine(g, catalog);
+  const least = Math.max(uses?.version ?? 0, engine?.baseline ?? 0, declared ?? 0);
+  const because = uses && uses.because.length <= 3 ? ` (it uses ${uses.because.join(", ")})` : "";
+  const kinds = supportedKinds(catalog);
+  const strange = g.nodes.find(
+    (n) =>
+      (kinds && !kinds.has(n.kind)) ||
+      (n.kind === "action" && !catalog.actions.some((a) => a.id === n.action)),
+  );
+  const doubt =
+    written !== undefined && declared === null
+      ? `Its requires.engine is "${written}", which cannot be read`
+      : declared !== null && uses && declared < uses.version
+        ? `It says engine ${declared}, but what it uses needs engine ${uses.version}${because}`
+        : declared === null && uses && uses.version > (engine?.baseline ?? 0)
+          ? `It does not say that it needs engine ${uses.version}${because}`
+          : strange
+            ? `Its step ${strange.id} is ${strange.action ?? strange.kind}, which this checkout's catalog does not have`
+            : undefined;
+  return [
+    {
+      name: "engine",
+      least: String(least),
+      declared: written !== undefined,
+      ...(doubt === undefined ? {} : { doubt }),
+    },
+  ];
 }
 
 /** The step kinds the engine runs, when the catalog says. */

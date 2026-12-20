@@ -1,8 +1,10 @@
 import {
+  type BumpFinding,
   canonicalSource,
   type Issue,
   joinPointer,
   parseEngineRequirement,
+  verdictOf,
 } from "@flow-editor/core";
 import {
   atLeast,
@@ -14,7 +16,7 @@ import {
   parseBrainRange,
   parseBrainVersion,
 } from "./semver.ts";
-import { FLOW_VERSION, flowTag, list, obj, ROLLBACK_OF, str } from "./types.ts";
+import { FLOW_VERSION, flowTag, list, obj, POOLS, ROLLBACK_OF, str } from "./types.ts";
 
 export interface BumpVerdict {
   bump: BrainBump;
@@ -67,21 +69,32 @@ function stepTypes(root: unknown): Named {
   return out;
 }
 
-function compare(what: string, before: Named, after: Named, need: Need): void {
+function compare(
+  what: string,
+  before: Named,
+  after: Named,
+  need: Need,
+  at: (key: string) => string,
+): void {
   for (const [key, type] of before) {
     const now = after.get(key);
-    if (now === undefined) need("major", `${what} '${key}' removed`);
-    else if (now !== type) need("major", `${what} '${key}' changed from ${type} to ${now}`);
+    if (now === undefined) need("major", `${what} '${key}' removed`, at(key));
+    else if (now !== type) {
+      const where = what === "step" ? `${at(key)}/type` : at(key);
+      need("major", `${what} '${key}' changed from ${type} to ${now}`, where);
+    }
   }
-  for (const key of after.keys()) if (!before.has(key)) need("minor", `${what} '${key}' added`);
+  for (const key of after.keys()) {
+    if (!before.has(key)) need("minor", `${what} '${key}' added`, at(key));
+  }
 }
 
-type Need = (bump: BrainBump, why: string) => void;
+type Need = (bump: BumpFinding["bump"], why: string, at?: string) => void;
 
 const engineOf = (doc: unknown) =>
   parseEngineRequirement(str(obj(obj(doc)?.requires)?.engine) ?? "") ?? 0;
 const poolsOf = (doc: unknown) =>
-  list(obj(obj(doc)?.[CUSTOM])?.["tamma:pools"])
+  list(obj(obj(doc)?.[CUSTOM])?.[POOLS])
     .map(String)
     .sort()
     .join(", ");
@@ -99,44 +112,55 @@ function pinsOf(doc: unknown): string {
 const rollbackOf = (doc: unknown) => str(obj(obj(doc)?.[CUSTOM])?.[ROLLBACK_OF]);
 
 /**
- * The bump a change needs, by Tamma's rules. Major: an input, output, outcome or step was removed
- * or is now something else. Minor: one was added, or the engine rose, or the pools or sub-flow
- * ranges differ. Patch: anything else. A rollback, which has the very content of the version it
- * names among `earlier` (the ones before the last), needs a patch.
+ * Why a change needs the bump it needs, by Tamma's rules. Major: an input, output, outcome or step
+ * was removed or is now something else. Minor: one was added, or the engine rose, or the pools or
+ * sub-flow ranges differ. Patch: anything else. A rollback, which has the very content of the
+ * version it names among `earlier` (the ones before the last), needs a patch.
  */
+export function brainFindings(
+  before: unknown,
+  after: unknown,
+  earlier: readonly unknown[] = [],
+): BumpFinding[] {
+  const target = rollbackOf(after);
+  const same = (doc: unknown) =>
+    flowTag(doc).version === target && contentOf(doc) === contentOf(after);
+  if (target !== undefined && earlier.some(same)) {
+    return [{ bump: "patch", reason: `rollback to ${target}` }];
+  }
+  const out: BumpFinding[] = [];
+  const need: Need = (bump, reason, at) => {
+    out.push({ bump, reason, ...(at === undefined ? {} : { at }) });
+  };
+  const [a, b] = [obj(before), obj(after)];
+  compare("input", fields(a?.inputs), fields(b?.inputs), need, (k) => `flow/inputs/[${k}]`);
+  compare("output", fields(a?.outputs), fields(b?.outputs), need, (k) => `flow/outputs/[${k}]`);
+  const names = (v: unknown): Named => new Map(list(v).map((o) => [String(o), ""]));
+  compare("outcome", names(a?.outcomes), names(b?.outcomes), need, () => "flow/outcomes");
+  compare("step", stepTypes(a?.root), stepTypes(b?.root), need, (k) => `step:${k}`);
+  const [was, now] = [engineOf(before), engineOf(after)];
+  if (was !== now) {
+    need(now > was ? "minor" : "patch", `engine ${was} is now ${now}`, "flow/requires/engine");
+  }
+  const [pools, others] = [poolsOf(before), poolsOf(after)];
+  if (pools !== others) need("minor", `pools ${pools} are now ${others}`, `custom/${POOLS}`);
+  const [pins, moved] = [pinsOf(before), pinsOf(after)];
+  if (pins !== moved) {
+    need("minor", `sub-flows ${pins || "none"} are now ${moved || "none"}`, "flow/requires/flows");
+  }
+  if (!out.length && contentOf(before) !== contentOf(after)) {
+    need("patch", "values, connections, names or layout changed");
+  }
+  return out;
+}
+
+/** The bump a change needs, with the reasons of that size (see {@link brainFindings}). */
 export function brainBump(
   before: unknown,
   after: unknown,
   earlier: readonly unknown[] = [],
 ): BumpVerdict {
-  const target = rollbackOf(after);
-  const same = (doc: unknown) =>
-    flowTag(doc).version === target && contentOf(doc) === contentOf(after);
-  if (target !== undefined && earlier.some(same)) {
-    return { bump: "patch", reasons: [`rollback to ${target}`] };
-  }
-  let bump: BrainBump = "none";
-  const why: Record<BrainBump, string[]> = { none: [], patch: [], minor: [], major: [] };
-  const need: Need = (b, reason) => {
-    why[b].push(reason);
-    if (!atLeast(bump, b)) bump = b;
-  };
-  const [a, b] = [obj(before), obj(after)];
-  compare("input", fields(a?.inputs), fields(b?.inputs), need);
-  compare("output", fields(a?.outputs), fields(b?.outputs), need);
-  const names = (v: unknown): Named => new Map(list(v).map((o) => [String(o), ""]));
-  compare("outcome", names(a?.outcomes), names(b?.outcomes), need);
-  compare("step", stepTypes(a?.root), stepTypes(b?.root), need);
-  const [was, now] = [engineOf(before), engineOf(after)];
-  if (was !== now) need(now > was ? "minor" : "patch", `engine ${was} is now ${now}`);
-  const [pools, others] = [poolsOf(before), poolsOf(after)];
-  if (pools !== others) need("minor", `pools ${pools} are now ${others}`);
-  const [pins, moved] = [pinsOf(before), pinsOf(after)];
-  if (pins !== moved) need("minor", `sub-flows ${pins || "none"} are now ${moved || "none"}`);
-  if (atLeast("none", bump) && contentOf(before) !== contentOf(after)) {
-    need("patch", "values, connections, names or layout changed");
-  }
-  return { bump, reasons: why[bump] };
+  return verdictOf(brainFindings(before, after, earlier));
 }
 
 export interface VersionFinding {
@@ -424,12 +448,16 @@ export function versionIssues(findings: readonly VersionFinding[]): Issue[] {
  * The flow being edited against the last published version. It may still have that version's
  * number: the issue then says which one the change needs.
  */
-export function checkAgainst(doc: unknown, shipped: unknown): Issue[] {
+export function checkAgainst(
+  doc: unknown,
+  shipped: unknown,
+  earlier: readonly unknown[] = [],
+): Issue[] {
   const version = flowTag(doc).version;
   const was = flowTag(shipped).version;
   const [now, then] = [parseBrainVersion(version), parseBrainVersion(was)];
   if (!now || !then) return [];
-  const { bump, reasons } = brainBump(shipped, doc);
+  const { bump, reasons } = brainBump(shipped, doc, earlier);
   const order = compareBrainVersions(now, then);
   const at = (
     message: string,
