@@ -1,0 +1,221 @@
+import {
+  type ActionCatalog,
+  END,
+  type FlowEdge,
+  type FlowGraph,
+  type FlowNode,
+  joinPointer,
+} from "@flow-editor/core";
+import { type LiteActionCatalog, liteInfo } from "./contract.ts";
+import { list, obj, ROUTE_FIELDS, stageId, stagesOf, str, targetOf, workflowsOf } from "./types.ts";
+
+/** A flow's id in the editor: one workflow of a pack. */
+export const flowId = (packId: string, workflowId: string) => `${packId}/${workflowId}`;
+
+export function parseFlowId(id: string): { pack: string; workflow: string } | null {
+  const at = id.indexOf("/");
+  if (at <= 0 || at === id.length - 1) return null;
+  return { pack: id.slice(0, at), workflow: id.slice(at + 1) };
+}
+
+/** The workflow ids of a pack, in file order. */
+export function workflowIds(doc: unknown): string[] {
+  return workflowsOf(doc).map(({ w, index }) => str(w.workflow_id) ?? `#${index + 1}`);
+}
+
+/** Which workflow of a pack: its id, or its index in `workflows`. */
+export type WorkflowSelector = string | number;
+
+/** The workflow a selector names, with its index; undefined when the pack has none such. */
+export function selectWorkflow(
+  doc: unknown,
+  which: WorkflowSelector,
+): { w: Record<string, unknown>; index: number } | undefined {
+  const all = workflowsOf(doc);
+  return typeof which === "number"
+    ? all.find((x) => x.index === which)
+    : all.find((x) => x.w.workflow_id === which);
+}
+
+/** `{{ name }}` placeholders of a template, as the compiler reads them (null: unbalanced). */
+export function templateVars(template: string): { vars: string[]; error?: string } {
+  const vars: string[] = [];
+  let rest = template;
+  for (let start = rest.indexOf("{{"); start >= 0; start = rest.indexOf("{{")) {
+    if (rest.slice(0, start).includes("}}")) return { vars, error: "unbalanced '}}' in template" };
+    const after = rest.slice(start + 2);
+    const end = after.indexOf("}}");
+    if (end < 0) return { vars, error: "unclosed '{{' in template" };
+    vars.push(after.slice(0, end).trim());
+    rest = after.slice(end + 2);
+  }
+  if (rest.includes("}}")) return { vars, error: "unbalanced '}}' in template" };
+  return { vars };
+}
+
+/**
+ * The engine-table features a workflow uses, each with where it is first used: its pack's and
+ * its own fields, each stage's kind, fields, routes, calls, delivery actions and template
+ * variables, as the catalog's engine table names them.
+ */
+export function featuresOf(
+  doc: unknown,
+  index: number,
+  catalog: ActionCatalog,
+): Map<string, string> {
+  const info = liteInfo(catalog);
+  const out = new Map<string, string>();
+  const add = (feature: string, pointer: string) => {
+    if (!out.has(feature)) out.set(feature, pointer);
+  };
+  const fields = (type: string, o: Record<string, unknown> | undefined, at: string) => {
+    for (const [k, v] of Object.entries(o ?? {})) {
+      if (v !== null && v !== undefined) add(`field:${type}.${k}`, joinPointer(at, k));
+    }
+  };
+  const pack = obj(doc) ?? {};
+  fields("PackDocument", pack, "");
+  fields("OrcPolicyDef", obj(pack.orc), "/orc");
+  const w = obj(list(pack.workflows)[index]);
+  if (!w) return out;
+  const W = joinPointer("/workflows", index);
+  fields("WorkflowDef", w, W);
+  fields("LimitsDef", obj(w.limits), joinPointer(W, "limits"));
+  const gates = obj(w.gates) ?? {};
+  fields("GatesDef", gates, joinPointer(W, "gates"));
+  for (const [k, v] of Object.entries(gates)) {
+    fields(k === "autonomy" ? "AutonomyDef" : "Band", obj(v), joinPointer(W, "gates", k));
+  }
+  const delivery = new Set(info.deliveryActions.map((d) => d.id));
+  for (const { s, index: i } of stagesOf(w)) {
+    const S = joinPointer(W, "stages", i);
+    const kind = str(s.kind);
+    if (kind) add(`stage_kind:${kind}`, joinPointer(S, "kind"));
+    fields("StageDef", s, S);
+    fields("Requirements", obj(s.requires), joinPointer(S, "requires"));
+    list(s.spawn).forEach((sp, k) => {
+      fields("SpawnDef", obj(sp), joinPointer(S, "spawn", k));
+    });
+    for (const [field] of ROUTE_FIELDS) {
+      const t = targetOf(s[field]);
+      if (t) add(`target:${typeof t === "string" ? t : "goto"}`, joinPointer(S, field));
+    }
+    const template = str(s.template);
+    if (template) {
+      for (const v of templateVars(template).vars)
+        add(`template_var:${v}`, joinPointer(S, "template"));
+    }
+    const calls = list(s.exact_calls);
+    if (!Array.isArray(s.exact_calls) && kind !== "fanout") {
+      // The compiler writes the calls of a stage that names none.
+      add("call:provider_turn", S);
+      if (kind === "verify") add("call:verify_gate", S);
+    }
+    calls.forEach((raw, k) => {
+      const c = obj(raw);
+      const type = str(c?.type);
+      if (!c || !type) return;
+      const C = joinPointer(S, "exact_calls", k);
+      add(`call:${type}`, C);
+      for (const [f, v] of Object.entries(c)) {
+        if (f !== "type" && v !== null && v !== undefined) {
+          add(`field:ExactCall.${type}.${f}`, joinPointer(C, f));
+        }
+      }
+      const key = str(c.action_key);
+      if (type === "git_action" && key && delivery.has(key)) add(`delivery_action:${key}`, C);
+    });
+  }
+  return out;
+}
+
+/** The outcomes a stage kind lists, or null for a kind the catalog does not know. */
+function kindOutcomes(catalog: ActionCatalog, kind: string | undefined): Set<string> | null {
+  const k = liteInfo(catalog).stageKinds.find((x) => x.id === kind);
+  return k ? new Set(k.outcomes.map((o) => o.outcome)) : null;
+}
+
+/**
+ * Whether the core should hold a route to its stage kind's outcomes: `on_pass` and `on_fail`
+ * always route, and the compiler refuses `on_depth_limit` off a fan-out and `on_denied` off a
+ * deliver stage. It accepts `on_revise` and `on_exhausted` on any kind; where the kind never
+ * produces them, the Lite checks warn instead.
+ */
+export function heldToKind(field: string): boolean {
+  return field !== "on_revise" && field !== "on_exhausted";
+}
+
+/** One workflow of a pack as a flow graph. */
+export function toGraph(doc: unknown, which: WorkflowSelector, catalog: ActionCatalog): FlowGraph {
+  const pack = obj(doc) ?? {};
+  const packId = str(pack.pack_id) ?? "";
+  const found = selectWorkflow(doc, which);
+  const w = found?.w ?? {};
+  const W = joinPointer("/workflows", found?.index ?? list(pack.workflows).length);
+  const nodes: FlowNode[] = [];
+  const edges: FlowEdge[] = [];
+  const calls: FlowGraph["calls"] = [];
+  for (const { s, index } of stagesOf(w)) {
+    const id = stageId(s, index);
+    const kind = str(s.kind);
+    const n: FlowNode = { id, kind: "action", pointer: joinPointer(W, "stages", index) };
+    if (kind !== undefined) n.action = kind;
+    if (str(s.title)) n.title = str(s.title);
+    if (str(s.role)) n.role = str(s.role);
+    if (typeof s.max_retries === "number") n.retry = { max: s.max_retries };
+    const outcomes = kindOutcomes(catalog, kind);
+    const routed: string[] = [];
+    for (const [field, outcome] of ROUTE_FIELDS) {
+      const t = targetOf(s[field]);
+      if (!t) continue;
+      if (!outcomes || outcomes.has(outcome) || heldToKind(field)) routed.push(outcome);
+      const edge: FlowEdge =
+        typeof t === "object"
+          ? { from: id, to: t.goto, kind: "on", label: outcome, target: "goto" }
+          : t === "retry"
+            ? { from: id, to: id, kind: "on", label: outcome, target: "retry" }
+            : { from: id, to: END, kind: "on", label: outcome, target: t };
+      edges.push(edge);
+    }
+    if (routed.length) n.routedOutcomes = routed;
+    for (const raw of list(s.spawn)) {
+      const sp = obj(raw);
+      const child = str(sp?.workflow_id);
+      if (!child) continue;
+      const range = str(sp?.version);
+      calls.push({ flow: flowId(packId, child), ...(range ? { range } : {}), nodeId: id });
+    }
+    nodes.push(n);
+  }
+  const limits: Record<string, number> = {};
+  for (const [k, v] of Object.entries(obj(w.limits) ?? {})) {
+    if (typeof v === "number") limits[k] = v;
+  }
+  const entry = str(w.entry);
+  const requires = obj(w.requires);
+  const workflowId = str(w.workflow_id) ?? (typeof which === "string" ? which : `#${which + 1}`);
+  return {
+    source: "lite",
+    id: flowId(packId, workflowId),
+    version: str(w.version) ?? "",
+    title: str(w.title) ?? "",
+    entry: entry !== undefined && nodes.some((n) => n.id === entry) ? entry : null,
+    nodes,
+    edges,
+    limits,
+    limitsPointer: joinPointer(W, "limits"),
+    cyclesAllowed: true,
+    params: {},
+    triggers: [],
+    expectedOutcomes: [],
+    calls,
+    stepsPointer: joinPointer(W, "stages"),
+    features: found ? [...featuresOf(doc, found.index, catalog).keys()].sort() : [],
+    requires: {
+      ...(str(requires?.engine) ? { engine: str(requires?.engine) } : {}),
+      pointer: joinPointer(W, "requires", "engine"),
+    },
+  };
+}
+
+export type { LiteActionCatalog };

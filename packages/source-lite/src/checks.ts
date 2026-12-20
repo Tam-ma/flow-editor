@@ -1,0 +1,578 @@
+import {
+  type ActionCatalog,
+  checkBound,
+  checkSchema,
+  type Floor,
+  type Issue,
+  joinPointer,
+  type ValidationContext,
+} from "@flow-editor/core";
+import { liteInfo } from "./contract.ts";
+import { featuresOf, heldToKind, templateVars } from "./graph.ts";
+import { liteSatisfies, parseLiteRange, parseLiteVersion } from "./semver.ts";
+import { list, obj, ROUTE_FIELDS, stageId, stagesOf, str, targetOf, workflowsOf } from "./types.ts";
+
+/**
+ * The checks only the Lite source knows: the pack schema, and every rule tamma-brain's compiler
+ * applies (`CompiledPack::compile`) that the shared graph checks do not cover. Each issue points
+ * at the value it is about; the shared checks (routes to missing stages, reachability, flow
+ * limits, engine declarations) run on each workflow's graph.
+ */
+export function checkPack(doc: unknown, ctx: ValidationContext): Issue[] {
+  const info = liteInfo(ctx.catalog);
+  const issues: Issue[] = [...checkSchema(info.contract.schema, doc)];
+  const floor = (path: string): Floor | undefined => info.floors.find((f) => f.path === path);
+  const bound = (path: string, value: unknown, pointer: string, what: string, nodeId?: string) => {
+    const f = floor(path);
+    if (!f || value === undefined || value === null) return;
+    const issue = checkBound(f, value, pointer, what);
+    if (issue) issues.push(nodeId ? { ...issue, nodeId } : issue);
+  };
+  const idsFloor = info.floors.find((f) => (f.path ?? "").startsWith("ids"));
+  const id = (value: unknown, pointer: string, what: string, nodeId?: string) => {
+    if (!idsFloor || typeof value !== "string") return;
+    const issue = checkBound(idsFloor, value, pointer, what);
+    if (issue) issues.push(nodeId ? { ...issue, nodeId } : issue);
+  };
+  const pack = obj(doc) ?? {};
+  id(pack.pack_id, "/pack_id", "pack_id");
+  id(pack.version, "/version", "the pack version");
+  if (typeof pack.version === "string" && !parseLiteVersion(pack.version)) {
+    issues.push(notSemver("/version", `pack version ${pack.version}`));
+  }
+  if (Array.isArray(pack.workflows)) bound("workflows", pack.workflows, "/workflows", "the pack");
+
+  const workflows = workflowsOf(doc);
+  const seen = new Map<string, number>();
+  for (const { w, index } of workflows) {
+    const wid = str(w.workflow_id);
+    if (wid === undefined) continue;
+    const first = seen.get(wid);
+    if (first !== undefined) {
+      issues.push({
+        code: "duplicate-step",
+        severity: "error",
+        message: `workflow id ${wid} is used twice in the pack (workflows ${first + 1} and ${index + 1})`,
+        pointer: joinPointer("/workflows", index, "workflow_id"),
+      });
+    } else seen.set(wid, index);
+  }
+  for (const { w, index } of workflows)
+    issues.push(...checkWorkflow(doc, w, index, ctx, bound, id));
+  issues.push(...checkSpawns(doc, ctx.catalog));
+  return issues;
+}
+
+const notSemver = (pointer: string, what: string): Issue => ({
+  code: "version-bump",
+  severity: "error",
+  message: `${what} is not major.minor.patch[-pre]: tamma-brain refuses it`,
+  pointer,
+});
+
+type Bound = (path: string, value: unknown, pointer: string, what: string, nodeId?: string) => void;
+type Id = (value: unknown, pointer: string, what: string, nodeId?: string) => void;
+
+function checkWorkflow(
+  doc: unknown,
+  w: Record<string, unknown>,
+  wi: number,
+  ctx: ValidationContext,
+  bound: Bound,
+  id: Id,
+): Issue[] {
+  const info = liteInfo(ctx.catalog);
+  const issues: Issue[] = [];
+  const W = joinPointer("/workflows", wi);
+  const name = str(w.workflow_id) ?? `#${wi + 1}`;
+  id(w.workflow_id, joinPointer(W, "workflow_id"), "workflow_id");
+  id(w.version, joinPointer(W, "version"), `workflow ${name}'s version`);
+  if (typeof w.version === "string" && !parseLiteVersion(w.version)) {
+    issues.push(notSemver(joinPointer(W, "version"), `workflow ${name}'s version ${w.version}`));
+  }
+  if (Array.isArray(w.stages))
+    bound("workflows[].stages", w.stages, joinPointer(W, "stages"), `workflow ${name}`);
+  bound("workflows[].min_protocol", w.min_protocol, joinPointer(W, "min_protocol"), "min_protocol");
+  const stages = stagesOf(w);
+
+  // Protocol: a stage kind needs the protocol it was introduced with.
+  const protocol = typeof w.min_protocol === "number" ? w.min_protocol : 1;
+  for (const { s, index } of stages) {
+    const kind = info.stageKinds.find((k) => k.id === s.kind);
+    if (kind && protocol < kind.minProtocol) {
+      issues.push({
+        code: "format",
+        severity: "error",
+        message: `stage ${stageId(s, index)} is a ${kind.id} stage, which needs min_protocol ${kind.minProtocol} (the workflow has ${protocol})`,
+        pointer: joinPointer(W, "stages", index, "kind"),
+        nodeId: stageId(s, index),
+      });
+    }
+  }
+
+  // Limits beyond each one's own bound (the shared checks hold those).
+  const limits = obj(w.limits) ?? {};
+  const run = limits.run_ttl_ms;
+  if (typeof run === "number" && run !== 0) {
+    for (const k of ["step_ttl_ms", "wait_ttl_ms", "suspension_ttl_ms"]) {
+      const v = limits[k];
+      if (typeof v === "number" && v !== 0 && v > run) {
+        issues.push({
+          code: "loosened-floor",
+          severity: "error",
+          message: `limit ${k} is ${v}, above run_ttl_ms (${run}): no part of a run may outlive the run`,
+          pointer: joinPointer(W, "limits", k),
+        });
+      }
+    }
+  }
+
+  // Gate bands.
+  const gates = obj(w.gates) ?? {};
+  for (const [band, raw] of Object.entries(gates)) {
+    const b = obj(raw) ?? {};
+    const at = joinPointer(W, "gates", band);
+    if (band === "autonomy") {
+      for (const [k, v] of Object.entries(b)) {
+        bound("workflows[].gates.autonomy.*", v, joinPointer(at, k), `gates.autonomy.${k}`);
+      }
+      continue;
+    }
+    bound(
+      "workflows[].gates.*.pass_at",
+      b.pass_at,
+      joinPointer(at, "pass_at"),
+      `gates.${band}.pass_at`,
+    );
+    bound(
+      "workflows[].gates.*.revise_at",
+      b.revise_at,
+      joinPointer(at, "revise_at"),
+      `gates.${band}.revise_at`,
+    );
+    if (
+      typeof b.pass_at === "number" &&
+      typeof b.revise_at === "number" &&
+      b.revise_at > b.pass_at
+    ) {
+      issues.push({
+        code: "loosened-floor",
+        severity: "error",
+        message: `gates.${band}.revise_at (${b.revise_at}) is above pass_at (${b.pass_at}): revise_at must be at most pass_at`,
+        pointer: joinPointer(at, "revise_at"),
+      });
+    }
+  }
+
+  // Stages.
+  const ids = new Map<string, number>();
+  for (const { s, index } of stages) {
+    const sid = stageId(s, index);
+    const S = joinPointer(W, "stages", index);
+    const at = (field: string, ...more: (string | number)[]) => joinPointer(S, field, ...more);
+    const issue = (
+      code: Issue["code"],
+      message: string,
+      pointer = S,
+      severity: Issue["severity"] = "error",
+    ) => issues.push({ code, severity, message, pointer, nodeId: sid });
+    id(s.stage_id, at("stage_id"), `stage ${sid}'s id`, sid);
+    if (typeof s.stage_id === "string") {
+      const first = ids.get(s.stage_id);
+      if (first !== undefined) {
+        issue(
+          "duplicate-step",
+          `stage id ${sid} is used twice (stages ${first + 1} and ${index + 1})`,
+          at("stage_id"),
+        );
+      } else ids.set(s.stage_id, index);
+    }
+    const kind = str(s.kind);
+    const fanout = kind === "fanout";
+    const kindInfo = info.stageKinds.find((k) => k.id === kind);
+    const what = `stage ${sid}'s`;
+    bound(
+      fanout && info.floors.some((f) => f.path === "workflows[].stages[kind=fanout].max_retries")
+        ? "workflows[].stages[kind=fanout].max_retries"
+        : "workflows[].stages[].max_retries",
+      s.max_retries,
+      at("max_retries"),
+      `${what} max_retries${fanout ? " (a fan-out cannot retry)" : ""}`,
+      sid,
+    );
+
+    // Template: exactly one of template and template_file, except fan-outs, which may have none.
+    const template = s.template ?? null;
+    const file = s.template_file ?? null;
+    if (template !== null && file !== null) {
+      issue(
+        "bad-params",
+        `stage ${sid} has both template and template_file: give exactly one`,
+        at("template_file"),
+      );
+    } else if (template === null && file === null && !fanout) {
+      issue("bad-params", `stage ${sid} has no template: give template or template_file`);
+    }
+    if (typeof template === "string") {
+      bound("workflows[].stages[].template", template, at("template"), `${what} template`, sid);
+      if (template !== "") {
+        const parsed = templateVars(template);
+        if (parsed.error)
+          issue("bad-params", `stage ${sid}'s template: ${parsed.error}`, at("template"));
+        for (const v of parsed.vars) {
+          if (!info.templateVars.includes(v)) {
+            issue(
+              "bad-params",
+              `stage ${sid}'s template uses {{${v}}}, which is not a template variable (known: ${info.templateVars.join(", ")})`,
+              at("template"),
+            );
+          }
+        }
+      }
+    }
+
+    // Fan-out settings.
+    const spawn = s.spawn;
+    if (fanout) {
+      bound(
+        "workflows[].stages[].spawn",
+        Array.isArray(spawn) ? spawn : [],
+        at("spawn"),
+        `${what} spawn`,
+        sid,
+      );
+      list(spawn).forEach((sp, k) => {
+        bound(
+          "workflows[].stages[].spawn[].label",
+          obj(sp)?.label,
+          at("spawn", k, "label"),
+          `${what} spawn ${k + 1} label`,
+          sid,
+        );
+      });
+      if (str(obj(w)?.entry) === s.stage_id) {
+        issue(
+          "no-entry",
+          `stage ${sid} is a fan-out, and a workflow cannot start with one`,
+          joinPointer(W, "entry"),
+        );
+      }
+    } else if (list(spawn).length > 0) {
+      issue(
+        "bad-params",
+        `stage ${sid} spawns children, which only a fan-out stage does`,
+        at("spawn"),
+      );
+    }
+
+    // Routes.
+    for (const [field, outcome] of ROUTE_FIELDS) {
+      const raw = s[field];
+      if (raw === undefined || raw === null) continue;
+      const t = targetOf(raw);
+      if (!t) continue; // the schema reports it
+      const retryAllowed = field === "on_fail" || field === "on_revise";
+      if (t === "retry" && (!retryAllowed || (fanout && field === "on_fail"))) {
+        issue(
+          "unknown-target",
+          fanout ? `stage ${sid} is a fan-out, which cannot retry` : `${field} cannot be retry`,
+          at(field),
+        );
+      }
+      if (kindInfo && !kindInfo.outcomes.some((o) => o.outcome === outcome) && !heldToKind(field)) {
+        issue(
+          "unknown-outcome",
+          `stage ${sid} routes ${field}, but a ${kindInfo.id} stage never ends ${outcome}: the route is never taken`,
+          at(field),
+          "warning",
+        );
+      }
+    }
+
+    // Calls.
+    const calls = s.exact_calls;
+    if (Array.isArray(calls)) {
+      bound(
+        "workflows[].stages[].exact_calls",
+        calls,
+        at("exact_calls"),
+        `${what} exact_calls`,
+        sid,
+      );
+      calls.forEach((raw, k) => {
+        const c = obj(raw);
+        if (!c) return;
+        const C = at("exact_calls", k);
+        const name = (field: string, v: unknown) =>
+          bound(
+            "exact_calls[*] names",
+            v,
+            joinPointer(C, field),
+            `${what} call ${k + 1} ${field}`,
+            sid,
+          );
+        switch (c.type) {
+          case "provider_turn":
+            bound(
+              "exact_calls[provider_turn].max_turns",
+              c.max_turns,
+              joinPointer(C, "max_turns"),
+              `${what} max_turns`,
+              sid,
+            );
+            bound(
+              "exact_calls[provider_turn].allowed_tools",
+              c.allowed_tools,
+              joinPointer(C, "allowed_tools"),
+              `${what} allowed_tools`,
+              sid,
+            );
+            list(c.allowed_tools).forEach((t, j) => {
+              bound(
+                "exact_calls[*] names",
+                t,
+                joinPointer(C, "allowed_tools", j),
+                `${what} tool ${j + 1}`,
+                sid,
+              );
+            });
+            break;
+          case "verify_gate":
+            name("gate_id", c.gate_id);
+            bound(
+              "exact_calls[verify_gate].required_checks",
+              c.required_checks,
+              joinPointer(C, "required_checks"),
+              `${what} required_checks`,
+              sid,
+            );
+            list(c.required_checks).forEach((t, j) => {
+              bound(
+                "exact_calls[*] names",
+                t,
+                joinPointer(C, "required_checks", j),
+                `${what} check ${j + 1}`,
+                sid,
+              );
+            });
+            break;
+          case "git_action":
+            name("action_key", c.action_key);
+            break;
+          case "mcp_tool":
+            name("server", c.server);
+            name("tool", c.tool);
+            name("args_schema_ref", c.args_schema_ref);
+            break;
+        }
+      });
+    }
+
+    // Deliver stages: exactly one delivery action; a push alone does not deliver.
+    if (kind === "deliver") {
+      const keys = list(Array.isArray(calls) ? calls : [])
+        .map((c) => obj(c))
+        .filter((c) => c?.type === "git_action")
+        .map((c) => str(c?.action_key))
+        .filter(
+          (k): k is string => k !== undefined && info.deliveryActions.some((d) => d.id === k),
+        );
+      if (keys.length !== 1) {
+        issue(
+          "bad-params",
+          `deliver stage ${sid} requests ${keys.length} delivery actions; it must request exactly one (${info.deliveryActions.map((d) => d.id).join(", ")})`,
+          at("exact_calls"),
+        );
+      } else {
+        const action = info.deliveryActions.find((d) => d.id === keys[0]);
+        if (action && !action.countsAsDelivery && targetOf(s.on_pass) === "complete") {
+          issue(
+            "unknown-target",
+            `stage ${sid} only does ${action.id}, which does not deliver: it cannot complete the run on pass`,
+            at("on_pass"),
+          );
+        }
+      }
+    }
+  }
+
+  // The entry, and a way to complete.
+  const entry = str(w.entry);
+  if (entry !== undefined && !ids.has(entry) && stages.length > 0) {
+    issues.push({
+      code: "unknown-target",
+      severity: "error",
+      message: `entry ${entry} is not a stage of workflow ${name}`,
+      pointer: joinPointer(W, "entry"),
+    });
+  } else if (entry !== undefined && !completes(stages, entry)) {
+    issues.push({
+      code: "missing-outcome",
+      severity: "error",
+      message: `workflow ${name} can never complete: no stage reachable from ${entry} routes to complete`,
+      pointer: joinPointer(W, "stages"),
+    });
+  }
+
+  // The engine the workflow runs on: the one a test run targets, else the newest.
+  const running = ctx.engine ?? ctx.catalog.engine?.current;
+  const table = ctx.catalog.engine?.features;
+  if (running !== undefined && table) {
+    const used = featuresOf(doc, wi, ctx.catalog);
+    const over = [...used.keys()].filter((f) => (table[f] ?? 0) > running).sort();
+    if (over.length) {
+      issues.push({
+        code: "needs-newer-engine",
+        severity: "error",
+        message: `workflow ${name} uses ${over.join(", ")}, which engine ${running} does not run (it needs engine ${Math.max(...over.map((f) => table[f] as number))})`,
+        pointer: used.get(over[0] as string) as string,
+      });
+    }
+  }
+  return issues;
+}
+
+/** Whether a run can complete, following routes as the compiler does (a deliver stage completes when denied, unless told otherwise). */
+function completes(
+  stages: { s: Record<string, unknown>; index: number }[],
+  entry: string,
+): boolean {
+  const byId = new Map<string, Record<string, unknown>>();
+  for (const { s, index } of stages)
+    if (!byId.has(stageId(s, index))) byId.set(stageId(s, index), s);
+  const seen = new Set<string>();
+  const queue = [entry];
+  while (queue.length) {
+    const sid = queue.shift() as string;
+    if (seen.has(sid)) continue;
+    seen.add(sid);
+    const s = byId.get(sid);
+    if (!s) continue;
+    const targets = ["on_pass", "on_fail", "on_revise", "on_exhausted"].map((f) => targetOf(s[f]));
+    if (s.kind === "fanout") targets.push(targetOf(s.on_depth_limit));
+    if (s.kind === "deliver")
+      targets.push(s.on_denied == null ? "complete" : targetOf(s.on_denied));
+    for (const t of targets) {
+      if (t === "complete") return true;
+      if (typeof t === "object") queue.push(t.goto);
+    }
+  }
+  return false;
+}
+
+/**
+ * Children: each fan-out spawns workflows of its own pack, at a range the child there satisfies;
+ * a fan-out in a spawn cycle sets `on_depth_limit`; no chain of spawns is longer than the floor.
+ */
+function checkSpawns(doc: unknown, catalog: ActionCatalog): Issue[] {
+  const info = liteInfo(catalog);
+  const issues: Issue[] = [];
+  const workflows = workflowsOf(doc);
+  const byId = new Map<string, Record<string, unknown>>();
+  for (const { w } of workflows) {
+    const id = str(w.workflow_id);
+    if (id !== undefined && !byId.has(id)) byId.set(id, w);
+  }
+  const edges = new Map<string, Set<string>>();
+  for (const { w } of workflows) {
+    const id = str(w.workflow_id);
+    if (id === undefined) continue;
+    const out = edges.get(id) ?? new Set<string>();
+    for (const { s } of stagesOf(w)) {
+      for (const sp of list(s.spawn)) {
+        const child = str(obj(sp)?.workflow_id);
+        if (child !== undefined) out.add(child);
+      }
+    }
+    edges.set(id, out);
+  }
+  const reach = (from: string): Set<string> => {
+    const seen = new Set<string>();
+    const queue = [...(edges.get(from) ?? [])];
+    while (queue.length) {
+      const n = queue.shift() as string;
+      if (seen.has(n)) continue;
+      seen.add(n);
+      queue.push(...(edges.get(n) ?? []));
+    }
+    return seen;
+  };
+  for (const { w, index: wi } of workflows) {
+    const id = str(w.workflow_id) ?? "";
+    for (const { s, index } of stagesOf(w)) {
+      const sid = stageId(s, index);
+      list(s.spawn).forEach((raw, k) => {
+        const sp = obj(raw);
+        const child = str(sp?.workflow_id);
+        if (!sp || child === undefined) return;
+        const at = joinPointer("/workflows", wi, "stages", index, "spawn", k);
+        const issue = (code: Issue["code"], message: string, pointer = at) =>
+          issues.push({ code, severity: "error", message, pointer, nodeId: sid });
+        const target = byId.get(child);
+        if (!target) {
+          issue(
+            "unknown-flow",
+            `stage ${sid} spawns ${child}, which is not a workflow of this pack`,
+            joinPointer(at, "workflow_id"),
+          );
+          return;
+        }
+        const range = sp.version;
+        if (typeof range === "string") {
+          if (!parseLiteRange(range)) {
+            issue(
+              "unsatisfied-range",
+              `stage ${sid} pins ${child} at "${range}", which Lite cannot read (write ^1.2, ~1.2, =1.2.3 or 1.2.3)`,
+              joinPointer(at, "version"),
+            );
+          } else if (!liteSatisfies(target.version, range)) {
+            issue(
+              "unsatisfied-range",
+              `stage ${sid} pins ${child} at ${range}, but the pack has ${child} ${str(target.version) ?? "with no version"}`,
+              joinPointer(at, "version"),
+            );
+          }
+        }
+        const cyclic = child === id || reach(child).has(id);
+        if (cyclic && s.on_depth_limit == null) {
+          issue(
+            "unbounded-loop",
+            `stage ${sid} spawns ${child}, which leads back to ${id}: set on_depth_limit so the recursion ends where you choose`,
+            joinPointer("/workflows", wi, "stages", index),
+          );
+        }
+      });
+    }
+  }
+  // The longest chain of spawns with no repeat.
+  const depth = info.floors.find((f) => f.path === "spawn depth")?.max;
+  if (depth !== undefined) {
+    const memo = new Map<string, number>();
+    const longest = (n: string, stack: string[]): number => {
+      const known = memo.get(n);
+      if (known !== undefined) return known;
+      if (stack.includes(n)) return 0;
+      stack.push(n);
+      let best = 0;
+      for (const m of edges.get(n) ?? [])
+        if (!stack.includes(m)) best = Math.max(best, 1 + longest(m, stack));
+      stack.pop();
+      memo.set(n, best);
+      return best;
+    };
+    for (const { w, index } of workflows) {
+      const id = str(w.workflow_id);
+      if (id === undefined) continue;
+      const n = longest(id, []);
+      if (n > depth) {
+        issues.push({
+          code: "loosened-floor",
+          severity: "error",
+          message: `workflow ${id} starts a chain of ${n} spawns; the code allows at most ${depth}`,
+          pointer: joinPointer("/workflows", index),
+        });
+      }
+    }
+  }
+  return issues;
+}

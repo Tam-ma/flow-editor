@@ -64,7 +64,9 @@ export function validateText<Doc>(
   ];
   if (ctx.shipped !== undefined) {
     const shipped = adapter.parse(ctx.shipped);
-    if (shipped.doc !== null) {
+    if (shipped.doc !== null && adapter.checkVersion) {
+      issues.push(...adapter.checkVersion(doc, shipped.doc, ctx));
+    } else if (shipped.doc !== null) {
       issues.push(
         ...checkVersion(
           { graph, canonical: stableStringify(adapter.canonical(doc)) },
