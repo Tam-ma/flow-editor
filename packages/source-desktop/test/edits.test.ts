@@ -85,6 +85,7 @@ describe("edits", () => {
     expect(
       validateText(desktopAdapter, text, {
         catalog: desktopCatalog,
+        engine: 2,
         knownFlows: new Map([["project.repos.discover", ["1.0.0"]]]),
       }).issues,
     ).toEqual([]);

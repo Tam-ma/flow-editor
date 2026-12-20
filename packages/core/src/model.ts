@@ -202,6 +202,8 @@ export type IssueCode =
   | "unsatisfied-range"
   | "engine-too-low"
   | "unsupported-kind"
+  | "needs-newer-engine"
+  | "path-mismatch"
   | "format";
 
 /** Everything a check may look at besides the document itself. */
@@ -209,6 +211,10 @@ export interface ValidationContext {
   catalog: ActionCatalog;
   /** The shipped (main branch) text of the same flow, for the version rules. */
   shipped?: string;
+  /** The engine to check against (a test run may target one); defaults to the catalog's current. */
+  engine?: number;
+  /** The file's path, for sources whose layout ties a path to the id and version. */
+  file?: string;
   /** Flows known in the workspace, by id, with every version kept, for sub-flow calls. */
   knownFlows?: ReadonlyMap<string, readonly string[]>;
 }

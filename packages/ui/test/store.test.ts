@@ -18,6 +18,8 @@ function make(text = discover, clock = { now: 0 }) {
     adapter: desktopAdapter,
     catalog: desktopCatalog,
     knownFlows: new Map([["project.repos.discover", ["1.0.0"]]]),
+    // The format-2 sample needs the assumed engine 2.
+    engine: 2,
     now: () => clock.now,
   });
   store.open({ path: "/c/flows/x.json", text });
@@ -297,6 +299,20 @@ describe("issues", () => {
     store.setText(`${s().text}}`);
     store.selectPointer("/stages/0");
     expect(s().selected).toBe("record");
+  });
+
+  it("check against the engine chosen, and the file's place in the checkout", () => {
+    const store = new EditorStore({
+      adapter: desktopAdapter,
+      catalog: desktopCatalog,
+      file: "crates/tamma-workflows/flows/project.review.sample/1.2.0.json",
+    });
+    store.open({ path: "/c/x.json", text: sample });
+    expect(store.getState().issues.map((i) => i.code)).toEqual(["needs-newer-engine"]);
+    store.setEngine(2);
+    expect(store.getState().issues.map((i) => i.code)).not.toContain("needs-newer-engine");
+    store.setField(["version"], "1.3.0");
+    expect(store.getState().issues.map((i) => i.code)).toContain("path-mismatch");
   });
 
   it("re-check sub-flow calls when the known flows change", () => {

@@ -11,8 +11,10 @@ const SIZES = [
   { width: 1280, height: 800 },
 ];
 
-async function open(page: Page, id: string) {
+async function open(page: Page, id: string, engine = 1) {
   await page.goto("/");
+  // The format-2 sample needs the assumed engine 2.
+  await page.getByTestId("engine").selectOption(String(engine));
   await page.getByTestId(`flow-${id}`).click();
   await expect(page.getByTestId("flow-id")).toHaveText(id);
 }
@@ -35,7 +37,7 @@ for (const size of SIZES) {
     });
 
     test("split view of the v2 sample with a step selected", async ({ page }) => {
-      await open(page, "project.review.sample");
+      await open(page, "project.review.sample", 2);
       await page.getByTestId("tab-split").click();
       await page.getByTestId("step-item-find").click();
       await expect(page.getByLabel("Id")).toHaveValue("find");
@@ -53,7 +55,7 @@ for (const size of SIZES) {
     });
 
     test("JSON view with a lint marker", async ({ page }) => {
-      await open(page, "project.review.sample");
+      await open(page, "project.review.sample", 2);
       await page.getByLabel("max_steps").fill("500");
       await page.getByTestId("tab-json").click();
       await page.getByRole("button", { name: /Issue loosened-floor/ }).click();

@@ -1,6 +1,6 @@
 import { flowOutcomes } from "./graph.ts";
 import type { ActionCatalog, FlowGraph, Issue } from "./model.ts";
-import { type Bump, bumpVersion, compareVersions, parseVersion } from "./semver.ts";
+import { type Bump, bumpVersion, compareVersions, parseVersion, U32_MAX } from "./semver.ts";
 
 /** What callers and runs depend on: a change here decides the size of a version bump. */
 export interface FlowContract {
@@ -186,10 +186,11 @@ export function featuresOf(g: FlowGraph): Set<string> {
   return f;
 }
 
-/** Reads a `requires.engine` declaration: `">=N"` or `N`. */
+/** Reads a `requires.engine` declaration, exactly `">=N"` (N a whole number, no leading zero). */
 export function parseEngineRequirement(text: string): number | null {
-  const m = /^\s*(?:>=\s*)?([1-9]\d*)\s*$/.exec(text);
-  return m ? Number(m[1]) : null;
+  const m = /^>=([1-9]\d*)$/.exec(text);
+  const n = m ? Number(m[1]) : null;
+  return n !== null && n <= U32_MAX ? n : null;
 }
 
 /** The lowest engine that runs every feature the flow uses, with the features that set it. */

@@ -43,6 +43,21 @@ test("shows the three sources, with Lite and Brain not yet available", async ({ 
   await expect(page.getByTestId("checkout-path")).toHaveText("/memory/tamma-desktop");
 });
 
+test("checks against the engine chosen, and the palette follows it", async ({ page }) => {
+  await openFlow(page, "project.review.sample");
+  await expect(page.getByTestId("engine")).toHaveValue("1");
+  await expect(page.getByRole("button", { name: /Issue needs-newer-engine/ })).toBeVisible();
+  await page.getByTestId("add-step").click();
+  await expect(page.getByTestId("add-action")).toBeVisible();
+  await expect(page.getByTestId("add-branch")).toHaveCount(0);
+  await page.getByTestId("add-step").click();
+  await page.getByTestId("engine").selectOption("2");
+  await expect(page.getByTestId("issue-counts")).toHaveText("0 errors · 0 warnings");
+  await page.getByTestId("add-step").click();
+  await expect(page.getByTestId("add-branch")).toBeVisible();
+  await expect(page.getByTestId("add-parallel")).toHaveCount(0);
+});
+
 test("filters the flow list", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByTestId("flow-list").locator("li")).toHaveCount(2);
@@ -93,7 +108,7 @@ test("adds, removes and reorders steps", async ({ page }) => {
   await openFlow(page, "project.repos.discover");
   await page.getByTestId("node-find").click();
   await page.getByTestId("add-step").click();
-  await expect(page.getByTestId("add-parallel")).toHaveCount(0); // not in the engine table
+  await expect(page.getByTestId("add-branch")).toHaveCount(0); // not on engine 1
   await page.getByTestId("add-action").click();
   await expect(page.getByTestId("node-action_1")).toBeVisible();
   expect(await stepOrder(page)).toEqual(["find", "action_1", "record", "report"]);
@@ -116,25 +131,25 @@ test("undo and redo cover every edit", async ({ page }) => {
   await expect(save).toBeDisabled();
   await page.getByTestId("node-record").click();
   await page.getByTestId("add-step").click();
-  await page.getByTestId("add-outcome").click();
-  await expect(page.getByTestId("node-outcome_1")).toBeVisible();
+  await page.getByTestId("add-action").click();
+  await expect(page.getByTestId("node-action_1")).toBeVisible();
   await page.getByTestId("node-find").click();
   await page.getByLabel("max_depth").fill("5");
   await page.getByRole("button", { name: "Undo" }).click();
   await page.getByRole("button", { name: "Undo" }).click();
-  await expect(page.getByTestId("node-outcome_1")).toHaveCount(0);
+  await expect(page.getByTestId("node-action_1")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Undo" })).toBeDisabled();
   // Back where it started: nothing to save.
   await expect(save).toBeDisabled();
   await page.getByRole("button", { name: "Redo" }).click();
-  await expect(page.getByTestId("node-outcome_1")).toBeVisible();
+  await expect(page.getByTestId("node-action_1")).toBeVisible();
   await expect(save).toBeEnabled();
   // The keyboard works too.
   await page.locator(".react-flow__pane").click();
   await page.keyboard.press("ControlOrMeta+z");
-  await expect(page.getByTestId("node-outcome_1")).toHaveCount(0);
+  await expect(page.getByTestId("node-action_1")).toHaveCount(0);
   await page.keyboard.press("ControlOrMeta+Shift+z");
-  await expect(page.getByTestId("node-outcome_1")).toBeVisible();
+  await expect(page.getByTestId("node-action_1")).toBeVisible();
 });
 
 test("editing the JSON changes the graph, and broken JSON keeps the last graph", async ({

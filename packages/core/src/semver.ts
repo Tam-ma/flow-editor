@@ -8,6 +8,9 @@ export interface Version {
 
 export type Bump = "none" | "patch" | "minor" | "major";
 
+/** The largest number Desktop reads (a u32): version components and engine numbers above it are malformed. */
+export const U32_MAX = 4294967295;
+
 /**
  * Semver as npm reads it, strictly: `major.minor.patch` with no leading zeros, no prefix and
  * numbers within the safe integer range. Ranges follow npm (`^1.2`, `~1.2.3`, `1.x`, `>=1.4.0`).
@@ -16,6 +19,7 @@ export function parseVersion(v: string): Version | null {
   if (typeof v !== "string") return null;
   const p = semver.parse(v, { loose: false });
   if (!p || p.prerelease.length || p.build.length || p.version !== v) return null;
+  if (p.major > U32_MAX || p.minor > U32_MAX || p.patch > U32_MAX) return null;
   return { major: p.major, minor: p.minor, patch: p.patch };
 }
 

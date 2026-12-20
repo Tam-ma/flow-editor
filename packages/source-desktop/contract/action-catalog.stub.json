@@ -1,7 +1,7 @@
 {
   "source": "desktop",
   "origin": "stub",
-  "version": "stub-947-shepherd-2026-12-20",
+  "version": "stub-947-319d1d797",
   "note": "STUB until tamma-desktop #962 W0 generates crates/tamma-workflows/flows/flow-catalog.v1.json. Actions, levels, floors and outcomes confirmed by the Desktop coordinator from #947 (2026-12-20). Flow floors and engine features above 1 are assumptions for the format-2 stub; format 2 lands in #962 waves.",
   "actions": [
     {
@@ -148,8 +148,8 @@
   ],
   "engine": {
     "baseline": 1,
-    "current": 2,
-    "note": "Engine API version is an integer (ENGINE_API_VERSION, owner ruling). 1 = #947. Kinds at 2 stand for the #962 waves (when: W2, loop: W3, call: W5, wait/gate: W6) and are assumptions until W0. No local flow needs parallel/join, so Desktop lists neither.",
+    "current": 1,
+    "note": "Engine API version is an integer; Desktop runs engine 1 (#947 at 319d1d797). Features at 2 stand for the #962 waves (when: W2, loop: W3, call: W5, wait/gate: W6) and are assumptions until W0; check them with an explicit target engine of 2. No local flow needs parallel/join, so Desktop lists neither.",
     "features": {
       "kind:action": 1,
       "action:repos.find": 1,

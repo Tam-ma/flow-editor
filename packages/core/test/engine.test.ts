@@ -30,8 +30,10 @@ const looping = () =>
 describe("engine requirement", () => {
   it("reads >=N declarations", () => {
     expect(parseEngineRequirement(">=2")).toBe(2);
-    expect(parseEngineRequirement(">= 12")).toBe(12);
-    expect(parseEngineRequirement("3")).toBe(3);
+    expect(parseEngineRequirement(">=12")).toBe(12);
+    expect(parseEngineRequirement(">= 12")).toBeNull();
+    expect(parseEngineRequirement("3")).toBeNull();
+    expect(parseEngineRequirement(">=02")).toBeNull();
     expect(parseEngineRequirement("^2")).toBeNull();
     expect(parseEngineRequirement(">=0")).toBeNull();
   });
