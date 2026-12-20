@@ -143,6 +143,28 @@ describe("the first start", () => {
   });
 });
 
+describe("a folder that was chosen and is no longer there", () => {
+  it("is told from one never chosen: in the sidebar, above the work and in the settings", async () => {
+    const host = seeded({ checkouts: { desktop: "/m/gone" } });
+    await expect(host.readContract("desktop")).rejects.toMatchObject({ kind: "missing" });
+    render(<App host={host} />);
+    const lost = await screen.findByTestId("folder-lost");
+    expect(lost.textContent).toContain("The Desktop folder /m/gone cannot be opened");
+    expect(lost.textContent).toContain("the editor's own copies");
+    expect(screen.getByTestId("folder-state").textContent).toBe("Desktop folder cannot be opened");
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const dialog = settings() as HTMLElement;
+    expect(within(dialog).getByTestId("product-path").textContent).toContain("/m/gone");
+    expect(within(dialog).getByTestId("product-lost").textContent).toContain("cannot be opened");
+    expect(dialog.textContent).not.toContain("No Desktop folder is chosen");
+  });
+
+  it("is never taken for none chosen", async () => {
+    const host = seeded({ checkouts: {} });
+    await expect(host.readContract("desktop")).rejects.toMatchObject({ kind: "not-a-checkout" });
+  });
+});
+
 describe("the sidebar", () => {
   it("says in a word when a folder cannot be read, and opens the settings", async () => {
     const host = seeded();

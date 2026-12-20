@@ -600,7 +600,12 @@ mod ipc_tests {
         assert_eq!(s["checkouts"]["lite"], "/nowhere");
         // The checkout from before there was a flows checkout is Desktop's product checkout now.
         assert!(checkouts.product_checkout("desktop").is_ok());
-        assert!(checkouts.product_checkout("lite").is_err());
+        // One kept that cannot be opened is not taken for one never chosen.
+        let e = checkouts.product_checkout("lite").unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Missing);
+        assert!(e.message.contains("/nowhere"), "{e}");
+        let e = checkouts.product_checkout("brain").unwrap_err();
+        assert_eq!(e.kind, ErrorKind::NotACheckout);
 
         // A flows checkout that is gone stays the one chosen, and says what is wrong.
         let mut s = json!({ "flows": dir.join("gone"), "checkouts": { "desktop": dir } });
