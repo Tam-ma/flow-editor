@@ -49,8 +49,22 @@ describe("a checkout without contract files", () => {
   });
 
   it("names only what is missing", () => {
-    const c = desktopContract(files({ [V1]: v1, [CATALOG]: catalog }));
+    const c = desktopContract(files({ [V2]: v2, [CATALOG]: catalog }));
     expect(c.stubNote).toBe(
+      "Not in this checkout: shared-flow.schema.json (using a copy of #947's).",
+    );
+  });
+
+  it("names a stand-in for format 2 only when that can be used", () => {
+    const note = (definitionFormat: number) =>
+      desktopContract(
+        files({
+          [V1]: v1,
+          [CATALOG]: JSON.stringify({ ...JSON.parse(catalog), definitionFormat }),
+        }),
+      ).stubNote;
+    expect(note(1)).toBeUndefined();
+    expect(note(2)).toBe(
       "Not in this checkout: flow-definition.v2.schema.json (using a stub until #962).",
     );
   });

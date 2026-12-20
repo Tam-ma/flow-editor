@@ -64,6 +64,8 @@ export const catalogText = (actions: object[] = ACTIONS, levels: object[] = LEVE
   JSON.stringify({
     source: "desktop",
     version: "made-up",
+    // Its flows are of format 2, which a checkout offers only when its catalog says so.
+    definitionFormat: 2,
     levels,
     flowFloors: [],
     engine: { baseline: 1, current: 2, features: { "kind:action": 1, "kind:branch": 2 } },

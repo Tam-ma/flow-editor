@@ -134,7 +134,7 @@ Definitions are checked against the schemas and the action catalog of the produc
 fixed name. A file the checkout does not have is replaced by the bundled copy, and
 a banner names it. A file that is there but cannot be used is an error, in a banner and on every
 flow, until it is fixed. `pnpm validate` uses the bundled copies, unless `--checkout` names a checkout
-(Lite and Brain).
+of the product; for Desktop it says so in its report.
 
 The app's CSP has no `unsafe-eval`, so schemas are interpreted (`@cfworker/json-schema`, MIT), not
 compiled: `checkSchema` in `packages/core`. Ajv is only the tests' reference: the issues must be
