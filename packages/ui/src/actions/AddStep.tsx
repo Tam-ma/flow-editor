@@ -1,6 +1,7 @@
-import type { ActionCatalog, NodeKind } from "@flow-editor/core";
+import type { ActionCatalog, NodeKind, SourceId } from "@flow-editor/core";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { KIND_INFO } from "../components/kinds.tsx";
+import { composing } from "../focus.ts";
 import { ActionList } from "./ActionList.tsx";
 import { isStep, PICKING } from "./ActionPick.tsx";
 import { type ActionEntry, entriesOf } from "./entries.ts";
@@ -8,19 +9,20 @@ import { type ActionEntry, entriesOf } from "./entries.ts";
 /** Adds a step after the selected one: one that runs an action, or one of another kind. */
 export function AddStep(props: {
   kinds: readonly NodeKind[];
+  source: SourceId;
   catalog: ActionCatalog;
   onAdd: (kind: NodeKind) => void;
   onAction: (entry: ActionEntry) => void;
   disabled?: boolean;
 }) {
-  const { kinds, catalog } = props;
+  const { kinds, source, catalog } = props;
   const [open, setOpen] = useState(false);
   const [place, setPlace] = useState(PICKING);
   const ref = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const entries = useMemo(
-    () => entriesOf(catalog).filter((e) => e.use === "none" || kinds.includes(e.kind)),
-    [catalog, kinds],
+    () => entriesOf(catalog, source).filter((e) => e.use === "none" || kinds.includes(e.kind)),
+    [catalog, source, kinds],
   );
   useEffect(() => {
     if (!open) return;
@@ -62,7 +64,7 @@ export function AddStep(props: {
           role="dialog"
           aria-label="Add a step"
           onKeyDown={(e) => {
-            if (e.key !== "Escape" || e.defaultPrevented) return;
+            if (e.key !== "Escape" || e.defaultPrevented || composing(e)) return;
             e.preventDefault();
             close();
           }}

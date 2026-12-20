@@ -1,5 +1,6 @@
-import type { ActionCatalog } from "@flow-editor/core";
+import type { ActionCatalog, SourceId } from "@flow-editor/core";
 import { useMemo, useRef, useState } from "react";
+import { composing } from "../focus.ts";
 import { ActionList, type ListPlace, START } from "./ActionList.tsx";
 import { type ActionEntry, entriesOf, keyOf } from "./entries.ts";
 
@@ -10,14 +11,15 @@ export const PICKING: ListPlace = { ...START, shown: "usable" };
 /** The action of a step: a button with its name, that opens the list to pick another. */
 export function ActionPick(props: {
   id: string;
+  source: SourceId;
   catalog: ActionCatalog;
   value: string | undefined;
   onPick: (id: string) => void;
 }) {
-  const { catalog, value } = props;
+  const { source, catalog, value } = props;
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
-  const entries = useMemo(() => entriesOf(catalog), [catalog]);
+  const entries = useMemo(() => entriesOf(catalog, source), [catalog, source]);
   const [place, setPlace] = useState(PICKING);
   const now = entries.find((e) => isStep(e) && e.id === value);
   const close = () => {
@@ -54,7 +56,7 @@ export function ActionPick(props: {
           className="pick-panel"
           data-testid="pick-panel"
           onKeyDown={(e) => {
-            if (e.key !== "Escape" || e.defaultPrevented) return;
+            if (e.key !== "Escape" || e.defaultPrevented || composing(e)) return;
             e.preventDefault();
             close();
           }}

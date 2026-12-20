@@ -158,6 +158,10 @@ function retarget(c: BrainConnection, to: string): void {
   if (Array.isArray(c.vertices) && c.vertices.length) c.vertices = [];
 }
 
+/** The outcome a step goes on by when nothing special happened: Done, or the only one it has. */
+const plainPort = (ports: readonly string[] | null): string | undefined =>
+  ports?.includes(DONE) ? DONE : ports?.length === 1 ? ports[0] : undefined;
+
 const newConnection = (from: string, port: string, to: string): BrainConnection => ({
   source: { activity: from, ...(port === DONE ? {} : { port }) },
   target: { activity: to },
@@ -420,9 +424,19 @@ export function brainEditor(catalog: ActionCatalog): SourceEditor<BrainFlow> {
   }
 
   /** An activity to start a step of a kind from, with the inputs it cannot do without. */
-  function newStep(kind: NodeKind, id: string, cat: ActionCatalog): BrainActivity {
-    const entry = [...brainInfo(cat).activities.values()].find((e) => kindOf(e) === kind);
-    if (!entry) throw new Error(`the Brain catalog has no activity for a ${kind} step`);
+  function newStep(kind: NodeKind, id: string, cat: ActionCatalog, runs?: string): BrainActivity {
+    const { activities } = brainInfo(cat);
+    const entry =
+      runs === undefined
+        ? [...activities.values()].find((e) => kindOf(e) === kind)
+        : activities.get(runs);
+    if (!entry) {
+      throw new Error(
+        runs === undefined
+          ? `the Brain catalog has no activity for a ${kind} step`
+          : `${runs} is not in the activity catalog`,
+      );
+    }
     const literal = (name: string, value: unknown) => {
       const input = entry.inputs.find((i) => i.name === name);
       return input
@@ -457,7 +471,23 @@ export function brainEditor(catalog: ActionCatalog): SourceEditor<BrainFlow> {
       made.id = id;
       if (chart !== undefined) made.nodeId = `${chart}:${id}`;
       for (const [k, v] of own) if (OWN_FIELDS.has(k)) put(made, k, v);
-      steps.splice(after === null ? 0 : indexOf(next, after) + 1, 0, made as BrainActivity);
+      const name = str(made.name);
+      const names = new Set(steps.map((s) => str(s.name)));
+      for (let i = 2; name && names.has(str(made.name)); i++) made.name = `${name} ${i}`;
+      const added = made as BrainActivity;
+      steps.splice(after === null ? 0 : indexOf(next, after) + 1, 0, added);
+      const out = after === null ? undefined : plainPort(portsOf(stepOf(next, after), info));
+      if (after === null || out === undefined) return next;
+      const led = connectionsWhere(
+        next,
+        (c) => c.source.activity === after && portOf(c) === out,
+      ).map((c) => c.target.activity);
+      const ports = portsOf(added, info);
+      // With several ways on, the first its catalog names: one at least, so nothing is cut off.
+      const on = plainPort(ports) ?? ports?.[0];
+      if (led.length && on === undefined) return next;
+      route(next, after, out, [id]);
+      if (on !== undefined) route(next, id, on, led);
       return next;
     },
     removeStep(doc, id) {

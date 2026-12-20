@@ -154,6 +154,7 @@ export function ActionPage(props: {
                     <span className="muted small">
                       {u.version}, {u.note ? `${u.note}, ` : ""}
                       {plural(u.steps, "step")}
+                      {u.byKind ? `, by ${u.steps === 1 ? "its" : "their"} kind` : ""}
                     </span>
                   </button>
                 </li>

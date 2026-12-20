@@ -103,3 +103,14 @@ it("goes through headings and actions by key, folds with Enter, and clears with 
   fireEvent.keyDown(box, { key: "Escape" });
   expect(box.value).toBe("");
 });
+
+it("points to no list, and adds nothing, when nothing matches", () => {
+  const { entries } = many();
+  render(<List entries={entries} />);
+  const box = screen.getByTestId<HTMLInputElement>("action-search");
+  expect(document.getElementById(box.getAttribute("aria-controls") ?? "")).toBeTruthy();
+  fireEvent.change(box, { target: { value: "submarine" } });
+  expect(box.hasAttribute("aria-controls")).toBe(false);
+  expect(box.getAttribute("aria-expanded")).toBe("false");
+  expect(box.hasAttribute("aria-activedescendant")).toBe(false);
+});

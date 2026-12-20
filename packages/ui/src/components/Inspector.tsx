@@ -522,6 +522,7 @@ function StepFieldEditor(
         >
           <ActionPick
             id={fid}
+            source={props.store.source}
             catalog={catalog}
             value={str(value)}
             onPick={(picked) => {

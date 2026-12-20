@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { App } from "../src/App.tsx";
+import { BETWEEN } from "../src/actions/words.ts";
 import {
   ACTIONS,
   begin,
@@ -121,6 +122,78 @@ describe("what is being typed when the view opens", () => {
   });
 });
 
+describe("the keys of the window while a list is open", () => {
+  const steps = () => screen.getAllByTestId(/^step-item-/).length;
+  const begun = async () => {
+    await begin();
+    await open("sample.kite");
+    setTitle("Changed");
+    click("step-item-look");
+  };
+  const still = () => {
+    expect(steps()).toBe(2);
+    expect(screen.getByTestId("flow-title").textContent).toBe("Changed");
+  };
+  const press = (el: Element) => {
+    for (const k of ["Delete", "Backspace"]) {
+      fireEvent.keyDown(el, { key: k });
+      still();
+    }
+    fireEvent.keyDown(el, { key: "z", ctrlKey: true });
+    fireEvent.keyDown(el, { key: "b", ctrlKey: true });
+    fireEvent.keyDown(el, { key: "s", ctrlKey: true });
+  };
+
+  it.each([
+    ["the action of a step", "pick-action"],
+    ["Add step", "add-step"],
+  ])("leave the flow alone, for %s", async (_what, opener) => {
+    await begun();
+    click(opener);
+    press(screen.getByTestId("show-all"));
+    press(screen.getByTestId(opener));
+    still();
+    expect(saveButton().disabled).toBe(false);
+    expect(document.querySelector(".no-sidebar")).toBeNull();
+  });
+
+  it("do not delete the step from the button that shows its action", async () => {
+    await begun();
+    fireEvent.keyDown(screen.getByTestId("pick-action"), { key: "Backspace" });
+    still();
+  });
+
+  it("do not fold the panels behind a dialog", async () => {
+    await begun();
+    fireEvent.click(screen.getByTitle(/^Duplicate this/));
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "b", ctrlKey: true });
+    expect(document.querySelector(".no-sidebar")).toBeNull();
+  });
+});
+
+describe("Escape that only ends the composing of a character", () => {
+  const composing = { key: "Escape", isComposing: true };
+  it("closes no list, by the search box or a button beside it", async () => {
+    await begin();
+    await open("sample.kite");
+    click("step-item-look");
+    for (const [opener, panel] of [
+      ["pick-action", "pick-panel"],
+      ["add-step", "action-search"],
+      ["actions", "actions-close"],
+    ] as const) {
+      click(opener);
+      fireEvent.keyDown(search(), composing);
+      // Safari says it by the key code alone.
+      fireEvent.keyDown(search(), { key: "Escape", keyCode: 229 });
+      fireEvent.keyDown(screen.getByTestId("show-all"), composing);
+      expect(screen.queryByTestId(panel)).toBeTruthy();
+      key("Escape", search());
+      expect(screen.queryByTestId(panel)).toBeNull();
+    }
+  });
+});
+
 describe("the words for an approval level", () => {
   it("have no number, in the list and on the page; that is under Details", async () => {
     await begin();
@@ -132,7 +205,7 @@ describe("the words for an approval level", () => {
     const details = document.querySelector(".ap-details")!;
     expect(details.textContent).toContain("Runs on its own from automation level 60");
     expect(document.querySelector(".ap-facts")?.textContent).toBe(
-      "ApprovalRuns on its own when trustedBelow that it asks first.EffectChanges things",
+      `ApprovalRuns on its own when trusted${BETWEEN}EffectChanges things`,
     );
   });
 
@@ -202,6 +275,113 @@ describe("used by", () => {
     click("actions");
     pick("sample.paper.fold");
     await waitFor(() => expect(page()).toContain("Could not be read: sample.kite."));
+  });
+});
+
+describe("the newest published version", () => {
+  const AHEAD = `${SHOP}/1.0.5.json`;
+  const fold = flowOf("sample.shop", "1.0.5", [
+    { kind: "action", stage_id: "bend", action: "sample.paper.fold", params: {} },
+  ]);
+
+  it("counts when it is only on origin/main, and opens as it is there", async () => {
+    await begin(
+      workshop({
+        published: [`${SHOP}/1.0.0.json`, AHEAD],
+        publishedTexts: { [AHEAD]: fold },
+      }),
+    );
+    click("actions");
+    pick("sample.paper.count");
+    await waitFor(() => expect(uses()).toEqual(["sample.kite 1.0.0, 1 step"]));
+    pick("sample.paper.fold");
+    expect(uses()).toEqual(["sample.kite 1.0.0, 1 step", "sample.shop 1.0.5, published, 1 step"]);
+    click("used-by-sample.shop");
+    await waitFor(() => expect(screen.getByTestId("flow-version").textContent).toBe("v1.0.5"));
+    expect(screen.getByTestId("step-item-bend").className).toMatch(/selected|active/);
+    expect(saveButton().disabled).toBe(true);
+    // It is published, so nothing can be added to it either.
+    click("actions");
+    expect(screen.getByTestId("why-not").textContent).toMatch(/published, and never changes/);
+  });
+
+  it("counts by its own text, not the checkout's, and opens that", async () => {
+    const path = `${SHOP}/1.0.0.json`;
+    const there = flowOf("sample.shop", "1.0.0", [
+      { kind: "action", stage_id: "bend", action: "sample.paper.fold", params: {} },
+    ]);
+    const host = await begin(
+      workshop({ published: [path], publishedTexts: { [path]: there }, files: {} }),
+    );
+    click("actions");
+    pick("sample.paper.fold");
+    await waitFor(() =>
+      expect(uses()).toEqual(["sample.kite 1.0.0, 1 step", "sample.shop 1.0.0, published, 1 step"]),
+    );
+    click("used-by-sample.shop");
+    expect(await screen.findByTestId("step-item-bend")).toBeTruthy();
+    expect(screen.queryByTestId("step-item-look")).toBeNull();
+    expect(json(host, path).stages[0].stage_id).toBe("look");
+  });
+
+  it("opens the published text though the checkout's other one is open", async () => {
+    const path = `${SHOP}/1.1.0.json`;
+    const there = flowOf("sample.shop", "1.1.0", [
+      { kind: "action", stage_id: "bend", action: "sample.paper.fold", params: {} },
+    ]);
+    await begin(workshop({ published: [path], publishedTexts: { [path]: there } }));
+    await open("sample.shop");
+    expect(screen.getByTestId("step-item-wet")).toBeTruthy();
+    click("actions");
+    pick("sample.paper.fold");
+    await waitFor(() => expect(uses()).toHaveLength(2));
+    click("used-by-sample.shop");
+    expect(await screen.findByTestId("step-item-bend")).toBeTruthy();
+  });
+});
+
+describe("what a step of Lite runs", () => {
+  it("counts by its kind too, when the step names no calls", async () => {
+    await begin();
+    click("source-lite");
+    await screen.findByTestId("part-quick-card");
+    click("actions");
+    fireEvent.click(await screen.findByTestId("action-inside:verify_gate"));
+    await waitFor(() =>
+      expect(uses()).toEqual([
+        "paper-plane 1.1.1, 1 step",
+        "quick-card 1.1.1, 1 step, by its kind",
+      ]),
+    );
+    fireEvent.click(screen.getByTestId("action-inside:provider_turn"));
+    expect(uses().find((u) => u.startsWith("quick-card"))).toBe(
+      "quick-card 1.1.1, 3 steps, by their kind",
+    );
+  });
+});
+
+describe("a search with no match", () => {
+  it("leaves nothing to add, and brings the action back with the words that find it", async () => {
+    await begin();
+    await open("sample.kite");
+    click("actions");
+    pick("sample.paper.fold");
+    fireEvent.change(search(), { target: { value: "submarine" } });
+    expect(screen.queryByTestId("add-action")).toBeNull();
+    key("Enter", search());
+    expect(view()).toBeTruthy();
+    fireEvent.change(search(), { target: { value: "fold" } });
+    expect(screen.getByTestId("add-action")).toBeTruthy();
+  });
+});
+
+describe("a catalog with more in it than it should", () => {
+  it.each(["lite", "brain"])("does not take the window down: %s", async (field) => {
+    const odd = JSON.stringify({ ...JSON.parse(catalogText()), [field]: {} });
+    await begin(workshop({ files: { [CATALOG]: odd } }));
+    expect(screen.getByTestId("actions").textContent).toBe(`Actions${ACTIONS.length}`);
+    click("actions");
+    expect(screen.getAllByTestId(/^action-step:/)).toHaveLength(ACTIONS.length);
   });
 });
 

@@ -21,7 +21,7 @@ import { ActionsRow } from "./actions/ActionsRow.tsx";
 import { ActionsView } from "./actions/ActionsView.tsx";
 import { AddStep } from "./actions/AddStep.tsx";
 import { addAction } from "./actions/edit.ts";
-import type { Heading, UsedIn } from "./actions/usage.ts";
+import { type Heading, publishedPath, type UsedIn } from "./actions/usage.ts";
 import {
   type Choice,
   DuplicateDialog,
@@ -67,7 +67,7 @@ import {
   type SourceDef,
   sourceOf,
 } from "./sources.ts";
-import { EditorStore } from "./store.ts";
+import { EditorStore, sameText } from "./store.ts";
 import { useEditorState } from "./useStore.ts";
 import {
   contentOf,
@@ -104,6 +104,8 @@ interface Session {
   writing?: { id: string; version: string };
   /** When it was last shown, as a count: of two drafts of a flow, the later one opens first. */
   seen: number;
+  /** It is the text on origin/main, which the checkout lacks or has another of: it never changes. */
+  shipped?: boolean;
   /** The published version it is has another text than the file. */
   differs?: boolean;
   /** Every version of its flow, in the checkout and on origin/main, its own file too. */
@@ -209,6 +211,11 @@ const isEditable = (t: EventTarget | null) => {
 /** Whether an event is in a field whose text is its own, not the flow's. */
 const ownText = (t: EventTarget | null) =>
   isEditable(t) && !!(t as HTMLElement).closest(".run-panel, .sidebar, .action-list");
+
+/** What takes the keys for itself while it is open: a dialog, a menu, or a list to pick from. */
+const POPUP = '[role="dialog"], [role="menu"], .pick-panel, [aria-haspopup][aria-expanded="true"]';
+
+const within = (t: EventTarget | null, what: string) => t instanceof Element && !!t.closest(what);
 
 const NO_FLOWS: FlowEntry[] = [];
 const BOTH_OPEN: Panels = { sidebar: true, inspector: true };
@@ -476,7 +483,7 @@ export function App(props: {
       const state = versionState(entry, s.version, listing.published.known);
       const isNew = s.store.getState().isNew;
       s.store.setReadOnly(
-        state.published && !isNew
+        s.shipped || (state.published && !isNew)
           ? `${id} ${s.version} is published and never changes: make a new version`
           : null,
       );
@@ -636,12 +643,23 @@ export function App(props: {
     });
   }, []);
 
-  /** Opens a version in the checkout, at the flow of it that `part` names. */
+  /**
+   * Opens a version in the checkout, at the flow of it that `part` names. With `shipped`, the text
+   * of it on origin/main, it opens just that: the checkout's file when it has the same text, and
+   * otherwise the published text itself. Answers with what is shown, or null.
+   */
   const openVersion = useCallback(
-    async (flowId: string, file: VersionFile, part?: PartAt) => {
+    async (
+      flowId: string,
+      file: VersionFile,
+      part?: PartAt,
+      shipped?: string,
+    ): Promise<Session | null> => {
       const from = context.current.checkout;
-      if (locked.current || !from) return;
-      const { version, path } = file;
+      if (locked.current || !from) return null;
+      const { version } = file;
+      const own = publishedPath(flowId, version);
+      let { path } = file;
       const seq = ++openSeq.current;
       const at = epoch.current;
       const def = sourceOf(sourceId);
@@ -653,31 +671,41 @@ export function App(props: {
         setNote({ kind: "warn", text });
         return 0;
       };
+      if (shipped !== undefined && sessions.current.get(path)?.store.hasSaved(shipped) === false) {
+        path = own;
+      }
       const there = sessions.current.get(path);
       if (there) {
         if (part) showPart(there, placed(partsOf(there)));
         show(there);
-        return;
+        return there;
       }
-      let text: string;
+      let text = shipped ?? "";
       try {
-        text = await host.readFlow(sourceId, flowId, version, file.file);
+        if (path !== own) text = await host.readFlow(sourceId, flowId, version, file.file);
       } catch (e) {
-        if (seq !== openSeq.current || at !== epoch.current) return;
-        if (e instanceof HostError && (e.kind === "missing" || e.kind === "checkout-changed")) {
-          error(`${flowId} ${version} is no longer in the checkout`);
-          setListTick((n) => n + 1);
-        } else {
-          error(`Could not read ${flowId} ${version}: ${failure(e)}`);
+        if (seq !== openSeq.current || at !== epoch.current) return null;
+        if (shipped !== undefined) path = own;
+        else {
+          if (e instanceof HostError && (e.kind === "missing" || e.kind === "checkout-changed")) {
+            error(`${flowId} ${version} is no longer in the checkout`);
+            setListTick((n) => n + 1);
+          } else {
+            error(`Could not read ${flowId} ${version}: ${failure(e)}`);
+          }
+          return null;
         }
-        return;
       }
-      if (seq !== openSeq.current || at !== epoch.current) return;
+      if (seq !== openSeq.current || at !== epoch.current) return null;
+      if (shipped !== undefined && !sameText(text, shipped)) {
+        path = own;
+        text = shipped;
+      }
       let s = sessions.current.get(path);
       if (!s) {
         const index = placed(def.parts?.(parsed(text)) ?? []);
         const st = newStore(path, index);
-        if (!st) return;
+        if (!st) return null;
         st.open({ path, text });
         s = {
           source: sourceId,
@@ -690,6 +718,7 @@ export function App(props: {
           store: st,
           saving: Promise.resolve(),
           seen: 0,
+          ...(path === own ? { shipped: true } : {}),
         };
         sessions.current.set(path, s);
         const shownPart = index ? partsOf(s)[index] : undefined;
@@ -697,6 +726,7 @@ export function App(props: {
         void place(s);
       }
       show(s);
+      return s;
     },
     [host, sourceId, newStore, show, showPart, place, error],
   );
@@ -723,14 +753,15 @@ export function App(props: {
   };
 
   const openUse = (use: UsedIn) => {
-    const { flowId, path, part, step } = use;
+    const { flowId, version, path, part, step, text } = use;
     const files = entries.find((e) => e.id === flowId)?.versions;
-    const file = sessions.current.get(path) ?? files?.find((v) => v.path === path);
+    const file =
+      sessions.current.get(path) ??
+      files?.find((v) => (text === undefined ? v.path === path : v.version === version)) ??
+      (text === undefined ? undefined : { version, path, file: "" });
     if (!file) return;
     if (tab === "versions") setTab("graph");
-    void openVersion(flowId, file, part).then(() => {
-      sessions.current.get(path)?.store.select(step);
-    });
+    void openVersion(flowId, file, part, text).then((s) => s?.store.select(step));
   };
 
   // Rerender when any open flow changes (its unsaved dot, the Save button). A layout effect, so
@@ -1268,13 +1299,13 @@ export function App(props: {
       if (!isShortcut(e) || e.key.toLowerCase() !== "b") return;
       // Also from the JSON editor, which must not act on the key itself.
       e.preventDefault();
-      if (e.shiftKey && unseen) return;
+      if ((e.shiftKey && unseen) || asking || within(e.target, POPUP)) return;
       // Held down, it would flicker.
       if (!e.repeat) togglePanel(e.shiftKey ? "inspector" : "sidebar");
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [togglePanel, unseen]);
+  }, [togglePanel, unseen, asking]);
 
   // Keyboard: undo, redo, save, delete the selected step. From the moment a flow is drawn: a later
   // effect would let a key pressed at once act on the flow that was here before.
@@ -1283,8 +1314,8 @@ export function App(props: {
       if (!store || locked.current || e.defaultPrevented || e.isComposing) return;
       const mod = isShortcut(e);
       const key = e.key.toLowerCase();
-      // A dialog is answered before anything behind it changes.
-      if (asking) {
+      // A dialog, a menu or a list is answered before anything behind it changes.
+      if (asking || within(e.target, POPUP)) {
         if (mod && key === "s") e.preventDefault();
         return;
       }
@@ -1302,9 +1333,10 @@ export function App(props: {
         writeField();
         void save();
       } else if ((e.key === "Delete" || e.key === "Backspace") && !isEditable(e.target)) {
-        const inJson = (e.target as HTMLElement | null)?.closest?.(".cm-editor");
+        // Nor from the button that says what the step runs: the focus comes back to it from the list.
+        const elsewhere = within(e.target, ".cm-editor, .action-pick");
         const sel = store.getState().selected;
-        if (sel && !inJson && !store.getState().stale) {
+        if (sel && !elsewhere && !store.getState().stale) {
           e.preventDefault();
           store.removeStep(sel);
         }
@@ -1383,6 +1415,7 @@ export function App(props: {
       value: twice ? path : version,
       version,
       unsaved: unsaved.some((s) => s.path === path && s.store.getState().dirty),
+      ...(twice && unsaved.some((s) => s.path === path && s.shipped) ? { shipped: true } : {}),
     };
     return { ...choice, path };
   });
@@ -1471,6 +1504,7 @@ export function App(props: {
         hidden={!panels.sidebar}
         actions={
           <ActionsRow
+            source={sourceId}
             catalog={contract?.errors.some((e) => e.file.includes("catalog")) ? null : catalog}
             open={browsing}
             onOpen={() => {
@@ -1826,6 +1860,7 @@ function Center(props: {
         {tab === "versions" ? null : (
           <AddStep
             kinds={props.kinds}
+            source={store.source}
             catalog={props.catalog}
             onAction={(entry) => addAction(store, props.catalog, entry)}
             onAdd={(k) => store.addStep(k)}

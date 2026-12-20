@@ -115,17 +115,18 @@ export function liteEditor(
     return connectRoute(doc, which, from, field, to === END ? "complete" : { goto: to });
   }
 
-  function newStep(kind: NodeKind, id: string, cat: ActionCatalog): LiteStage {
+  function newStep(kind: NodeKind, id: string, cat: ActionCatalog, runs = "work"): LiteStage {
     if (kind !== "action") refuseStageKind(kind);
     const info = liteInfo(cat);
     const file = info.contract.catalog;
-    const stageKind = info.stageKinds.find((k) => k.id === "work") ?? info.stageKinds[0];
+    const stageKind = info.stageKinds.find((k) => k.id === runs);
+    if (!stageKind && runs !== "work") throw new Error(`${runs} is no stage kind of the catalog`);
     return {
       stage_id: id,
       title: id,
       role: file.roles[0]?.id ?? "planner",
       tier: file.tiers[0] ?? "fast",
-      kind: stageKind?.id ?? "work",
+      kind: (stageKind ?? info.stageKinds[0])?.id ?? "work",
       template: "Describe the work of this stage.",
       max_retries: 1,
       on_pass: "complete",

@@ -82,9 +82,16 @@ export interface Requirement {
 export interface SourceEditor<Doc> {
   /** The kinds of step this source can hold, in palette order. */
   stepKinds: readonly NodeKind[];
-  /** A new step of a kind, filled with values that make sense to start from. */
-  newStep(kind: NodeKind, id: string, catalog: ActionCatalog): unknown;
-  /** Adds `step` after step `after`, or first when `after` is null. */
+  /**
+   * A new step of a kind, filled with values that make sense to start from. It runs the catalog's
+   * action `action`, or one to start from when none is given.
+   */
+  newStep(kind: NodeKind, id: string, catalog: ActionCatalog, action?: string): unknown;
+  /**
+   * Adds `step` after step `after`, or first when `after` is null. It comes into the plain way
+   * forward of `after`: that leads to it, and it leads to where that led. The other ways of `after`
+   * stay. A step with no way on takes no way from another that leads somewhere.
+   */
   addStep(doc: Doc, step: unknown, after: string | null): Doc;
   removeStep(doc: Doc, id: string): Doc;
   /** Moves a step to position `to` in the step list. */

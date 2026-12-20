@@ -228,3 +228,50 @@ describe("paths that would reach an object's prototype", () => {
     expect((Object.prototype as Record<string, unknown>).record).toBeUndefined();
   });
 });
+
+describe("a step added after another", () => {
+  const add = (kind: "action" | "branch" | "gate" | "parallel", after: string, id = "new") =>
+    ed.addStep(load(SAMPLE), ed.newStep(kind, id, desktopCatalog), after);
+  const at = (doc: DesktopDoc, id: string) => ed.step(doc, id)!;
+
+  it("comes into that step's way forward, wherever the next step is in the list", () => {
+    // `again` goes on to `settle`, with `share` between them in the list.
+    const doc = add("action", "again");
+    expect(at(doc, "again")).toMatchObject({ next: "new", body: "share" });
+    expect(at(doc, "new").next).toBe("settle");
+    const inBody = add("action", "share");
+    expect(at(inBody, "share").next).toBe("new");
+    expect(at(inBody, "new").next).toBe("again");
+  });
+
+  it("needs no written route where the list already has it so", () => {
+    const doc = add("action", "note");
+    expect(at(doc, "note").next).toBeUndefined();
+    expect(at(doc, "new").next).toBeUndefined();
+  });
+
+  it("leaves every other way as it is", () => {
+    const doc = add("action", "any");
+    expect(at(doc, "any")).toEqual(at(load(SAMPLE), "any"));
+    const after = add("action", "scan");
+    expect(at(after, "scan")).toEqual(at(load(SAMPLE), "scan"));
+  });
+
+  it("goes on from a gate that is approved, and from each way of a branch", () => {
+    const gate = add("gate", "listing");
+    expect(at(gate, "listing").next).toBe("new");
+    expect(at(gate, "new")).toMatchObject({ approved: "note", rejected: "end" });
+    const branch = add("branch", "note");
+    expect(at(branch, "new")).toMatchObject({ cases: [{ goto: "again" }], else: "again" });
+  });
+
+  it("cuts nothing off when it has no way on", () => {
+    expect(at(add("parallel", "listing"), "listing").next).toBe("note");
+  });
+
+  it("runs the action it is made for", () => {
+    const { id } = desktopCatalog.actions[1]!;
+    expect(ed.newStep("action", "x", desktopCatalog, id)).toMatchObject({ action: id });
+    expect(() => ed.newStep("action", "x", desktopCatalog, "no.such")).toThrow(/no\.such/);
+  });
+});

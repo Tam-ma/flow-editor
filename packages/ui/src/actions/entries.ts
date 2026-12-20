@@ -3,9 +3,11 @@ import {
   type ActionFacts,
   type CatalogAction,
   type Floor,
+  floorOn,
   inputFields,
   type NodeKind,
   type OtherAction,
+  type SourceId,
 } from "@flow-editor/core";
 import {
   type BrainActionCatalog,
@@ -112,15 +114,26 @@ function inputsOf(
   });
 }
 
+/** The limits, one for each thing they are on: the tightest when there are several. */
+function tightest(floors: readonly Floor[]): Floor[] {
+  const on = (f: Floor) => f.path ?? f.param;
+  return [...new Set(floors.map(on))].map((at) => {
+    const same = floors.filter((f) => on(f) === at);
+    return floorOn(same, same[0]!.param)!;
+  });
+}
+
 const limitsOf = (floors: readonly Floor[], own: (f: Floor) => boolean) =>
-  floors.filter((f) => !own(f)).map((f) => ({ name: f.param, text: floorWords(f) }));
+  tightest(floors)
+    .filter((f) => !own(f))
+    .map((f) => ({ name: f.param, text: floorWords(f) }));
 
 const notes = (floors: readonly Floor[]): [string, string][] =>
   floors.flatMap((f) => (f.note ? [[`Note on ${f.param}`, f.note] as [string, string]] : []));
 
 function desktopEntry(a: CatalogAction, catalog: ActionCatalog): ActionEntry {
   const inputs = inputsOf(a.inputs, (name) => {
-    const f = a.floors.find((x) => x.param === name);
+    const f = floorOn(a.floors, name);
     return f && floorWords(f);
   });
   const named = new Set(inputs?.map((i) => i.name));
@@ -217,10 +230,11 @@ function liteEntries(catalog: LiteActionCatalog): ActionEntry[] {
   });
   const calls = catalog.lite.calls.map((a): ActionEntry => {
     const given = file.actions.find((x) => x.id === a.id);
+    const floors = tightest(a.floors);
     // Only a limit whose path is exactly the input's is on that input.
     const onInput = (f: Floor, name: string) => f.path === `exact_calls[${a.id}].${name}`;
     const inputs = inputsOf(a.inputs, (name) => {
-      const f = a.floors.find((x) => onInput(x, name));
+      const f = floors.find((x) => onInput(x, name));
       return f && floorWords(f);
     });
     return {
@@ -234,7 +248,7 @@ function liteEntries(catalog: LiteActionCatalog): ActionEntry[] {
       kind: "action",
       ...(given?.mutating !== undefined ? { effect: effectWords(given.mutating) } : {}),
       ...(inputs ? { inputs } : {}),
-      limits: a.floors
+      limits: floors
         .filter((f) => !inputs?.some((i) => onInput(f, i.name)))
         .map((f) => ({
           name: f.path?.slice(`exact_calls[${a.id}].`.length) ?? f.param,
@@ -257,7 +271,7 @@ function brainEntry(a: BrainActivityEntry, catalog: BrainActionCatalog): ActionE
   const action = catalog.actions.find((x) => x.id === a.type);
   const floors = action?.floors ?? [];
   const inputs = a.inputs.map((i): InputFact => {
-    const f = floors.find((x) => x.param === i.name);
+    const f = floorOn(floors, i.name);
     const limit = f && floorWords(f);
     return {
       name: i.name,
@@ -301,22 +315,43 @@ function brainEntry(a: BrainActivityEntry, catalog: BrainActionCatalog): ActionE
   };
 }
 
-const isLite = (c: ActionCatalog): c is LiteActionCatalog => "lite" in c;
-const isBrain = (c: ActionCatalog): c is BrainActionCatalog => "brain" in c;
-
-const made = new WeakMap<ActionCatalog, readonly ActionEntry[]>();
-
-/** Every action of a catalog, those a flow can use first and otherwise in the catalog's order. */
-export function entriesOf(catalog: ActionCatalog): readonly ActionEntry[] {
-  const entries = made.get(catalog) ?? entriesFrom(catalog);
-  made.set(catalog, entries);
-  return entries;
+interface Made {
+  source: SourceId;
+  entries: readonly ActionEntry[];
+  /** Why there are none: the catalog is not what its source's should be. */
+  why?: string;
 }
 
-function entriesFrom(catalog: ActionCatalog): ActionEntry[] {
-  if (isLite(catalog)) return liteEntries(catalog);
-  if (isBrain(catalog)) {
-    return [...catalog.brain.activities.values()].map((a) => brainEntry(a, catalog));
+const made = new WeakMap<ActionCatalog, Made>();
+
+function madeOf(catalog: ActionCatalog, source: SourceId): Made {
+  const was = made.get(catalog);
+  if (was?.source === source) return was;
+  let now: Made;
+  // The sidebar counts these, so whatever a catalog holds must not stop the window.
+  try {
+    now = { source, entries: entriesFrom(catalog, source) };
+  } catch (e) {
+    now = { source, entries: [], why: e instanceof Error ? e.message : String(e) };
+  }
+  made.set(catalog, now);
+  return now;
+}
+
+/** Every action of a source's catalog, those a flow can use first and otherwise in its order. */
+export const entriesOf = (catalog: ActionCatalog, source: SourceId): readonly ActionEntry[] =>
+  madeOf(catalog, source).entries;
+
+/** Why the actions of a catalog cannot be shown; undefined when they can. */
+export const unreadable = (catalog: ActionCatalog, source: SourceId): string | undefined =>
+  madeOf(catalog, source).why;
+
+/** By the source alone: a catalog may hold fields that only look like another source's. */
+function entriesFrom(catalog: ActionCatalog, source: SourceId): ActionEntry[] {
+  if (source === "lite") return liteEntries(catalog as LiteActionCatalog);
+  if (source === "brain") {
+    const brain = catalog as BrainActionCatalog;
+    return [...brain.brain.activities.values()].map((a) => brainEntry(a, brain));
   }
   return [
     ...catalog.actions.map((a) => desktopEntry(a, catalog)),

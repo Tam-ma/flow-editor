@@ -1,16 +1,16 @@
-import type { ActionCatalog } from "@flow-editor/core";
-import { useMemo } from "react";
-import { entriesOf } from "./entries.ts";
+import type { ActionCatalog, SourceId } from "@flow-editor/core";
+import { entriesOf, unreadable } from "./entries.ts";
 
 /** The way to a source's actions, in the sidebar above its flows. */
 export function ActionsRow(props: {
+  source: SourceId;
   /** Null when the number is not known. */
   catalog: ActionCatalog | null;
   open: boolean;
   onOpen: () => void;
 }) {
-  const { catalog } = props;
-  const count = useMemo(() => (catalog ? entriesOf(catalog).length : ""), [catalog]);
+  const { source, catalog } = props;
+  const count = catalog && !unreadable(catalog, source) ? entriesOf(catalog, source).length : "";
   return (
     <div className="side-section actions-section">
       <button

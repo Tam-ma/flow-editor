@@ -1,13 +1,14 @@
 import type { ActionCatalog, NodeKind } from "@flow-editor/core";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { composing } from "../focus.ts";
 import type { Listing } from "../host.ts";
 import type { SourceContract, SourceDef } from "../sources.ts";
 import type { EditorStore } from "../store.ts";
 import type { Reader } from "../versions/read.ts";
-import { ActionList, type ListPlace } from "./ActionList.tsx";
+import { ActionList, type ListPlace, listedOf } from "./ActionList.tsx";
 import { ActionPage, type Adding } from "./ActionPage.tsx";
 import { addAction, afterOf } from "./edit.ts";
-import { type ActionEntry, entriesOf } from "./entries.ts";
+import { type ActionEntry, entriesOf, unreadable } from "./entries.ts";
 import { type Draft, type Heading, type UsedIn, useUsage } from "./usage.ts";
 
 const usable = (e: ActionEntry) => e.use !== "none";
@@ -62,14 +63,19 @@ export function ActionsView(props: {
   onClose: () => void;
 }) {
   const { source, catalog, contract, store, place } = props;
-  const entries = useMemo(() => entriesOf(catalog), [catalog]);
+  const entries = useMemo(() => entriesOf(catalog, source.id), [catalog, source]);
   const usage = useUsage(props);
   /** The editor's own copy is asked for, as the checkout's cannot be read. */
   const [copyFor, setCopyFor] = useState<string | null>(null);
-  const broken = contract?.errors.find((e) => e.file.includes("catalog"));
-  const copy = broken !== undefined && copyFor === broken.message;
+  const wrong = contract?.errors.find((e) => e.file.includes("catalog"));
+  const odd = unreadable(catalog, source.id);
+  const broken = wrong?.message ?? odd;
+  // There is a copy only in place of a file that was refused.
+  const copy = wrong !== undefined && odd === undefined && copyFor === broken;
   const reading = contract === null && props.loading;
-  const picked = entries.find((e) => e.key === place.at);
+  // One the search no longer finds is out of sight: it is not what Add would be taken for.
+  const { listed: found } = useMemo(() => listedOf(entries, place, usable), [entries, place]);
+  const picked = found.find((e) => e.key === place.at);
   const flowWord = source.words.part ?? source.words.file;
   const why = picked ? whyNot(store, props.kinds, picked, flowWord) : null;
   const adding: Adding =
@@ -93,7 +99,7 @@ export function ActionsView(props: {
       className="actions-view"
       ref={view}
       onKeyDown={(e) => {
-        if (e.key !== "Escape" || e.defaultPrevented) return;
+        if (e.key !== "Escape" || e.defaultPrevented || composing(e)) return;
         e.preventDefault();
         const box = view.current?.querySelector<HTMLElement>("[data-testid=action-search]");
         if (box && aside.current?.contains(document.activeElement)) box.focus();
@@ -149,15 +155,17 @@ export function ActionsView(props: {
                   <h2>The list cannot be read</h2>
                   <p className="muted">
                     {source.displayName}'s own list of its actions is there, but cannot be used:{" "}
-                    {broken.message}.
+                    {broken}.
                   </p>
                   <div className="empty-actions">
                     <button type="button" className="primary" onClick={props.onReadAgain}>
                       Read it again
                     </button>
-                    <button type="button" onClick={() => setCopyFor(broken.message)}>
-                      Show the editor's own copy
-                    </button>
+                    {wrong && odd === undefined ? (
+                      <button type="button" onClick={() => setCopyFor(broken)}>
+                        Show the editor's own copy
+                      </button>
+                    ) : null}
                   </div>
                 </>
               ) : (

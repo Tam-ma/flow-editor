@@ -2,13 +2,17 @@ import { type DesktopDoc, desktopContract } from "@flow-editor/source-desktop";
 import { describe, expect, it } from "vitest";
 import { addAction, afterOf, setAction } from "../src/actions/edit.ts";
 import { entriesOf } from "../src/actions/entries.ts";
+import { sourceOf } from "../src/sources.ts";
 import { EditorStore } from "../src/store.ts";
 import { catalogText, flowOf, stage } from "./actions-app.tsx";
+import { packText } from "./flows-app.tsx";
+
+const liteContract = sourceOf("lite").contract!;
 
 const { adapter, catalog } = desktopContract([
   { state: "present", name: "flow-catalog.v1.json", text: catalogText() },
 ]);
-const entry = (id: string) => entriesOf(catalog).find((e) => e.id === id)!;
+const entry = (id: string) => entriesOf(catalog, "desktop").find((e) => e.id === id)!;
 
 function open(stages: object[]) {
   const store = new EditorStore({ adapter, catalog });
@@ -86,5 +90,32 @@ describe("another action for a step", () => {
     expect((steps()[0]!.params as object) && "most" in (steps()[0]!.params as object)).toBe(false);
     store.undo();
     expect(steps()[0]).toEqual(two()[0]);
+  });
+});
+
+describe("adding to a playbook of Lite", () => {
+  const lite = liteContract([]);
+  const playbook = () => {
+    const store = new EditorStore({ adapter: lite.adapter(1), catalog: lite.catalog });
+    store.open({ path: "/pack.json", text: packText("pack-1.1.1.json") });
+    const on = (id: string) => store.editor!.step(store.getState().doc, id)!;
+    store.select("draw");
+    return { store, on, was: store.getState().text };
+  };
+
+  it.each(["the list", "a kind alone"])("is in the way forward by %s, as one undo", (way) => {
+    const { store, on, was } = playbook();
+    if (way === "the list") {
+      const verify = entriesOf(lite.catalog, "lite").find((e) => e.id === "verify")!;
+      expect(addAction(store, lite.catalog, verify)).toBe(true);
+    } else expect(store.addStep("action")).toBe(true);
+    const added = store.getState().selected!;
+    expect(on("draw").on_pass).toEqual({ goto: added });
+    expect(on(added)).toMatchObject({
+      kind: way === "the list" ? "verify" : "work",
+      on_pass: { goto: "cut" },
+    });
+    store.undo();
+    expect(store.getState()).toMatchObject({ text: was, canUndo: false });
   });
 });

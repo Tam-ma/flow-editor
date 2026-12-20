@@ -2,23 +2,29 @@ import type { ActionCatalog, Floor } from "@flow-editor/core";
 
 const fmt = (n: number) => n.toLocaleString("en-US");
 
+/** What holds for a level that has no name of its own: the one it falls under tells of another. */
+export const BETWEEN =
+  "Tamma does it on its own if your automation level is at least the action's; otherwise it asks you first.";
+
 /**
  * An approval level in words: the named level it falls under. An entry covers every level from
  * just after the one before it up to its own, so it is the first at or above. Never the one below,
  * which would say that less is asked than is. Undefined when no entry covers it.
+ * What an entry says besides its name holds for its own level alone.
  */
 export function levelWords(
   level: number,
   levels: ActionCatalog["levels"],
 ): { name: string; about?: string } | undefined {
   const named = (levels ?? [])
-    .filter((l) => l.level >= level)
+    .filter((l) => l.level >= level && l.title?.trim())
     .reduce<NonNullable<typeof levels>[number] | undefined>(
       (low, l) => (low && low.level <= l.level ? low : l),
       undefined,
     );
   if (!named) return undefined;
-  return { name: named.title, ...(named.description ? { about: named.description } : {}) };
+  const about = named.level === level ? named.description : BETWEEN;
+  return { name: named.title, ...(about ? { about } : {}) };
 }
 
 /** The highest automation level there is. */

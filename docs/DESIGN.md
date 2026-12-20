@@ -598,10 +598,19 @@ action in the inspector, and opens with **Add step**, under the other kinds of s
 - **An approval level is in words.** Tamma does an action on its own when the person's automation
   level is at least the action's, and asks first otherwise. An action goes by the first named level at
   or above its own, never by the one below, which would say that less is asked than is. When none
-  covers it, the window says that there are no words for it. The number is under Details.
-- **Used by** counts the newest version of each flow, the published one when that is older, and what
-  is open and not saved. The newest ones are read with the list of flows, and a published one once for
-  each commit, so opening the view reads no file again.
+  covers it, the window says that there are no words for it. What the level says besides its name
+  holds for that level alone; for an action between two, the rule stands in its place. A level
+  without a name is passed over. The number is under Details.
+- **A new step comes into the way forward** of the one it is added after, in every source and by
+  either list, as one undo: what that led to, the new one leads to now. Only the plain way moves:
+  Desktop's `next` or the order of the list, Lite's `on_pass`, Brain's `Done` or only outcome. A new
+  step with several ways goes on by its first one, a gate by its yes. One with no way on is not put
+  in between, for that would cut off the rest, unless the order of the list alone leads to it.
+- **Used by** counts the newest published version of each flow as it is on origin/main, the newest in
+  the checkout when that is not published, and what is open and not saved. It opens the text that was
+  counted: when the checkout lacks a published version, or has another text of it, the published one
+  opens, and never changes. The checkout's are read with the list of flows, and a published one once
+  for each commit. A stage of Lite that names no calls counts for those it runs by its kind.
 - **By key:** the focus is in the search box, and the arrow keys go through the list. Enter goes to
   the button that adds the action; Escape goes back, a step at a time, to where the focus was.
 - A list of more than 40 starts folded, the groups with something a flow can use first.

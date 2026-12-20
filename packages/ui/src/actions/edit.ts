@@ -68,13 +68,7 @@ export function addAction(
   const { kind } = entry;
   const id = uniqueStepId(kind, store.editor.stepIds(doc));
   const after = afterOf(store);
-  return store.edit(
-    (d, ed) => {
-      const added = ed.addStep(d, ed.newStep(kind, id, catalog), after);
-      const field = ed.stepFields(kind).find((f) => f.control.type === "action");
-      const now = field?.path.reduce<unknown>((v, k) => obj(v)?.[k], ed.step(added, id));
-      return now === action.id ? added : withAction(added, ed, { id, kind }, action, {});
-    },
-    { select: id },
-  );
+  return store.edit((d, ed) => ed.addStep(d, ed.newStep(kind, id, catalog, action.id), after), {
+    select: id,
+  });
 }

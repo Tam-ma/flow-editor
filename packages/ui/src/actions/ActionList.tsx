@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { composing } from "../focus.ts";
 import { type ActionEntry, grouped, searched } from "./entries.ts";
 
 /** With more than this, the groups start folded. */
@@ -26,6 +27,17 @@ export interface ListPlace {
 }
 
 export const START: ListPlace = { query: "", shown: "all", turned: [], at: null };
+
+/** The entries a list shows: those found, and only the usable ones when that was chosen. */
+export function listedOf(
+  entries: readonly ActionEntry[],
+  place: ListPlace,
+  usable: (entry: ActionEntry) => boolean,
+): { found: ActionEntry[]; listed: ActionEntry[] } {
+  const found = searched(entries, place.query);
+  const some = entries.some(usable) && !entries.every(usable);
+  return { found, listed: some && place.shown === "usable" ? found.filter(usable) : found };
+}
 
 /** A row the arrow keys stop at: the heading of a group, or an action. */
 type Row = { id: string; group: string; open: boolean } | { id: string; entry: ActionEntry };
@@ -68,11 +80,10 @@ export function ActionList(props: {
   const [heading, setHeading] = useState<string | null>(null);
   const usableCount = useMemo(() => entries.filter(usable).length, [entries, usable]);
   const some = usableCount > 0 && usableCount < entries.length;
-  const onlyUsable = some && place.shown === "usable";
-  const found = useMemo(() => searched(entries, place.query), [entries, place.query]);
-  const listed = useMemo(
-    () => (onlyUsable ? found.filter(usable) : found),
-    [found, onlyUsable, usable],
+  const { query, shown } = place;
+  const { found, listed } = useMemo(
+    () => listedOf(entries, { ...START, query, shown }, usable),
+    [entries, query, shown, usable],
   );
   const searching = place.query.trim() !== "";
   const startOpen = searching || entries.length <= FOLD_ABOVE || listed.length <= FOLD_ABOVE;
@@ -149,16 +160,16 @@ export function ActionList(props: {
           type="search"
           role="combobox"
           aria-label="Search actions"
-          aria-expanded="true"
+          aria-expanded={listed.length > 0}
           aria-haspopup="tree"
-          aria-controls={`${base}-tree`}
+          aria-controls={listed.length ? `${base}-tree` : undefined}
           aria-activedescendant={at === null ? undefined : domId(at)}
           placeholder="Search actions"
           value={place.query}
           onChange={(e) => look({ query: e.target.value })}
           data-testid="action-search"
           onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing) return;
+            if (composing(e)) return;
             if (e.key === "ArrowDown") step(1);
             else if (e.key === "ArrowUp") step(-1);
             else if (e.key === "PageDown") step(8);

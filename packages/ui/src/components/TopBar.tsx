@@ -10,6 +10,8 @@ export interface VersionChoice {
   version: string;
   /** It is open, with changes that are not saved. */
   unsaved: boolean;
+  /** It is the text on origin/main, and the checkout's file of that version has another. */
+  shipped?: boolean;
 }
 
 export function TopBar(props: {
@@ -196,7 +198,7 @@ function FlowTitle(props: {
             {props.versions.map((v) => (
               <option key={v.value} value={v.value}>
                 {v.value === props.version
-                  ? `${props.file?.word ?? "file"} ${v.version}`
+                  ? `${props.file?.word ?? "file"} ${v.version}${v.shipped ? " as published" : ""}`
                   : `open ${v.version}${v.unsaved ? " •" : ""}`}
               </option>
             ))}

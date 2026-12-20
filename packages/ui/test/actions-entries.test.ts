@@ -1,14 +1,16 @@
+import type { ActionCatalog } from "@flow-editor/core";
 import { desktopContract } from "@flow-editor/source-desktop";
 import { pinnedCatalog } from "@flow-editor/source-lite";
 import { describe, expect, it } from "vitest";
-import { entriesOf, NO_STEP, searched } from "../src/actions/entries.ts";
-import { levelWords } from "../src/actions/words.ts";
+import { entriesOf, NO_STEP, searched, unreadable } from "../src/actions/entries.ts";
+import { BETWEEN, levelWords } from "../src/actions/words.ts";
 import { ACTIONS, catalogText, LEVELS } from "./actions-app.tsx";
 
 const catalogOf = (...args: Parameters<typeof catalogText>) =>
   desktopContract([{ state: "present", name: "flow-catalog.v1.json", text: catalogText(...args) }])
     .catalog;
-const entries = entriesOf(catalogOf());
+const desktop = (c: ActionCatalog) => entriesOf(c, "desktop");
+const entries = desktop(catalogOf());
 const entry = (id: string) => entries.find((e) => e.id === id)!;
 
 describe("an approval level in words", () => {
@@ -25,8 +27,18 @@ describe("an approval level in words", () => {
     expect(levelWords(level, [...LEVELS].reverse())?.name).toBe(name);
   });
 
-  it("has what that name means with it", () => {
-    expect(levelWords(60, LEVELS)?.about).toBe("Below that it asks first.");
+  it("has what that name means with it only at that level; between two, the rule", () => {
+    expect(levelWords(75, LEVELS)?.about).toBe("Below that it asks first.");
+    for (const level of [60, 74, 80]) expect(levelWords(level, LEVELS)?.about).toBe(BETWEEN);
+    expect(BETWEEN).toBe(
+      "Tamma does it on its own if your automation level is at least the action's; otherwise it asks you first.",
+    );
+  });
+
+  it("goes past a level whose name is empty", () => {
+    const levels = [{ level: 75, title: " " }, { level: 80, title: "" }, ...LEVELS.slice(2)];
+    expect(levelWords(60, levels)?.name).toBe("Asks first, unless raised");
+    expect(levelWords(101, [{ level: 101, title: "" }])).toBeUndefined();
   });
 
   it("is none when no name covers it, never the one below", () => {
@@ -36,7 +48,7 @@ describe("an approval level in words", () => {
   });
 
   it("keeps the number for the details, and says when there are no words", () => {
-    const bare = entriesOf(catalogOf(ACTIONS, [])).find((e) => e.id === "sample.paper.count")!;
+    const bare = desktop(catalogOf(ACTIONS, [])).find((e) => e.id === "sample.paper.count")!;
     expect(bare.level).toBeUndefined();
     expect(bare.unnamedLevel).toBe(true);
     expect(bare.details).toContainEqual(["Approval", "Runs on its own from automation level 60"]);
@@ -63,11 +75,36 @@ describe("the entries of a catalog", () => {
 
   it("are made once for a catalog", () => {
     const catalog = catalogOf();
-    expect(entriesOf(catalog)).toBe(entriesOf(catalog));
+    expect(desktop(catalog)).toBe(desktop(catalog));
+  });
+
+  it.each(["lite", "brain"])("go by the source, whatever else its catalog has: %s", (field) => {
+    const odd = { ...catalogOf(), [field]: {} } as ActionCatalog;
+    expect(desktop(odd).map((e) => e.id)).toEqual(entries.map((e) => e.id));
+  });
+
+  it("are none, with the reason, for a catalog that cannot be read", () => {
+    const broken = { ...catalogOf(), actions: [null] } as unknown as ActionCatalog;
+    expect(desktop(broken)).toEqual([]);
+    expect(unreadable(broken, "desktop")).toBeTruthy();
+    expect(unreadable(catalogOf(), "desktop")).toBeUndefined();
+  });
+
+  it("show the tightest of two limits on one thing, and each once", () => {
+    const { id } = ACTIONS[0] as { id: string };
+    const floors = [
+      { param: "most", max: 50 },
+      { param: "most", min: 2, max: 10 },
+      { param: "calls", max: 9 },
+      { param: "calls", max: 3 },
+    ];
+    const tight = desktop(catalogOf([{ ...ACTIONS[0], floors }])).find((e) => e.id === id)!;
+    expect(tight.inputs?.find((i) => i.name === "most")?.limit).toBe("2 to 10");
+    expect(tight.limits).toEqual([{ name: "calls", text: "at most 3" }]);
   });
 
   it("are Steps and Actions for Lite, with nothing said for it", () => {
-    const lite = entriesOf(pinnedCatalog);
+    const lite = entriesOf(pinnedCatalog, "lite");
     expect([...new Set(lite.map((e) => e.group?.title))]).toEqual(["Steps", "Actions"]);
     expect(lite.every((e) => e.missing.includes("approval level"))).toBe(true);
     const step = lite.find((e) => e.use === "step")!;
