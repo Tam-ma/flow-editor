@@ -39,8 +39,9 @@ export function loosens(f: Floor, value: unknown): string | null {
 export function FloorNote(props: { name: string; floor: Floor | undefined; value: unknown }) {
   if (!props.floor) return null;
   const why = loosens(props.floor, props.value);
+  // Siblings of the label in the field's head: the flag wraps onto its own line.
   return (
-    <span className="floor">
+    <>
       <span
         className="ceiling"
         data-testid={`ceiling-${props.name}`}
@@ -53,7 +54,7 @@ export function FloorNote(props: { name: string; floor: Floor | undefined; value
           {why}
         </span>
       ) : null}
-    </span>
+    </>
   );
 }
 

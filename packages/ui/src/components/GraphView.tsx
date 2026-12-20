@@ -43,7 +43,7 @@ type EndNodeType = Node<Record<string, never>, "end">;
 /** Below this the step text is too small to read; a larger flow scrolls instead. */
 const MIN_READABLE_ZOOM = 0.72;
 /** A wide flow may shrink this far to show its whole width. */
-const MIN_ZOOM_FOR_WIDTH = 0.6;
+const MIN_ZOOM_FOR_WIDTH = 0.48;
 
 const short = (s: string, n = 14) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 

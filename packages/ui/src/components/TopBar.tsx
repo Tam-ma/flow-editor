@@ -46,7 +46,7 @@ export function TopBar(props: {
             >
               {props.engines.map((e) => (
                 <option key={e.version} value={e.version}>
-                  {e.version} ({e.note})
+                  {e.version} · {e.note}
                 </option>
               ))}
             </select>

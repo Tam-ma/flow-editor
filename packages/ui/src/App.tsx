@@ -57,7 +57,7 @@ export function enginesOf(catalog: ActionCatalog): { version: number; note: stri
   for (let v = e.baseline; v <= e.current + 1; v++) {
     out.push({
       version: v,
-      note: v === e.current ? "current" : v > e.current ? "assumed, not released" : "older",
+      note: v === e.current ? "current" : v > e.current ? "assumed" : "older",
     });
   }
   return out;

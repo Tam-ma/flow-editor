@@ -158,6 +158,12 @@ test("editing the JSON changes the graph, and broken JSON keeps the last graph",
   await openFlow(page, "project.repos.discover");
   await page.getByTestId("tab-split").click();
   const line = page.locator(".cm-line", { hasText: '"stage_id": "record"' });
+  // CodeMirror renders only the lines near the view: scroll down until the line is there.
+  for (let i = 0; i < 40 && (await line.count()) === 0; i++) {
+    await page.locator(".cm-scroller").evaluate((el) => el.scrollBy(0, 300));
+    await page.waitForTimeout(50);
+  }
+  await line.scrollIntoViewIfNeeded();
   await line.click();
   // The cursor in the JSON selects the step it is in.
   await expect(page.getByLabel("Id")).toHaveValue("record");

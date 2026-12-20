@@ -21,6 +21,8 @@ async function open(page: Page, id: string, engine = 1) {
 
 async function shot(page: Page, name: string) {
   const { width, height } = page.viewportSize() ?? { width: 0, height: 0 };
+  // Show the inspector from its top, not wherever the last edit scrolled it.
+  await page.getByTestId("inspector").evaluate((el) => el.scrollTo(0, 0));
   await page.mouse.move(0, height - 1);
   await page.waitForTimeout(400);
   await page.screenshot({ path: `${OUT}${name}-${width}x${height}.png` });
@@ -50,7 +52,7 @@ for (const size of SIZES) {
       await page.getByLabel("max_depth").fill("9");
       await page.getByLabel("max_entries").fill("80000");
       await expect(page.getByTestId("loosened-max_depth")).toBeVisible();
-      await page.getByLabel("max_depth").blur();
+      await page.getByRole("spinbutton", { name: "max_depth" }).blur();
       await shot(page, "issues-loosened-floor");
     });
 
