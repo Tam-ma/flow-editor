@@ -276,6 +276,8 @@ describe("a comparison", () => {
 describe("a flow whose steps have versions of their own", () => {
   const part = {
     ...toyVersions,
+    versionOf: (d: ToyFlow, id?: string) =>
+      id === undefined ? d.version : (d.steps.find((x) => x.id === id)?.with?.v as string),
     head: (d: ToyFlow, _c: unknown, id?: string) => {
       const s = d.steps.find((x) => x.id === id);
       if (id === undefined) return { version: d.version, needs: [] };

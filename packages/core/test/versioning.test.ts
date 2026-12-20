@@ -12,9 +12,12 @@ const base = () =>
 describe("contractOf", () => {
   it("lists inputs, outcomes, step ids and triggers", () => {
     const c = contractOf(base(), catalog);
-    expect(c.inputs).toEqual({ depth: { type: "integer", required: false } });
+    expect([...c.inputs]).toEqual([["depth", { type: "integer", required: false }]]);
     expect([...c.outcomes].sort()).toEqual(["changed", "failed", "unchanged"]);
-    expect(c.steps).toEqual({ scan: "action:repos.find", share: "action:repos.report" });
+    expect([...c.steps]).toEqual([
+      ["scan", "action:repos.find"],
+      ["share", "action:repos.report"],
+    ]);
     expect(c.triggers).toEqual(["person-request"]);
   });
 });

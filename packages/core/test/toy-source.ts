@@ -10,6 +10,7 @@ import {
   compareVersions,
   END,
   type FlowGraph,
+  neededVersion,
   nextVersion,
   parseVersion,
   type SourceVersions,
@@ -118,6 +119,12 @@ export const toyVersions: SourceVersions<ToyFlow> = {
     const at = versionFor(toyVersions, d, opts);
     if (!at) return null;
     const next = { ...cloneTracked(d), version: at.version, note: opts.note };
+    return { doc: next, raised: [`${d.id} ${at.version}`], ...at };
+  },
+  raise(d, opts) {
+    const at = neededVersion(toyVersions, d, opts);
+    if (!at) return null;
+    const next = { ...cloneTracked(d), version: at.version };
     return { doc: next, raised: [`${d.id} ${at.version}`], ...at };
   },
   nextVersion: (from: string, bump: Bump, taken: readonly string[]) =>

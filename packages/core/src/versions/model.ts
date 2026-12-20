@@ -10,10 +10,12 @@ import type { Bump } from "../semver.ts";
 /** Something a version needs of the product it runs on: an engine, or a gateway. */
 export interface Need {
   name: string;
-  /** The lowest that will do, without `>=`. */
-  least: string;
+  /** The lowest that will do, without `>=`; null when nobody can say. */
+  least: string | null;
   /** Whether the file says so; otherwise the source worked it out. */
   declared: boolean;
+  /** Why what the file says is not to be relied on, as a sentence without its full stop. */
+  doubt?: string;
 }
 
 /** What a file says of one of its versions. */
@@ -79,18 +81,26 @@ export interface VersionFile<Doc = unknown> {
   version: string;
   /** On the checkout's origin/main; null when nobody can say. */
   published: boolean | null;
-  /** Null when it cannot be read. */
+  /** Null when it cannot be read. Of a published version, what is published. */
   doc: Doc | null;
+  /** It is only on origin/main: the checkout has no file of it. */
+  away?: boolean;
+  /** The checkout's file has another content than the published one. */
+  differs?: boolean;
   /** The open text, which has no file of its own yet. */
   unsaved?: boolean;
 }
 
-export interface StampOptions<Doc> {
-  /** Every version there is. */
+/** What a version has to fit in with. */
+export interface AmongVersions<Doc> {
+  /** Every version there is, and the open texts of the flow that are not saved. */
   files: readonly VersionFile<Doc>[];
   catalog: ActionCatalog;
-  /** Versions that are taken though they have no file here. */
+  /** Versions that are taken though none of `files` has them. */
   taken?: readonly string[];
+}
+
+export interface StampOptions<Doc> extends AmongVersions<Doc> {
   note: string;
   /** Set for a rollback: the version whose content this is. */
   rollbackOf?: string;
@@ -104,6 +114,8 @@ export interface Stamped<Doc> {
   raised: string[];
   bump: Bump;
   reasons: string[];
+  /** What the source's version rules still refuse, for which a person has to choose. */
+  problems?: string[];
 }
 
 /** One release of the product that runs a source's flows. */
@@ -159,7 +171,7 @@ export interface SourceVersions<Doc = unknown> {
   /** The file, or a flow in it, piece by piece. */
   outline(doc: Doc, catalog: ActionCatalog, part?: string): Part[];
   calls(doc: Doc): FlowCall[];
-  /** The document with another range on one of its calls. */
+  /** The document with another range on one of its calls; throws when the call is not there. */
   withRange(doc: Doc, call: FlowCall, range: string): Doc;
   /** The next version after `from` for a bump, above every one in `taken`; null when there is none. */
   nextVersion(from: string, bump: Bump, taken: readonly string[]): string | null;
@@ -168,6 +180,16 @@ export interface SourceVersions<Doc = unknown> {
    * keeps it. Null when the newest version has that content already.
    */
   stamp(content: Doc, options: StampOptions<Doc>): Stamped<Doc> | null;
+  /**
+   * `doc`, a version that may still change, with the smallest versions that are enough; null when
+   * it has them. Its own file is not among `files`.
+   */
+  raise(doc: Doc, options: AmongVersions<Doc>): Stamped<Doc> | null;
+  /**
+   * For a file whose flows call each other: `doc`, a version that may still change, after an edit
+   * of one of its calls, with the versions and notes that its flows have to have for it.
+   */
+  amend?(doc: Doc, options: StampOptions<Doc>): Stamped<Doc>;
   /** `doc` with one of its flows as `from` has it. */
   withPart?(doc: Doc, from: Doc, part: string): Doc;
   /** The releases of the product, when it gives any data. */

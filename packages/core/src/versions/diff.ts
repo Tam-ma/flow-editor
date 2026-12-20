@@ -1,7 +1,7 @@
 /** Two versions of a file, or of a flow in it, compared. */
 import type { ActionCatalog } from "../model.ts";
 import type { Bump } from "../semver.ts";
-import { type Change, compareParts, samePart } from "./compare.ts";
+import { type Change, compareParts, numbered, samePart } from "./compare.ts";
 import {
   diffGraphs,
   type GraphDiff,
@@ -23,6 +23,11 @@ export interface DiffOptions {
   part?: string;
   /** The two texts, to tell a change of formatting from none. */
   texts?: readonly [before: string, after: string];
+}
+
+export interface FileDiffOptions<Doc> extends DiffOptions {
+  /** The versions before the older of the two, oldest first (see `earlierDocs`). */
+  earlier?: readonly Doc[];
 }
 
 export interface VersionDiff {
@@ -91,19 +96,41 @@ function judge(changes: readonly Change[], findings: readonly BumpFinding[]): Ch
   return [...out, ...alone];
 }
 
+type Places = ReadonlyMap<string, number>;
+
+const placesOf = (nodes: readonly { id: string }[]): Places => {
+  const out = new Map<string, number>();
+  nodes.forEach(({ id }, i) => {
+    if (!out.has(id)) out.set(id, i + 1);
+  });
+  return out;
+};
+
+/** Where a step went; by a step it passed when its own place is the same number. */
+function movedWords(id: string, was: Places, now: Places): string {
+  const [from, to] = [was.get(id) as number, now.get(id) as number];
+  if (from !== to) return ` from place ${from} to place ${to}`;
+  const passed = [...now.keys()].findLast((x) => {
+    const [a, b] = [was.get(x), now.get(x) as number];
+    return a !== undefined && a > from && b < to;
+  });
+  if (passed !== undefined) return `: it came before ${passed}, and comes after it`;
+  return ` to another place among the others`;
+}
+
 function flowDiff<Doc>(
   versions: SourceVersions<Doc>,
   before: Doc,
   after: Doc,
   catalog: ActionCatalog,
   part: string | undefined,
-): { changes: Change[]; graph: GraphDiff; findings: BumpFinding[] } {
+): { changes: Change[]; graph: GraphDiff } {
   const [a, b] = [versions.graph(before, catalog, part), versions.graph(after, catalog, part)];
   const graph = diffGraphs(a, b);
   const { numbers } = versions;
   const [was, now] = [
-    versions.outline(before, catalog, part),
-    versions.outline(after, catalog, part),
+    numbered(versions.outline(before, catalog, part)),
+    numbered(versions.outline(after, catalog, part)),
   ];
   const changes = compareParts(was, now, { numbers });
   for (const c of changes) {
@@ -111,9 +138,9 @@ function flowDiff<Doc>(
       graph.steps.set(c.step, "changed");
     }
   }
-  const at = (ids: readonly { id: string }[], id: string) => ids.findIndex((n) => n.id === id) + 1;
+  const places = [placesOf(a.nodes), placesOf(b.nodes)] as const;
   for (const id of graph.moved) {
-    const text = `Step ${id} moved from place ${at(a.nodes, id)} to place ${at(b.nodes, id)}`;
+    const text = `Step ${id} moved${movedWords(id, ...places)}`;
     changes.push({ ...own("step", "moved", `step:${id}/place`, text), step: id });
   }
   const keys = routeKeys(graph.graph.edges);
@@ -132,65 +159,63 @@ function flowDiff<Doc>(
   }
   // What the graph does not show of a step's routes, such as one that says what is so anyway.
   const told = new Set(changes.map((c) => c.step));
+  const olds = new Map(was.map((p) => [p.key, p]));
   for (const p of now) {
-    const old = was.find((x) => x.key === p.key);
+    const old = olds.get(p.key);
     if (p.step === undefined || !old || told.has(p.step) || samePart(old, p, numbers)) continue;
     const text = `${p.label}: its routes are written another way`;
     changes.push({ ...own("route", "changed", `route:${p.step}/written`, text), step: p.step });
     told.add(p.step);
   }
-  return { changes, graph, findings: versions.findings(before, after, catalog, part) };
+  return { changes, graph };
 }
 
 export function diffVersions<Doc>(
   versions: SourceVersions<Doc>,
   before: Doc,
   after: Doc,
-  options: DiffOptions,
+  options: FileDiffOptions<Doc>,
 ): VersionDiff {
-  const { catalog, part, texts } = options;
-  const parts = (doc: Doc) => versions.parts?.(doc) ?? [];
-  const missing = (doc: Doc, id: string) => !parts(doc).includes(id);
+  const { catalog, part, texts, earlier } = options;
+  const parts = [before, after].map((doc) => new Set(versions.parts?.(doc) ?? []));
+  const [inBefore, inAfter] = parts as [Set<string>, Set<string>];
   const whole = (id: string, kind: "added" | "removed"): Change => ({
     ...own("part", kind, `part:${id}`, `${id} was ${kind}`),
     part: id,
   });
-  const findings = versions.findings(before, after, catalog, part);
+  const findingsOf = (id: string | undefined) =>
+    versions.findings(before, after, catalog, id, earlier);
+  const findings = findingsOf(part);
+  /** A flow that came or went: what the rules say of it is about that. */
+  const comeOrGone = (id: string, found: readonly BumpFinding[]) =>
+    judge(
+      [whole(id, inAfter.has(id) ? "added" : "removed")],
+      found.map((f) => ({ ...f, at: `part:${id}` })),
+    );
   let changes: Change[];
   let graph: GraphDiff | null = null;
-  if (part !== undefined && (missing(before, part) || missing(after, part))) {
-    changes =
-      missing(before, part) && missing(after, part)
-        ? []
-        : [whole(part, missing(before, part) ? "added" : "removed")];
-    changes = judge(
-      changes,
-      findings.map((f) => ({ ...f, at: `part:${part}` })),
-    );
+  if (part !== undefined && !(inBefore.has(part) && inAfter.has(part))) {
+    changes = inBefore.has(part) || inAfter.has(part) ? comeOrGone(part, findings) : [];
     graph = diffGraphs(versions.graph(before, catalog, part), versions.graph(after, catalog, part));
   } else if (part === undefined && versions.parts) {
-    const ids = new Set([...parts(after), ...parts(before)]);
+    const ids = new Set([...inAfter, ...inBefore]);
     changes = judge(
       compareParts(versions.outline(before, catalog), versions.outline(after, catalog), versions),
       [],
     );
     for (const id of ids) {
-      if (missing(before, id) || missing(after, id)) {
-        const c = whole(id, missing(before, id) ? "added" : "removed");
-        changes.push(
-          ...judge(
-            [c],
-            findings.filter((f) => f.at === c.key),
-          ),
-        );
+      if (!inBefore.has(id) || !inAfter.has(id)) {
+        changes.push(...comeOrGone(id, findingsOf(id)));
         continue;
       }
+      // Most flows of a file are the same in two versions of it.
+      if (versions.content(before, id) === versions.content(after, id)) continue;
       const d = flowDiff(versions, before, after, catalog, id);
-      changes.push(...judge(d.changes, d.findings).map((c) => ({ ...c, part: id })));
+      changes.push(...judge(d.changes, findingsOf(id)).map((c) => ({ ...c, part: id })));
     }
   } else {
     const d = flowDiff(versions, before, after, catalog, part);
-    changes = judge(d.changes, d.findings);
+    changes = judge(d.changes, findings);
     graph = d.graph;
   }
   if (!changes.length && versions.content(before, part) !== versions.content(after, part)) {
@@ -198,8 +223,9 @@ export function diffVersions<Doc>(
       own("flow", "changed", "flow", "Something else in the definition changed: see the text"),
     );
   }
+  // Each against the other: a note made of its flows' leaves out those that are the same.
   const stamps = stampsOf(
-    versions.head(before, catalog, part),
+    versions.head(before, catalog, part, after),
     versions.head(after, catalog, part, before),
   );
   const quiet = !changes.length && !stamps.length;

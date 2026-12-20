@@ -1,52 +1,61 @@
 /** Making the next version of a file: a rollback, or any content that becomes one. */
 import type { ActionCatalog } from "../model.ts";
 import type { Bump } from "../semver.ts";
+import { bumpTaken } from "./history.ts";
 import {
+  type AmongVersions,
+  bumpCovers,
   largerBump,
   newestFile,
   type SourceVersions,
   type Stamped,
-  type StampOptions,
   type VersionFile,
   verdictOf,
 } from "./model.ts";
 
-interface Step {
+/** A version, and how far it had to go from the one it is counted from. */
+export interface VersionStep {
   version: string;
   bump: Bump;
   reasons: string[];
 }
 
+type Rules<Doc> = Pick<SourceVersions<Doc>, "reads" | "compare" | "findings" | "nextVersion">;
+
+/** The content of the readable files before a version. */
+const docsBefore = <Doc>(versions: Rules<Doc>, files: readonly VersionFile<Doc>[], v: string) =>
+  files
+    .filter((f) => versions.reads(f.version) && versions.compare(f.version, v) < 0)
+    .sort((a, b) => versions.compare(a.version, b.version))
+    .flatMap((f) => (f.doc === null ? [] : [f.doc]));
+
 /**
- * The version `content` takes: above every one there is, and as far as it has to be both from the
- * newest version and from the newest published one, which a draft in between does not stand for.
- * Null when the newest version has that content already.
+ * The version `content` takes: above every one there is, and as far as it has to be from the
+ * newest version, from the newest published one, which a draft in between does not stand for, and
+ * from what is open and not saved. Null when the newest version has that content already.
  */
 export function versionFor<Doc>(
-  versions: Pick<SourceVersions<Doc>, "reads" | "compare" | "findings" | "nextVersion">,
+  versions: Rules<Doc>,
   content: Doc,
-  options: Omit<StampOptions<Doc>, "note">,
-): Step | null {
+  options: AmongVersions<Doc>,
+): VersionStep | null {
   const { files, catalog } = options;
   const saved = files.filter((f) => !f.unsaved);
-  const taken = [...saved.map((f) => f.version), ...(options.taken ?? [])];
+  const taken = [...files.map((f) => f.version), ...(options.taken ?? [])];
   const newest = newestFile(versions, saved, (f) => f.doc !== null);
   const published = newestFile(versions, saved, (f) => f.doc !== null && f.published === true);
+  const open = newestFile(versions, files, (f) => f.doc !== null && f.unsaved === true);
   if (!newest) throw new Error("there is no version here to count from");
-  let best: Step | null = null;
-  for (const base of new Set([newest, published ?? newest])) {
-    const earlier = saved
-      .filter(
-        (f) =>
-          f.doc !== null &&
-          versions.reads(f.version) &&
-          versions.compare(f.version, base.version) < 0,
-      )
-      .map((f) => f.doc as Doc);
+  let best: VersionStep | null = null;
+  for (const base of new Set([newest, published ?? newest, open ?? newest])) {
+    const earlier = docsBefore(versions, saved, base.version);
     // For a draft over the base, the base itself is an earlier version too.
     const all = base === newest ? earlier : [...earlier, base.doc as Doc];
     const need = verdictOf(versions.findings(base.doc as Doc, content, catalog, undefined, all));
-    if (base === newest && need.bump === "none") return null;
+    if (need.bump === "none" && base === newest) return null;
+    if (need.bump === "none" && base === open && !saved.some((f) => f.version === base.version)) {
+      throw new Error(`${base.version}, which is open and not saved, has that already`);
+    }
     const version = versions.nextVersion(base.version, need.bump, taken);
     if (version === null) throw new Error(`there is no version after ${base.version}`);
     if (!best || versions.compare(version, best.version) > 0) {
@@ -55,6 +64,73 @@ export function versionFor<Doc>(
     }
   }
   return best;
+}
+
+/**
+ * The smallest version `doc`, which may still change, can be saved as: above every published one,
+ * and as far as it has to be from that and from the version before it. Null when the one it has
+ * is enough, or when there is none to count from. Open texts that are not
+ * saved only take their versions.
+ */
+export function neededVersion<Doc>(
+  versions: Rules<Doc> & Pick<SourceVersions<Doc>, "versionOf">,
+  doc: Doc,
+  options: AmongVersions<Doc>,
+): VersionStep | null {
+  const { files, catalog } = options;
+  const saved = files.filter((f) => !f.unsaved);
+  const taken = new Set([...files.map((f) => f.version), ...(options.taken ?? [])]);
+  const top = newestFile(versions, saved, (f) => f.published === true);
+  const measured = new Map<VersionFile<Doc>, { bump: Bump; reasons: string[] }>();
+  const needFrom = (base: VersionFile<Doc>) => {
+    const known = measured.get(base);
+    if (known) return known;
+    const need =
+      base.doc === null
+        ? { bump: "none" as const, reasons: [] }
+        : verdictOf(
+            versions.findings(
+              base.doc,
+              doc,
+              catalog,
+              undefined,
+              docsBefore(versions, saved, base.version),
+            ),
+          );
+    measured.set(base, need);
+    return need;
+  };
+  const before = (v: string) =>
+    newestFile(versions, saved, (f) => versions.compare(f.version, v) < 0);
+  /** The version that `v` is not far enough from. */
+  const short = (v: string) =>
+    [top, before(v)].find(
+      (base) =>
+        base !== undefined &&
+        (versions.compare(v, base.version) <= 0 ||
+          !bumpCovers(bumpTaken(base.version, v), needFrom(base).bump)),
+    );
+  const now = versions.versionOf(doc);
+  const reads = now !== undefined && versions.reads(now);
+  if (reads && !taken.has(now) && !short(now)) return null;
+
+  let version = now;
+  let why: { bump: Bump; reasons: string[] } = { bump: "none", reasons: [] };
+  const from = reads ? short(now) : (top ?? newestFile(versions, saved));
+  if (from) {
+    why = needFrom(from);
+    version = versions.nextVersion(from.version, why.bump, []) ?? undefined;
+  } else if (!reads) return null;
+  for (;;) {
+    if (version === undefined) throw new Error(`there is no version after ${from?.version ?? now}`);
+    const base = short(version);
+    if (!base && !taken.has(version)) return { ...why, version };
+    if (base) {
+      const need = needFrom(base);
+      if (largerBump(why.bump, need.bump) !== why.bump) why = need;
+      version = versions.nextVersion(base.version, need.bump, []) ?? undefined;
+    } else version = versions.nextVersion(version, "patch", []) ?? undefined;
+  }
 }
 
 export interface RollbackOptions {
@@ -99,7 +175,7 @@ export function rollback<Doc>(
   const next = same
     ? null
     : versions.stamp(content, {
-        files: saved,
+        files,
         catalog,
         note: options.note ?? `Goes back to ${to}`,
         rollbackOf: to,

@@ -13,10 +13,16 @@ export interface HistoryRow {
   version: string;
   /** Null when nobody can say. */
   published: boolean | null;
-  /** `missing`: on origin/main, but not in this checkout. `unreadable`: there, and not JSON. */
-  state: "here" | "unreadable" | "missing";
+  /** Whether its content can be read. */
+  state: "here" | "unreadable";
   /** The open text, not the file. */
   unsaved?: boolean;
+  /** It is only on origin/main, not in this checkout. */
+  away?: boolean;
+  /** The checkout's file has another content than the published one, which this row is about. */
+  differs?: boolean;
+  /** The file that has this version with other content: the two cannot both keep it. */
+  reused?: string;
   note?: string;
   needs?: Need[];
   rollbackOf?: string;
@@ -36,8 +42,6 @@ export interface HistoryOptions {
   catalog: ActionCatalog;
   /** One flow of the file, by id. */
   part?: string;
-  /** Versions on origin/main that the checkout does not have. */
-  ahead?: readonly string[];
 }
 
 /** How far a version's number is from an earlier one's. */
@@ -53,55 +57,92 @@ interface Group<Doc> {
   files: VersionFile<Doc>[];
   row: HistoryRow;
   doc: Doc | null;
+  /** What it has, to tell two contents under one version apart. */
+  content: string | null;
 }
 
 const anyPublished = (files: readonly { published: boolean | null }[]) =>
   files.some((f) => f.published) ? true : files.some((f) => f.published === null) ? null : false;
+
+/** Orders versions, with those that cannot be read before all others. */
+const orderOf =
+  (versions: Pick<SourceVersions, "reads" | "compare">) =>
+  (a: string, b: string): number => {
+    const [ra, rb] = [versions.reads(a), versions.reads(b)];
+    return ra && rb ? versions.compare(a, b) : ra ? 1 : rb ? -1 : a < b ? -1 : a > b ? 1 : 0;
+  };
+
+/**
+ * What there was before `version` of a file, or of a flow in it, oldest first: what a comparison
+ * from that version is measured with, so that it says what the history says.
+ */
+export function earlierDocs<Doc>(
+  versions: SourceVersions<Doc>,
+  files: readonly VersionFile<Doc>[],
+  version: string,
+  { part }: HistoryOptions,
+): Doc[] {
+  if (!versions.reads(version)) return [];
+  const order = orderOf(versions);
+  return [...files]
+    .sort((a, b) => order(a.version, b.version))
+    .flatMap((f) => {
+      if (f.doc === null || f.unsaved) return [];
+      const own = part === undefined ? f.version : versions.versionOf(f.doc, part);
+      return own !== undefined && versions.reads(own) && order(own, version) < 0 ? [f.doc] : [];
+    });
+}
 
 export function historyOf<Doc>(
   versions: SourceVersions<Doc>,
   files: readonly VersionFile<Doc>[],
   options: HistoryOptions,
 ): HistoryRow[] {
-  const { catalog, part, ahead = [] } = options;
-  const order = (a: string, b: string) => {
-    const [ra, rb] = [versions.reads(a), versions.reads(b)];
-    return ra && rb ? versions.compare(a, b) : ra ? 1 : rb ? -1 : a < b ? -1 : a > b ? 1 : 0;
-  };
+  const { catalog, part } = options;
+  const order = orderOf(versions);
   const groups: Group<Doc>[] = [];
   const open: Group<Doc>[] = [];
+  const byVersion = new Map<string, Group<Doc>[]>();
   for (const file of [...files].sort((a, b) => order(a.version, b.version))) {
-    const head = file.doc === null ? null : versions.head(file.doc, catalog, part);
-    if (part !== undefined && !head) continue;
-    const version = part === undefined ? file.version : (head?.version ?? file.version);
-    const known = file.unsaved ? undefined : groups.find((g) => g.version === version);
+    const { doc } = file;
+    const version =
+      part === undefined || doc === null ? file.version : versions.versionOf(doc, part);
+    // A pack without the playbook. One that cannot be read may have it.
+    if (version === undefined && doc !== null && !versions.head(doc, catalog, part)) continue;
+    const name = version ?? file.version;
+    const content = part === undefined || doc === null ? null : versions.content(doc, part);
+    const there = file.unsaved ? [] : (byVersion.get(name) ?? []);
+    const known = there.find((g) => g.content === content && g.doc !== null && doc !== null);
     if (known) {
       known.files.push(file);
       continue;
     }
+    const first = there.find((g) => g.doc !== null);
     const row: HistoryRow = {
-      version,
+      version: name,
       published: file.published,
-      state: file.doc === null ? "unreadable" : "here",
+      state: doc === null ? "unreadable" : "here",
       files: [],
       ...(file.unsaved ? { unsaved: true } : {}),
+      ...(first && doc !== null ? { reused: first.files[0]?.version ?? name } : {}),
     };
-    (file.unsaved ? open : groups).push({ version, files: [file], row, doc: file.doc });
-  }
-  if (part === undefined) {
-    for (const version of ahead) {
-      if (groups.some((g) => g.version === version)) continue;
-      const row: HistoryRow = { version, published: true, state: "missing", files: [] };
-      groups.push({ version, files: [], row, doc: null });
+    const group = { version: name, files: [file], row, doc, content };
+    if (file.unsaved) open.push(group);
+    else {
+      groups.push(group);
+      byVersion.set(name, [...there, group]);
     }
   }
   groups.sort((a, b) => order(a.version, b.version));
 
-  const fill = (g: Group<Doc>, earlier: readonly Group<Doc>[]) => {
+  const docs = groups.flatMap((g) => (g.doc === null ? [] : [g.doc]));
+  const placeOf = new Map(docs.map((d, i) => [d, i]));
+  const fill = (g: Group<Doc>, before: Group<Doc> | undefined) => {
     const { row } = g;
     row.files = g.files.filter((f) => !f.unsaved).map((f) => f.version);
-    if (g.files.length) row.published = anyPublished(g.files);
-    const before = earlier.at(-1);
+    row.published = anyPublished(g.files);
+    if (g.files.every((f) => f.away)) row.away = true;
+    if (g.files.some((f) => f.differs)) row.differs = true;
     if (g.doc !== null) {
       const head = versions.head(g.doc, catalog, part, before?.doc ?? undefined);
       if (head?.note !== undefined) row.note = head.note;
@@ -112,20 +153,22 @@ export function historyOf<Doc>(
     row.before = before.version;
     row.took = bumpTaken(before.version, g.version);
     if (g.doc === null || before.doc === null) return;
-    const docs = earlier.slice(0, -1).flatMap((x) => (x.doc === null ? [] : [x.doc]));
-    const { bump, reasons } = verdictOf(versions.findings(before.doc, g.doc, catalog, part, docs));
+    const earlier = docs.slice(0, placeOf.get(before.doc));
+    const { bump, reasons } = verdictOf(
+      versions.findings(before.doc, g.doc, catalog, part, earlier),
+    );
     row.needed = bump;
     row.reasons = reasons;
     row.enough = bumpCovers(row.took, bump);
   };
   groups.forEach((g, i) => {
-    fill(g, groups.slice(0, i));
+    fill(g, groups[i - 1]);
   });
   for (const g of open) {
-    const known = versions.reads(g.version);
+    const known = versions.reads(g.version) && g.doc !== null;
     fill(
       g,
-      groups.filter((x) => !known || order(x.version, g.version) < 0),
+      groups.findLast((x) => !known || order(x.version, g.version) < 0),
     );
   }
   return [...open, ...groups.reverse()].map((g) => g.row);

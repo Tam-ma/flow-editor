@@ -175,6 +175,19 @@ function compareLists(
   if (was.filter((n) => now.includes(n)).some((n, i) => n !== common[i])) reordered();
 }
 
+/**
+ * An outline in which each part has a key of its own. Two steps with one id, which a text can have
+ * until its author sees to it, are told apart by their order.
+ */
+export function numbered(parts: readonly Part[]): Part[] {
+  const seen = new Map<string, number>();
+  return parts.map((p) => {
+    const nth = (seen.get(p.key) ?? 0) + 1;
+    seen.set(p.key, nth);
+    return nth === 1 ? p : { ...p, key: `${p.key}#${nth}`, label: `${p.label} (${nth})` };
+  });
+}
+
 /** The changes between two outlines: of the first one's parts in order, then what is new. */
 export function compareParts(
   before: readonly Part[],

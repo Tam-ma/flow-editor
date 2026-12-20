@@ -5,35 +5,37 @@ import { type BumpFinding, verdictOf } from "./versions/model.ts";
 
 /** What callers and runs depend on: a change here decides the size of a version bump. */
 export interface FlowContract {
-  inputs: Record<string, { type?: string; required: boolean }>;
+  inputs: ReadonlyMap<string, { type?: string; required: boolean }>;
   outcomes: Set<string>;
   /** Step id → what it is (`action:<id>`, `call:<flow>`, or the kind). */
-  steps: Record<string, string>;
+  steps: ReadonlyMap<string, string>;
   triggers: string[];
   /** Each trigger's rule, as stable JSON, when the source has rules. */
-  triggerRules: Record<string, string>;
+  triggerRules: ReadonlyMap<string, string>;
 }
 
 export function contractOf(g: FlowGraph, catalog: ActionCatalog): FlowContract {
-  const inputs: FlowContract["inputs"] = {};
-  for (const [name, p] of Object.entries(g.params)) {
-    inputs[name] = { ...(p.type ? { type: p.type } : {}), required: p.default === undefined };
-  }
-  const steps: Record<string, string> = {};
+  // Maps: a step or an input may be called `constructor`.
+  const inputs = Object.entries(g.params).map(
+    ([name, p]) =>
+      [name, { ...(p.type ? { type: p.type } : {}), required: p.default === undefined }] as const,
+  );
+  const steps = new Map<string, string>();
   for (const n of g.nodes) {
-    steps[n.id] =
+    const what =
       n.kind === "action"
         ? `action:${n.action ?? ""}`
         : n.kind === "call"
           ? `call:${n.callee ?? ""}`
           : n.kind;
+    steps.set(n.id, what);
   }
   return {
-    inputs,
+    inputs: new Map(inputs),
     outcomes: flowOutcomes(g, catalog),
     steps,
     triggers: [...g.triggers].sort(),
-    triggerRules: { ...(g.triggerRules ?? {}) },
+    triggerRules: new Map(Object.entries(g.triggerRules ?? {})),
   };
 }
 
@@ -73,8 +75,8 @@ export function bumpFindings(
   const out: BumpFinding[] = [];
   const need = (bump: BumpFinding["bump"], reason: string, where?: string) =>
     out.push({ bump, reason, ...(where === undefined ? {} : { at: where }) });
-  for (const [name, input] of Object.entries(a.inputs)) {
-    const now = b.inputs[name];
+  for (const [name, input] of a.inputs) {
+    const now = b.inputs.get(name);
     const where = at.input(name);
     if (!now) need("major", `input ${name} was removed`, where);
     else if (now.type !== input.type) {
@@ -89,24 +91,24 @@ export function bumpFindings(
       need("minor", `input ${name} is now optional`, `${where}/default`);
     }
   }
-  for (const [name, input] of Object.entries(b.inputs)) {
-    if (a.inputs[name]) continue;
+  for (const [name, input] of b.inputs) {
+    if (a.inputs.has(name)) continue;
     if (input.required) need("major", `required input ${name} was added`, at.input(name));
     else need("minor", `optional input ${name} was added`, at.input(name));
   }
   for (const o of a.outcomes) if (!b.outcomes.has(o)) need("major", `outcome ${o} was removed`);
   for (const o of b.outcomes) if (!a.outcomes.has(o)) need("minor", `outcome ${o} was added`);
   const nodeOf = (g: FlowGraph, id: string) => g.nodes.findLast((n) => n.id === id) as FlowNode;
-  for (const [id, what] of Object.entries(a.steps)) {
-    const now = b.steps[id];
+  for (const [id, what] of a.steps) {
+    const now = b.steps.get(id);
     if (now === undefined) need("major", `step ${id} was removed or renamed`, `step:${id}`);
     else if (now !== what) {
       const where = at.step(id, nodeOf(before, id), nodeOf(after, id));
       need("major", `step ${id} changed from ${what} to ${now}`, where);
     }
   }
-  for (const id of Object.keys(b.steps)) {
-    if (!(id in a.steps)) need("minor", `step ${id} was added`, `step:${id}`);
+  for (const id of b.steps.keys()) {
+    if (!a.steps.has(id)) need("minor", `step ${id} was added`, `step:${id}`);
   }
   for (const t of a.triggers) {
     if (!b.triggers.includes(t)) need("major", `trigger ${t} was removed`, at.trigger(t));
@@ -115,8 +117,8 @@ export function bumpFindings(
     if (!a.triggers.includes(t)) need("minor", `trigger ${t} was added`, at.trigger(t));
   }
   for (const t of a.triggers) {
-    const was = a.triggerRules[t];
-    const now = b.triggerRules[t];
+    const was = a.triggerRules.get(t);
+    const now = b.triggerRules.get(t);
     if (b.triggers.includes(t) && was !== undefined && now !== undefined && was !== now) {
       need("major", `trigger ${t}'s rule changed`, at.trigger(t));
     }
@@ -248,7 +250,7 @@ export function requiredEngine(
   let version: number | null = null;
   let because: string[] = [];
   for (const feature of featuresOf(g)) {
-    const v = table[feature];
+    const v = Object.hasOwn(table, feature) ? table[feature] : undefined;
     if (v === undefined) continue;
     if (version === null || v > version) {
       version = v;

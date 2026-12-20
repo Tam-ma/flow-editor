@@ -14,8 +14,7 @@ const files = [
   file(toy("x", "1.1.0", [step("a"), step("b")], { note: "More", engine: 2 })),
   file(toy("x", "3.0.0", [step("a"), step("b")], { title: "T" }), false),
 ];
-const history = (f: readonly VersionFile<ToyFlow>[], ahead: string[] = []) =>
-  historyOf(toyVersions, f, { catalog, ahead });
+const history = (f: readonly VersionFile<ToyFlow>[]) => historyOf(toyVersions, f, { catalog });
 
 describe("the history of a flow", () => {
   it("has every version, newest first, with its note and what it needs", () => {
@@ -51,11 +50,6 @@ describe("the history of a flow", () => {
     expect(h[0]).not.toHaveProperty("needed");
   });
 
-  it("lists a published version the checkout does not have", () => {
-    const h = history(files.slice(0, 2), ["1.2.0"]);
-    expect(h[0]).toMatchObject({ version: "1.2.0", published: true, state: "missing" });
-  });
-
   it("puts the open text on top, as what it would be", () => {
     const open = file(toy("x", "1.1.0", [step("b")]), null);
     const h = history([...files.slice(0, 2), { ...open, unsaved: true }]);
@@ -76,6 +70,9 @@ describe("the history of a flow inside a file", () => {
           ? { version: String(s.with?.v), needs: [] }
           : null;
     },
+    versionOf: (d: ToyFlow, id?: string) =>
+      id === undefined ? d.version : (d.steps.find((x) => x.id === id)?.with?.v as string),
+    content: (d: ToyFlow, id?: string) => JSON.stringify(d.steps.find((x) => x.id === id)),
     findings: () => [{ bump: "patch" as const, reason: "changed" }],
   };
   const pack = (version: string, v: Record<string, string>, published = true) =>
