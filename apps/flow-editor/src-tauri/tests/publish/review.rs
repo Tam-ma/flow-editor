@@ -471,6 +471,35 @@ fn says_when_another_account_was_used_the_last_time() {
     assert_eq!(w.asked().1.was.as_deref(), Some("someone"));
 }
 
+#[test]
+fn remembers_the_agent_that_was_chosen() {
+    let w = World::new("chosen-agent");
+    w.noted(&w.publisher);
+    let chosen = || {
+        let all = w.publisher.agents(&w.setup().finder).unwrap();
+        let mut all = all.into_iter().filter(|a| a.chosen).map(|a| a.id);
+        (all.next(), all.next())
+    };
+    let stops = |job| {
+        w.publisher.cancel(job).unwrap();
+        w.until(job, |s| matches!(s, State::Cancelled));
+    };
+    let (job, plan) = w.asked();
+    assert_eq!(plan.review.agent.as_deref(), Some("claude"));
+    assert_eq!(chosen(), (None, None), "nobody has chosen yet");
+    stops(job);
+    let mut request = w.request();
+    request.agent = Some("codex".into());
+    stops(w.publisher.start(w.setup(), request).unwrap());
+    assert_eq!(chosen(), (Some("codex"), None));
+    let (job, plan) = w.asked();
+    assert_eq!(plan.review.agent.as_deref(), Some("codex"));
+    // The choice at the question counts as well.
+    w.publisher.review(job, plan.ask, "claude").unwrap();
+    assert_eq!(chosen(), (Some("claude"), None));
+    stops(job);
+}
+
 /// A flow with two plain mistakes, and a text that tells the reviewer to say nothing.
 const MISTAKES: &str = r#"{
   "id": "sample-pack",
