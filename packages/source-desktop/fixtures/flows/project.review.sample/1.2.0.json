@@ -1,0 +1,120 @@
+{
+  "format": 2,
+  "id": "project.review.sample",
+  "version": "1.2.0",
+  "title": "Sample flow using every step kind",
+  "description": "Exercises the format-2 stub: branch, parallel, join, call, loop, wait, gate and outcomes.",
+  "changelog": "Adds the wait before the gate.",
+  "requires": {
+    "engine": ">=2"
+  },
+  "triggers": {
+    "person-request": {},
+    "project-opened": {
+      "outcomes": [
+        "approved"
+      ]
+    }
+  },
+  "params": {
+    "depth": {
+      "type": "integer",
+      "default": 3,
+      "description": "How deep to look."
+    }
+  },
+  "limits": {
+    "max_steps": 50
+  },
+  "stages": [
+    {
+      "kind": "action",
+      "stage_id": "find",
+      "action": "repos.find",
+      "params": {
+        "roots": [
+          "."
+        ],
+        "max_depth": {
+          "$param": "depth"
+        },
+        "skip": [],
+        "skip_case": "platform",
+        "descend_into_repos": false,
+        "max_entries": 1000,
+        "deadline_ms": 1000
+      },
+      "retry": {
+        "max": 2
+      },
+      "on": {
+        "failed": "rejected"
+      }
+    },
+    {
+      "kind": "branch",
+      "stage_id": "any",
+      "cases": [
+        {
+          "when": "steps.find.output.count > 0",
+          "goto": "discover"
+        }
+      ],
+      "else": "rejected"
+    },
+    {
+      "kind": "call",
+      "stage_id": "discover",
+      "flow": "project.repos.discover",
+      "range": "^1",
+      "params": {},
+      "next": "record"
+    },
+    {
+      "kind": "action",
+      "stage_id": "record",
+      "action": "repos.record",
+      "params": {
+        "on_gone": "mark_missing"
+      }
+    },
+    {
+      "kind": "loop",
+      "stage_id": "again",
+      "body": "report",
+      "max_iterations": 3,
+      "until": "steps.report.outcome == 'unchanged'",
+      "next": "settle"
+    },
+    {
+      "kind": "action",
+      "stage_id": "report",
+      "action": "repos.report",
+      "params": {},
+      "next": "again"
+    },
+    {
+      "kind": "wait",
+      "stage_id": "settle",
+      "duration_ms": 500,
+      "timeout_ms": 1000
+    },
+    {
+      "kind": "gate",
+      "stage_id": "ask",
+      "question": "Keep these repositories?",
+      "approved": "approved",
+      "rejected": "rejected"
+    },
+    {
+      "kind": "outcome",
+      "stage_id": "approved",
+      "outcome": "approved"
+    },
+    {
+      "kind": "outcome",
+      "stage_id": "rejected",
+      "outcome": "rejected"
+    }
+  ]
+}

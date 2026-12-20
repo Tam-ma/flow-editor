@@ -1,0 +1,173 @@
+{
+  "source": "desktop",
+  "origin": "stub",
+  "version": "stub-947-shepherd-2026-12-20",
+  "note": "STUB until tamma-desktop #962 W0 generates crates/tamma-workflows/flows/flow-catalog.v1.json. Actions, levels, floors and outcomes confirmed by the Desktop coordinator from #947 (2026-12-20). Flow floors and engine features above 1 are assumptions for the format-2 stub; format 2 lands in #962 waves.",
+  "actions": [
+    {
+      "id": "repos.find",
+      "title": "Look for the project's repositories",
+      "level": 0,
+      "mutating": false,
+      "matrix_action": "project.repos.find",
+      "inputs": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "roots",
+          "max_depth",
+          "skip",
+          "skip_case",
+          "descend_into_repos",
+          "max_entries",
+          "deadline_ms"
+        ],
+        "properties": {
+          "roots": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "max_depth": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "skip": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "skip_case": {
+            "enum": [
+              "platform",
+              "sensitive",
+              "insensitive"
+            ]
+          },
+          "descend_into_repos": {
+            "type": "boolean"
+          },
+          "max_entries": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "deadline_ms": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "outcomes": [
+        "found",
+        "failed"
+      ],
+      "floors": [
+        {
+          "param": "max_depth",
+          "max": 6,
+          "note": "tamma-git repos.rs FLOORS.depth"
+        },
+        {
+          "param": "max_entries",
+          "max": 50000,
+          "note": "tamma-git repos.rs FLOORS.entries"
+        },
+        {
+          "param": "deadline_ms",
+          "max": 10000,
+          "note": "tamma-git repos.rs FLOORS.deadline_ms"
+        }
+      ]
+    },
+    {
+      "id": "repos.record",
+      "title": "Record the project's repositories?",
+      "level": 0,
+      "mutating": true,
+      "matrix_action": "project.repos.record",
+      "inputs": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "on_gone"
+        ],
+        "properties": {
+          "on_gone": {
+            "enum": [
+              "mark_missing",
+              "forget"
+            ]
+          }
+        }
+      },
+      "outcomes": [
+        "recorded",
+        "skipped",
+        "failed"
+      ],
+      "floors": []
+    },
+    {
+      "id": "repos.report",
+      "title": "Report the project's repositories",
+      "level": 0,
+      "mutating": false,
+      "matrix_action": "project.repos.find",
+      "inputs": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "outcomes": [
+        "changed",
+        "unchanged",
+        "limited",
+        "failed"
+      ],
+      "floors": []
+    }
+  ],
+  "flowFloors": [
+    {
+      "param": "max_steps",
+      "max": 200,
+      "note": "assumed; confirm with #962"
+    },
+    {
+      "param": "deadline_ms",
+      "max": 600000,
+      "note": "assumed; confirm with #962"
+    },
+    {
+      "param": "max_iterations",
+      "max": 20,
+      "note": "assumed; confirm with #962"
+    }
+  ],
+  "engine": {
+    "baseline": 1,
+    "current": 2,
+    "note": "Engine API version is an integer (ENGINE_API_VERSION, owner ruling). 1 = #947. Kinds at 2 stand for the #962 waves (when: W2, loop: W3, call: W5, wait/gate: W6) and are assumptions until W0. No local flow needs parallel/join, so Desktop lists neither.",
+    "features": {
+      "kind:action": 1,
+      "action:repos.find": 1,
+      "action:repos.record": 1,
+      "action:repos.report": 1,
+      "kind:branch": 2,
+      "kind:loop": 2,
+      "kind:call": 2,
+      "kind:wait": 2,
+      "kind:gate": 2,
+      "kind:outcome": 2,
+      "field:retry": 2,
+      "field:role": 2,
+      "field:params": 2,
+      "field:limits": 2,
+      "format:2": 2,
+      "field:on": 2,
+      "field:next": 2
+    }
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "name": "flow-editor",
+  "private": true,
+  "description": "Owner tool to edit and test Tamma flows: Desktop local flows, Lite playbooks and Brain (Elsa) workflows",
+  "packageManager": "pnpm@10.18.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "lint": "biome check .",
+    "format": "biome format --write .",
+    "validate": "tsx packages/cli/src/main.ts validate"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.11",
+    "@types/node": "^24.0.0",
+    "tsx": "4.23.16",
+    "typescript": "7.1.2",
+    "vitest": "5.1.2"
+  }
+}

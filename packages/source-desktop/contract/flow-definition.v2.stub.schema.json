@@ -1,0 +1,552 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Tam-ma/flow-editor/contract/desktop/flow-definition.v2.stub.schema.json",
+  "title": "Tamma Desktop flow definition, format 2 (STUB until tamma-desktop #962 publishes the real schema)",
+  "description": "A superset of shared-flow format 1 (#947): adds branches, parallel and join, sub-flow calls with a pinned range, bounded loops, waits, gates, retries, explicit outcomes, flow parameters with defaults and tighten-only limits. Versions are semver. Steps run in list order unless a step routes elsewhere; the target \"end\" ends the flow.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "id",
+    "version",
+    "title",
+    "description",
+    "triggers",
+    "stages"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "format": {
+      "const": 2
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+$"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1
+    },
+    "requires": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "engine": {
+          "type": "string",
+          "pattern": "^>=[1-9][0-9]*$",
+          "description": "The lowest engine API version this flow runs on, as >=N."
+        }
+      }
+    },
+    "changelog": {
+      "type": "string",
+      "description": "What changed in this version. Required on publish."
+    },
+    "triggers": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "pattern": "^[a-z][a-z-]*$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "skip_if_completed_within_secs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "outcomes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "uniqueItems": true
+          }
+        }
+      }
+    },
+    "params": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9_]*$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "enum": [
+              "string",
+              "integer",
+              "number",
+              "boolean",
+              "array",
+              "object"
+            ]
+          },
+          "default": {},
+          "description": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "number",
+        "minimum": 0
+      }
+    },
+    "stages": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/stage"
+      }
+    }
+  },
+  "$defs": {
+    "stageId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]*$",
+      "not": {
+        "const": "end"
+      },
+      "description": "A step id; end is reserved for the route that ends the flow."
+    },
+    "target": {
+      "type": "string",
+      "pattern": "^([a-z][a-z0-9_-]*|end)$"
+    },
+    "routes": {
+      "type": "object",
+      "propertyNames": {
+        "minLength": 1
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/target"
+      }
+    },
+    "retry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "max"
+      ],
+      "properties": {
+        "max": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "backoff_ms": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "stage": {
+      "type": "object",
+      "required": [
+        "kind",
+        "stage_id"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "action",
+            "branch",
+            "parallel",
+            "join",
+            "call",
+            "loop",
+            "wait",
+            "gate",
+            "outcome"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "action"
+              }
+            }
+          },
+          "then": {
+            "additionalProperties": false,
+            "required": [
+              "action",
+              "params"
+            ],
+            "properties": {
+              "kind": {
+                "const": "action"
+              },
+              "stage_id": {
+                "$ref": "#/$defs/stageId"
+              },
+              "title": {
+                "type": "string"
+              },
+              "action": {
+                "type": "string",
+                "pattern": "^[a-z]+(\\.[a-z_]+)+$"
+              },
+              "role": {
+                "type": "string"
+              },
+              "params": {
+                "type": "object"
+              },
+              "retry": {
+                "$ref": "#/$defs/retry"
+              },
+              "on": {
+                "$ref": "#/$defs/routes"
+              },
+              "next": {
+                "$ref": "#/$defs/target"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "branch"
+              }
+            }
+          },
+          "then": {
+            "additionalProperties": false,
+            "required": [
+              "cases",
+              "else"
+            ],
+            "properties": {
+              "kind": {
+                "const": "branch"
+              },
+              "stage_id": {
+                "$ref": "#/$defs/stageId"
+              },
+              "title": {
+                "type": "string"
+              },
+              "cases": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "when",
+                    "goto"
+                  ],
+                  "properties": {
+                    "when": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "goto": {
+                      "$ref": "#/$defs/target"
+                    }
+                  }
+                }
+              },
+              "else": {
+                "$ref": "#/$defs/target"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "parallel"
+              }
+            }
+          },
+          "then": {
+            "additionalProperties": false,
+            "required": [
+              "branches",
+              "join"
+            ],
+            "properties": {
+              "kind": {
+                "const": "parallel"
+              },
+              "stage_id": {
+                "$ref": "#/$defs/stageId"
+              },
+              "title": {
+                "type": "string"
+              },
+              "branches": {
+                "type": "array",
+                "minItems": 2,
+                "items": {
+                  "$ref": "#/$defs/stageId"
+                },
+                "uniqueItems": true
+              },
+              "join": {
+                "$ref": "#/$defs/stageId"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "join"
+              }
+            }
+          },
+          "then": {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "join"
+              },
+              "stage_id": {
+                "$ref": "#/$defs/stageId"
+              },
+              "title": {
+                "type": "string"
+              },
+              "mode": {
+                "enum": [
+                  "all",
+                  "any"
+                ]
+              },
+              "next": {
+                "$ref": "#/$defs/target"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "call"
+              }
+            }
+          },
+          "then": {
+            "additionalProperties": false,
+            "required": [
+              "flow",
+              "range"
+            ],
+            "properties": {
+              "kind": {
+                "const": "call"
+              },
+              "stage_id": {
+                "$ref": "#/$defs/stageId"
+              },
+              "title": {
+                "type": "string"
+              },
+              "flow": {
+                "type": "string"
+              },
+              "range": {
+                "type": "string",
+                "minLength": 1
+              },
+              "params": {
+                "type": "object"
+              },
+              "retry": {
+                "$ref": "#/$defs/retry"
+              },
+              "on": {
+                "$ref": "#/$defs/routes"
+              },
+              "next": {
+                "$ref": "#/$defs/target"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "loop"
+              }
+            }
+          },
+          "then": {
+            "additionalProperties": false,
+            "required": [
+              "body",
+              "max_iterations"
+            ],
+            "properties": {
+              "kind": {
+                "const": "loop"
+              },
+              "stage_id": {
+                "$ref": "#/$defs/stageId"
+              },
+              "title": {
+                "type": "string"
+              },
+              "body": {
+                "$ref": "#/$defs/stageId"
+              },
+              "max_iterations": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "until": {
+                "type": "string"
+              },
+              "next": {
+                "$ref": "#/$defs/target"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "wait"
+              }
+            }
+          },
+          "then": {
+            "additionalProperties": false,
+            "required": [
+              "timeout_ms"
+            ],
+            "properties": {
+              "kind": {
+                "const": "wait"
+              },
+              "stage_id": {
+                "$ref": "#/$defs/stageId"
+              },
+              "title": {
+                "type": "string"
+              },
+              "event": {
+                "type": "string"
+              },
+              "duration_ms": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "timeout_ms": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "on_timeout": {
+                "$ref": "#/$defs/target"
+              },
+              "next": {
+                "$ref": "#/$defs/target"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "gate"
+              }
+            }
+          },
+          "then": {
+            "additionalProperties": false,
+            "required": [
+              "question",
+              "approved",
+              "rejected"
+            ],
+            "properties": {
+              "kind": {
+                "const": "gate"
+              },
+              "stage_id": {
+                "$ref": "#/$defs/stageId"
+              },
+              "title": {
+                "type": "string"
+              },
+              "question": {
+                "type": "string",
+                "minLength": 1
+              },
+              "role": {
+                "type": "string"
+              },
+              "approved": {
+                "$ref": "#/$defs/target"
+              },
+              "rejected": {
+                "$ref": "#/$defs/target"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "outcome"
+              }
+            }
+          },
+          "then": {
+            "additionalProperties": false,
+            "required": [
+              "outcome"
+            ],
+            "properties": {
+              "kind": {
+                "const": "outcome"
+              },
+              "stage_id": {
+                "$ref": "#/$defs/stageId"
+              },
+              "title": {
+                "type": "string"
+              },
+              "outcome": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

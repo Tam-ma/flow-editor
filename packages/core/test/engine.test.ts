@@ -1,0 +1,72 @@
+import { describe, expect, it } from "vitest";
+import {
+  type ActionCatalog,
+  checkEngine,
+  END,
+  parseEngineRequirement,
+  requiredEngine,
+} from "../src/index.ts";
+import { catalog as base, graph, next, node } from "./helpers.ts";
+
+const catalog: ActionCatalog = {
+  ...base,
+  engine: {
+    baseline: 1,
+    current: 3,
+    features: { "kind:action": 1, "kind:loop": 2, "kind:outcome": 1, "field:retry": 3 },
+  },
+};
+
+const linear = () => graph([node("a")], [next("a", END)]);
+const looping = () =>
+  graph(
+    [
+      node("l", { kind: "loop", action: undefined, maxIterations: 2 }),
+      node("b", { retry: { max: 1 } }),
+    ],
+    [{ from: "l", to: "b", kind: "body" }, next("b", "l"), next("l", END)],
+  );
+
+describe("engine requirement", () => {
+  it("reads >=N declarations", () => {
+    expect(parseEngineRequirement(">=2")).toBe(2);
+    expect(parseEngineRequirement(">= 12")).toBe(12);
+    expect(parseEngineRequirement("3")).toBe(3);
+    expect(parseEngineRequirement("^2")).toBeNull();
+    expect(parseEngineRequirement(">=0")).toBeNull();
+  });
+
+  it("is the highest engine among the features used, with the features that set it", () => {
+    expect(requiredEngine(linear(), catalog)).toEqual({ version: 1, because: ["kind:action"] });
+    expect(requiredEngine(looping(), catalog)).toEqual({ version: 3, because: ["field:retry"] });
+    expect(requiredEngine(linear(), base)).toBeNull();
+  });
+
+  it("needs no declaration when the baseline engine runs the flow", () => {
+    expect(checkEngine(linear(), catalog)).toEqual([]);
+  });
+
+  it("refuses a missing, unreadable or too-low declaration, saying which features need more", () => {
+    const missing = checkEngine(looping(), catalog);
+    expect(missing.map((i) => i.code)).toEqual(["engine-too-low"]);
+    expect(missing[0]?.message).toContain(">=3");
+    const low = looping();
+    low.requires = { engine: ">=2", pointer: "/requires/engine" };
+    const [issue] = checkEngine(low, catalog);
+    expect(issue?.pointer).toBe("/requires/engine");
+    expect(issue?.message).toContain("field:retry");
+    low.requires.engine = ">=3";
+    expect(checkEngine(low, catalog)).toEqual([]);
+    low.requires.engine = "three";
+    expect(checkEngine(low, catalog).map((i) => i.code)).toEqual(["engine-too-low"]);
+  });
+
+  it("refuses a step kind no engine runs", () => {
+    const g = graph(
+      [node("p", { kind: "parallel", action: undefined }), node("a")],
+      [{ from: "p", to: "a", kind: "fork" }, next("a", END)],
+    );
+    const issues = checkEngine(g, catalog);
+    expect(issues.map((i) => [i.code, i.nodeId])).toEqual([["unsupported-kind", "p"]]);
+  });
+});
