@@ -127,7 +127,7 @@ export function liteEditor(
     const info = liteInfo(cat);
     const file = info.contract.catalog;
     const stageKind = info.stageKinds.find((k) => k.id === runs);
-    if (!stageKind && runs !== "work") throw new Error(`${runs} is no stage kind of the catalog`);
+    if (!stageKind && runs !== "work") throw new Error(`${runs} is not in the list of Lite stage kinds`);
     return {
       stage_id: id,
       title: id,
