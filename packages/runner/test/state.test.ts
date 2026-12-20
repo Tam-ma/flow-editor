@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { LOG_LIMIT, orders, parseStream, reduceRun, STAGE_LIMIT, startRun } from "../src/index.ts";
+import {
+  compareRuns,
+  LOG_LIMIT,
+  orders,
+  parseStream,
+  reduceRun,
+  STAGE_LIMIT,
+  startRun,
+} from "../src/index.ts";
 import { brain, desktop, lite, stateOf } from "./lines.ts";
 
 const parse = (line: string) => parseStream("lite", line);
@@ -112,6 +120,16 @@ describe("the state of a run", () => {
     expect(s.status).toBe("aborted");
     expect(s.stages[0]?.status).toBe("not-run");
     expect(s.paused).toBeNull();
+  });
+
+  it("a stage Desktop's runner ends with `abort` was running, when it was not paused", () => {
+    const s = stateOf("desktop", [
+      desktop("run.started"),
+      desktop("stage.started", { stageId: "a" }),
+      desktop("stage.finished", { stageId: "a", outcome: "abort" }),
+    ]);
+    expect(s.stages[0]?.status).toBe("stopped");
+    expect(compareRuns(s, s).stages).toHaveLength(1);
   });
 
   it("an abort in the middle of a stage stops it", () => {
