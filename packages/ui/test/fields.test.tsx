@@ -1068,7 +1068,20 @@ describe("what a step gives the flow it calls", () => {
     const at = group("Parameters");
     await within(at).findByLabelText("dry_run");
     expect(picked("dry_run", at)).toBe("not set (uses default: yes)");
-    expect(field("folder", at).closest(".field")!.textContent).toContain("not set");
+    expect(field("folder", at).placeholder).toBe("not set");
+  });
+
+  it("says it once: in the control when it can, else under it", async () => {
+    show(desktop, "listing", undefined, async () => ({
+      ...takes,
+      tags: { type: "array", items: { type: "string" }, default: ["a"] },
+    }));
+    const at = group("Parameters");
+    await within(at).findByLabelText("dry_run");
+    const said = (name: string) => field(name, at).closest(".field")!.textContent ?? "";
+    expect(said("dry_run").split("uses default").length).toBe(2);
+    expect(said("folder")).not.toContain("not set");
+    expect(said("tags")).toContain('not set (uses default: ["a"])');
   });
 
   it("gives a yes or a no, and takes it away again on its own", async () => {
