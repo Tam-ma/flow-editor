@@ -239,31 +239,175 @@ mod tests {
         assert!(flow_path("brain", &t.0, "project.x", "1.0.0").is_err());
     }
 
-    #[test]
-    fn keeps_a_crlf_file_crlf() {
-        let t = TempDir::new();
-        let p = t.0.join("f.json");
-        fs::write(&p, "{\r\n}\r\n").unwrap();
-        write_text(&p, "{\n  \"a\": 1\n}\n").unwrap();
-        assert_eq!(fs::read_to_string(&p).unwrap(), "{\r\n  \"a\": 1\r\n}\r\n");
-        // Text already in CRLF is not doubled.
-        write_text(&p, "{\r\n}\r\n").unwrap();
-        assert_eq!(fs::read_to_string(&p).unwrap(), "{\r\n}\r\n");
+    /// A checkout: the folder with the Desktop workflows crate in it.
+    fn checkout(t: &TempDir) -> PathBuf {
+        let root = t.0.join("tamma-desktop");
+        fs::create_dir_all(root.join("crates").join("tamma-workflows")).unwrap();
+        root
+    }
+
+    fn flows_of(root: &Path) -> PathBuf {
+        flows_dir("desktop", root).unwrap()
     }
 
     #[test]
-    fn writes_a_new_file_as_given_creating_its_folder() {
+    fn opens_a_checkout_only_where_the_workflows_crate_is() {
         let t = TempDir::new();
-        let p = t.0.join("project.n").join("1.0.0.json");
-        write_text(&p, "{\n}\n").unwrap();
-        assert_eq!(read_text(&p).unwrap(), "{\n}\n");
+        let root = checkout(&t);
+        let opened = open_checkout("desktop", &root).unwrap();
+        assert_eq!(opened, fs::canonicalize(&root).unwrap());
+        let e = open_checkout("desktop", &t.0).unwrap_err();
+        assert_eq!(e.kind, ErrorKind::NotACheckout);
+        let e = open_checkout("desktop", &t.0.join("nowhere")).unwrap_err();
+        assert_eq!(e.kind, ErrorKind::NotACheckout);
+        assert_eq!(open_checkout("lite", &root).unwrap_err().kind, ErrorKind::NotACheckout);
     }
 
     #[test]
-    fn reads_and_writes_json_files_only() {
+    fn writes_exactly_the_text_given() {
         let t = TempDir::new();
-        assert!(write_text(&t.0.join("x.txt"), "x").is_err());
+        let root = open_checkout("desktop", &checkout(&t)).unwrap();
+        let text = "\u{feff}{\r\n  \"a\": \"x\\r\\n\"\n}\r\n";
+        write_flow("desktop", &root, "project.x", "1.0.0", text, WriteMode::Create).unwrap();
+        let p = flows_of(&root).join("project.x").join("1.0.0.json");
+        assert_eq!(fs::read_to_string(&p).unwrap(), text);
+        write_flow("desktop", &root, "project.x", "1.0.0", "{}\n", WriteMode::Replace).unwrap();
+        assert_eq!(fs::read_to_string(&p).unwrap(), "{}\n");
+        // The replacement leaves no temporary file behind.
+        let names: Vec<_> = fs::read_dir(p.parent().unwrap())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        assert_eq!(names, ["1.0.0.json"]);
+    }
+
+    #[test]
+    fn creates_missing_folders_inside_the_checkout() {
+        let t = TempDir::new();
+        let root = open_checkout("desktop", &checkout(&t)).unwrap();
+        assert!(!flows_of(&root).exists());
+        let p = write_flow("desktop", &root, "project.n", "1.0.0", "{}\n", WriteMode::Create)
+            .unwrap();
+        assert_eq!(p, flows_of(&root).join("project.n").join("1.0.0.json"));
+        assert_eq!(read_flow("desktop", &root, "project.n", "1.0.0").unwrap(), "{}\n");
+    }
+
+    #[test]
+    fn create_never_replaces_a_file() {
+        let t = TempDir::new();
+        let root = open_checkout("desktop", &checkout(&t)).unwrap();
+        put(&flows_of(&root).join("project.x").join("1.0.0.json"), "old");
+        let e = write_flow("desktop", &root, "project.x", "1.0.0", "new", WriteMode::Create)
+            .unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Exists);
+        assert_eq!(
+            fs::read_to_string(flows_of(&root).join("project.x").join("1.0.0.json")).unwrap(),
+            "old"
+        );
+    }
+
+    #[test]
+    fn refuses_ids_and_versions_that_leave_the_folder() {
+        let t = TempDir::new();
+        let root = open_checkout("desktop", &checkout(&t)).unwrap();
+        for (id, version) in [
+            ("..", "1.0.0"),
+            ("../../outside", "1.0.0"),
+            ("a/b", "1.0.0"),
+            ("a\\b", "1.0.0"),
+            ("project.x", "../1.0.0"),
+            ("project.x", "1.0"),
+        ] {
+            let e = write_flow("desktop", &root, id, version, "{}", WriteMode::Create).unwrap_err();
+            assert_eq!(e.kind, ErrorKind::Invalid, "{id} {version}");
+            let e = read_flow("desktop", &root, id, version).unwrap_err();
+            assert_eq!(e.kind, ErrorKind::Invalid, "{id} {version}");
+        }
+        assert!(!t.0.join("outside").exists());
+    }
+
+    #[test]
+    fn tells_a_missing_flow_from_other_read_errors() {
+        let t = TempDir::new();
+        let root = open_checkout("desktop", &checkout(&t)).unwrap();
+        let e = read_flow("desktop", &root, "project.x", "1.0.0").unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Missing);
+        // A folder where the file should be is not "missing".
+        fs::create_dir_all(flows_of(&root).join("project.x").join("2.0.0.json")).unwrap();
+        let e = read_flow("desktop", &root, "project.x", "2.0.0").unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Io);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_symlinks_that_leave_the_checkout() {
+        use std::os::unix::fs::symlink;
+        let t = TempDir::new();
+        let root = open_checkout("desktop", &checkout(&t)).unwrap();
+        let outside = t.0.join("outside");
+        fs::create_dir_all(&outside).unwrap();
+
+        // The flows folder itself is a link out.
+        symlink(&outside, flows_of(&root)).unwrap();
+        let e = write_flow("desktop", &root, "project.x", "1.0.0", "{}", WriteMode::Create)
+            .unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Outside);
+        assert!(fs::read_dir(&outside).unwrap().next().is_none());
+        fs::remove_file(flows_of(&root)).unwrap();
+
+        // A flow's folder is a link out.
+        fs::create_dir_all(flows_of(&root)).unwrap();
+        symlink(&outside, flows_of(&root).join("project.x")).unwrap();
+        let e = write_flow("desktop", &root, "project.x", "1.0.0", "{}", WriteMode::Create)
+            .unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Outside);
+        assert!(fs::read_dir(&outside).unwrap().next().is_none());
+
+        // A definition file is a link to a file outside.
+        let secret = outside.join("secret.json");
+        fs::write(&secret, "keep").unwrap();
+        fs::create_dir_all(flows_of(&root).join("project.y")).unwrap();
+        symlink(&secret, flows_of(&root).join("project.y").join("1.0.0.json")).unwrap();
+        let e = write_flow("desktop", &root, "project.y", "1.0.0", "{}", WriteMode::Replace)
+            .unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Outside);
+        assert_eq!(fs::read_to_string(&secret).unwrap(), "keep");
+        let e = read_flow("desktop", &root, "project.y", "1.0.0").unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Outside);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn refuses_junctions_that_leave_the_checkout() {
+        let t = TempDir::new();
+        let root = open_checkout("desktop", &checkout(&t)).unwrap();
+        let outside = t.0.join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        fs::create_dir_all(flows_of(&root)).unwrap();
+        let link = flows_of(&root).join("project.x");
+        // A junction needs no privilege, unlike a symlink; only the test makes one.
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&link)
+            .arg(&outside)
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+        let e = write_flow("desktop", &root, "project.x", "1.0.0", "{}", WriteMode::Create)
+            .unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Outside);
+        assert!(fs::read_dir(&outside).unwrap().next().is_none());
+        let e = read_flow("desktop", &root, "project.x", "1.0.0").unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Outside);
+    }
+
+    #[test]
+    fn imports_and_exports_json_files_only() {
+        let t = TempDir::new();
         assert!(read_text(&t.0.join("x.sh")).is_err());
+        assert!(write_export(&t.0.join("x.txt"), "x").is_err());
+        write_export(&t.0.join("x.json"), "x").unwrap();
+        assert_eq!(read_text(&t.0.join("x.json")).unwrap(), "x");
     }
 
     #[test]
