@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { LOG_LIMIT, orders, parseStream, reduceRun, startRun } from "../src/index.ts";
+import { LOG_LIMIT, orders, parseStream, reduceRun, STAGE_LIMIT, startRun } from "../src/index.ts";
 import { brain, desktop, lite, stateOf } from "./lines.ts";
 
 const parse = (line: string) => parseStream("lite", line);
-const scan = { stage: "scan", action: "repos.find" };
+const scan = { stageId: "scan", action: "repos.find" };
 
 describe("the state of a run", () => {
   it("follows a stage from its start to its outcome", () => {
@@ -39,12 +39,12 @@ describe("the state of a run", () => {
     let s = stateOf("desktop", [
       desktop("run.started"),
       desktop("stage.started", scan),
-      desktop("stage.paused", { stage: "scan", reason: "breakpoint" }),
+      desktop("stage.paused", { stageId: "scan", reason: "breakpoint" }),
     ]);
     expect(s.status).toBe("paused");
     expect(s.paused).toEqual({ flowId: "sample.review", stage: "scan", reason: "breakpoint" });
     expect(s.stages.map((x) => x.status)).toEqual(["paused"]);
-    s = reduceRun(s, [{ kind: "sent", line: "resume" }]);
+    s = reduceRun(s, [{ kind: "sent", order: "resume", line: "resume" }]);
     expect(s.status).toBe("running");
     expect(s.paused).toBeNull();
     expect(s.stages.map((x) => x.status)).toEqual(["running"]);
@@ -54,9 +54,9 @@ describe("the state of a run", () => {
     const s = reduceRun(
       stateOf("desktop", [
         desktop("stage.started", scan),
-        desktop("stage.paused", { stage: "scan" }),
+        desktop("stage.paused", { stageId: "scan" }),
       ]),
-      [{ kind: "sent", line: "breakpoints note" }],
+      [{ kind: "sent", order: "breakpoints", line: "breakpoints note" }],
     );
     expect(s.status).toBe("paused");
   });
@@ -85,8 +85,8 @@ describe("the state of a run", () => {
 
   it("counts each pass of a stage in a loop", () => {
     const pass = [
-      desktop("stage.started", { stage: "share" }),
-      desktop("stage.finished", { stage: "share", outcome: "changed" }),
+      desktop("stage.started", { stageId: "share" }),
+      desktop("stage.finished", { stageId: "share", outcome: "changed" }),
     ];
     expect(stateOf("desktop", [...pass, ...pass]).stages.map((x) => x.occurrence)).toEqual([1, 2]);
   });
@@ -106,7 +106,7 @@ describe("the state of a run", () => {
     const s = stateOf("desktop", [
       desktop("run.started"),
       desktop("stage.started", scan),
-      desktop("stage.paused", { stage: "scan" }),
+      desktop("stage.paused", { stageId: "scan" }),
       desktop("run.finished", { status: "aborted" }),
     ]);
     expect(s.status).toBe("aborted");
@@ -118,7 +118,7 @@ describe("the state of a run", () => {
     const s = reduceRun(
       stateOf("desktop", [desktop("run.started"), desktop("stage.started", scan)]),
       [
-        { kind: "sent", line: "abort" },
+        { kind: "sent", order: "abort", line: "abort" },
         { kind: "exit", code: null },
       ],
     );
@@ -361,13 +361,13 @@ describe("the orders that may be sent", () => {
   it("only a pause the runner confirmed may be ended, and once", () => {
     const s = paused();
     expect(orders(s, all)).toEqual(new Set(["resume", "step", "abort", "breakpoints"]));
-    const sent = reduceRun(s, [{ kind: "sent", line: "step" }]);
+    const sent = reduceRun(s, [{ kind: "sent", order: "step", line: "step" }]);
     expect(orders(sent, all)).toEqual(new Set(["pause", "abort", "breakpoints"]));
   });
 
   it("a pause is asked for once, until it comes", () => {
     const running = stateOf("lite", [lite("run.started")]);
-    const asked = reduceRun(running, [{ kind: "sent", line: "pause" }]);
+    const asked = reduceRun(running, [{ kind: "sent", order: "pause", line: "pause" }]);
     expect(asked.pausing).toBe(true);
     expect(orders(asked, all)).toEqual(new Set(["abort", "breakpoints"]));
     const there = reduceRun(asked, parse(lite("stage.paused", { stage_id: "a" })));
@@ -376,11 +376,144 @@ describe("the orders that may be sent", () => {
   });
 
   it("nothing follows an abort, and nothing is sent to a run that ended", () => {
-    expect(orders(reduceRun(paused(), [{ kind: "sent", line: "abort" }]), all)).toEqual(new Set());
+    expect(
+      orders(reduceRun(paused(), [{ kind: "sent", order: "abort", line: "abort" }]), all),
+    ).toEqual(new Set());
     expect(orders(reduceRun(paused(), [{ kind: "exit", code: 0 }]), all)).toEqual(new Set());
   });
 
   it("an order the runner does not have is never offered", () => {
     expect(orders(paused(), ["resume", "abort"])).toEqual(new Set(["resume", "abort"]));
+  });
+});
+
+describe("the runner's process and the flow's outcome", () => {
+  const ended = () =>
+    stateOf("desktop", [desktop("run.started"), desktop("run.finished", { outcome: "approved" })]);
+  const all = ["resume", "step", "pause", "abort", "breakpoints"] as const;
+
+  it("a runner that has not ended can still be aborted, and nothing else", () => {
+    const s = ended();
+    expect(s).toMatchObject({ status: "finished", outcome: "approved", exit: null });
+    expect(orders(s, all)).toEqual(new Set(["abort"]));
+    const gone = reduceRun(s, [{ kind: "exit", code: 0 }]);
+    expect(gone).toMatchObject({ status: "finished", exit: { code: 0 } });
+    expect(orders(gone, all)).toEqual(new Set());
+  });
+
+  it("a crash after the flow's end is no finished run", () => {
+    const s = reduceRun(ended(), [{ kind: "exit", code: 101 }]);
+    expect(s).toMatchObject({ status: "failed", outcome: "approved", exit: { code: 101 } });
+    expect(s.why).toContain("101");
+  });
+
+  it("code 1 is the differences of a replay, and a failure of any other run", () => {
+    const run = (mode: "replay" | "sandbox") =>
+      reduceRun(startRun("desktop", mode), [
+        ...parseStream("desktop", desktop("run.finished", { outcome: "ok" })),
+        { kind: "exit", code: 1 },
+      ]);
+    expect(run("replay").status).toBe("finished");
+    expect(run("sandbox").status).toBe("failed");
+  });
+
+  it("one that hung after the flow's end and was aborted says so", () => {
+    const s = reduceRun(ended(), [
+      { kind: "order", order: "abort" },
+      { kind: "exit", code: null },
+    ]);
+    expect(s.status).toBe("finished");
+    expect(s.why).toContain("did not end by itself");
+  });
+});
+
+describe("an order on its way", () => {
+  const all = ["resume", "step", "pause", "abort", "breakpoints"] as const;
+  const paused = (stageId = "scan") => [
+    desktop("stage.started", { stageId }),
+    desktop("stage.paused", { stageId }),
+  ];
+
+  it("changes nothing before it is written, and keeps a second one back", () => {
+    const s = reduceRun(stateOf("desktop", paused()), [{ kind: "order", order: "step" }]);
+    expect(s.status).toBe("paused");
+    expect(orders(s, all)).toEqual(new Set(["abort", "breakpoints"]));
+    expect(s.log.some((l) => l.kind === "order")).toBe(false);
+  });
+
+  it("that could not be written leaves the run as it was", () => {
+    const s = reduceRun(stateOf("desktop", paused()), [
+      { kind: "order", order: "resume" },
+      { kind: "unsent", order: "resume", why: "the pipe broke" },
+    ]);
+    expect(s.status).toBe("paused");
+    expect(orders(s, all).has("resume")).toBe(true);
+    expect(s.log.at(-1)).toMatchObject({ kind: "unsent", why: "the pipe broke" });
+    const abort = reduceRun(s, [
+      { kind: "order", order: "abort" },
+      { kind: "unsent", order: "abort", why: "x" },
+    ]);
+    expect(orders(abort, all).has("abort")).toBe(true);
+  });
+
+  it("that the runner answered before the host did does not end the next pause", () => {
+    const s = reduceRun(stateOf("desktop", paused()), [
+      { kind: "order", order: "step" },
+      ...parseStream(
+        "desktop",
+        [desktop("stage.finished", { stageId: "scan" }), ...paused("note")].join("\n"),
+      ),
+      { kind: "sent", order: "step", line: "step" },
+    ]);
+    expect(s.status).toBe("paused");
+    expect(s.paused?.stage).toBe("note");
+    expect(orders(s, all).has("step")).toBe(true);
+  });
+});
+
+describe("what a run is of", () => {
+  it("is never said by an event nobody knows, nor by a flow it calls", () => {
+    const s = stateOf("lite", [
+      lite("something.new", { flow_id: "sample_pack/other", run_id: "r9" }),
+      lite("run.started", { flow_id: "sample_pack/child", run_id: "r2", parent_run_id: "r1" }),
+      lite("run.started", { run_id: "r1" }),
+    ]);
+    expect(s).toMatchObject({ flowId: "sample_pack/greet", runId: "r1" });
+  });
+});
+
+describe("a wait after the step's result", () => {
+  it("belongs to the visit that just ended", () => {
+    const visit = [
+      lite("stage.started", { stage_id: "push", visit: 1 }),
+      lite("stage.finished", { stage_id: "push", visit: 1, outcome: "pass" }),
+      lite("wait.started", { stage_id: "push", wait: { question: "Go on?" } }),
+    ];
+    let s = stateOf("lite", [lite("run.started"), ...visit]);
+    expect(s.stages).toHaveLength(1);
+    expect(s.stages[0]).toMatchObject({ status: "waiting", outcome: "pass", occurrence: 1 });
+    s = reduceRun(s, parse(lite("wait.answered", { stage_id: "push", choice: "approve" })));
+    expect(s.stages).toHaveLength(1);
+    expect(s.stages[0]).toMatchObject({
+      status: "finished",
+      outcome: "pass",
+      wait: { asked: { question: "Go on?" }, choice: "approve" },
+    });
+  });
+});
+
+describe("a run with very many steps", () => {
+  it("keeps the newest, says how many it dropped, and counts passes on", () => {
+    const n = STAGE_LIMIT + 7;
+    const lines = Array.from({ length: n }, () => [
+      desktop("stage.started", { stageId: "a" }),
+      desktop("stage.finished", { stageId: "a", outcome: "ok" }),
+    ]).flat();
+    const at = performance.now();
+    const s = stateOf("desktop", lines);
+    expect(performance.now() - at).toBeLessThan(5000);
+    expect(s.stages).toHaveLength(STAGE_LIMIT);
+    expect(s.droppedStages).toBe(7);
+    expect(s.stages.at(-1)?.occurrence).toBe(n);
   });
 });

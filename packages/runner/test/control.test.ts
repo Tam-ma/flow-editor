@@ -3,13 +3,16 @@ import { controlLine, exitMeaning } from "../src/index.ts";
 
 describe("what is sent to the runner", () => {
   it("is one of the known lines", () => {
-    expect(controlLine("desktop", { type: "resume" })).toBe("resume");
-    expect(controlLine("desktop", { type: "step" })).toBe("step");
-    expect(controlLine("desktop", { type: "abort" })).toBe("abort");
+    expect(controlLine("desktop", { type: "resume" })).toBe('{"control":"resume"}');
+    expect(controlLine("desktop", { type: "pause" })).toBe('{"control":"pause"}');
+    expect(controlLine("desktop", { type: "step" })).toBe('{"control":"step"}');
+    expect(controlLine("desktop", { type: "abort" })).toBe('{"control":"abort"}');
     expect(controlLine("desktop", { type: "breakpoints", stages: ["scan", "note"] })).toBe(
-      "breakpoints scan note",
+      '{"control":"breakpoints","stageIds":["scan","note"]}',
     );
-    expect(controlLine("desktop", { type: "breakpoints", stages: [] })).toBe("breakpoints");
+    expect(controlLine("desktop", { type: "breakpoints", stages: [] })).toBe(
+      '{"control":"breakpoints","stageIds":[]}',
+    );
   });
 
   it("is written the way each runner reads it", () => {
@@ -39,6 +42,7 @@ describe("how the runner ended", () => {
     expect(exitMeaning("brain", 9)).toBe("ended with code 9");
     expect(exitMeaning("lite", 3)).toContain("aborted");
     expect(exitMeaning("desktop", 3)).toBe("ended with code 3");
+    expect(exitMeaning("desktop", 2)).toContain("was stopped");
     expect(exitMeaning("desktop", null)).toBe("was stopped");
   });
 });

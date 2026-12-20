@@ -4,15 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import {
-  compareRuns,
-  parseLine,
-  parseStream,
-  reduceRun,
-  type StandIns,
-  standInsText,
-  startRun,
-} from "../src/index.ts";
+import { compareRuns, parseLine, parseStream, reduceRun, sideOf, startRun } from "../src/index.ts";
 import { type SimulatedOptions, simulateRun } from "../src/simulated.ts";
 
 const fixture = (name: string) =>
@@ -34,7 +26,7 @@ async function run(
     ...opts,
     emit(line) {
       lines.push(line);
-      if (JSON.parse(line).type === "stage.paused") sim.order(left.shift() ?? "resume");
+      if (JSON.parse(line).type === "stage.paused") sim.order(say(left.shift() ?? "resume"));
     },
   });
   const code = await sim.done;
@@ -44,6 +36,10 @@ async function run(
   ]);
   return { lines, state, code };
 }
+
+/** An order as Desktop's runner reads it. */
+const say = (control: string, stageIds?: string[]) =>
+  JSON.stringify({ control, ...(stageIds ? { stageIds } : {}) });
 
 const trail = (s: Awaited<ReturnType<typeof run>>["state"]) =>
   s.stages.map((x) => `${x.stage}=${x.outcome ?? x.status}`);
@@ -111,7 +107,7 @@ describe("the simulated runner", () => {
   it("pauses at a breakpoint, steps, and resumes", async () => {
     const { lines, state } = await run(review, { breakpoints: ["any"] }, ["step", "resume"]);
     const paused = lines.map((l) => JSON.parse(l)).filter((e) => e.type === "stage.paused");
-    expect(paused.map((e) => [e.stage, e.reason])).toEqual([
+    expect(paused.map((e) => [e.stageId, e.reason])).toEqual([
       ["any", "breakpoint"],
       ["listing", "step"],
     ]);
@@ -128,8 +124,8 @@ describe("the simulated runner", () => {
         lines.push(line);
         const e = JSON.parse(line);
         if (e.type !== "stage.paused") return;
-        if (e.stage === "scan") sim.order("breakpoints share");
-        sim.order("resume");
+        if (e.stageId === "scan") sim.order(say("breakpoints", ["share"]));
+        sim.order(say("resume"));
       },
     });
     await sim.done;
@@ -137,7 +133,7 @@ describe("the simulated runner", () => {
       lines
         .map((l) => JSON.parse(l))
         .filter((e) => e.type === "stage.paused")
-        .map((e) => e.stage),
+        .map((e) => e.stageId),
     ).toEqual(["scan", "share"]);
   });
 
@@ -145,21 +141,24 @@ describe("the simulated runner", () => {
     const { state, code } = await run(review, { breakpoints: ["note"] }, ["abort"]);
     expect(state.status).toBe("aborted");
     expect(state.stages.at(-1)).toMatchObject({ stage: "note", status: "not-run" });
-    expect(code).toBe(4);
+    expect(code).toBe(2);
   });
 
-  it("is aborted when its input ends at a pause", async () => {
+  it.each([
+    ["at a pause", "stage.paused", true],
+    ["while it runs", "run.started", false],
+  ])("cancels the run when its input ends %s", async (_, when, step) => {
     const lines: string[] = [];
     const sim = simulateRun({
       mode: "dry-run",
       definition: list,
-      step: true,
+      step,
       emit: (l) => {
         lines.push(l);
-        if (JSON.parse(l).type === "stage.paused") sim.inputEnded();
+        if (JSON.parse(l).type === when) sim.inputEnded();
       },
     });
-    expect(await sim.done).toBe(4);
+    expect(await sim.done).toBe(2);
     expect(JSON.parse(lines.at(-1) as string)).toMatchObject({ status: "aborted" });
   });
 
@@ -170,10 +169,10 @@ describe("the simulated runner", () => {
       definition: list,
       emit(line) {
         const e = JSON.parse(line);
-        if (e.type === "run.started") sim.order("pause");
+        if (e.type === "run.started") sim.order(say("pause"));
         if (e.type === "stage.paused") {
-          seen.push(e.stage);
-          sim.order("resume");
+          seen.push(e.stageId);
+          sim.order(say("resume"));
         }
       },
     });
@@ -186,7 +185,7 @@ describe("the simulated runner", () => {
     expect(state.status).toBe("refused");
     expect(state.why).toContain(">=2");
     expect(state.stages).toEqual([]);
-    expect(code).toBe(3);
+    expect(code).toBe(2);
   });
 
   it("refuses a definition that does not load, as Desktop names it", async () => {
@@ -206,6 +205,28 @@ describe("the simulated runner", () => {
     expect(code).toBe(2);
   });
 
+  it.each([
+    "{",
+    "[]",
+    "7",
+    '{"id":"sample.odd","version":"1.0.0","stages":[null]}',
+    '{"id":"sample.odd","version":"1.0.0","stages":{"a":1}}',
+    '{"format":2,"id":"sample.odd","version":"1.0.0","stages":[{"kind":"parallel","stage_id":"a","branches":7}]}',
+    '{"format":2,"id":"sample.odd","version":"1.0.0","stages":[{"kind":"when","stage_id":"a","cases":{}}]}',
+  ])("ends, whatever the definition is: %s", async (definition) => {
+    const { state, code } = await run(definition);
+    expect([0, 2]).toContain(code);
+    expect(state.status).not.toBe("starting");
+  });
+
+  it("ends when a step in the middle is none", async () => {
+    const doc = JSON.parse(review);
+    doc.stages[1] = null;
+    const { state, code } = await run(JSON.stringify(doc));
+    expect(code).toBe(2);
+    expect(state.status).toBe("failed");
+  });
+
   it("stops a flow that never ends", async () => {
     const round = JSON.stringify({
       format: 2,
@@ -215,7 +236,7 @@ describe("the simulated runner", () => {
     });
     const { state, code } = await run(round);
     expect(state.status).toBe("failed");
-    expect(code).toBe(4);
+    expect(code).toBe(2);
   });
 
   it("runs each branch of a parallel to the join", async () => {
@@ -240,76 +261,60 @@ describe("the simulated runner", () => {
   });
 });
 
-describe("stand-in results in the simulated runner", () => {
-  const given = (standIns: StandIns) => ({ standIns: standInsText("sample.review", standIns) });
+describe("results given to the simulated runner", () => {
+  const given = (results: unknown) => ({ results: JSON.stringify(results) });
 
-  it("say how a step ends, on every visit", async () => {
+  it("stand in for a step's own, whole, on every visit", async () => {
+    const { state } = await run(review, given({ share: { outcome: "changed", output: { n: 1 } } }));
+    const shares = state.stages.filter((s) => s.stage === "share");
+    expect(shares.length).toBeGreaterThan(1);
+    for (const s of shares) {
+      expect(s).toMatchObject({ outcome: "changed", outputs: { n: 1 }, from: "scripted" });
+    }
+    const failed = await run(review, given({ scan: { outcome: "failed", output: {} } }));
+    expect(trail(failed.state)).toEqual(["scan=failed", "rejected=rejected"]);
+    expect(failed.state.unused).toEqual([]);
+  });
+
+  it("answer for a person, and are listed when no step asked for them", async () => {
     const { state } = await run(
       review,
-      given(new Map([["scan", { every: { outcome: "failed" } }]])),
+      given({
+        ask: { outcome: "rejected", output: { answer: "no" } },
+        rejected: { outcome: "x", output: {} },
+      }),
     );
-    expect(trail(state)).toEqual(["scan=failed", "rejected=rejected"]);
-    expect(state.stages[0]?.from).toBe("scripted");
-    expect(state.unused).toEqual([]);
-  });
-
-  it("go visit by visit, then the normal result returns", async () => {
-    const visits = [{}, { outcome: "changed" }];
-    const { state } = await run(review, given(new Map([["share", { visits }]])));
-    expect(trail(state).filter((t) => t.startsWith("share"))).toEqual([
-      "share=changed",
-      "share=changed",
-      "share=unchanged",
-    ]);
-    const froms = state.stages.filter((s) => s.stage === "share").map((s) => s.from);
-    expect(froms).toEqual([undefined, "scripted", undefined]);
-  });
-
-  it("merge into the normal outputs, and null takes one away", async () => {
-    const none = await run(
+    expect(state.status).toBe("refused");
+    const ok = await run(
       review,
-      given(new Map([["scan", { every: { outputs: { count: 0, seen: 4 } } }]])),
+      given({
+        scan: { outcome: "failed", output: {} },
+        ask: { outcome: "rejected", output: { answer: "no" } },
+      }),
     );
-    expect(none.state.stages[0]?.outputs).toEqual({ count: 0, seen: 4 });
-    expect(none.state.outcome).toBe("rejected");
-    const gone = await run(
-      review,
-      given(new Map([["scan", { every: { outputs: { count: null } } }]])),
-    );
-    expect(gone.state.stages[0]?.outputs).toEqual({});
-  });
-
-  it("answer for the person, and those for a flow by name win", async () => {
-    const { state } = await run(
-      review,
-      given(
-        new Map([
-          ["ask", { every: { choice: "approved" } }],
-          ["sample.review/ask", { every: { choice: "rejected", answer: "no" } }],
-        ]),
-      ),
-    );
-    expect(state.outcome).toBe("rejected");
-    expect(state.unused).toEqual(["ask"]);
+    expect(ok.state.unused).toEqual(["ask"]);
   });
 
   it("that cannot be are refused", async () => {
     for (const bad of [
-      new Map([["scan", { every: { outcome: "exploded" } }]]),
-      new Map([["ask", { every: { choice: "perhaps" } }]]),
-      new Map([["any", { every: { outcome: "else" } }]]),
-    ] as StandIns[]) {
+      { scan: { outcome: "exploded", output: {} } },
+      { ask: { outcome: "perhaps", output: {} } },
+      { any: { outcome: "else", output: {} } },
+      { scan: { output: {} } },
+      { scan: 7 },
+      [],
+    ]) {
       const { state, code } = await run(review, given(bad));
       expect(state.status).toBe("refused");
       expect(code).toBe(2);
     }
-    expect((await run(review, { standIns: "{" })).code).toBe(2);
+    expect((await run(review, { results: "{" })).code).toBe(2);
   });
 
-  it("a step with no declared result says so, unless it has a stand-in", async () => {
+  it("a step with no declared result says so, unless it was given one", async () => {
     const plain = await run(review);
     expect(plain.state.undeclared).toEqual(["listing"]);
-    const told = await run(review, given(new Map([["listing", { every: { outputs: { n: 1 } } }]])));
+    const told = await run(review, given({ listing: { outcome: "finished", output: { n: 1 } } }));
     expect(told.state.undeclared).toEqual([]);
   });
 });
@@ -339,6 +344,30 @@ describe("a simulated replay", () => {
       b: "else",
     });
     expect(d.run).toMatchObject({ kind: "outcome", a: "approved", b: "rejected" });
+  });
+
+  it("keeps the words of a recorded answer", async () => {
+    const results = JSON.stringify({ ask: { outcome: "rejected", output: { answer: "not yet" } } });
+    const recording = (await run(review, { results })).lines.join("\n");
+    const { state } = await run(review, { mode: "replay", recording });
+    expect(state.stages.find((s) => s.stage === "ask")).toMatchObject({
+      outcome: "rejected",
+      outputs: { answer: "not yet" },
+    });
+  });
+
+  it("of two versions in one run marks each line with its side", async () => {
+    const recording = await recorded();
+    const against = review.replace("count > 0", "count > 5");
+    const { lines, code } = await run(review, { mode: "replay", recording, against });
+    expect(code).toBe(1);
+    const sides = (["a", "b"] as const).map((side) =>
+      reduceRun(
+        startRun("desktop", "replay"),
+        sideOf(parseStream("desktop", lines.join("\n")), side),
+      ),
+    );
+    expect(sides.map((s) => s.outcome)).toEqual(["approved", "rejected"]);
   });
 
   it("refuses a recording with no run in it", async () => {
@@ -379,10 +408,7 @@ describe("the simulated runner as a program", () => {
   it("takes the runner's arguments and its orders on stdin", async () => {
     const dir = mkdtempSync(join(tmpdir(), "flow-editor-sim-"));
     const stubs = join(dir, "stand-ins.json");
-    writeFileSync(
-      stubs,
-      standInsText("sample.review", new Map([["ask", { every: { choice: "rejected" } }]])),
-    );
+    writeFileSync(stubs, JSON.stringify({ ask: { outcome: "rejected", output: {} } }));
     const r = await program(
       [
         "flow",
@@ -394,14 +420,16 @@ describe("the simulated runner as a program", () => {
         "--engine",
         "2",
         "--break=note",
-        "--stubs",
+        "--results",
         stubs,
       ],
-      (e) => (e.type === "stage.paused" ? "resume" : null),
+      (e) => (e.type === "stage.paused" ? say("resume") : null),
     );
     expect(r.err).toBe("");
     expect(r.code).toBe(0);
-    expect(r.events.filter((e) => e.type === "stage.paused").map((e) => e.stage)).toEqual(["note"]);
+    expect(r.events.filter((e) => e.type === "stage.paused").map((e) => e.stageId)).toEqual([
+      "note",
+    ]);
     expect(r.events.at(-1)).toMatchObject({ type: "run.finished", outcome: "rejected" });
     rmSync(dir, { recursive: true });
   }, 30_000);
@@ -433,4 +461,27 @@ describe("the simulated runner as a program", () => {
       rmSync(dir, { recursive: true });
     }
   }, 30_000);
+
+  it("answers its version, so that the app can tell it has a runner", async () => {
+    const r = await program(["flow", "--version"], () => null);
+    expect(r.code).toBe(0);
+  }, 30_000);
+
+  it.each(["stdin", "stdout"] as const)(
+    "cancels the run and ends with code 2 when its %s closes",
+    async (pipe) => {
+      const child = spawn(
+        process.execPath,
+        [bin, "flow", "sandbox", "--definition", fixture("sample.review/1.2.0")],
+        { stdio: "pipe", env: { ...process.env, SIMULATED_STEP_MS: "200" } },
+      );
+      const code = new Promise((resolve) => child.on("exit", resolve));
+      await new Promise((resolve) => child.stdout.once("data", resolve));
+      if (pipe === "stdin") child.stdin.end();
+      child.stdout.destroy();
+      expect(await code).toBe(2);
+      child.stdin.destroy();
+    },
+    30_000,
+  );
 });

@@ -12,7 +12,11 @@ describe("one event line", () => {
     const e = event(
       parseLine(
         "desktop",
-        desktop("stage.started", { stage: "scan", action: "repos.find", inputs: { roots: ["."] } }),
+        desktop("stage.started", {
+          stageId: "scan",
+          action: "repos.find",
+          inputs: { roots: ["."] },
+        }),
         7,
       ),
     );
@@ -139,7 +143,7 @@ describe("one event line", () => {
     ['{"flowId":"a"}', "no type"],
     ['{"type":7}', "no type"],
     [desktop("stage.started"), "names no stage"],
-    [desktop("stage.finished", { stage: 4 }), "names no stage"],
+    [desktop("stage.finished", { stageId: 4 }), "names no stage"],
     [desktop("engine.event"), "no event"],
   ])("reports %s", (text, why) => {
     const r = parseLine("desktop", text, 3);

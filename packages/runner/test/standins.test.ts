@@ -3,6 +3,7 @@ import {
   readStandIns,
   reduceRun,
   type StandIns,
+  type StepStandIns,
   standInsText,
   startRun,
   toRunnerFile,
@@ -10,10 +11,11 @@ import {
 import { brain, desktop, lite, stateOf } from "./lines.ts";
 
 const some: StandIns = new Map([
-  ["scan", { every: { outcome: "failed" } }],
-  ["sample.review/share", { visits: [{}, { outputs: { count: 0 } }] }],
-  ["ask", { visits: [{ choice: "rejected", answer: "not now" }] }],
+  ["scan", { results: { every: { outcome: "failed" } } }],
+  ["sample.review/share", { results: { visits: [{}, { outputs: { count: 0 } }] } }],
+  ["ask", { answers: { visits: [{ choice: "rejected", answer: "not now" }] } }],
 ]);
+const file = (steps: unknown) => JSON.stringify({ schema: "flow-editor.stand-ins.v1", steps });
 
 describe("stand-in results", () => {
   it("are saved as a file and read back the same", () => {
@@ -22,9 +24,9 @@ describe("stand-in results", () => {
       schema: "flow-editor.stand-ins.v1",
       flow: "sample.review",
       steps: {
-        scan: { every: { outcome: "failed" } },
-        "sample.review/share": { visits: [{}, { outputs: { count: 0 } }] },
-        ask: { visits: [{ choice: "rejected", answer: "not now" }] },
+        scan: { results: { every: { outcome: "failed" } } },
+        "sample.review/share": { results: { visits: [{}, { outputs: { count: 0 } }] } },
+        ask: { answers: { visits: [{ choice: "rejected", answer: "not now" }] } },
       },
     });
     expect(readStandIns(text)).toEqual({ flow: "sample.review", standIns: some });
@@ -35,15 +37,34 @@ describe("stand-in results", () => {
     ["[]", "not a stand-ins file"],
     ['{"schema":"other","steps":{}}', "not a stand-ins file"],
     ['{"schema":"flow-editor.stand-ins.v1"}', "steps"],
-    ['{"schema":"flow-editor.stand-ins.v1","steps":{"a":7}}', "a:"],
-    ['{"schema":"flow-editor.stand-ins.v1","steps":{"a":{}}}', "a:"],
-    ['{"schema":"flow-editor.stand-ins.v1","steps":{"a":{"visits":[null]}}}', "a, visit 1:"],
-    ['{"schema":"flow-editor.stand-ins.v1","steps":{"a":{"every":{"outcom":"x"}}}}', "outcom"],
-    ['{"schema":"flow-editor.stand-ins.v1","steps":{"a":{"every":{"outcome":7}}}}', "outcome"],
-    ['{"schema":"flow-editor.stand-ins.v1","steps":{"a":{"every":{"outputs":[]}}}}', "outputs"],
+    [file({ a: 7 }), "a:"],
+    [file({ a: {} }), "a:"],
+    [file({ a: { result: {} } }), "a:"],
+    [file({ a: { results: { visits: [null] } } }), "a, visit 1:"],
+    [file({ a: { results: { every: { outcom: "x" } } } }), "outcom"],
+    [file({ a: { results: { every: { choice: "x" } } } }), "choice"],
+    [file({ a: { answers: { every: { outcome: "x" } } } }), "outcome"],
+    [file({ a: { results: { every: { outcome: 7 } } } }), "outcome"],
+    [file({ a: { results: { every: { outputs: [] } } } }), "outputs"],
   ])("a file that says %s is refused, with the reason", (text, why) => {
     const r = readStandIns(text);
     expect("error" in r && r.error).toContain(why);
+  });
+
+  it("become Desktop's results: one for each step, whole", () => {
+    const fits: StandIns = new Map([
+      ["scan", { results: { every: { outcome: "found", outputs: { count: 2 } } } }],
+      ["sample.review/note", { results: { every: { outcome: "failed" } } }],
+    ]);
+    expect(JSON.parse(toRunnerFile("desktop", "sample.review", fits))).toEqual({
+      scan: { outcome: "found", output: { count: 2 } },
+      note: { outcome: "failed", output: {} },
+    });
+    const no = (of: StepStandIns) => () =>
+      toRunnerFile("desktop", "sample.review", new Map([["scan", of]]));
+    expect(no({ results: { visits: [{ outcome: "found" }] } })).toThrow("one result");
+    expect(no({ results: { every: { outputs: { count: 2 } } } })).toThrow("outcome");
+    expect(no({ answers: { every: { choice: "approved" } } })).toThrow("answer");
   });
 
   it("become Brain's stubs", () => {
@@ -56,35 +77,40 @@ describe("stand-in results", () => {
     });
   });
 
-  it("become Lite's receipts, with what a person answers apart", () => {
+  it("become Lite's receipts: a step's results and the answers to it are lists of their own", () => {
     const fits: StandIns = new Map([
-      ["check", { visits: [{ outcome: "fail" }, { outputs: { status: "succeeded" } }] }],
-      ["push", { visits: [{ choice: "approve", answer: "go ahead" }] }],
+      [
+        "push",
+        {
+          results: { visits: [{ outcome: "fail" }, { outputs: { status: "succeeded" } }] },
+          answers: { visits: [{ choice: "approve", answer: "go ahead" }] },
+        },
+      ],
     ]);
     expect(JSON.parse(toRunnerFile("lite", "sample_pack/greet", fits))).toEqual({
       schema: "tamma.flow-receipts.v1",
-      stages: { check: [{ outcome: "fail" }, { receipt: { status: "succeeded" } }] },
+      stages: { push: [{ outcome: "fail" }, { receipt: { status: "succeeded" } }] },
       waits: { push: [{ choice: "approve", answer: "go ahead" }] },
     });
   });
 
   it("that a runner cannot take are refused, not changed", () => {
-    const every: StandIns = new Map([["check", { every: { outcome: "fail" } }]]);
-    const gap: StandIns = new Map([["check", { visits: [{}, { outcome: "fail" }] }]]);
-    const both: StandIns = new Map([["check", { visits: [{ outcome: "fail", outputs: {} }] }]]);
-    expect(() => toRunnerFile("lite", "x", every)).toThrow("every visit");
-    expect(() => toRunnerFile("lite", "x", gap)).toThrow("visit 1");
-    expect(() => toRunnerFile("lite", "x", both)).toThrow("visit 1");
+    const of = (results: StepStandIns["results"]): StandIns =>
+      new Map([["check", { ...(results ? { results } : {}) }]]);
+    const lite = (s: StandIns) => () => toRunnerFile("lite", "x", s);
+    expect(lite(of({ every: { outcome: "fail" } }))).toThrow("every visit");
+    expect(lite(of({ visits: [{}, { outcome: "fail" }] }))).toThrow("visit 1");
+    expect(lite(of({ visits: [{ outcome: "fail", outputs: {} }] }))).toThrow("visit 1");
   });
 });
 
 describe("a result that is not declared", () => {
   it("is noted on the step it is about, and does not end or start one", () => {
     const s = stateOf("desktop", [
-      desktop("stage.started", { stage: "listing" }),
-      desktop("stub.undeclared", { stage: "listing" }),
-      desktop("stage.finished", { stage: "listing", outcome: "finished" }),
-      desktop("stub.undeclared", { stage: "elsewhere" }),
+      desktop("stage.started", { stageId: "listing" }),
+      desktop("stub.undeclared", { stageId: "listing" }),
+      desktop("stage.finished", { stageId: "listing", outcome: "finished" }),
+      desktop("stub.undeclared", { stageId: "elsewhere" }),
     ]);
     expect(s.stages).toEqual([
       expect.objectContaining({ stage: "listing", status: "finished", undeclared: true }),
