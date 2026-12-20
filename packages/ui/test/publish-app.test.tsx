@@ -3,6 +3,12 @@ import { DESKTOP_CONTRACT_FILES } from "@flow-editor/source-desktop";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import stub from "../../source-desktop/contract/action-catalog.stub.json" with { type: "json" };
+import v2Schema from "../../source-desktop/contract/flow-definition.v2.stub.schema.json" with {
+  type: "json",
+};
+import sharedSchema from "../../source-desktop/contract/shared-flow.schema.v1.json" with {
+  type: "json",
+};
 import type { MemoryHost } from "../src/memoryHost.ts";
 import { cleanReview } from "../src/publish/memoryPublisher.ts";
 import { EVERY_MS } from "../src/publish/session.ts";
@@ -602,10 +608,13 @@ describe("the review", () => {
 describe("callers that a version leaves behind", () => {
   /** The made-up flows with a history, for a Desktop that runs their engine. */
   const history = () => {
-    const catalog = { ...stub, engine: { ...stub.engine, current: 2 } };
+    // It offers format 2, with its own schema of it: the changelog that the made-up flows have.
+    const catalog = { ...stub, definitionFormat: 2, engine: { ...stub.engine, current: 2 } };
+    const at = "/m/desktop/crates/tamma-workflows/flows";
     const files = {
-      [`/m/desktop/crates/tamma-workflows/flows/${DESKTOP_CONTRACT_FILES.catalog}`]:
-        JSON.stringify(catalog),
+      [`${at}/${DESKTOP_CONTRACT_FILES.catalog}`]: JSON.stringify(catalog),
+      [`${at}/${DESKTOP_CONTRACT_FILES.schemaV1}`]: JSON.stringify(sharedSchema),
+      [`${at}/${DESKTOP_CONTRACT_FILES.schemaV2}`]: JSON.stringify(v2Schema),
     };
     return madeUp({ files, settings: { flows: HISTORY, checkouts: { desktop: "/m/desktop" } } });
   };

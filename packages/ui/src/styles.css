@@ -2065,6 +2065,16 @@ textarea.bad {
   white-space: nowrap;
 }
 
+/** Holds fields that cannot be used here; it takes no room of its own. */
+fieldset.off {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+
 .field-hint {
   font-size: 11.5px;
   color: var(--muted);

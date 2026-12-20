@@ -66,5 +66,7 @@ export async function updatedCaller(
   const flow = flows.find((f) => f.source === adapter.source && f.id === id);
   if (!entry || !flow) throw new Error(`${id} is no longer in the checkout`);
   const files = await readVersions(reader, adapter, entry, listing.published);
-  return updateRanges<unknown>({ ...flow, files }, calls, version, { catalog });
+  // By the checkout's own rules, not the editor's copy that the list of flows was read by.
+  const versions = adapter.versions ?? flow.versions;
+  return updateRanges<unknown>({ ...flow, files, versions }, calls, version, { catalog });
 }
