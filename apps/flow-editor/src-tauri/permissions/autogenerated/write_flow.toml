@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-write-flow"
+description = "Enables the write_flow command without any pre-configured scope."
+commands.allow = ["write_flow"]
+
+[[permission]]
+identifier = "deny-write-flow"
+description = "Denies the write_flow command without any pre-configured scope."
+commands.deny = ["write_flow"]

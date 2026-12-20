@@ -1,0 +1,268 @@
+// @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { App } from "../src/App.tsx";
+import { HostError } from "../src/host.ts";
+import { MemoryHost } from "../src/memoryHost.ts";
+
+// jsdom replaces URL, so build the path from this file's own path.
+const here = dirname(fileURLToPath(import.meta.url));
+const fixture = (name: string) =>
+  readFileSync(join(here, "../../source-desktop/fixtures/flows", name), "utf8");
+const discover = fixture("project.repos.discover/1.0.0.json");
+const sample = fixture("project.review.sample/1.2.0.json");
+
+const ROOT = "/m/desktop";
+const FLOWS = `${ROOT}/crates/tamma-workflows/flows`;
+const DISCOVER = `${FLOWS}/project.repos.discover/1.0.0.json`;
+const OTHER = "/other";
+const OTHER_FLOW = `${OTHER}/crates/tamma-workflows/flows/project.other/1.0.0.json`;
+
+function seeded(): MemoryHost {
+  return new MemoryHost({
+    settings: { checkouts: { desktop: ROOT } },
+    files: {
+      [DISCOVER]: discover,
+      [`${FLOWS}/project.review.sample/1.2.0.json`]: sample,
+      [OTHER_FLOW]: discover.replace('"id": "project.repos.discover"', '"id": "project.other"'),
+      "/elsewhere/readme.json": "{}",
+    },
+  });
+}
+
+beforeAll(() => {
+  // What jsdom lacks and the views use.
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+  Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
+  Range.prototype.getBoundingClientRect ??= () => new DOMRect();
+});
+
+afterEach(cleanup);
+
+async function start(host = seeded()) {
+  render(<App host={host} initialTab="json" />);
+  await screen.findByTestId("flow-project.repos.discover");
+  return host;
+}
+
+async function openFlow(id: string) {
+  fireEvent.click(screen.getByTestId(`flow-${id}`));
+  await waitFor(() => expect(screen.getByTestId("flow-id").textContent).toBe(id));
+}
+
+const saveButton = () => screen.getByTestId("save") as HTMLButtonElement;
+const note = () => screen.queryByTestId("note")?.textContent ?? "";
+const setTitle = (v: string) =>
+  fireEvent.change(screen.getByLabelText("Title"), { target: { value: v } });
+
+describe("saving", () => {
+  it("keeps an edit made while the file is being written unsaved, and writes it next", async () => {
+    const host = await start();
+    await openFlow("project.repos.discover");
+    setTitle("First");
+    const release = host.hold("writeFlow");
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(host.calls).toContain("writeFlow"));
+    setTitle("Second");
+    await act(async () => release());
+    await waitFor(() => expect(note()).toMatch(/Saved/));
+    expect(JSON.parse(host.files.get(DISCOVER)!).title).toBe("First");
+    expect(saveButton().disabled).toBe(false);
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(JSON.parse(host.files.get(DISCOVER)!).title).toBe("Second"));
+    await waitFor(() => expect(saveButton().disabled).toBe(true));
+  });
+
+  it("writes one save at a time", async () => {
+    const host = await start();
+    await openFlow("project.repos.discover");
+    setTitle("First");
+    const release = host.hold("writeFlow");
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(host.calls).toContain("writeFlow"));
+    setTitle("Second");
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(host.calls.filter((c) => c === "writeFlow")).toHaveLength(1));
+    await act(async () => release());
+    await waitFor(() => expect(host.calls.filter((c) => c === "writeFlow")).toHaveLength(2));
+    expect(host.maxConcurrent.writeFlow).toBe(1);
+    await waitFor(() => expect(JSON.parse(host.files.get(DISCOVER)!).title).toBe("Second"));
+  });
+
+  it("saves a changed version as a new file and leaves the old version as it was", async () => {
+    const host = await start();
+    await openFlow("project.repos.discover");
+    fireEvent.change(screen.getByLabelText("Version"), { target: { value: "1.1.0" } });
+    expect(saveButton().textContent).toMatch(/Save as 1\.1\.0/);
+    fireEvent.click(saveButton());
+    const created = `${FLOWS}/project.repos.discover/1.1.0.json`;
+    await waitFor(() => expect(host.files.has(created)).toBe(true));
+    expect(JSON.parse(host.files.get(created)!).version).toBe("1.1.0");
+    expect(host.files.get(DISCOVER)).toBe(discover);
+    await waitFor(() => expect(screen.getByTestId("flow-version").textContent).toMatch(/1\.1\.0/));
+    expect(saveButton().disabled).toBe(true);
+    // The old version is still there to open, unchanged.
+    fireEvent.change(screen.getByTestId("version-select"), { target: { value: "1.0.0" } });
+    await waitFor(() => expect(screen.getByLabelText("Version")).toHaveProperty("value", "1.0.0"));
+  });
+
+  it("refuses to save as a version that already has a file", async () => {
+    const host = seeded();
+    const older = `${FLOWS}/project.repos.discover/0.9.0.json`;
+    host.files.set(older, discover.replace('"version": "1.0.0"', '"version": "0.9.0"'));
+    await start(host);
+    await openFlow("project.repos.discover");
+    fireEvent.change(screen.getByLabelText("Version"), { target: { value: "0.9.0" } });
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(note()).toMatch(/already exists/));
+    expect(host.files.get(older)).toContain('"version": "0.9.0"');
+    expect(host.files.get(DISCOVER)).toBe(discover);
+  });
+});
+
+describe("new flows", () => {
+  it("will not duplicate under an id an unsaved duplicate already has", async () => {
+    const host = await start();
+    await openFlow("project.repos.discover");
+    fireEvent.click(screen.getByRole("button", { name: /Duplicate/ }));
+    fireEvent.change(screen.getByLabelText("New flow id"), { target: { value: "project.copy" } });
+    fireEvent.click(screen.getByRole("button", { name: "Duplicate" }));
+    await waitFor(() => expect(screen.getByTestId("flow-id").textContent).toBe("project.copy"));
+    setTitle("Edited copy");
+
+    await openFlow("project.repos.discover");
+    fireEvent.click(screen.getByRole("button", { name: /Duplicate/ }));
+    fireEvent.change(screen.getByLabelText("New flow id"), { target: { value: "project.copy" } });
+    fireEvent.click(screen.getByRole("button", { name: "Duplicate" }));
+    await waitFor(() => expect(within(screen.getByRole("dialog")).getByRole("alert")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    // An import with the same id and version is refused too.
+    host.next.importFile = {
+      name: "copy.json",
+      text: discover.replace('"id": "project.repos.discover"', '"id": "project.copy"'),
+    };
+    fireEvent.click(screen.getByRole("button", { name: /Import/ }));
+    await waitFor(() => expect(note()).toMatch(/already open/));
+    await openFlow("project.copy");
+    expect(screen.getByLabelText("Title")).toHaveProperty("value", "Edited copy");
+    expect([...host.files.keys()].some((p) => p.includes("project.copy"))).toBe(false);
+  });
+});
+
+describe("changing the checkout", () => {
+  it("changes nothing when the folder is not a checkout", async () => {
+    const host = await start();
+    await openFlow("project.repos.discover");
+    setTitle("Unsaved");
+    host.next.folder = "/elsewhere";
+    fireEvent.click(screen.getByRole("button", { name: /Change/ }));
+    await waitFor(() => expect(note()).toMatch(/not a checkout/));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByTestId("flow-id").textContent).toBe("project.repos.discover");
+    expect(screen.getByLabelText("Title")).toHaveProperty("value", "Unsaved");
+    expect((await host.loadSettings()).checkouts.desktop).toBe(ROOT);
+  });
+
+  it("asks before dropping unsaved changes", async () => {
+    const host = await start();
+    await openFlow("project.repos.discover");
+    setTitle("Unsaved");
+    host.next.folder = OTHER;
+    fireEvent.click(screen.getByRole("button", { name: /Change/ }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toMatch(/project\.repos\.discover/);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Keep them" }));
+    expect(screen.getByLabelText("Title")).toHaveProperty("value", "Unsaved");
+    expect((await host.loadSettings()).checkouts.desktop).toBe(ROOT);
+
+    host.next.folder = OTHER;
+    fireEvent.click(screen.getByRole("button", { name: /Change/ }));
+    fireEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Drop them" }),
+    );
+    await screen.findByTestId("flow-project.other");
+    expect(screen.queryByTestId("flow-project.repos.discover")).toBeNull();
+    expect((await host.loadSettings()).checkouts.desktop).toBe(OTHER);
+  });
+
+  it("drops answers from the old checkout that arrive after the switch", async () => {
+    const host = seeded();
+    const releaseList = host.hold("listFlows");
+    render(<App host={host} initialTab="json" />);
+    await waitFor(() => expect(host.calls).toContain("listFlows"));
+    host.next.folder = OTHER;
+    fireEvent.click(screen.getByRole("button", { name: /Change/ }));
+    await screen.findByTestId("flow-project.other");
+    await act(async () => releaseList());
+    expect(screen.queryByTestId("flow-project.repos.discover")).toBeNull();
+
+    // A flow still being read from the old checkout does not open.
+    host.next.folder = ROOT;
+    fireEvent.click(screen.getByRole("button", { name: /Change/ }));
+    await screen.findByTestId("flow-project.repos.discover");
+    const releaseRead = host.hold("readFlow");
+    fireEvent.click(screen.getByTestId("flow-project.repos.discover"));
+    await waitFor(() => expect(host.calls.at(-1)).toBe("readFlow"));
+    host.next.folder = OTHER;
+    fireEvent.click(screen.getByRole("button", { name: /Change/ }));
+    await screen.findByTestId("flow-project.other");
+    await act(async () => releaseRead());
+    expect(screen.queryByTestId("flow-id")).toBeNull();
+  });
+});
+
+describe("opening flows", () => {
+  it("checks a flow that arrives after the engine changed against the new engine", async () => {
+    const host = await start();
+    const release = host.hold("readFlow");
+    fireEvent.click(screen.getByTestId("flow-project.review.sample"));
+    await waitFor(() => expect(host.calls.at(-1)).toBe("readFlow"));
+    fireEvent.change(screen.getByTestId("engine"), { target: { value: "2" } });
+    await act(async () => release());
+    await waitFor(() =>
+      expect(screen.getByTestId("flow-id").textContent).toBe("project.review.sample"),
+    );
+    expect(screen.getByTestId("issue-counts").textContent).toMatch(/^0 errors/);
+  });
+
+  it("drops an open overtaken by a later one", async () => {
+    const host = await start();
+    const release = host.hold("readFlow");
+    fireEvent.click(screen.getByTestId("flow-project.repos.discover"));
+    await openFlow("project.review.sample");
+    await act(async () => release());
+    expect(screen.getByTestId("flow-id").textContent).toBe("project.review.sample");
+  });
+});
+
+describe("host failures reach the owner", () => {
+  it("shows a failed import", async () => {
+    const host = await start();
+    host.failNext.importFile = new HostError("io", "cannot read copy.json");
+    fireEvent.click(screen.getByRole("button", { name: /Import/ }));
+    await waitFor(() => expect(note()).toMatch(/cannot read copy\.json/));
+  });
+
+  it("says a flow left the checkout, and lists what is there now", async () => {
+    const host = await start();
+    host.files.delete(DISCOVER);
+    fireEvent.click(screen.getByTestId("flow-project.repos.discover"));
+    await waitFor(() => expect(note()).toMatch(/no longer in the checkout/));
+    await waitFor(() => expect(screen.queryByTestId("flow-project.repos.discover")).toBeNull());
+  });
+
+  it("shows settings that could not be loaded", async () => {
+    const host = seeded();
+    host.failNext.loadSettings = new HostError("io", "settings unreadable");
+    render(<App host={host} initialTab="json" />);
+    await waitFor(() => expect(note()).toMatch(/settings unreadable/));
+  });
+});

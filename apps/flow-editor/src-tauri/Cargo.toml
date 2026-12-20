@@ -1,0 +1,26 @@
+[package]
+name = "tamma-flow-editor"
+version = "0.1.0"
+description = "Owner tool to edit and test Tamma flows"
+edition = "2021"
+publish = false
+
+[lib]
+name = "tamma_flow_editor_lib"
+path = "src/lib.rs"
+
+[[bin]]
+name = "tamma-flow-editor"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dev-dependencies]
+tauri = { version = "2", features = ["test"] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

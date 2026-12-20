@@ -6,7 +6,12 @@
       "!**/node_modules",
       "!**/dist",
       "!**/target",
-      "!**/*.tsbuildinfo"
+      "!**/*.tsbuildinfo",
+      "!**/*.md",
+      "!**/src-tauri/gen",
+      "!**/test-results",
+      "!**/playwright-report",
+      "!**/src/generated"
     ]
   },
   "formatter": {
@@ -27,5 +32,19 @@
     "formatter": {
       "enabled": false
     }
-  }
+  },
+  "overrides": [
+    {
+      "includes": [
+        "**/*.css"
+      ],
+      "linter": {
+        "rules": {
+          "style": {
+            "noDescendingSpecificity": "off"
+          }
+        }
+      }
+    }
+  ]
 }

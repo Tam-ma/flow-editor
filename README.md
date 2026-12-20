@@ -28,4 +28,31 @@ pnpm test          # vitest
 pnpm typecheck     # tsc
 pnpm lint          # biome
 pnpm validate <file-or-folder>   # check definitions from the command line
+pnpm dev           # the editor in a browser, on an in-memory checkout with the sample flows
+pnpm e2e           # Playwright against the Vite build (in-memory host)
+pnpm screenshots   # full-window screenshots into docs/screenshots/pr2
+pnpm gen:validators  # recompile the JSON Schemas after changing one (or the action catalog)
+pnpm app           # the Tauri app (needs Rust; see below)
+```
+
+The app is `apps/flow-editor`: a Tauri 2 shell around the React views in `packages/ui`. The views
+reach the machine only through a `Host`: the app gives the Tauri one (Rust commands in
+`apps/flow-editor/src-tauri`), and tests, Playwright and `pnpm dev` give the in-memory one. The
+host owns each source's checkout: the views name a definition by source, id and version, never by
+path, and every read and write stays inside the checkout (symlinks and junctions that lead out are
+refused). Changing the checkout checks the folder first. Each source's checkout path is kept in the
+app config folder. The page may call only the app's own commands (an app manifest in `build.rs`
+and `capabilities/default.json`).
+
+The app's CSP has no `unsafe-eval`, so nothing compiles code at run time: every JSON Schema the app
+checks (the definition schemas, each action's inputs, the parameter types) is compiled ahead of
+time into `packages/*/src/generated/validators.ts` by `pnpm gen:validators`. A test and CI fail
+while that output is stale. The end-to-end tests run against the build served with the app's CSP.
+
+Rust builds here use
+
+```sh
+export CARGO_TARGET_DIR=/Volumes/Big/cargo-build/flow-editor/target
+export CARGO_BUILD_BUILD_DIR=/Volumes/Big/cargo-build/flow-editor/build
+export CARGO_BUILD_JOBS=6
 ```

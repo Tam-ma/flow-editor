@@ -9,6 +9,7 @@ import {
   joinPointer,
   type NodeKind,
   parseJson,
+  registerPrecompiled,
   type SourceAdapter,
   stableStringify,
   writeLike,
@@ -17,9 +18,13 @@ import catalogJson from "../contract/action-catalog.stub.json" with { type: "jso
 import schemaV2 from "../contract/flow-definition.v2.stub.schema.json" with { type: "json" };
 import schemaV1 from "../contract/shared-flow.schema.v1.json" with { type: "json" };
 import { checkExpressionRefs } from "./expressions.ts";
+import { precompiled } from "./generated/validators.ts";
 
+export { desktopEditor } from "./editor.ts";
 export * from "./edits.ts";
 export * from "./expressions.ts";
+
+import { desktopEditor } from "./editor.ts";
 
 export interface TriggerRule {
   skip_if_completed_within_secs?: number;
@@ -53,6 +58,10 @@ export interface DesktopDoc {
 }
 
 export const desktopCatalog = catalogJson as unknown as ActionCatalog;
+
+// The definition schemas and each action's inputs, compiled ahead of time: the app's CSP
+// forbids compiling code at run time.
+registerPrecompiled(precompiled);
 export const desktopSchemas = { v1: schemaV1, v2: schemaV2 } as const;
 
 /** The route target that ends the flow; no step may use it as its id. */
@@ -359,6 +368,7 @@ export const desktopAdapter: SourceAdapter<DesktopDoc> = {
     const { version: _v, changelog: _c, ...rest } = doc;
     return rest;
   },
+  editor: desktopEditor,
 };
 
 /** The text to save for `doc`, read from `original`: unchanged bytes when nothing changed. */
