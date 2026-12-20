@@ -27,6 +27,15 @@ export const ordered = (all: readonly Message[]): Message[] =>
     .sort((a, b) => RANK[a.m.level] - RANK[b.m.level] || a.i - b.i)
     .map(({ m }) => m);
 
+/**
+ * The messages after the first for the problems list. A note that all went well is no problem:
+ * it shows above the work when it is the first, and not at all after another.
+ */
+export const listed = (all: readonly Message[]): Message[] =>
+  ordered(all)
+    .slice(1)
+    .filter((m) => m.level !== "ok");
+
 /** What came of something the person did: saving, exporting, reading the settings. */
 export interface Note {
   /** The work it is about: a new note about the same work takes the old one's place. */

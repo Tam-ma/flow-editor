@@ -1,4 +1,4 @@
-import { type Message, ordered } from "../messages.ts";
+import { listed, type Message, ordered } from "../messages.ts";
 
 const ROLE = { error: "alert", warn: "status", ok: "status", info: "note" } as const;
 
@@ -33,8 +33,9 @@ function Doing(props: { message: Message }) {
 
 /** The most serious message, above the work; the others are in the problems list below. */
 export function MessageBar(props: { messages: readonly Message[]; onMore: () => void }) {
-  const [first, ...rest] = ordered(props.messages);
+  const [first] = ordered(props.messages);
   if (!first) return null;
+  const rest = listed(props.messages);
   return (
     <div
       className={`banner message ${first.level}`}
@@ -52,19 +53,17 @@ export function MessageBar(props: { messages: readonly Message[]; onMore: () => 
   );
 }
 
-/** The messages after the first, as rows of the problems list. */
+/** The problems after the first message, as rows of the problems list. */
 export function MessageRows(props: { messages: readonly Message[] }) {
-  return ordered(props.messages)
-    .slice(1)
-    .map((m) => (
-      <li key={m.key} className={`message-row ${m.level}`} data-testid={m.testId}>
-        <span className={`sev ${m.level}`} aria-hidden />
-        <span className="message-text">{m.text}</span>
-        <span className="message-do">
-          <Doing message={m} />
-        </span>
-      </li>
-    ));
+  return listed(props.messages).map((m) => (
+    <li key={m.key} className={`message-row ${m.level}`} data-testid={m.testId}>
+      <span className={`sev ${m.level}`} aria-hidden />
+      <span className="message-text">{m.text}</span>
+      <span className="message-do">
+        <Doing message={m} />
+      </span>
+    </li>
+  ));
 }
 
 /** The id of the list the "more below" of the bar goes to. */
@@ -72,7 +71,7 @@ export const PROBLEMS = "problems";
 
 /** The messages after the first, where there is no problems list: no flow open, Versions. */
 export function MessageList(props: { messages: readonly Message[] }) {
-  if (props.messages.length < 2) return null;
+  if (listed(props.messages).length === 0) return null;
   return (
     <section
       className="issues messages-only"

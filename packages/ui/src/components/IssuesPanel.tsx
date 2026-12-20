@@ -1,7 +1,7 @@
 import { type FlowGraph, issueNodeId, issueWords, type LocatedIssue } from "@flow-editor/core";
 import { useState } from "react";
 import { type EngineChoice, engineLabel } from "../engines.ts";
-import type { Message } from "../messages.ts";
+import { listed, type Message } from "../messages.ts";
 import type { FilePart } from "../sources.ts";
 import { MessageRows, PROBLEMS } from "./Messages.tsx";
 
@@ -34,7 +34,7 @@ export function IssuesPanel(props: {
   checkedFor?: EngineChoice;
   onPick: (issue: LocatedIssue) => void;
 }) {
-  const said = (props.messages?.length ?? 0) > 1;
+  const said = listed(props.messages ?? []).length > 0;
   /** The codes are shown: what a tool, or a person asking about it, calls each problem. */
   const [details, setDetails] = useState(false);
   const errors = props.issues.filter((i) => i.severity === "error").length;
