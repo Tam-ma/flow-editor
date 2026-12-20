@@ -40,6 +40,7 @@ Every screen, dialog and state at 1440×900, with made-up flows. Runs are simula
 - [fields-desktop-call-unknown.png](fields-desktop-call-unknown.png): The flow a step starts is not here: any name can be given, and any kind of value.
 - [fields-desktop-defaults.png](fields-desktop-defaults.png): The defaults of a flow's parameters, each by its type.
 - [fields-lite-gates.png](fields-lite-gates.png): The gates of a Lite playbook, one of them with its marks the wrong way round.
+- [fields-times.png](fields-times.png): The time limits of a Lite playbook, each in its unit, and one over its ceiling.
 - [fields-lite-routes.png](fields-lite-routes.png): Where a Lite step goes after each outcome, with the file's own words below.
 - [fields-lite-receipts.png](fields-lite-receipts.png): The checks of a Lite step as rows, and what it has to hand in as ticks.
 - [fields-lite-calls.png](fields-lite-calls.png): The calls of a Lite step: each kind has its own fields, and one is out of its range.
