@@ -151,6 +151,7 @@ fn marker(source: &str) -> Option<[&'static str; 2]> {
     match source {
         "desktop" => Some(["crates", "tamma-workflows"]),
         "lite" => Some(["crates", "tamma-brain-core"]),
+        "brain" => Some(["apps", "tamma-elsa"]),
         _ => None,
     }
 }
@@ -161,7 +162,7 @@ pub fn open_checkout(source: &str, folder: &Path) -> Result<PathBuf, HostError> 
     let Some(marker) = marker(source) else {
         return Err(HostError::new(
             ErrorKind::NotACheckout,
-            format!("the {source} source cannot be opened yet"),
+            format!("{source} is no source"),
         ));
     };
     let root = fs::canonicalize(folder).map_err(|_| {
@@ -317,9 +318,13 @@ fn contract_files(source: &str, root: &Path) -> Result<Vec<(String, PathBuf)>, H
             );
             Ok(files)
         }
+        "brain" => Ok(vec![
+            at("apps/tamma-elsa/flows/brain/schema/brain-flow.schema.json"),
+            at("apps/tamma-elsa/flows/brain/catalog/activity-catalog.json"),
+        ]),
         _ => Err(HostError::new(
             ErrorKind::NotACheckout,
-            format!("the {source} source has no contract files yet"),
+            format!("{source} is no source"),
         )),
     }
 }

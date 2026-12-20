@@ -255,6 +255,19 @@ describe("the versions of a Brain flow", () => {
     expect(versions.raise(r!.doc, { files, catalog })).toBeNull();
   });
 
+  it("get Elsa's own number with a raised version: the place after every lower one", () => {
+    const next = versions.raise(files[1]!.doc!, { files, catalog, next: true });
+    expect(next).toMatchObject({ version: "1.1.1", doc: { version: 3 } });
+    expect(set([...files.map((f) => f.doc!), next!.doc]).map((f) => f.code)).toEqual([
+      "needless-bump",
+    ]);
+    // A later version, or an open text, is not before it.
+    const doc = read(text(changed(build, (d) => void Object.assign(d, { name: "Other" }))));
+    const later = { version: "9.0.0", published: false, doc: files[1]!.doc! };
+    const among = { files: [files[0]!, later, { ...files[0]!, unsaved: true }], catalog };
+    expect(versions.raise(doc, among)?.doc.version).toBe(2);
+  });
+
   it("change a range only where the call still is", () => {
     const [call] = versions.calls(files[0]!.doc!);
     const gone = read(

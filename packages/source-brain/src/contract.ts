@@ -156,12 +156,19 @@ export function readBrainContract(
 ): BrainContract | { error: string } {
   const schema = readSchema(schemaText);
   if ("error" in schema) return { error: `the flow schema: ${schema.error}` };
-  const read = readJson(catalogText);
+  const read = readBrainCatalog(catalogText);
   if ("error" in read) return { error: `the activity catalog: ${read.error}` };
+  return { schema: schema.schema, catalog: read.catalog, origin: "exported" };
+}
+
+/** An activity catalog, or why it cannot be used. */
+export function readBrainCatalog(text: string): { catalog: BrainCatalogFile } | { error: string } {
+  const read = readJson(text);
+  if ("error" in read) return read;
   const wrong = checkSchema(CATALOG_SCHEMA, read.value).map(
     (i) => `${i.pointer ? `${i.pointer}: ` : ""}${i.message}`,
   );
-  if (wrong.length) return { error: `the activity catalog: ${listed(wrong)}` };
+  if (wrong.length) return { error: listed(wrong) };
   const catalog = read.value as BrainCatalogFile;
   const seen = new Set<string>();
   for (const a of catalog.activities) {
@@ -175,9 +182,7 @@ export function readBrainContract(
     }
     wrong.push(...floorProblems(floorsOf(a), (p) => `the bound on ${p} of ${a.type}`));
   }
-  return wrong.length
-    ? { error: `the activity catalog: ${listed(wrong)}` }
-    : { schema: schema.schema, catalog, origin: "exported" };
+  return wrong.length ? { error: listed(wrong) } : { catalog };
 }
 
 /** Elsa's activities with a meaning of their own in a graph. */

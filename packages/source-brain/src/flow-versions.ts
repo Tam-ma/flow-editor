@@ -9,6 +9,7 @@ import {
   neededVersion,
   type Part,
   type SourceVersions,
+  type VersionFile,
   versionFor,
 } from "@flow-editor/core";
 import { brainInfo, CALLEE, CALLS } from "./contract.ts";
@@ -154,6 +155,20 @@ function next(from: string, bump: Bump, taken: readonly string[]): string | null
   return parseBrainVersion(version) ? version : null;
 }
 
+/**
+ * Elsa's number of a version: its place in the history, after every lower version, those that are
+ * only on origin/main included.
+ */
+function placeOf(
+  version: string,
+  among: { files: readonly VersionFile[]; taken?: readonly string[] },
+): number {
+  const lower = (v: string) => parseBrainVersion(v) !== null && compare(v, version) < 0;
+  const files = among.files.filter((f) => !f.unsaved && lower(f.version));
+  const before = new Set([...files.map((f) => f.version), ...(among.taken ?? []).filter(lower)]);
+  return Math.max(before.size, ...files.map((f) => elsaOf(f.doc))) + 1;
+}
+
 export const brainVersions: SourceVersions<BrainFlow> = {
   numbers: "written",
   // The file has no place for one: a rollback has the exact content of the version it goes back to.
@@ -204,11 +219,7 @@ export const brainVersions: SourceVersions<BrainFlow> = {
     const at = versionFor(brainVersions, doc, options);
     if (!at) return null;
     props[FLOW_VERSION] = at.version;
-    // Elsa's number is the place in the history, versions that are only on origin/main included.
-    const files = options.files.filter((f) => !f.unsaved);
-    const here = new Set(files.map((f) => f.version));
-    const missing = new Set((options.taken ?? []).filter((v) => !here.has(v)));
-    doc.version = Math.max(here.size + missing.size, ...files.map((f) => elsaOf(f.doc))) + 1;
+    doc.version = placeOf(at.version, options);
     return { ...at, doc, raised: [`${doc.definitionId} ${at.version}`] };
   },
   raise(content, options) {
@@ -216,6 +227,7 @@ export const brainVersions: SourceVersions<BrainFlow> = {
     if (!at) return null;
     const doc = cloneTracked(content);
     doc.customProperties[FLOW_VERSION] = at.version;
+    doc.version = placeOf(at.version, options);
     return { ...at, doc, raised: [`${doc.definitionId} ${at.version}`] };
   },
   releases(catalog) {
