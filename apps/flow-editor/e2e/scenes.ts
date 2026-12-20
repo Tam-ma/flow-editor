@@ -385,7 +385,7 @@ export const SCENES: Scene[] = [
     go: async (page) => {
       await build(page);
       await page.getByTestId("step-item-Begin").click();
-      await page.getByLabel("Steps before the run halts").fill("500");
+      await page.getByLabel("Steps before the run halts", { exact: true }).fill("500");
       await page.getByLabel("compile", { exact: true }).fill("9");
       await expect(page.getByTestId("issue-counts")).toHaveText("2 errors · 0 warnings");
     },

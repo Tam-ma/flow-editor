@@ -29,7 +29,7 @@ test("edits a step, says what a cell would refuse, and saves that line only", as
   await openBuild(page);
   const before = (await stored(page, "sample-build/1.1.0.json"))!.split("\n");
   await page.getByTestId("step-item-Begin").click();
-  const steps = page.getByLabel("Steps before the run halts");
+  const steps = page.getByLabel("Steps before the run halts", { exact: true });
   await steps.fill("500");
   await expect(page.getByTestId("loosened-maxSteps")).toContainText("100");
   await expect(
