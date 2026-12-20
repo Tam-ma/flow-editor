@@ -23,10 +23,14 @@ describe("a large whole number in a field of JSON", () => {
   it("is not written when it cannot be told from another, and the JSON view is named", () => {
     const { box, onChange } = shown();
     fireEvent.change(box, { target: { value: "[9007199254740993]" } });
+    fireEvent.blur(box);
     expect(onChange).not.toHaveBeenCalled();
     expect(box.getAttribute("aria-invalid")).toBe("true");
-    expect(box.title).toMatch(/too large to write exactly: edit it in the JSON/);
+    expect(screen.getByRole("status").textContent).toMatch(
+      /9007199254740993 is too large to write exactly: edit it in the JSON/,
+    );
     fireEvent.change(box, { target: { value: "[1, 2]" } });
+    fireEvent.blur(box);
     expect(onChange).toHaveBeenCalledWith([1, 2]);
   });
 });

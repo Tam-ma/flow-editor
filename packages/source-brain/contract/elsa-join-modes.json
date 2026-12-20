@@ -1,0 +1,7 @@
+{
+  "elsa": "3.5.3",
+  "enum": "Elsa.Workflows.Activities.Flowchart.Models.FlowJoinMode",
+  "source": "https://github.com/elsa-workflows/elsa-core/blob/7646867ac5365af35f0507fde72b2df98790bec9/src/modules/Elsa.Workflows.Core/Activities/Flowchart/Models/FlowJoinMode.cs",
+  "note": "Elsa 3.5.3 is the version tamma's apps/tamma-elsa projects pin (PackageReference Elsa) at the commit the other contract files are from. The modes are the enum's members, in its order. Read them again when Brain pins another Elsa.",
+  "modes": ["WaitAll", "WaitAllActive", "WaitAny"]
+}

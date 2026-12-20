@@ -194,11 +194,21 @@ export interface OtherAction extends ActionFacts {
 }
 
 /** An action a step can run. */
+/** What is known of a text that holds JSON. */
+export interface JsonText {
+  /** The JSON Schema of what is in it, when that is known. */
+  of?: Record<string, unknown>;
+  /** Why it is edited as text, in a sentence. */
+  why?: string;
+}
+
 export interface CatalogAction extends ActionFacts {
   /** The action whose approval level it uses, where that has an id of its own. */
   matrix_action?: string;
   /** JSON Schema of the parameters the action takes. */
   inputs: Record<string, unknown>;
+  /** The inputs that are texts with JSON in them, by name. */
+  jsonTexts?: Record<string, JsonText>;
   /** Outcomes a step running this action can end with. */
   outcomes: string[];
   outcome_descriptions?: Record<string, string>;

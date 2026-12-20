@@ -79,7 +79,8 @@ describe("opening a flow", () => {
 
   it("measures a file that is as it was read by its own bytes, whatever its line endings", () => {
     // One CRLF among LFs: 4 MiB as it is, and more were every line ending CRLF.
-    const mixed = listing.replace("\n", "\r\n");
+    const first = listing.indexOf("\n");
+    const mixed = `${listing.slice(0, first)}\r\n${listing.slice(first + 1)}`;
     const exact = mixed + "\n".repeat((4 << 20) - mixed.length);
     const { store, s } = make(exact);
     expect(s().issues).toEqual([]);

@@ -446,6 +446,11 @@ export class EditorStore<Doc = unknown> {
     return this.adapter.serialize(editor.duplicate(doc, id));
   }
 
+  /** Says why something could not be written, where the error of an edit is said. */
+  report(message: string): void {
+    this.set({ error: message });
+  }
+
   private restore(snap: Snapshot<Doc>): void {
     const derived = this.derive(snap.text, snap.good);
     this.apply({ text: snap.text, ...derived, selected: snap.selected, error: null }, snap.good);

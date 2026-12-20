@@ -1,5 +1,65 @@
-import { inexactIn, readValue, stableStringify, writtenValue } from "@flow-editor/core";
-import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  bestUnit,
+  exactIn,
+  inexactIn,
+  notExact,
+  parseJson,
+  readTime,
+  type StoredUnit,
+  stableStringify,
+  storedWord,
+  type TimeUnit,
+  timeText,
+  unitsFor,
+  writtenValue,
+} from "@flow-editor/core";
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { WORDS } from "./fieldWords.ts";
+
+/** What the field a control is in says about it: its error and its hint, by their ids. */
+const FieldNotes = createContext<{ ids?: string; invalid?: boolean } | null>(null);
+
+/** Gives the controls inside nothing of the field around them: a group has fields of its own. */
+export const OwnNotes = (props: {
+  children: ReactNode;
+  ids?: string | undefined;
+  invalid?: boolean;
+}) => (
+  <FieldNotes.Provider
+    value={props.ids || props.invalid ? { ids: props.ids, invalid: props.invalid } : null}
+  >
+    {props.children}
+  </FieldNotes.Provider>
+);
+
+/**
+ * The attributes that tie a control to what is said under it: its own words (`own`) and those of
+ * its field, so that a screen reader reads them with it.
+ */
+export function useNotes(own?: string, wrong?: boolean) {
+  const field = useContext(FieldNotes);
+  const ids = [own, field?.ids].filter(Boolean).join(" ");
+  return {
+    "aria-describedby": ids || undefined,
+    "aria-invalid": wrong || field?.invalid ? true : undefined,
+  };
+}
+
+/** What is wrong, under what it is about. */
+export const FieldError = (props: { id: string; text: ReactNode; testId?: string | undefined }) => (
+  <div className="loosened" role="status" id={props.id} data-testid={props.testId}>
+    {props.text}
+  </div>
+);
 
 /**
  * Text the owner is typing, kept apart from the document until it means something: a value
@@ -20,6 +80,10 @@ function useDraft<T>(
   return [draft, setDraft] as const;
 }
 
+/**
+ * A labelled control. What is wrong with it (`error`) is said under it, so that fields side by side
+ * stay level, and before its hint; both are tied to the control.
+ */
 export function Field(props: {
   label: string;
   id: string;
@@ -28,15 +92,28 @@ export function Field(props: {
   children: ReactNode;
   invalid?: boolean;
   testId?: string;
+  error?: ReactNode;
+  errorTestId?: string | undefined;
 }) {
+  const base = useId();
+  const error = props.error ? `${base}-error` : undefined;
+  const hint = props.hint ? `${base}-hint` : undefined;
+  const wrong = Boolean(props.error) || props.invalid;
   return (
-    <div className={props.invalid ? "field invalid" : "field"} data-testid={props.testId}>
+    <div className={wrong ? "field invalid" : "field"} data-testid={props.testId}>
       <div className="field-head">
         <label htmlFor={props.id}>{props.label}</label>
         {props.aside}
       </div>
-      {props.children}
-      {props.hint ? <div className="field-hint">{props.hint}</div> : null}
+      <OwnNotes ids={[error, hint].filter(Boolean).join(" ")} invalid={Boolean(props.error)}>
+        {props.children}
+      </OwnNotes>
+      {error ? <FieldError id={error} text={props.error} testId={props.errorTestId} /> : null}
+      {hint ? (
+        <div className="field-hint" id={hint}>
+          {props.hint}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -45,52 +122,200 @@ export function useFieldId(): string {
   return useId();
 }
 
-/** A number box. Empty removes the value when `optional`; otherwise it waits for a number. */
+/** A number as JSON writes one; `1.` and `1e` are not finished, and are none. */
+const NUMBER = /^[+-]?(\d+(\.\d+)?|\.\d+)([eE][+-]?\d+)?$/;
+
+type Read = { ok: true; value: number | undefined } | { ok: false; why: string };
+
+/**
+ * A number box. What does not read as a number stays in it, with why, and nothing is written: only
+ * emptying it takes the value away, and only when it is `optional`.
+ */
 export function NumberInput(props: {
   id: string;
   value: number | undefined;
   onChange: (v: number | undefined) => void;
   optional?: boolean;
-  integer?: boolean;
-  min?: number;
-  placeholder?: string;
+  integer?: boolean | undefined;
+  min?: number | undefined;
+  max?: number | undefined;
+  placeholder?: string | undefined;
   label?: string;
   /** How the file writes the number, when that is known: `30.0` is not 30 to every reader. */
   written?: string | undefined;
 }) {
   const box = useRef<HTMLInputElement>(null);
+  const own = useId();
   const { value, written } = props;
   const shown = value === undefined ? "" : (written ?? String(value));
-  const parse = (s: string): { ok: true; value: number | undefined } | { ok: false } => {
-    if (s.trim() === "") return props.optional ? { ok: true, value: undefined } : { ok: false };
-    const n = Number(s);
-    if (!Number.isFinite(n) || (props.integer && !Number.isInteger(n))) return { ok: false };
+  const read = (s: string): Read => {
+    if (s.trim() === "") {
+      return props.optional ? { ok: true, value: undefined } : { ok: false, why: WORDS.needed };
+    }
+    if (!NUMBER.test(s.trim())) return { ok: false, why: WORDS.notANumber };
+    const n = Number(s) + 0; // -0 is 0
+    if (!Number.isFinite(n)) return { ok: false, why: WORDS.tooLarge };
+    if (props.integer && !Number.isInteger(n)) return { ok: false, why: WORDS.notWhole() };
+    // Past 2^53 a whole number reads as its neighbour: what was typed could not be written.
+    if (notExact(n)) return { ok: false, why: WORDS.notExact };
     return { ok: true, value: n };
   };
-  const [draft, setDraft] = useDraft(value, () => shown, parse);
-  // The same number may come to be written in another way, but not under the person's hands.
+  const [draft, setDraft] = useState(shown);
+  const [why, setWhy] = useState<string>();
+  // The document changed: the box follows, unless it is what is being typed.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: follows the document only
   useEffect(() => {
-    if (document.activeElement !== box.current) setDraft(shown);
-  }, [shown, setDraft]);
+    const p = read(draft);
+    const typed = p.ok && Object.is(p.value, value) && document.activeElement === box.current;
+    if (!typed) {
+      setDraft(shown);
+      setWhy(undefined);
+    }
+  }, [shown]);
+  const notes = useNotes(why ? own : undefined, why !== undefined);
   return (
-    <input
-      ref={box}
-      id={props.id}
-      type="number"
-      inputMode="numeric"
-      aria-label={props.label}
-      value={draft}
-      min={props.min}
-      step={props.integer ? 1 : "any"}
-      placeholder={props.placeholder}
-      onChange={(e) => {
-        setDraft(e.target.value);
-        const p = parse(e.target.value);
-        const other = written !== undefined && e.target.value !== written;
-        if (p.ok && (p.value !== value || other)) props.onChange(p.value);
-      }}
-      onBlur={() => setDraft(shown)}
-    />
+    <span className="typed">
+      <input
+        ref={box}
+        id={props.id}
+        type="text"
+        inputMode="decimal"
+        autoComplete="off"
+        spellCheck={false}
+        aria-label={props.label}
+        {...notes}
+        value={draft}
+        placeholder={props.placeholder ?? (props.optional ? WORDS.notSet : undefined)}
+        onChange={(e) => {
+          const text = e.target.value;
+          setDraft(text);
+          const p = read(text);
+          setWhy(p.ok ? undefined : p.why);
+          if (!p.ok) return;
+          const other = written !== undefined && text.trim() !== written;
+          if (!Object.is(p.value, value) || other) props.onChange(p.value);
+        }}
+        onBlur={() => {
+          if (why === undefined) setDraft(shown);
+        }}
+      />
+      {why ? <FieldError id={own} text={why} /> : null}
+    </span>
+  );
+}
+
+/**
+ * A time, kept in the file as a whole number of `stored`, and typed in any unit. Changing the unit
+ * alone never changes the value; what is typed is read exactly, and written only when it comes to a
+ * whole number of `stored`.
+ */
+export function TimeInput(props: {
+  id: string;
+  label: string;
+  value: number | undefined;
+  stored: StoredUnit;
+  onChange: (v: number | undefined) => void;
+  optional?: boolean;
+  /** The lower bound, for the unit to start in when there is no value. */
+  min?: number | undefined;
+  placeholder?: string | undefined;
+  written?: string | undefined;
+}) {
+  const { value, stored, written } = props;
+  const box = useRef<HTMLInputElement>(null);
+  const own = useId();
+  const plain = value === undefined || written === undefined || written === String(value);
+  const [unit, setUnit] = useState<TimeUnit>(() =>
+    plain ? bestUnit(value, stored, props.min) : stored,
+  );
+  const shownIn = (u: TimeUnit) =>
+    value === undefined
+      ? ""
+      : !plain && u === stored
+        ? (written as string)
+        : (exactIn(value, stored, u) ?? "");
+  const [draft, setDraft] = useState(() => shownIn(unit));
+  const [why, setWhy] = useState<string>();
+  const read = (text: string): Read => {
+    const p = readTime(text, unit, stored);
+    if (!p.ok) {
+      const words = {
+        number: WORDS.notANumber,
+        whole: WORDS.notWhole(storedWord(stored)),
+        large: WORDS.tooLarge,
+      };
+      return { ok: false, why: words[p.why] };
+    }
+    return p.value === undefined && !props.optional ? { ok: false, why: WORDS.needed } : p;
+  };
+  // The document changed: the box follows, in its unit when that can show the value.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: follows the document only
+  useEffect(() => {
+    const p = read(draft);
+    if (p.ok && Object.is(p.value, value)) return;
+    const next =
+      value === undefined || exactIn(value, stored, unit) !== undefined
+        ? unit
+        : plain
+          ? bestUnit(value, stored, props.min)
+          : stored;
+    setUnit(next);
+    setDraft(shownIn(next));
+    setWhy(undefined);
+  }, [value, written]);
+  const still = value !== undefined && draft === "" && exactIn(value, stored, unit) === undefined;
+  const noteId = `${own}-note`;
+  const notes = useNotes(why ? own : still ? noteId : undefined, why !== undefined);
+  return (
+    <span className="typed">
+      <span className="time">
+        <input
+          ref={box}
+          id={props.id}
+          type="text"
+          inputMode="decimal"
+          autoComplete="off"
+          spellCheck={false}
+          {...notes}
+          value={draft}
+          placeholder={props.placeholder ?? (props.optional ? WORDS.notSet : undefined)}
+          onChange={(e) => {
+            const text = e.target.value;
+            setDraft(text);
+            const p = read(text);
+            setWhy(p.ok ? undefined : p.why);
+            if (!p.ok) return;
+            const other = !plain && text.trim() !== written;
+            if (!Object.is(p.value, value) || other) props.onChange(p.value);
+          }}
+          onBlur={() => {
+            if (why === undefined) setDraft(shownIn(unit));
+          }}
+        />
+        <select
+          aria-label={`${props.label} unit`}
+          value={unit}
+          onChange={(e) => {
+            const to = e.target.value as TimeUnit;
+            setUnit(to);
+            setWhy(undefined);
+            setDraft(shownIn(to));
+          }}
+        >
+          {unitsFor(stored).map((u) => (
+            <option key={u.id} value={u.id}>
+              {u.many}
+            </option>
+          ))}
+        </select>
+      </span>
+      {why ? <FieldError id={own} text={why} /> : null}
+      {still && !why ? (
+        <div className="field-hint" id={noteId}>
+          {WORDS.stillIs(timeText(value, stored))}
+        </div>
+      ) : null}
+    </span>
   );
 }
 
@@ -123,10 +348,10 @@ export function TextInput(props: {
   value: string | undefined;
   onChange: (v: string | undefined) => void;
   optional?: boolean;
-  multiline?: boolean;
-  placeholder?: string;
+  multiline?: boolean | undefined;
+  placeholder?: string | undefined;
   label?: string;
-  mono?: boolean;
+  mono?: boolean | undefined;
   /** Offered while typing. */
   suggest?: readonly string[] | undefined;
 }) {
@@ -141,9 +366,11 @@ export function TextInput(props: {
     typing();
     props.onChange(text);
   };
+  const notes = useNotes();
   const common = {
     id: props.id,
     "aria-label": props.label,
+    ...notes,
     value: props.value ?? "",
     placeholder: props.placeholder,
     className: props.mono ? "mono" : undefined,
@@ -211,11 +438,13 @@ export function ConditionInput(props: {
     seen.observe(el);
     return () => seen.disconnect();
   }, [value]);
+  const notes = useNotes();
   return (
     <textarea
       ref={ref}
       id={props.id}
       aria-label={props.label}
+      {...notes}
       className="mono condition"
       rows={1}
       spellCheck={false}
@@ -238,6 +467,10 @@ export function ConditionInput(props: {
 const texts = (v: unknown): v is string[] =>
   Array.isArray(v) && v.every((x) => typeof x === "string");
 
+/** Whether a box with a line for each text shows a value as it is. */
+export const showsLines = (v: unknown): v is string[] =>
+  texts(v) && v.every((x) => x.trim() !== "" && !BREAK.test(x));
+
 /** A list of strings, one per line; as JSON when lines would show another list. */
 export function LinesInput(props: {
   id: string;
@@ -246,11 +479,7 @@ export function LinesInput(props: {
   label?: string;
 }) {
   const value = props.value ?? [];
-  return texts(value) && value.every((x) => x.trim() !== "" && !BREAK.test(x)) ? (
-    <LinesBox {...props} value={value} />
-  ) : (
-    <JsonInput {...props} />
-  );
+  return showsLines(value) ? <LinesBox {...props} value={value} /> : <JsonInput {...props} />;
 }
 
 function LinesBox(props: {
@@ -264,10 +493,12 @@ function LinesBox(props: {
     value: s.split("\n").filter((l) => l.trim() !== ""),
   });
   const [draft, setDraft] = useDraft(props.value, (v) => v.join("\n"), parse);
+  const notes = useNotes();
   return (
     <textarea
       id={props.id}
       aria-label={props.label}
+      {...notes}
       className="mono"
       rows={Math.min(Math.max(props.value.length, 2), 6)}
       value={draft}
@@ -280,72 +511,93 @@ function LinesBox(props: {
   );
 }
 
-/** Free JSON, written when it parses. */
-export function JsonInput(props: {
+/**
+ * A text that is written when the person leaves the box, if `wrong` finds nothing in it. While it
+ * is typed, nothing that depends on the value takes the box away.
+ */
+export function LateText(props: {
   id: string;
-  value: unknown;
-  onChange: (v: unknown) => void;
-  label?: string;
-  rows?: number;
+  label?: string | undefined;
+  value: string;
+  /** Why the text cannot be written, or undefined. */
+  wrong: (text: string) => string | undefined;
+  onCommit: (text: string) => void;
 }) {
-  const parse = (s: string): { ok: true; value: unknown } | { ok: false; why?: string } => {
-    try {
-      const value = readValue(s);
-      // A number it cannot hold exactly would be written as another one.
-      const why = inexactIn(s);
-      return why === undefined ? { ok: true, value } : { ok: false, why };
-    } catch {
-      return { ok: false };
-    }
-  };
-  const [draft, setDraft] = useDraft(
-    props.value,
-    // As the file writes it: JavaScript has 9007199254740993 as 9007199254740992.
-    (v) => (v === undefined ? "" : writtenValue(v).replace(/\n\s*/g, " ")),
-    parse,
-  );
-  const parsed = parse(draft);
-  const bad = !parsed.ok && draft.trim() !== "";
-  const why = parsed.ok ? undefined : parsed.why;
-  const box = (
-    <textarea
-      id={props.id}
-      aria-label={props.label}
-      aria-invalid={bad}
-      title={why}
-      className={bad ? "mono bad" : "mono"}
-      rows={props.rows ?? 2}
-      value={draft}
-      onChange={(e) => {
-        setDraft(e.target.value);
-        const p = parse(e.target.value);
-        if (p.ok) props.onChange(p.value);
-      }}
-    />
-  );
-  return why === undefined ? (
-    box
-  ) : (
+  const [draft, setDraft] = useState(props.value);
+  useEffect(() => setDraft(props.value), [props.value]);
+  const why = draft === props.value ? undefined : props.wrong(draft);
+  const own = useId();
+  const notes = useNotes(why ? own : undefined, why !== undefined);
+  return (
     <>
-      {box}
-      <span className="warn-text small">{why}</span>
+      <textarea
+        id={props.id}
+        aria-label={props.label}
+        {...notes}
+        className={why ? "mono bad" : "mono"}
+        rows={Math.min(Math.max(2, draft.split("\n").length), 8)}
+        value={draft}
+        spellCheck={false}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={() => {
+          if (draft !== props.value && why === undefined) props.onCommit(draft);
+        }}
+      />
+      {why ? (
+        <div className="field-hint warn-text" role="status" id={own}>
+          {why}
+        </div>
+      ) : null}
     </>
   );
 }
 
-/** A step id box: renames on Enter or when it loses focus. */
-export function IdInput(props: { id: string; value: string; onCommit: (v: string) => boolean }) {
+/** Any value as JSON. Nothing in the box takes the value away. */
+export function JsonInput(props: {
+  id: string;
+  value: unknown;
+  onChange: (v: unknown) => void;
+  label?: string | undefined;
+}) {
+  // As the file writes it: JavaScript has 9007199254740993 as 9007199254740992.
+  const shown = props.value === undefined ? "" : writtenValue(props.value).replace(/\n\s*/g, " ");
+  return (
+    <LateText
+      id={props.id}
+      label={props.label}
+      value={shown}
+      wrong={(text) =>
+        text.trim() && parseJson(text).issues.length ? WORDS.badJson : inexactIn(text)
+      }
+      onCommit={(text) => props.onChange(text.trim() ? parseJson(text).value : undefined)}
+    />
+  );
+}
+
+/** A box for a name that others go by, such as a step's id: it renames on Enter or when left. */
+export function IdInput(props: {
+  id?: string;
+  label?: string;
+  /** The `datalist` with what is offered while typing. */
+  list?: string | undefined;
+  value: string;
+  onCommit: (v: string) => boolean;
+}) {
   const [draft, setDraft] = useState(props.value);
   useEffect(() => setDraft(props.value), [props.value]);
   const commit = () => {
     if (draft === props.value) return;
     if (!props.onCommit(draft)) setDraft(draft);
   };
+  const notes = useNotes();
   return (
     <input
       id={props.id}
       type="text"
       className="mono"
+      aria-label={props.label}
+      {...notes}
+      list={props.list}
       data-until-left
       value={draft}
       spellCheck={false}
@@ -410,12 +662,14 @@ function ListBox(props: ListProps) {
     if (stableStringify(list) !== stableStringify(props.value)) props.onCommit(list);
     setDraft(list.join(", "));
   };
+  const notes = useNotes();
   return (
     <input
       id={props.id}
       type="text"
       className="mono"
       aria-label={props.label}
+      {...notes}
       placeholder={props.placeholder}
       value={draft}
       onFocus={() => setEditing(true)}

@@ -35,7 +35,7 @@ test("the production build works under the app's CSP", async ({ page }) => {
   await expect(page.getByTestId("issue-counts")).toHaveText(/0 errors/);
   // A loosened floor still reports: the action-input checks run too.
   await page.getByTestId("node-scan").click();
-  const depth = page.getByRole("spinbutton", { name: "max_depth" });
+  const depth = page.getByRole("textbox", { name: "max_depth" });
   await depth.fill("9");
   await depth.blur();
   await expect(page.getByRole("button", { name: /Issue loosened-floor/ }).first()).toBeVisible();

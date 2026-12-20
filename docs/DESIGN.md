@@ -94,6 +94,20 @@ apps/flow-editor         (PR 2) the Tauri app: one window, three source sections
   add, remove, move, rename, set a step field, connect a route slot, set a flow field,
   duplicate, plus the inspector's fields and the route slots of each kind), so the UI never
   knows a source's file format.
+- **No field is a box of raw JSON where the editor knows better.** A source says what a value is
+  (`ValueControl` in `packages/core/src/fields.ts`: a number with its range, a choice, ticks, a list
+  with a row for each item, values by name, a group of fields, or one of several kinds of group),
+  or a JSON Schema says it (`controlOf`), and the inspector draws it, as deep as it goes
+  (`ValueField`). Four rules hold for all of them:
+  - a value that its control cannot show stays in the file, and is there as text with a note; fields
+    the editor does not know are too;
+  - what was not changed keeps its spelling and its place, also inside a text that holds JSON;
+  - a list has no more rows than it may, and no fewer. A number out of its range is written all the
+    same, and flagged at once, as everywhere else in the inspector;
+  - a list that is not there is told apart from an empty one where that means something else.
+
+  A text that holds JSON of which the catalog says nothing (`CatalogAction.jsonTexts`) stays a text
+  box. It is checked as JSON, and says in a sentence why it is one.
 - **`FlowGraph`** holds steps (action, branch, parallel, join, call, loop, wait, gate, outcome),
   routes (next, outcome routes, cases and else, forks, loop body, gate answers, timeouts), flow
   parameters with defaults (steps refer to them as `{"$param": name}`), flow limits, triggers,
@@ -493,11 +507,14 @@ flows from a flows folder; the two are separate inputs everywhere. The copies in
 real flow uses left out.
 
 - **Editing:** like a Lite document, a Brain document remembers its text, and a write changes only what
-  was edited.
+  was edited. A step refers to a variable by its id, and has a copy of its declaration: a change of
+  either in the flow's variables goes to the steps, but a copy that differed stays as it is.
 - **Version rules** are Tamma's own, through `checkVersion`, `readsVersion` and `requiredBump`. What is
   published is an input: the files at a git revision.
 - **In the app** Brain's flows and its `tamma` checkout are like the other sources'. The inspector
   shows the flow's own fields, and for a step:
+  - its inputs by a title: the catalog's name for it, or its description when that is short, or the
+    words of its own name, with that name below;
   - an input that comes from a variable, with the flow's variables that fit it to choose from. One
     with a safety bound offers none, because a cell takes none there;
   - the outcomes the step really has: a fork's are its branches. One that leads to several steps says
@@ -511,6 +528,7 @@ real flow uses left out.
 - `FlowGraph.calls[]`: `nodeId` may be left out, and `pointer` says where a range is pinned.
 - `SourceEditor.variablesFor` and `outcomes`, for what the inspector offers, and where an outcome
   without a route leads (`routes.unset`).
+- `CatalogAction.jsonTexts`, for inputs that are texts with JSON in them.
 - The issue code `invalid-loop`, and `unboundedCycles`, which Brain uses for a warning.
 
 **CLI:** `flow-editor validate` checks each `<id>/<version>.json` against the highest earlier
