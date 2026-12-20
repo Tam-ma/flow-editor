@@ -62,7 +62,7 @@ const CATALOG_SCHEMA = {
   required: ["source", "version", "actions", "flowFloors", "engine"],
   properties: {
     source: { type: "string" },
-    version: { type: "string", minLength: 1 },
+    version: { type: ["string", "integer"], minLength: 1 },
     flowFloors: FLOORS,
     actions: {
       type: "array",
@@ -125,10 +125,12 @@ function otherAction(a: OtherAction): OtherAction {
 /**
  * An action catalog a source's repository publishes, or why it cannot be used. The file lists all
  * the actions together; here those with `callable: false` are apart, so no step is offered one.
+ * `names` is what the repository may call itself in `source`.
  */
 export function readCatalog(
   text: string,
   source: SourceId,
+  names: readonly string[] = [source],
 ): { catalog: ActionCatalog } | { error: string } {
   const read = readJson(text);
   if ("error" in read) return read;
@@ -136,7 +138,9 @@ export function readCatalog(
     checkSchema(schema, value, base).map((i) => `${i.pointer ? `${i.pointer}: ` : ""}${i.message}`);
   const wrong = problems(CATALOG_SCHEMA, read.value);
   if (wrong.length) return { error: listed(wrong) };
-  const file = read.value as Omit<ActionCatalog, "actions"> & {
+  const file = read.value as Omit<ActionCatalog, "actions" | "source" | "version"> & {
+    source: string;
+    version: string | number;
     actions: (CatalogAction | OtherAction)[];
   };
   const actions: CatalogAction[] = [];
@@ -151,11 +155,15 @@ export function readCatalog(
   if (wrong.length) return { error: listed(wrong) };
   const catalog: ActionCatalog = {
     ...readable(file, SHOWN.catalog),
+    source,
+    version: String(file.version),
     actions,
     notCallable,
     origin: "exported",
   };
-  if (catalog.source !== source) wrong.push(`/source: must be "${source}"`);
+  if (!names.includes(file.source)) {
+    wrong.push(`/source: must be ${names.map((n) => `"${n}"`).join(" or ")}`);
+  }
   const { baseline, current } = catalog.engine!;
   if (current < baseline) wrong.push("/engine: current is below baseline");
   wrong.push(...floorProblems(catalog.flowFloors, (p) => `the flow floor on ${p}`));
