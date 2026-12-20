@@ -66,6 +66,28 @@ describe("a catalog from a checkout", () => {
     ).toContain(apart);
   });
 
+  it("has a version that is text, or a whole number that can be counted", () => {
+    const most = Number.MAX_SAFE_INTEGER;
+    for (const version of ["1.2", 0, 1, most]) expect(error(catalog({ version }))).toBeNull();
+    for (const version of ["", -1, 1.5, most + 1, 1e300, null]) {
+      expect(error(catalog({ version })), String(version)).toContain("/version");
+    }
+  });
+
+  it("says its definition format and triggers in a way that can be read, or not at all", () => {
+    const ok = { definitionFormat: 2, triggers: [{ id: "asked", title: "Asked" }, { id: "late" }] };
+    expect(error(catalog(ok))).toBeNull();
+    for (const definitionFormat of ["1", 0, 1.5, -1]) {
+      expect(error(catalog({ definitionFormat }))).toContain("/definitionFormat");
+    }
+    for (const triggers of [{}, ["asked"], [{ title: "Asked" }], [{ id: "a", title: 1 }]]) {
+      expect(error(catalog({ triggers }))).toContain("/triggers");
+    }
+    expect(error(catalog({ triggers: [{ id: "a" }, { id: "a" }] }))).toContain(
+      "trigger a is listed twice",
+    );
+  });
+
   it("has an engine table of integers that can be counted", () => {
     const engine = (current: unknown) =>
       catalog({ engine: { baseline: 1, current, features: {} } });

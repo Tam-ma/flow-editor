@@ -8,6 +8,7 @@ import {
   type SourceEditor,
   type StepField,
 } from "@flow-editor/core";
+import { NO_FORMAT_2 } from "./contract.ts";
 import {
   addStep,
   checkPath,
@@ -18,7 +19,7 @@ import {
   setStepField,
   toFormat2,
 } from "./edits.ts";
-import type { DesktopDoc, Stage } from "./index.ts";
+import { type DesktopDoc, type Stage, V2_FIELDS } from "./index.ts";
 
 const KINDS: readonly NodeKind[] = [
   "action",
@@ -31,6 +32,8 @@ const KINDS: readonly NodeKind[] = [
   "gate",
   "outcome",
 ];
+
+const OFF = `Off: ${NO_FORMAT_2}.`;
 
 /** Flow-level fields only format 2 has. */
 const V2_FLOW_FIELDS = new Set(["params", "limits", "changelog"]);
@@ -353,4 +356,27 @@ export const desktopEditor: SourceEditor<DesktopDoc> = {
   step: (doc, id) => findStage(doc, id) as Record<string, unknown> | undefined,
   stepFields,
   routeSlots,
+};
+
+/** Refuses an edit that would make a flow format 2. */
+const held = (before: DesktopDoc, after: DesktopDoc): DesktopDoc => {
+  if (after.format === 2 && before.format !== 2) {
+    throw new Error(`this cannot be used: ${NO_FORMAT_2}`);
+  }
+  return after;
+};
+
+const isV2 = (field: string | undefined) => (V2_FIELDS as readonly unknown[]).includes(field);
+
+/** The edits for a checkout that does not offer format 2: what needs it is off, and says why. */
+export const format1Editor: SourceEditor<DesktopDoc> = {
+  ...desktopEditor,
+  stepKinds: ["action"],
+  addStep: (doc, step, after) => held(doc, desktopEditor.addStep(doc, step, after)),
+  removeStep: (doc, id) => held(doc, removeStep(doc, id)),
+  setStepField: (doc, id, path, value) => held(doc, setStepField(doc, id, path, value)),
+  connect: (doc, from, handle, to) => held(doc, connect(doc, from, handle, to)),
+  setField: (doc, path, value) => held(doc, setField(doc, path, value)),
+  stepFields: (kind) => stepFields(kind).map((f) => (isV2(f.path[0]) ? { ...f, off: OFF } : f)),
+  fieldOff: ([first]) => (first !== undefined && V2_FLOW_FIELDS.has(first) ? OFF : undefined),
 };

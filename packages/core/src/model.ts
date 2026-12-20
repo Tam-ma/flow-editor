@@ -216,13 +216,18 @@ export interface ActionCatalog {
   actions: CatalogAction[];
   /** The other actions the product has, when the catalog lists them. */
   notCallable?: OtherAction[];
+  /** The newest format of a definition the product reads, when the catalog says. */
+  definitionFormat?: number;
+  /** Every trigger something fires, when the catalog lists them: a flow can name no other. */
+  triggers?: { id: string; title?: string }[];
   /** The approval levels that have a name; a level between two of them has none. */
   levels?: { level: number; title: string; description?: string }[];
   /** Ceilings on flow-level limits and loop bounds. */
   flowFloors: Floor[];
   /**
    * The engine API version (an integer) that introduced each feature a flow can use:
-   * `kind:<step kind>`, `action:<action id>`, `field:<name>` (such as `field:retry`). Every step
+   * `kind:<step kind>`, `action:<action id>`, `trigger:<trigger id>`, `field:<name>` (such as
+   * `field:retry`). Every step
    * kind the engine runs is listed; a kind that is not listed is refused, and the editor does not
    * offer it. Other features not listed need no particular engine.
    */
@@ -270,6 +275,8 @@ export type IssueCode =
   | "bad-params"
   | "role-not-allowed"
   | "unknown-flow"
+  | "unknown-trigger"
+  | "requires-flows"
   | "version-bump"
   | "unknown-param"
   | "unsatisfied-range"

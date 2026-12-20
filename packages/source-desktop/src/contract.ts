@@ -65,8 +65,13 @@ export interface ContractError {
   message: string;
 }
 
+/** Why nothing of format 2 can be used, when the open checkout does not offer it. */
+export const NO_FORMAT_2 = "it needs flow format 2, and this Desktop checkout offers only format 1";
+
 export interface DesktopContractFiles {
   schemas: DesktopSchemas;
+  /** Whether a flow may be format 2 here. */
+  format2: boolean;
   catalog: ActionCatalog;
   /** Which bundled copies stand in for files the checkout does not have. */
   stubNote?: string;
@@ -126,6 +131,8 @@ export function readContractFiles(files: readonly ContractFile[]): DesktopContra
     const r = readSchema(text);
     return "error" in r ? r : { value: r.schema };
   };
+  const usable = (part: keyof typeof DESKTOP_CONTRACT_FILES) =>
+    !missing.includes(part) && !errors.some((e) => e.file === DESKTOP_CONTRACT_FILES[part]);
   const v1 = use("schemaV1", { value: schemaV1 as object }, schema).value;
   const v2 = use("schemaV2", { value: schemaV2 as object }, schema).value;
   const catalog = use("catalog", { value: desktopCatalog }, (text) => {
@@ -134,8 +141,16 @@ export function readContractFiles(files: readonly ContractFile[]): DesktopContra
     const looser = looserThanCode(r.catalog);
     return looser.length ? { error: looser.join("; ") } : { value: r.catalog };
   }).value;
+  // What the catalog says counts. Where it says nothing, the checkout's own schema does; only with
+  // no catalog at all does the bundled copy stand in.
+  const says = usable("catalog") ? catalog.definitionFormat : undefined;
+  const format2 =
+    missing.includes("catalog") || (says === undefined ? usable("schemaV2") : says >= 2);
+  // Nothing stands in for the schema of a format that is not there.
+  if (!format2 && missing.includes("schemaV2")) missing.splice(missing.indexOf("schemaV2"), 1);
   return {
     schemas: { v1, v2 },
+    format2,
     catalog,
     errors,
     ...(missing.length ? { stubNote: noteFor(missing) } : {}),

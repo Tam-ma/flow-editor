@@ -12,10 +12,11 @@ import {
   type Part,
   parseVersion,
   type SourceVersions,
-  satisfies,
   stableStringify,
   versionFor,
 } from "@flow-editor/core";
+import { inRange, moreBumpFindings, startedBy } from "./checks.ts";
+import { NO_FORMAT_2 } from "./contract.ts";
 import { type DesktopDoc, desktopGraph } from "./index.ts";
 
 type Json = Record<string, unknown>;
@@ -68,15 +69,19 @@ function outline(doc: DesktopDoc): Part[] {
   ];
 }
 
-/** Calls by the flow's steps, and those it only pins in `requires.flows`. */
+/**
+ * Calls by the flow's steps, and those it only pins in `requires.flows`. The flows that steps start
+ * through their `flow` parameter have one range each there, however many steps start them.
+ */
 function calls(doc: DesktopDoc): FlowCall[] {
   const pins = new Map(Object.entries(obj(obj(doc.requires)?.flows) ?? {}));
   const called = new Set<string>();
   const steps = stagesOf(doc).flatMap((s, i): FlowCall[] => {
-    const flow = s.kind === "call" ? str(s.flow) : undefined;
-    if (flow === undefined) return [];
+    const started = startedBy(s);
+    const flow = s.kind === "call" ? str(s.flow) : started;
+    if (flow === undefined || (started !== undefined && called.has(flow))) return [];
     called.add(flow);
-    const own = str(s.range);
+    const own = started === undefined ? str(s.range) : undefined;
     const range = own ?? str(pins.get(flow));
     const step = str(s.stage_id);
     return [
@@ -85,7 +90,7 @@ function calls(doc: DesktopDoc): FlowCall[] {
         ...(range === undefined ? {} : { range }),
         ...(step === undefined ? {} : { step }),
         place:
-          own === undefined && pins.has(flow)
+          started !== undefined || (own === undefined && pins.has(flow))
             ? ["requires", "flows", flow]
             : ["stages", i, "range"],
       },
@@ -125,7 +130,7 @@ export const desktopVersions: SourceVersions<DesktopDoc> = {
   numbers: "value",
   reads: (v) => parseVersion(v) !== null,
   compare: compareVersions,
-  satisfies,
+  satisfies: inRange,
   takesNote,
   versionOf: (doc) => str(doc.version),
   head(doc, catalog) {
@@ -138,14 +143,13 @@ export const desktopVersions: SourceVersions<DesktopDoc> = {
   },
   content,
   graph: desktopGraph,
-  findings: (before, after, catalog: ActionCatalog) =>
-    bumpFindings(
-      desktopGraph(before),
-      content(before),
-      desktopGraph(after),
-      content(after),
-      catalog,
-    ),
+  findings(before, after, catalog: ActionCatalog) {
+    const [was, now] = [desktopGraph(before), desktopGraph(after)];
+    const more = moreBumpFindings({ doc: before, graph: was }, { doc: after, graph: now });
+    const shared = bumpFindings(was, content(before), now, content(after), catalog);
+    // That the definition changed is what the others say already.
+    return [...(more.length ? shared.filter((f) => f.bump !== "patch") : shared), ...more];
+  },
   outline,
   calls,
   withRange(doc, call, range) {
@@ -162,7 +166,11 @@ export const desktopVersions: SourceVersions<DesktopDoc> = {
       );
     }
     const next = cloneTracked(doc);
-    const holder = path.reduce<object>((o, key) => Reflect.get(o, key) as object, next);
+    const holder = path.reduce<object>((o, key) => {
+      // A flow that a step starts and nothing declares has no `requires.flows` yet.
+      if (!Object.hasOwn(o, key)) Reflect.set(o, key, {});
+      return Reflect.get(o, key) as object;
+    }, next);
     Reflect.set(holder, last, range);
     return next;
   },
@@ -178,5 +186,14 @@ export const desktopVersions: SourceVersions<DesktopDoc> = {
     if (!next) return null;
     const raised = [`${doc.id} ${next.version}`];
     return { ...next, doc: restamped(doc, next.version), raised };
+  },
+};
+
+/** For a checkout that does not offer format 2: no version is made of content that needs it. */
+export const format1Versions: SourceVersions<DesktopDoc> = {
+  ...desktopVersions,
+  stamp(doc, options) {
+    if (doc.format === 2) throw new Error(`this version cannot be used: ${NO_FORMAT_2}`);
+    return desktopVersions.stamp(doc, options);
   },
 };

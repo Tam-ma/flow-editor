@@ -1,7 +1,9 @@
 import {
   type ActionCatalog,
   type ContractFile,
+  canonicalSource,
   checkSchema,
+  checkVersion,
   END,
   type FlowEdge,
   type FlowGraph,
@@ -14,13 +16,23 @@ import {
   type SourceAdapter,
   stableStringify,
   trackSource,
+  type ValidationContext,
+  type VersionedGraph,
   writeLike,
   writeTracked,
 } from "@flow-editor/core";
 import {
+  jsonIssues,
+  moreBumpFindings,
+  numberIssues,
+  requiredFlowIssues,
+  triggerIssues,
+} from "./checks.ts";
+import {
   type ContractError,
   type DesktopSchemas,
   desktopSchemas,
+  NO_FORMAT_2,
   readContractFiles,
 } from "./contract.ts";
 import { checkExpressionRefs } from "./expressions.ts";
@@ -31,14 +43,15 @@ export {
   type DesktopSchemas,
   desktopCatalog,
   desktopSchemas,
+  NO_FORMAT_2,
 } from "./contract.ts";
 export { desktopEditor } from "./editor.ts";
 export * from "./edits.ts";
 export * from "./expressions.ts";
 export { desktopVersions } from "./versions.ts";
 
-import { desktopEditor } from "./editor.ts";
-import { desktopVersions } from "./versions.ts";
+import { desktopEditor, format1Editor } from "./editor.ts";
+import { desktopVersions, format1Versions } from "./versions.ts";
 
 export interface TriggerRule {
   skip_if_completed_within_secs?: number;
@@ -64,7 +77,8 @@ export interface DesktopDoc {
   title: string;
   description: string;
   changelog?: string;
-  requires?: { engine?: string };
+  /** `flows`: every flow a step starts, with the range of its versions. */
+  requires?: { engine?: string; flows?: Record<string, string> };
   triggers: Record<string, TriggerRule>;
   params?: Record<string, { type?: string; default?: unknown; description?: string }>;
   limits?: Record<string, number>;
@@ -75,7 +89,7 @@ export interface DesktopDoc {
 export const END_TARGET = "end";
 
 /** Fields a stage may use only in format 2. */
-const V2_FIELDS = ["title", "role", "retry", "on", "next"] as const;
+export const V2_FIELDS = ["title", "role", "retry", "on", "next"] as const;
 
 const KINDS = new Set<NodeKind>([
   "action",
@@ -308,10 +322,23 @@ function checkPath(doc: DesktopDoc, file: string | undefined): Issue[] {
   return issues;
 }
 
-function validateSource(doc: DesktopDoc, schemas: DesktopSchemas, file?: string): Issue[] {
-  const issues: Issue[] = [...checkPath(doc, file)];
+function validateSource(
+  doc: DesktopDoc,
+  { schemas, format2 }: { schemas: DesktopSchemas; format2: boolean },
+  ctx: ValidationContext,
+): Issue[] {
+  const issues: Issue[] = [...checkPath(doc, ctx.file)];
   const v2 = doc.format === 2;
-  issues.push(...checkSchema(v2 ? schemas.v2 : schemas.v1, doc));
+  const schema = v2 ? schemas.v2 : schemas.v1;
+  if (v2 && !format2) {
+    issues.push({
+      code: "format",
+      severity: "error",
+      message: `Desktop refuses this flow: ${NO_FORMAT_2}`,
+      pointer: "/format",
+    });
+  } else issues.push(...checkSchema(schema, doc), ...numberIssues(doc, schema, ctx.catalog));
+  issues.push(...triggerIssues(doc, ctx.catalog), ...requiredFlowIssues(doc, ctx.knownFlows));
   const list: unknown[] = Array.isArray(doc.stages) ? doc.stages : [];
   if (!v2) {
     list.forEach((raw, i) => {
@@ -324,7 +351,7 @@ function validateSource(doc: DesktopDoc, schemas: DesktopSchemas, file?: string)
       issues.push({
         code: "format",
         severity: "error",
-        message: `step ${stageId(s, i)} uses a format-2 feature (${what}): set "format": 2, which needs Desktop #962`,
+        message: `step ${stageId(s, i)} uses a format-2 feature (${what}): ${format2 ? 'set "format": 2, which needs Desktop #962' : NO_FORMAT_2}`,
         pointer: `/stages/${i}`,
         nodeId: stageId(s, i),
       });
@@ -354,11 +381,12 @@ function validateSource(doc: DesktopDoc, schemas: DesktopSchemas, file?: string)
 /**
  * The adapter checking against a checkout's own schemas. While the checkout has a contract file
  * that cannot be used, every definition carries an error for it: it was not checked against what
- * Desktop would check it against.
+ * Desktop would check it against. Without `format2`, the checkout does not offer that format.
  */
 export function desktopAdapterFor(
   schemas: DesktopSchemas,
   errors: readonly ContractError[] = [],
+  format2 = true,
 ): SourceAdapter<DesktopDoc> {
   const broken = errors.map(
     (e): Issue => ({
@@ -388,19 +416,34 @@ export function desktopAdapterFor(
           ],
         };
       }
-      return { doc: trackSource(text, value) as unknown as DesktopDoc, issues };
+      const more = jsonIssues(text, value);
+      const all = [...issues, ...more.issues];
+      if (more.deep) return { doc: null, issues: all };
+      return { doc: trackSource(text, value) as unknown as DesktopDoc, issues: all };
     },
     // The text the document was read from, changed only where the document was.
     serialize: writeTracked,
     toGraph: (doc) => desktopGraph(doc),
-    validateSource: (doc, ctx) => [...broken, ...validateSource(doc, schemas, ctx.file)],
-    canonical(doc) {
-      const { version: _v, changelog: _c, ...rest } = doc;
-      return rest;
+    validateSource: (doc, ctx) => [...broken, ...validateSource(doc, { schemas, format2 }, ctx)],
+    checkVersion(doc, shipped, ctx) {
+      const [now, was] = [doc, shipped].map((d) => ({
+        doc: d,
+        graph: desktopGraph(d),
+        canonical: canonicalSource(canonical(d)),
+      })) as [VersionedDoc, VersionedDoc];
+      return checkVersion(now, was, ctx.catalog, moreBumpFindings(was, now));
     },
-    editor: desktopEditor,
-    versions: desktopVersions,
+    canonical,
+    editor: format2 ? desktopEditor : format1Editor,
+    versions: format2 ? desktopVersions : format1Versions,
   };
+}
+
+type VersionedDoc = VersionedGraph & { doc: DesktopDoc };
+
+function canonical(doc: DesktopDoc): unknown {
+  const { version: _v, changelog: _c, ...rest } = doc;
+  return rest;
 }
 
 /** The adapter on the bundled schemas: for tests and the command line. */
@@ -418,8 +461,8 @@ export interface DesktopContract {
 
 /** The contract of a checkout, from the files the host read ({@link DESKTOP_CONTRACT_FILES}). */
 export function desktopContract(files: readonly ContractFile[]): DesktopContract {
-  const { schemas, ...rest } = readContractFiles(files);
-  return { adapter: desktopAdapterFor(schemas, rest.errors), ...rest };
+  const { schemas, format2, ...rest } = readContractFiles(files);
+  return { adapter: desktopAdapterFor(schemas, rest.errors, format2), ...rest };
 }
 
 /** The text to save for `doc`, read from `original`: unchanged bytes when nothing changed. */

@@ -178,10 +178,13 @@ export class EditorStore<Doc = unknown> {
     for (const fn of this.listeners) fn();
   }
 
+  /** What `text` holds. It is checked as it would be written, with the byte order mark it has. */
   private derive(
-    text: string,
+    shown: string,
     fallback: Good<Doc>,
+    style = this.state.style,
   ): Pick<EditorState<Doc>, "doc" | "graph" | "issues" | "stale"> {
+    const text = style.bom ? `\ufeff${shown}` : shown;
     let v: { doc: Doc | null; graph: FlowGraph | null; issues: LocatedIssue[] };
     const ctx = {
       catalog: this.catalog,
@@ -237,7 +240,7 @@ export class EditorStore<Doc = unknown> {
     this.original = file.text;
     const text = normalize(file.text);
     this.savedText = file.isNew ? "" : text;
-    const derived = this.derive(text, { text: "", doc: null, graph: null });
+    const derived = this.derive(text, { text: "", doc: null, graph: null }, styleOf(file.text));
     this.apply(
       {
         path: file.path,

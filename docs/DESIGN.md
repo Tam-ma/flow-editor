@@ -119,8 +119,21 @@ Shared checks (`packages/core`), run on every edit:
 | The version bump is at least what the change needs                                                                   | `version-bump`                                           |
 | `requires.engine` is at least what the flow's features need; every step kind is one the engine runs                  | `engine-too-low`, `unsupported-kind`                     |
 
-Source checks (Desktop): format 1 or format 2 schema, duplicate step ids, format-2 features
-used without `"format": 2`.
+Source checks (Desktop), so that what its loader and `tamma flow check` refuse, the editor refuses
+(`checks.ts`; `agreement.test.ts` has a made-up flow for each of Desktop's finding codes):
+
+| Check                                                                                                          | Code                                                  |
+| -------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| The schema of its format; format-2 features only in format 2, and format 2 only where it is offered             | `schema`, `format`                                    |
+| A step id is used once                                                                                         | `duplicate-step`                                      |
+| Every trigger is one the catalog lists                                                                         | `unknown-trigger`                                     |
+| `requires.flows` lists the flows that steps start (`params.flow`) and no other                                  | `requires-flows`                                      |
+| Each of its ranges takes a version that is there                                                               | `unknown-flow`, `unsatisfied-range`                   |
+| A whole number is written plainly, within 64 bits (2.0 is a decimal to Desktop)                                 | `schema`, `bad-params`                                |
+| Desktop's JSON reader takes the file: no byte order mark or half characters, at most 4 MiB and 127 levels deep | `parse`                                               |
+
+Its version rules add to the shared ones: kept steps in another order are major; a higher
+`requires.engine`, or any change of `requires.flows`, is minor.
 
 ## The flows checkout
 
@@ -293,6 +306,12 @@ confirmed on 2026-12-20 (facts from #947, and rulings for #962 and #963):
   (`unsupported-kind`) and the editor does not offer it. Desktop lists no `parallel`/`join`: no
   local flow needs them.
 
+**Format 2 is used only where it is offered.** The catalog's `definitionFormat` says so. When a
+catalog says nothing, or cannot be used, a usable format-2 schema in the checkout does. Only a checkout
+with no catalog at all gets the bundled stand-in. Elsewhere the fields and step kinds that need
+format 2 are off, with the reason, no edit or rollback makes a flow format 2, and a file of format 2
+has an error.
+
 **The checkout's contract.** The app reads these files from `crates/tamma-workflows/flows/` in the
 Desktop checkout, by fixed name, confined to it like a definition:
 
@@ -303,8 +322,10 @@ Desktop checkout, by fixed name, confined to it like a definition:
 | `flow-catalog.v1.json` | the action catalog (#962 W0) |
 
 Desktop confirmed the names, and what the catalog holds: `source`, `version`, `actions`,
-`flowFloors` and `engine`, with any other field ignored. `source` is `tamma-desktop` (or `desktop`)
-and `version` a whole number or text. Every engine value is an integer. An action
+`flowFloors` and `engine`. `definitionFormat` and `triggers: [{id, title}]` are read when they are
+there, and checked, because checks rest on them; without `triggers`, the `trigger:<id>` names in
+`engine.features` count. Any other field is ignored. `source` is `tamma-desktop` (or `desktop`)
+and `version` text, or a whole number from 0 up to the largest JavaScript counts exactly. Every engine value is an integer. An action
 has `id`, `title`, `level`, `mutating`, `inputs`, `outcomes`, `roles` and
 `floors: [{param, max|min}]`; the editor does without `roles`, which the stub lacks.
 

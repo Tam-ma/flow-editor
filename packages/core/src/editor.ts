@@ -57,6 +57,8 @@ export interface StepField {
   control: FieldControl;
   required?: boolean;
   hint?: string;
+  /** Why the field cannot be used here: it is shown, and takes no change. */
+  off?: string;
 }
 
 /** A value a flow declares about what it needs to run, next to the lowest one it may have. */
@@ -109,6 +111,8 @@ export interface SourceEditor<Doc> {
    * `setField` takes their paths, and `limits` with its floors has its own place in the inspector.
    */
   flowFields?: readonly StepField[];
+  /** Why a field of the flow itself cannot be used here, by its path: it takes no change. */
+  fieldOff?(path: readonly string[]): string | undefined;
   /** A copy of the flow under a new id, with its version reset. */
   duplicate(doc: Doc, id: string): Doc;
   /** The step ids, in list order. */

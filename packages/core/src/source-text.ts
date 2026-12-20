@@ -330,6 +330,27 @@ export function writtenNumber(parent: object, key: string | number): string | un
 }
 
 /**
+ * The whole numbers in a document that a reader of 64-bit integers does not take as one, each with
+ * its path and its text: `2.0`, `2e0` and `-0` are read as decimals, and so is one that is too
+ * large. JavaScript has them as whole numbers like any other.
+ */
+export function oddIntegers(value: unknown): { path: string[]; written: string }[] {
+  const out: { path: string[]; written: string }[] = [];
+  const visit = (v: object, path: string[]) => {
+    for (const [key, x] of Object.entries(v)) {
+      const at = [...path, key];
+      if (isContainer(x)) visit(x, at);
+      else if (Number.isInteger(x)) {
+        const written = writtenNumber(v, key) as string;
+        if (numberKey(written) !== written) out.push({ path: at, written });
+      }
+    }
+  };
+  if (isContainer(value)) visit(value, []);
+  return out;
+}
+
+/**
  * A number in an object or list as text that is equal for two numbers that are the same: by value,
  * or as they are written (see {@link canonicalSource}).
  */

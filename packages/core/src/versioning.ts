@@ -143,11 +143,15 @@ export interface VersionedGraph {
   canonical: string;
 }
 
-/** The version rules against the shipped (or last published) definition. */
+/**
+ * The version rules against the shipped (or last published) definition. `more` is what a source's
+ * own rules find in the change.
+ */
 export function checkVersion(
   current: VersionedGraph,
   shipped: VersionedGraph | undefined,
   catalog: ActionCatalog,
+  more: readonly BumpFinding[] = [],
 ): Issue[] {
   const pointer = "/version";
   const version = current.graph.version;
@@ -163,13 +167,10 @@ export function checkVersion(
   }
   if (!shipped || !parseVersion(shipped.graph.version)) return [];
   const was = shipped.graph.version;
-  const { bump, reasons } = requiredBump(
-    shipped.graph,
-    shipped.canonical,
-    current.graph,
-    current.canonical,
-    catalog,
-  );
+  const { bump, reasons } = verdictOf([
+    ...bumpFindings(shipped.graph, shipped.canonical, current.graph, current.canonical, catalog),
+    ...more,
+  ]);
   const order = compareVersions(version, was);
   if (bump === "none") {
     if (order < 0) {
@@ -229,6 +230,7 @@ export function featuresOf(g: FlowGraph): Set<string> {
   }
   if (Object.keys(g.params).length) f.add("field:params");
   if (Object.keys(g.limits).length) f.add("field:limits");
+  for (const t of g.triggers) f.add(`trigger:${t}`);
   for (const x of g.features ?? []) f.add(x);
   return f;
 }

@@ -62,7 +62,17 @@ const CATALOG_SCHEMA = {
   required: ["source", "version", "actions", "flowFloors", "engine"],
   properties: {
     source: { type: "string" },
-    version: { type: ["string", "integer"], minLength: 1 },
+    version: {
+      type: ["string", "integer"],
+      minLength: 1,
+      minimum: 0,
+      maximum: Number.MAX_SAFE_INTEGER,
+    },
+    definitionFormat: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+    triggers: {
+      type: "array",
+      items: { type: "object", required: ["id"], properties: { id: NAME, title: TEXT } },
+    },
     flowFloors: FLOORS,
     actions: {
       type: "array",
@@ -171,6 +181,10 @@ export function readCatalog(
   for (const a of file.actions) {
     if (ids.has(a.id)) wrong.push(`action ${a.id} is listed twice`);
     ids.add(a.id);
+  }
+  const triggers = (catalog.triggers ?? []).map((t) => t.id);
+  for (const id of new Set(triggers.filter((t, i) => triggers.indexOf(t) !== i))) {
+    wrong.push(`trigger ${id} is listed twice`);
   }
   for (const a of actions) {
     wrong.push(...floorProblems(a.floors, (p) => `the floor on ${p} of action ${a.id}`));

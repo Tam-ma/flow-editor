@@ -53,6 +53,24 @@ describe("opening a flow", () => {
     expect(out.replaceAll("\r\n", "")).not.toContain("\n");
   });
 
+  it("checks the byte order mark a save would keep, with every place where it is", () => {
+    const text = listing.replace('"max_depth": 1', '"max_depth": 9');
+    const { store, s } = make(`\ufeff${text}`);
+    const places = () => s().issues.map((i) => [i.code, i.line]);
+    const line = text.slice(0, text.indexOf('"max_depth"')).split("\n").length;
+    expect(places()).toEqual([
+      ["parse", 1],
+      ["loosened-floor", line],
+    ]);
+    store.setStepField("scan", ["params", "max_depth"], 2);
+    expect(places()).toEqual([["parse", 1]]);
+    expect(
+      make(text)
+        .s()
+        .issues.map((i) => i.code),
+    ).toEqual(["loosened-floor"]);
+  });
+
   it("writes the original bytes back when the document is unchanged", () => {
     const odd = listing.replace('"version": "1.0.0"', '"version":   "1.0.0"');
     const { store } = make(odd);

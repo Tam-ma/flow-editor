@@ -10,8 +10,9 @@ import {
   requiredEngine,
   type SourceEditor,
   type StepField,
+  triggersOf,
 } from "@flow-editor/core";
-import { useId, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 import type { EditorStore } from "../store.ts";
 import { useEditorState } from "../useStore.ts";
 import {
@@ -225,20 +226,39 @@ function TargetSelect(props: {
   );
 }
 
-function StepFieldEditor(
-  props: InspectorProps & {
-    // biome-ignore lint/suspicious/noExplicitAny: any source's document
-    editor: SourceEditor<any>;
-    id: string;
-    step: Record<string, unknown>;
-    graph: FlowGraph | null;
-    field: StepField;
-    ids: string[];
-    base: string;
-    /** Sets the field, when it is not a step's. */
-    put?: (path: string[], value: unknown, merge: string) => boolean;
-  },
-) {
+/** Fields that cannot be used here, with the reason; without one, they are as they are. */
+function Off({ why, children }: { why: string | undefined; children: ReactNode }) {
+  if (why === undefined) return children;
+  return (
+    <fieldset className="off" disabled>
+      {children}
+      <div className="field-hint">{why}</div>
+    </fieldset>
+  );
+}
+
+interface StepFieldProps extends InspectorProps {
+  // biome-ignore lint/suspicious/noExplicitAny: any source's document
+  editor: SourceEditor<any>;
+  id: string;
+  step: Record<string, unknown>;
+  graph: FlowGraph | null;
+  field: StepField;
+  ids: string[];
+  base: string;
+  /** Sets the field, when it is not a step's. */
+  put?: (path: string[], value: unknown, merge: string) => boolean;
+}
+
+function StepFieldEditor(props: StepFieldProps) {
+  return (
+    <Off why={props.field.off}>
+      <StepFieldControl {...props} />
+    </Off>
+  );
+}
+
+function StepFieldControl(props: StepFieldProps) {
   const { store, id, step, field, catalog } = props;
   const put = props.put ?? ((path, v, merge) => store.setStepField(id, path, v, merge));
   const fid = `${props.base}-${field.path.join("-")}`;
@@ -747,6 +767,8 @@ function FlowPanel(
   const need = graph ? requiredEngine(graph, catalog) : null;
   const [newTrigger, setNewTrigger] = useState("");
   const [newParam, setNewParam] = useState("");
+  const off = (field: string) => store.editor?.fieldOff?.([field]);
+  const fired = triggersOf(catalog);
   return (
     <div className="panel-body">
       <div className="inspector-head">
@@ -836,106 +858,131 @@ function FlowPanel(
               setNewTrigger("");
           }}
         >
-          <input
-            aria-label="new trigger"
-            placeholder="new trigger, e.g. person-request"
-            value={newTrigger}
-            onChange={(e) => setNewTrigger(e.target.value)}
-          />
+          {fired ? (
+            <select
+              aria-label="new trigger"
+              value={newTrigger}
+              onChange={(e) => setNewTrigger(e.target.value)}
+            >
+              <option value="">(choose a trigger)</option>
+              {fired
+                .filter((t) => !Object.hasOwn(triggers, t.id))
+                .map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.title ? `${t.title} (${t.id})` : t.id}
+                  </option>
+                ))}
+            </select>
+          ) : (
+            <input
+              aria-label="new trigger"
+              placeholder="new trigger, e.g. person-request"
+              value={newTrigger}
+              onChange={(e) => setNewTrigger(e.target.value)}
+            />
+          )}
           <button type="submit">Add</button>
         </form>
       </fieldset>
 
-      <fieldset className="group">
-        <legend>Parameters</legend>
-        {Object.keys(params).length === 0 ? (
-          <p className="muted small">No parameters. Steps refer to one as {'{"$param": name}'}.</p>
-        ) : null}
-        {Object.entries(params).map(([name, spec]) => {
-          const p = obj(spec) ?? {};
-          const type = str(p.type);
-          return (
-            <div key={name} className="param-decl">
-              <div className="trigger-head">
-                <span className="mono">{name}</span>
-                <select
-                  aria-label={`${name} type`}
-                  value={type ?? ""}
-                  onChange={(e) =>
-                    set(
-                      ["params", name, "type"],
-                      e.target.value === "" ? undefined : e.target.value,
-                    )
-                  }
-                >
-                  <option value="">(any type)</option>
-                  {["string", "integer", "number", "boolean", "array", "object"].map((t) => (
-                    <option key={t} value={t}>
-                      {t}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  className="link"
-                  aria-label={`remove parameter ${name}`}
-                  onClick={() => set(["params", name], undefined)}
-                >
-                  Remove
-                </button>
+      <Off why={off("params")}>
+        <fieldset className="group">
+          <legend>Parameters</legend>
+          {Object.keys(params).length === 0 ? (
+            <p className="muted small">
+              No parameters. Steps refer to one as {'{"$param": name}'}.
+            </p>
+          ) : null}
+          {Object.entries(params).map(([name, spec]) => {
+            const p = obj(spec) ?? {};
+            const type = str(p.type);
+            return (
+              <div key={name} className="param-decl">
+                <div className="trigger-head">
+                  <span className="mono">{name}</span>
+                  <select
+                    aria-label={`${name} type`}
+                    value={type ?? ""}
+                    onChange={(e) =>
+                      set(
+                        ["params", name, "type"],
+                        e.target.value === "" ? undefined : e.target.value,
+                      )
+                    }
+                  >
+                    <option value="">(any type)</option>
+                    {["string", "integer", "number", "boolean", "array", "object"].map((t) => (
+                      <option key={t} value={t}>
+                        {t}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="link"
+                    aria-label={`remove parameter ${name}`}
+                    onClick={() => set(["params", name], undefined)}
+                  >
+                    Remove
+                  </button>
+                </div>
+                <Field id={`${base}-p-${name}-default`} label={`${name} default`}>
+                  {type === "integer" || type === "number" ? (
+                    <NumberInput
+                      id={`${base}-p-${name}-default`}
+                      value={typeof p.default === "number" ? p.default : undefined}
+                      integer={type === "integer"}
+                      optional
+                      onChange={(v) => set(["params", name, "default"], v)}
+                    />
+                  ) : type === "string" ? (
+                    <TextInput
+                      id={`${base}-p-${name}-default`}
+                      value={str(p.default)}
+                      optional
+                      onChange={(v) => set(["params", name, "default"], v)}
+                    />
+                  ) : (
+                    <JsonInput
+                      id={`${base}-p-${name}-default`}
+                      value={p.default}
+                      onChange={(v) => set(["params", name, "default"], v)}
+                    />
+                  )}
+                </Field>
               </div>
-              <Field id={`${base}-p-${name}-default`} label={`${name} default`}>
-                {type === "integer" || type === "number" ? (
-                  <NumberInput
-                    id={`${base}-p-${name}-default`}
-                    value={typeof p.default === "number" ? p.default : undefined}
-                    integer={type === "integer"}
-                    optional
-                    onChange={(v) => set(["params", name, "default"], v)}
-                  />
-                ) : type === "string" ? (
-                  <TextInput
-                    id={`${base}-p-${name}-default`}
-                    value={str(p.default)}
-                    optional
-                    onChange={(v) => set(["params", name, "default"], v)}
-                  />
-                ) : (
-                  <JsonInput
-                    id={`${base}-p-${name}-default`}
-                    value={p.default}
-                    onChange={(v) => set(["params", name, "default"], v)}
-                  />
-                )}
-              </Field>
-            </div>
-          );
-        })}
-        <form
-          className="add-row"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const n = newParam.trim();
-            if (
-              n &&
-              !Object.hasOwn(params, n) &&
-              store.setField(["params", n], { type: "string" })
-            ) {
-              setNewParam("");
-            }
-          }}
-        >
-          <input
-            aria-label="new parameter"
-            placeholder="new parameter name"
-            value={newParam}
-            onChange={(e) => setNewParam(e.target.value)}
-          />
-          <button type="submit">Add</button>
-        </form>
-      </fieldset>
+            );
+          })}
+          <form
+            className="add-row"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const n = newParam.trim();
+              if (
+                n &&
+                !Object.hasOwn(params, n) &&
+                store.setField(["params", n], { type: "string" })
+              ) {
+                setNewParam("");
+              }
+            }}
+          >
+            <input
+              aria-label="new parameter"
+              placeholder="new parameter name"
+              value={newParam}
+              onChange={(e) => setNewParam(e.target.value)}
+            />
+            <button type="submit">Add</button>
+          </form>
+        </fieldset>
+      </Off>
 
-      <Limits base={base} catalog={catalog} limits={limits} set={set} />
+      {catalog.flowFloors.length || Object.keys(limits).length ? (
+        <Off why={off("limits")}>
+          <Limits base={base} catalog={catalog} limits={limits} set={set} />
+        </Off>
+      ) : null}
 
       <Field
         id={`${base}-engine`}
@@ -957,15 +1004,17 @@ function FlowPanel(
           onChange={(v) => set(["requires", "engine"], v)}
         />
       </Field>
-      <Field id={`${base}-changelog`} label="Changelog" hint="what changed in this version">
-        <TextInput
-          id={`${base}-changelog`}
-          multiline
-          optional
-          value={str(doc.changelog)}
-          onChange={(v) => set(["changelog"], v)}
-        />
-      </Field>
+      <Off why={off("changelog")}>
+        <Field id={`${base}-changelog`} label="Changelog" hint="what changed in this version">
+          <TextInput
+            id={`${base}-changelog`}
+            multiline
+            optional
+            value={str(doc.changelog)}
+            onChange={(v) => set(["changelog"], v)}
+          />
+        </Field>
+      </Off>
     </div>
   );
 }

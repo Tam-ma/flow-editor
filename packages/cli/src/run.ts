@@ -492,7 +492,8 @@ function publishedReleases(exec: Exec, rev: string, root: string): LiteRelease[]
 
 /**
  * Issues the runtime loader refuses a definition for (which turn the whole flow off). Others, such
- * as a version bump that is too small or a loosened floor (the code clamps it), are for review.
+ * as a version bump that is too small or a range no version is in, need the files around it, which
+ * the loader does not look at.
  */
 const LOAD_FAILURES = new Set<IssueCode>([
   "parse",
@@ -505,4 +506,10 @@ const LOAD_FAILURES = new Set<IssueCode>([
   "format",
   "unsupported-kind",
   "no-entry",
+  "loosened-floor",
+  "engine-too-low",
+  "missing-outcome",
+  "unknown-param",
+  "unknown-trigger",
+  "requires-flows",
 ]);

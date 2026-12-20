@@ -1,5 +1,6 @@
 import { dereference, type OutputUnit, type Schema, validate } from "@cfworker/json-schema";
 import type { Issue, IssueCode } from "./model.ts";
+import { oddIntegers } from "./source-text.ts";
 
 /**
  * Schemas are interpreted, never compiled to code: the app's CSP forbids compiling code at run
@@ -759,6 +760,41 @@ function findings(c: Compiled, value: unknown, units: OutputUnit[], holes: strin
     }
   });
   return out;
+}
+
+/**
+ * The numbers in `value` that a schema wants whole and a reader of 64-bit integers would not take
+ * ({@link oddIntegers}), each with its pointer and its text. To JSON Schema 2.0 is an integer.
+ */
+export function unreadIntegers(
+  schema: object,
+  value: unknown,
+): { pointer: string; written: string }[] {
+  const odd = oddIntegers(value);
+  const c = compiled(schema);
+  if (!odd.length || c.problems.length) return [];
+  // With a decimal in each place, the schema itself says where only a whole number does.
+  const copy = structuredClone(value);
+  for (const { path } of odd) {
+    Reflect.set(valueAt(copy, path.slice(0, -1)) as object, path.at(-1)!, 0.5);
+  }
+  let found: Finding[];
+  try {
+    found = findings(c, copy, validate(copy, c.schema, c.draft, c.lookup, false).errors, []);
+  } catch {
+    return []; // checkSchema says that it could not be checked
+  }
+  const wrong = new Set(
+    found
+      .filter((f) => f.keyword === "type" && /\binteger\b/.test(f.message))
+      .map((f) => f.path.map((t) => `/${encodeToken(t)}`).join("")),
+  );
+  return odd
+    .map(({ path, written }) => ({
+      pointer: path.map((t) => `/${encodeToken(t)}`).join(""),
+      written,
+    }))
+    .filter((x) => wrong.has(x.pointer));
 }
 
 /**

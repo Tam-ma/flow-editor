@@ -18,6 +18,14 @@ export function actionOf(
   return id === undefined ? undefined : catalog.actions.find((a) => a.id === id);
 }
 
+/** The triggers a flow can name; null when the catalog does not say, and any name may do. */
+export function triggersOf(catalog: ActionCatalog): { id: string; title?: string }[] | null {
+  if (catalog.triggers) return catalog.triggers;
+  const named = Object.keys(catalog.engine?.features ?? {}).filter((f) => f.startsWith(TRIGGER));
+  return named.length ? named.map((f) => ({ id: f.slice(TRIGGER.length) })) : null;
+}
+const TRIGGER = "trigger:";
+
 /** Why no step can run an action that is not among the catalog's `actions`. */
 export function whyNotCallable(catalog: ActionCatalog, id: string): string {
   const other = catalog.notCallable?.find((a) => a.id === id);
