@@ -3,6 +3,7 @@ import { conditions, desktopAdapter, desktopContract } from "@flow-editor/source
 import { compareRuns } from "./diff.ts";
 import { asObject, parseStream } from "./events.ts";
 import type { RunMode } from "./runner.ts";
+import { readStandIns, type StandIn, type StandIns, standInFor } from "./standins.ts";
 import { type RunState, reduceRun, startRun } from "./state.ts";
 
 /**
@@ -21,6 +22,8 @@ export interface SimulatedOptions {
   step?: boolean;
   /** `replay`: the recorded run's text. */
   recording?: string;
+  /** Stand-in results, as the file the editor saves ({@link standInsText}). */
+  standIns?: string;
   /** Takes each line written, without its line end. */
   emit: (line: string) => void;
   /** How long a step seems to take. */
@@ -83,6 +86,38 @@ function holds(text: string, did: ReadonlyMap<string, Did>): boolean {
       : m[3] === ">="
         ? value >= want
         : value <= want;
+}
+
+/** A stand-in that a step of this flow could never report, and why; or null. */
+function wrongStandIn(
+  standIns: StandIns,
+  flow: string,
+  nodes: ReadonlyMap<string, FlowNode>,
+): string | null {
+  const { catalog } = desktopContract([]);
+  for (const [key, of] of standIns) {
+    const id = key.startsWith(`${flow}/`) ? key.slice(flow.length + 1) : key;
+    const n = nodes.get(id);
+    if (!n) continue;
+    const asks = n.kind === "gate";
+    if (!asks && n.kind !== "action" && n.kind !== "call") {
+      return `${id} is a ${n.kind}, which has no result to stand in for`;
+    }
+    const can = catalog.actions.find((a) => a.id === n.action)?.outcomes;
+    for (const s of "every" in of ? [of.every] : of.visits) {
+      if (asks && (s.outcome ?? s.outputs) !== undefined) {
+        return `${id} asks a person: give a choice`;
+      }
+      if (!asks && (s.choice ?? s.answer) !== undefined) return `${id} does not ask a person`;
+      if (asks && s.choice !== undefined && !["approved", "rejected"].includes(s.choice)) {
+        return `${id} cannot be answered with "${s.choice}"`;
+      }
+      if (can && s.outcome !== undefined && !can.includes(s.outcome)) {
+        return `${id} cannot end with "${s.outcome}"`;
+      }
+    }
+  }
+  return null;
 }
 
 export function simulateRun(opts: SimulatedOptions): SimulatedRun {
@@ -160,6 +195,22 @@ export function simulateRun(opts: SimulatedOptions): SimulatedRun {
 
     const { catalog } = desktopContract([]);
     const nodes = new Map(graph.nodes.map((n) => [n.id, n]));
+    const outcomesOf = (n: FlowNode) => catalog.actions.find((a) => a.id === n.action)?.outcomes;
+    let standIns: StandIns = new Map();
+    if (opts.standIns !== undefined) {
+      const read = readStandIns(opts.standIns);
+      const wrong = "error" in read ? read.error : wrongStandIn(read.standIns, graph.id, nodes);
+      if (wrong) return refuse("SIMULATED.STAND_INS", wrong, EXIT.unreadable);
+      if ("standIns" in read) standIns = read.standIns;
+    }
+    const unused = new Set(standIns.keys());
+    /** The stand-in for a visit to a step. One for this flow by name wins. */
+    const standIn = (id: string, visit: number): StandIn | undefined => {
+      const key = [`${graph.id}/${id}`, id].find((k) => standIns.has(k));
+      if (key === undefined) return undefined;
+      unused.delete(key);
+      return standInFor(standIns.get(key), visit);
+    };
     const routes = (id: string) => graph.edges.filter((e) => e.from === id);
     const steps = (Array.isArray(doc.stages) ? doc.stages : []) as unknown as Record<
       string,
@@ -211,7 +262,11 @@ export function simulateRun(opts: SimulatedOptions): SimulatedRun {
     };
 
     /** The step's made-up (or recorded) outcome and output, and the route it takes. */
-    const act = (n: FlowNode, occurrence: number): Did & { to: string; recorded?: boolean } => {
+    const act = (
+      n: FlowNode,
+      occurrence: number,
+      given: StandIn | undefined,
+    ): Did & { to: string; recorded?: boolean } => {
       const out = routes(n.id);
       const to = (e: FlowEdge | undefined) => e?.to ?? END;
       const by = (kind: FlowEdge["kind"], label?: string) =>
@@ -240,10 +295,10 @@ export function simulateRun(opts: SimulatedOptions): SimulatedRun {
           };
         }
         case "gate": {
-          const outcome = before?.outcome ?? "approved";
+          const outcome = given?.choice ?? before?.outcome ?? "approved";
           return {
             outcome,
-            output: {},
+            output: given?.answer === undefined ? {} : { answer: given.answer },
             to: to(by(outcome === "rejected" ? "rejected" : "approved")),
             recorded: !!before,
           };
@@ -264,13 +319,23 @@ export function simulateRun(opts: SimulatedOptions): SimulatedRun {
           };
         }
         default: {
-          const can = (catalog.actions.find((a) => a.id === n.action)?.outcomes ?? []).filter(
+          const can = (outcomesOf(n) ?? []).filter(
             (o) => o !== "failed" && o !== "limited" && o !== "skipped",
           );
           // A step that runs again ends the next way it can, so a loop comes to its end.
           const outcome =
-            before?.outcome ?? can[Math.min(occurrence, can.length) - 1] ?? "finished";
-          const output = before ? before.outputs : n.kind === "call" ? {} : { count: 3 };
+            given?.outcome ??
+            before?.outcome ??
+            can[Math.min(occurrence, can.length) - 1] ??
+            "finished";
+          const normal = before ? before.outputs : n.kind === "call" ? {} : { count: 3 };
+          const output = given?.outputs
+            ? Object.fromEntries(
+                Object.entries({ ...asObject(normal), ...given.outputs }).filter(
+                  ([, v]) => v !== null,
+                ),
+              )
+            : normal;
           return {
             outcome,
             output,
@@ -304,7 +369,12 @@ export function simulateRun(opts: SimulatedOptions): SimulatedRun {
           await obey(true);
         }
         await take();
-        const r = act(n, occurrence);
+        const given = standIn(id, occurrence);
+        // Nobody says what a called flow, or an action the catalog does not know, reports.
+        if (!given && !recorded && (n.kind === "call" || (n.kind === "action" && !outcomesOf(n)))) {
+          emit("stub.undeclared", { stage: id });
+        }
+        const r = act(n, occurrence, given);
         did.set(id, { outcome: r.outcome, output: r.output });
         if (n.kind === "action" && NESTED[n.action ?? ""]) {
           emit("engine.event", {
@@ -322,7 +392,11 @@ export function simulateRun(opts: SimulatedOptions): SimulatedRun {
           occurrence,
           outputs: r.output,
           outcome: r.outcome,
-          ...(recorded ? { source: r.recorded ? "recorded" : "simulated" } : {}),
+          ...(given
+            ? { source: "scripted" }
+            : recorded
+              ? { source: r.recorded ? "recorded" : "simulated" }
+              : {}),
         });
         last = r.outcome;
         if (n.kind === "outcome") return true;
@@ -342,7 +416,11 @@ export function simulateRun(opts: SimulatedOptions): SimulatedRun {
       emit("run.finished", { status: e.status, ...(e.message ? { message: e.message } : {}) });
       return EXIT.notFinished;
     }
-    emit("run.finished", { status: "finished", outcome: last });
+    emit("run.finished", {
+      status: "finished",
+      outcome: last,
+      ...(unused.size ? { unusedStandIns: [...unused] } : {}),
+    });
     if (!recorded) return EXIT.ok;
     const now = reduceRun(startRun("desktop"), parseStream("desktop", lines.join("\n")));
     const { differences, unknown } = compareRuns(recorded, now, { recording: true });

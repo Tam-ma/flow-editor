@@ -4,7 +4,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { compareRuns, parseLine, parseStream, reduceRun, startRun } from "../src/index.ts";
+import {
+  compareRuns,
+  parseLine,
+  parseStream,
+  reduceRun,
+  type StandIns,
+  standInsText,
+  startRun,
+} from "../src/index.ts";
 import { type SimulatedOptions, simulateRun } from "../src/simulated.ts";
 
 const fixture = (name: string) =>
@@ -232,6 +240,80 @@ describe("the simulated runner", () => {
   });
 });
 
+describe("stand-in results in the simulated runner", () => {
+  const given = (standIns: StandIns) => ({ standIns: standInsText("sample.review", standIns) });
+
+  it("say how a step ends, on every visit", async () => {
+    const { state } = await run(
+      review,
+      given(new Map([["scan", { every: { outcome: "failed" } }]])),
+    );
+    expect(trail(state)).toEqual(["scan=failed", "rejected=rejected"]);
+    expect(state.stages[0]?.from).toBe("scripted");
+    expect(state.unused).toEqual([]);
+  });
+
+  it("go visit by visit, then the normal result returns", async () => {
+    const visits = [{}, { outcome: "changed" }];
+    const { state } = await run(review, given(new Map([["share", { visits }]])));
+    expect(trail(state).filter((t) => t.startsWith("share"))).toEqual([
+      "share=changed",
+      "share=changed",
+      "share=unchanged",
+    ]);
+    const froms = state.stages.filter((s) => s.stage === "share").map((s) => s.from);
+    expect(froms).toEqual([undefined, "scripted", undefined]);
+  });
+
+  it("merge into the normal outputs, and null takes one away", async () => {
+    const none = await run(
+      review,
+      given(new Map([["scan", { every: { outputs: { count: 0, seen: 4 } } }]])),
+    );
+    expect(none.state.stages[0]?.outputs).toEqual({ count: 0, seen: 4 });
+    expect(none.state.outcome).toBe("rejected");
+    const gone = await run(
+      review,
+      given(new Map([["scan", { every: { outputs: { count: null } } }]])),
+    );
+    expect(gone.state.stages[0]?.outputs).toEqual({});
+  });
+
+  it("answer for the person, and those for a flow by name win", async () => {
+    const { state } = await run(
+      review,
+      given(
+        new Map([
+          ["ask", { every: { choice: "approved" } }],
+          ["sample.review/ask", { every: { choice: "rejected", answer: "no" } }],
+        ]),
+      ),
+    );
+    expect(state.outcome).toBe("rejected");
+    expect(state.unused).toEqual(["ask"]);
+  });
+
+  it("that cannot be are refused", async () => {
+    for (const bad of [
+      new Map([["scan", { every: { outcome: "exploded" } }]]),
+      new Map([["ask", { every: { choice: "perhaps" } }]]),
+      new Map([["any", { every: { outcome: "else" } }]]),
+    ] as StandIns[]) {
+      const { state, code } = await run(review, given(bad));
+      expect(state.status).toBe("refused");
+      expect(code).toBe(2);
+    }
+    expect((await run(review, { standIns: "{" })).code).toBe(2);
+  });
+
+  it("a step with no declared result says so, unless it has a stand-in", async () => {
+    const plain = await run(review);
+    expect(plain.state.undeclared).toEqual(["listing"]);
+    const told = await run(review, given(new Map([["listing", { every: { outputs: { n: 1 } } }]])));
+    expect(told.state.undeclared).toEqual([]);
+  });
+});
+
 describe("a simulated replay", () => {
   const recorded = async () => (await run(review)).lines.join("\n");
 
@@ -295,6 +377,12 @@ describe("the simulated runner as a program", () => {
   }
 
   it("takes the runner's arguments and its orders on stdin", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "flow-editor-sim-"));
+    const stubs = join(dir, "stand-ins.json");
+    writeFileSync(
+      stubs,
+      standInsText("sample.review", new Map([["ask", { every: { choice: "rejected" } }]])),
+    );
     const r = await program(
       [
         "flow",
@@ -306,13 +394,16 @@ describe("the simulated runner as a program", () => {
         "--engine",
         "2",
         "--break=note",
+        "--stubs",
+        stubs,
       ],
       (e) => (e.type === "stage.paused" ? "resume" : null),
     );
     expect(r.err).toBe("");
     expect(r.code).toBe(0);
     expect(r.events.filter((e) => e.type === "stage.paused").map((e) => e.stage)).toEqual(["note"]);
-    expect(r.events.at(-1)).toMatchObject({ type: "run.finished", outcome: "approved" });
+    expect(r.events.at(-1)).toMatchObject({ type: "run.finished", outcome: "rejected" });
+    rmSync(dir, { recursive: true });
   }, 30_000);
 
   it("replays a file, and answers bad arguments with code 2", async () => {

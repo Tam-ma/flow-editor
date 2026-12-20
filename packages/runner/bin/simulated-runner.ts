@@ -3,7 +3,7 @@
  * The simulated runner as a program, with the arguments and the stdin orders of a real one:
  *
  *   node simulated-runner.ts flow dry-run|sandbox|replay --definition <file> [--project <dir>]
- *     [--engine N] [--break <stage>]… [--step] [--events <recorded.jsonl>]
+ *     [--engine N] [--break <stage>]… [--step] [--events <recorded.jsonl>] [--stubs <file>]
  *
  * Nothing it reports happens: see src/simulated.ts.
  */
@@ -23,6 +23,7 @@ function read() {
       break: { type: "string", multiple: true },
       step: { type: "boolean" },
       events: { type: "string" },
+      stubs: { type: "string" },
     },
   });
   const [flow, mode] = positionals;
@@ -38,6 +39,7 @@ function read() {
     definition: readFileSync(values.definition, "utf8"),
     ...(engine === undefined ? {} : { engine }),
     ...(values.events ? { recording: readFileSync(values.events, "utf8") } : {}),
+    ...(values.stubs ? { standIns: readFileSync(values.stubs, "utf8") } : {}),
     breakpoints: values.break ?? [],
     step: values.step ?? false,
   };

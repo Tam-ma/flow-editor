@@ -14,8 +14,20 @@ export interface RunnerSupports {
   project: boolean;
   /** It can be told which engine to be. */
   engine: boolean;
+  /** It takes stand-in results for steps; null when it does not. */
+  standIns: StandInSupport | null;
   /** It checks a definition itself ({@link RunnerHost.validate}). */
   validate: boolean;
+}
+
+/** How a runner takes stand-in results ({@link StandIns}). */
+export interface StandInSupport {
+  /** The runs it takes them in. */
+  modes: readonly RunMode[];
+  /** One can hold for every visit to a step, not only visit by visit. */
+  everyVisit: boolean;
+  /** A visit can keep its normal result while a later one has a stand-in. */
+  normalVisit: boolean;
 }
 
 /** Whether a source's flows can be run here. */
@@ -57,6 +69,8 @@ export interface RunRequest {
   project?: string;
   /** `replay`: the {@link PickedRecording}. */
   recording?: string;
+  /** The stand-in results, as the file this runner takes (`toRunnerFile`). */
+  standIns?: string;
 }
 
 /** What comes back from a run, in order. `cut`: a line longer than the host passes on. */
@@ -83,6 +97,10 @@ export interface RunnerHost {
   pickProject(): Promise<Picked | null>;
   /** Asks for a recorded events file; null when cancelled. */
   pickRecording(): Promise<PickedRecording | null>;
+  /** Asks where to save stand-in results, and writes them; the path, or null when cancelled. */
+  saveStandIns(suggestedName: string, text: string): Promise<string | null>;
+  /** Asks for a saved file of them; null when cancelled. */
+  openStandIns(): Promise<{ path: string; text: string } | null>;
   /** Starts a run; its id. */
   startRun(request: RunRequest): Promise<number>;
   /** What came since the last call, waiting a while for something; ends with an `exit`. */

@@ -50,6 +50,8 @@ export interface StageRun {
   outcome?: string;
   /** Where the outcome came from, when the runner says. */
   from?: string;
+  /** Its result is not declared, so its made-up one says next to nothing. */
+  undeclared?: boolean;
   /** The question it asked a person, and the answer. */
   wait?: { asked: unknown; choice?: string; answer?: string; from?: string };
 }
@@ -93,6 +95,10 @@ export interface RunState {
   /** Why it was refused, failed or ended early. */
   why?: string;
   reported: Reported[];
+  /** The steps whose result is not declared. */
+  undeclared: string[];
+  /** The stand-in results nothing asked for. */
+  unused: string[];
   /** What a replay says about the recording it was given. */
   recording?: { complete: boolean; unsure: string[] };
   /** The newest entries, oldest first. */
@@ -117,6 +123,8 @@ export const startRun = (source: SourceId): RunState => ({
   pausing: false,
   aborting: false,
   reported: [],
+  undeclared: [],
+  unused: [],
   log: [],
   dropped: 0,
   malformed: 0,
@@ -330,6 +338,15 @@ function applyEvent(s: RunState, e: RunEvent): void {
       );
       return;
     }
+    case "stub.undeclared": {
+      const stage = e.stage as string;
+      if (!s.undeclared.includes(stage)) s.undeclared = [...s.undeclared, stage];
+      const run = sideways(e) || (s.runId ?? "");
+      const i = s.stages.findLastIndex((x) => x.stage === stage && x.runId === run);
+      const old = s.stages[i];
+      if (old) s.stages[i] = { ...old, undeclared: true };
+      return;
+    }
     case "replay.diff":
       s.reported.push({
         stage: e.stage === "run.finished" ? null : (e.stage ?? null),
@@ -371,6 +388,10 @@ function describe(e: RunEvent): string {
 
 function finish(s: RunState, e: RunEvent): void {
   if (e.outcome !== undefined) s.outcome = e.outcome;
+  const unused = e.raw.unused_receipts ?? e.raw.unusedStandIns;
+  if (Array.isArray(unused)) {
+    s.unused = unused.map((u) => (typeof u === "string" ? u : JSON.stringify(u)));
+  }
   const said = e.status ?? (e.outcome === "cancelled" ? "cancelled" : "finished");
   const status = ENDS[said] ?? "failed";
   const why = describe(e);

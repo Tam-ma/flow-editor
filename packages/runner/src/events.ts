@@ -68,6 +68,8 @@ const COMMON = [
   "engine.event",
   "replay.diff",
   "replay.summary",
+  // A step with no declared result: what its stand-in reports says next to nothing.
+  "stub.undeclared",
   "error",
 ];
 
@@ -106,7 +108,7 @@ const NAMES: Record<SourceId, Names> = {
   brain: {
     flowId: "flow_id",
     flowVersion: "flow_version",
-    stage: ["activity_id"],
+    stage: ["activity_id", "stage_id"],
     action: "activity_type",
     occurrence: "occurrence",
     outputs: ["outputs"],
@@ -129,6 +131,7 @@ const NEEDS_STAGE = new Set([
   "stage.finished",
   "wait.started",
   "wait.answered",
+  "stub.undeclared",
 ]);
 
 export const asObject = (v: unknown): Record<string, unknown> | undefined =>
