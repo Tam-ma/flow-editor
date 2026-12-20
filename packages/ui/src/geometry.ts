@@ -322,15 +322,24 @@ export function labelPlaces(
   return out;
 }
 
-/** Places level with a box and beside it, the nearest first, between two sides. */
-export function placesBeside(box: Rect, left: number, right: number): Point[] {
-  const y = box.y + box.height / 2;
-  const out: Point[] = [];
-  for (let d = box.width / 2; d < right - left; d += 8) {
-    for (const x of [box.x + box.width / 2 + d, box.x + box.width / 2 - d])
-      if (x > left && x < right) out.push({ x, y });
-  }
-  return out;
+/**
+ * Places beside a box, between two sides, then in a row right below it: the room kept around a
+ * fitted flow is enough for that row. The nearest first.
+ */
+export function placesAround(box: Rect, left: number, right: number, zoom: number): Point[] {
+  const middle = box.x + box.width / 2;
+  const row = (y: number, from: number) => {
+    const out: Point[] = [];
+    for (let d = from; d < right - left; d += 8)
+      for (const x of new Set([middle + d, middle - d]))
+        if (x > left && x < right) out.push({ x, y });
+    return out;
+  };
+  const height = 16 * scaleFor(ROUTE_FONT, ROUTE_FONT_MIN, zoom);
+  return [
+    ...row(box.y + box.height / 2, box.width / 2),
+    ...row(box.y + box.height + 2 / zoom + height / 2, 0),
+  ];
 }
 
 /** How round a route's corners are. */
