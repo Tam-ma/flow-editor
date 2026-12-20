@@ -1,5 +1,14 @@
-import { MemoryHost } from "@flow-editor/ui";
+import type { ActionCatalog } from "@flow-editor/core";
+import { MemoryHost, sourceOf } from "@flow-editor/ui";
+import brainActivities from "../../../packages/source-brain/fixtures/checkout/apps/tamma-elsa/flows/brain/catalog/activity-catalog.json?raw";
 import brainBuild from "../../../packages/source-brain/fixtures/flows/sample-build/1.1.0.json?raw";
+import {
+  type BrainCatalogFile,
+  brainCatalog,
+  createBrainAdapter,
+  flowTag,
+  pinnedContract,
+} from "../../../packages/source-brain/src/index.ts";
 import discover from "../../../packages/source-desktop/fixtures/flows/sample.repos.list/1.0.0.json?raw";
 import sample from "../../../packages/source-desktop/fixtures/flows/sample.review/1.2.0.json?raw";
 import pack100 from "../../../packages/source-lite/fixtures/packs/sample-pack/pack.json?raw";
@@ -57,3 +66,24 @@ export function versionsHost(): MemoryHost {
 
 /** An in-memory host where nothing is chosen yet, as the app starts the first time. */
 export const emptyHost = (): MemoryHost => new MemoryHost();
+
+/**
+ * The seeded host with Brain to choose as well, its made-up catalog and one made-up flow. Until
+ * Brain's flows open in the app, this is the only way to see its activities.
+ */
+export function brainHost(): MemoryHost {
+  const catalog: ActionCatalog = brainCatalog({
+    ...pinnedContract,
+    catalog: JSON.parse(brainActivities) as BrainCatalogFile,
+    origin: "exported",
+  });
+  const adapter = createBrainAdapter(catalog);
+  Object.assign(sourceOf("brain"), {
+    available: true,
+    contract: () => ({ adapter: () => adapter, catalog, errors: [] }),
+    head: (doc: unknown) => ({ ...flowTag(doc), title: (doc as { name?: string })?.name }),
+  });
+  const host = seededHost();
+  host.files.set(`${MEMORY_FLOWS}/brain/sample-build/1.1.0.json`, brainBuild);
+  return host;
+}

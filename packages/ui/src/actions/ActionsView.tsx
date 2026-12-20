@@ -1,0 +1,176 @@
+import type { ActionCatalog, NodeKind } from "@flow-editor/core";
+import { useMemo, useState } from "react";
+import type { Host, Listing } from "../host.ts";
+import type { SourceContract, SourceDef } from "../sources.ts";
+import type { EditorStore } from "../store.ts";
+import { ActionList, type ListPlace } from "./ActionList.tsx";
+import { ActionPage, type Adding } from "./ActionPage.tsx";
+import { addAction, afterOf } from "./edit.ts";
+import { ACTION_WORDS, type ActionEntry, entriesOf } from "./entries.ts";
+import { type UsedIn, useUsage } from "./usage.ts";
+
+const usable = (e: ActionEntry) => e.use !== "none";
+
+/** Why nothing can be added to the open flow now, or null when it can. */
+function whyNot(
+  // biome-ignore lint/suspicious/noExplicitAny: any source's document
+  store: EditorStore<any> | null,
+  kinds: readonly NodeKind[],
+  entry: ActionEntry,
+  flowWord: string,
+): string | null {
+  if (entry.use !== "step") return entry.why ?? null;
+  if (!store) return `Open a ${flowWord} first, to add it to`;
+  const { readOnly, stale, doc } = store.getState();
+  if (readOnly !== null) {
+    return "The version that is open is published, and never changes: make a new version first";
+  }
+  if (stale || doc === null) return "The JSON of the open flow cannot be read: fix it first";
+  if (!kinds.includes(entry.kind)) return "The engine chosen for this flow cannot run it";
+  return null;
+}
+
+/**
+ * Every action of the source shown, where the flow is otherwise: the list in the middle, and what
+ * is known of the one picked where the inspector is.
+ */
+export function ActionsView(props: {
+  host: Host;
+  source: SourceDef;
+  catalog: ActionCatalog;
+  /** Null until the checkout has been read. */
+  contract: SourceContract | null;
+  listing: Listing | null;
+  loading: boolean;
+  /** The product checkout the catalog is read from, when one is chosen. */
+  product: string | undefined;
+  drafts: readonly { source: string; id: string; version: string; doc: unknown }[];
+  // biome-ignore lint/suspicious/noExplicitAny: any source's document
+  store: EditorStore<any> | null;
+  /** The name of the open flow. */
+  flow: string;
+  /** The kinds of step its source and engine take. */
+  kinds: readonly NodeKind[];
+  place: ListPlace;
+  onPlace: (place: ListPlace) => void;
+  onAdded: () => void;
+  onOpen: (use: UsedIn) => void;
+  onReadAgain: () => void;
+  onClose: () => void;
+}) {
+  const { source, catalog, contract, store, place } = props;
+  const words = ACTION_WORDS[source.id];
+  const entries = useMemo(() => entriesOf(catalog), [catalog]);
+  const usage = useUsage(props);
+  /** The editor's own copy is asked for, as the checkout's cannot be read. */
+  const [copy, setCopy] = useState(false);
+  const broken = contract?.errors.find((e) => e.file.includes("catalog"));
+  const reading = contract === null && props.loading;
+  const picked = entries.find((e) => e.key === place.at);
+  const flowWord = source.words.part ?? source.words.file;
+  const why = picked ? whyNot(store, props.kinds, picked, flowWord) : null;
+  const adding: Adding =
+    why !== null ? { why } : { after: store ? afterOf(store) : null, flow: props.flow };
+  const count = entries.filter(usable).length;
+  const listed = !reading && (!broken || copy) && entries.length > 0;
+  return (
+    <div className="actions-view">
+      <section
+        className="center actions-center"
+        aria-label={`${source.displayName}: ${words.more}`}
+      >
+        <div className="tabbar">
+          <h2 className="actions-title">
+            {source.displayName}: {words.title.toLowerCase()}
+          </h2>
+          {listed ? (
+            <span className="muted" data-testid="actions-count">
+              {count < entries.length
+                ? `${count} of ${entries.length} can be used in a ${flowWord}`
+                : `${entries.length} in all`}
+            </span>
+          ) : null}
+          <span className="spacer" />
+          <button type="button" onClick={props.onClose} data-testid="actions-close">
+            {store ? `Back to the ${flowWord}` : "Close"}
+          </button>
+        </div>
+        {listed && catalog.origin === "stub" ? (
+          <div className="actions-note" role="note" data-testid="actions-copy">
+            {broken
+              ? `The editor's own copy, which may be another than ${source.displayName} has.`
+              : props.product
+                ? `This ${source.displayName} folder has no list of its ${words.more}. These are the ones the editor came with.`
+                : `No ${source.displayName} folder is chosen. These are the ${words.more} the editor came with.`}
+          </div>
+        ) : null}
+        {listed ? (
+          <ActionList
+            entries={entries}
+            words={words}
+            place={place}
+            onPlace={props.onPlace}
+            onPick={() => {}}
+            follow
+            usable={usable}
+            usableWord="Usable in a flow"
+            onEscape={props.onClose}
+          />
+        ) : (
+          <div className="center-empty">
+            <div className="empty-card" role="status" data-testid="actions-empty">
+              {reading ? (
+                <p className="muted">Reading the list…</p>
+              ) : broken ? (
+                <>
+                  <h2>The list cannot be read</h2>
+                  <p className="muted">
+                    {source.displayName}'s own list of its {words.more} is there, but cannot be
+                    used: {broken.message}.
+                  </p>
+                  <div className="empty-actions">
+                    <button type="button" className="primary" onClick={props.onReadAgain}>
+                      Read it again
+                    </button>
+                    <button type="button" onClick={() => setCopy(true)}>
+                      Show the editor's own copy
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <h2>Nothing in the list</h2>
+                  <p className="muted">
+                    {source.displayName}'s list of its {words.more} is empty.
+                  </p>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+      </section>
+      <div className="inspector-slot">
+        <aside className="inspector action-page" aria-label={`The ${words.one} picked`}>
+          {picked && listed ? (
+            <ActionPage
+              key={picked.key}
+              entry={picked}
+              source={source.displayName}
+              flowWord={flowWord}
+              adding={adding}
+              onAdd={() => {
+                if (store && addAction(store, catalog, picked)) props.onAdded();
+              }}
+              usage={usage}
+              onOpen={props.onOpen}
+            />
+          ) : (
+            <div className="empty">
+              {listed ? `Pick one to see what it does, and which ${flowWord}s use it.` : ""}
+            </div>
+          )}
+        </aside>
+      </div>
+    </div>
+  );
+}

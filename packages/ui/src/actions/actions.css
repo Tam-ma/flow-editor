@@ -1,0 +1,529 @@
+/* The list of a source's actions: in its own view, in the inspector, and where a step is added. */
+
+.actions-section .source-name {
+  font-weight: 600;
+}
+
+.actions-title {
+  margin: 0;
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+/* It lies over the flow, which stays as it was: where it is panned to, and what is open in it. */
+.workspace {
+  position: relative;
+}
+
+.actions-view {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 360px;
+  background: var(--panel);
+}
+
+.actions-view .inspector-slot {
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.actions-center {
+  background: var(--panel);
+}
+
+.actions-note {
+  flex: none;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--sunken);
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.empty-actions {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.empty-card p {
+  overflow-wrap: anywhere;
+}
+
+.action-list {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.al-tools {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.al-tools input[type="search"] {
+  flex: 1 1 200px;
+  width: auto;
+}
+
+.al-shown {
+  flex: none;
+  display: flex;
+  margin: 0;
+  padding: 2px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--sunken);
+}
+
+.al-shown button {
+  border: none;
+  background: none;
+  padding: 4px 10px;
+  border-radius: 5px;
+  color: var(--muted);
+  font-weight: 550;
+}
+
+.al-shown button:hover:not(.active) {
+  background: var(--hover);
+  box-shadow: inset 0 0 0 1px var(--control);
+}
+
+.al-shown button.active {
+  background: var(--tab);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--control);
+}
+
+.al-shown button:focus-visible {
+  outline-offset: -2px;
+}
+
+.al-count {
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+}
+
+.al-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 8px 12px;
+}
+
+.al-scroll > [role="tree"] {
+  outline: none;
+}
+
+/* A heading stays while its actions are scrolled under it. */
+.al-group {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: var(--panel);
+  cursor: pointer;
+}
+
+.al-fold,
+.pick-fold {
+  flex: none;
+  width: 16px;
+  font-size: 17px;
+  line-height: 1;
+  color: var(--muted);
+}
+
+.al-group-title {
+  flex: 1;
+  min-width: 0;
+  font-weight: 650;
+}
+
+.al-group .al-count {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.al-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  margin-left: 20px;
+  padding: 7px 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+  scroll-margin-top: 38px;
+}
+
+.al-group:hover,
+.al-row:hover {
+  background: var(--hover);
+  border-color: var(--control);
+}
+
+.al-group.at,
+.al-row.at {
+  background: var(--open);
+  border-color: var(--accent-control);
+}
+
+.al-text {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+
+.al-title {
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.al-row.off .al-title {
+  font-weight: 450;
+}
+
+.al-about,
+.al-why {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.al-now {
+  margin-left: 8px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.al-marks {
+  flex: none;
+  display: grid;
+  grid-template-columns: 176px 100px;
+  gap: 2px 8px;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.al-none-yet {
+  display: inline-block;
+  margin-left: 8px;
+  font-weight: 400;
+  padding: 0 6px;
+  border: 1px solid var(--control);
+  border-radius: 4px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.al-none {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 48px 16px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+/* In the inspector and where a step is added: what is said of an action goes under its name. */
+.small-list .al-tools {
+  padding: 8px;
+}
+
+.small-list .al-scroll {
+  padding: 0 4px 6px;
+}
+
+.small-list .al-row {
+  flex-direction: column;
+  gap: 2px;
+  margin-left: 8px;
+  padding: 6px 8px;
+}
+
+.small-list .al-row[aria-disabled] {
+  cursor: default;
+}
+
+.small-list .al-text {
+  width: 100%;
+}
+
+.small-list .al-marks {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.small-list .al-none {
+  padding: 20px 12px;
+}
+
+.pick-button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  background: var(--field);
+  text-align: left;
+  white-space: normal;
+}
+
+.pick-text {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  overflow-wrap: anywhere;
+}
+
+.pick-id {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.pick-panel {
+  display: flex;
+  height: min(420px, 60vh);
+  margin-top: 4px;
+  border: 1px solid var(--control);
+  border-radius: 8px;
+  background: var(--panel);
+  overflow: hidden;
+}
+
+.menu.add-panel {
+  display: flex;
+  flex-direction: column;
+  width: 460px;
+  height: min(640px, calc(100vh - 190px));
+  padding: 8px;
+  background: var(--panel);
+}
+
+.add-kinds {
+  flex: none;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+  margin: 0;
+  padding: 8px 4px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.add-kinds button {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 5px 6px;
+  border-color: transparent;
+  background: none;
+  text-align: left;
+}
+
+/* The page of one action. */
+.ap-body {
+  display: grid;
+  gap: 16px;
+  padding: 16px 16px 28px;
+  overflow-wrap: anywhere;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.ap-body p {
+  margin: 0;
+  line-height: 1.45;
+}
+
+.ap-head {
+  display: grid;
+  gap: 6px;
+}
+
+.ap-head h2 {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.3;
+}
+
+.ap-group {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.ap-add {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
+
+.ap-off {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--sunken);
+  color: var(--text-2);
+}
+
+.ap-body dl {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+
+.ap-body dl > div {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  gap: 10px;
+}
+
+.ap-body dt {
+  color: var(--muted);
+}
+
+.ap-body dd {
+  margin: 0;
+}
+
+.ap-section {
+  display: grid;
+  gap: 8px;
+}
+
+.ap-section h3 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--text-2);
+}
+
+.ap-list,
+.ap-uses {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ap-list > li {
+  display: grid;
+  gap: 2px;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+}
+
+.ap-line {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 10px;
+}
+
+.ap-name {
+  font-weight: 600;
+}
+
+.ap-takes {
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.ap-about {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.ap-limit {
+  font-size: 12px;
+}
+
+.ap-uses {
+  gap: 4px;
+}
+
+.ap-uses button {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 10px;
+  text-align: left;
+  white-space: normal;
+}
+
+.ap-use-title {
+  color: var(--accent);
+  font-weight: 550;
+}
+
+.ap-unsaid {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.ap-details {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+
+.ap-details summary {
+  width: fit-content;
+  padding: 3px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.ap-details summary:hover {
+  background: var(--hover);
+  box-shadow: inset 0 0 0 1px var(--control);
+}
+
+.ap-details dl {
+  margin-top: 10px;
+}
+
+.ap-details h4 {
+  margin: 14px 0 6px;
+  font-size: 12px;
+}
+
+.ap-details pre {
+  max-height: 320px;
+  white-space: pre-wrap;
+  margin: 0;
+  padding: 10px;
+  overflow: auto;
+  border-radius: 6px;
+  background: var(--sunken);
+  font-family: var(--mono);
+  font-size: 11.5px;
+}

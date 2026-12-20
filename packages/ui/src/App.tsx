@@ -16,6 +16,12 @@ import {
   useRef,
   useState,
 } from "react";
+import { type ListPlace, START } from "./actions/ActionList.tsx";
+import { ActionsRow } from "./actions/ActionsRow.tsx";
+import { ActionsView } from "./actions/ActionsView.tsx";
+import { AddStep } from "./actions/AddStep.tsx";
+import { addAction } from "./actions/edit.ts";
+import type { UsedIn } from "./actions/usage.ts";
 import {
   type Choice,
   DuplicateDialog,
@@ -27,7 +33,7 @@ import { Inspector } from "./components/Inspector.tsx";
 import { IssuesPanel, partOf } from "./components/IssuesPanel.tsx";
 import { JsonView } from "./components/JsonView.tsx";
 import { type FlowListItem, type PartAt, Sidebar } from "./components/Sidebar.tsx";
-import { AddStepMenu, TopBar, type VersionChoice } from "./components/TopBar.tsx";
+import { TopBar, type VersionChoice } from "./components/TopBar.tsx";
 import { VersionNotes } from "./components/VersionNotes.tsx";
 import { leaveField, useFocusBack, writeField } from "./focus.ts";
 import type { View } from "./geometry.ts";
@@ -208,7 +214,7 @@ const isEditable = (t: EventTarget | null) => {
 
 /** Whether an event is in a field whose text is its own, not the flow's. */
 const ownText = (t: EventTarget | null) =>
-  isEditable(t) && !!(t as HTMLElement).closest(".run-panel, .sidebar");
+  isEditable(t) && !!(t as HTMLElement).closest(".run-panel, .sidebar, .action-list");
 
 const NO_FLOWS: FlowEntry[] = [];
 const BOTH_OPEN: Panels = { sidebar: true, inspector: true };
@@ -331,8 +337,14 @@ export function App(props: {
   const locked = useRef(false);
   const open = openPath && !switching?.to ? (sessions.current.get(openPath) ?? null) : null;
   const store = open?.store ?? null;
-  const inVersions = tab === "versions" && store !== null;
-  const inspecting = panels.inspector && !inVersions;
+  /** The source's actions are shown in place of the flow. */
+  const [browsing, setBrowsing] = useState(false);
+  /** What was looked for among the actions of each source. */
+  const [places, setPlaces] = useState<Partial<Record<SourceId, ListPlace>>>({});
+  const inVersions = tab === "versions" && store !== null && !browsing;
+  /** Nothing of the open flow can be seen, so no key may change it. */
+  const unseen = inVersions || browsing;
+  const inspecting = panels.inspector && !(tab === "versions" && store !== null);
   const running = panels.inspector && side === "run";
   const product = settings?.checkouts[sourceId];
   const marks = useRunMarks(
@@ -592,6 +604,7 @@ export function App(props: {
   const show = useCallback((s: Session) => {
     leaveField();
     s.seen = ++seenSeq.current;
+    setBrowsing(false);
     setOpenPath(s.path);
   }, []);
 
@@ -695,7 +708,10 @@ export function App(props: {
     );
   };
 
+  /** The step to select once its flow is open. */
+  const toSelect = useRef<UsedIn | null>(null);
   const openFlow = (flowId: string, part?: PartAt) => {
+    toSelect.current = null;
     const s = sessionOf(flowId);
     if (s) {
       openSeq.current++;
@@ -706,6 +722,17 @@ export function App(props: {
     const latest = entries.find((x) => x.id === flowId)?.versions.at(-1);
     if (latest) void openVersion(flowId, latest, part);
   };
+
+  const openUse = (use: UsedIn) => {
+    openFlow(use.flowId, use.part);
+    toSelect.current = use;
+  };
+  useEffect(() => {
+    const use = toSelect.current;
+    if (!use || !open || browsing || open.flowId !== use.flowId) return;
+    toSelect.current = null;
+    open.store.select(use.step);
+  });
 
   // Rerender when any open flow changes (its unsaved dot, the Save button). A layout effect, so
   // no edit can land between drawing a flow just opened and listening to it.
@@ -1236,13 +1263,13 @@ export function App(props: {
       if (!isShortcut(e) || e.key.toLowerCase() !== "b") return;
       // Also from the JSON editor, which must not act on the key itself.
       e.preventDefault();
-      if (e.shiftKey && inVersions) return;
+      if (e.shiftKey && unseen) return;
       // Held down, it would flicker.
       if (!e.repeat) togglePanel(e.shiftKey ? "inspector" : "sidebar");
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [togglePanel, inVersions]);
+  }, [togglePanel, unseen]);
 
   // Keyboard: undo, redo, save, delete the selected step. From the moment a flow is drawn: a later
   // effect would let a key pressed at once act on the flow that was here before.
@@ -1257,8 +1284,7 @@ export function App(props: {
         return;
       }
       if (mod && (key === "z" || key === "y") && ownText(e.target)) return;
-      // The Versions view shows no editor, so an edit of what is open would go unseen.
-      if (inVersions && !(mod && key === "s")) return;
+      if (unseen && !(mod && key === "s")) return;
       if (mod && key === "z") {
         e.preventDefault();
         if (e.shiftKey) store.redo();
@@ -1281,7 +1307,7 @@ export function App(props: {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [store, save, asking, inVersions]);
+  }, [store, save, asking, unseen]);
 
   // Recomputed on every render: an open flow's unsaved state bumps a render.
   const flowItems: FlowListItem[] = (() => {
@@ -1438,6 +1464,17 @@ export function App(props: {
         onMode={pickMode}
         store={store}
         hidden={!panels.sidebar}
+        actions={
+          <ActionsRow
+            source={sourceId}
+            catalog={contract?.errors.some((e) => e.file.includes("catalog")) ? null : catalog}
+            open={browsing}
+            onOpen={() => {
+              leaveField();
+              setBrowsing(true);
+            }}
+          />
+        }
       />
       <div className="main" id="main" tabIndex={-1} inert={!!switching || asking}>
         <TopBar
@@ -1463,9 +1500,9 @@ export function App(props: {
           onEngine={setChosen}
           panels={panels}
           onPanel={togglePanel}
-          noInspector={inVersions}
+          noInspector={unseen}
         />
-        {contract?.errors.length ? (
+        {contract?.errors.length && !browsing ? (
           <div className="banner contract-error" role="alert" data-testid="contract-error">
             <strong>Contract error</strong>
             <span>
@@ -1485,7 +1522,7 @@ export function App(props: {
             </button>
           </div>
         ) : null}
-        {contract?.stubNote ? (
+        {contract?.stubNote && !browsing ? (
           <div className="banner stub" role="note" data-testid="stub-banner">
             <strong>Stub contract</strong>
             <span>{contract.stubNote}</span>
@@ -1536,7 +1573,7 @@ export function App(props: {
             !inspecting ? "workspace no-inspector" : running ? "workspace run" : "workspace"
           }
         >
-          <div className="center">
+          <div className="center" inert={browsing}>
             {store ? (
               <RunMarksContext value={marks}>
                 <Center
@@ -1602,6 +1639,7 @@ export function App(props: {
             id="inspector"
             data-testid="inspector-panel"
             hidden={!inspecting}
+            inert={browsing}
           >
             <fieldset className="side-tabs" aria-label="Side panel">
               {(["inspector", "run"] as const).map((t) => (
@@ -1653,6 +1691,31 @@ export function App(props: {
               </aside>
             )}
           </div>
+          {browsing && !switching?.to ? (
+            <ActionsView
+              key={sourceId}
+              host={host}
+              source={source}
+              catalog={catalog}
+              contract={contract}
+              listing={listing}
+              loading={loading}
+              product={product}
+              drafts={drafts}
+              store={store}
+              flow={now?.graph?.title || part?.title || open?.flowId || ""}
+              kinds={kinds}
+              place={places[sourceId] ?? START}
+              onPlace={(place) => setPlaces((p) => ({ ...p, [sourceId]: place }))}
+              onAdded={() => {
+                setBrowsing(false);
+                if (tab === "versions") setTab("graph");
+              }}
+              onOpen={openUse}
+              onReadAgain={() => setListTick((n) => n + 1)}
+              onClose={() => setBrowsing(false)}
+            />
+          ) : null}
         </div>
       </div>
       {dupOpen && store ? (
@@ -1756,8 +1819,10 @@ function Center(props: {
           <ZoomControls held={held} onFit={() => setFit((n) => n + 1)} />
         ) : null}
         {tab === "versions" ? null : (
-          <AddStepMenu
+          <AddStep
             kinds={props.kinds}
+            catalog={props.catalog}
+            onAction={(entry) => addAction(store, props.catalog, entry)}
             onAdd={(k) => store.addStep(k)}
             disabled={!store.editor || state.doc === null || state.stale || state.readOnly !== null}
           />

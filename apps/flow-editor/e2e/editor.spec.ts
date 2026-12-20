@@ -51,7 +51,7 @@ test("checks against the engine chosen, and the palette follows it", async ({ pa
   await expect(page.getByTestId("engine")).toHaveValue("1");
   await expect(page.getByRole("button", { name: /Issue needs-newer-engine/ })).toBeVisible();
   await page.getByTestId("add-step").click();
-  await expect(page.getByTestId("add-action")).toBeVisible();
+  await expect(page.getByTestId("action-step:repos.find")).toBeVisible();
   await expect(page.getByTestId("add-branch")).toHaveCount(0);
   await page.getByTestId("add-step").click();
   await page.getByTestId("engine").selectOption("2");
@@ -112,7 +112,7 @@ test("adds, removes and reorders steps", async ({ page }) => {
   await page.getByTestId("node-scan").click();
   await page.getByTestId("add-step").click();
   await expect(page.getByTestId("add-branch")).toHaveCount(0); // not on engine 1
-  await page.getByTestId("add-action").click();
+  await page.getByTestId("action-step:repos.find").click();
   await expect(page.getByTestId("node-action_1")).toBeVisible();
   expect(await stepOrder(page)).toEqual(["scan", "action_1", "note", "share"]);
 
@@ -134,7 +134,7 @@ test("undo and redo cover every edit", async ({ page }) => {
   await expect(save).toBeDisabled();
   await page.getByTestId("node-note").click();
   await page.getByTestId("add-step").click();
-  await page.getByTestId("add-action").click();
+  await page.getByTestId("action-step:repos.find").click();
   await expect(page.getByTestId("node-action_1")).toBeVisible();
   await page.getByTestId("node-scan").click();
   await page.getByLabel("max_depth").fill("5");

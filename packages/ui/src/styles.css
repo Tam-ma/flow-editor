@@ -1,5 +1,6 @@
 @import "./colors.css";
 @import "./versions/versions.css";
+@import "./actions/actions.css";
 
 :root {
   --mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
