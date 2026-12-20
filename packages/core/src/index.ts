@@ -12,6 +12,7 @@ export {
   cloneTracked,
   trackSource,
   writeTracked,
+  writtenNumber,
 } from "./source-text.ts";
 export * from "./style.ts";
 export * from "./validate.ts";

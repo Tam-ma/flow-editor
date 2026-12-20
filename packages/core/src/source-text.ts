@@ -304,15 +304,36 @@ function numberKey(raw: string): string {
   return `~${Number(raw)}`;
 }
 
+/** The text of a number, when that is what it was read from. */
+const spelling = (v: number, raw: string | undefined) =>
+  raw !== undefined && Object.is(JSON.parse(raw), v) ? raw : String(v);
+
+/**
+ * A number in an object or list as its file writes it, such as `1.0`, which JavaScript has as 1.
+ * One that was set since is as JavaScript writes it. Undefined when there is no number.
+ */
+export function writtenNumber(parent: object, key: string | number): string | undefined {
+  const v: unknown = Reflect.get(parent, key);
+  if (typeof v !== "number") return undefined;
+  const o = originOf(parent);
+  const n = o && (Array.isArray(parent) ? o.node.children?.[+key] : members(o.node).get(`${key}`));
+  return spelling(v, o && n && !n.children ? rawOf(o, n) : undefined);
+}
+
 /**
  * Text that is equal for two documents when their JSON is the same, whatever the key order and
  * spacing: numbers are compared as they were written, not as JavaScript rounds them. `omit`
- * leaves out keys of the outermost object.
+ * leaves out keys of the outermost object. With `numbers` as `written`, two spellings of one
+ * number differ too (0.70 and 0.7), as they do for a reader that compares the text (Brain).
  */
-export function canonicalSource(value: unknown, omit: readonly string[] = []): string {
+export function canonicalSource(
+  value: unknown,
+  omit: readonly string[] = [],
+  numbers: "value" | "written" = "value",
+): string {
   const visit = (v: unknown, raw: string | undefined, skip: readonly string[]): string => {
     if (typeof v === "number") {
-      return numberKey(raw !== undefined && Object.is(JSON.parse(raw), v) ? raw : String(v));
+      return numbers === "written" ? spelling(v, raw) : numberKey(spelling(v, raw));
     }
     if (!isContainer(v)) return JSON.stringify(v) ?? "null";
     const o = originOf(v);

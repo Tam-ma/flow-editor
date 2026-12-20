@@ -104,7 +104,7 @@ export function endings(
  * graph with loop steps taken out (a loop step bounds every repeat through it). Iterative, so a
  * long flow cannot overflow the stack.
  */
-function unboundedCycles(g: FlowGraph, edges: FlowEdge[]): string[][] {
+export function unboundedCycles(g: Pick<FlowGraph, "nodes">, edges: FlowEdge[]): string[][] {
   const loops = new Set(g.nodes.filter((n) => n.kind === "loop").map((n) => n.id));
   const ids = g.nodes.map((n) => n.id).filter((id) => !loops.has(id));
   const idSet = new Set(ids);
