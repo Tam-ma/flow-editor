@@ -7,6 +7,7 @@
 //! never by path, and every read and write stays inside its folder (see `place` and `flows`).
 
 pub mod flows;
+pub mod github;
 pub mod layout;
 pub mod legacy;
 pub mod place;
@@ -22,9 +23,9 @@ use place::{FlowVersionFile, Opened, Place};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use tauri::webview::PageLoadEvent;
-use tauri::{AppHandle, Builder, Manager, RunEvent, Runtime, State, WindowEvent};
+use tauri::{AppHandle, Builder, Emitter, Manager, RunEvent, Runtime, State, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 
 #[derive(Default)]
@@ -112,6 +113,71 @@ fn io(e: impl std::fmt::Display) -> HostError {
 
 fn config_dir<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, HostError> {
     app.path().app_config_dir().map_err(io)
+}
+
+fn data_dir<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, HostError> {
+    app.path().app_local_data_dir().map_err(io)
+}
+
+/// The sign-in and the app's copy of the flows, as the page shows them. No token is in it.
+#[tauri::command(async)]
+fn github_status<R: Runtime>(
+    app: AppHandle<R>,
+    github: State<'_, Arc<github::GitHub>>,
+) -> Result<github::Status, HostError> {
+    Ok(github.status(&config_dir(&app)?, &data_dir(&app)?))
+}
+
+/// The person said yes to using the GitHub command-line tool's sign-in.
+#[tauri::command(async)]
+fn github_sign_in_with_gh<R: Runtime>(
+    app: AppHandle<R>,
+    github: State<'_, Arc<github::GitHub>>,
+) -> Result<(), HostError> {
+    github.sign_in_with_gh(&config_dir(&app)?).map_err(io)
+}
+
+/// Starts the app's own sign-in: the code to enter on GitHub. The event `github` says when it
+/// ended, with why when it did not work.
+#[tauri::command(async)]
+fn github_start_sign_in<R: Runtime>(
+    app: AppHandle<R>,
+    github: State<'_, Arc<github::GitHub>>,
+) -> Result<github::device::Shown, HostError> {
+    let config = config_dir(&app)?;
+    let to = app.clone();
+    github::start_sign_in(github.inner().clone(), config, move |ended| {
+        let _ = to.emit("github", ended.err());
+    })
+    .map_err(io)
+}
+
+#[tauri::command(async)]
+fn github_sign_out<R: Runtime>(
+    app: AppHandle<R>,
+    github: State<'_, Arc<github::GitHub>>,
+) -> Result<(), HostError> {
+    github.sign_out(&config_dir(&app)?).map_err(io)
+}
+
+/// Makes the copy, or asks GitHub for its changes.
+#[tauri::command(async)]
+fn github_check<R: Runtime>(
+    app: AppHandle<R>,
+    github: State<'_, Arc<github::GitHub>>,
+) -> Result<(), HostError> {
+    github
+        .check(&config_dir(&app)?, &data_dir(&app)?)
+        .map_err(io)
+}
+
+/// Takes the changes fetched last.
+#[tauri::command(async)]
+fn github_update<R: Runtime>(
+    app: AppHandle<R>,
+    github: State<'_, Arc<github::GitHub>>,
+) -> Result<(), HostError> {
+    github.update(&data_dir(&app)?).map_err(io)
 }
 
 /// The page is drawn and its settings are loaded. Writes the file `FLOW_EDITOR_READY_FILE` names,
@@ -353,6 +419,7 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
     builder
         .plugin(tauri_plugin_dialog::init())
         .manage(Checkouts::default())
+        .manage(Arc::new(github::GitHub::default()))
         .manage(runner::Runner::default())
         // A page that loads, again or anew, follows no run.
         .on_page_load(|webview, load| {
@@ -390,6 +457,12 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             pick_folder,
             import_file,
             export_file,
+            github_status,
+            github_sign_in_with_gh,
+            github_start_sign_in,
+            github_sign_out,
+            github_check,
+            github_update,
             runner::runner_status,
             runner::pick_project,
             runner::pick_recording,
