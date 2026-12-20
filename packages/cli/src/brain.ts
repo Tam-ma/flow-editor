@@ -17,6 +17,7 @@ import { readBrainCheckout } from "@flow-editor/source-brain/node";
 import { runTammaTests, type TammaReport } from "./dotnet.ts";
 import { type Exec, UsageError } from "./exec.ts";
 import { publishedFiles } from "./published.ts";
+import { said } from "./said.ts";
 
 export interface BrainOptions {
   paths: readonly string[];
@@ -215,11 +216,13 @@ export function validateBrain(o: BrainOptions, io: Io, usage: string): number {
   for (const r of report) {
     if (r.issues.length === 0 && !r.tamma) io.out(`ok  ${r.file}`);
     for (const i of r.issues) {
-      io.out(`${r.file}:${i.line ?? 1}:${i.column ?? 1}: ${i.severity} [${i.code}] ${i.message}`);
+      io.out(
+        `${r.file}:${i.line ?? 1}:${i.column ?? 1}: ${i.severity} [${i.code}] ${i.message}${said(i)}`,
+      );
     }
     for (const f of r.tamma ?? []) io.out(`${r.file}: error [tamma ${f.test}] ${f.message}`);
   }
-  for (const i of result.other) io.out(`${i.severity} [${i.code}] ${i.message}`);
+  for (const i of result.other) io.out(`${i.severity} [${i.code}] ${i.message}${said(i)}`);
   for (const f of tamma?.other ?? []) io.out(`error [tamma ${f.test}] ${f.message}`);
   if (contract.origin === "stub") {
     io.out(

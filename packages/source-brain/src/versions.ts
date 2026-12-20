@@ -163,19 +163,23 @@ export function brainBump(
   return verdictOf(brainFindings(before, after, earlier));
 }
 
+/** The version rules a file can break; `RULE_WORDS` has each in plain words. */
+export const BRAIN_VERSION_RULES = [
+  "bump-too-small",
+  "needless-bump",
+  "history-position",
+  "duplicate",
+  "mutated",
+  "older-than-published",
+  "not-locked",
+  "removed",
+  "not-a-rollback",
+] as const;
+
 export interface VersionFinding {
   /** The place of the file among those checked; left out when the file is not there. */
   file?: number;
-  code:
-    | "bump-too-small"
-    | "needless-bump"
-    | "history-position"
-    | "duplicate"
-    | "mutated"
-    | "older-than-published"
-    | "not-locked"
-    | "removed"
-    | "not-a-rollback";
+  code: (typeof BRAIN_VERSION_RULES)[number];
   severity: "error" | "warning";
   message: string;
   pointer: string;
@@ -335,7 +339,7 @@ export function checkFlowSet(
       report(
         here.file,
         "mutated",
-        `${id} ${name} is not the text published.lock.json has the hash of: a published version must not change`,
+        `${id} ${name} is not the text that was published (published.lock.json says so): a published version must not change`,
       );
     }
   }
@@ -429,15 +433,16 @@ function checkStep(
     report(
       m.file,
       "bump-too-small",
-      `${step}: needs a ${verdict.bump} bump, to ${nextVersion(before.version, verdict.bump)} or later: ${verdict.reasons.join("; ")}`,
+      `${step}: needs version ${nextVersion(before.version, verdict.bump)} or higher: ${verdict.reasons.join("; ")}`,
     );
   }
 }
 
 /** Version findings as the editor's issues, without their file. */
 export function versionIssues(findings: readonly VersionFinding[]): Issue[] {
-  return findings.map(({ severity, message, pointer }) => ({
+  return findings.map(({ code, severity, message, pointer }) => ({
     code: "version-bump",
+    rule: code,
     severity,
     message,
     pointer,
@@ -475,12 +480,12 @@ export function checkAgainst(
     if (order > 0) issues.push(at(`nothing changed since the published ${was}`));
   } else if (!atLeast(bumpBetween(then, now), bump)) {
     const target = rollbackOf(doc);
-    const message = `this change needs a ${bump} bump, to ${nextVersion(then, bump)} or later (now ${version}, published ${was}): ${reasons.join("; ")}`;
+    const message = `this change needs version ${nextVersion(then, bump)} or higher (now ${version}, published ${was}): ${reasons.join("; ")}`;
     // Only the version it goes back to can tell whether a patch is enough.
     issues.push(
       target !== undefined && order > 0
         ? at(
-            `${message}. A patch is enough if its content is that of ${target}`,
+            `${message}. A change of the last number is enough if its content is that of ${target}`,
             VERSION_AT,
             "warning",
           )

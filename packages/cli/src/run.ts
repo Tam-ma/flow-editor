@@ -30,6 +30,7 @@ import { validateBrain } from "./brain.ts";
 import { defaultExec, type Exec, UsageError } from "./exec.ts";
 import { type PackFolder, packFolderOf, readPacks, refuseMoved } from "./packs.ts";
 import { type Place, placeOf, publishedFiles } from "./published.ts";
+import { said } from "./said.ts";
 import { runTammaBrain, type ToolFinding } from "./tamma.ts";
 
 export type { ExecResult } from "./exec.ts";
@@ -431,7 +432,9 @@ function validate(argv: string[], io: CliIO): number {
     for (const r of report) {
       if (r.issues.length === 0 && !r.tammaBrain?.length) io.out(`ok  ${r.file}`);
       for (const i of r.issues) {
-        io.out(`${r.file}:${i.line ?? 1}:${i.column ?? 1}: ${i.severity} [${i.code}] ${i.message}`);
+        io.out(
+          `${r.file}:${i.line ?? 1}:${i.column ?? 1}: ${i.severity} [${i.code}] ${i.message}${said(i)}`,
+        );
       }
       for (const f of r.tammaBrain ?? []) {
         const wf = f.workflow ? ` (workflow ${f.workflow})` : "";

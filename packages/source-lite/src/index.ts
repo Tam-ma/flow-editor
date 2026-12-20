@@ -2,6 +2,7 @@ import {
   type ActionCatalog,
   adoptSource,
   applyStyle,
+  type Bump,
   cloneTracked,
   type Issue,
   joinPointer,
@@ -22,7 +23,7 @@ import { liteEditor } from "./editor.ts";
 import { selectWorkflow, toGraph, type WorkflowSelector } from "./graph.ts";
 import { liteVersions } from "./pack-versions.ts";
 import { checkRequires } from "./requires.ts";
-import { parseLiteVersion } from "./semver.ts";
+import { nextLiteVersion, parseLiteVersion } from "./semver.ts";
 import type { LitePack } from "./types.ts";
 import { list, obj, str, workflowsOf } from "./types.ts";
 import { checkPackSet, packBump, type VersionFinding, workflowBump } from "./versions.ts";
@@ -66,11 +67,46 @@ function concerns(doc: unknown, issue: Issue, index: number | undefined): boolea
 }
 
 /** The editor's code for each of tamma-brain's version findings; the others are `version-bump`. */
-const CODES: Record<string, Issue["code"]> = {
+const CODES: Partial<Record<VersionFinding["code"], Issue["code"]>> = {
   "range-missing": "unsatisfied-range",
   "requires-missing": "engine-too-low",
   "requires-too-low": "engine-too-low",
   "requires-unverified": "engine-too-low",
+};
+
+/** tamma-brain's reasons, with the words the editor has for the parts of a playbook. */
+const inWords = (reasons = "") =>
+  reasons.replace(/\bstage '/g, "step '").replace(/\bworkflow '/g, "playbook '");
+
+/** The `requires` a finding asks for, which it ends with. */
+const toWrite = (f: VersionFinding) => f.message.slice(f.message.indexOf("{"));
+
+/** What each finding says to the person; the rest, word for word, is its `detail`. */
+const SAYS: Record<VersionFinding["code"], (f: VersionFinding, of: string) => string> = {
+  "bump-too-small": (f, of) => {
+    const m = /^(\S+) -> (\S+): needs a (\w+) bump \((.*)\), got/s.exec(f.message);
+    const [, was = "", now, bump, reasons] = m ?? [];
+    const least = nextLiteVersion(was, bump as Bump, []);
+    if (!least) return `${of} needs a higher version for this change`;
+    return `${of} needs version ${least} or higher for this change (now ${now}, published ${was}): ${inWords(reasons)}`;
+  },
+  "changelog-missing": (_, of) => `${of} needs a changelog note that says what changed`,
+  duplicate: () => "another file of this pack has the same version",
+  mutated: () => "this version is published already and must not change: give the change a new one",
+  "needless-bump": (_, of) => `nothing changed in ${of}, so it keeps the version it had`,
+  "not-semver": (_, of) => `${of} needs a version of three numbers, such as 1.4.0`,
+  "older-than-published": () =>
+    "a newer version is published: to go back to an older one, give it a new, higher number",
+  "range-missing": (_, of) =>
+    `a step of ${of} starts another playbook without saying which versions fit, such as ^1.0`,
+  "requires-missing": (f, of) =>
+    `${of} is new, so it must say which engine and gateway it needs: ${toWrite(f)}`,
+  "requires-too-low": (f, of) =>
+    `${of} uses things that need a newer engine or gateway: write ${toWrite(f)}`,
+  "requires-unverified": (_, of) =>
+    `which gateway ${of} needs cannot be worked out: the gateway of the Lite folder is not known`,
+  "workflow-version-reused": (_, of) =>
+    `${of} has a version number that is used already, with other content`,
 };
 
 /** tamma-brain's version findings as issues. */
@@ -78,7 +114,9 @@ export function versionIssues(findings: readonly VersionFinding[]): Issue[] {
   return findings.map((f) => ({
     code: CODES[f.code] ?? "version-bump",
     severity: "error",
-    message: `${f.code}: ${f.message}${f.workflow ? ` (workflow ${f.workflow})` : ""}`,
+    rule: f.code,
+    message: SAYS[f.code](f, f.workflow ? `playbook ${f.workflow}` : "the pack"),
+    detail: `${f.message}${f.workflow ? ` (workflow ${f.workflow})` : ""}`,
     ...(f.pointer !== undefined ? { pointer: f.pointer } : {}),
   }));
 }
@@ -102,7 +140,7 @@ export function liteAdapter(
     (e): Issue => ({
       code: "contract",
       severity: "error",
-      message: `the checkout's ${e.file} cannot be used: ${e.message}`,
+      message: `${e.file} in the Lite folder cannot be used, so the editor's own copy is used: ${e.message}`,
       pointer: "",
     }),
   );
@@ -122,7 +160,7 @@ export function liteAdapter(
             {
               code: "parse",
               severity: "error",
-              message: "a Lite pack is a JSON object",
+              message: "a pack is a JSON object: it starts with { and ends with }",
               pointer: "",
             },
           ],

@@ -141,58 +141,52 @@ export function checkBound(
     f.maxBytes !== undefined ||
     f.chars !== undefined;
   if (items) {
-    if (!Array.isArray(value)) return fail(`${what} must be a list: a code floor applies to it`);
+    if (!Array.isArray(value)) return fail(`${what} must be a list, as its length is limited`);
     if (f.maxItems !== undefined && value.length > f.maxItems)
-      return fail(
-        `${what} has ${plural(value.length, "item")}; the code allows at most ${f.maxItems}`,
-      );
+      return fail(`${what} has ${plural(value.length, "item")}; at most ${f.maxItems} are allowed`);
     if (f.minItems !== undefined && value.length < f.minItems)
-      return fail(
-        `${what} has ${plural(value.length, "item")}; the code needs at least ${f.minItems}`,
-      );
+      return fail(`${what} has ${plural(value.length, "item")}; at least ${f.minItems} are needed`);
     return null;
   }
   if (text) {
-    if (typeof value !== "string") return fail(`${what} must be text: a code floor applies to it`);
+    if (typeof value !== "string") return fail(`${what} must be text, as its length is limited`);
     const chars = [...value].length;
     if (f.maxChars !== undefined && chars > f.maxChars)
       return fail(
-        `${what} has ${plural(chars, "character")}; the code allows at most ${f.maxChars} characters`,
+        `${what} has ${plural(chars, "character")}; at most ${f.maxChars} characters are allowed`,
       );
     if (f.minChars !== undefined && chars < f.minChars)
       return fail(
-        `${what} has ${plural(chars, "character")}; the code needs at least ${plural(f.minChars, "character")}`,
+        `${what} has ${plural(chars, "character")}; at least ${plural(f.minChars, "character")} are needed`,
       );
     const bytes = new TextEncoder().encode(value).length;
     if (f.maxBytes !== undefined && bytes > f.maxBytes)
       return fail(
-        `${what} is ${plural(bytes, "byte")} long; the code allows at most ${f.maxBytes} bytes`,
+        `${what} is ${plural(bytes, "byte")} long; at most ${f.maxBytes} bytes are allowed`,
       );
     if (f.minBytes !== undefined && bytes < f.minBytes)
       return fail(
-        `${what} is ${plural(bytes, "byte")} long; the code needs at least ${plural(f.minBytes, "byte")}`,
+        `${what} is ${plural(bytes, "byte")} long; at least ${plural(f.minBytes, "byte")} are needed`,
       );
     if (f.chars !== undefined) {
       const ok = charTest(f.chars);
       const bad = [...value].find((c) => !ok(c));
       if (bad !== undefined)
-        return fail(`${what} has ${JSON.stringify(bad)}; the code allows only ${f.chars}`);
+        return fail(`${what} has ${JSON.stringify(bad)}; only these are allowed: ${f.chars}`);
     }
     return null;
   }
   if (typeof value !== "number" || Number.isNaN(value)) {
-    return fail(`${what} must be a number: a code floor applies to it`);
+    return fail(`${what} must be a number, as it is limited`);
   }
   if (value === 0 && f.zero === "unbounded") return null;
   if (f.unset !== undefined && value < f.unset.below) return null;
   if (f.max !== undefined && value > f.max) {
-    return fail(
-      `${what} is ${value}, above the code ceiling of ${f.max}: a flow can tighten a floor, never loosen it`,
-    );
+    return fail(`${what} is ${value}, but at most ${f.max} is allowed`);
   }
   if (f.min !== undefined && value < f.min) {
     return fail(
-      `${what} is ${value}, below the code floor of ${f.min}${f.zero === "unbounded" ? " (0 means no bound)" : ""}: a flow can tighten a floor, never loosen it`,
+      `${what} is ${value}, but at least ${f.min} is needed${f.zero === "unbounded" ? " (0 means no limit)" : ""}`,
     );
   }
   return null;

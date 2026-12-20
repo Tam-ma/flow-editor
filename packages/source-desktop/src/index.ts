@@ -293,7 +293,7 @@ function checkPath(doc: DesktopDoc, file: string | undefined): Issue[] {
     issues.push({
       code: "path-mismatch",
       severity: "error",
-      message: `the file is in folder ${at.id}, but the definition's id is ${shown(doc.id)}: Desktop refuses it`,
+      message: `the file is in folder ${at.id}, but the flow's id is ${shown(doc.id)}: Desktop refuses it`,
       pointer: "/id",
     });
   }
@@ -301,7 +301,7 @@ function checkPath(doc: DesktopDoc, file: string | undefined): Issue[] {
     issues.push({
       code: "path-mismatch",
       severity: "error",
-      message: `the file is named ${at.name}, but the definition's version is ${shown(doc.version)}: a definition is saved as <version>.json, or Desktop refuses it`,
+      message: `the file is named ${at.name}, but the flow's version is ${shown(doc.version)}: the file must have the name of its version, or Desktop refuses it`,
       pointer: "/version",
     });
   }
@@ -324,7 +324,7 @@ function validateSource(doc: DesktopDoc, schemas: DesktopSchemas, file?: string)
       issues.push({
         code: "format",
         severity: "error",
-        message: `step ${stageId(s, i)} uses a format-2 feature (${what}): set "format": 2, which needs Desktop #962`,
+        message: `step ${stageId(s, i)} uses ${what}, which only a flow in format 2 can: set "format": 2`,
         pointer: `/stages/${i}`,
         nodeId: stageId(s, i),
       });
@@ -364,7 +364,7 @@ export function desktopAdapterFor(
     (e): Issue => ({
       code: "contract",
       severity: "error",
-      message: `the checkout's ${e.file} cannot be used, so this is checked against the editor's own copy: ${e.message}`,
+      message: `${e.file} in the Desktop folder cannot be used, so the editor's own copy is used: ${e.message}`,
       pointer: "",
     }),
   );
@@ -382,7 +382,7 @@ export function desktopAdapterFor(
             {
               code: "parse",
               severity: "error",
-              message: "a flow definition is a JSON object",
+              message: "a flow is a JSON object: it starts with { and ends with }",
               pointer: "",
             },
           ],

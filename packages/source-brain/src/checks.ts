@@ -127,13 +127,13 @@ function checkIdentity(doc: unknown, file: string | undefined): Issue[] {
     issues.push(
       issue(
         "version-bump",
-        `version ${version} has a number the cell cannot read (at most nine digits, with no leading zero)`,
+        `version ${version} has a number Brain cannot read (at most nine digits, with no leading zero)`,
         VERSION_AT,
       ),
     );
   }
   if (typeof whole === "number" && Number.isInteger(whole) && whole > INT32_MAX) {
-    issues.push(issue("version-bump", `Elsa holds no version above ${INT32_MAX}`, "/version"));
+    issues.push(issue("version-bump", `Brain takes no version above ${INT32_MAX}`, "/version"));
   }
   if (file !== undefined && id !== undefined && version !== undefined) {
     const [folder, name] = file.split(/[\\/]/).slice(-2);
@@ -153,7 +153,7 @@ function checkIdentity(doc: unknown, file: string | undefined): Issue[] {
  */
 function checkLoads(doc: unknown): Issue[] {
   const issues: Issue[] = [];
-  const otherwise = "Elsa cannot load the flow otherwise";
+  const otherwise = "Brain cannot load the flow otherwise";
   const held = (o: Record<string, unknown> | undefined, pointer: string, id?: string) => {
     const n = o?.version;
     if (!o || typeof n !== "number" || !Number.isInteger(n) || n < 1) return; // the schema says so
@@ -193,7 +193,7 @@ function checkNames(doc: unknown): Issue[] {
         seen.add(name);
         return [];
       }
-      const message = `there are two ${what} named ${name}: Tamma cannot compare versions of the flow`;
+      const message = `there are two ${what} named ${name}: versions of the flow cannot be compared`;
       return [issue("bad-params", message, at)];
     });
   });
@@ -217,7 +217,7 @@ function checkStrays(w: World): Issue[] {
         )
       : issue(
           "unknown-action",
-          `this object has a type and an id, so Tamma takes it for an activity, and the catalog has no ${type}`,
+          `this object has a type and an id, so Brain takes it for an activity, and the list of activities has no ${type}`,
           pointer,
           id,
         );
@@ -239,7 +239,7 @@ function checkOptions(doc: unknown): Issue[] {
       : [
           issue(
             "schema",
-            `option ${name} must be ${option[1]}: Elsa cannot load the flow otherwise`,
+            `option ${name} must be ${option[1]}: Brain cannot load the flow otherwise`,
             joinPointer("/options", name),
           ),
         ];
@@ -259,7 +259,7 @@ function checkIds(doc: unknown): Issue[] {
       issues.push(
         issue(
           "duplicate-step",
-          `${id} is also the id of ${other}: Elsa cannot load a flow with two steps of one id`,
+          `${id} is also the id of ${other}: Brain cannot load a flow with two steps of one id`,
           at,
           id,
         ),
@@ -314,7 +314,7 @@ function checkConnections(w: World): Issue[] {
         ports.length === 0
           ? `step ${l.from} (${type}) ends the flow: nothing after it runs`
           : l.port === undefined
-            ? `this connection names no outcome of step ${l.from}, so Elsa never follows it: name one of ${ports.join(", ")}`
+            ? `this connection names no outcome of step ${l.from}, so it is never followed: name one of ${ports.join(", ")}`
             : `step ${l.from} (${type}) never ends with ${l.port} (it can end with ${ports.join(", ")})`,
         l.port === undefined ? `${at}/source` : `${at}/source/port`,
         l.from,
@@ -345,7 +345,7 @@ function checkLoops(w: World): Issue[] {
   const issues = invalidLoops(w.graph.entry, w.graph.edges).map((b) =>
     issue(
       "invalid-loop",
-      `step ${b.from} goes back to ${b.to}, but a run can reach ${b.from} without ${b.to}: Elsa stops the run there. Go back to a step every way to ${b.from} passes through`,
+      `step ${b.from} goes back to ${b.to}, but a run can reach ${b.from} without ${b.to}: Brain stops the run there. Go back to a step every way to ${b.from} passes through`,
       at(b.from),
       b.from,
     ),
@@ -484,7 +484,7 @@ function checkBounds(
     // reported below
   }
   if (!each || !Object.values(each).every((n) => Number.isInteger(n))) {
-    return [issue("bad-params", `${what} must be a JSON object of whole numbers`, at, id)];
+    return [issue("bad-params", `${what} must be a JSON object with whole numbers`, at, id)];
   }
   return Object.entries(each).flatMap(([k, n]) => named(`${what} for ${k}`, n as number));
 }
@@ -568,7 +568,7 @@ function checkVariable(
   const setBy = variables.setBy.get(variable);
   if (!floor) return issues;
   if (setBy) {
-    const message = `${what} comes from variable ${variable}, which ${setBy.join(", ")} can change: its value is only known in a run, where the cell keeps it in ${floor.min} to ${floor.max}${floor.note ? ` (${floor.note})` : ""}`;
+    const message = `${what} comes from variable ${variable}, which ${setBy.join(", ")} can change: its value is only known in a run, where Brain keeps it in ${floor.min} to ${floor.max}${floor.note ? ` (${floor.note})` : ""}`;
     issues.push(issue("loosened-floor", message, there, id, "warning"));
   } else if (isNumeric(input.type) && blank(all.at(-1)?.v.value)) {
     issues.push(noValue(id, input.name, at));
@@ -667,7 +667,7 @@ function checkSubflows(w: World, reported: ReadonlySet<string | undefined>): Iss
       issues.push(
         issue(
           "unknown-flow",
-          `step ${id} takes the flow it starts from a variable, so its version cannot be checked here`,
+          `step ${id} takes the flow it starts from a variable, so which version it is cannot be checked`,
           joinPointer(at, CALLEE),
           id,
           "warning",
@@ -683,7 +683,7 @@ function checkSubflows(w: World, reported: ReadonlySet<string | undefined>): Iss
         issues.push(
           issue(
             "unsatisfied-range",
-            `step ${id} starts ${callee.id}, which requires.flows does not pin to a range`,
+            `step ${id} starts ${callee.id}, and requires.flows does not say which versions of it fit`,
             joinPointer(at, CALLEE),
             id,
           ),
@@ -696,7 +696,7 @@ function checkSubflows(w: World, reported: ReadonlySet<string | undefined>): Iss
     const at = joinPointer("/requires/flows", flow);
     if (typeof range !== "string" || !parseBrainRange(range)) {
       if (reported.has(at)) continue;
-      const message = `the cell cannot read the range ${range}: it takes at most nine digits in each number`;
+      const message = `Brain cannot read the range ${range}: it takes at most nine digits in each number`;
       issues.push(issue("schema", message, at));
       continue;
     }

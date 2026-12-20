@@ -47,7 +47,9 @@ describe("flow-editor validate --source lite", () => {
     // checked; tamma-brain lets it stand because it was published (see --base).
     const r = cli(["validate", "--source", "lite", "."], samples);
     expect(r.code).toBe(1);
-    expect(r.out).toMatch(/pack-1\.1\.0\.json:\d+:\d+: error \[version-bump\] bump-too-small/);
+    expect(r.out).toMatch(
+      /pack-1\.1\.0\.json:\d+:\d+: error \[version-bump\] .*\(bump-too-small\)/,
+    );
     expect(r.out).not.toMatch(/pack-1\.1\.1\.json:\d+/);
   });
 

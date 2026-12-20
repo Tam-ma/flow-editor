@@ -36,7 +36,7 @@ describe("checkSchema with parts that are not known yet", () => {
       $defs: { n: depth },
     };
     expect(say(schema, { list: [null, "x"] }, "/list/0").sort()).toEqual([
-      "/list must NOT have more than 1 items",
+      "/list must have at most 1 items",
       "/list/1 must be integer",
     ]);
   });
@@ -67,7 +67,7 @@ describe("checkSchema with parts that are not known yet", () => {
     expect(say({ not: { items: { type: "null" } } }, [null], "/0")).toEqual([]);
     // Only the value of `a` is unknown, so `b` was certainly not looked at.
     const closed = { properties: { a: depth }, unevaluatedProperties: false };
-    expect(say(closed, { a: null, b: 1 }, "/a")).toEqual([" must NOT have unevaluated properties"]);
+    expect(say(closed, { a: null, b: 1 }, "/a")).toEqual([" has a field that is not known here"]);
     const parts = { allOf: [{ properties: { a: depth, b: true } }], unevaluatedProperties: false };
     expect(say(parts, { a: null, b: 1 }, "/a")).toEqual([]);
   });

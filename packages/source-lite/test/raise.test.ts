@@ -115,10 +115,8 @@ describe("the version rules, with a draft in the checkout that is not published"
   const rules = ["needless-bump", "bump-too-small", "workflow-version-reused", "duplicate"];
   const found = (doc: LitePack) => {
     const text = `${JSON.stringify(doc, null, 2)}\n`;
-    const whole = validatePack(text, ctx).map((i) => i.message.split(":")[0]!);
-    const one = liteAdapter(0).checkVersion!(doc, shipped, ctx).map(
-      (i) => i.message.split(":")[0]!,
-    );
+    const whole = validatePack(text, ctx).map((i) => i.rule ?? "");
+    const one = liteAdapter(0).checkVersion!(doc, shipped, ctx).map((i) => i.rule ?? "");
     return [whole, one].map((all) => all.filter((c) => rules.includes(c)));
   };
 

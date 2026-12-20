@@ -24,9 +24,27 @@ import {
 } from "./semver.ts";
 import { list, obj, stagesOf, str, targetOf, workflowsOf } from "./types.ts";
 
+/** tamma-brain's codes for the version rules; `RULE_WORDS` has each in plain words. */
+export const LITE_VERSION_RULES = [
+  "bump-too-small",
+  "changelog-missing",
+  "duplicate",
+  "mutated",
+  "needless-bump",
+  "not-semver",
+  "older-than-published",
+  "range-missing",
+  "requires-missing",
+  "requires-too-low",
+  "requires-unverified",
+  "workflow-version-reused",
+] as const;
+
+export type LiteVersionRule = (typeof LITE_VERSION_RULES)[number];
+
 export interface VersionFinding {
-  /** tamma-brain's code: `bump-too-small`, `changelog-missing`, `needless-bump`, … */
-  code: string;
+  /** tamma-brain's code. */
+  code: LiteVersionRule;
   /** `pack_id@version`. */
   pack: string;
   workflow?: string;
@@ -352,8 +370,12 @@ export function checkPackSet(
   const published = new Map<string, unknown>();
   for (const p of base ?? []) if (isPack(p) && !published.has(tag(p))) published.set(tag(p), p);
   const files = head.map((p, file) => ({ p, file, t: tag(p) })).filter((x) => isPack(x.p));
-  const on = (x: { file: number; t: string }, code: string, message: string, pointer: string) =>
-    out.push({ code, pack: x.t, message, pointer, file: x.file });
+  const on = (
+    x: { file: number; t: string },
+    code: LiteVersionRule,
+    message: string,
+    pointer: string,
+  ) => out.push({ code, pack: x.t, message, pointer, file: x.file });
 
   // Published versions are immutable, and a version is one file.
   const seen = new Set<string>();
@@ -453,7 +475,7 @@ function checkNew(
 ): VersionFinding[] {
   const out: VersionFinding[] = [];
   const t = tag(head);
-  const finding = (code: string, message: string, workflow?: string, pointer?: string) =>
+  const finding = (code: LiteVersionRule, message: string, workflow?: string, pointer?: string) =>
     out.push({
       code,
       pack: t,

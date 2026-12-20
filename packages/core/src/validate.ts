@@ -143,7 +143,7 @@ function duplicateKeys(body: string, shift: number): Issue[] {
             issues.push({
               code: "parse",
               severity: "error",
-              message: `key "${key.value}" appears twice in one object: only the last one counts`,
+              message: `"${key.value}" is written twice in one place: only the last one counts`,
               offset: key.offset + shift,
             });
           }
@@ -178,7 +178,7 @@ function engineGate(
       issue: {
         code: "needs-newer-engine",
         severity: "warning",
-        message: `no running engine is known for this source, so requires.engine ${written} is not checked`,
+        message: `nobody can say which engine runs this, so whether it has engine ${written} is not checked`,
         pointer,
       },
     };
@@ -189,7 +189,7 @@ function engineGate(
     issue: {
       code: "needs-newer-engine",
       severity: "error",
-      message: `${graph.id} ${graph.version} needs engine >=${needs}; this engine is ${running}`,
+      message: `${graph.id} ${graph.version} needs engine ${needs} or newer, and it is checked for engine ${running}`,
       pointer,
     },
   };
@@ -202,7 +202,7 @@ function versionRange(graph: FlowGraph): Issue[] {
     {
       code: "version-bump",
       severity: "error",
-      message: `version ${graph.version} has a number above ${U32_MAX}, which the runtime cannot read`,
+      message: `version ${graph.version} has a number above ${U32_MAX}, which is too large to be read`,
       pointer: "/version",
     },
   ];

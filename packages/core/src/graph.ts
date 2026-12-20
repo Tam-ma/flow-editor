@@ -235,7 +235,7 @@ export function checkGraph(
           code: "unknown-action",
           severity: "error",
           message: n.action
-            ? `step ${n.id} runs ${n.action}, which is not in the action catalog`
+            ? `step ${n.id} runs ${n.action}, which is not in the list of actions`
             : `step ${n.id} runs no action`,
           ...at(n),
         });
@@ -253,7 +253,7 @@ export function checkGraph(
             issues.push({
               code: "unknown-outcome",
               severity: "error",
-              message: `step ${n.id} routes outcome ${o}, which ${action.id} never produces (it produces ${action.outcomes.join(", ")})`,
+              message: `step ${n.id} routes outcome ${o}, which ${action.id} never gives (it gives ${action.outcomes.join(", ")})`,
               ...at(n),
             });
           }
@@ -299,7 +299,7 @@ export function checkGraph(
     issues.push({
       code: "unbounded-cycle",
       severity: "error",
-      message: `steps ${comp.join(" → ")} can repeat with no bound: put the repeat inside a loop step`,
+      message: `steps ${comp.join(" → ")} can repeat without a limit: put them inside a loop step`,
       ...at(first),
     });
   }
@@ -353,7 +353,7 @@ function checkCall(n: FlowNode, known: ValidationContext["knownFlows"]): Issue[]
       {
         code: "unsatisfied-range",
         severity: "error",
-        message: `step ${n.id} pins "${n.calleeRange}", which is not a version range`,
+        message: `step ${n.id} asks for version "${n.calleeRange}", which is not a range of versions, such as ^1.2`,
         ...at(n, { pointer: joinPointer(n.pointer, "range") }),
       },
     ];
@@ -377,7 +377,7 @@ function checkCall(n: FlowNode, known: ValidationContext["knownFlows"]): Issue[]
         {
           code: "unsatisfied-range",
           severity: "error",
-          message: `step ${n.id} pins ${n.callee}@${range}, but its versions are ${versions.join(", ")}`,
+          message: `step ${n.id} asks for ${n.callee} ${range}, but its versions are ${versions.join(", ")}`,
           ...at(n, { pointer: joinPointer(n.pointer, "range") }),
         },
       ];

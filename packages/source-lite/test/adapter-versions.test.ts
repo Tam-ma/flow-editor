@@ -358,7 +358,7 @@ describe("the versions of a Lite pack", () => {
       shipped: text(gone),
       published: [v111, gone],
     });
-    expect(shown?.map((i) => i.message).join()).toContain("needs a major bump");
+    expect(shown?.map((i) => i.detail).join()).toContain("needs a major bump");
     const d = diffVersions(versions, gone, back, {
       catalog,
       earlier: earlierOf<LitePack>(rows, rows[1]!),

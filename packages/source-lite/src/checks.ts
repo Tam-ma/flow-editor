@@ -26,7 +26,7 @@ function checkPlace(doc: unknown, file: string): Issue[] {
     {
       code: "path-mismatch",
       severity: "error",
-      message: `path: this pack belongs in ${id}/${name}`,
+      message: `this pack belongs in ${id}/${name}`,
       pointer: id === inId ? "/version" : "/pack_id",
     },
   ];
@@ -75,7 +75,7 @@ export function checkPack(doc: unknown, ctx: ValidationContext): Issue[] {
       issues.push({
         code: "duplicate-step",
         severity: "error",
-        message: `workflow id ${wid} is used twice in the pack (workflows ${first + 1} and ${index + 1})`,
+        message: `playbook id ${wid} is used twice in the pack (playbooks ${first + 1} and ${index + 1})`,
         pointer: joinPointer("/workflows", index, "workflow_id"),
       });
     } else seen.set(wid, index);
@@ -89,7 +89,7 @@ export function checkPack(doc: unknown, ctx: ValidationContext): Issue[] {
 const notSemver = (pointer: string, what: string): Issue => ({
   code: "version-bump",
   severity: "error",
-  message: `${what} is not major.minor.patch[-pre]: tamma-brain refuses it`,
+  message: `${what} is not three numbers, such as 1.4.0`,
   pointer,
 });
 
@@ -109,12 +109,12 @@ function checkWorkflow(
   const W = joinPointer("/workflows", wi);
   const name = str(w.workflow_id) ?? `#${wi + 1}`;
   id(w.workflow_id, joinPointer(W, "workflow_id"), "workflow_id");
-  id(w.version, joinPointer(W, "version"), `workflow ${name}'s version`);
+  id(w.version, joinPointer(W, "version"), `playbook ${name}'s version`);
   if (typeof w.version === "string" && !parseLiteVersion(w.version)) {
-    issues.push(notSemver(joinPointer(W, "version"), `workflow ${name}'s version ${w.version}`));
+    issues.push(notSemver(joinPointer(W, "version"), `playbook ${name}'s version ${w.version}`));
   }
   if (Array.isArray(w.stages))
-    bound("workflows[].stages", w.stages, joinPointer(W, "stages"), `workflow ${name}`);
+    bound("workflows[].stages", w.stages, joinPointer(W, "stages"), `playbook ${name}`);
   bound("workflows[].min_protocol", w.min_protocol, joinPointer(W, "min_protocol"), "min_protocol");
   const stages = stagesOf(w);
 
@@ -126,7 +126,7 @@ function checkWorkflow(
       issues.push({
         code: "format",
         severity: "error",
-        message: `stage ${stageId(s, index)} is a ${kind.id} stage, which needs min_protocol ${kind.minProtocol} (the workflow has ${protocol})`,
+        message: `step ${stageId(s, index)} is a ${kind.id} step, which needs min_protocol ${kind.minProtocol} (the playbook has ${protocol})`,
         pointer: joinPointer(W, "stages", index, "kind"),
         nodeId: stageId(s, index),
       });
@@ -143,7 +143,7 @@ function checkWorkflow(
         issues.push({
           code: "loosened-floor",
           severity: "error",
-          message: `limit ${k} is ${v}, above run_ttl_ms (${run}): no part of a run may outlive the run`,
+          message: `${k} is ${v}, more than run_ttl_ms (${run}): no part of a run may last longer than the run`,
           pointer: joinPointer(W, "limits", k),
         });
       }
@@ -181,7 +181,7 @@ function checkWorkflow(
       issues.push({
         code: "loosened-floor",
         severity: "error",
-        message: `gates.${band}.revise_at (${b.revise_at}) is above pass_at (${b.pass_at}): revise_at must be at most pass_at`,
+        message: `gates.${band}.revise_at is ${b.revise_at}, more than pass_at (${b.pass_at}): it can be as high at most`,
         pointer: joinPointer(at, "revise_at"),
       });
     }
@@ -199,13 +199,13 @@ function checkWorkflow(
       pointer = S,
       severity: Issue["severity"] = "error",
     ) => issues.push({ code, severity, message, pointer, nodeId: sid });
-    id(s.stage_id, at("stage_id"), `stage ${sid}'s id`, sid);
+    id(s.stage_id, at("stage_id"), `step ${sid}'s id`, sid);
     if (typeof s.stage_id === "string") {
       const first = ids.get(s.stage_id);
       if (first !== undefined) {
         issue(
           "duplicate-step",
-          `stage id ${sid} is used twice (stages ${first + 1} and ${index + 1})`,
+          `step id ${sid} is used twice (steps ${first + 1} and ${index + 1})`,
           at("stage_id"),
         );
       } else ids.set(s.stage_id, index);
@@ -213,13 +213,13 @@ function checkWorkflow(
     const kind = str(s.kind);
     const fanout = kind === "fanout";
     const kindInfo = info.stageKinds.find((k) => k.id === kind);
-    const what = `stage ${sid}'s`;
+    const what = `step ${sid}'s`;
     // The bounds of the stage's own fields, as its kind has them: each kind can have its own.
     for (const f of stageFloors(info.floors, kind ?? "")) {
       // A fan-out has to spawn, so a missing list counts as an empty one.
       const value = f.param === "spawn" ? (Array.isArray(s.spawn) ? s.spawn : []) : s[f.param];
       if (value === undefined || value === null) continue;
-      const own = f.path?.includes("[kind=") ? ` (a ${kind} stage's own bound)` : "";
+      const own = f.path?.includes("[kind=") ? ` (of a ${kind} step)` : "";
       const broken = checkBound(f, value, at(f.param), `${what} ${f.param}${own}`);
       if (broken) issues.push({ ...broken, nodeId: sid });
     }
@@ -231,17 +231,17 @@ function checkWorkflow(
     if (template !== null && file !== null) {
       issue(
         "bad-params",
-        `stage ${sid} has both template and template_file: give only template`,
+        `step ${sid} has both template and template_file: give only template`,
         at("template_file"),
       );
     } else if (file !== null) {
       issue(
         "bad-params",
-        `stage ${sid} names a template_file, which a source pack does not carry: write the text in template`,
+        `step ${sid} names a template_file, which a pack here cannot have: write the text in template`,
         at("template_file"),
       );
     } else if (template === null && file === null && !fanout) {
-      issue("bad-params", `stage ${sid} has no template`);
+      issue("bad-params", `step ${sid} has no template`);
     }
     if (typeof template === "string") {
       if (fanout) {
@@ -250,12 +250,12 @@ function checkWorkflow(
       if (template !== "") {
         const parsed = templateVars(template);
         if (parsed.error)
-          issue("bad-params", `stage ${sid}'s template: ${parsed.error}`, at("template"));
+          issue("bad-params", `step ${sid}'s template: ${parsed.error}`, at("template"));
         for (const v of parsed.vars) {
           if (!info.templateVars.includes(v)) {
             issue(
               "bad-params",
-              `stage ${sid}'s template uses {{${v}}}, which is not a template variable (known: ${info.templateVars.join(", ")})`,
+              `step ${sid}'s template uses {{${v}}}, which nothing fills in (these can be used: ${info.templateVars.join(", ")})`,
               at("template"),
             );
           }
@@ -271,21 +271,21 @@ function checkWorkflow(
           "workflows[].stages[].spawn[].label",
           obj(sp)?.label,
           at("spawn", k, "label"),
-          `${what} spawn ${k + 1} label`,
+          `${what} child ${k + 1} label`,
           sid,
         );
       });
       if (str(obj(w)?.entry) === s.stage_id) {
         issue(
           "no-entry",
-          `stage ${sid} is a fan-out, and a workflow cannot start with one`,
+          `step ${sid} is a fan-out, and a playbook cannot start with one`,
           joinPointer(W, "entry"),
         );
       }
     } else if (list(spawn).length > 0) {
       issue(
         "bad-params",
-        `stage ${sid} spawns children, which only a fan-out stage does`,
+        `step ${sid} starts other playbooks, which only a fan-out step does`,
         at("spawn"),
       );
     }
@@ -300,14 +300,14 @@ function checkWorkflow(
       if (t === "retry" && (!retryAllowed || (fanout && field === "on_fail"))) {
         issue(
           "unknown-target",
-          fanout ? `stage ${sid} is a fan-out, which cannot retry` : `${field} cannot be retry`,
+          fanout ? `step ${sid} is a fan-out, which cannot retry` : `${field} cannot be retry`,
           at(field),
         );
       }
       if (kindInfo && !kindInfo.outcomes.some((o) => o.outcome === outcome) && !heldToKind(field)) {
         issue(
           "unknown-outcome",
-          `stage ${sid} routes ${field}, but a ${kindInfo.id} stage never ends ${outcome}: the route is never taken`,
+          `step ${sid} has a route for ${field}, but a ${kindInfo.id} step never ends with ${outcome}: the route is never taken`,
           at(field),
           "warning",
         );
@@ -398,7 +398,7 @@ function checkWorkflow(
       if (keys.length !== 1) {
         issue(
           "bad-params",
-          `deliver stage ${sid} requests ${keys.length} delivery actions; it must request exactly one (${info.deliveryActions.map((d) => d.id).join(", ")})`,
+          `step ${sid} has ${keys.length} ways to deliver, and must have exactly one (${info.deliveryActions.map((d) => d.id).join(", ")})`,
           at("exact_calls"),
         );
       } else {
@@ -406,7 +406,7 @@ function checkWorkflow(
         if (action && !action.countsAsDelivery && targetOf(s.on_pass) === "complete") {
           issue(
             "unknown-target",
-            `stage ${sid} only does ${action.id}, which does not deliver: it cannot complete the run on pass`,
+            `step ${sid} only does ${action.id}, which delivers nothing: it cannot end the run as complete`,
             at("on_pass"),
           );
         }
@@ -420,14 +420,14 @@ function checkWorkflow(
     issues.push({
       code: "unknown-target",
       severity: "error",
-      message: `entry ${entry} is not a stage of workflow ${name}`,
+      message: `the first step is ${entry}, which playbook ${name} does not have`,
       pointer: joinPointer(W, "entry"),
     });
   } else if (entry !== undefined && !completes(stages, entry)) {
     issues.push({
       code: "missing-outcome",
       severity: "error",
-      message: `workflow ${name} can never complete: no stage reachable from ${entry} routes to complete`,
+      message: `playbook ${name} can never end as complete: no way from ${entry} leads there`,
       pointer: joinPointer(W, "stages"),
     });
   }
@@ -446,7 +446,7 @@ function checkWorkflow(
       issues.push({
         code: "needs-newer-engine",
         severity: "error",
-        message: `workflow ${name} uses ${over.join(", ")}, which engine ${running} does not run (it needs engine ${Math.max(...over.map((f) => table[f] as number))})`,
+        message: `playbook ${name} uses ${over.join(", ")}, which engine ${running} cannot run (it needs engine ${Math.max(...over.map((f) => table[f] as number))})`,
         pointer: used.get(over[0] as string) as string,
       });
     }
@@ -534,7 +534,7 @@ function checkSpawns(doc: unknown, catalog: ActionCatalog): Issue[] {
         if (!target) {
           issue(
             "unknown-flow",
-            `stage ${sid} spawns ${child}, which is not a workflow of this pack`,
+            `step ${sid} starts ${child}, which is not a playbook of this pack`,
             joinPointer(at, "workflow_id"),
           );
           return;
@@ -544,13 +544,13 @@ function checkSpawns(doc: unknown, catalog: ActionCatalog): Issue[] {
           if (!parseLiteRange(range)) {
             issue(
               "unsatisfied-range",
-              `stage ${sid} pins ${child} at "${range}", which Lite cannot read (write ^1.2, ~1.2, =1.2.3 or 1.2.3)`,
+              `step ${sid} asks for ${child} "${range}", which Lite cannot read (write ^1.2, ~1.2, =1.2.3 or 1.2.3)`,
               joinPointer(at, "version"),
             );
           } else if (!liteSatisfies(target.version, range)) {
             issue(
               "unsatisfied-range",
-              `stage ${sid} pins ${child} at ${range}, but the pack has ${child} ${str(target.version) ?? "with no version"}`,
+              `step ${sid} asks for ${child} ${range}, but the pack has ${child} ${str(target.version) ?? "with no version"}`,
               joinPointer(at, "version"),
             );
           }
@@ -559,7 +559,7 @@ function checkSpawns(doc: unknown, catalog: ActionCatalog): Issue[] {
         if (cyclic && s.on_depth_limit == null) {
           issue(
             "unbounded-loop",
-            `stage ${sid} spawns ${child}, which leads back to ${id}: set on_depth_limit so the recursion ends where you choose`,
+            `step ${sid} starts ${child}, which leads back to ${id}: set on_depth_limit to say where that ends`,
             joinPointer("/workflows", wi, "stages", index),
           );
         }
@@ -590,7 +590,7 @@ function checkSpawns(doc: unknown, catalog: ActionCatalog): Issue[] {
         issues.push({
           code: "loosened-floor",
           severity: "error",
-          message: `workflow ${id} starts a chain of ${n} spawns; the code allows at most ${depth}`,
+          message: `playbook ${id} starts a chain of ${n} playbooks; at most ${depth} are allowed`,
           pointer: joinPointer("/workflows", index),
         });
       }

@@ -347,7 +347,7 @@ describe("validation", () => {
       );
       const adapter = liteAdapter(0, catalog, [{ file: "x.json", message: "torn" }]);
       const issues = adapter.validateWhole!(t, { catalog, shipped: packText["1.1.1"] });
-      expect(issues.some((i) => /needs a patch bump.*quick-card/.test(i.message))).toBe(true);
+      expect(issues.some((i) => /needs a patch bump.*quick-card/.test(i.detail ?? ""))).toBe(true);
       expect(issues.filter((i) => i.code === "contract")).toHaveLength(1);
     });
   });

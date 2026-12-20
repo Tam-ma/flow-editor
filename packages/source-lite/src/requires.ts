@@ -81,7 +81,7 @@ export function checkRequires(
     const gateway = least.gateway ?? "<the one with that engine>";
     const write = `{"engine": ">=${engine}", "gateway": ">=${gateway}"} or higher`;
     const at = (...more: string[]) => joinPointer("/workflows", index, "requires", ...more);
-    const finding = (code: string, message: string, pointer: string) =>
+    const finding = (code: VersionFinding["code"], message: string, pointer: string) =>
       out.push({ code, pack, workflow: id, message: `${message}: ${write}`, pointer });
     if (!declared) {
       finding("requires-missing", "a new version declares requires", at());
@@ -122,17 +122,17 @@ export function checkDeclared(
     issues.push({
       code: "engine-too-low",
       severity: "error",
-      message: `workflow ${name}'s requires.${key} is "${r[key]}": write it as "${shape}"`,
+      message: `playbook ${name} says it needs ${key} "${r[key]}": write it as "${shape}"`,
       pointer: joinPointer(at, "requires", key),
     });
   // Each value is read next to one that is right; what is not text is for the schema.
   if (typeof r.engine === "string" && !parseRequires({ engine: r.engine, gateway: ">=0.0.0" })) {
-    wrong("engine", ">=N");
+    wrong("engine", ">=3");
   }
   if (typeof r.gateway !== "string") return issues;
   const gateway = parseRequires({ engine: ">=1", gateway: r.gateway })?.gateway;
   if (!gateway) {
-    wrong("gateway", ">=major.minor.patch");
+    wrong("gateway", ">=0.3.0");
     return issues;
   }
   const built = info.contract.build?.gateway;
@@ -141,7 +141,7 @@ export function checkDeclared(
     issues.push({
       code: "needs-newer-engine",
       severity: "error",
-      message: `workflow ${name} needs gateway ${r.gateway}; this one is ${built}`,
+      message: `playbook ${name} needs gateway ${r.gateway}, and the Lite folder has ${built}`,
       pointer: joinPointer(at, "requires", "gateway"),
     });
   }
@@ -179,7 +179,7 @@ export function requirementsOf(w: unknown, catalog: ActionCatalog): Requirement[
       met: gateway !== null && least.gateway !== undefined && !olderGateway(gateway, least.gateway),
       why:
         least.gateway === undefined
-          ? "the gateway this checkout builds is not known, so this cannot be checked"
+          ? "the gateway of the Lite folder is not known, so this cannot be checked"
           : `the oldest released gateway with engine ${has}`,
     },
   ];

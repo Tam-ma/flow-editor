@@ -156,7 +156,7 @@ describe("a contract file that cannot be used", () => {
     ["unreadable", CATALOG, new Error("permission denied"), /permission denied/],
     ["not JSON", CATALOG, "{", /not valid JSON/],
     ["not JSON", V1, "", /not valid JSON/],
-    ["a repeated key", CATALOG, '{"source":"desktop","source":"desktop"}', /appears twice/],
+    ["a repeated key", CATALOG, '{"source":"desktop","source":"desktop"}', /is written twice/],
     ["not an object", V2, "[]", /a JSON Schema is an object/],
     ["a schema that cannot be used", V1, '{"type":"strnig"}', /\/type/],
     ["an empty catalog", CATALOG, "{}", /missing field "actions"/],

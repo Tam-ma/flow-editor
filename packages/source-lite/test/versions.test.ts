@@ -89,7 +89,7 @@ describe("version rules in validation", () => {
       shipped: packText["1.1.0"],
     });
     // The pack itself moved by the patch it needs.
-    expect(r.issues.map((i) => [i.code, i.pointer, i.message.split(":")[0]])).toEqual([
+    expect(r.issues.map((i) => [i.code, i.pointer, i.rule])).toEqual([
       ["version-bump", "/workflows/0/version", "workflow-version-reused"],
       ["version-bump", "/workflows/0/version", "bump-too-small"],
     ]);
@@ -97,7 +97,7 @@ describe("version rules in validation", () => {
 
   it("hold for the shipped patch, but for what it requires", () => {
     const issues = validatePack(packText["1.1.1"], { catalog, shipped: packText["1.1.0"] });
-    expect(issues.map((i) => [i.code, i.pointer, i.message.split(":")[0]])).toEqual([
+    expect(issues.map((i) => [i.code, i.pointer, i.rule])).toEqual([
       ["engine-too-low", "/workflows/0/requires", "requires-missing"],
     ]);
   });
@@ -109,7 +109,7 @@ describe("version rules in validation", () => {
       }),
     );
     const issues = validatePack(head, { catalog }, { history: [pack("1.0.0"), pack("1.1.0")] });
-    expect(issues.filter((i) => i.message.startsWith("older-than-published"))).toHaveLength(1);
+    expect(issues.filter((i) => i.rule === "older-than-published")).toHaveLength(1);
   });
 
   it("ask a range of each spawn in a new version", () => {

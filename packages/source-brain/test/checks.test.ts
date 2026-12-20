@@ -447,13 +447,13 @@ describe("safety bounds", () => {
   });
 
   it.each([
-    ["maxSteps", 101, /ceiling of 100/],
-    ["maxSteps", 0, /floor of 1/],
-    ["maxSteps", "500", /ceiling of 100/],
-    ["maxRounds", 11, /ceiling of 10/],
-    ["maxProbes", 6, /ceiling of 5/],
-    ["waitSeconds", 30, /floor of 60.*0 or less means no timeout/],
-    ["retriesJson", '{"compile":6}', /compile.*ceiling of 5/],
+    ["maxSteps", 101, /at most 100/],
+    ["maxSteps", 0, /at least 1/],
+    ["maxSteps", "500", /at most 100/],
+    ["maxRounds", 11, /at most 10/],
+    ["maxProbes", 6, /at most 5/],
+    ["waitSeconds", 30, /at least 60.*0 or less means no timeout/],
+    ["retriesJson", '{"compile":6}', /compile.*at most 5/],
   ])("refuses to loosen %s = %j", (name, value, why) => {
     const found = set(name, value);
     expect(brief(found)).toEqual([

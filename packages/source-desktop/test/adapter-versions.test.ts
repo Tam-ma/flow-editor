@@ -245,7 +245,7 @@ describe("the versions of a Desktop flow", () => {
     it("and not when what they say cannot be read", () => {
       expect(needs("soon")?.[0]).toMatchObject({
         least: "2",
-        doubt: 'Its requires.engine is "soon", which cannot be read',
+        doubt: 'The engine it asks for is written "soon", which cannot be read',
       });
       expect(needs(">=2")).toEqual([{ name: "engine", least: "2", declared: true }]);
     });

@@ -156,7 +156,7 @@ export function checkVersion(
       {
         code: "version-bump",
         severity: "error",
-        message: `version ${version} is not major.minor.patch`,
+        message: `the version is ${version}: write three numbers, such as 1.4.0`,
         pointer,
       },
     ];
@@ -177,7 +177,7 @@ export function checkVersion(
         {
           code: "version-bump",
           severity: "error",
-          message: `version ${version} is older than the shipped ${was}: versions only go up`,
+          message: `version ${version} is older than the published ${was}: versions only go up`,
           pointer,
         },
       ];
@@ -187,7 +187,7 @@ export function checkVersion(
         {
           code: "version-bump",
           severity: "warning",
-          message: `version moved from ${was} to ${version}, but nothing that runs changed`,
+          message: `the version went from ${was} to ${version}, but nothing that runs has changed`,
           pointer,
         },
       ];
@@ -200,7 +200,7 @@ export function checkVersion(
       {
         code: "version-bump",
         severity: "error",
-        message: `the shipped version ${was} cannot take a ${bump} bump`,
+        message: `no higher version can follow the published ${was}`,
         pointer,
       },
     ];
@@ -210,7 +210,8 @@ export function checkVersion(
     {
       code: "version-bump",
       severity: "error",
-      message: `this change needs a ${bump} bump, to ${needed} or later (now ${version}, shipped ${was}): ${reasons.join("; ")}`,
+      message: `this change needs version ${needed} or higher (now ${version}, published ${was}): ${reasons.join("; ")}`,
+      detail: `needs a ${bump} bump`,
       pointer,
     },
   ];
@@ -281,13 +282,13 @@ export function engineNeeds(g: FlowGraph, catalog: ActionCatalog): Need[] {
   );
   const doubt =
     written !== undefined && declared === null
-      ? `Its requires.engine is "${written}", which cannot be read`
+      ? `The engine it asks for is written "${written}", which cannot be read`
       : declared !== null && uses && declared < uses.version
         ? `It says engine ${declared}, but what it uses needs engine ${uses.version}${because}`
         : declared === null && uses && uses.version > (engine?.baseline ?? 0)
           ? `It does not say that it needs engine ${uses.version}${because}`
           : strange
-            ? `Its step ${strange.id} is ${strange.action ?? strange.kind}, which this checkout's catalog does not have`
+            ? `Its step ${strange.id} is ${strange.action ?? strange.kind}, which is not in the list of actions`
             : undefined;
   return [
     {
@@ -319,7 +320,7 @@ export function checkKinds(g: FlowGraph, catalog: ActionCatalog): Issue[] {
     .map((n) => ({
       code: "unsupported-kind",
       severity: "error",
-      message: `step ${n.id} is a ${n.kind} step, which no engine version runs (supported: ${[...kinds].sort().join(", ")})`,
+      message: `step ${n.id} is a ${n.kind} step, which no engine runs (they run: ${[...kinds].sort().join(", ")})`,
       nodeId: n.id,
       pointer: n.pointer,
     }));
@@ -342,7 +343,7 @@ export function checkEngine(g: FlowGraph, catalog: ActionCatalog): Issue[] {
     issues.push({
       code: "engine-too-low",
       severity: "error",
-      message: `requires.engine is "${written}": write it as ">=N"`,
+      message: `the engine it needs is written "${written}": write it as ">=2"`,
       pointer,
     });
   } else if (declared < need.version) {
@@ -351,8 +352,8 @@ export function checkEngine(g: FlowGraph, catalog: ActionCatalog): Issue[] {
       severity: "error",
       message:
         written === undefined
-          ? `the flow must declare requires.engine ">=${need.version}" (it uses ${need.because.join(", ")})`
-          : `requires.engine is ${written}, but the flow uses ${need.because.join(", ")}, which need engine ${need.version}`,
+          ? `the flow must say that it needs engine ">=${need.version}", as it uses ${need.because.join(", ")}`
+          : `the flow says it needs engine ${written}, but it uses ${need.because.join(", ")}, which need engine ${need.version}`,
       pointer,
     });
   }

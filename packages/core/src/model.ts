@@ -220,41 +220,49 @@ export interface Issue {
   /** Where in the text, when no pointer applies (a parse error). */
   offset?: number;
   severity: Severity;
+  /** What is wrong, as a sentence for the person. */
   message: string;
+  /** The source's own name for the rule, when it has one; see `RULE_WORDS`. */
+  rule?: string;
+  /** What a tool or a check of the source said itself, where that is not for everyone. */
+  detail?: string;
   /** The step it is about. */
   nodeId?: string;
   /** JSON pointer into the source document. */
   pointer?: string;
 }
 
-export type IssueCode =
-  | "parse"
-  | "schema"
-  | "duplicate-step"
-  | "unknown-action"
-  | "unknown-target"
-  | "unreachable"
-  | "dead-end"
-  | "no-entry"
-  | "missing-outcome"
-  | "unknown-outcome"
-  | "unbounded-loop"
-  | "unbounded-cycle"
-  | "invalid-loop"
-  | "unjoined-parallel"
-  | "loosened-floor"
-  | "bad-params"
-  | "role-not-allowed"
-  | "unknown-flow"
-  | "version-bump"
-  | "unknown-param"
-  | "unsatisfied-range"
-  | "engine-too-low"
-  | "unsupported-kind"
-  | "needs-newer-engine"
-  | "path-mismatch"
-  | "contract"
-  | "format";
+export const ISSUE_CODES = [
+  "parse",
+  "schema",
+  "duplicate-step",
+  "unknown-action",
+  "unknown-target",
+  "unreachable",
+  "dead-end",
+  "no-entry",
+  "missing-outcome",
+  "unknown-outcome",
+  "unbounded-loop",
+  "unbounded-cycle",
+  "invalid-loop",
+  "unjoined-parallel",
+  "loosened-floor",
+  "bad-params",
+  "role-not-allowed",
+  "unknown-flow",
+  "version-bump",
+  "unknown-param",
+  "unsatisfied-range",
+  "engine-too-low",
+  "unsupported-kind",
+  "needs-newer-engine",
+  "path-mismatch",
+  "contract",
+  "format",
+] as const;
+
+export type IssueCode = (typeof ISSUE_CODES)[number];
 
 /**
  * A file of a source's contract (a definition schema, the action catalog) as the host found it

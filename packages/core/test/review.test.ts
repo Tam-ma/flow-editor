@@ -136,7 +136,7 @@ describe("outcome routes", () => {
       { graph: before, canonical: "a" },
       catalog,
     );
-    expect(issues[0]?.message).toContain("major");
+    expect(issues[0]?.detail).toContain("major");
   });
 });
 
@@ -190,7 +190,7 @@ describe("triggers", () => {
       { graph: before, canonical: "a" },
       catalog,
     );
-    expect(issue?.message).toContain("major");
+    expect(issue?.detail).toContain("major");
     expect(issue?.message).toContain("trigger go");
   });
 });
