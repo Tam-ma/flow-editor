@@ -43,6 +43,13 @@ function typing(): HTMLElement | null {
   return at instanceof HTMLElement && at.closest(".inspector") ? at : null;
 }
 
+/**
+ * Whether a key only ends or picks a character that is being composed. Safari, and so the Mac app,
+ * says it by the key code alone.
+ */
+export const composing = (e: { nativeEvent: { isComposing: boolean; keyCode: number } }): boolean =>
+  e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229;
+
 const FOCUSABLE = "button, input, select, textarea, a[href], [tabindex]";
 
 /** Tab goes round inside a dialog: from its last control to its first, and back. */

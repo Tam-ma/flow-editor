@@ -1,5 +1,6 @@
 @import "./colors.css";
 @import "./versions/versions.css";
+@import "./actions/actions.css";
 
 :root {
   --mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
@@ -313,6 +314,7 @@ textarea.bad {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  overflow-y: auto;
   border-right: 1px solid var(--side-edge);
 }
 
@@ -484,11 +486,19 @@ textarea.bad {
   font-size: 11px;
 }
 
+/* In a low window the flows give way to the steps; past that, the whole sidebar scrolls. */
 .flows-section {
+  flex: 0 1 auto;
   display: flex;
   flex-direction: column;
   max-height: 38%;
-  min-height: 140px;
+  /* Never less than its heading and three rows of flows: in a low window the sidebar scrolls. */
+  min-height: auto;
+}
+
+/* Three rows: a title, a line under it with its tags, and the padding; as tall as the letters are drawn. */
+.flows-section .flow-list {
+  min-height: calc(3 * (1.3em + 1lh + 22px));
 }
 
 .sidebar input.filter {
@@ -648,7 +658,7 @@ textarea.bad {
 }
 
 .steps-section {
-  flex: 1;
+  flex: 1 0 140px;
   display: flex;
   flex-direction: column;
   min-height: 0;

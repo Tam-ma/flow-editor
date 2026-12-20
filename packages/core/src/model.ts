@@ -222,7 +222,7 @@ export interface ActionCatalog {
   triggers?: { id: string; title?: string }[];
   /** The ids of the workflows the product has built in, when the catalog lists them. */
   built_in?: string[];
-  /** The approval levels that have a name; a level between two of them has none. */
+  /** The approval levels that have a name. Each name is of its own level alone, none between two. */
   levels?: { level: number; title: string; description?: string }[];
   /** Ceilings on flow-level limits and loop bounds. */
   flowFloors: Floor[];
