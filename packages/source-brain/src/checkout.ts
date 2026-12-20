@@ -17,7 +17,7 @@ export const BRAIN_CONTRACT_FILES = [BRAIN_SCHEMA_PATH, BRAIN_CATALOG_PATH] as c
 
 export interface BrainCheckoutContract {
   catalog: BrainActionCatalog;
-  /** The files the folder does not have, for which the editor's own copies are used. */
+  /** The editor's own copies in use, as the folder does not have one of them. */
   ownCopies: OwnCopy[];
   /** The files it has that cannot be used. */
   errors: { file: string; message: string }[];
@@ -64,6 +64,13 @@ export function brainCheckoutContract(files: readonly ContractFile[]): BrainChec
   return {
     catalog: brainCatalog(pinnedContract),
     errors,
-    ownCopies: missing.map((file) => ({ file, what: HOLDS[file] ?? file })),
+    // Both are in use, whichever of them is missing.
+    ownCopies: missing.length
+      ? BRAIN_CONTRACT_FILES.map((file) => ({
+          file,
+          what: HOLDS[file] ?? file,
+          ...(missing.includes(file) ? { missing: true as const } : {}),
+        }))
+      : [],
   };
 }

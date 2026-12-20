@@ -43,9 +43,9 @@ describe("a checkout without contract files", () => {
     expect(c.catalog).toBe(desktopCatalog);
     expect(c.errors).toEqual([]);
     expect(c.ownCopies).toEqual([
-      { file: V1, what: "the rules for flows of format 1", format: 1 },
-      { file: V2, what: "the rules for flows of format 2", format: 2 },
-      { file: CATALOG, what: "the list of actions a flow can use" },
+      { file: V1, what: "the rules for flows of format 1", format: 1, missing: true },
+      { file: V2, what: "the rules for flows of format 2", format: 2, missing: true },
+      { file: CATALOG, what: "the list of actions a flow can use", missing: true },
     ]);
     expect(issues(c)).toEqual([]);
   });

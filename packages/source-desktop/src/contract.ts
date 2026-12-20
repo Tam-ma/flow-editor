@@ -128,6 +128,10 @@ export function readContractFiles(files: readonly ContractFile[]): DesktopContra
     schemas: { v1, v2 },
     catalog,
     errors,
-    ownCopies: missing.map((part) => ({ file: DESKTOP_CONTRACT_FILES[part], ...HOLDS[part] })),
+    ownCopies: missing.map((part) => ({
+      file: DESKTOP_CONTRACT_FILES[part],
+      ...HOLDS[part],
+      missing: true as const,
+    })),
   };
 }

@@ -43,7 +43,11 @@ describe("Brain's contract, from the files the app's host read", () => {
     expect(none.ownCopies?.[1]?.what).toContain("only the shared ones");
     const one = brainCheckoutContract(checkout({ state: "missing", name: BRAIN_CATALOG_PATH }));
     expect(one.catalog.origin).toBe("stub");
-    expect(one.ownCopies?.map((o) => o.file)).toEqual([BRAIN_CATALOG_PATH]);
+    // Both are in use; the one missing is marked.
+    expect(one.ownCopies?.map((o) => [o.file, o.missing ?? false])).toEqual([
+      [BRAIN_SCHEMA_PATH, false],
+      [BRAIN_CATALOG_PATH, true],
+    ]);
     expect(one.errors).toEqual([]);
   });
 

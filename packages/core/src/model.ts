@@ -318,6 +318,11 @@ export interface OwnCopy {
   what: string;
   /** The format of flow it matters to; to every flow when left out. */
   format?: number;
+  /**
+   * The folder does not have it. Without this, the folder's own file is passed over all the same,
+   * as the copies are used together.
+   */
+  missing?: true;
 }
 
 /** Everything a check may look at besides the document itself. */

@@ -32,6 +32,7 @@ function OwnCopies(props: {
   const { source, copies } = props;
   if (!copies.length) return null;
   const name = source.displayName;
+  const lacks = copies.filter((c) => c.missing).map((c) => c.file);
   return (
     <div className="own-copies" role="note" data-testid="own-copies">
       <p>
@@ -39,7 +40,9 @@ function OwnCopies(props: {
           ? `The ${name} folder cannot be opened, so the open flow is checked by the editor's own copy of:`
           : props.noFolder
             ? `No ${name} folder is chosen, so the open flow is checked by the editor's own copy of:`
-            : `The ${name} folder does not have these files, so the open flow is checked by the editor's own copy of them:`}
+            : lacks.length
+              ? `The ${name} folder does not have ${lacks.join(" or ")}, so the open flow is checked by the editor's own copy of:`
+              : `The ${name} folder lacks a file these go with, so the open flow is checked by the editor's own copy of:`}
       </p>
       <ul>
         {copies.map((c) => (

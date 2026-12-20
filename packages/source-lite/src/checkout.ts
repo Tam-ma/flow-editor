@@ -103,7 +103,14 @@ export function liteCheckoutContract(files: readonly ContractFile[]): LiteChecko
     return {
       catalog: liteCatalog(pinnedContract),
       errors,
-      ownCopies: missing.map((file) => ({ file, what: HOLDS[file] ?? file })),
+      // Both are in use, whichever of them is missing.
+      ownCopies: missing.length
+        ? [LITE_SCHEMA_PATH, LITE_CATALOG_PATH].map((file) => ({
+            file,
+            what: HOLDS[file] ?? file,
+            ...(missing.includes(file) ? { missing: true as const } : {}),
+          }))
+        : [],
     };
   }
 
