@@ -2,6 +2,7 @@ export * from "./catalog.ts";
 export * from "./depth.ts";
 export * from "./editor.ts";
 export * from "./field-words.ts";
+export * from "./fields.ts";
 export * from "./floors.ts";
 export * from "./flows-layout.ts";
 export * from "./graph.ts";
@@ -15,7 +16,9 @@ export {
   canonicalSource,
   cloneTracked,
   numberText,
+  rearranged,
   trackSource,
+  typedAnew,
   writeTracked,
   writtenNumber,
 } from "./source-text.ts";

@@ -247,7 +247,7 @@ describe("the names on an action's page", () => {
       l.querySelector(".raw-name")?.textContent,
     ]);
     expect(names).toEqual([
-      ["Shelf ID", "shelf_id"],
+      ["Shelf id", "shelf_id"],
       ["At most", "maxSheets"],
       ["Done", "done"],
     ]);

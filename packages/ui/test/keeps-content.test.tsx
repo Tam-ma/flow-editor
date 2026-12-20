@@ -159,7 +159,7 @@ const TEXTS: [string, Made, string | null, string, (doc: never) => void, At][] =
     "a Brain input",
     brainFlow,
     "WriteDocs",
-    "Task JSON",
+    "Task",
     (d) => {
       activity(d, "WriteDocs").taskJson.expression.value = LINES;
     },
@@ -266,7 +266,7 @@ const EMPTY: [string, Made, string | null, string, (doc: never) => void, At][] =
     "a Brain input",
     brainFlow,
     "WriteDocs",
-    "Task JSON",
+    "Task",
     (d) => {
       activity(d, "WriteDocs").taskJson.expression.value = "";
     },
@@ -319,12 +319,11 @@ describe("a route from a step to itself", () => {
     expect(shown("case 1 goto")).toBe("any (this step)");
   });
 
-  it("is shown as the file has it in a Lite stage", () => {
+  it("is shown as that in a Lite stage", () => {
     show(lite, "draw", (d) => {
       liteStage(d).on_fail = { goto: "draw" };
     });
-    const field = screen.getByLabelText("On fail") as HTMLTextAreaElement;
-    expect(JSON.parse(field.value)).toEqual({ goto: "draw" });
+    expect(shown("On fail")).toBe("draw (this step)");
     expect(screen.getByTestId("inspector").textContent).not.toContain("(missing)");
   });
 

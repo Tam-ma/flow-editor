@@ -74,7 +74,7 @@ describe("the step inspector", () => {
 
   it("generates a typed form from the action's inputs", () => {
     setup(listing, "scan");
-    expect(screen.getByLabelText("Max depth")).toHaveProperty("type", "number");
+    expect(screen.getByLabelText("Max depth").getAttribute("inputmode")).toBe("decimal");
     expect(screen.getByLabelText("Descend into repos")).toHaveProperty("type", "checkbox");
     expect(screen.getByLabelText("Skip case").tagName).toBe("SELECT");
     expect(screen.getByLabelText("Roots").tagName).toBe("TEXTAREA");
@@ -98,7 +98,7 @@ describe("the step inspector", () => {
     };
     const { stage } = setup(listing, "scan", undefined, catalog);
     expect(screen.queryByText(/not an input of/)).toBeNull();
-    expect(screen.getByLabelText("Max depth")).toHaveProperty("type", "number");
+    expect(screen.getByLabelText("Max depth").getAttribute("inputmode")).toBe("decimal");
     expect(screen.getByLabelText("Roots").tagName).toBe("TEXTAREA");
     pick("Action", "repos.record");
     pick("Action", "repos.find");

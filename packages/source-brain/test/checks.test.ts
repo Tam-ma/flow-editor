@@ -452,7 +452,11 @@ describe("safety bounds", () => {
     ["maxSteps", "500", /allows, 100/],
     ["maxRounds", 11, /^Max rounds .*allows, 10/],
     ["maxProbes", 6, /allows, 5/],
-    ["waitSeconds", 30, /^Wait of step Begin, 30 seconds, .*needs, 1 minute.*0 or less means no timeout/],
+    [
+      "waitSeconds",
+      30,
+      /^Wait of step Begin, 30 seconds, .*needs, 1 minute.*0 or less means no timeout/,
+    ],
     ["retriesJson", '{"compile":6}', /^Retries of step Begin for compile, 6, .*allows, 5/],
   ])("refuses to loosen %s = %j", (name, value, why) => {
     const found = set(name, value);

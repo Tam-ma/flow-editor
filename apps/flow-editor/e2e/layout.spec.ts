@@ -689,3 +689,20 @@ test("the controls over the graph stay beside the inspector in the smallest wind
   await expect(page.getByTestId("stale-banner")).toBeVisible();
   await expect(page.getByTestId("stale")).toBeHidden();
 });
+
+test("two fields side by side stay level when one says what is wrong", async ({ page }) => {
+  await openPlaybook(page);
+  const plan = page.getByTestId("inspector").getByRole("group", { name: "Plan", exact: true });
+  await plan.getByLabel("Revise at").fill("0.9");
+  const wrong = plan.locator(".loosened");
+  await expect(wrong).toContainText('may not be above "Pass at"');
+  const [pass, revise, said] = [
+    (await plan.getByLabel("Pass at").boundingBox())!,
+    (await plan.getByLabel("Revise at").boundingBox())!,
+    (await wrong.boundingBox())!,
+  ];
+  expect(Math.abs(pass.y - revise.y)).toBeLessThan(1);
+  // Under the field it belongs to.
+  expect(said.y).toBeGreaterThanOrEqual(revise.y + revise.height);
+  expect(said.x).toBeGreaterThanOrEqual(revise.x - 1);
+});

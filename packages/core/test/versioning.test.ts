@@ -62,7 +62,16 @@ describe("requiredBump", () => {
 
     const typeChanged = base();
     typeChanged.params.depth = { type: "string", default: "3" };
-    expect(requiredBump(a, canon(a), typeChanged, canon(typeChanged), catalog).bump).toBe("major");
+    const r3 = requiredBump(a, canon(a), typeChanged, canon(typeChanged), catalog);
+    expect(r3.bump).toBe("major");
+    // In the words the editor shows a type by everywhere.
+    expect(r3.reasons).toContain("input depth changed type from whole number to text");
+    const anyType = base();
+    anyType.params.depth = { type: "number", default: 3 };
+    delete (anyType.params.depth as { type?: string }).type;
+    expect(requiredBump(a, canon(a), anyType, canon(anyType), catalog).reasons).toContain(
+      "input depth changed type from whole number to any type",
+    );
 
     const actionChanged = base();
     actionChanged.nodes[1]!.action = "repos.find";

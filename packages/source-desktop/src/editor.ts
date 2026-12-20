@@ -59,7 +59,8 @@ function newStep(kind: NodeKind, id: string, catalog: ActionCatalog, runs?: stri
     case "action": {
       const action =
         runs === undefined ? catalog.actions[0] : catalog.actions.find((a) => a.id === runs);
-      if (runs !== undefined && !action) throw new Error(`${runs} is not in the list of Desktop actions`);
+      if (runs !== undefined && !action)
+        throw new Error(`${runs} is not in the list of Desktop actions`);
       return action
         ? { ...base, action: action.id, params: defaultParams(action) }
         : { ...base, action: "", params: {} };
@@ -149,7 +150,7 @@ function stepFields(kind: NodeKind): StepField[] {
           control: { type: "text", placeholder: "^1.2" },
           required: true,
         },
-        { path: ["params"], label: "Parameters", control: { type: "json" } },
+        { path: ["params"], label: "Parameters", control: { type: "callParams" } },
         retry,
         routes,
         next,
@@ -171,11 +172,15 @@ function stepFields(kind: NodeKind): StepField[] {
       return [
         title,
         { path: ["event"], label: "Event", control: { type: "text" } },
-        { path: ["duration_ms"], label: "Duration (ms)", control: { type: "integer", min: 0 } },
+        {
+          path: ["duration_ms"],
+          label: "Duration",
+          control: { type: "value", of: { type: "time", unit: "ms", min: 0 } },
+        },
         {
           path: ["timeout_ms"],
-          label: "Timeout (ms)",
-          control: { type: "integer", min: 1 },
+          label: "Timeout",
+          control: { type: "value", of: { type: "time", unit: "ms", min: 1 } },
           required: true,
         },
         target("on_timeout", "On timeout"),
