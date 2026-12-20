@@ -16,6 +16,14 @@ describe("the next version of a flow", () => {
     expect(nextVersion("1.2.3", "patch", ["draft"])).toBe("1.2.4");
   });
 
+  it("goes one further when a number is at its largest", () => {
+    expect(nextVersion("1.0.4294967295", "patch", [])).toBe("1.1.0");
+    expect(nextVersion("1.4294967295.4294967295", "patch", [])).toBe("2.0.0");
+    expect(nextVersion("1.0.0", "patch", ["1.0.4294967295"])).toBe("1.1.0");
+    expect(nextVersion("4294967295.4294967295.4294967295", "patch", [])).toBeNull();
+    expect(bumpsEnough("1.0.4294967295", "1.1.0", "patch")).toBe(true);
+  });
+
   it("says whether a version is a large enough bump", () => {
     expect(bumpsEnough("1.2.3", "1.2.4", "patch")).toBe(true);
     expect(bumpsEnough("1.2.3", "1.2.4", "minor")).toBe(false);

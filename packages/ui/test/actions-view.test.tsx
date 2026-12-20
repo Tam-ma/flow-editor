@@ -19,6 +19,7 @@ import {
   workshop,
 } from "./actions-app.tsx";
 import { click, fillJsdom, json, open, openPart, saveButton, setTitle } from "./flows-app.tsx";
+import { typeText, written } from "./versions-app.tsx";
 
 beforeAll(fillJsdom);
 afterEach(cleanup);
@@ -177,9 +178,13 @@ describe("the panel that adds a step", () => {
     await open("sample.kite");
     fireEvent.click(screen.getByTestId("tab-graph"));
     const views = () => document.querySelector(".views")!;
+    // The list of problems is behind the panel too, where a row with the focus would be hidden.
+    const issues = () => document.querySelector("section.issues")!;
     expect(views().hasAttribute("inert")).toBe(false);
+    expect(issues().hasAttribute("inert")).toBe(false);
     click("add-step");
     expect(views().hasAttribute("inert")).toBe(true);
+    expect(issues().hasAttribute("inert")).toBe(true);
     const panel = screen.getByRole("dialog", { name: "Add a step" });
     const stops = [...panel.querySelectorAll<HTMLElement>("input, button")];
     stops.at(-1)!.focus();
@@ -187,6 +192,7 @@ describe("the panel that adds a step", () => {
     expect(document.activeElement).toBe(stops[0]);
     key("Escape", search());
     expect(views().hasAttribute("inert")).toBe(false);
+    expect(issues().hasAttribute("inert")).toBe(false);
     click("add-step");
     fireEvent.click(screen.getByTestId("tab-versions"));
     fireEvent.click(screen.getByTestId("tab-graph"));
@@ -296,6 +302,20 @@ describe("used by", () => {
     click("actions");
     pick("sample.paper.fold");
     await waitFor(() => expect(page()).toContain("Could not be read: sample.kite."));
+  });
+});
+
+describe("a flow that is read-only here", () => {
+  it("says why nothing is added to it, as the inspector does", async () => {
+    const format1 = { ...JSON.parse(catalogText()), definitionFormat: 1 };
+    await begin(workshop({ files: { [CATALOG]: JSON.stringify(format1) } }));
+    await open("sample.kite");
+    const locked = screen.getByTestId("locked-banner").textContent ?? "";
+    expect(locked).toMatch(/read-only here/);
+    click("actions");
+    pick("sample.paper.fold");
+    expect(screen.getByTestId<HTMLButtonElement>("add-action").disabled).toBe(true);
+    expect(screen.getByTestId("why-not").textContent).toBe(locked);
   });
 });
 
@@ -443,7 +463,9 @@ describe("another list while the view is open", () => {
     const host = await begin();
     await open("sample.kite");
     const save = async (title: string) => {
-      setTitle(title);
+      // By the JSON: with no catalog it can read, the checkout offers no format 2, and the flow is
+      // read-only but for that.
+      await typeText(written({ ...json(host, KITE), title }));
       click("actions");
       fireEvent.keyDown(window, { key: "s", ctrlKey: true });
       await waitFor(() => expect(json(host, KITE).title).toBe(title));
