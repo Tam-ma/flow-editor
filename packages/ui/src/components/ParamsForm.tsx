@@ -4,6 +4,7 @@ import {
   type FlowGraph,
   floorOf,
   inputFields,
+  type LocatedIssue,
 } from "@flow-editor/core";
 import { useId, useMemo } from "react";
 import { Field, JsonInput, LinesInput, NumberInput, TextInput } from "./controls.tsx";
@@ -18,6 +19,12 @@ const isRef = (v: unknown): v is { $param: string } =>
   Object.keys(v as object).length === 1 &&
   typeof (v as { $param?: unknown }).$param === "string";
 
+/** A value taken from a variable of the flow, as the editor of a source gives it. */
+const variableIn = (v: unknown): string | undefined => {
+  const id = obj(v)?.$variable;
+  return typeof id === "string" && Object.keys(v as object).length === 1 ? id : undefined;
+};
+
 const fmt = (n: number) => n.toLocaleString("en-US");
 
 /** What a floor allows, for the owner: `≤ 6`, `≥ 1`, or both. */
@@ -31,6 +38,8 @@ export function floorText(f: Floor): string {
 /** Why a value loosens a floor, or null when it keeps to it. */
 export function loosens(f: Floor, value: unknown): string | null {
   if (value === undefined) return null;
+  if (value === 0 && f.zero === "unbounded") return null;
+  if (typeof value === "number" && f.unset && value < f.unset.below) return null;
   if (typeof value !== "number") return "a code floor applies: this must be a number";
   if (f.max !== undefined && value > f.max) {
     return `${fmt(value)} loosens the code floor: the ceiling is ${fmt(f.max)}`;
@@ -41,10 +50,20 @@ export function loosens(f: Floor, value: unknown): string | null {
   return null;
 }
 
+/** What is wrong with input `name`, or inside it. */
+const issueAt = (issues: readonly LocatedIssue[] = [], name: string) =>
+  issues.find((i) => i.pointer?.split("/").includes(name));
+
 /** The floor's ceiling beside a value, and a flag when the value loosens it. */
-export function FloorNote(props: { name: string; floor: Floor | undefined; value: unknown }) {
+export function FloorNote(props: {
+  name: string;
+  floor: Floor | undefined;
+  value: unknown;
+  /** Why the value is not allowed, when that is known already. */
+  why?: string | null;
+}) {
   if (!props.floor) return null;
-  const why = loosens(props.floor, props.value);
+  const why = props.why !== undefined ? props.why : loosens(props.floor, props.value);
   // Siblings of the label in the field's head: the flag wraps onto its own line.
   return (
     <>
@@ -154,6 +173,10 @@ export function ParamsForm(props: {
   action: CatalogAction;
   params: Record<string, unknown>;
   graph: FlowGraph | null;
+  /** The variables an input can be taken from, for a source that has them. */
+  variables?: (name: string) => { id: string; name: string }[];
+  /** What is wrong with the step's inputs. */
+  issues?: readonly LocatedIssue[];
   onChange: (name: string, value: unknown) => void;
 }) {
   const base = useId();
@@ -199,14 +222,73 @@ export function ParamsForm(props: {
             </Field>
           );
         }
-        const why = floor ? loosens(floor, raw) : null;
+        const variables = props.variables?.(name) ?? [];
+        const taken = variableIn(raw);
+        if (taken !== undefined) {
+          const there = variables.some((v) => v.id === taken);
+          const issue = issueAt(props.issues, name);
+          return (
+            <Field
+              key={name}
+              id={id}
+              label={name}
+              invalid={issue !== undefined}
+              aside={
+                <button
+                  type="button"
+                  className="link"
+                  onClick={() => props.onChange(name, undefined)}
+                  aria-label={`write out ${name}`}
+                >
+                  Write it out
+                </button>
+              }
+              hint={issue ? <span className="warn-text">{issue.message}</span> : undefined}
+            >
+              <select
+                id={id}
+                value={taken}
+                onChange={(e) => props.onChange(name, { $variable: e.target.value })}
+              >
+                {there ? null : <option value={taken}>variable {taken} (missing)</option>}
+                {variables.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    variable {v.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          );
+        }
+        const schema = properties[name] ?? {};
+        // A bound on the numbers inside a text is for the source's own checks to read.
+        const why =
+          floor && schema.type === "string" && floor.max !== undefined
+            ? (issueAt(props.issues, name)?.message ?? null)
+            : floor
+              ? loosens(floor, raw)
+              : null;
+        const first = variables[0];
         return (
           <Field
             key={name}
             id={id}
             label={required.has(name) ? name : `${name}`}
             invalid={why !== null}
-            aside={<FloorNote name={name} floor={floor} value={raw} />}
+            aside={
+              first ? (
+                <button
+                  type="button"
+                  className="link"
+                  onClick={() => props.onChange(name, { $variable: first.id })}
+                  aria-label={`take ${name} from a variable`}
+                >
+                  Variable
+                </button>
+              ) : (
+                <FloorNote name={name} floor={floor} value={raw} why={why} />
+              )
+            }
             hint={
               raw === undefined && required.has(name) ? (
                 <span className="warn-text">required: not set</span>
@@ -216,7 +298,8 @@ export function ParamsForm(props: {
             <ParamControl
               id={id}
               name={name}
-              schema={properties[name] ?? {}}
+              // An expression of another kind has no control of its own.
+              schema={obj(raw)?.$expression ? {} : schema}
               value={raw}
               required={required.has(name)}
               onChange={(v) => props.onChange(name, v)}

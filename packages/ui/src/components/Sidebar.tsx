@@ -147,20 +147,15 @@ export function Sidebar(props: {
               <button
                 type="button"
                 className={s.id === props.active ? "source-button active" : "source-button"}
-                disabled={!s.available}
                 onClick={() => props.onSource(s.id)}
                 data-testid={`source-${s.id}`}
                 aria-current={s.id === props.active ? "true" : undefined}
-                title={s.available ? s.repo : `${s.displayName}: not yet (a later PR)`}
+                title={s.repo}
               >
                 <span className="source-name">{s.displayName}</span>
-                {s.available ? (
-                  <span className="source-meta">
-                    {s.id === props.active ? props.flows.length : ""}
-                  </span>
-                ) : (
-                  <span className="not-yet">not yet</span>
-                )}
+                <span className="source-meta">
+                  {s.id === props.active ? props.flows.length : ""}
+                </span>
               </button>
             </li>
           ))}

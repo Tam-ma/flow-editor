@@ -38,8 +38,8 @@ describe("the inspector of a Brain flow", () => {
   type Doc = ReturnType<ReturnType<typeof createBrainAdapter>["parse"]>["doc"];
   function setup(select: string | null, text = read("flows/sample-build/1.1.0.json")) {
     const files = sourceOf("brain").contractFiles.map((name) => ({
+      state: "present" as const,
       name,
-      path: `/t/${name}`,
       text: read(`checkout/${name}`),
     }));
     const { catalog, errors } = brainCheckoutContract(files);
@@ -220,8 +220,8 @@ describe("Brain in the window", () => {
     fireEvent.click(within(caller).getByRole("button"));
     await waitFor(() => expect(textOf(screen.getByTestId("flow-id"))).toBe("sample-build"));
     click("save");
-    await waitFor(() => expect(host.files.has(`${BUILD}/1.1.1.json`)).toBe(true));
-    expect(JSON.parse(host.files.get(`${BUILD}/1.1.1.json`)!)).toMatchObject({
+    await waitFor(() => expect(host.files.has(`${BUILD}/1.2.0.json`)).toBe(true));
+    expect(JSON.parse(host.files.get(`${BUILD}/1.2.0.json`)!)).toMatchObject({
       version: 3,
       requires: { flows: { "sample-check": "^2.0.0" } },
     });

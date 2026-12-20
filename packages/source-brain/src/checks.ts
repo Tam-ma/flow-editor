@@ -522,7 +522,7 @@ function checkBounded(
 const NUMBERS = new Set(["Int16", "Int32", "Int64", "Long", "Single", "Double", "Decimal"]);
 
 /** Whether Elsa gives a variable's value to an input as it is. Anything can become text. */
-function fits({ v }: Declaration, type: string): boolean {
+export function fits({ v }: Declaration, type: string): boolean {
   const want = shortType(type);
   const is = `${shortType(str(v.typeName) ?? "")}${v.isArray === true ? "[]" : ""}`;
   if (!isNumeric(want) && want !== "Boolean") return true;

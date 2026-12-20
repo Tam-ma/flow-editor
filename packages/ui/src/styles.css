@@ -278,22 +278,9 @@ textarea.bad {
   border-color: #34426a;
 }
 
-.source-button:disabled {
-  opacity: 1;
-  color: var(--side-muted);
-}
-
 .source-meta {
   color: var(--side-muted);
   font-size: 11.5px;
-}
-
-.not-yet {
-  font-size: 10.5px;
-  border: 1px solid var(--side-line);
-  border-radius: 10px;
-  padding: 0 7px;
-  color: var(--side-muted);
 }
 
 .checkout {

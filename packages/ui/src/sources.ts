@@ -40,7 +40,6 @@ export interface SourceDef {
   displayName: string;
   /** The repository its product checkout is a clone of. */
   repo: string;
-  available: boolean;
   /** What a file is, and what it holds, in this source's words. */
   words: { file: string; part?: string };
   /** The contract files its checkout may have, by name. */
@@ -69,7 +68,6 @@ export const SOURCES: readonly SourceDef[] = [
     id: "desktop",
     displayName: "Desktop",
     repo: "Tam-ma/tamma-desktop",
-    available: true,
     words: { file: "flow" },
     contractFiles: Object.values(DESKTOP_CONTRACT_FILES),
     contract(files) {
@@ -83,7 +81,6 @@ export const SOURCES: readonly SourceDef[] = [
     id: "lite",
     displayName: "Lite",
     repo: "Tam-ma/tamma-brain",
-    available: true,
     words: { file: "pack", part: "playbook" },
     contractFiles: LITE_CONTRACT_FILES,
     contract(files) {
@@ -114,10 +111,8 @@ export const SOURCES: readonly SourceDef[] = [
     id: "brain",
     displayName: "Brain",
     repo: "Tam-ma/tamma",
-    available: false,
     words: { file: "flow" },
     contractFiles: BRAIN_CONTRACT_FILES,
-    // Its flows are not opened in the window yet, but they are read for the flows they call.
     contract(files) {
       const contract = brainCheckoutContract(files);
       const adapter = createBrainAdapter(contract.catalog, contract.errors);

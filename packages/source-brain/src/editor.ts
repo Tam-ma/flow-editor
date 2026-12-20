@@ -10,10 +10,14 @@ import {
   cloneTracked as clone,
   END,
   type NodeKind,
+  parseEngineRequirement,
+  type Requirement,
   type RouteSlot,
+  requiredEngine,
   type SourceEditor,
   type StepField,
 } from "@flow-editor/core";
+import { fits } from "./checks.ts";
 import {
   type BrainActivityEntry,
   brainInfo,
@@ -23,18 +27,20 @@ import {
   kindOf,
   plainType,
 } from "./contract.ts";
-import { DONE, portsOf, slotOf } from "./graph.ts";
+import { DONE, portsOf, slotOf, toGraph } from "./graph.ts";
 import {
   activitiesOf,
   type BrainActivity,
   type BrainConnection,
   type BrainFlow,
+  declarationsOf,
   FLOW_ID,
   FLOW_VERSION,
   heldBy,
   linksOf,
   OWN_FIELDS,
   obj,
+  POOLS,
   ROLLBACK_OF,
   STEP_ID,
   str,
@@ -50,6 +56,60 @@ const KIND_ORDER: readonly NodeKind[] = [
   "wait",
   "outcome",
 ];
+
+/** The flow's own fields, as `flow` gives them and `setField` takes them. */
+const FLOW_FIELDS: readonly StepField[] = [
+  { path: ["title"], label: "Name", control: { type: "text" }, required: true },
+  { path: ["description"], label: "Description", control: { type: "text", multiline: true } },
+  {
+    path: ["version"],
+    label: "Version",
+    control: { type: "text" },
+    required: true,
+    hint: "major.minor.patch",
+  },
+  {
+    path: ["elsaVersion"],
+    label: "Elsa version",
+    control: { type: "integer", min: 1 },
+    required: true,
+    hint: "its place in the history: one more with each version",
+  },
+  {
+    path: ["requires", "engine"],
+    label: "Engine",
+    control: { type: "text", placeholder: ">=1" },
+    required: true,
+    hint: "the lowest engine of a cell that can run it",
+  },
+  {
+    path: ["requires", "flows"],
+    label: "Sub-flows",
+    control: { type: "json" },
+    hint: "a range of versions for each flow it starts",
+  },
+  {
+    path: ["customProperties", POOLS],
+    label: "Pools",
+    control: { type: "json" },
+    required: true,
+    hint: "the pools whose cells load it",
+  },
+  {
+    path: ["variables"],
+    label: "Variables",
+    control: { type: "json" },
+    required: true,
+    hint: "what its steps pass on to each other",
+  },
+];
+
+/** Engine features in words: activities, and the inputs of activities that are older than them. */
+const usedIn = (features: readonly string[]) => {
+  const named = features.map((f) => f.slice(f.indexOf(":") + 1));
+  const whole = new Set(features.filter((f) => f.startsWith("action:")).map((f) => f.slice(7)));
+  return named.filter((n) => whole.has(n) || !whole.has(n.slice(0, n.lastIndexOf("."))));
+};
 
 /** Keys that would reach an object's prototype rather than one of its fields. */
 const NOT_FIELDS = new Set(["__proto__", "constructor", "prototype"]);
@@ -370,6 +430,27 @@ export function brainEditor(catalog: ActionCatalog): SourceEditor<BrainFlow> {
     return next;
   }
 
+  function requirements(doc: BrainFlow, cat: ActionCatalog): Requirement[] {
+    const graph = toGraph(doc, cat);
+    const need = requiredEngine(graph, cat);
+    const least = need?.version ?? cat.engine?.baseline;
+    const written = graph.requires?.engine;
+    const declared = written === undefined ? null : parseEngineRequirement(written, cat.engine);
+    return [
+      {
+        path: ["requires", "engine"],
+        label: "Engine",
+        ...(written === undefined ? {} : { declared: written }),
+        ...(least === undefined ? {} : { minimum: `>=${least}` }),
+        met: declared !== null && (least === undefined || declared >= least),
+        why:
+          need && least !== cat.engine?.baseline
+            ? `it uses ${usedIn(need.because).join(", ")}`
+            : "the first engine has all it uses",
+      },
+    ];
+  }
+
   function routeSlots(doc: BrainFlow, id: string, cat: ActionCatalog): RouteSlot[] {
     const s = activitiesOf(doc).find((x) => x.a.id === id)?.a;
     if (!s) return [];
@@ -501,6 +582,29 @@ export function brainEditor(catalog: ActionCatalog): SourceEditor<BrainFlow> {
     },
     setStepField,
     connect,
+    flow: (doc) =>
+      obj(doc) && {
+        ...doc,
+        title: doc.name,
+        version: obj(doc.customProperties)?.[FLOW_VERSION],
+        elsaVersion: doc.version,
+      },
+    flowFields: FLOW_FIELDS,
+    requirements,
+    variablesFor(doc, id, name) {
+      const s = activitiesOf(doc).find((x) => x.a.id === id)?.a;
+      const input = info.activities.get(str(s?.type) ?? "")?.inputs.find((i) => i.name === name);
+      if (!input || input.safety_bounds) return [];
+      return [...declarationsOf(doc)].flatMap(([v, all]) =>
+        all.every((d) => fits(d, input.type)) ? [{ id: v, name: str(all[0]?.v.name) ?? v }] : [],
+      );
+    },
+    outcomes(doc, id) {
+      const s = activitiesOf(doc).find((x) => x.a.id === id)?.a;
+      if (!s) return [];
+      const used = linksOf(doc).flatMap((l) => (l.from === id ? [l.port ?? DONE] : []));
+      return [...new Set([...(portsOf(s, info) ?? []), ...used])];
+    },
     setField(doc, path, value) {
       const [field, inner] = path;
       if (field === undefined) throw new Error("no field named");
@@ -558,7 +662,11 @@ export function brainEditor(catalog: ActionCatalog): SourceEditor<BrainFlow> {
                 control: { type: "json" as const },
                 hint: "the variable each output goes to",
               },
-              { path: ["on"], label: "Outcomes", control: { type: "routes" as const } },
+              {
+                path: ["on"],
+                label: "Outcomes",
+                control: { type: "routes" as const, unset: "(nowhere)", end: false as const },
+              },
             ]),
       ];
     },

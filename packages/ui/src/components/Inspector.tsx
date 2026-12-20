@@ -38,6 +38,10 @@ export interface InspectorProps {
   flowIds?: string[];
 }
 
+/** Names in one sentence: `a, b and c`. */
+const listed = (names: readonly string[]) =>
+  names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+
 /** What the catalog says of an action; not every source gives it a level or says what it changes. */
 const aboutAction = (a: CatalogAction) =>
   [
@@ -184,6 +188,7 @@ function StepInspector(
           key={f.path.join(".")}
           {...props}
           field={f}
+          issues={mine}
           ids={ids.filter((x) => x !== id)}
           base={base}
         />
@@ -233,6 +238,8 @@ function StepFieldEditor(
     step: Record<string, unknown>;
     graph: FlowGraph | null;
     field: StepField;
+    /** What is wrong with the step. */
+    issues?: LocatedIssue[];
     ids: string[];
     base: string;
     /** Sets the field, when it is not a step's. */
@@ -442,7 +449,7 @@ function StepFieldEditor(
     case "routes": {
       const on = obj(value) ?? {};
       const action = actionOf(catalog, str(step.action));
-      const outcomes = [
+      const outcomes = props.editor.outcomes?.(store.getState().doc, id) ?? [
         ...(action?.outcomes ?? []),
         ...Object.keys(on).filter((k) => !action?.outcomes.includes(k)),
       ];
@@ -451,22 +458,25 @@ function StepFieldEditor(
         <fieldset className="group">
           <legend>{field.label}</legend>
           {field.hint ? <div className="field-hint">{field.hint}</div> : null}
-          {outcomes.map((o) => (
-            <div key={o} className="route-row">
-              <label htmlFor={`${fid}-${o}`} className="mono">
-                {o}
-              </label>
-              <TargetSelect
-                id={`${fid}-${o}`}
-                label={`on ${o}`}
-                value={str(on[o])}
-                ids={props.ids}
-                end
-                empty="(next)"
-                onChange={(v) => set(v, [...field.path, o])}
-              />
-            </div>
-          ))}
+          {outcomes.map((o) => {
+            const several = Array.isArray(on[o]) ? (on[o] as unknown[]).map(String) : null;
+            return (
+              <div key={o} className="route-row">
+                <label htmlFor={`${fid}-${o}`} className="mono">
+                  {o}
+                </label>
+                <TargetSelect
+                  id={`${fid}-${o}`}
+                  label={`on ${o}`}
+                  value={str(on[o])}
+                  ids={props.ids}
+                  end={c.end ?? true}
+                  empty={several ? `${listed(several)}, side by side` : (c.unset ?? "(next)")}
+                  onChange={(v) => set(v, [...field.path, o])}
+                />
+              </div>
+            );
+          })}
         </fieldset>
       );
     }
@@ -568,6 +578,8 @@ function StepFieldEditor(
             action={action}
             params={params}
             graph={props.graph}
+            variables={(name) => props.editor.variablesFor?.(store.getState().doc, id, name) ?? []}
+            issues={props.issues}
             onChange={(name, v) => set(v, [...field.path, name])}
           />
         </fieldset>
