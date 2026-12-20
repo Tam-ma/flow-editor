@@ -300,6 +300,8 @@ fn goes_on_in_the_next_editor_from_a_note_without_any_flow_text() {
         .flatten()
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        // The note of what reviews found is beside them.
+        .filter(|p| p.file_stem().unwrap() != "findings")
         .collect();
     let [note] = &files[..] else {
         panic!("{files:?}")
