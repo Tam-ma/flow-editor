@@ -1,0 +1,235 @@
+// @vitest-environment jsdom
+/** Brain's flows in the window: the inspector, and the App on a made-up flows checkout. */
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { brainCheckoutContract, createBrainAdapter } from "@flow-editor/source-brain";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { brainSeed, TAMMA } from "../fixtures/brain.ts";
+import { App } from "../src/App.tsx";
+import { Inspector } from "../src/components/Inspector.tsx";
+import { MemoryHost } from "../src/memoryHost.ts";
+import { sourceOf } from "../src/sources.ts";
+import { EditorStore } from "../src/store.ts";
+import { LAYOUT, ROOT } from "./flows-app.tsx";
+import { click, openVersion, pressed, textOf, versions } from "./versions-app.tsx";
+
+const fixtures = join(dirname(fileURLToPath(import.meta.url)), "../../source-brain/fixtures");
+const read = (path: string) => readFileSync(join(fixtures, path), "utf8");
+const BUILD = `${ROOT}/brain/sample-build`;
+const CHECK = `${ROOT}/brain/sample-check`;
+
+beforeAll(() => {
+  // What jsdom lacks and the app uses.
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+});
+afterEach(cleanup);
+
+const value = (label: string) => (screen.getByLabelText(label) as HTMLInputElement).value;
+const set = (label: string, to: string) =>
+  fireEvent.change(screen.getByLabelText(label), { target: { value: to } });
+
+describe("the inspector of a Brain flow", () => {
+  type Doc = ReturnType<ReturnType<typeof createBrainAdapter>["parse"]>["doc"];
+  function setup(select: string | null, text = read("flows/sample-build/1.1.0.json")) {
+    const files = sourceOf("brain").contractFiles.map((name) => ({
+      name,
+      path: `/t/${name}`,
+      text: read(`checkout/${name}`),
+    }));
+    const { catalog, errors } = brainCheckoutContract(files);
+    const store = new EditorStore({
+      adapter: createBrainAdapter(catalog, errors),
+      catalog,
+      knownFlows: new Map([["sample-check", ["1.0.0"]]]),
+    });
+    store.open({ path: "/c/x.json", text });
+    if (select) store.select(select);
+    render(<Inspector store={store} catalog={catalog} />);
+    const doc = () => store.getState().doc as NonNullable<Doc>;
+    const step = (id: string) =>
+      doc().root.activities.find((a) => a.id === id) as unknown as Record<string, unknown>;
+    const leads = (from: string) =>
+      doc()
+        .root.connections.filter((c) => c.source.activity === from)
+        .map((c) => `${c.source.port ?? "Done"}>${c.target.activity}`);
+    return { store, doc, step, leads };
+  }
+
+  it("shows the flow's own fields, and none of Desktop's", () => {
+    const { doc } = setup(null);
+    expect(value("Name")).toBe("Sample Build");
+    expect(value("Version")).toBe("1.1.0");
+    expect(value("Elsa version")).toBe("2");
+    expect(textOf(screen.getByTestId("needs"))).toContain("Engine: has >=1, needs >=1");
+    for (const none of ["Triggers", "Parameters", "Limits"]) {
+      expect(screen.queryByText(none)).toBeNull();
+    }
+    set("Name", "Another name");
+    expect(doc()).toMatchObject({ name: "Another name", definitionId: "sample-build" });
+    expect(doc()).not.toHaveProperty("title");
+  });
+
+  it("shows the variable an input is taken from, and takes another, or none", () => {
+    const { step } = setup("Record");
+    const input = screen.getByLabelText("resultJson") as HTMLSelectElement;
+    expect(input.tagName).toBe("SELECT");
+    expect(input.selectedOptions[0]!.textContent).toBe("variable Result");
+    set("resultJson", "answerVariable");
+    expect(step("Record").resultJson).toMatchObject({
+      expression: { type: "Variable", value: { id: "answerVariable", name: "Answer" } },
+    });
+    pressed("write out resultJson");
+    expect(step("Record")).not.toHaveProperty("resultJson");
+    expect(screen.getByLabelText("resultJson").tagName).toBe("INPUT");
+    set("resultJson", "{}");
+    expect(step("Record").resultJson).toMatchObject({
+      expression: { type: "Literal", value: "{}" },
+    });
+    pressed("take resultJson from a variable");
+    expect(value("resultJson")).toBe("stateVariable");
+  });
+
+  it("names a variable the flow does not declare, rather than another", () => {
+    const text = read("flows/sample-build/1.1.0.json").replace(
+      '"id": "resultVariable",\n      "name": "Result"',
+      '"id": "otherVariable",\n      "name": "Result"',
+    );
+    setup("Record", text);
+    const input = screen.getByLabelText("resultJson") as HTMLSelectElement;
+    expect(input.selectedOptions[0]!.textContent).toBe("variable resultVariable (missing)");
+  });
+
+  it("offers no variable for an input with a safety bound, or of another type", () => {
+    setup("Begin");
+    for (const name of ["maxSteps", "retriesJson", "priority", "dryRun"]) {
+      expect(screen.queryByRole("button", { name: `take ${name} from a variable` })).toBeNull();
+    }
+  });
+
+  it("flags a bounded input as the checks do: a low number is the default, and text has a bound too", () => {
+    const { store } = setup("Begin");
+    const codes = () => store.getState().issues.map((i) => i.code);
+    expect(value("maxProbes")).toBe("-1");
+    expect(codes()).toEqual([]);
+    expect(document.querySelectorAll(".loosened")).toHaveLength(0);
+    set("maxSteps", "101");
+    expect(codes()).toEqual(["loosened-floor"]);
+    expect(textOf(screen.getByTestId("loosened-maxSteps"))).toContain("100");
+    set("maxSteps", "100");
+    expect(document.querySelectorAll(".loosened")).toHaveLength(0);
+    set("retriesJson", '{"compile":9}');
+    expect(codes()).toEqual(["loosened-floor"]);
+    expect(textOf(screen.getByTestId("loosened-retriesJson"))).toContain("compile");
+  });
+
+  it("shows another kind of expression as it is", () => {
+    const text = read("flows/sample-build/1.1.0.json").replace(
+      '"type": "Literal",\n            "value": "docs"',
+      '"type": "Liquid",\n            "value": "{{ State }}"',
+    );
+    setup("WriteDocs", text);
+    expect(value("taskJson")).toContain('"$expression"');
+    expect(value("taskJson")).toContain("{{ State }}");
+  });
+
+  it("routes each outcome a step really has, and says when one leads to several steps", () => {
+    const { store, leads } = setup("Split");
+    expect(screen.queryByLabelText("on Done")).toBeNull();
+    expect(value("on docs")).toBe("WriteDocs");
+    set("on docs", "");
+    expect(leads("Split")).toEqual(["package>MakePackage"]);
+    const shown = () =>
+      (screen.getByLabelText("on Run") as HTMLSelectElement).selectedOptions[0]!.textContent;
+    act(() => {
+      store.select("Pick");
+      store.setStepField("Pick", ["on", "Run"], ["RunTask", "AskPerson"]);
+    });
+    expect(shown()).toBe("RunTask and AskPerson, side by side");
+    act(() => void store.setStepField("Pick", ["on", "Run"], undefined));
+    expect(shown()).toBe("(nowhere)");
+    const options = [...(screen.getByLabelText("on Run") as HTMLSelectElement).options];
+    // It ends at its own last step.
+    expect(options.map((o) => o.value)).not.toContain("end");
+    expect(options.map((o) => o.value)).toContain("End");
+  });
+});
+
+describe("Brain in the window", () => {
+  async function opened(id = "sample-build") {
+    const host = new MemoryHost({
+      settings: { flows: ROOT, checkouts: { brain: TAMMA } },
+      ...brainSeed(ROOT, read),
+      files: { [`${ROOT}/flows.json`]: LAYOUT, ...brainSeed(ROOT, read).files },
+    });
+    render(<App host={host} initialTab="json" />);
+    fireEvent.click(await screen.findByTestId("source-brain"));
+    fireEvent.click(await screen.findByTestId(`flow-${id}`));
+    await waitFor(() => expect(textOf(screen.getByTestId("flow-id"))).toBe(id));
+    return host;
+  }
+
+  it("lists and opens its flows, with the tooling of a tamma checkout", async () => {
+    await opened();
+    expect(screen.getByTestId("flow-sample-check")).toBeTruthy();
+    expect(openVersion()).toBe("v1.1.0");
+    expect(screen.queryByTestId("stub-banner")).toBeNull();
+    expect(screen.queryByTestId("contract-error")).toBeNull();
+    expect(textOf(screen.getByTestId("product-path"))).toBe(TAMMA);
+    expect(textOf(screen.getByTestId("place"))).toBe("Flows from brain");
+    expect(textOf(screen.getByTestId("issue-counts"))).toBe("0 errors · 0 warnings");
+  });
+
+  it("saves an edit to the file that is not published, changing that line only", async () => {
+    const host = await opened();
+    const before = host.files.get(`${BUILD}/1.1.0.json`)!.split("\n");
+    fireEvent.click(screen.getByTestId("step-item-Begin"));
+    set("maxSteps", "50");
+    click("save");
+    await waitFor(() => expect(textOf(screen.getByTestId("note"))).toContain("Saved sample-build"));
+    const after = host.files.get(`${BUILD}/1.1.0.json`)!.split("\n");
+    expect(after.filter((l, i) => l !== before[i])).toEqual(['            "value": 50']);
+  });
+
+  it("goes on from a published version as a new one, with Elsa's number, and updates its caller", async () => {
+    const host = await opened("sample-check");
+    expect(screen.getByTestId("published-note")).toBeTruthy();
+    click("new-version");
+    await waitFor(() => expect(openVersion()).toBe("v1.0.1"));
+    // Without a step that others may wait for, it breaks its callers.
+    fireEvent.click(screen.getByTestId("step-item-Same"));
+    pressed("Remove step");
+    click("save");
+    fireEvent.click(await screen.findByRole("button", { name: "Raise it to 2.0.0 and save" }));
+    const path = `${CHECK}/2.0.0.json`;
+    await waitFor(() => expect(host.files.has(path)).toBe(true));
+    expect(JSON.parse(host.files.get(path)!)).toMatchObject({
+      version: 2,
+      customProperties: { "tamma:flowVersion": "2.0.0" },
+    });
+
+    await versions("callers");
+    const caller = await screen.findByTestId("caller-brain-sample-build");
+    expect(textOf(caller)).toContain("^1.0.0");
+    expect(textOf(caller)).toContain("Left behind");
+    fireEvent.click(within(caller).getByRole("button"));
+    await waitFor(() => expect(textOf(screen.getByTestId("flow-id"))).toBe("sample-build"));
+    click("save");
+    await waitFor(() => expect(host.files.has(`${BUILD}/1.1.1.json`)).toBe(true));
+    expect(JSON.parse(host.files.get(`${BUILD}/1.1.1.json`)!)).toMatchObject({
+      version: 3,
+      requires: { flows: { "sample-check": "^2.0.0" } },
+    });
+  });
+
+  it("says that it cannot run them yet", async () => {
+    await opened();
+    click("side-run");
+    expect(textOf(await screen.findByTestId("no-runner"))).toContain("brain");
+  });
+});

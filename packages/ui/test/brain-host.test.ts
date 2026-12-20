@@ -32,10 +32,6 @@ const seed = (over: MemoryHostSeed = {}): MemoryHostSeed => ({
 const contractOf = async (host: MemoryHost) => brain.contract!(await host.readContract("brain"));
 
 describe("Brain's flows and tooling", () => {
-  it("stay off in the window for now", () => {
-    expect(brain.available).toBe(false);
-  });
-
   it("come from two checkouts: the flows from one, the schema and catalog from a tamma one", async () => {
     const host = new MemoryHost(seed());
     const { flows, place } = await host.listFlows("brain");

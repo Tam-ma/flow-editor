@@ -268,6 +268,44 @@ describe("layout", () => {
   });
 });
 
+describe("what the inspector offers for a step", () => {
+  it("is the variables an input can be taken from, and none for one with a safety bound", () => {
+    const ids = (step: string, input: string) =>
+      editor.variablesFor!(open(), step, input).map((v) => v.id);
+    expect(ids("Pick", "stateJson")).toEqual(open().variables.map((v) => v.id));
+    expect(editor.variablesFor!(open(), "Pick", "stateJson")[0]).toEqual({
+      id: "stateVariable",
+      name: "State",
+    });
+    // Elsa makes no number or yes and no of a text.
+    expect(ids("Begin", "priority")).toEqual([]);
+    expect(ids("RunTask", "strict")).toEqual([]);
+    expect(ids("Begin", "maxSteps")).toEqual([]);
+    for (const [step, input] of [
+      ["Begin", "nothing"],
+      ["Nobody", "stateJson"],
+    ] as const) {
+      expect(ids(step, input)).toEqual([]);
+    }
+    const counted = open(build.replace('"typeName": "String"', '"typeName": "Int32"'));
+    expect(editor.variablesFor!(counted, "Begin", "priority").map((v) => v.id)).toEqual([
+      "stateVariable",
+    ]);
+  });
+
+  it("is the outcomes it can end with, and any other that leads somewhere", () => {
+    const outcomes = (step: string, doc = open()) => editor.outcomes!(doc, step);
+    expect(outcomes("Pick")).toEqual(["Run", "Ask", "End"]);
+    // A fork ends with its branches, whatever the catalog lists.
+    expect(outcomes("Split")).toEqual(["docs", "package"]);
+    expect(outcomes("Begin")).toEqual(["Done"]);
+    expect(outcomes("End")).toEqual([]);
+    expect(outcomes("Nobody")).toEqual([]);
+    const old = open(build.replace('"port": "Ask"', '"port": "Asked"'));
+    expect(outcomes("Pick", old)).toEqual(["Run", "Ask", "End", "Asked"]);
+  });
+});
+
 describe("the flow itself", () => {
   it("sets its version, title and engine where Brain keeps them", () => {
     let d = editor.setField(open(), ["version"], "1.0.1");
@@ -280,6 +318,57 @@ describe("the flow itself", () => {
       customProperties: { "tamma:flowVersion": "1.0.1" },
       requires: { engine: ">=1", flows: { "sample-check": "~1.0.0" } },
     });
+  });
+
+  it("has its own fields, each read and set where Brain keeps it", () => {
+    const doc = open();
+    const flow = editor.flow!(doc)!;
+    const at = (o: unknown, path: readonly string[]) =>
+      path.reduce<unknown>((v, k) => (v as Record<string, unknown> | undefined)?.[k], o);
+    const fields = editor.flowFields!;
+    expect(fields.map((f) => [f.path.join("."), at(flow, f.path)])).toEqual([
+      ["title", "Sample Build"],
+      ["description", doc.description],
+      ["version", "1.0.0"],
+      ["elsaVersion", 1],
+      ["requires.engine", ">=1"],
+      ["requires.flows", { "sample-check": "^1.0.0" }],
+      ["customProperties.tamma:pools", ["desktop"]],
+      ["variables", doc.variables],
+    ]);
+    for (const f of fields) {
+      const value = at(flow, f.path);
+      // Setting a field to what it has changes no byte.
+      expect(adapter.serialize(editor.setField(doc, [...f.path], value))).toBe(build);
+    }
+    expect(editor.flow!(open("[]"))).toBeUndefined();
+  });
+
+  it("says which engine its steps need", () => {
+    const needs = (text: string) => editor.requirements!(open(text), catalog);
+    expect(needs(build)).toEqual([
+      {
+        path: ["requires", "engine"],
+        label: "Engine",
+        declared: ">=1",
+        minimum: ">=1",
+        met: true,
+        why: expect.any(String),
+      },
+    ]);
+    const summary = build.replace(
+      '"type": "Sample.ReportActivity"',
+      '"type": "Sample.SummaryActivity"',
+    );
+    expect(needs(summary)).toMatchObject([
+      { minimum: ">=2", met: false, why: "it uses action:Sample.SummaryActivity" },
+    ]);
+    expect(needs(summary.replace('"engine": ">=1"', '"engine": ">=1.1"'))).toMatchObject([
+      { declared: ">=1.1", met: true },
+    ]);
+    const silent = needs(build.replace('"engine": ">=1"', '"engine": 1'));
+    expect(silent).toMatchObject([{ minimum: ">=1", met: false }]);
+    expect(silent[0]).not.toHaveProperty("declared");
   });
 
   it("leaves steps and connections to their own edits", () => {
