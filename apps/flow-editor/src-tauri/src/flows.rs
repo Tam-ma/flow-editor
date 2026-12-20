@@ -392,16 +392,202 @@ pub fn read_small(file: &Path, name: &Path) -> Result<String, HostError> {
 pub enum WriteMode {
     /// A new file: refused when one exists.
     Create,
-    /// The file, replaced whole (written aside, then renamed over it), or created. Refused when
+    /// The file, replaced whole (written aside, then moved over it), or created. Refused when
     /// it is published, or when nobody can say.
     Replace,
     /// The same, when nobody can say whether it is published and the owner, told so, goes ahead.
     ReplaceUnchecked,
 }
 
+/// The folder of the checkout that a file is written in before it is moved to its place. No source
+/// folder can be it, for none starts with a dot; being in the checkout, it is on the same disk.
+const ASIDE: &str = ".flow-editor";
+
+/// All that its `.gitignore` says: git is to see nothing of it, nor of what a crash leaves in it.
+const IGNORE_ALL: &str = "*\n";
+
+/// A file in [`ASIDE`], removed when dropped. Only this user can read it.
+struct Aside(PathBuf);
+impl Aside {
+    fn write(root: &Path, text: &str) -> Result<Self, HostError> {
+        let dir = folder_inside(root, Path::new(ASIDE), true)?;
+        mode::set(&dir, mode::PRIVATE_FOLDER);
+        let ignore = dir.join(".gitignore");
+        let ignored = || {
+            fs::symlink_metadata(&ignore).is_ok_and(|m| m.is_file())
+                && read_small(&ignore, &ignore).is_ok_and(|t| t == IGNORE_ALL)
+        };
+        // What is there may be anything: an empty one would let git take the drafts.
+        if !ignored() {
+            let new = Aside::put(&dir, IGNORE_ALL)?;
+            fs::rename(&new.0, &ignore).map_err(|e| io_error(e, &ignore))?;
+            if !ignored() {
+                return Err(HostError::new(
+                    ErrorKind::Io,
+                    format!("{} does not stay as it was written", ignore.display()),
+                ));
+            }
+        }
+        Aside::put(&dir, text)
+    }
+
+    /// A file of its own, under a name that nothing else has or can foresee.
+    fn put(dir: &Path, text: &str) -> Result<Self, HostError> {
+        use std::hash::{BuildHasher, RandomState};
+        loop {
+            let name = format!(
+                "draft-{}-{:016x}.tmp",
+                std::process::id(),
+                RandomState::new().hash_one(0)
+            );
+            let path = dir.join(name);
+            match write_new(&path, text) {
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(io_error(e, &path)),
+                Ok(()) => return Ok(Aside(path)),
+            }
+        }
+    }
+
+    /// Gives it the mode of the file it replaces, or the one any new file gets here.
+    fn take_mode(&self, file: &Path) {
+        if let Some(mode) = mode::of(file).or_else(|| mode::usual(&self.0.with_extension("new"))) {
+            mode::set(&self.0, mode);
+        }
+    }
+}
+impl Drop for Aside {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+#[cfg(unix)]
+mod mode {
+    use std::fs::{self, Permissions};
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
+
+    pub const PRIVATE_FOLDER: u32 = 0o700;
+
+    pub fn of(path: &Path) -> Option<u32> {
+        let meta = fs::symlink_metadata(path).ok()?;
+        Some(meta.permissions().mode() & 0o777)
+    }
+
+    /// It fails only where the disk has no modes, or the folder is another user's. Nothing is
+    /// then wider than it was: a draft is made private to begin with.
+    pub fn set(path: &Path, mode: u32) {
+        if of(path) != Some(mode) {
+            let _ = fs::set_permissions(path, Permissions::from_mode(mode));
+        }
+    }
+
+    /// What a new file gets, found by making one: asking for the umask would change it.
+    pub fn usual(probe: &Path) -> Option<u32> {
+        let file = fs::File::create_new(probe).ok()?;
+        let mode = of(probe);
+        drop(file);
+        let _ = fs::remove_file(probe);
+        mode
+    }
+}
+#[cfg(not(unix))]
+mod mode {
+    use std::path::Path;
+
+    pub const PRIVATE_FOLDER: u32 = 0;
+    pub fn of(_: &Path) -> Option<u32> {
+        None
+    }
+    pub fn set(_: &Path, _: u32) {}
+    pub fn usual(_: &Path) -> Option<u32> {
+        None
+    }
+}
+
+type Step<'a> = &'a dyn Fn(&Path, &Path) -> io::Result<()>;
+
+/// Moves `from` to `to`, in one step, and never in place of another file.
+fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    move_new(from, to, &rename_exclusive, &|from, to| {
+        fs::hard_link(from, to)
+    })
+}
+
+/// By `rename`, or on a disk that has no such rename by `link`, which leaves `from`. Never by
+/// writing to `to`: a crash would leave half of it there, as a version.
+fn move_new(from: &Path, to: &Path, rename: Step, link: Step) -> io::Result<()> {
+    match rename(from, to) {
+        Err(e) if has_no_such_rename(&e) => {}
+        done => return done,
+    }
+    link(from, to).map_err(|e| match e.kind() {
+        io::ErrorKind::AlreadyExists => e,
+        kind => io::Error::new(
+            kind,
+            format!(
+                "this disk has no way to put a new file in place whole, and half a version must \
+                 never be there. Keep the checkout on another disk ({e})"
+            ),
+        ),
+    })
+}
+
+fn has_no_such_rename(e: &io::Error) -> bool {
+    #[cfg(unix)]
+    if let Some(code) = e.raw_os_error() {
+        return [libc::ENOSYS, libc::EINVAL, libc::ENOTSUP, libc::EOPNOTSUPP].contains(&code);
+    }
+    e.kind() == io::ErrorKind::Unsupported
+}
+
+#[cfg(unix)]
+fn rename_exclusive(from: &Path, to: &Path) -> io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = |p: &Path| std::ffi::CString::new(p.as_os_str().as_bytes()).map_err(io::Error::from);
+    let (from, to) = (c(from)?, c(to)?);
+    // SAFETY: both are strings that end in a zero byte and outlive the call.
+    #[cfg(target_os = "macos")]
+    let done = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) };
+    #[cfg(target_os = "linux")]
+    // By number: not every C library has the function. SAFETY: as above.
+    let done = unsafe {
+        libc::syscall(
+            libc::SYS_renameat2,
+            libc::AT_FDCWD,
+            from.as_ptr(),
+            libc::AT_FDCWD,
+            to.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    if done == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+#[cfg(windows)]
+fn rename_exclusive(from: &Path, to: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_WRITE_THROUGH};
+    let wide = |p: &Path| -> Vec<u16> { p.as_os_str().encode_wide().chain([0]).collect() };
+    let (from, to) = (wide(from), wide(to));
+    // Neither MOVEFILE_REPLACE_EXISTING nor MOVEFILE_COPY_ALLOWED, which would write in place.
+    // SAFETY: both are strings that end in a zero and outlive the call.
+    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_WRITE_THROUGH) } != 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
 /// Writes a definition's text, byte for byte, making its folders. `relative` is the file from the
 /// root (canonical). `last` is asked just before the file is made or replaced, and its refusal
-/// leaves everything as it was. Returns the file's path.
+/// leaves everything as it was. The text is written elsewhere first ([`ASIDE`]): whatever else is
+/// in the definition's folder fails the checks of it. Returns the file's path.
 pub fn write_file(
     root: &Path,
     relative: &Path,
@@ -416,65 +602,65 @@ pub fn write_file(
             format!("{} would be larger than 4 MiB", relative.display()),
         ));
     }
-    let dir = folder_inside(root, dir, true)?;
-    let file = dir.join(name);
-    match fs::symlink_metadata(&file) {
-        Ok(_) if mode == WriteMode::Create => {
-            return Err(HostError::new(
-                ErrorKind::Exists,
-                format!("{} already exists", file.display()),
-            ));
-        }
-        Ok(meta) => {
-            no_link(root, &file)?;
-            if !meta.is_file() {
-                return Err(HostError::new(
-                    ErrorKind::Io,
-                    format!("{} is not a file", file.display()),
-                ));
-            }
-        }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-        Err(e) => return Err(io_error(e, &file)),
+    match folder_inside(root, dir, false) {
+        Ok(dir) => may_be_written(root, &dir.join(name), mode)?,
+        Err(e) if e.kind == ErrorKind::Missing => {}
+        Err(e) => return Err(e),
     }
+    let aside = Aside::write(root, text)?;
+    last()?;
+    let file = folder_inside(root, dir, true)?.join(name);
+    aside.take_mode(&file);
     match mode {
-        WriteMode::Create => {
-            last()?;
-            write_new(&file, text).map_err(|e| {
-                if e.kind() == io::ErrorKind::AlreadyExists {
-                    HostError::new(
-                        ErrorKind::Exists,
-                        format!("{} already exists", file.display()),
-                    )
-                } else {
-                    io_error(e, &file)
-                }
-            })?;
-        }
+        WriteMode::Create => rename_new(&aside.0, &file).map_err(|e| {
+            if e.kind() == io::ErrorKind::AlreadyExists {
+                exists(&file)
+            } else {
+                io_error(e, &file)
+            }
+        })?,
         WriteMode::Replace | WriteMode::ReplaceUnchecked => {
-            let name = name.to_string_lossy();
-            let temp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
-            let _ = fs::remove_file(&temp);
-            write_new(&temp, text)
-                .map_err(|e| io_error(e, &file))
-                .and_then(|()| last())
-                .and_then(|()| fs::rename(&temp, &file).map_err(|e| io_error(e, &file)))
-                .inspect_err(|_| {
-                    let _ = fs::remove_file(&temp);
-                })?;
+            fs::rename(&aside.0, &file).map_err(|e| io_error(e, &file))?;
         }
     }
     Ok(file)
 }
 
-/// Creates `path` (never replacing a file) with `text`, flushed to disk; removed again if the
-/// write fails.
+fn exists(file: &Path) -> HostError {
+    HostError::new(
+        ErrorKind::Exists,
+        format!("{} already exists", file.display()),
+    )
+}
+
+/// Refuses what is at `file`, if anything, when it is not a file that `mode` replaces.
+fn may_be_written(root: &Path, file: &Path, mode: WriteMode) -> Result<(), HostError> {
+    match fs::symlink_metadata(file) {
+        Ok(_) if mode == WriteMode::Create => Err(exists(file)),
+        Ok(meta) => {
+            no_link(root, file)?;
+            if meta.is_file() {
+                return Ok(());
+            }
+            Err(HostError::new(
+                ErrorKind::Io,
+                format!("{} is not a file", file.display()),
+            ))
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(io_error(e, file)),
+    }
+}
+
+/// Creates `path` (never replacing a file) with `text`, flushed to disk, for this user alone;
+/// removed again if the write fails.
 fn write_new(path: &Path, text: &str) -> io::Result<()> {
     use std::io::Write;
-    let mut f = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)?;
+    let mut new = fs::OpenOptions::new();
+    new.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut new, 0o600);
+    let mut f = new.open(path)?;
     let written = f.write_all(text.as_bytes()).and_then(|()| f.sync_all());
     if written.is_err() {
         drop(f);
@@ -657,6 +843,37 @@ mod tests {
             .map(|e| e.unwrap().file_name().into_string().unwrap())
             .collect();
         assert_eq!(names, ["1.0.0.json"]);
+    }
+
+    /// The disk's own ways to give a file a name only when nothing has it: the first that works.
+    #[test]
+    fn a_new_file_is_moved_whole_into_place_or_not_made() {
+        let t = TempDir::new();
+        let (from, to) = (t.0.join("from"), t.0.join("to"));
+        let kind = |k: io::ErrorKind| move |_: &Path, _: &Path| -> io::Result<()> { Err(k.into()) };
+        let cannot = kind(io::ErrorKind::Unsupported);
+        let link = |a: &Path, b: &Path| fs::hard_link(a, b);
+
+        fs::write(&from, "new").unwrap();
+        rename_new(&from, &to).unwrap();
+        assert!(!from.exists());
+        assert_eq!(fs::read_to_string(&to).unwrap(), "new");
+        fs::write(&from, "newer").unwrap();
+        for e in [
+            rename_new(&from, &to),
+            move_new(&from, &to, &cannot, &link),
+            move_new(&from, &to, &kind(io::ErrorKind::AlreadyExists), &cannot),
+        ] {
+            assert_eq!(e.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+            assert_eq!(fs::read_to_string(&to).unwrap(), "new");
+        }
+
+        fs::remove_file(&to).unwrap();
+        let e = move_new(&from, &to, &cannot, &cannot).unwrap_err();
+        assert!(e.to_string().contains("half"), "{e}");
+        assert!(!to.exists());
+        move_new(&from, &to, &cannot, &link).unwrap();
+        assert_eq!(fs::read_to_string(&to).unwrap(), "newer");
     }
 
     #[test]

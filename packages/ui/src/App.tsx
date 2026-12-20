@@ -122,8 +122,15 @@ interface Shown {
   openPath: string | null;
 }
 
-/** The place of a file in a layout, `flows/<id>/<version>.json`, whatever its folder is called. */
-const layoutPath = (path: string) => ["flows", ...path.split(/[\\/]/).slice(-2)].join("/");
+/**
+ * The place of a file in a layout, `flows/<id>/<version>.json`, whatever its folder is called.
+ * None for a pack of tamma-brain's own folder (`pack.json`, `pack-1.1.0.json`), which has no such
+ * layout.
+ */
+function layoutPath(source: SourceId, path: string): string | undefined {
+  const [id, name] = path.split(/[\\/]/).slice(-2);
+  return source === "lite" && name?.startsWith("pack") ? undefined : `flows/${id}/${name}`;
+}
 
 /** The most engines listed below the current one, besides the baseline and those that matter. */
 const OLDER_ENGINES = 20;
@@ -611,7 +618,7 @@ export function App(props: {
       catalog: c.contract.catalog,
       knownFlows: c.knownFlows,
       engine: c.engine,
-      file: layoutPath(path),
+      file: layoutPath(c.sourceId, path),
     });
   }, []);
 
@@ -868,7 +875,7 @@ export function App(props: {
         s.path = written.path;
         s.file = written.file;
         sessions.current.set(written.path, s);
-        s.store.setFile(layoutPath(written.path));
+        s.store.setFile(layoutPath(s.source, written.path));
         setOpenPath((p) => (p === before.path ? written.path : p));
         const kept = shown.current.get(s.source);
         if (kept?.openPath === before.path) kept.openPath = written.path;

@@ -1,6 +1,7 @@
 export * from "./catalog.ts";
 export * from "./editor.ts";
 export * from "./floors.ts";
+export * from "./flows-layout.ts";
 export * from "./graph.ts";
 export * from "./locate.ts";
 export * from "./model.ts";

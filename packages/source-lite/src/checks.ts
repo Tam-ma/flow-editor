@@ -14,6 +14,25 @@ import { liteSatisfies, parseLiteRange, parseLiteVersion } from "./semver.ts";
 import { list, obj, ROUTE_FIELDS, stageId, stagesOf, str, targetOf, workflowsOf } from "./types.ts";
 
 /**
+ * tamma-brain's `path`: a reader finds a version by its place, `<pack id>/<version>.json`. `file`
+ * ends with the place of one in a flows folder; a file elsewhere is not held to it, and has none.
+ */
+function checkPlace(doc: unknown, file: string): Issue[] {
+  const { pack_id, version } = obj(doc) ?? {};
+  const [id, name] = [str(pack_id) ?? "", `${str(version) ?? ""}.json`];
+  const [inId, inName] = file.split(/[\\/]/).slice(-2);
+  if (id === inId && name === inName) return [];
+  return [
+    {
+      code: "path-mismatch",
+      severity: "error",
+      message: `path: this pack belongs in ${id}/${name}`,
+      pointer: id === inId ? "/version" : "/pack_id",
+    },
+  ];
+}
+
+/**
  * The checks only the Lite source knows: the pack schema, and every rule tamma-brain's compiler
  * applies (`CompiledPack::compile`) that the shared graph checks do not cover. Each issue points
  * at the value it is about; the shared checks (routes to missing stages, reachability, flow
@@ -21,7 +40,10 @@ import { list, obj, ROUTE_FIELDS, stageId, stagesOf, str, targetOf, workflowsOf 
  */
 export function checkPack(doc: unknown, ctx: ValidationContext): Issue[] {
   const info = liteInfo(ctx.catalog);
-  const issues: Issue[] = [...checkSchema(info.contract.schema, doc)];
+  const issues: Issue[] = [
+    ...checkSchema(info.contract.schema, doc),
+    ...(ctx.file === undefined ? [] : checkPlace(doc, ctx.file)),
+  ];
   const floor = (path: string): Floor | undefined => info.floors.find((f) => f.path === path);
   const bound = (path: string, value: unknown, pointer: string, what: string, nodeId?: string) => {
     const f = floor(path);
