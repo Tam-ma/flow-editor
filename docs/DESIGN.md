@@ -258,8 +258,8 @@ differ. What could not be read is named with the reason, and never left out in s
   the caller's own tier first, then a shared one. Callers left behind are updated as new, unsaved
   versions of those flows, with a range of the same shape. The open texts that are not saved count
   too. While some caller was not read, the view says which and never that there are none. An update
-  is refused when the checkout, the flow or the call has changed since the list was made. Brain's are
-  shown, and cannot be changed here until Brain is in the app.
+  is refused when the checkout, the flow or the call has changed since the list was made. Another
+  source's are shown, and are changed from a flow of that source.
 - **Releases:** worked out from what a version needs against the engine and gateway each release of
   the product has. The flows or packs that a release manifest lists are never used: they are in
   another repository, so an empty list says nothing. A version whose needs are missing, malformed or
@@ -429,14 +429,21 @@ real flow uses left out.
   was edited.
 - **Version rules** are Tamma's own, through `checkVersion`, `readsVersion` and `requiredBump`. What is
   published is an input: the files at a git revision.
-- **In the app** the host, the source table and the store take Brain's flows and its `tamma` checkout
-  like the other sources'. **It is off in the sidebar** until the window's own part is merged.
+- **In the app** Brain's flows and its `tamma` checkout are like the other sources'. The inspector
+  shows the flow's own fields, and for a step:
+  - an input that comes from a variable, with the flow's variables that fit it to choose from. One
+    with a safety bound offers none, because a cell takes none there;
+  - the outcomes the step really has: a fork's are its branches. One that leads to several steps says
+    so, and is changed as a whole.
+- **Not in the app yet:** running a Brain flow, and publishing one.
 
 **What Brain added to core**, all of it optional:
 
 - `Floor.unset`: numbers below a limit mean "not set", and are always allowed.
 - `CatalogAction.level` and `mutating` may be left out by a source that has none.
 - `FlowGraph.calls[]`: `nodeId` may be left out, and `pointer` says where a range is pinned.
+- `SourceEditor.variablesFor` and `outcomes`, for what the inspector offers, and where an outcome
+  without a route leads (`routes.unset`).
 - The issue code `invalid-loop`, and `unboundedCycles`, which Brain uses for a warning.
 
 **CLI:** `flow-editor validate` checks each `<id>/<version>.json` against the highest earlier
@@ -642,9 +649,8 @@ by tests with made-up flows.
    macOS and Windows built in CI.
 6. **Across sources:** workspace index, cross-source search, where-used, tier view.
 7. **Lite source:** pack adapter, catalog, offline workerd runner, publish to the flows repository.
-8. **Brain source:** Elsa adapter, checks, versions and CLI (built); then the client for Tamma's
-   headless runner (in memory, no Docker), the section in the app, and publish to the
-   flows repository.
+8. **Brain source:** Elsa adapter, checks, versions, CLI and the section in the app (built); then the
+   client for Tamma's headless runner (in memory, no Docker), and publish to the flows repository.
 
 Each PR: tests first, one review by a different model, fixes, merge when every check is green on a
 head that contains `main` (main merged in, never rebased).
