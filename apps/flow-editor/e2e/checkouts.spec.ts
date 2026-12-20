@@ -58,7 +58,11 @@ for (const size of [
       await expect(page.getByTestId("place")).toHaveText("Flows from lite");
       const steps = page.getByTestId("step-list").locator("li");
       await expect(steps).toHaveCount(5);
-      await expect(page.getByTestId("issue-counts")).toContainText("0 errors");
+      // The whole pack is checked, and saved: the one issue is in its other playbook.
+      const issues = page.getByTestId("issues").locator(".issue");
+      await expect(issues).toHaveCount(1);
+      await expect(issues).toContainText("requires-missing");
+      await expect(issues.locator(".where")).toHaveText("paper-plane");
       await page.getByTestId("tab-split").click();
       // The JSON is at the playbook, not at the top of its pack.
       await expect(page.locator(".cm-content")).toContainText('"workflow_id": "quick-card"');
