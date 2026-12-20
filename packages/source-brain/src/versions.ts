@@ -224,6 +224,15 @@ function member(e: FlowEntry, extra: Partial<Member> = {}): (Member & { id: stri
   return { ...e, id, name, version, elsa: typeof elsa === "number" ? elsa : undefined, ...extra };
 }
 
+/**
+ * Elsa's number of a version: its place among the versions of the flow that are there, in order,
+ * from 1. This is the one rule for it, for the history check and for each version the editor makes.
+ */
+export function placeIn(there: readonly BrainVersion[], version: BrainVersion): number {
+  const before = there.filter((v) => compareBrainVersions(v, version) < 0);
+  return new Set(before.map((v) => v.join("."))).size + 1;
+}
+
 const byVersion = (a: Member, b: Member) => compareBrainVersions(a.version, b.version);
 
 /**
@@ -303,17 +312,19 @@ export function checkFlowSet(
 
   for (const members of flows.values()) {
     const history = [...members.values()].sort(byVersion);
+    const there = history.map((m) => m.version);
     history.forEach((m, i) => {
       if (m.file === undefined || m.published) return;
       const before = history[i - 1];
       checkStep(m, before, history.slice(0, Math.max(0, i - 1)), report);
       if (m.elsa === undefined) return;
       const why = "Elsa's version is the file's place in the flow's history";
-      if (complete && m.elsa !== i + 1) {
+      const place = placeIn(there, m.version);
+      if (complete && m.elsa !== place) {
         report(
           m.file,
           "history-position",
-          `version must be ${i + 1}, not ${m.elsa}: ${why}`,
+          `version must be ${place}, not ${m.elsa}: ${why}`,
           "/version",
         );
       } else if (!complete && before?.elsa !== undefined && m.elsa <= before.elsa) {

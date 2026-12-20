@@ -191,8 +191,8 @@ export interface PackValidationOptions {
   /**
    * Every published version of the pack, newer ones included: the version rules run against
    * them. An empty list says that nothing was published, so the pack is new; leaving it out says
-   * that it is not known. `ctx.published` with `ctx.shipped` says the same, and `ctx.shipped`
-   * alone is taken as the one published version.
+   * that it is not known. `ctx.published` says the same, and `ctx.shipped` alone is taken as the
+   * one published version.
    */
   history?: readonly unknown[];
 }
@@ -264,7 +264,7 @@ export function validatePack(
   options: PackValidationOptions = {},
 ): LocatedIssue[] {
   const before = ctx.shipped === undefined ? null : liteAdapter(0).parse(ctx.shipped).doc;
-  const base = options.history ?? (before ? (ctx.published ?? [before]) : undefined);
+  const base = options.history ?? ctx.published ?? (before ? [before] : undefined);
   const doc = liteAdapter(0).parse(text).doc;
   return inOrder([
     ...packIssues(text, ctx),

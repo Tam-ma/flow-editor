@@ -453,7 +453,9 @@ function wrongType(type: string, value: unknown): string | undefined {
   }
   if (isNumeric(t)) return numberOf(value) === undefined ? "a number" : undefined;
   if (t === "Boolean") {
-    const ok = typeof value === "boolean" || /^\s*(true|false)\s*$/i.test(String(value));
+    const ok =
+      typeof value === "boolean" ||
+      (typeof value === "string" && /^\s*(true|false)\s*$/i.test(value));
     return ok ? undefined : "true or false";
   }
   if (t === "String") return typeof value === "object" ? "text" : undefined;
@@ -463,7 +465,8 @@ function wrongType(type: string, value: unknown): string | undefined {
 const blank = (v: unknown) => v === undefined || v === null || (typeof v === "string" && !v.trim());
 
 /** A whole number as the cell reads a bounded one: `40.0` and `4e1` are none to it. */
-const PLAIN = /^[\t-\r ]*[-+]?\d+[\t-\r ]*$/;
+export const PLAIN = /^[\t-\r ]*[-+]?\d+[\t-\r ]*$/;
+const [INT32_MIN] = WHOLE.Int32 as [number, number];
 
 /**
  * What a bounded input holds, against its bound. The cell refuses a flow unless the value is
@@ -492,6 +495,11 @@ function checkBounded(
     return [issue("loosened-floor", message, at, id)];
   }
   const named = (n: number, name: string) => {
+    // It is read before it is compared, also one so low that it would mean the default.
+    if (n < INT32_MIN || n > INT32_MAX) {
+      const message = `${name} must be a number the cell can read, from ${INT32_MIN} to ${INT32_MAX}`;
+      return [issue("bad-params", message, there, id)];
+    }
     const found = checkBound(floor, n, there, name);
     if (!found) return [];
     const message = floor.note ? `${found.message} (${floor.note})` : found.message;
@@ -506,7 +514,7 @@ function checkBounded(
       : [issue("bad-params", `${what} must be a whole number, written plainly`, there, id)];
   }
   // Text: a JSON object of numbers, each held to the bound.
-  const text = String(held.value);
+  const text = typeof held.value === "string" ? held.value : "";
   const { value: read, issues: wrong } = parseJson(text);
   const each = wrong.length ? undefined : obj(read);
   if (each) trackSource(text, each);

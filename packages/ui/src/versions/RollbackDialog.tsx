@@ -52,7 +52,8 @@ export function RollbackDialog(props: {
         aria-labelledby="back-title"
         onKeyDown={(e) => {
           trapTab(e);
-          if (e.key !== "Escape") return;
+          // Escape may also only end the composing of a character.
+          if (e.key !== "Escape" || e.nativeEvent.isComposing) return;
           e.preventDefault();
           onCancel();
         }}

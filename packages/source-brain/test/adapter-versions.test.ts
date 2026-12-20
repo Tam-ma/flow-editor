@@ -149,10 +149,51 @@ describe("the versions of a Brain flow", () => {
     expect(set([...next.map((f) => f.doc!), third.doc])).toEqual([]);
   });
 
-  it("count versions the checkout lacks in Elsa's number", () => {
-    const r = rollback(versions, files, { to: "1.0.0", catalog, taken: ["1.2.0"] });
-    expect(r.version).toBe("1.2.1");
-    expect(r.doc.version).toBe(4);
+  it("count versions only origin/main has in Elsa's number, and no version that is only taken", () => {
+    const later = text(
+      changed(build11, (d) => {
+        d.customProperties["tamma:flowVersion"] = "1.2.0";
+        d.variables.pop();
+      }),
+    );
+    const r = rollback(versions, [...files, file(later)], { to: "1.0.0", catalog });
+    expect(r).toMatchObject({ version: "1.2.1", doc: { version: 4 } });
+    // An open text has its version, and no file before this one is saved.
+    const taken = rollback(versions, files, { to: "1.0.0", catalog, taken: ["1.1.1"] });
+    expect(taken).toMatchObject({ version: "1.1.2", doc: { version: 3 } });
+    const next = versions.raise(files[1]!.doc!, { files, catalog, next: true, taken: ["1.1.1"] });
+    expect(next).toMatchObject({ version: "1.1.2", doc: { version: 3 } });
+  });
+
+  it("have their place among the files that are there, whatever those say themselves", () => {
+    const doc = read(build11);
+    const wrong = { ...files[0]!, doc: { ...files[0]!.doc!, version: 9 } };
+    expect(versions.settle!(doc, files)).toBe(doc);
+    expect(versions.settle!({ ...doc, version: 7 }, [wrong, files[1]!]).version).toBe(2);
+    const open = { version: "1.0.5", published: false, doc, unsaved: true };
+    expect(versions.settle!({ ...doc, version: 7 }, [...files, open]).version).toBe(2);
+    expect(set([files[0]!.doc!, versions.settle!({ ...doc, version: 7 }, files)])).toEqual([]);
+  });
+
+  it("stop being a rollback once they are another version or hold something else", () => {
+    const back = rollback(versions, files, { to: "1.0.0", catalog });
+    const all = [...files, { version: "1.1.1", published: true, doc: back.doc }];
+    const next = versions.raise(back.doc, { files: all, catalog, next: true })!;
+    expect(next.version).toBe("1.1.2");
+    expect(next.doc.customProperties).not.toHaveProperty(ROLLBACK_OF);
+    const named = { ...next.doc, name: "Other" };
+    expect(set([...all.map((f) => f.doc!), named])).toEqual([]);
+
+    // A draft of one, edited until a patch is not enough.
+    const edited = read(adapter.serialize(back.doc));
+    step(edited, "Pick").type = "Sample.RunActivity";
+    const raised = versions.raise(edited, { files, catalog })!;
+    expect(raised.version).toBe("2.0.0");
+    expect(raised.doc.customProperties).not.toHaveProperty(ROLLBACK_OF);
+    expect(set([...files.map((f) => f.doc!), raised.doc])).toEqual([]);
+    // One that still has that content keeps saying so.
+    const same = versions.raise(back.doc, { files: all, catalog })!;
+    expect(same.doc.customProperties[ROLLBACK_OF]).toBe("1.0.0");
   });
 
   it("have callers through their sub-flows, also of a shared flow", () => {

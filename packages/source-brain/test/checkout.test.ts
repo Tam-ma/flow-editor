@@ -16,6 +16,14 @@ const read = (name: string) => present(name, readFileSync(`${checkoutDir}/${name
 const checkout = (...over: ContractFile[]): ContractFile[] =>
   BRAIN_CONTRACT_FILES.map((name) => over.find((f) => f.name === name) ?? read(name));
 
+/** The sample schema, changed. */
+// biome-ignore lint/suspicious/noExplicitAny: a schema as JSON
+function schemaWith(change: (s: any) => void): string {
+  const schema = JSON.parse(readFileSync(`${checkoutDir}/${BRAIN_SCHEMA_PATH}`, "utf8"));
+  change(schema);
+  return JSON.stringify(schema);
+}
+
 describe("Brain's contract, from the files the app's host read", () => {
   it("is the checkout's schema and catalog", () => {
     const c = brainCheckoutContract(checkout());
@@ -46,10 +54,35 @@ describe("Brain's contract, from the files the app's host read", () => {
     [BRAIN_CATALOG_PATH, present(BRAIN_CATALOG_PATH, "{}")],
     [BRAIN_CATALOG_PATH, { state: "unreadable", name: BRAIN_CATALOG_PATH, message: "no" } as const],
     [BRAIN_SCHEMA_PATH, present(BRAIN_SCHEMA_PATH, '{"minitems": 1}')],
+    // A schema, and none of a flow: nothing would be wrong with any file.
+    [BRAIN_SCHEMA_PATH, present(BRAIN_SCHEMA_PATH, "{}")],
+    [BRAIN_SCHEMA_PATH, present(BRAIN_SCHEMA_PATH, '{"type":"object"}')],
+    [
+      BRAIN_SCHEMA_PATH,
+      present(
+        BRAIN_SCHEMA_PATH,
+        schemaWith((s) => void s.required.pop()),
+      ),
+    ],
+    [
+      BRAIN_SCHEMA_PATH,
+      present(
+        BRAIN_SCHEMA_PATH,
+        schemaWith((s) => delete s.properties.root),
+      ),
+    ],
+    [
+      BRAIN_SCHEMA_PATH,
+      present(
+        BRAIN_SCHEMA_PATH,
+        schemaWith((s) => delete s.definitions.input),
+      ),
+    ],
   ])("names %s when it cannot be used, on every flow too", (name, bad) => {
     const c = brainCheckoutContract(checkout(bad));
     expect(c.errors.map((e) => e.file)).toEqual([name]);
     expect(c.stubNote).toBeUndefined();
+    expect(c.catalog.origin).toBe("stub");
     const adapter = createBrainAdapter(c.catalog, c.errors);
     const issues = adapter.validateSource(adapter.parse(build).doc!, { catalog: c.catalog });
     const broken = issues.filter((i) => i.code === "contract");

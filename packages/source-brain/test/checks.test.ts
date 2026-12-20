@@ -462,6 +462,44 @@ describe("safety bounds", () => {
     expect(found[0]?.message).toMatch(why);
   });
 
+  it.each([
+    ["maxRounds", -2147483649],
+    ["maxRounds", "-2147483649"],
+    ["maxProbes", -1e30],
+    ["waitSeconds", "-99999999999999999999"],
+    ["retriesJson", '{"compile":-2147483649}'],
+    ["retriesJson", '{"compile":2147483648}'],
+  ])("refuses %s = %j, which no cell can read, also where low means the default", (name, value) => {
+    const found = set(name, value);
+    expect(brief(found)).toHaveLength(1);
+    expect(found[0]).toMatchObject({
+      severity: "error",
+      pointer: `/root/activities/0/${name}/expression/value`,
+    });
+  });
+
+  it("takes the lowest number a cell reads, where low means the default", () => {
+    for (const n of [-2147483648, "-2147483648"]) expect(set("maxRounds", n)).toEqual([]);
+  });
+
+  it.each([[["{}"]], [[]], [{}], [{ compile: 1 }], [{ toString: 1 }], [[{ toString: 1 }]]])(
+    "refuses bounded text that is %j, and no text",
+    (value) => {
+      expect(brief(set("retriesJson", value))).toEqual([
+        "error bad-params /root/activities/0/retriesJson/expression/value",
+      ]);
+    },
+  );
+
+  it("never throws on a value that is no value of the input", () => {
+    for (const value of [{ toString: 1 }, [true], ["true"]]) {
+      const found = errors((d) => {
+        step(d, "Begin").dryRun = literal("Boolean", value);
+      });
+      expect(brief(found)).toEqual(["error bad-params /root/activities/0/dryRun/expression/value"]);
+    }
+  });
+
   it.each(["[1", '"two"', '{"compile":"two"}', '{"compile":1.5}'])(
     "refuses bounded text that holds no whole numbers: %s",
     (value) => {

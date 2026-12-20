@@ -2,7 +2,7 @@
  * The Brain contract from a checkout's files as the app's host read them: the schema and the
  * catalog. The Node side reads the same in `node.ts`.
  */
-import { type ContractFile, readSchema } from "@flow-editor/core";
+import type { ContractFile } from "@flow-editor/core";
 import {
   BRAIN_CATALOG_PATH,
   BRAIN_SCHEMA_PATH,
@@ -10,6 +10,7 @@ import {
   brainCatalog,
   pinnedContract,
   readBrainCatalog,
+  readBrainSchema,
 } from "./contract.ts";
 
 export const BRAIN_CONTRACT_FILES = [BRAIN_SCHEMA_PATH, BRAIN_CATALOG_PATH] as const;
@@ -43,7 +44,7 @@ export function brainCheckoutContract(files: readonly ContractFile[]): BrainChec
     }
     return undefined;
   };
-  const schema = use(BRAIN_SCHEMA_PATH, readSchema);
+  const schema = use(BRAIN_SCHEMA_PATH, readBrainSchema);
   const catalog = use(BRAIN_CATALOG_PATH, readBrainCatalog);
   if (schema && catalog) {
     const contract = {

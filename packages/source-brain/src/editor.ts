@@ -16,8 +16,9 @@ import {
   requiredEngine,
   type SourceEditor,
   type StepField,
+  writtenNumber,
 } from "@flow-editor/core";
-import { fits } from "./checks.ts";
+import { fits, PLAIN } from "./checks.ts";
 import {
   type BrainActivityEntry,
   brainInfo,
@@ -278,10 +279,15 @@ export function brainEditor(catalog: ActionCatalog): SourceEditor<BrainFlow> {
       put(s, name, undefined);
       return;
     }
-    if (old?.expression && same(shown(old), value)) return;
     const bound = catalog.actions
       .find((x) => x.id === s.type)
       ?.floors.find((f) => f.param === name);
+    // The cell reads no bound written 30.0, so setting 30 there is an edit.
+    const unread = () =>
+      bound !== undefined &&
+      typeof value === "number" &&
+      !PLAIN.test(writtenNumber(obj(old?.expression) ?? {}, "value") ?? "");
+    if (old?.expression && same(shown(old), value) && !unread()) return;
     if (bound && obj(value)) {
       throw new Error(
         `${name} must be written out, from ${bound.min} to ${bound.max}: the cell takes no variable for it`,
@@ -289,7 +295,10 @@ export function brainEditor(catalog: ActionCatalog): SourceEditor<BrainFlow> {
     }
     const expression = obj(old?.expression);
     const next = expressionOf(doc, value) as Record<string, unknown>;
-    if (expression?.type === "Literal" && next.type === "Literal") {
+    if (old && expression && unread()) {
+      // An object of its own, so the spelling goes too: an equal number keeps the one it had.
+      put(old, "expression", { ...expression, ...next });
+    } else if (expression?.type === "Literal" && next.type === "Literal") {
       setPath(s, [name, "expression", "value"], next.value);
     } else {
       setPath(s, [name], {
