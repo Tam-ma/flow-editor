@@ -234,6 +234,10 @@ export function liteEditor(
     },
     requirements: (doc, cat) => requirementsOf(selectWorkflow(doc, which)?.w, cat),
     flow: (doc) => selectWorkflow(doc, which)?.w,
+    flowPointer(doc) {
+      const at = selectWorkflow(doc, which);
+      return at ? `/workflows/${at.index}` : undefined;
+    },
     flowFields: () => [
       ...FLOW_FIELDS,
       {

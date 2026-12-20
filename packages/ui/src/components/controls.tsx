@@ -153,6 +153,8 @@ export function NumberInput(props: {
     const n = Number(s) + 0; // -0 is 0
     if (!Number.isFinite(n)) return { ok: false, why: WORDS.tooLarge };
     if (props.integer && !Number.isInteger(n)) return { ok: false, why: WORDS.notWhole() };
+    // Past 2^53 a whole number reads as its neighbour: what was typed could not be written.
+    if (Number.isInteger(n) && !Number.isSafeInteger(n)) return { ok: false, why: WORDS.notExact };
     return { ok: true, value: n };
   };
   const [draft, setDraft] = useState(shown);

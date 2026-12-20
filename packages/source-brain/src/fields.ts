@@ -74,6 +74,17 @@ export function followVariables(doc: BrainFlow, before: readonly unknown[]): voi
     all.filter((v) => obj(v)?.id === id).length;
   // The flowchart's own variables are steps' variables too.
   const rooted = list(obj(doc.root)?.variables);
+  // An id a variable gets is checked against every other declaration, whatever it had before.
+  const same = before.length === after.length;
+  after.forEach((now, i) => {
+    const to = str(obj(now)?.id);
+    if (!to) return;
+    const had = same ? str(obj(before[i])?.id) : undefined;
+    const fresh = same ? had !== to : declared(before, to) < declared(after, to);
+    if (fresh && declared(after, to) + declared(rooted, to) > 1) {
+      throw new Error(`"${to}" is the id of another variable: give this one an id of its own`);
+    }
+  });
   before.forEach((was, i) => {
     const id = str(obj(was)?.id);
     if (id === undefined) return;
@@ -82,9 +93,6 @@ export function followVariables(doc: BrainFlow, before: readonly unknown[]): voi
     const to = str(now?.id);
     if (renamed && to !== undefined && to !== id) {
       // Whose steps those are then, nobody could say: nothing is changed.
-      if (declared(after, to) + declared(rooted, to) > 1) {
-        throw new Error(`"${to}" is the id of another variable: give this one an id of its own`);
-      }
       if (declared(before, id) + declared(rooted, id) > 1) {
         throw new Error(
           `"${id}" is declared more than once, so which steps use this one is not known: change the id in the JSON`,

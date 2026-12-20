@@ -29,7 +29,7 @@ import {
   useNotes,
 } from "./controls.tsx";
 import { WORDS } from "./fieldWords.ts";
-import { isFramed, ValueField } from "./ValueField.tsx";
+import { type Edit, isFramed, ValueField } from "./ValueField.tsx";
 
 type Schema = Record<string, unknown>;
 
@@ -112,6 +112,14 @@ function isPlain(schema: Schema): boolean {
   return ["string", "integer", "number", "boolean"].includes(String(schema.type));
 }
 
+/** A default in words: a time in its unit, anything else as it is written. */
+const defaultText = (fallback: unknown, time?: TimeControl) =>
+  fallback === undefined
+    ? undefined
+    : time && typeof fallback === "number"
+      ? timeText(fallback, time.unit)
+      : shownValue(fallback);
+
 /** Whether a plain control says itself that it is not set, and what it then has. */
 const saysUnset = (schema: Schema) => Array.isArray(schema.enum) || schema.type !== "array";
 
@@ -186,8 +194,9 @@ function ParamControl(props: {
   if (!showsPlain(schema, value)) {
     return <JsonInput id={id} value={value} onChange={props.onChange} />;
   }
+  // Only what is not there has the default; an empty text that is given is that text.
   const notGiven =
-    given && WORDS.notGiven(given.fallback === undefined ? undefined : shownValue(given.fallback));
+    given && props.value === undefined && WORDS.notGiven(defaultText(given.fallback, props.time));
   if (Array.isArray(schema.enum)) {
     const options = schema.enum as unknown[];
     const odd = !unset && !options.some((o) => key(o) === key(value));
@@ -357,8 +366,8 @@ export function ParamsForm(props: {
    * its default. A value given here is taken away by its own button.
    */
   given?: boolean;
-  /** `part` names what was changed inside the value. */
-  onChange: (name: string, value: unknown, part?: string) => void;
+  /** `edit` says what was changed inside the value. */
+  onChange: (name: string, value: unknown, edit?: Edit) => void;
 }) {
   const base = useId();
   const fields = useMemo(() => inputFields(props.action.inputs), [props.action.inputs]);
@@ -500,7 +509,7 @@ export function ParamsForm(props: {
           raw === undefined && required.has(name) ? (
             <span className="warn-text">required: not set</span>
           ) : props.given && raw === undefined && !(plain && saysUnset(schema)) ? (
-            WORDS.notGiven(fallback === undefined ? undefined : shownValue(fallback))
+            WORDS.notGiven(defaultText(fallback, time))
           ) : plain && !showsPlain(schema, raw) ? (
             WORDS.raw
           ) : floor?.unset ? (
@@ -528,7 +537,7 @@ export function ParamsForm(props: {
               hint={hint}
               problem={why && !saidInside(issue, control, raw) ? why : undefined}
               problemTestId={`loosened-${name}`}
-              onChange={(v, part) => props.onChange(name, v, part)}
+              onChange={(v, edit) => props.onChange(name, v, edit)}
             />
           );
         }

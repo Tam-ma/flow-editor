@@ -409,19 +409,12 @@ export class EditorStore<Doc = unknown> {
     return this.adapter.serialize(editor.duplicate(doc, id));
   }
 
-  /** How many times undo or redo put a document back: what was being typed then belongs to none. */
-  get restored(): number {
-    return this.restorations;
-  }
-  private restorations = 0;
-
   /** Says why something could not be written, where the error of an edit is said. */
   report(message: string): void {
     this.set({ error: message });
   }
 
   private restore(snap: Snapshot<Doc>): void {
-    this.restorations++;
     const derived = this.derive(snap.text, snap.good);
     this.apply({ text: snap.text, ...derived, selected: snap.selected, error: null }, snap.good);
   }

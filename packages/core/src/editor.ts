@@ -116,6 +116,8 @@ export interface SourceEditor<Doc> {
   requirements?(doc: Doc, catalog: ActionCatalog): Requirement[];
   /** The flow's own object, for a source whose document holds more than the flow (a Lite pack). */
   flow?(doc: Doc): Record<string, unknown> | undefined;
+  /** Where the flow's own object is in the document, as a JSON pointer, with `flow`. */
+  flowPointer?(doc: Doc): string | undefined;
   /**
    * The inspector fields of the flow itself, for a source whose flow is not shaped like Desktop's.
    * `setField` takes their paths, and `limits` with its floors has its own place in the inspector.

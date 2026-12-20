@@ -1219,7 +1219,7 @@ describe("what the review found again", () => {
     await within(at).findByLabelText("folder");
     expect(field("folder", at).placeholder).not.toContain("backup");
     expect(field("folder", at).closest(".field")!.textContent).not.toContain("backup");
-    expect(field("wait_ms", at).placeholder).toBe("not set (uses default: 1 minute)");
+    expect(field("Wait", at).placeholder).toBe("not set (uses default: 1 minute)");
   });
 
   it("shows a time too large to be exact as the file writes it, in ms", () => {

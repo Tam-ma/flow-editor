@@ -214,7 +214,8 @@ export const storedWord = (unit: StoredUnit) => (unit === "ms" ? "milliseconds" 
 /** What a time does wrong, in words, or undefined. */
 export function timeWrong(c: TimeControl, v: unknown): string | undefined {
   if (typeof v !== "number") return undefined;
-  if (!whole(v)) return `This must be a whole number of ${storedWord(c.unit)}.`;
+  if (!Number.isInteger(v)) return `This must be a whole number of ${storedWord(c.unit)}.`;
+  if (!whole(v)) return "This is too large to be read exactly.";
   if ((v === 0 && c.zero) || (c.unset && v < c.unset.below)) return undefined;
   const low = c.min !== undefined && v < c.min;
   const high = c.max !== undefined && v > c.max;

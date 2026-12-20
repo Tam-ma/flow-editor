@@ -51,17 +51,31 @@ const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 type Of<T extends ValueControl["type"]> = Extract<ValueControl, { type: T }>;
 
-/** `part` names what was changed inside the value, so that each part is undone on its own. */
-type Change = (value: unknown, part?: string) => void;
+/**
+ * What changed inside a value, so that each part is undone on its own and only what was typed is
+ * written anew. `at` names the place by member names and item places, from the value down: a name
+ * may have dots in it, so it is never split. `how`: a value was set at `at`; a member or item was
+ * added or removed there; members or items were renamed or moved in the group at `at`; the group at
+ * `at` was taken away whole; or it became a value of another kind.
+ */
+export interface Edit {
+  readonly at: readonly string[];
+  readonly how: "value" | "add" | "remove" | "order" | "clear" | "kind";
+}
+
+type Change = (value: unknown, edit?: Edit) => void;
+
+/** An edit inside the member or item `key` of a value: `key` itself when there is none. */
+const inside = (key: string, e?: Edit): Edit => ({
+  at: [key, ...(e?.at ?? [])],
+  how: e?.how ?? "value",
+});
+
+/** A text that is the same for the same edit, for undo to take edits of one place together. */
+export const editKey = (e?: Edit): string => (e ? `.${JSON.stringify([e.how, ...e.at])}` : "");
 
 /** Says what could not be written; the inspector shows it where the store's errors are. */
 export const ReportProblem = createContext<(message: string) => void>(() => {});
-
-/**
- * Changes when the document is put back by undo or redo: what was being typed in a list then
- * belongs to nothing, and is dropped.
- */
-export const DraftEpoch = createContext(0);
 
 interface Props {
   id: string;
@@ -86,10 +100,10 @@ export function isFramed(c: ValueControl, value: unknown): boolean {
     : FRAMED.has(c.type);
 }
 
-/** What is typed anew in a value at `part` (`a.0.b`) is written as typed, not as the file had it. */
-function markTyped(next: unknown, part: string | undefined): void {
-  if (!part) return;
-  const path = part.split(".");
+/** A value typed anew at the edit's place is written as typed, not as the file had it. */
+function markTyped(next: unknown, edit: Edit | undefined): void {
+  if (edit?.how !== "value" || edit.at.length === 0) return;
+  const path = [...edit.at];
   const last = path.pop() as string;
   let at: unknown = next;
   for (const k of path) at = at && typeof at === "object" ? Reflect.get(at, k) : undefined;
@@ -110,11 +124,11 @@ function readable(c: Of<"jsonText">, value: unknown): { inner: unknown } | null 
 
 /**
  * The JSON of `next` in the way `text` was written: what did not change keeps its spelling, and
- * what was typed at `part` is written as typed. Throws when it cannot be written exactly.
+ * what was typed at the edit's place is written as typed. Throws when it cannot be written exactly.
  */
-function rewritten(text: string | undefined, inner: unknown, next: unknown, part?: string): string {
+function rewritten(text: string | undefined, inner: unknown, next: unknown, edit?: Edit): string {
   if (!text?.trim()) return JSON.stringify(next);
-  markTyped(next, part);
+  markTyped(next, edit);
   adoptSource(next, inner);
   return writeTracked(next);
 }
@@ -389,15 +403,15 @@ function Fields(
 ) {
   const { id, fields, onChange } = props;
   const holder = obj(props.value) ?? {};
-  const put = (name: string, v: unknown, part?: string) => {
-    const at = part ? `${name}.${part}` : name;
+  const put = (name: string, v: unknown, edit?: Edit) => {
+    const at = inside(name, edit);
     if (v !== undefined) {
       const next = { ...holder, [name]: v };
-      if (!part && (v === null || typeof v !== "object")) typedAnew(next, name);
+      if (!edit && (v === null || typeof v !== "object")) typedAnew(next, name);
       return onChange(next, at);
     }
     const { [name]: _, ...rest } = holder;
-    onChange(rest, at);
+    onChange(rest, edit ? at : { at: [name], how: "remove" });
   };
   const extra = Object.keys(holder).filter(
     (k) => !fields.some((f) => f.name === k) && !props.skip?.includes(k),
@@ -421,7 +435,7 @@ function Fields(
             required={f.required}
             hint={f.hint}
             holder={holder}
-            onChange={(v, part) => put(f.name, v, part)}
+            onChange={(v, edit) => put(f.name, v, edit)}
           />
         ))}
       {extra.map((name) => (
@@ -448,6 +462,69 @@ function Fields(
   );
 }
 
+/** A value as text that is the same for equal values. */
+const textOf = (v: unknown) => JSON.stringify(v) ?? "undefined";
+
+/**
+ * Keys for the rows of a list that stay with their items, so that what is typed in a row stays with
+ * its item. After an edit here each row keeps its key where the edit puts it. After a change made
+ * elsewhere (undo, the JSON) a row keeps its key only when its item is in the list once before and
+ * once after: a row whose item cannot be told is drawn anew, and what was typed in it is dropped.
+ */
+function useRowKeys(list: readonly unknown[]) {
+  const seen = useRef<{ list: readonly unknown[]; keys: number[] } | null>(null);
+  const planned = useRef<{
+    list: readonly unknown[];
+    keys: number[];
+    touched: ReadonlySet<number>;
+  } | null>(null);
+  const count = useRef(0);
+  const fresh = () => count.current++;
+  const was = seen.current;
+  let keys: number[];
+  if (was && was.list === list) keys = was.keys;
+  else {
+    const now = list.map(textOf);
+    const plan = planned.current;
+    planned.current = null;
+    if (
+      plan &&
+      plan.list.length === list.length &&
+      plan.list.every((x, i) => plan.touched.has(i) || textOf(x) === now[i])
+    ) {
+      keys = plan.keys;
+    } else if (!was) keys = list.map(fresh);
+    else {
+      const before = was.list.map(textOf);
+      const times = (all: string[], t: string) => all.filter((x) => x === t).length;
+      keys = now.map((t) => {
+        const at = before.indexOf(t);
+        return at >= 0 && times(before, t) === 1 && times(now, t) === 1
+          ? (was.keys[at] as number)
+          : fresh();
+      });
+    }
+  }
+  seen.current = { list, keys };
+  /**
+   * The keys of `next`, made here: `from` says where each of its items was, if anywhere, and
+   * `edited` is a row whose item was changed in it.
+   */
+  const plan = (
+    next: readonly unknown[],
+    from: readonly (number | undefined)[],
+    edited?: number,
+  ) => {
+    const touched = new Set(from.flatMap((j, i) => (j !== i || i === edited ? [i] : [])));
+    planned.current = {
+      list: next,
+      keys: from.map((j) => (j === undefined ? fresh() : (keys[j] as number))),
+      touched,
+    };
+  };
+  return { keys, plan };
+}
+
 function Rows(props: Props & { control: Of<"rows"> }) {
   const { control: c, value, id, onChange } = props;
   const list = Array.isArray(value) ? value : [];
@@ -457,12 +534,7 @@ function Rows(props: Props & { control: Of<"rows"> }) {
    * that the next press moves it again, the field of a new row, or the row after one removed.
    */
   const follow = useRef<{ row: number; to: "up" | "down" | "field" } | "add" | null>(null);
-  /**
-   * Rows are known by their place, so a draft in one would land on another item once the list
-   * changes: each change of the list's shape, or undo, draws them anew.
-   */
-  const [shape, setShape] = useState(0);
-  const epoch = useContext(DraftEpoch);
+  const { keys, plan } = useRowKeys(list);
   useEffect(() => {
     const at = follow.current;
     follow.current = null;
@@ -490,8 +562,9 @@ function Rows(props: Props & { control: Of<"rows"> }) {
     items = from.map((j) => list[j]),
   ) => {
     follow.current = focus;
-    setShape((n) => n + 1);
-    onChange(rearranged(items, list, from), "order");
+    const next = rearranged(items, list, from);
+    plan(next, from);
+    onChange(next, { at: [], how: from.length < list.length ? "remove" : "order" });
   };
   const places = [...list.keys()];
   const move = (i: number, by: -1 | 1) => {
@@ -509,8 +582,9 @@ function Rows(props: Props & { control: Of<"rows"> }) {
   };
   const add = () => {
     follow.current = { row: list.length, to: "field" };
-    setShape((n) => n + 1);
-    onChange([...list, structuredClone(c.start)], "order");
+    const next = [...list, structuredClone(c.start)];
+    plan(next, [...places, undefined]);
+    onChange(next, { at: [], how: "add" });
   };
   const few = list.length <= (c.min ?? 0);
   const full = c.max !== undefined && list.length >= c.max;
@@ -519,8 +593,7 @@ function Rows(props: Props & { control: Of<"rows"> }) {
       {isUnset(value) && c.unset ? <p className="muted small">{c.unset}</p> : null}
       {list.map((item, i) => (
         <Row
-          // biome-ignore lint/suspicious/noArrayIndexKey: rows are known by their place
-          key={`${epoch}.${shape}.${i}`}
+          key={keys[i]}
           id={`${id}-${i}`}
           at={i}
           last={i === list.length - 1}
@@ -530,15 +603,16 @@ function Rows(props: Props & { control: Of<"rows"> }) {
           written={writtenNumber(list, i)}
           onMove={(by) => move(i, by)}
           onRemove={() => remove(i)}
-          onChange={(v, part) => {
+          onChange={(v, edit) => {
             const next = list.map((x, j) =>
               j === i ? (v === undefined ? startOf(c.item) : v) : x,
             );
             // A value typed in the row is written as it was typed.
-            if (part === undefined && (next[i] === null || typeof next[i] !== "object")) {
+            if (edit === undefined && (next[i] === null || typeof next[i] !== "object")) {
               typedAnew(next, i);
             }
-            onChange(next, part ? `${i}.${part}` : `${i}`);
+            plan(next, places, i);
+            onChange(next, inside(String(i), edit));
           }}
         />
       ))}
@@ -556,8 +630,8 @@ function Rows(props: Props & { control: Of<"rows"> }) {
             type="button"
             className="link"
             onClick={() => {
-              setShape((n) => n + 1);
-              onChange(undefined, "order");
+              follow.current = "add";
+              onChange(undefined, { at: [], how: "clear" });
             }}
           >
             {WORDS.removeAll}
@@ -672,12 +746,18 @@ function Entries(props: Props & { control: Of<"entries"> }) {
   /** A new name in the place of the old one. */
   const rename = (from: string, to: string) => {
     if (refuse(to)) return false;
-    onChange(Object.fromEntries(all.map(([k, v]) => [k === from ? to : k, v])), "order");
+    onChange(Object.fromEntries(all.map(([k, v]) => [k === from ? to : k, v])), {
+      at: [],
+      how: "order",
+    });
     return true;
   };
   const add = (name: string) => {
     if (refuse(name)) return;
-    onChange({ ...Object.fromEntries(all), [name]: structuredClone(c.start) }, "order");
+    onChange(
+      { ...Object.fromEntries(all), [name]: structuredClone(c.start) },
+      { at: [name], how: "add" },
+    );
     setDraft("");
   };
   return (
@@ -711,7 +791,12 @@ function Entries(props: Props & { control: Of<"entries"> }) {
           <button
             type="button"
             aria-label={`remove ${name}`}
-            onClick={() => onChange(Object.fromEntries(all.filter(([k]) => k !== name)), "order")}
+            onClick={() =>
+              onChange(Object.fromEntries(all.filter(([k]) => k !== name)), {
+                at: [name],
+                how: "remove",
+              })
+            }
           >
             ×
           </button>
@@ -721,13 +806,13 @@ function Entries(props: Props & { control: Of<"entries"> }) {
             control={c.value}
             value={value}
             written={writtenNumber(holder, name)}
-            onChange={(v, part) => {
+            onChange={(v, edit) => {
               const next = Object.fromEntries(
                 all.map(([k, x]) => [k, k === name ? (v === undefined ? startOf(c.value) : v) : x]),
               );
               const now = next[name];
-              if (!part && (now === null || typeof now !== "object")) typedAnew(next, name);
-              onChange(next, part ? `${name}.${part}` : name);
+              if (!edit && (now === null || typeof now !== "object")) typedAnew(next, name);
+              onChange(next, inside(name, edit));
             }}
           />
         </div>
@@ -821,7 +906,7 @@ function VariantFields(props: Props & { control: Of<"variant"> }) {
   const change = (to: Variant) => {
     const has = (v: Variant | undefined, k: string) => v?.fields.some((f) => f.name === k);
     const kept = Object.entries(holder).filter(([k]) => has(to, k) || !has(now, k));
-    onChange({ ...to.start, ...Object.fromEntries(kept), [c.tag]: to.id }, c.tag);
+    onChange({ ...to.start, ...Object.fromEntries(kept), [c.tag]: to.id }, { at: [], how: "kind" });
   };
   return (
     <div className="params">
@@ -890,7 +975,10 @@ function AnyValue(props: Props) {
         onChange={(e) => {
           const to = e.target.value;
           const next = KINDS.find((k) => k.id === to)?.control;
-          onChange(to === "null" ? null : next ? startOf(next) : undefined, "kind");
+          onChange(to === "null" ? null : next ? startOf(next) : undefined, {
+            at: [],
+            how: "kind",
+          });
         }}
       >
         {props.required && value !== undefined ? null : <option value="">(not set)</option>}
@@ -918,15 +1006,15 @@ function JsonText(props: Props & { control: Of<"jsonText"> }) {
         {...props}
         control={c.of}
         value={read.inner}
-        onChange={(v, part) => {
+        onChange={(v, edit) => {
           let next: string | undefined;
           try {
-            next = v === undefined ? undefined : rewritten(text, read.inner, v, part);
+            next = v === undefined ? undefined : rewritten(text, read.inner, v, edit);
           } catch (e) {
             report(e instanceof Error ? e.message : String(e));
             return;
           }
-          props.onChange(next, part);
+          props.onChange(next, edit);
         }}
       />
     );

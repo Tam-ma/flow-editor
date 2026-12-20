@@ -12,9 +12,11 @@ import {
   type StepField,
   TYPE_WORDS,
   timeOf,
+  timeText,
   timeTitle,
   typeWord,
   type ValueControl,
+  writtenNumber,
 } from "@flow-editor/core";
 import { useEffect, useId, useMemo, useState } from "react";
 import type { EditorStore } from "../store.ts";
@@ -31,7 +33,7 @@ import {
 import { WORDS } from "./fieldWords.ts";
 import { KindBadge } from "./kinds.tsx";
 import { FloorNote, loosens, ParamsForm } from "./ParamsForm.tsx";
-import { DraftEpoch, ReportProblem, ValueField } from "./ValueField.tsx";
+import { type Edit, editKey, ReportProblem, ValueField } from "./ValueField.tsx";
 
 const obj = (v: unknown): Record<string, unknown> | undefined =>
   v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
@@ -86,35 +88,34 @@ export function Inspector(props: InspectorProps) {
       ) : null}
       <fieldset className="inspector-body" disabled={state.stale || state.readOnly !== null}>
         <ReportProblem.Provider value={(message) => props.store.report(message)}>
-          <DraftEpoch.Provider value={props.store.restored}>
-            {state.doc === null ? (
-              <div className="empty">Open a flow to inspect it.</div>
-            ) : !editor ? (
-              <div className="empty">This source is read-only.</div>
-            ) : step && state.selected ? (
-              <StepInspector
-                // What is being typed belongs to its step: another one starts with nothing typed.
-                key={state.selected}
-                {...props}
-                editor={editor}
-                id={state.selected}
-                step={step}
-                doc={state.doc}
-                graph={state.graph}
-                issues={state.issues}
-              />
-            ) : flowFields ? (
-              <FieldsPanel
-                {...props}
-                editor={editor}
-                fields={flowFields}
-                doc={state.doc}
-                graph={state.graph}
-              />
-            ) : (
-              <FlowPanel {...props} doc={state.doc} graph={state.graph} />
-            )}
-          </DraftEpoch.Provider>
+          {state.doc === null ? (
+            <div className="empty">Open a flow to inspect it.</div>
+          ) : !editor ? (
+            <div className="empty">This source is read-only.</div>
+          ) : step && state.selected ? (
+            <StepInspector
+              // What is being typed belongs to its step: another one starts with nothing typed.
+              key={state.selected}
+              {...props}
+              editor={editor}
+              id={state.selected}
+              step={step}
+              doc={state.doc}
+              graph={state.graph}
+              issues={state.issues}
+            />
+          ) : flowFields ? (
+            <FieldsPanel
+              {...props}
+              editor={editor}
+              fields={flowFields}
+              doc={state.doc}
+              graph={state.graph}
+              found={state.issues}
+            />
+          ) : (
+            <FlowPanel {...props} doc={state.doc} graph={state.graph} found={state.issues} />
+          )}
         </ReportProblem.Provider>
       </fieldset>
     </aside>
@@ -290,6 +291,10 @@ function StepFieldEditor(
   const put = props.put ?? ((path, v, merge) => store.setStepField(id, path, v, merge));
   const fid = `${props.base}-${field.path.join("-")}`;
   const value = field.path.reduce<unknown>((v, k) => obj(v)?.[k], step);
+  /** How the file writes the number, which can be more than the number read from it. */
+  const held = obj(field.path.slice(0, -1).reduce<unknown>((v, k) => obj(v)?.[k], step));
+  const last = field.path.at(-1);
+  const written = held && last !== undefined ? writtenNumber(held, last) : undefined;
   const merge = `${id}:${field.path.join(".")}`;
   const set = (v: unknown, path = field.path) => put([...path], v, `${id}:${path.join(".")}`);
   const c = field.control;
@@ -558,6 +563,7 @@ function StepFieldEditor(
               label="Backoff"
               control={{ type: "time", unit: "ms", min: 0 }}
               value={retry?.backoff_ms}
+              written={retry ? writtenNumber(retry, "backoff_ms") : undefined}
               onChange={(v) => set(v, [...field.path, "backoff_ms"])}
             />
           </div>
@@ -631,8 +637,8 @@ function StepFieldEditor(
             variableName={(v) => props.editor.variableName?.(store.getState().doc, v)}
             written={(name) => props.editor.writtenInput?.(store.getState().doc, id, name)}
             issues={props.issues}
-            onChange={(name, v, part) =>
-              put([...field.path, name], v, `${merge}.${name}${part ? `.${part}` : ""}`)
+            onChange={(name, v, edit) =>
+              put([...field.path, name], v, `${merge}.${name}${editKey(edit)}`)
             }
           />
         </fieldset>
@@ -649,8 +655,8 @@ function StepFieldEditor(
               range={str(step.range)}
               params={obj(value) ?? {}}
               graph={props.graph}
-              onChange={(name, v, part) =>
-                put([...field.path, name], v, `${merge}.${name}${part ? `.${part}` : ""}`)
+              onChange={(name, v, edit) =>
+                put([...field.path, name], v, `${merge}.${name}${editKey(edit)}`)
               }
             />
           ) : (
@@ -703,13 +709,14 @@ function StepFieldEditor(
           hint={field.hint}
           control={c.of}
           value={value}
+          written={written}
           required={field.required}
-          onChange={(v, part) => {
+          onChange={(v, edit) => {
             // A group whose members are written each by itself: only the one that changed.
-            const name = field.apart ? part?.split(".")[0] : undefined;
-            if (name !== undefined && name !== "") {
-              put([...field.path, name], obj(v)?.[name], `${merge}.${name}`);
-            } else put([...field.path], v, part ? `${merge}.${part}` : merge);
+            const name = field.apart ? edit?.at[0] : undefined;
+            if (name !== undefined) {
+              put([...field.path, name], obj(v)?.[name], `${merge}${editKey(edit)}`);
+            } else put([...field.path], v, `${merge}${editKey(edit)}`);
           }}
         />
       );
@@ -723,9 +730,25 @@ function Limits(props: {
   base: string;
   catalog: ActionCatalog;
   limits: Record<string, unknown>;
+  /** What is wrong in the file, and where the flow's own object is in it. */
+  issues: readonly LocatedIssue[];
+  at: string;
   set: (path: string[], v: unknown) => void;
 }) {
   const { base, catalog, limits, set } = props;
+  /**
+   * What the checks say of a limit beyond its own bounds, in words: a part of a run that may not
+   * outlast the run, or else the check's own message.
+   */
+  const beyond = (name: string): string | undefined => {
+    const said = props.issues.find((i) => i.pointer === `${props.at}/limits/${name}`);
+    if (!said) return undefined;
+    const run = limits.run_ttl_ms;
+    const v = limits[name];
+    return name !== "run_ttl_ms" && typeof run === "number" && typeof v === "number" && v > run
+      ? WORDS.longerThan(timeTitle("run_ttl_ms").toLowerCase(), timeText(run, "ms"))
+      : said.message;
+  };
   const limitNames = [
     ...catalog.flowFloors.map((f) => f.param),
     ...Object.keys(limits).filter((k) => !catalog.flowFloors.some((f) => f.param === k)),
@@ -749,7 +772,9 @@ function Limits(props: {
               value={limits[name]}
               hint={<span className="mono">{name}</span>}
               aside={<FloorNote name={name} floor={floor} time={time.unit} />}
-              problem={floor ? (loosens(floor, limits[name], time.unit) ?? undefined) : undefined}
+              problem={
+                (floor ? loosens(floor, limits[name], time.unit) : undefined) ?? beyond(name)
+              }
               problemTestId={`loosened-${name}`}
               onChange={(v) => set(["limits", name], v)}
             />
@@ -761,7 +786,7 @@ function Limits(props: {
             key={name}
             id={`${base}-l-${name}`}
             label={name}
-            error={floor ? loosens(floor, value) : undefined}
+            error={(floor ? loosens(floor, value) : undefined) ?? beyond(name)}
             errorTestId={`loosened-${name}`}
             aside={<FloorNote name={name} floor={floor} />}
           >
@@ -789,6 +814,8 @@ function FieldsPanel(
     // biome-ignore lint/suspicious/noExplicitAny: any source's document
     doc: any;
     graph: FlowGraph | null;
+    /** What is wrong in the file. */
+    found: readonly LocatedIssue[];
   },
 ) {
   const { store, catalog, editor, doc } = props;
@@ -819,6 +846,8 @@ function FieldsPanel(
         base={base}
         catalog={catalog}
         limits={obj(flow.limits) ?? {}}
+        issues={props.found}
+        at={editor.flowPointer?.(doc) ?? ""}
         set={(path, v) => store.setField(path, v, `flow:${path.join(".")}`)}
       />
       {needs.length ? (
@@ -872,7 +901,7 @@ function CallParams(
     range: string | undefined;
     params: Record<string, unknown>;
     graph: FlowGraph | null;
-    onChange: (name: string, value: unknown, part?: string) => void;
+    onChange: (name: string, value: unknown, edit?: Edit) => void;
   },
 ) {
   const { flow, range, readParams } = props;
@@ -924,6 +953,8 @@ function FlowPanel(
   props: InspectorProps & {
     doc: unknown;
     graph: FlowGraph | null;
+    /** What is wrong in the file. */
+    found: readonly LocatedIssue[];
   },
 ) {
   const { store, catalog, graph } = props;
@@ -1085,11 +1116,11 @@ function FlowPanel(
                 }
                 value={p.default}
                 hint={str(p.description)}
-                onChange={(v, part) =>
+                onChange={(v, edit) =>
                   store.setField(
                     ["params", name, "default"],
                     v,
-                    `flow:params.${name}.default${part ? `.${part}` : ""}`,
+                    `flow:params.${name}.default${editKey(edit)}`,
                   )
                 }
               />
@@ -1120,7 +1151,7 @@ function FlowPanel(
         </form>
       </fieldset>
 
-      <Limits base={base} catalog={catalog} limits={limits} set={set} />
+      <Limits base={base} catalog={catalog} limits={limits} issues={props.found} at="" set={set} />
 
       <Field
         id={`${base}-engine`}
