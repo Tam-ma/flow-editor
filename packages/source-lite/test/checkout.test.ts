@@ -1,0 +1,86 @@
+import { readFileSync } from "node:fs";
+import type { ContractFile } from "@flow-editor/core";
+import { describe, expect, it } from "vitest";
+import {
+  LITE_CATALOG_PATH,
+  LITE_CONTRACT_FILES,
+  LITE_SCHEMA_PATH,
+  liteAdapter,
+  liteCheckoutContract,
+  liteInfo,
+} from "../src/index.ts";
+import { packText } from "./helpers.ts";
+
+const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+const present = (name: string, text: string): ContractFile => ({ state: "present", name, text });
+const checkout = (over: Record<string, ContractFile> = {}): ContractFile[] =>
+  Object.values({
+    schema: present(LITE_SCHEMA_PATH, read("../contract/lite-pack.schema.json")),
+    catalog: present(LITE_CATALOG_PATH, read("../contract/lite-catalog.json")),
+    crate: present(
+      "crates/tamma-brain-core/Cargo.toml",
+      '[package]\nname = "x"\nversion.workspace = true\n',
+    ),
+    root: present("Cargo.toml", '[workspace.package]\nversion = "0.2.0"\n'),
+    first: present("deploy/lite/releases/0.1.0.json", read("../fixtures/releases/0.1.0.json")),
+    ...over,
+  });
+
+describe("Lite's contract, from the files the app's host read", () => {
+  it("is the checkout's schema, catalog, releases and build", () => {
+    const c = liteCheckoutContract(checkout());
+    expect(c.errors).toEqual([]);
+    expect(c.stubNote).toBeUndefined();
+    const { contract } = liteInfo(c.catalog);
+    expect(contract.origin).toBe("exported");
+    expect(contract.build).toEqual({ gateway: "0.2.0", engine: c.catalog.engine?.current });
+    expect(contract.releases?.map((r) => r.gateway)).toEqual(["0.1.0"]);
+  });
+
+  it("uses the bundled pair when one is missing, and says so", () => {
+    const none = liteCheckoutContract([]);
+    expect(none.catalog.origin).toBe("stub");
+    expect(none.stubNote).toContain(LITE_CATALOG_PATH);
+    const one = liteCheckoutContract(
+      checkout({ catalog: { state: "missing", name: LITE_CATALOG_PATH } }),
+    );
+    expect(one.catalog.origin).toBe("stub");
+    expect(one.stubNote).toContain(LITE_CATALOG_PATH);
+    expect(one.stubNote).not.toContain(LITE_SCHEMA_PATH);
+    expect(one.errors).toEqual([]);
+  });
+
+  it("names a file that cannot be used, on every playbook too", () => {
+    for (const bad of [
+      present(LITE_CATALOG_PATH, "{"),
+      present(LITE_CATALOG_PATH, "{}"),
+      present(LITE_CATALOG_PATH, "null"),
+      { state: "unreadable", name: LITE_CATALOG_PATH, message: "no" } as ContractFile,
+    ]) {
+      const c = liteCheckoutContract(checkout({ catalog: bad }));
+      expect(c.errors.map((e) => e.file)).toEqual([LITE_CATALOG_PATH]);
+      const adapter = liteAdapter(0, c.catalog, c.errors);
+      const { doc } = adapter.parse(packText["1.1.1"]);
+      const issues = adapter.validateSource(doc!, { catalog: c.catalog });
+      expect(issues.filter((i) => i.code === "contract")).toHaveLength(1);
+    }
+  });
+
+  it("names a release and a gateway version that cannot be read", () => {
+    const c = liteCheckoutContract(
+      checkout({
+        first: present("deploy/lite/releases/0.1.0.json", "{}"),
+        root: { state: "missing", name: "Cargo.toml" },
+      }),
+    );
+    expect(c.errors.map((e) => e.file)).toEqual([
+      "deploy/lite/releases/0.1.0.json",
+      "crates/tamma-brain-core/Cargo.toml",
+    ]);
+    expect(liteInfo(c.catalog).contract.build).toBeUndefined();
+  });
+
+  it("asks for the files with fixed names only", () => {
+    expect(LITE_CONTRACT_FILES).toHaveLength(4);
+  });
+});
