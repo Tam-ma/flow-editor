@@ -104,7 +104,7 @@ describe("flow-editor validate, versions and calls", () => {
     writeFileSync(join(dir, "a", "1.0.0.json"), discover);
     const sample = readFileSync(join(sampleDir, "1.2.0.json"), "utf8");
     writeFileSync(join(dir, "b", "1.2.0.json"), sample.replace('"range": "^1"', '"range": "^2"'));
-    const r = cli(["validate", "."], dir);
+    const r = cli(["validate", "--engine", "2", "."], dir);
     expect(r.out).toContain("[unsatisfied-range]");
   });
 

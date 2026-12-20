@@ -135,22 +135,34 @@ When #962 W0 lands, the app reads `crates/tamma-workflows/flows/flow-catalog.v1.
 format-2 schema from the configured checkout (no copy to drift; CI there fails a stale one), and
 the stubs remain only as test fixtures. The app shows a banner while a source runs on a stub.
 
+**#947 as merged (final at `319d1d797`):** `version` is strict `major.minor.patch`; `requires` is
+`{"engine": ">=N"}` exactly (no spaces, no leading zeros) and Desktop runs engine 1; a file's id and
+version must match its path. The loader reads version and engine before anything else, so a
+definition needing a newer engine is refused as `"<id> <ver> needs engine >=N; this engine is M"`
+even if it has kinds the engine does not know; the editor does the same (`needs-newer-engine`,
+checked against the engine the source runs, or the one a test run targets). New runs use the
+highest version; if any version of a flow fails to load, the whole flow is off (no fallback), and
+the editor says so.
+
 **Runner contract (#963, rulings; nothing built yet):** `tamma flow dry-run|sandbox|replay …`, a
 subcommand of the existing CLI built with `cargo build -p tamma-cli` from the checkout. Flags:
 `--definition <file> --project <dir> [--engine N] [--break <stage>…|--step]
 [--events <recorded.jsonl>]`; `--engine N` refuses a definition that needs a higher engine. Stdout
-is JSON lines in a versioned envelope `{schema, flow_id, flow_version, engine, type, …}` with types
-`run.started`, `stage.started` (with inputs), `stage.paused`, `stage.finished` (outputs and
-outcome), `run.finished`; the engine's own events are nested inside. Stdin takes control lines
+is JSON lines in a versioned envelope in Desktop's camelCase, `{schema, flowId, flowVersion,
+engine, type, …}` (`flowVersion` is full semver), with types `run.started`, `stage.started` (with
+inputs), `stage.paused`, `stage.finished` (outputs and outcome), `run.finished`; the engine's own
+events (which also carry `flowId` and `flowVersion`) are nested inside. Stdin takes control lines
 `resume`, `step`, `abort`, `breakpoints`. Replay defaults to the recorded run's pinned version and
 reports per stage where outcomes differ. The sandbox can never be a real project folder. The event
-format will be `docs/spec/flow-runner-events.md` in the #963 PR. The editor's run/debug UI builds
-against a fake runner that speaks this protocol, so it works before #963 lands.
+format will be `docs/spec/flow-runner-events.md` in the #963 PR. Lite's runner uses snake_case
+(`flow_id`, `flow_version`); the editor's runner client maps each source's envelope. The run/debug
+UI builds against a fake runner that speaks this protocol, so it works before #963 lands.
 
 **Lite contract:** see [contracts/lite.md](contracts/lite.md) (tamma-brain P1–P4). It has no `level`, outcomes belong to stage kinds, floors are compiler bounds, and the runner takes no `--project`.
 
 **CLI:** `flow-editor validate` checks each `<id>/<version>.json` against the highest earlier
-version in the same folder, and sub-flow calls against the definitions it was given.
+version in the same folder, and sub-flow calls against the definitions it was given; `--engine N`
+checks against a chosen engine, and the report names flows the runtime would turn off.
 
 ## Publish
 

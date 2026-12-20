@@ -3,7 +3,7 @@ import { checkFloors, checkParams } from "./floors.ts";
 import { checkGraph } from "./graph.ts";
 import { locate, type Position, positionAt } from "./locate.ts";
 import type { FlowGraph, Issue, SourceAdapter, ValidationContext } from "./model.ts";
-import { checkEngine, checkVersion } from "./versioning.ts";
+import { checkEngine, checkVersion, parseEngineRequirement } from "./versioning.ts";
 
 export type LocatedIssue = Issue & Partial<Position>;
 
@@ -49,6 +49,8 @@ export function validateText<Doc>(
   }
   const doc = parsed.doc;
   const graph = adapter.toGraph(doc, ctx.catalog);
+  const gate = engineGate(graph, ctx);
+  if (gate) return { doc, graph, issues: [place(text, gate)] };
   const issues: Issue[] = [
     ...parsed.issues,
     ...adapter.validateSource(doc, ctx),
@@ -132,4 +134,22 @@ function duplicateKeys(body: string, shift: number): Issue[] {
     for (const c of node.children ?? []) stack.push(c);
   }
   return issues;
+}
+
+/**
+ * Like the runtime loaders, which read the version and the engine before anything else: a
+ * definition that needs a newer engine than the one checked against is refused with that alone.
+ */
+function engineGate(graph: FlowGraph, ctx: ValidationContext): Issue | null {
+  const running = ctx.engine ?? ctx.catalog.engine?.current;
+  const written = graph.requires?.engine;
+  if (running === undefined || written === undefined) return null;
+  const needs = parseEngineRequirement(written);
+  if (needs === null || needs <= running) return null;
+  return {
+    code: "needs-newer-engine",
+    severity: "error",
+    message: `${graph.id} ${graph.version} needs engine >=${needs}; this engine is ${running}`,
+    pointer: graph.requires?.pointer ?? "",
+  };
 }

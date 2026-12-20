@@ -186,9 +186,9 @@ export function featuresOf(g: FlowGraph): Set<string> {
   return f;
 }
 
-/** Reads a `requires.engine` declaration: `">=N"` or `N`. */
+/** Reads a `requires.engine` declaration, exactly `">=N"` (N a whole number, no leading zero). */
 export function parseEngineRequirement(text: string): number | null {
-  const m = /^\s*(?:>=\s*)?([1-9]\d*)\s*$/.exec(text);
+  const m = /^>=([1-9]\d*)$/.exec(text);
   return m ? Number(m[1]) : null;
 }
 

@@ -28,5 +28,7 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
-      - name: validate the shipped sample definitions
-        run: pnpm validate packages/source-desktop/fixtures/flows
+      - name: validate the #947 definition against the engine Desktop runs
+        run: pnpm validate packages/source-desktop/fixtures/flows/project.repos.discover
+      - name: validate the format-2 stub sample against engine 2
+        run: pnpm validate --engine 2 packages/source-desktop/fixtures/flows

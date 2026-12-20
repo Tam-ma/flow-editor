@@ -72,3 +72,13 @@ describe("the file's path", () => {
     expect(wrongId.issues.map((i) => [i.code, i.pointer])).toEqual([["path-mismatch", "/id"]]);
   });
 });
+
+describe("a file outside the layout", () => {
+  it("is not held to its path", () => {
+    const { issues } = validateText(desktopAdapter, discover, {
+      catalog: desktopCatalog,
+      file: "/tmp/import/edited.json",
+    });
+    expect(issues).toEqual([]);
+  });
+});

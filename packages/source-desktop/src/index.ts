@@ -243,8 +243,42 @@ function toGraph(doc: DesktopDoc): FlowGraph {
   };
 }
 
-function validateSource(doc: DesktopDoc): Issue[] {
+/** The id and version a Desktop file's path names (`<id>/<version>.json`), or null for another name. */
+export function pathParts(file: string): { id: string; version: string } | null {
+  const parts = file.split(/[\\/]/).filter(Boolean);
+  const name = parts.at(-1);
+  const id = parts.at(-2);
+  if (!name?.endsWith(".json") || !id) return null;
+  const version = name.slice(0, -".json".length);
+  // Only files laid out as <id>/<version>.json are held to their path; an imported file is not.
+  return /^\d+\.\d+\.\d+$/.test(version) ? { id, version } : null;
+}
+
+function checkPath(doc: DesktopDoc, file: string | undefined): Issue[] {
+  const at = file === undefined ? null : pathParts(file);
+  if (!at) return [];
   const issues: Issue[] = [];
+  if (str(doc.id) !== at.id) {
+    issues.push({
+      code: "path-mismatch",
+      severity: "error",
+      message: `the file is in folder ${at.id}, but the definition's id is ${String(doc.id)}: Desktop refuses it`,
+      pointer: "/id",
+    });
+  }
+  if (str(doc.version) !== at.version) {
+    issues.push({
+      code: "path-mismatch",
+      severity: "error",
+      message: `the file is named ${at.version}.json, but the definition's version is ${String(doc.version)}: Desktop refuses it`,
+      pointer: "/version",
+    });
+  }
+  return issues;
+}
+
+function validateSource(doc: DesktopDoc, file?: string): Issue[] {
+  const issues: Issue[] = [...checkPath(doc, file)];
   const v2 = doc.format === 2;
   issues.push(...checkSchema(v2 ? schemaV2 : schemaV1, doc));
   const list: unknown[] = Array.isArray(doc.stages) ? doc.stages : [];
@@ -310,7 +344,7 @@ export const desktopAdapter: SourceAdapter<DesktopDoc> = {
   },
   serialize: (doc) => `${JSON.stringify(doc, null, 2)}\n`,
   toGraph: (doc) => toGraph(doc),
-  validateSource: (doc) => validateSource(doc),
+  validateSource: (doc, ctx) => validateSource(doc, ctx.file),
   canonical(doc) {
     const { version: _v, changelog: _c, ...rest } = doc;
     return rest;
