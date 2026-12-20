@@ -1880,7 +1880,14 @@ export function App(props: {
         />
       ) : null}
       {release.warning && host.release ? (
-        <FirstRunNote system={host.release.system} onClose={release.closeWarning} />
+        <FirstRunNote
+          system={host.release.system}
+          onClose={release.closeWarning}
+          onAbout={() => {
+            release.closeWarning();
+            setSettingsOpen(true);
+          }}
+        />
       ) : null}
       {question ? <QuestionDialog key={question.id} question={question} /> : null}
     </div>
