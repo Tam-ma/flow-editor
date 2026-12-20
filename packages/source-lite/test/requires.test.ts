@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   checkVersions,
   type LiteActionCatalog,
+  type LiteContract,
   type LitePack,
   type LiteRelease,
   liteAdapter,
@@ -21,19 +22,28 @@ import {
 import { changed, pack, packText, text } from "./helpers.ts";
 
 const catalog = liteCatalog(pinnedContract);
+const last = { gateway: "0.3.0", engine: 4 };
 const release = (gateway: string, engine: number): LiteRelease => ({
   schema: "tamma.lite-release.v1",
   gateway,
   engine,
   packs: [],
 });
-/** The pinned contract with other releases, and an engine 4 feature. */
-function later(releases: LiteRelease[] | undefined): LiteActionCatalog {
+/** A checkout's contract with these releases and build, and an engine 4 feature. */
+function later(
+  releases: LiteRelease[] | undefined,
+  build: LiteContract["build"] = last,
+): LiteActionCatalog {
   const c = structuredClone(pinnedContract.catalog);
   c.engine.current = 4;
   c.engine.features["field:WorkflowDef.child_only"] = 4;
-  const { releases: _, ...rest } = pinnedContract;
-  return liteCatalog({ ...rest, catalog: c, ...(releases ? { releases } : {}) });
+  const { releases: _, build: __, ...rest } = pinnedContract;
+  return liteCatalog({
+    ...rest,
+    catalog: c,
+    ...(releases ? { releases } : {}),
+    ...(build ? { build } : {}),
+  });
 }
 const three = [release("0.1.0", 1), release("0.2.0", 3), release("0.3.0", 4)];
 const declare = (engine: string, gateway: string, more: (p: LitePack) => void = () => {}) =>
@@ -186,11 +196,53 @@ describe("requires", () => {
     expect(validatePacks([low], { catalog })[0]?.map((i) => i.code)).toEqual(["engine-too-low"]);
   });
 
-  it("still names the engine when no release manifest is known", () => {
-    const f = checkVersions(declare(">=2", ">=0.2.0"), [pack("1.1.1")], later(undefined));
-    expect(f.map((x) => x.code)).toEqual(["requires-too-low"]);
-    expect(f[0]?.message).toContain('"engine": ">=3"');
-    expect(requiresCodes(declare(">=3", ">=0.0.1"), later(undefined))).toEqual([]);
+  it("counts the gateway of the checkout itself, whatever manifests there are", () => {
+    const build = { gateway: "0.2.0", engine: 3 };
+    // The manifest of 0.2.0 is missing, then all of them.
+    for (const releases of [[release("0.1.0", 1)], [], undefined]) {
+      const cat = later(releases, build);
+      const f = checkVersions(declare(">=3", ">=0.1.0"), [pack("1.1.1")], cat);
+      expect(f.map((x) => x.code)).toEqual(["requires-too-low"]);
+      expect(f[0]?.message).toContain('{"engine": ">=3", "gateway": ">=0.2.0"}');
+      expect(requiresCodes(declare(">=3", ">=0.2.0"), cat)).toEqual([]);
+    }
+    // A manifest for this build that says otherwise counts for nothing.
+    const wrong = later([release("0.1.0", 1), release("0.2.0", 1)], build);
+    expect(requiresCodes(declare(">=3", ">=0.2.0"), wrong)).toEqual([]);
+  });
+
+  it("is an error, never a pass, when the checkout's own gateway is not known", () => {
+    for (const releases of [three, [], undefined]) {
+      const { build: _, ...contract } = later(releases).lite.contract;
+      const cat = liteCatalog(contract);
+      const doc = declare(">=3", ">=0.2.0");
+      const f = checkVersions(doc, [pack("1.1.1")], cat);
+      expect(f.map((x) => [x.code, x.pointer])).toEqual([
+        ["requires-unverified", "/workflows/0/requires/gateway"],
+      ]);
+      // Without what was published too, and what was published stays as it is.
+      const codes = (p: LitePack, shipped?: string) =>
+        validatePack(text(p), { catalog: cat, ...(shipped ? { shipped } : {}) }).map((i) => i.code);
+      expect(codes(doc)).toEqual(["engine-too-low"]);
+      expect(codes(pack("1.1.1"), packText["1.1.1"])).toEqual([]);
+      const gateway = liteEditor(0, cat).requirements?.(doc, cat)[1];
+      expect(gateway).toMatchObject({ met: false });
+      expect(gateway).not.toHaveProperty("minimum");
+    }
+    // What to write for the engine is known all the same.
+    const { build: _, ...contract } = pinnedContract;
+    const low = checkVersions(declare(">=2", ">=0.2.0"), [pack("1.1.1")], liteCatalog(contract));
+    expect(low.map((x) => x.code)).toEqual(["requires-too-low"]);
+    expect(low[0]?.message).toContain('"engine": ">=3"');
+  });
+
+  it("may not be newer than the checkout's own gateway", () => {
+    const at = (gateway: string, releases: LiteRelease[]) =>
+      validatePack(text(declare(">=3", gateway)), {
+        catalog: later(releases, { gateway: "0.2.0", engine: 3 }),
+      }).map((i) => i.code);
+    expect(at(">=0.2.0", [])).toEqual([]);
+    expect(at(">=0.2.1", [])).toEqual(["needs-newer-engine"]);
   });
 
   it("is not asked by a checkout whose packs cannot say it", () => {
@@ -248,14 +300,59 @@ describe("requires in the editor", () => {
     expect(ed.setField(whole, ["requires"], undefined).workflows[0]).not.toHaveProperty("requires");
   });
 
-  it("writes only that", () => {
+  it("takes its minimums from the catalog it was made with, as the inspector does", () => {
+    // Engine 3 came with gateway 0.4.0 in this checkout.
+    const cat = liteCatalog({
+      ...pinnedContract,
+      releases: [release("0.1.0", 1), release("0.4.0", 3)],
+      build: { gateway: "0.4.0", engine: 3 },
+    });
+    const editor = liteAdapter("paper-plane", cat).editor!;
+    const shown = editor.requirements?.(pack("1.1.1"), cat).map((r) => r.minimum);
+    expect(shown).toEqual([">=3", ">=0.4.0"]);
+    const set = editor.setField(pack("1.1.1"), ["requires", "engine"], ">=3");
+    expect(set.workflows[0]?.requires).toEqual({ engine: ">=3", gateway: ">=0.4.0" });
+  });
+
+  it("changes nothing when what is cleared is not there", () => {
     const before = liteAdapter(0).parse(packText["1.1.1"]).doc as LitePack;
-    const after = ed.setField(before, ["requires"], { engine: ">=3", gateway: ">=0.2.0" });
-    const lines = writePack(packText["1.1.1"], after).split("\n");
-    const old = new Set(packText["1.1.1"].split("\n"));
-    expect(lines.filter((l) => !old.has(l)).map((l) => l.trim())).toEqual(
-      expect.arrayContaining(['"requires": {', '"engine": ">=3",', '"gateway": ">=0.2.0"']),
-    );
-    expect(lines.length - packText["1.1.1"].split("\n").length).toBe(4);
+    for (const path of [
+      ["requires"],
+      ["requires", "engine"],
+      ["requires", "gateway"],
+      ["nothing", "of", "this"],
+    ]) {
+      const after = ed.setField(before, path, undefined);
+      expect(after, path.join(".")).toEqual(before);
+      expect(writePack(packText["1.1.1"], after)).toBe(packText["1.1.1"]);
+    }
+    const stage = ed.setStepField(before, "measure", ["spawn", "0", "version"], undefined);
+    expect(writePack(packText["1.1.1"], stage)).toBe(packText["1.1.1"]);
+    // Nor when the holder is not an object.
+    const odd = changed("1.1.1", (p) => {
+      (p.workflows[0] as unknown as Record<string, unknown>).requires = null;
+    });
+    expect(ed.setField(odd, ["requires", "gateway"], undefined)).toEqual(odd);
+  });
+
+  it("writes only that", () => {
+    const original = packText["1.1.1"];
+    const read = (t: string) => liteAdapter(0).parse(t).doc as LitePack;
+    const requires = { engine: ">=3", gateway: ">=0.2.0" };
+    const declared = writePack(original, ed.setField(read(original), ["requires"], requires));
+    // After the workflow's last member, its stages.
+    const end = "\n      ]\n    },\n";
+    const at = original.indexOf(end);
+    expect(at).toBeGreaterThan(0);
+    const insertion =
+      ',\n      "requires": {\n        "engine": ">=3",\n        "gateway": ">=0.2.0"\n      }';
+    const cut = at + "\n      ]".length;
+    expect(declared).toBe(original.slice(0, cut) + insertion + original.slice(cut));
+
+    // One value of a declaration that is there changes in its place, and nothing else.
+    const raised = ed.setField(read(declared), ["requires", "gateway"], ">=0.9.0");
+    expect(writePack(declared, raised)).toBe(declared.replace('">=0.2.0"', '">=0.9.0"'));
+    const gone = ed.setField(read(declared), ["requires"], undefined);
+    expect(writePack(declared, gone)).toBe(original);
   });
 });

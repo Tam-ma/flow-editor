@@ -34,6 +34,11 @@ function checkout(files: Record<string, string>): string {
   return root;
 }
 
+/** Cargo manifests, whose version is the gateway's. */
+const CORE = "crates/tamma-brain-core/Cargo.toml";
+const WORKSPACE =
+  '[workspace]\nmembers = [\n  "crates/tamma-brain-core",\n]\n\n[workspace.package]\nversion = "0.2.0"\nedition = "2021"\n\n[workspace.dependencies]\nserde = { version = "1" }\n';
+
 describe("a release manifest", () => {
   it("is read into a typed model", () => {
     const r = parseLiteRelease(path("0.2.0"), releaseText[path("0.2.0")] as string);
@@ -54,6 +59,44 @@ describe("a release manifest", () => {
   it("may have fields a later tamma-brain adds", () => {
     const text = JSON.stringify({ ...release("1.0.0", 5), date: "2027-01-01" });
     expect(parseLiteRelease(path("1.0.0"), text).engine).toBe(5);
+  });
+
+  it("is refused where tamma-brain refuses it: numbers as written, repeated fields, the note", () => {
+    const good = JSON.stringify({
+      ...release("0.3.0", 4),
+      packs: [
+        {
+          pack_id: "p",
+          version: "1.0.0",
+          playbooks: [
+            {
+              flow_id: "a",
+              flow_version: "1.0.0",
+              requires: { engine: ">=1", gateway: ">=0.1.0" },
+            },
+          ],
+        },
+      ],
+    });
+    const read = (t: string) => parseLiteRelease(path("0.3.0"), t);
+    expect(read(good).engine).toBe(4);
+    const engine = (n: string) => good.replace('"engine":4', `"engine":${n}`);
+    expect(read(engine("4294967295")).engine).toBe(4294967295);
+    for (const n of ["4294967296", "3.0", "3e0", "-1", "-0", "1e400", '3,"engine":3']) {
+      expect(() => read(engine(n)), n).toThrow(path("0.3.0"));
+    }
+    const note = (v: string) => good.replace(/^\{/, `{"note":${v},`);
+    expect(read(note('"why"')).note).toBe("why");
+    expect(read(note("null"))).not.toHaveProperty("note");
+    for (const v of ["false", "0", "{}", "[]"]) expect(() => read(note(v)), v).toThrow("note");
+    for (const twice of [
+      ['"gateway":"0.3.0"', '"gateway":"0.3.0","gateway":"0.3.0"'],
+      ['"version":"1.0.0"', '"version":"1.0.0","version":"1.0.0"'],
+      ['"flow_id":"a"', '"flow_id":"a","flow_id":"a"'],
+      ['"engine":">=1"', '"engine":">=1","engine":">=1"'],
+    ] as const) {
+      expect(() => read(good.replace(...twice)), twice[1]).toThrow("twice");
+    }
   });
 
   it("is refused when it is not one, with its path", () => {
@@ -96,41 +139,79 @@ describe("a release manifest", () => {
     const root = checkout({
       [LITE_SCHEMA_PATH]: JSON.stringify(pinnedContract.schema),
       [LITE_CATALOG_PATH]: JSON.stringify(pinnedContract.catalog),
+      "Cargo.toml": WORKSPACE,
+      [CORE]: '[package]\nname = "x"\nversion.workspace = true\n',
       ...releaseText,
     });
-    expect(readLiteContract(root).releases).toEqual(samples);
+    const c = readLiteContract(root);
+    expect(c.releases).toEqual(samples);
+    expect(c.build).toEqual({ gateway: "0.2.0", engine: 3 });
+    expect(c.releaseProblems).toBeUndefined();
+  });
+
+  it("comes with the gateway the checkout builds, from its Cargo manifests", () => {
+    const build = (files: Record<string, string>) => {
+      const c = readLiteContract(
+        checkout({
+          [LITE_SCHEMA_PATH]: JSON.stringify(pinnedContract.schema),
+          [LITE_CATALOG_PATH]: JSON.stringify(pinnedContract.catalog),
+          ...files,
+        }),
+      );
+      return c.build?.gateway ?? c.releaseProblems;
+    };
+    const core = "[package]\nversion.workspace = true\n";
+    expect(build({ "Cargo.toml": WORKSPACE.replaceAll("\n", "\r\n"), [CORE]: core })).toBe("0.2.0");
+    expect(
+      build({ "Cargo.toml": WORKSPACE, [CORE]: "[package]\nversion = { workspace = true }\n" }),
+    ).toBe("0.2.0");
+    // The crate's own version, when it has one.
+    expect(build({ "Cargo.toml": WORKSPACE, [CORE]: "[package]\nversion = '0.7.0' # own\n" })).toBe(
+      "0.7.0",
+    );
+    // A problem, not a guess.
+    for (const files of [
+      {},
+      { "Cargo.toml": WORKSPACE },
+      { [CORE]: core },
+      { "Cargo.toml": '[workspace.dependencies]\nversion = "9.0.0"\n', [CORE]: core },
+      { "Cargo.toml": WORKSPACE.replace("0.2.0", "0.2"), [CORE]: core },
+    ] as Record<string, string>[]) {
+      expect(build(files)).toEqual([
+        { file: "Cargo.toml", message: expect.stringContaining("gateway version") },
+      ]);
+    }
   });
 });
 
 describe("the gateway an engine came with", () => {
-  it("is the oldest released one that has it, or the newest there is", () => {
-    const all = [release("0.3.0", 4), release("0.1.0", 1), release("0.2.0", 3)];
-    expect([1, 2, 3, 4, 9].map((e) => gatewayFor(e, all))).toEqual([
+  it("is the oldest released one that has it, or the one being built", () => {
+    const all = [release("0.1.0", 1), release("0.2.0", 3)];
+    const build = { gateway: "0.3.0", engine: 4 };
+    expect([1, 2, 3, 4, 9].map((e) => gatewayFor(e, all, build))).toEqual([
       "0.1.0",
       "0.2.0",
       "0.2.0",
       "0.3.0",
       "0.3.0",
     ]);
-    expect(gatewayFor(1, [])).toBeUndefined();
+    expect(gatewayFor(1, [], build)).toBe("0.3.0");
+    // Without the build's own, no answer is right.
+    expect(gatewayFor(1, all, undefined)).toBeUndefined();
   });
 
-  it("counts only what is released and the newest of this change", () => {
+  it("counts what is released and the build itself, not a manifest of it", () => {
+    const of = (base: LiteRelease[], gateway: string, engine: number) =>
+      trustedReleases(base, { gateway, engine }).map((r) => [r.gateway, r.engine]);
     const base = [release("0.1.0", 1), release("0.2.0", 3)];
-    const head = [
-      // Claiming an old gateway had a newer engine would lower the minimum.
-      release("0.1.5", 9),
-      release("0.2.0", 9),
-      release("0.3.0", 4),
-    ];
-    const trusted = trustedReleases(base, head).map((r) => [r.gateway, r.engine]);
-    expect(trusted).toEqual([
+    const all = [
       ["0.1.0", 1],
       ["0.2.0", 3],
-      ["0.3.0", 4],
-    ]);
-    expect(trustedReleases(base, [release("0.1.5", 9)])).toEqual(base);
-    expect(trustedReleases([], head).map((r) => r.gateway)).toEqual(["0.3.0"]);
+    ];
+    expect(of(base, "0.3.0", 4)).toEqual([...all, ["0.3.0", 4]]);
+    expect(of(base, "0.2.0", 3)).toEqual(all);
+    expect(of([release("0.1.0", 1), release("0.2.0", 1)], "0.2.0", 3)).toEqual(all);
+    expect(of([], "0.2.0", 3)).toEqual([["0.2.0", 3]]);
   });
 });
 

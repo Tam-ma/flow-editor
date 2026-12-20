@@ -105,6 +105,7 @@ describe("flow-editor validate --source lite --checkout", () => {
     expect(tools.map((c) => [c.cmd, c.cwd])).toEqual([
       ["cargo", root],
       ["cargo", root],
+      ["cargo", root],
     ]);
     expect(tools[0]?.args).toEqual([
       "run",
@@ -116,6 +117,7 @@ describe("flow-editor validate --source lite --checkout", () => {
       "--json",
     ]);
     expect(tools[1]?.args.slice(5)).toEqual(["versions", "--base", "origin/main", "--json"]);
+    expect(tools[2]?.args.slice(5)).toEqual(["release", "--check"]);
     const report = JSON.parse(r.out);
     expect(report.errors).toBe(3);
     expect(report.files[0].issues).toEqual([]);
@@ -157,6 +159,7 @@ describe("flow-editor validate --source lite --checkout", () => {
     expect(r.calls.filter((c: Call) => c.cmd !== "git").map((c) => [c.cmd, c.args[0]])).toEqual([
       ["/opt/tbf", "validate"],
       ["/opt/tbf", "versions"],
+      ["/opt/tbf", "release"],
     ]);
     expect(r.out).toMatch(/pack-1\.1\.1\.json: error \[tamma-brain-flows validate: schema\] bad/);
     expect(r.code).toBe(1);
