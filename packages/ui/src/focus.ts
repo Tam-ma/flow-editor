@@ -21,6 +21,28 @@ export function useFocusBack(open: boolean, fallback: string): void {
   }, [open, fallback]);
 }
 
+/**
+ * Ends what is being typed in the inspector, so that it is written to the flow it was typed for.
+ * For before another flow takes its place, which may be a while after it was asked for. Half an
+ * id is no id: a box marked `data-until-left` is written only when the person leaves it.
+ */
+export function leaveField(): void {
+  const at = typing();
+  if (at && !at.hasAttribute("data-until-left")) at.blur();
+}
+
+/** Writes what is being typed in the inspector, and leaves the focus there: for a save. */
+export function writeField(): void {
+  const at = typing();
+  at?.blur();
+  at?.focus();
+}
+
+function typing(): HTMLElement | null {
+  const at = document.activeElement;
+  return at instanceof HTMLElement && at.closest(".inspector") ? at : null;
+}
+
 const FOCUSABLE = "button, input, select, textarea, a[href], [tabindex]";
 
 /** Tab goes round inside a dialog: from its last control to its first, and back. */
