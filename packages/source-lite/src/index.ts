@@ -8,7 +8,6 @@ import {
   locate,
   parseJson,
   positionAt,
-  registerPrecompiled,
   type SourceAdapter,
   styleOf,
   trackSource,
@@ -19,7 +18,6 @@ import {
 import { checkPack } from "./checks.ts";
 import { liteInfo } from "./contract.ts";
 import { liteEditor } from "./editor.ts";
-import { precompiled } from "./generated/validators.ts";
 import { selectWorkflow, toGraph, type WorkflowSelector } from "./graph.ts";
 import { parseLiteVersion } from "./semver.ts";
 import type { LitePack } from "./types.ts";
@@ -47,10 +45,6 @@ export {
 export * from "./semver.ts";
 export * from "./types.ts";
 export * from "./versions.ts";
-
-// The pinned pack schema, compiled ahead of time: the app's CSP forbids compiling code at run
-// time. A checkout's schema that differs is compiled on first use where that is allowed (Node).
-registerPrecompiled(precompiled);
 
 /**
  * Whether an issue is for workflow `index` to show: it is in it, or about the pack as a whole.

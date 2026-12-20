@@ -78,9 +78,9 @@ importers:
 
   packages/core:
     dependencies:
-      ajv:
-        specifier: 8.20.0
-        version: 8.20.0
+      '@cfworker/json-schema':
+        specifier: 4.1.9
+        version: 4.1.9
       jsonc-parser:
         specifier: 3.3.1
         version: 3.3.1
@@ -91,6 +91,9 @@ importers:
       '@types/semver':
         specifier: ^7.8.0
         version: 7.8.0
+      ajv:
+        specifier: 8.20.0
+        version: 8.20.0
 
   packages/source-desktop:
     dependencies:
@@ -240,6 +243,9 @@ packages:
     engines: {node: '>=14.21.3'}
     cpu: [x64]
     os: [win32]
+
+  '@cfworker/json-schema@4.1.9':
+    resolution: {integrity: sha512-H7IlKgkw7PsiKYpvVEPPZgQAv7kEKuobC4LWVdOW3REgcedGVx214jIwIOWlLSIrKl7497rUlr8upIZG5YqPRQ==}
 
   '@codemirror/commands@6.11.2':
     resolution: {integrity: sha512-NbH6Q9lmcXvf9s5/mMJIwL2Hjl2NEdsN/dDlezGnaFOQgNZ59dT7ndKUf21/PIjJacD/Ti2Ifi4TsBkO6WHvsg==}
@@ -1455,6 +1461,8 @@ snapshots:
 
   '@biomejs/cli-win32-x64@2.6.11':
     optional: true
+
+  '@cfworker/json-schema@4.1.9': {}
 
   '@codemirror/commands@6.11.2':
     dependencies:

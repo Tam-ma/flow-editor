@@ -241,7 +241,17 @@ export type IssueCode =
   | "unsupported-kind"
   | "needs-newer-engine"
   | "path-mismatch"
+  | "contract"
   | "format";
+
+/**
+ * A file of a source's contract (a definition schema, the action catalog) as the host found it
+ * in the checkout. One that is there but cannot be read is never taken for a missing one.
+ */
+export type ContractFile =
+  | { state: "present"; name: string; text: string }
+  | { state: "missing"; name: string }
+  | { state: "unreadable"; name: string; message: string };
 
 /** Everything a check may look at besides the document itself. */
 export interface ValidationContext {

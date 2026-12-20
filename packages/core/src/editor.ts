@@ -1,3 +1,4 @@
+import { floorOn } from "./floors.ts";
 import { pointerSegments } from "./locate.ts";
 import type {
   ActionCatalog,
@@ -9,6 +10,7 @@ import type {
   Issue,
   NodeKind,
 } from "./model.ts";
+import { inputFields } from "./schema.ts";
 
 /**
  * A place a route leaves a step from: the graph view draws one handle per slot, and dragging
@@ -121,8 +123,10 @@ export function defaultValue(schema: unknown, floor?: Floor): unknown {
     case "integer":
     case "number": {
       if (floor?.max !== undefined) return floor.max;
-      if (typeof s.minimum === "number") return s.minimum;
-      return floor?.min ?? 0;
+      // The number nearest to 0 that is in bounds.
+      const bound = (v: unknown, none: number) => (typeof v === "number" ? v : none);
+      const least = Math.max(bound(s.minimum, -Infinity), bound(floor?.min, -Infinity));
+      return Math.max(least, Math.min(0, bound(s.maximum, 0)));
     }
     case "boolean":
       return false;
@@ -138,16 +142,14 @@ export function defaultValue(schema: unknown, floor?: Floor): unknown {
 }
 
 export function floorOf(action: CatalogAction, param: string): Floor | undefined {
-  return action.floors.find((f) => f.param === param);
+  return floorOn(action.floors, param);
 }
 
 /** Parameters for a new step running `action`: each required input gets a value. */
 export function defaultParams(action: CatalogAction): Record<string, unknown> {
-  const inputs = obj(action.inputs) ?? {};
-  const props = obj(inputs.properties) ?? {};
-  const required = Array.isArray(inputs.required) ? (inputs.required as string[]) : [];
+  const { properties, required } = inputFields(action.inputs);
   const out: Record<string, unknown> = {};
-  for (const name of required) out[name] = defaultValue(props[name], floorOf(action, name));
+  for (const name of required) out[name] = defaultValue(properties[name], floorOf(action, name));
   return out;
 }
 

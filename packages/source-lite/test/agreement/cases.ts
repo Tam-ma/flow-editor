@@ -385,7 +385,8 @@ export const cases: AgreementCase[] = [
     change: (p) => {
       wf(p, "issue-to-pr").limits.max_loops = 256;
     },
-    editor: ["loosened-floor"],
+    // The bound, and the u8 the schema names as its format.
+    editor: ["loosened-floor", "schema"],
   },
   {
     name: "gate band above 1",

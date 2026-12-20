@@ -1,5 +1,16 @@
-import type { ActionCatalog, SourceAdapter, SourceId } from "@flow-editor/core";
-import { desktopAdapter, desktopCatalog } from "@flow-editor/source-desktop";
+import type { ActionCatalog, ContractFile, SourceAdapter, SourceId } from "@flow-editor/core";
+import { DESKTOP_CONTRACT_FILES, desktopContract } from "@flow-editor/source-desktop";
+
+/** What a source's definitions are checked against, as its checkout has it. */
+export interface SourceContract {
+  // biome-ignore lint/suspicious/noExplicitAny: each source has its own document type
+  adapter: SourceAdapter<any>;
+  catalog: ActionCatalog;
+  /** Names the bundled copies that stand in for files the checkout does not have. */
+  stubNote?: string;
+  /** The contract files in the checkout that cannot be used, and why. */
+  errors: { file: string; message: string }[];
+}
 
 export interface SourceDef {
   id: SourceId;
@@ -9,11 +20,10 @@ export interface SourceDef {
   /** Where its definitions live in the checkout, for the owner. */
   layout: string;
   available: boolean;
-  // biome-ignore lint/suspicious/noExplicitAny: each source has its own document type
-  adapter?: SourceAdapter<any>;
-  catalog?: ActionCatalog;
-  /** Shown while the source builds against a stub of its contract. */
-  stubNote?: string;
+  /** The contract files its checkout may have, by name. */
+  contractFiles: readonly string[];
+  /** The contract of a checkout, from those files as the host read them. */
+  contract?: (files: readonly ContractFile[]) => SourceContract;
 }
 
 export const SOURCES: readonly SourceDef[] = [
@@ -23,12 +33,8 @@ export const SOURCES: readonly SourceDef[] = [
     repo: "Tam-ma/tamma-desktop",
     layout: "crates/tamma-workflows/flows/<id>/<version>.json",
     available: true,
-    adapter: desktopAdapter,
-    catalog: desktopCatalog,
-    stubNote:
-      desktopCatalog.origin === "stub"
-        ? "Stub contract: the Desktop action catalog and the format-2 schema are stubs until tamma-desktop #962 publishes them."
-        : undefined,
+    contractFiles: Object.values(DESKTOP_CONTRACT_FILES),
+    contract: desktopContract,
   },
   {
     id: "lite",
@@ -36,6 +42,7 @@ export const SOURCES: readonly SourceDef[] = [
     repo: "Tam-ma/tamma-brain",
     layout: "crates/tamma-brain-core/packs/*/pack-*.json",
     available: false,
+    contractFiles: [],
   },
   {
     id: "brain",
@@ -43,5 +50,6 @@ export const SOURCES: readonly SourceDef[] = [
     repo: "Tam-ma/tamma",
     layout: "apps/tamma-elsa",
     available: false,
+    contractFiles: [],
   },
 ];

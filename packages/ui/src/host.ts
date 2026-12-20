@@ -1,4 +1,4 @@
-import type { SourceId } from "@flow-editor/core";
+import type { ContractFile, SourceId } from "@flow-editor/core";
 
 /** One version of a flow, as a file in the source's checkout. */
 export interface FlowVersionFile {
@@ -13,7 +13,7 @@ export interface FlowEntry {
 }
 
 export interface Settings {
-  /** Each source's checkout folder. */
+  /** Each source's checkout folder: its root, as the host names it. */
   checkouts: Partial<Record<SourceId, string>>;
 }
 
@@ -23,7 +23,8 @@ export interface ImportedFile {
 }
 
 /** Why a host call failed: the Tauri host's `flows::ErrorKind`, kebab-case. */
-export type HostErrorKind = "not-a-checkout" | "invalid" | "missing" | "exists" | "outside" | "io";
+export type HostErrorKind =
+  "not-a-checkout" | "checkout-changed" | "invalid" | "missing" | "exists" | "outside" | "io";
 
 export class HostError extends Error {
   constructor(
@@ -52,15 +53,22 @@ export interface Host {
   checkCheckout(source: SourceId, folder: string): Promise<string>;
   /** Makes the folder the source's checkout, if it is one; the settings as kept. */
   setCheckout(source: SourceId, folder: string): Promise<Settings>;
+  /** The source's contract files (its schemas and catalog, by fixed names), read-only. */
+  readContract(source: SourceId): Promise<ContractFile[]>;
   /** The flows of the source's checkout. */
   listFlows(source: SourceId): Promise<FlowEntry[]>;
   /** Where a flow version lives in the checkout (the file may not exist yet). */
   flowPath(source: SourceId, id: string, version: string): Promise<string>;
   /** A flow version's text exactly as stored (BOM and line endings included). */
   readFlow(source: SourceId, id: string, version: string): Promise<string>;
-  /** Writes a flow version's text byte for byte, creating its folder; returns its path. */
+  /**
+   * Writes a flow version's text byte for byte, creating its folder; returns its path.
+   * `checkout` is the root the flow was opened from: the host refuses the write when the
+   * source's checkout is another one now. The host still makes the path.
+   */
   writeFlow(
     source: SourceId,
+    checkout: string,
     id: string,
     version: string,
     text: string,

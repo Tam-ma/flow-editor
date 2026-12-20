@@ -1,5 +1,6 @@
 import {
   type ActionCatalog,
+  type ContractFile,
   type NodeKind,
   type SourceId,
   supportedKinds,
@@ -12,7 +13,7 @@ import { JsonView } from "./components/JsonView.tsx";
 import { type FlowListItem, Sidebar } from "./components/Sidebar.tsx";
 import { AddStepMenu, TopBar } from "./components/TopBar.tsx";
 import { type FlowEntry, failure, type Host, HostError, type Settings } from "./host.ts";
-import { SOURCES } from "./sources.ts";
+import { SOURCES, type SourceContract, type SourceDef } from "./sources.ts";
 import { EditorStore } from "./store.ts";
 import { useEditorState } from "./useStore.ts";
 
@@ -23,6 +24,8 @@ interface Session {
   flowId: string;
   version: string;
   path: string;
+  /** The checkout it was opened from: the only one it may be written to. */
+  checkout: string;
   // biome-ignore lint/suspicious/noExplicitAny: any source's document
   store: EditorStore<any>;
   /** The saves of this flow, one after another. */
@@ -30,7 +33,7 @@ interface Session {
 }
 
 interface Note {
-  kind: "ok" | "error";
+  kind: "ok" | "warn" | "error";
   text: string;
 }
 
@@ -61,18 +64,29 @@ function relativeTo(checkout: string | undefined, path: string): string {
   return path.slice(checkout.length).replace(/^[\\/]+/, "");
 }
 
-/** The engines a flow can be checked against: the baseline up to one past the current. */
+/** The most engines listed below the current one, besides the baseline and those that matter. */
+const OLDER_ENGINES = 20;
+
+/**
+ * The engines a flow can be checked against: the baseline up to one past the current. When that
+ * is a long way, only the latest of them, and the first few that added something.
+ */
 export function enginesOf(catalog: ActionCatalog): { version: number; note: string }[] {
   const e = catalog.engine;
   if (!e) return [];
-  const out = [];
-  for (let v = e.baseline; v <= e.current + 1; v++) {
-    out.push({
-      version: v,
-      note: v === e.current ? "current" : v > e.current ? "assumed" : "older",
-    });
+  const { baseline, current } = e;
+  const versions = new Set([baseline, current, current + 1]);
+  for (let i = 1; i <= OLDER_ENGINES && current - i > baseline; i++) versions.add(current - i);
+  const added = [...new Set(Object.values(e.features))].sort((a, b) => a - b);
+  for (const v of added.filter((v) => v > baseline && v < current).slice(0, OLDER_ENGINES)) {
+    versions.add(v);
   }
-  return out;
+  return [...versions]
+    .sort((a, b) => a - b)
+    .map((version) => ({
+      version,
+      note: version === current ? "current" : version > current ? "assumed" : "older",
+    }));
 }
 
 /** Whether an engine version runs a kind of step, by the catalog's engine table. */
@@ -81,6 +95,24 @@ export function kindRuns(catalog: ActionCatalog, kind: NodeKind, engine: number)
   if (!supported) return true;
   const since = catalog.engine?.features[`kind:${kind}`];
   return supported.has(kind) && since !== undefined && since <= engine;
+}
+
+/**
+ * The contract read from a checkout. When the host cannot read it, or reading it fails in any
+ * way, no file of it was read: never an exception, which would leave the contract before in use.
+ */
+async function contractOf(host: Host, source: SourceDef): Promise<SourceContract | null> {
+  try {
+    return source.contract?.(await host.readContract(source.id)) ?? null;
+  } catch (e) {
+    // No checkout to read: listing its flows says so.
+    if (e instanceof HostError && e.kind === "not-a-checkout") return null;
+    const message = failure(e);
+    const files = source.contractFiles.map(
+      (name): ContractFile => ({ state: "unreadable", name, message }),
+    );
+    return source.contract?.(files) ?? null;
+  }
 }
 
 const isEditable = (t: EventTarget | null) => {
@@ -111,7 +143,9 @@ export function App(props: {
   const { host, onReady } = props;
   const [sourceId] = useState<SourceId>("desktop");
   const source = SOURCES.find((s) => s.id === sourceId) ?? SOURCES[0]!;
-  const catalog = source.catalog!;
+  /** What the checkout's definitions are checked against; null until it has been read. */
+  const [contract, setContract] = useState<SourceContract | null>(null);
+  const catalog = useMemo(() => (contract ?? source.contract!([])).catalog, [contract, source]);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [entries, setEntries] = useState<FlowEntry[]>([]);
   const [titles, setTitles] = useState<Record<string, string>>({});
@@ -122,25 +156,37 @@ export function App(props: {
   const [, bump] = useState(0);
   const [tab, setTab] = useState<Tab>(props.initialTab ?? "graph");
   const engines = enginesOf(catalog);
-  const [engine, setEngine] = useState<number>(catalog.engine?.current ?? 1);
+  /** The engine chosen to check against; the catalog's current one until then. */
+  const [chosen, setChosen] = useState<number | null>(null);
+  const engine = engines.some((e) => e.version === chosen)
+    ? (chosen as number)
+    : (catalog.engine?.current ?? 1);
   const [note, setNote] = useState<Note | null>(null);
   const [dupOpen, setDupOpen] = useState(false);
   const [question, setQuestion] = useState<Question | null>(null);
   const checkout = settings?.checkouts[sourceId];
-  const open = openPath ? (sessions.current.get(openPath) ?? null) : null;
+  /**
+   * While the checkout is being changed: nothing can be edited, opened or saved from before the
+   * unsaved changes are counted, and no flow is shown once the host is asked to switch (`to`).
+   */
+  const [switching, setSwitching] = useState<{ to?: string } | null>(null);
+  const locked = useRef(false);
+  const open = openPath && !switching?.to ? (sessions.current.get(openPath) ?? null) : null;
   const store = open?.store ?? null;
   /** Bumped when the checkout changes: answers asked for before then are dropped. */
   const epoch = useRef(0);
   /** Bumped by each open: an open overtaken by a later one is dropped. */
   const openSeq = useRef(0);
+  /** Bumped by each reading of the checkout: one overtaken by a later one is dropped. */
+  const refreshSeq = useRef(0);
 
   const knownFlows = useMemo(
     () => new Map(entries.map((e) => [e.id, e.versions.map((v) => v.version)])),
     [entries],
   );
   // What a store made now is checked against: read when it is made, not when it was asked for.
-  const context = useRef({ engine, knownFlows, checkout });
-  context.current = { engine, knownFlows, checkout };
+  const context = useRef({ engine, knownFlows, checkout, contract });
+  context.current = { engine, knownFlows, checkout, contract };
 
   const error = useCallback((text: string) => setNote({ kind: "error", text }), []);
 
@@ -160,14 +206,23 @@ export function App(props: {
 
   const refresh = useCallback(async () => {
     const at = epoch.current;
+    const seq = ++refreshSeq.current;
+    const live = () => at === epoch.current && seq === refreshSeq.current;
     if (!checkout) {
       setEntries([]);
       return;
     }
     setLoading(true);
+    // Set together with the list: no flow opens before its contract is known.
+    const reading = contractOf(host, source);
+    const adopt = async () => {
+      const c = await reading;
+      if (c && live()) setContract(c);
+    };
     try {
       const list = await host.listFlows(sourceId);
-      if (at !== epoch.current) return;
+      await adopt();
+      if (!live()) return;
       setEntries(list);
       const t: Record<string, string> = {};
       await Promise.all(
@@ -181,13 +236,14 @@ export function App(props: {
           }
         }),
       );
-      if (at === epoch.current) setTitles(t);
+      if (live()) setTitles(t);
     } catch (e) {
-      if (at === epoch.current) error(`Could not list flows: ${failure(e)}`);
+      await adopt();
+      if (live()) error(`Could not list flows: ${failure(e)}`);
     } finally {
-      if (at === epoch.current) setLoading(false);
+      if (live()) setLoading(false);
     }
-  }, [host, sourceId, checkout, error]);
+  }, [host, source, sourceId, checkout, error]);
 
   useEffect(() => {
     host.loadSettings().then(setSettings, (e) => error(`Could not load settings: ${failure(e)}`));
@@ -208,25 +264,33 @@ export function App(props: {
   }, [knownFlows]);
 
   useEffect(() => {
+    if (!contract) return;
+    for (const s of sessions.current.values()) {
+      s.store.setContract(contract.adapter, contract.catalog);
+    }
+  }, [contract]);
+
+  useEffect(() => {
     for (const s of sessions.current.values()) s.store.setEngine(engine);
   }, [engine]);
 
-  const newStore = useCallback(
-    (path: string) => {
-      const c = context.current;
-      return new EditorStore({
-        adapter: source.adapter!,
-        catalog,
-        knownFlows: c.knownFlows,
-        engine: c.engine,
-        file: relativeTo(c.checkout, path),
-      });
-    },
-    [source, catalog],
-  );
+  /** A store for a file, checked against what is known now; null before the contract is read. */
+  const newStore = useCallback((path: string) => {
+    const c = context.current;
+    if (!c.contract) return null;
+    return new EditorStore({
+      adapter: c.contract.adapter,
+      catalog: c.contract.catalog,
+      knownFlows: c.knownFlows,
+      engine: c.engine,
+      file: relativeTo(c.checkout, path),
+    });
+  }, []);
 
   const openVersion = useCallback(
     async (flowId: string, version: string, path: string) => {
+      const from = context.current.checkout;
+      if (locked.current || !from) return;
       const seq = ++openSeq.current;
       const at = epoch.current;
       if (sessions.current.has(path)) {
@@ -249,8 +313,16 @@ export function App(props: {
       if (seq !== openSeq.current || at !== epoch.current) return;
       if (!sessions.current.has(path)) {
         const st = newStore(path);
+        if (!st) return;
         st.open({ path, text });
-        sessions.current.set(path, { flowId, version, path, store: st, saving: Promise.resolve() });
+        sessions.current.set(path, {
+          flowId,
+          version,
+          path,
+          checkout: from,
+          store: st,
+          saving: Promise.resolve(),
+        });
       }
       setOpenPath(path);
     },
@@ -304,7 +376,7 @@ export function App(props: {
       const mode = moved || state.isNew ? "create" : "replace";
       let written: string;
       try {
-        written = await host.writeFlow(sourceId, to.id, to.version, point.bytes, mode);
+        written = await host.writeFlow(sourceId, s.checkout, to.id, to.version, point.bytes, mode);
       } catch (e) {
         if (at === epoch.current) error(`Not saved: ${failure(e)}`);
         return;
@@ -321,13 +393,18 @@ export function App(props: {
         s.store.setFile(relativeTo(context.current.checkout, written));
         setOpenPath((p) => (p === before.path ? written : p));
       }
-      setNote({
-        kind: "ok",
-        text:
-          moved && !state.isNew
-            ? `Saved ${to.id} ${to.version} as a new file; ${before.id} ${before.version} is unchanged`
-            : `Saved ${to.id} ${to.version}`,
-      });
+      const what =
+        moved && !state.isNew
+          ? `Saved ${to.id} ${to.version} as a new file; ${before.id} ${before.version} is unchanged`
+          : `Saved ${to.id} ${to.version}`;
+      setNote(
+        context.current.contract?.errors.length
+          ? {
+              kind: "warn",
+              text: `${what}, not checked: this checkout's contract cannot be used`,
+            }
+          : { kind: "ok", text: what },
+      );
       if (moved || state.isNew) setListTick((n) => n + 1);
     },
     [host, sourceId, error],
@@ -335,7 +412,7 @@ export function App(props: {
 
   const save = useCallback(() => {
     const s = open;
-    if (!s) return Promise.resolve();
+    if (!s || locked.current) return Promise.resolve();
     s.saving = s.saving.then(() => saveNow(s));
     return s.saving;
   }, [open, saveNow]);
@@ -351,19 +428,25 @@ export function App(props: {
       if (entries.some((e) => e.id === id && e.versions.some((v) => v.version === version))) {
         return `${id} ${version} is already in the checkout: give it another id or version first`;
       }
+      const at = epoch.current;
+      const busy = `${label}: the checkout is being changed, so nothing was opened`;
+      if (locked.current) return busy;
       let path: string;
       try {
         path = await host.flowPath(sourceId, id, version);
       } catch (e) {
         return `${label}: ${failure(e)}`;
       }
+      if (locked.current || at !== epoch.current) return busy;
       if (sessions.current.has(path)) return `${id} ${version} is already open`;
       const st = newStore(path);
+      if (!st) return `${label}: the checkout's schema and catalog have not been read yet`;
       st.open({ path, text, isNew: true });
       sessions.current.set(path, {
         flowId: id,
         version,
         path,
+        checkout,
         store: st,
         saving: Promise.resolve(),
       });
@@ -401,7 +484,47 @@ export function App(props: {
     }
   }, [open, host, error]);
 
+  /** Switches to the folder at `root` while nothing can change; whether it did. */
+  const switchTo = useCallback(
+    async (folder: string, root: string) => {
+      // A save under way belongs to this checkout: it ends first, and may leave nothing unsaved.
+      await Promise.all([...sessions.current.values()].map((s) => s.saving));
+      const dirty = [...sessions.current.values()].filter((s) => s.store.getState().dirty);
+      if (dirty.length) {
+        const names = dirty.map((s) => `${s.flowId} ${s.version}`).join(", ");
+        const yes = await ask({
+          title: "Drop unsaved changes?",
+          body: `${names} ${dirty.length === 1 ? "has" : "have"} unsaved changes. Switching to ${root} drops them.`,
+          yes: "Drop them",
+          no: "Keep them",
+        });
+        if (!yes) return;
+      }
+      setSwitching({ to: root });
+      let next: Settings;
+      try {
+        next = await host.setCheckout(sourceId, folder);
+      } catch (e) {
+        error(`Not switched: ${failure(e)}`);
+        return;
+      }
+      epoch.current++;
+      openSeq.current++;
+      sessions.current.clear();
+      setOpenPath(null);
+      setEntries([]);
+      setTitles({});
+      setContract(null);
+      setChosen(null);
+      setSettings(next);
+      setListTick((n) => n + 1);
+      setNote({ kind: "ok", text: `Checkout: ${root}` });
+    },
+    [host, sourceId, ask, error],
+  );
+
   const changeCheckout = useCallback(async () => {
+    if (locked.current) return;
     let folder: string | null;
     try {
       folder = await host.pickFolder();
@@ -418,39 +541,21 @@ export function App(props: {
       error(`Not switched: ${failure(e)}`);
       return;
     }
-    const dirty = [...sessions.current.values()].filter((s) => s.store.getState().dirty);
-    if (dirty.length) {
-      const names = dirty.map((s) => `${s.flowId} ${s.version}`).join(", ");
-      const yes = await ask({
-        title: "Drop unsaved changes?",
-        body: `${names} ${dirty.length === 1 ? "has" : "have"} unsaved changes. Switching to ${root} drops them.`,
-        yes: "Drop them",
-        no: "Keep them",
-      });
-      if (!yes) return;
-    }
-    let next: Settings;
+    if (locked.current) return;
+    locked.current = true;
+    setSwitching({});
     try {
-      next = await host.setCheckout(sourceId, folder);
-    } catch (e) {
-      error(`Not switched: ${failure(e)}`);
-      return;
+      await switchTo(folder, root);
+    } finally {
+      locked.current = false;
+      setSwitching(null);
     }
-    epoch.current++;
-    openSeq.current++;
-    sessions.current.clear();
-    setOpenPath(null);
-    setEntries([]);
-    setTitles({});
-    setSettings(next);
-    setListTick((n) => n + 1);
-    setNote({ kind: "ok", text: `Checkout: ${root}` });
-  }, [host, sourceId, ask, error]);
+  }, [host, sourceId, switchTo, error]);
 
   // Keyboard: undo, redo, save, delete the selected step.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!store) return;
+      if (!store || locked.current) return;
       const mod = e.metaKey || e.ctrlKey;
       const key = e.key.toLowerCase();
       if (mod && key === "z") {
@@ -524,6 +629,7 @@ export function App(props: {
   return (
     <div className="app" data-host={host.kind}>
       <Sidebar
+        inert={!!switching}
         sources={SOURCES}
         active={sourceId}
         checkout={checkout}
@@ -534,7 +640,7 @@ export function App(props: {
         onOpen={openFlow}
         store={store}
       />
-      <div className="main">
+      <div className="main" inert={!!switching}>
         <TopBar
           store={store}
           versions={entry?.versions.map((v) => v.version) ?? []}
@@ -548,15 +654,35 @@ export function App(props: {
           onImport={() => void doImport()}
           onExport={() => void doExport()}
           onDuplicate={() => setDupOpen(true)}
-          canImport={!!checkout}
+          canImport={!!checkout && !switching}
           engines={engines}
           engine={engine}
-          onEngine={setEngine}
+          onEngine={setChosen}
         />
-        {source.stubNote ? (
+        {contract?.errors.length ? (
+          <div className="banner contract-error" role="alert" data-testid="contract-error">
+            <strong>Contract error</strong>
+            <span>
+              {contract.errors.map((e) => (
+                <span key={e.file} className="contract-file">
+                  <code>{e.file}</code> in this checkout cannot be used: {e.message}
+                </span>
+              ))}
+              <span className="contract-file">
+                Until it is fixed, flows are checked against the editor's own copy of{" "}
+                {contract.errors.length === 1 ? "that file" : "those files"}. Desktop may refuse
+                what passes here.
+              </span>
+            </span>
+            <button type="button" onClick={() => setListTick((n) => n + 1)} disabled={loading}>
+              Read again
+            </button>
+          </div>
+        ) : null}
+        {contract?.stubNote ? (
           <div className="banner stub" role="note" data-testid="stub-banner">
             <strong>Stub contract</strong>
-            <span>{source.stubNote.replace(/^Stub contract: /, "")}</span>
+            <span>{contract.stubNote}</span>
           </div>
         ) : null}
         {target?.moved ? (
@@ -585,6 +711,10 @@ export function App(props: {
           <div className="center">
             {store ? (
               <Center store={store} tab={tab} setTab={setTab} kinds={kinds} catalog={catalog} />
+            ) : switching?.to ? (
+              <div className="center-empty" role="status" data-testid="switching">
+                <p className="muted">Switching to {switching.to}…</p>
+              </div>
             ) : (
               <div className="center-empty">
                 <div className="empty-card">
@@ -657,7 +787,7 @@ function Center(props: {
   tab: Tab;
   setTab: (t: Tab) => void;
   kinds: NodeKind[];
-  catalog: NonNullable<(typeof SOURCES)[number]["catalog"]>;
+  catalog: ActionCatalog;
 }) {
   const { store, tab, setTab } = props;
   const state = useEditorState(store);

@@ -7,11 +7,12 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "ajv": "8.20.0",
+    "@cfworker/json-schema": "4.1.9",
     "jsonc-parser": "3.3.1",
     "semver": "^7.8.6"
   },
   "devDependencies": {
-    "@types/semver": "^7.8.0"
+    "@types/semver": "^7.8.0",
+    "ajv": "8.20.0"
   }
 }

@@ -16,16 +16,21 @@ const fixture = (name: string) =>
 const discover = fixture("project.repos.discover/1.0.0.json");
 const sample = fixture("project.review.sample/1.2.0.json");
 
-function setup(text = discover, select: string | null = null, engine?: number) {
+function setup(
+  text = discover,
+  select: string | null = null,
+  engine?: number,
+  catalog = desktopCatalog,
+) {
   const store = new EditorStore({
     adapter: desktopAdapter,
-    catalog: desktopCatalog,
+    catalog,
     knownFlows: new Map([["project.repos.discover", ["1.0.0"]]]),
     ...(engine ? { engine } : {}),
   });
   store.open({ path: "/c/x.json", text });
   if (select) store.select(select);
-  render(<Inspector store={store} catalog={desktopCatalog} flowIds={["project.repos.discover"]} />);
+  render(<Inspector store={store} catalog={catalog} flowIds={["project.repos.discover"]} />);
   const doc = () => store.getState().doc as DesktopDoc;
   const stage = (id: string) =>
     doc().stages.find((s) => s.stage_id === id) as unknown as Record<string, unknown> & {
@@ -50,6 +55,32 @@ describe("the step inspector", () => {
     expect(screen.getByLabelText("descend_into_repos")).toHaveProperty("type", "checkbox");
     expect(screen.getByLabelText("skip_case").tagName).toBe("SELECT");
     expect(screen.getByLabelText("roots").tagName).toBe("TEXTAREA");
+  });
+
+  it("finds inputs behind local references, and starts them from values they take", () => {
+    const catalog = structuredClone(desktopCatalog);
+    const find = catalog.actions[0]!;
+    const { properties, required } = find.inputs as Record<string, unknown>;
+    find.inputs = {
+      $ref: "#/$defs/Find",
+      $defs: {
+        Depth: { type: "integer", minimum: 0 },
+        Find: {
+          type: "object",
+          additionalProperties: false,
+          required,
+          properties: { ...(properties as object), max_depth: { $ref: "#/$defs/Depth" } },
+        },
+      },
+    };
+    const { stage } = setup(discover, "find", undefined, catalog);
+    expect(screen.queryByText(/not an input of/)).toBeNull();
+    expect(screen.getByLabelText("max_depth")).toHaveProperty("type", "number");
+    expect(screen.getByLabelText("roots").tagName).toBe("TEXTAREA");
+    fireEvent.change(screen.getByLabelText("Action"), { target: { value: "repos.record" } });
+    fireEvent.change(screen.getByLabelText("Action"), { target: { value: "repos.find" } });
+    expect(stage("find").params.max_depth).toBe(6);
+    expect(stage("find").params.roots).toEqual([]);
   });
 
   it("shows each value with its floor's ceiling", () => {

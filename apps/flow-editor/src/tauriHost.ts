@@ -1,4 +1,4 @@
-import type { SourceId } from "@flow-editor/core";
+import type { ContractFile, SourceId } from "@flow-editor/core";
 import {
   type FlowEntry,
   type Host,
@@ -44,6 +44,10 @@ export class TauriHost implements Host {
     return settingsOf(await call<Partial<Settings> | null>("set_checkout", { source, folder }));
   }
 
+  readContract(source: SourceId): Promise<ContractFile[]> {
+    return call("read_contract", { source });
+  }
+
   listFlows(source: SourceId): Promise<FlowEntry[]> {
     return call("list_flows", { source });
   }
@@ -58,12 +62,13 @@ export class TauriHost implements Host {
 
   writeFlow(
     source: SourceId,
+    checkout: string,
     id: string,
     version: string,
     text: string,
     mode: WriteMode,
   ): Promise<string> {
-    return call("write_flow", { source, id, version, text, mode });
+    return call("write_flow", { source, checkout, id, version, text, mode });
   }
 
   pickFolder(): Promise<string | null> {

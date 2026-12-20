@@ -3,6 +3,7 @@ import {
   actionOf,
   defaultParams,
   type FlowGraph,
+  inputFields,
   issueNodeId,
   type LocatedIssue,
   requiredEngine,
@@ -472,9 +473,11 @@ function StepFieldEditor(
               const next = actionOf(catalog, e.target.value);
               if (!next) return;
               const old = obj(step.params) ?? {};
-              const props2 = obj(obj(next.inputs)?.properties) ?? {};
+              const takes = inputFields(next.inputs).properties;
               const params = { ...defaultParams(next) };
-              for (const [k, v] of Object.entries(old)) if (k in props2) params[k] = v;
+              for (const [k, v] of Object.entries(old)) {
+                if (Object.hasOwn(takes, k)) params[k] = v;
+              }
               store.edit((d, ed) =>
                 ed.setStepField(
                   ed.setStepField(d, id, ["action"], next.id),

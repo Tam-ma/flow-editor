@@ -136,6 +136,8 @@ pub enum ErrorKind {
     Missing,
     /// Creating a file that already exists.
     Exists,
+    /// The source's checkout is no longer the one the page means.
+    CheckoutChanged,
     /// The path leads outside the checkout (a symlink or junction).
     Outside,
     /// Any other file error.
@@ -251,8 +253,7 @@ fn inside(root: &Path, path: &Path) -> Result<PathBuf, HostError> {
     }
 }
 
-/// The folder of a flow's versions, walked down from the root one folder at a time: each one
-/// must resolve inside the root, and a missing one is created (inside it) when `create`.
+/// The folder of a flow's versions ([`folder_inside`]).
 fn flow_folder(source: &str, root: &Path, id: &str, create: bool) -> Result<PathBuf, HostError> {
     let flows = flows_dir(source, Path::new("")).ok_or_else(|| {
         HostError::new(
@@ -260,11 +261,14 @@ fn flow_folder(source: &str, root: &Path, id: &str, create: bool) -> Result<Path
             format!("the {source} source has no flows folder yet"),
         )
     })?;
+    folder_inside(root, &flows.join(id), create)
+}
+
+/// A folder under the root, walked down one folder at a time: each one must resolve inside the
+/// root, and a missing one is created (inside it) when `create`.
+fn folder_inside(root: &Path, folder: &Path, create: bool) -> Result<PathBuf, HostError> {
     let mut dir = root.to_path_buf();
-    for seg in flows
-        .iter()
-        .chain(std::iter::once(std::ffi::OsStr::new(id)))
-    {
+    for seg in folder {
         let next = dir.join(seg);
         match fs::symlink_metadata(&next) {
             Ok(_) => {}
@@ -292,6 +296,90 @@ pub fn read_flow(source: &str, root: &Path, id: &str, version: &str) -> Result<S
     fs::symlink_metadata(&file).map_err(|e| io_error(e, &file))?;
     let real = inside(&root, &file)?;
     fs::read_to_string(&real).map_err(|e| io_error(e, &file))
+}
+
+/// The contract files a source publishes in its flows folder: its definition schemas and its
+/// action catalog. The page cannot ask for any other name.
+fn contract_files(source: &str) -> &'static [&'static str] {
+    match source {
+        "desktop" => &[
+            "shared-flow.schema.json",
+            "flow-definition.v2.schema.json",
+            "flow-catalog.v1.json",
+        ],
+        _ => &[],
+    }
+}
+
+/// A contract file as found in the checkout. One that is there but cannot be read is never
+/// reported as missing: the page would then quietly use its own copy.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "kebab-case")]
+pub enum ContractFile {
+    Present { name: String, text: String },
+    Missing { name: String },
+    Unreadable { name: String, message: String },
+}
+
+/// The source's contract files, read-only, confined to the checkout as [`read_flow`] is.
+pub fn read_contract(source: &str, root: &Path) -> Result<Vec<ContractFile>, HostError> {
+    let flows = flows_dir(source, Path::new("")).ok_or_else(|| {
+        HostError::new(
+            ErrorKind::NotACheckout,
+            format!("the {source} source has no flows folder yet"),
+        )
+    })?;
+    let root = fs::canonicalize(root).map_err(|e| io_error(e, root))?;
+    Ok(contract_files(source)
+        .iter()
+        .map(|&name| {
+            let name = name.to_owned();
+            match read_if_there(&root, &flows.join(&name)) {
+                Ok(Some(text)) => ContractFile::Present { name, text },
+                Ok(None) => ContractFile::Missing { name },
+                Err(e) => ContractFile::Unreadable {
+                    name,
+                    message: e.message,
+                },
+            }
+        })
+        .collect())
+}
+
+/// A file under the root (`path` is relative to it), or `None` when it, or a folder on the way
+/// to it, does not exist. A link that leads nowhere does exist, and is an error.
+fn read_if_there(root: &Path, path: &Path) -> Result<Option<String>, HostError> {
+    let mut at = root.to_path_buf();
+    for seg in path {
+        let next = at.join(seg);
+        match fs::symlink_metadata(&next) {
+            Ok(_) => at = inside(root, &next)?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(io_error(e, &next)),
+        }
+    }
+    read_small(&at, path).map(Some)
+}
+
+/// The most a contract file may hold. Desktop's are a few kilobytes.
+const CONTRACT_LIMIT: u64 = 4 * 1024 * 1024;
+
+/// The text of a regular file of at most [`CONTRACT_LIMIT`]. Anything else (a folder, a pipe, a
+/// device) is refused before it is opened: opening or reading one may never end.
+fn read_small(file: &Path, name: &Path) -> Result<String, HostError> {
+    use std::io::Read;
+    let refuse = |why: &str| HostError::new(ErrorKind::Io, format!("{} {why}", name.display()));
+    if !fs::metadata(file).map_err(|e| io_error(e, file))?.is_file() {
+        return Err(refuse("is not a file"));
+    }
+    let mut bytes = vec![];
+    fs::File::open(file)
+        .and_then(|f| f.take(CONTRACT_LIMIT + 1).read_to_end(&mut bytes))
+        .map_err(|e| io_error(e, file))?;
+    if bytes.len() as u64 > CONTRACT_LIMIT {
+        return Err(refuse("is larger than 4 MiB"));
+    }
+    String::from_utf8(bytes).map_err(|_| refuse("is not UTF-8 text"))
 }
 
 /// How a write treats a file that is already there.
@@ -617,6 +705,150 @@ mod tests {
         fs::create_dir_all(flows_of(&root).join("project.x").join("2.0.0.json")).unwrap();
         let e = read_flow("desktop", &root, "project.x", "2.0.0").unwrap_err();
         assert_eq!(e.kind, ErrorKind::Io);
+    }
+
+    fn contract(root: &Path) -> Vec<ContractFile> {
+        read_contract("desktop", root).unwrap()
+    }
+
+    fn missing(name: &str) -> ContractFile {
+        ContractFile::Missing { name: name.into() }
+    }
+
+    #[test]
+    fn reads_the_contract_files_by_their_fixed_names() {
+        let t = TempDir::new();
+        let root = open_checkout("desktop", &checkout(&t)).unwrap();
+        let none = [
+            missing("shared-flow.schema.json"),
+            missing("flow-definition.v2.schema.json"),
+            missing("flow-catalog.v1.json"),
+        ];
+        // No flows folder at all, then one with other files in it.
+        assert_eq!(contract(&root), none);
+        put(&flows_of(&root).join("notes.json"), "{}");
+        assert_eq!(contract(&root), none);
+
+        let text = "\u{feff}{\r\n}\r\n";
+        put(&flows_of(&root).join("flow-catalog.v1.json"), text);
+        let files = contract(&root);
+        assert_eq!(files[..2], none[..2]);
+        assert_eq!(
+            files[2],
+            ContractFile::Present {
+                name: "flow-catalog.v1.json".into(),
+                text: text.into()
+            }
+        );
+        assert_eq!(
+            read_contract("lite", &root).unwrap_err().kind,
+            ErrorKind::NotACheckout
+        );
+    }
+
+    #[test]
+    fn tells_an_unreadable_contract_file_from_a_missing_one() {
+        let t = TempDir::new();
+        let root = open_checkout("desktop", &checkout(&t)).unwrap();
+        // A folder where a file should be, and a file that is not UTF-8.
+        fs::create_dir_all(flows_of(&root).join("shared-flow.schema.json")).unwrap();
+        fs::write(flows_of(&root).join("flow-catalog.v1.json"), [0xff, 0xfe]).unwrap();
+        let files = contract(&root);
+        assert!(matches!(&files[0], ContractFile::Unreadable { .. }));
+        assert_eq!(files[1], missing("flow-definition.v2.schema.json"));
+        assert!(matches!(&files[2], ContractFile::Unreadable { .. }));
+        let json = serde_json::to_value(&files).unwrap();
+        assert_eq!(json[0]["state"], "unreadable");
+        assert_eq!(
+            json[1],
+            serde_json::json!({ "state": "missing", "name": "flow-definition.v2.schema.json" })
+        );
+        assert_eq!(json[2]["name"], "flow-catalog.v1.json");
+        assert!(json[2]["message"].is_string());
+    }
+
+    #[test]
+    fn refuses_contract_files_that_are_too_big_or_not_files() {
+        let t = TempDir::new();
+        let root = open_checkout("desktop", &checkout(&t)).unwrap();
+        fs::create_dir_all(flows_of(&root).join("shared-flow.schema.json")).unwrap();
+        let limit = usize::try_from(CONTRACT_LIMIT).unwrap();
+        put(
+            &flows_of(&root).join("flow-definition.v2.schema.json"),
+            &" ".repeat(limit),
+        );
+        put(
+            &flows_of(&root).join("flow-catalog.v1.json"),
+            &" ".repeat(limit + 1),
+        );
+        let files = contract(&root);
+        let ContractFile::Unreadable { message, .. } = &files[0] else {
+            panic!("a folder was read");
+        };
+        assert!(message.contains("not a file"), "{message}");
+        assert!(matches!(&files[1], ContractFile::Present { text, .. } if text.len() == limit));
+        let ContractFile::Unreadable { message, .. } = &files[2] else {
+            panic!("a file over the limit was read");
+        };
+        assert!(message.contains("larger than 4 MiB"), "{message}");
+    }
+
+    /// Reading a pipe would wait for ever.
+    #[cfg(unix)]
+    #[test]
+    fn refuses_a_contract_file_that_is_a_pipe() {
+        let t = TempDir::new();
+        let root = open_checkout("desktop", &checkout(&t)).unwrap();
+        fs::create_dir_all(flows_of(&root)).unwrap();
+        let made = std::process::Command::new("mkfifo")
+            .arg(flows_of(&root).join("flow-catalog.v1.json"))
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let (send, receive) = std::sync::mpsc::channel();
+        std::thread::spawn(move || send.send(contract(&root)));
+        let files = receive
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("reading the pipe hangs");
+        assert!(
+            matches!(&files[2], ContractFile::Unreadable { message, .. } if message.contains("not a file")),
+            "{files:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_contract_files_that_link_out_of_the_checkout() {
+        use std::os::unix::fs::symlink;
+        let t = TempDir::new();
+        let root = open_checkout("desktop", &checkout(&t)).unwrap();
+        let outside = t.0.join("outside");
+        put(&outside.join("flow-catalog.v1.json"), "secret");
+        fs::create_dir_all(flows_of(&root)).unwrap();
+        symlink(
+            outside.join("flow-catalog.v1.json"),
+            flows_of(&root).join("flow-catalog.v1.json"),
+        )
+        .unwrap();
+        symlink(
+            root.join("nowhere.json"),
+            flows_of(&root).join("shared-flow.schema.json"),
+        )
+        .unwrap();
+        let files = contract(&root);
+        let ContractFile::Unreadable { message, .. } = &files[2] else {
+            panic!("{files:?}");
+        };
+        assert!(message.contains("outside the checkout"), "{message}");
+        // A link to nothing is there, and broken.
+        assert!(matches!(&files[0], ContractFile::Unreadable { .. }));
+
+        // The flows folder itself links out.
+        fs::remove_dir_all(flows_of(&root)).unwrap();
+        symlink(&outside, flows_of(&root)).unwrap();
+        for f in contract(&root) {
+            assert!(matches!(&f, ContractFile::Unreadable { .. }), "{f:?}");
+        }
     }
 
     #[cfg(unix)]

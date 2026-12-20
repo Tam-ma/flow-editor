@@ -122,7 +122,7 @@ confirmed on 2026-12-20 (facts from #947, and rulings for #962 and #963):
 - **Versions** are semver strings; no integer version ever ships. **`requires.engine`** is `">=N"`
   where N is the integer `ENGINE_API_VERSION` (1 for #947).
 - `contract/shared-flow.schema.v1.json`: format 1 copied verbatim from #947 at `319d1d797` (a test
-  fixture; the app reads the checkout's own schema).
+  fixture; the app reads the checkout's own schema when it has one).
 - `contract/flow-definition.v2.stub.schema.json`: a **stub** of #962's format 2 (defined in #962
   W0; each step kind lands in the wave that needs it: `when` W2, loops W3, `call` W5,
   `wait`/`gate` W6). Marked by `"format": 2`; keeps `stages`, `stage_id` and `params`. Field names
@@ -135,12 +135,50 @@ confirmed on 2026-12-20 (facts from #947, and rulings for #962 and #963):
   (`unsupported-kind`) and the editor does not offer it. Desktop lists no `parallel`/`join`: no
   local flow needs them.
 
-When #962 W0 lands, the app reads `crates/tamma-workflows/flows/flow-catalog.v1.json` and the
-format-2 schema from the configured checkout (no copy to drift; CI there fails a stale one), and
-the stubs remain only as test fixtures. The app shows a banner while a source runs on a stub.
-The app's CSP forbids compiling code at run time, and its validators are compiled ahead of time
-(`pnpm gen:validators`): a schema read from the checkout then has to be checked by the Rust host,
-or compiled when the app is built against the checkout's pinned contract.
+**The checkout's contract.** The app reads these files from `crates/tamma-workflows/flows/` in the
+configured checkout, by fixed name, confined to it like a definition:
+
+| File | What |
+| --- | --- |
+| `shared-flow.schema.json` | the format-1 schema (#947) |
+| `flow-definition.v2.schema.json` | the format-2 schema (#962 W0) |
+| `flow-catalog.v1.json` | the action catalog (#962 W0) |
+
+Desktop confirmed the names, and what the catalog holds: `source`, `version`, `actions`,
+`flowFloors` and `engine`, with any other field ignored. Every engine value is an integer. An action
+has `id`, `title`, `level`, `mutating`, `inputs`, `outcomes`, `roles` and
+`floors: [{param, max|min}]`; the editor does without `roles`, which the stub lacks.
+
+- A file the checkout does not have is replaced by the bundled copy, and the stub banner names
+  exactly those.
+- A file that is there but cannot be read, parsed or used (a broken schema, a catalog without what
+  the editor needs, a link out of the checkout) is an error: a banner says why, and every flow
+  carries a `contract` error. The bundled copy only keeps the views working; it never replaces
+  the file silently. Saving still works then, and says the flow was saved but not checked.
+- The host reads a contract file only when it is a regular file of at most 4 MiB.
+- Each floor in a catalog needs a bound, and bounds that allow something. Desktop's code keeps three
+  ceilings on `repos.find` (`max_depth` 6, `max_entries` 50000, `deadline_ms` 10000). A catalog may
+  tighten them; one that is looser, or leaves one out, cannot be used.
+- Schemas are interpreted, not compiled, so the strict CSP stays: draft 2020-12, or draft-07 when
+  `$schema` says so. `$ref` works inside one file.
+- A schema that would check less than it says cannot be used: a value its draft's metaschema does
+  not allow, an unknown or misspelled keyword, a keyword of another draft, a `format` the interpreter
+  cannot check, `$dynamicRef`, or a reference that leads back to itself without
+  looking at any part of the value. Annotations are fine: `title`, `description`, `default`,
+  `examples`, `$comment` and the like, and any `x-` keyword.
+- Rust's schema generator writes number formats. The integer ones (`int8` to `int64`, `uint8` to
+  `uint64`, `int` and `uint`) are checked as ranges; `float` and `double` are any number. JSON
+  numbers are read as doubles, so above 2^53 a value next to a bound may pass as the bound.
+- Tests hold the interpreter to Ajv's issues. Three differences are kept on purpose: `multipleOf` is
+  decimal, so 0.3 is a multiple of 0.1; in draft-07 whatever stands beside a `$ref` is ignored, as
+  that draft says; and `unevaluatedItems` lets through only the items `contains` matched, as
+  2020-12 says. Formats are checked, which Ajv does only with a plugin.
+- A parameter without a default gets its value when the flow starts. The step's other parameters are
+  still checked; only what could depend on the unknown value is left out.
+- The host writes a flow only to the checkout it was opened from. The page names that checkout with
+  each write, and the host refuses when it has another one by then. While the checkout is being
+  changed nothing can be edited or saved.
+- The command line still uses the bundled copies.
 
 **#947's format (final at `319d1d797`, not merged yet; the copies here are test fixtures pinned to that commit, and the app reads the checkout's own files):** `version` is strict `major.minor.patch`; `requires` is
 `{"engine": ">=N"}` exactly (no spaces, no leading zeros) and Desktop runs engine 1; a file's id and
@@ -198,9 +236,7 @@ UI builds against a fake runner that speaks this protocol, so it works before #9
 - `SourceAdapter.readsVersion`: which format versions the source reads. Desktop's are 32-bit
   numbers; a pack's is 64-bit.
 - A schema that cannot be used (a broken `$ref`, for example) is an error, because the file was
-  not checked. Only a page whose security policy forbids compiling one gets a warning.
-- A draft-07 engine for checking schemas. `pnpm gen:validators` also compiles the pinned Lite
-  schema ahead of time, as it does Desktop's.
+  not checked.
 
 **Editing a Lite flow:** `liteAdapter(workflow).editor` is the core `SourceEditor` for one
 workflow:
