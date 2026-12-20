@@ -15,15 +15,16 @@ export const REPO = "Tam-ma/flow-editor";
 
 /** The assets the release workflow names, and the updater's platforms each serves. */
 export const ASSETS: Record<string, string> = {
-  // One universal app serves both kinds of Mac.
-  "darwin-aarch64": "TammaFlowEditor-macos-universal.app.tar.gz",
-  "darwin-x86_64": "TammaFlowEditor-macos-universal.app.tar.gz",
+  // Each kind of Mac its own app, as each brings its own processor's Node.
+  "darwin-aarch64": "TammaFlowEditor-macos-arm64.app.tar.gz",
+  "darwin-x86_64": "TammaFlowEditor-macos-x64.app.tar.gz",
   "windows-x86_64": "TammaFlowEditor-windows-x64-setup.exe",
 };
 
 /** What a release is made of, besides the feed and the sums. */
 export const INSTALLERS = [
-  "TammaFlowEditor-macos-universal.dmg",
+  "TammaFlowEditor-macos-arm64.dmg",
+  "TammaFlowEditor-macos-x64.dmg",
   "TammaFlowEditor-windows-x64-setup.exe",
 ];
 

@@ -56,12 +56,12 @@ describe("latest.json", () => {
       pub_date: "2026-01-02T03:04:05.000Z",
       platforms: {
         "darwin-aarch64": {
-          signature: "sig of TammaFlowEditor-macos-universal.app.tar.gz",
-          url: "https://github.com/Tam-ma/flow-editor/releases/download/v0.2.0/TammaFlowEditor-macos-universal.app.tar.gz",
+          signature: "sig of TammaFlowEditor-macos-arm64.app.tar.gz",
+          url: "https://github.com/Tam-ma/flow-editor/releases/download/v0.2.0/TammaFlowEditor-macos-arm64.app.tar.gz",
         },
         "darwin-x86_64": {
-          signature: "sig of TammaFlowEditor-macos-universal.app.tar.gz",
-          url: "https://github.com/Tam-ma/flow-editor/releases/download/v0.2.0/TammaFlowEditor-macos-universal.app.tar.gz",
+          signature: "sig of TammaFlowEditor-macos-x64.app.tar.gz",
+          url: "https://github.com/Tam-ma/flow-editor/releases/download/v0.2.0/TammaFlowEditor-macos-x64.app.tar.gz",
         },
         "windows-x86_64": {
           signature: "sig of TammaFlowEditor-windows-x64-setup.exe",
@@ -78,8 +78,19 @@ describe("latest.json", () => {
   });
 
   it("is refused when an installer is missing", () => {
+    for (const dmg of ["TammaFlowEditor-macos-arm64.dmg", "TammaFlowEditor-macos-x64.dmg"]) {
+      const dir = assets();
+      rmSync(join(dir, dmg));
+      expect(() => feed(dir, "v0.2.0", "")).toThrow(`${dmg} is missing`);
+    }
+  });
+
+  it("gives each kind of Mac its own update, never the other's", () => {
     const dir = assets();
-    rmSync(join(dir, "TammaFlowEditor-macos-universal.dmg"));
-    expect(() => feed(dir, "v0.2.0", "")).toThrow("TammaFlowEditor-macos-universal.dmg is missing");
+    rmSync(join(dir, "TammaFlowEditor-macos-x64.app.tar.gz"));
+    expect(() => feed(dir, "v0.2.0", "")).toThrow(
+      "TammaFlowEditor-macos-x64.app.tar.gz is missing or empty (darwin-x86_64)",
+    );
+    expect(new Set(Object.values(ASSETS)).size).toBe(Object.keys(ASSETS).length);
   });
 });

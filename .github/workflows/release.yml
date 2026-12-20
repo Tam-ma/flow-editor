@@ -64,15 +64,21 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Each Mac its own build, as each brings its own processor's Node: an Apple-silicon and an
+        # Intel app, each with its own DMG and its own signed update. Windows is one build.
         include:
-          - name: macos
+          - name: macos-arm64
             os: macos-latest
-            targets: aarch64-apple-darwin,x86_64-apple-darwin
-            args: --target universal-apple-darwin --bundles app,dmg
-          - name: windows
+            target: aarch64-apple-darwin
+            args: --bundles app,dmg
+          - name: macos-x64
+            os: macos-latest
+            target: x86_64-apple-darwin
+            args: --bundles app,dmg
+          - name: windows-x64
             os: windows-latest
-            targets: x86_64-pc-windows-msvc
-            args: --target x86_64-pc-windows-msvc --bundles nsis
+            target: x86_64-pc-windows-msvc
+            args: --bundles nsis
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     defaults:
@@ -89,7 +95,7 @@ jobs:
           cache: pnpm
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.targets }}
+          targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: apps/flow-editor/src-tauri
@@ -104,6 +110,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           TAURI_BUNDLER_DMG_IGNORE_CI: "true"
+          TARGET: ${{ matrix.target }}
           ARGS: ${{ matrix.args }}
         run: |
           set -euo pipefail
@@ -111,28 +118,32 @@ jobs:
             echo "::error::TAURI_SIGNING_PRIVATE_KEY is not set: the updates cannot be signed"
             exit 1
           fi
-          pnpm tauri build $ARGS --config src-tauri/tauri.release.conf.json -- --locked
+          pnpm tauri build --target "$TARGET" $ARGS --config src-tauri/tauri.release.conf.json -- --locked
 
       - name: name the files as the release has them
         env:
           NAME: ${{ matrix.name }}
+          TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
           shopt -s nullglob
           mkdir -p dist
           one() { test "$#" -eq 1 || { echo "::error::expected one file, found $#: $*"; exit 1; }; echo "$1"; }
-          if [ "$NAME" = macos ]; then
-            b=apps/flow-editor/src-tauri/target/universal-apple-darwin/release/bundle
-            update=$(one "$b"/macos/*.app.tar.gz)
-            cp "$update" dist/TammaFlowEditor-macos-universal.app.tar.gz
-            cp "$update.sig" dist/TammaFlowEditor-macos-universal.app.tar.gz.sig
-            cp "$(one "$b"/dmg/*.dmg)" dist/TammaFlowEditor-macos-universal.dmg
-          else
-            b=apps/flow-editor/src-tauri/target/x86_64-pc-windows-msvc/release/bundle
-            setup=$(one "$b"/nsis/*-setup.exe)
-            cp "$setup" dist/TammaFlowEditor-windows-x64-setup.exe
-            cp "$setup.sig" dist/TammaFlowEditor-windows-x64-setup.exe.sig
-          fi
+          b=apps/flow-editor/src-tauri/target/$TARGET/release/bundle
+          out=dist/TammaFlowEditor-$NAME
+          case "$NAME" in
+            macos-*)
+              update=$(one "$b"/macos/*.app.tar.gz)
+              cp "$update" "$out.app.tar.gz"
+              cp "$update.sig" "$out.app.tar.gz.sig"
+              cp "$(one "$b"/dmg/*.dmg)" "$out.dmg"
+              ;;
+            windows-*)
+              setup=$(one "$b"/nsis/*-setup.exe)
+              cp "$setup" "$out-setup.exe"
+              cp "$setup.sig" "$out-setup.exe.sig"
+              ;;
+          esac
           ls -l dist
 
       - uses: actions/upload-artifact@v4

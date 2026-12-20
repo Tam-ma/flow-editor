@@ -28,8 +28,10 @@ Download the newest release from
 
 - **Windows** (x64): `TammaFlowEditor-windows-x64-setup.exe`. It installs for you only and needs no
   administrator; it asks whether to make Start menu and desktop shortcuts.
-- **macOS** (Apple silicon and Intel): `TammaFlowEditor-macos-universal.dmg`. Open it and drag the
-  editor onto Applications.
+- **macOS**, one for each kind of Mac: `TammaFlowEditor-macos-arm64.dmg` for Apple silicon (M1 and
+  later), `TammaFlowEditor-macos-x64.dmg` for Intel. Not sure? Apple menu › **About This Mac**: a
+  "Chip" line is Apple silicon, a "Processor" line is Intel. Open it and drag the editor onto
+  Applications. Each Mac's updates stay its own kind.
 
 After that the editor updates itself: it looks for a new release when it starts and every 4 hours,
 and says **Version X is ready · Restart to update**. It never restarts over unsaved changes, a run
