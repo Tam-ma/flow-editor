@@ -50,16 +50,18 @@ export function Draft(props: {
   // The note is the flow's changelog when the note was read from just that field of just that
   // flow or playbook; it is decided once, so that it does not come and go while both are written.
   const first = choices?.[0];
-  const [bound, setBound] = useState<boolean | null>(null);
-  useEffect(() => {
-    if (bound !== null || !first) return;
-    setBound(
+  const [kept, setBound] = useState<boolean | null>(null);
+  // Decided as the box is first shown, so that nothing typed into it goes elsewhere.
+  const bound =
+    kept ??
+    (!!first &&
       !!changelog &&
-        first.file === open.file &&
-        first.noteFrom !== undefined &&
-        first.noteFrom === changelog.part,
-    );
-  }, [bound, first, changelog, open.file]);
+      first.file === open.file &&
+      first.noteFrom !== undefined &&
+      first.noteFrom === changelog.part);
+  useEffect(() => {
+    if (kept === null && first) setBound(bound);
+  }, [kept, first, bound]);
   const [saving, setSaving] = useState(false);
   /** Why the check did not start: the flow could not be saved, or changed meanwhile. */
   const [unsaved, setUnsaved] = useState<string | null>(null);
