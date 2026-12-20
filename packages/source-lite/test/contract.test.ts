@@ -76,24 +76,6 @@ describe("the Lite contract", () => {
     ]);
   });
 
-  it("holds a workflow to its declared engine once the schema lets it declare one", () => {
-    const schema = structuredClone(pinnedContract.schema) as {
-      definitions: { WorkflowDef: { properties: Record<string, unknown> } };
-    };
-    schema.definitions.WorkflowDef.properties.requires = { type: "object" };
-    const catalog = liteCatalog({ ...pinnedContract, schema });
-    expect(catalog.engine?.baseline).toBe(1);
-    const issues = validatePack(packText["1.1.1"], { catalog });
-    expect(issues.map((i) => [i.code, i.pointer])).toEqual([
-      ["engine-too-low", "/workflows/0/requires/engine"],
-    ]);
-    const declared = packText["1.1.1"].replace(
-      '"workflow_id": "issue-to-pr",',
-      '"workflow_id": "issue-to-pr",\n      "requires": { "engine": ">=2" },',
-    );
-    expect(validatePack(declared, { catalog })).toEqual([]);
-  });
-
   it("uses the catalog's bounds, so a new bound in the checkout is checked", () => {
     const c = structuredClone(pinnedContract.catalog);
     for (const f of c.floors) if (f.path === "workflows[].stages[].max_retries") f.max = 1;

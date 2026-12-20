@@ -168,6 +168,31 @@ describe("a source's own version rules", () => {
     expect(seen).toEqual([["a", "b"]]);
     expect(r.issues.map((i) => i.message)).toEqual(["own rule"]);
   });
+
+  it("check the engine a flow declares, when the source does that itself", () => {
+    const engined = {
+      ...catalog,
+      engine: { baseline: 1, current: 3, features: { "kind:action": 1, "field:new": 3 } },
+    };
+    const at = (engine: string | undefined, own: boolean) => {
+      const adapter = make({
+        toGraph: (doc) =>
+          graph([node("a")], [next("a", END)], {
+            version: doc.version,
+            features: ["field:new"],
+            requires: { ...(engine ? { engine } : {}), pointer: "/requires/engine" },
+          }),
+        ...(own ? { checksRequires: true } : {}),
+      });
+      return codes(validateText(adapter, text("1.0.0", "a"), { catalog: engined }).issues);
+    };
+    for (const engine of [undefined, ">=2", "3"]) {
+      expect(at(engine, false), engine).toEqual(["engine-too-low"]);
+      expect(at(engine, true), engine).toEqual([]);
+    }
+    // A flow that needs a newer engine is refused either way.
+    expect(at(">=4", true)).toEqual(["needs-newer-engine"]);
+  });
 });
 
 describe("a schema that cannot be used", () => {

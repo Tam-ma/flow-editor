@@ -10,8 +10,8 @@ import { type CliIO, type ExecResult, run } from "../src/run.ts";
 vi.setConfig({ testTimeout: 60_000 });
 
 const lite = fileURLToPath(new URL("../../source-lite/", import.meta.url));
-export const reference = join(lite, "fixtures", "packs", "reference");
-export const read = (name: string) => readFileSync(join(reference, name), "utf8");
+export const samples = join(lite, "fixtures", "packs", "sample-pack");
+export const read = (name: string) => readFileSync(join(samples, name), "utf8");
 
 export interface Call {
   cmd: string;
@@ -30,14 +30,18 @@ export function sh(cmd: string, args: string[], cwd: string): ExecResult {
   };
 }
 
+/** What `release --check` prints when all is well. */
+export const UP_TO_DATE = "the release manifest is up to date\n";
+
 /**
  * Runs the CLI. Git is the real one; `answer` stands in for tamma-brain-flows, whose default
- * is the empty report of a run that did nothing.
+ * is the empty report of a run that did nothing, and `release` for its `release --check`.
  */
 export function cli(
   argv: string[],
   cwd: string,
   answer: (c: Call) => Partial<ExecResult> = () => ({}),
+  release: Partial<ExecResult> = { stdout: UP_TO_DATE },
 ) {
   const out: string[] = [];
   const err: string[] = [];
@@ -50,7 +54,12 @@ export function cli(
       const c: Call = { cmd, args, cwd: opts.cwd, ...(opts.env ? { env: opts.env } : {}) };
       calls.push(c);
       if (cmd === "git") return sh(cmd, args, opts.cwd);
-      return { status: 0, stdout: "", stderr: "", ...answer(c) };
+      return {
+        status: 0,
+        stdout: "",
+        stderr: "",
+        ...(c.args.includes("release") ? release : answer(c)),
+      };
     },
   };
   const code = run(argv, io);
@@ -60,8 +69,11 @@ export function cli(
 export const isTool = (c: Call, sub: string) => c.cmd !== "git" && c.args.includes(sub);
 
 const PACKS = "crates/tamma-brain-core/packs";
-/** How tamma-brain-flows names a reference pack of its checkout. */
-export const originOf = (file: string) => `${PACKS}/reference/${file}`;
+/** How tamma-brain-flows names a sample pack of its checkout. */
+export const originOf = (file: string) => `${PACKS}/sample-pack/${file}`;
+
+/** Where tamma-brain keeps a gateway version's release manifest. */
+export const manifest = (gateway: string) => `deploy/lite/releases/${gateway}.json`;
 
 /** A git repository with `files` committed, on its branch and as `origin/main`. */
 function repo(files: Record<string, string>): string {
@@ -90,21 +102,34 @@ export function put(root: string, files: Record<string, string>): void {
 
 const contract = (name: string) => readFileSync(join(lite, "contract", name), "utf8");
 
+const releaseOf = (v: string) =>
+  readFileSync(join(lite, "fixtures", "releases", `${v}.json`), "utf8");
+
+/** The Cargo manifests that give a checkout's gateway its version. */
+export const gateway = (version: string): Record<string, string> => ({
+  "Cargo.toml": `[workspace.package]\nversion = "${version}"\n`,
+  "crates/tamma-brain-core/Cargo.toml": "[package]\nversion.workspace = true\n",
+});
+
 let template: string | undefined;
 
 /**
- * A tamma-brain checkout: the exported contract and the reference packs, all published. Each
+ * A tamma-brain checkout: the exported contract, the release manifests and the sample
+ * packs, all published. Each
  * test gets a copy of one repository, which is much quicker than making it again.
  */
 export function checkout(): { root: string; packs: string } {
   template ??= repo({
     "schemas/flows/v1/lite-pack.schema.json": contract("lite-pack.schema.json"),
     "schemas/flows/v1/lite-catalog.json": contract("lite-catalog.json"),
+    ...gateway("0.2.0"),
+    [manifest("0.1.0")]: releaseOf("0.1.0"),
+    [manifest("0.2.0")]: releaseOf("0.2.0"),
     [originOf("pack.json")]: read("pack.json"),
     [originOf("pack-1.1.0.json")]: read("pack-1.1.0.json"),
     [originOf("pack-1.1.1.json")]: read("pack-1.1.1.json"),
   });
   const root = mkdtempSync(join(tmpdir(), "fe-tb-"));
   cpSync(template, root, { recursive: true });
-  return { root, packs: join(root, ...PACKS.split("/"), "reference") };
+  return { root, packs: join(root, ...PACKS.split("/"), "sample-pack") };
 }

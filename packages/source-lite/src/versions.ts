@@ -7,6 +7,7 @@
  */
 import { type ActionCatalog, type Bump, canonicalSource, joinPointer } from "@flow-editor/core";
 import { liteInfo } from "./contract.ts";
+import { checkRequires } from "./requires.ts";
 import {
   bumpFrom,
   compareLiteVersions,
@@ -252,7 +253,8 @@ export interface SetFinding extends VersionFinding {
  * alone; that a published file was removed is for tamma-brain-flows to say.
  *
  * Without `base` nothing says what was published. Then each file is held to the rules for new
- * versions only when an earlier version of its pack is there to compare it with.
+ * versions only when an earlier version of its pack is there to compare it with, and a workflow's
+ * `requires` is checked only where it has one.
  */
 export function checkPackSet(
   head: readonly unknown[],
@@ -316,6 +318,18 @@ export function checkPackSet(
     (a, b) => Number(isNew(a)) - Number(isNew(b)) || older(a.p, b.p) || a.file - b.file,
   )) {
     name(x.p, x.file);
+  }
+
+  // A workflow version that some published pack has is published, whatever pack it is in now.
+  const known =
+    base &&
+    new Set(
+      [...published.values()].flatMap((p) =>
+        workflowsOf(p).map(({ w }) => `${str(w.workflow_id) ?? ""}@${str(w.version) ?? ""}`),
+      ),
+    );
+  for (const x of files) {
+    for (const f of checkRequires(x.p, known, catalog)) out.push({ ...f, file: x.file });
   }
 
   const all = [

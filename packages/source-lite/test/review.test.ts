@@ -48,22 +48,22 @@ describe("workflows and stages with one id", () => {
     const e = liteAdapter(1).editor!;
     const next = e.setField(twins, ["title"], "Second");
     expect(next.workflows.map((w) => w.title)).toEqual([twins.workflows[0]!.title, "Second"]);
-    const step = e.setStepField(twins, "fix", ["title"], "Fixed");
+    const step = e.setStepField(twins, "cut", ["title"], "Fixed");
     expect(step.workflows[0]).toEqual(twins.workflows[0]);
-    expect(e.renameStep(twins, "fix", "patch").workflows[0]).toEqual(twins.workflows[0]);
+    expect(e.renameStep(twins, "cut", "trim").workflows[0]).toEqual(twins.workflows[0]);
   });
 
   it("refuses an id two workflows have", () => {
-    const e = liteAdapter("issue-to-pr").editor!;
-    expect(() => e.setField(twins, ["title"], "x")).toThrow(/issue-to-pr.*2 workflows/);
+    const e = liteAdapter("paper-plane").editor!;
+    expect(() => e.setField(twins, ["title"], "x")).toThrow(/paper-plane.*2 workflows/);
   });
 
   it("refuses an id two stages have", () => {
     const doc = changed("1.1.1", (p) => {
-      p.workflows[0]!.stages[1]!.stage_id = "clarify";
+      p.workflows[0]!.stages[1]!.stage_id = "measure";
     });
-    expect(() => ed.setStepField(doc, "clarify", ["title"], "x")).toThrow(/clarify.*2 stages/);
-    expect(() => ed.removeStep(doc, "clarify")).toThrow(/clarify.*2 stages/);
+    expect(() => ed.setStepField(doc, "measure", ["title"], "x")).toThrow(/measure.*2 stages/);
+    expect(() => ed.removeStep(doc, "measure")).toThrow(/measure.*2 stages/);
   });
 
   it("reads and refuses, without crashing, a workflow whose stages are not a list", () => {
@@ -72,8 +72,8 @@ describe("workflows and stages with one id", () => {
       (p.workflows as unknown[]).push(null);
     });
     expect(ed.stepIds(doc)).toEqual([]);
-    expect(ed.step(doc, "clarify")).toBeUndefined();
-    expect(() => ed.setStepField(doc, "clarify", ["title"], "x")).toThrow(/no stage clarify/);
+    expect(ed.step(doc, "measure")).toBeUndefined();
+    expect(() => ed.setStepField(doc, "measure", ["title"], "x")).toThrow(/no stage measure/);
   });
 });
 
@@ -88,7 +88,7 @@ describe("routes to a stage that is not there", () => {
       ["unknown-target", "/workflows/0/stages/1"],
     ]);
     const g = adapter.toGraph(parse(t), catalog);
-    expect(g.edges.find((e) => e.from === "plan" && e.label === "exhausted")?.to).not.toBe(END);
+    expect(g.edges.find((e) => e.from === "mark" && e.label === "exhausted")?.to).not.toBe(END);
   });
 });
 
@@ -173,9 +173,9 @@ describe("what an edit writes", () => {
     .replace('"pass_at": 0.7', '"pass_at": 1.0')
     .replace('"revise_at": 0.4', '"revise_at": 4e-1')
     .replace(/"max_loops": \d+/, '"max_loops": 9007199254740993')
-    .replace('"title": "Plan', '"title":   "\\u0050lan')
+    .replace('"title": "Mark', '"title":   "\\u004dark')
     .replace('"lint_pass": true', '"lint_pass" : true');
-  const token = /9007199254740993|"pass_at": 1\.0|4e-1|\\u0050lan|"lint_pass" : true/g;
+  const token = /9007199254740993|"pass_at": 1\.0|4e-1|\\u004dark|"lint_pass" : true/g;
   const tokens = (t: string) => (t.match(token) ?? []).sort();
 
   it("has the numbers and spacing this test is about", () => {
@@ -184,7 +184,7 @@ describe("what an edit writes", () => {
   });
 
   it("changes only the field that was set", () => {
-    const next = ed.setStepField(parse(odd), "clarify", ["max_retries"], 2);
+    const next = ed.setStepField(parse(odd), "measure", ["max_retries"], 2);
     expect(adapter.serialize(next)).toBe(odd.replace('"max_retries": 1', '"max_retries": 2'));
     const title = ed.setField(parse(odd), ["title"], "New title");
     const old = JSON.stringify(pack("1.1.1").workflows[0]!.title);
@@ -194,14 +194,14 @@ describe("what an edit writes", () => {
   it("keeps every untouched value through each kind of edit", () => {
     const doc = parse(odd);
     const steps: [string, LitePack][] = [
-      ["add", ed.addStep(doc, ed.newStep("action", "triage", catalog), "clarify")],
-      ["remove", ed.removeStep(doc, "merge_local")],
-      ["move", ed.moveStep(doc, "verify", 0)],
-      ["rename", ed.renameStep(doc, "plan", "design")],
-      ["connect", ed.connect(doc, "plan", "on:exhausted", "clarify")],
-      ["connect a new route", ed.connect(doc, "verify", "on:exhausted", "clarify")],
+      ["add", ed.addStep(doc, ed.newStep("action", "sort", catalog), "measure")],
+      ["remove", ed.removeStep(doc, "stack")],
+      ["move", ed.moveStep(doc, "fly", 0)],
+      ["rename", ed.renameStep(doc, "mark", "crease")],
+      ["connect", ed.connect(doc, "mark", "on:exhausted", "measure")],
+      ["connect a new route", ed.connect(doc, "fly", "on:exhausted", "measure")],
       ["set", ed.setField(doc, ["limits", "max_total_steps"], 7)],
-      ["remove a field", ed.setStepField(doc, "clarify", ["acceptance_checks"], undefined)],
+      ["remove a field", ed.setStepField(doc, "measure", ["acceptance_checks"], undefined)],
     ];
     for (const [name, next] of steps) {
       const out = adapter.serialize(next);
@@ -225,12 +225,12 @@ describe("what an edit writes", () => {
 
   it("puts a removed field's neighbours back as they were", () => {
     const doc = parse(odd);
-    const added = ed.connect(doc, "verify", "on:exhausted", "clarify");
-    const back = ed.setStepField(added, "verify", ["on_exhausted"], undefined);
+    const added = ed.connect(doc, "fly", "on:exhausted", "measure");
+    const back = ed.setStepField(added, "fly", ["on_exhausted"], undefined);
     expect(adapter.serialize(back)).toBe(odd);
-    const there = ed.moveStep(doc, "verify", 0);
-    const at = ed.stepIds(doc).indexOf("verify");
-    expect(adapter.serialize(ed.moveStep(there, "verify", at))).toBe(odd);
+    const there = ed.moveStep(doc, "fly", 0);
+    const at = ed.stepIds(doc).indexOf("fly");
+    expect(adapter.serialize(ed.moveStep(there, "fly", at))).toBe(odd);
   });
 
   it("keeps numbers inside a value the inspector gives back whole", () => {
@@ -264,20 +264,20 @@ describe("what an edit writes", () => {
     expect(first).toContain("\\u00b7");
     expect(adapter.serialize(edited).split("\\u00b7")).toHaveLength(first.split("\\u00b7").length);
     const crlf = `\uFEFF${odd.replace(/\n/g, "\r\n")}`;
-    const out = writePack(crlf, ed.setStepField(parse(crlf), "clarify", ["max_retries"], 2));
+    const out = writePack(crlf, ed.setStepField(parse(crlf), "measure", ["max_retries"], 2));
     expect(out).toBe(crlf.replace('"max_retries": 1', '"max_retries": 2'));
   });
 
   it("is the same for a document that was not read by the adapter", () => {
-    const plain = setStageField(JSON.parse(odd), "issue-to-pr", "clarify", ["max_retries"], 2);
+    const plain = setStageField(JSON.parse(odd), "paper-plane", "measure", ["max_retries"], 2);
     expect(writePack(odd, plain)).toBe(odd.replace('"max_retries": 1', '"max_retries": 2'));
     expect(adapter.serialize(pack("1.1.1"))).toBe(text(pack("1.1.1")));
   });
 
   it("keeps a minified file minified", () => {
     const min = JSON.stringify(pack("1.1.1"));
-    const out = adapter.serialize(ed.connect(parse(min), "verify", "on:exhausted", "clarify"));
+    const out = adapter.serialize(ed.connect(parse(min), "fly", "on:exhausted", "measure"));
     expect(out).not.toContain("\n");
-    expect(out).toContain('"on_exhausted":{"goto":"clarify"}');
+    expect(out).toContain('"on_exhausted":{"goto":"measure"}');
   });
 });

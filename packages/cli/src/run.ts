@@ -14,10 +14,15 @@ import {
 import { desktopAdapter, desktopCatalog, pathParts } from "@flow-editor/source-desktop";
 import {
   LITE_PACKS_PATH,
+  LITE_RELEASES_PATH,
+  type LiteRelease,
   liteAdapter,
   liteCatalog,
+  liteInfo,
   packTag,
+  parseLiteRelease,
   pinnedContract,
+  type ReleaseProblem,
   validatePacks,
 } from "@flow-editor/source-lite";
 import { readLiteContract } from "@flow-editor/source-lite/node";
@@ -58,10 +63,11 @@ contents, and each version against the earlier ones of its pack.
                      unchanged, and is not held to the version rules again; any other is new, and
                      must be newer than every published one. Every pack next to the files given
                      counts (all of packs/ in tamma-brain's layout), also those not given.
-  --checkout <dir>   a tamma-brain checkout: read the Lite schema and catalog from it, take its
-                     packs at <rev> as the published ones, and also run its own checks over all
-                     of it, \`tamma-brain-flows validate\` and \`versions --base <rev>\`
-                     (cargo run -p tamma-brain-flows, or --flows-bin), next to the editor's.
+  --checkout <dir>   a tamma-brain checkout: read the Lite schema, catalog and release
+                     manifests from it, take its packs at <rev> as the published ones, and also
+                     run its own checks over all of it, \`tamma-brain-flows validate\`,
+                     \`versions --base <rev>\` and \`release --check\` (cargo run
+                     -p tamma-brain-flows, or --flows-bin), next to the editor's.
                      <rev> is --base, or origin/main.
 
 Brain (--source brain): a file is one version of a flow, <flows folder>/<id>/<version>.json. The flows
@@ -247,18 +253,26 @@ function validate(argv: string[], io: CliIO): number {
     io.err(USAGE);
     return 2;
   }
-  let catalog: ActionCatalog = desktopCatalog;
-  if (source === "lite") {
-    try {
-      catalog = liteCatalog(
-        checkout !== undefined ? readLiteContract(resolve(io.cwd, checkout)) : pinnedContract,
-      );
-    } catch (e) {
-      io.err(e instanceof Error ? e.message : String(e));
-      return 2;
-    }
-  }
   const exec = io.exec ?? defaultExec;
+  const root = checkout !== undefined ? resolve(io.cwd, checkout) : undefined;
+  const rev = base ?? (root !== undefined ? "origin/main" : undefined);
+  let catalog: ActionCatalog = desktopCatalog;
+  let releaseProblems: ReleaseProblem[] = [];
+  if (source === "lite") {
+    let contract = pinnedContract;
+    if (root !== undefined && rev !== undefined) {
+      try {
+        contract = readLiteContract(root);
+      } catch (e) {
+        io.err(e instanceof Error ? e.message : String(e));
+        return 2;
+      }
+      releaseProblems = contract.releaseProblems ?? [];
+      // A manifest in the working tree may have been changed: the published ones count.
+      contract = { ...contract, releases: publishedReleases(exec, rev, root) };
+    }
+    catalog = liteCatalog(contract);
+  }
   const files = paths.flatMap((p) => definitionFiles(resolve(io.cwd, p)));
   const loaded = files.map((f) => load(chosen, f));
 
@@ -289,8 +303,6 @@ function validate(argv: string[], io: CliIO): number {
     knownFlows,
     ...(engine !== undefined ? { engine } : {}),
   };
-  const root = checkout !== undefined ? resolve(io.cwd, checkout) : undefined;
-  const rev = base ?? (root !== undefined ? "origin/main" : undefined);
   let issues: LocatedIssue[][];
   if (source === "lite") {
     const published =
@@ -323,6 +335,9 @@ function validate(argv: string[], io: CliIO): number {
             ? resolve(io.cwd, flowsBin)
             : flowsBin,
           loaded.map((x) => ({ file: x.file, tag: `${x.id}@${x.version}` })),
+          liteInfo(catalog).declaresEngine
+            ? `${LITE_RELEASES_PATH}/${liteInfo(catalog).contract.build?.gateway ?? "?"}.json`
+            : undefined,
         )
       : undefined;
   const unmatched = tools?.other ?? [];
@@ -337,7 +352,10 @@ function validate(argv: string[], io: CliIO): number {
     };
   });
 
-  const toolCount = report.reduce((n, r) => n + (r.tammaBrain?.length ?? 0), unmatched.length);
+  const toolCount = report.reduce(
+    (n, r) => n + (r.tammaBrain?.length ?? 0),
+    unmatched.length + releaseProblems.length,
+  );
   const errors = report.reduce(
     (n, r) => n + r.issues.filter((i) => i.severity === "error").length,
     toolCount,
@@ -363,7 +381,7 @@ function validate(argv: string[], io: CliIO): number {
           errors,
           off,
           files: report,
-          ...(checkout !== undefined ? { tammaBrain: unmatched } : {}),
+          ...(checkout !== undefined ? { tammaBrain: unmatched, releases: releaseProblems } : {}),
         },
         null,
         2,
@@ -380,6 +398,7 @@ function validate(argv: string[], io: CliIO): number {
         io.out(`${r.file}: error [tamma-brain-flows ${f.check}: ${f.code}] ${f.message}${wf}`);
       }
     }
+    for (const p of releaseProblems) io.out(`${p.file}: error [release] ${p.message}`);
     for (const f of unmatched) {
       if (f.code === "did-not-run")
         io.out(`error: tamma-brain-flows ${f.check} did not run: ${f.message}`);
@@ -416,6 +435,18 @@ function publishedPacks(
       return doc;
     }),
   );
+}
+
+/** The release manifests at `rev`, which never change. One that cannot be read is refused. */
+function publishedReleases(exec: Exec, rev: string, root: string): LiteRelease[] {
+  const place = { cwd: root, path: LITE_RELEASES_PATH, deep: true };
+  return publishedFiles(exec, rev, place, () => true).map((f) => {
+    try {
+      return parseLiteRelease(f.path, f.text);
+    } catch (e) {
+      throw new UsageError(`--base ${rev}: ${e instanceof Error ? e.message : e}`);
+    }
+  });
 }
 
 /**

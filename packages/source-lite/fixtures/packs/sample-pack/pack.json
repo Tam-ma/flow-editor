@@ -1,0 +1,570 @@
+{
+  "pack_id": "sample-pack",
+  "version": "1.0.0",
+  "orc": {
+    "role_providers": {
+      "reviewer": [
+        "provider-b"
+      ]
+    },
+    "cross_provider_review": true
+  },
+  "workflows": [
+    {
+      "workflow_id": "paper-plane",
+      "version": "1.0.0",
+      "title": "Sample: fold a paper plane",
+      "entry": "measure",
+      "limits": {
+        "max_total_steps": 30,
+        "max_loops": 3,
+        "run_ttl_ms": 7200000,
+        "step_ttl_ms": 600000,
+        "wait_ttl_ms": 900000,
+        "suspension_ttl_ms": 900000
+      },
+      "gates": {
+        "ambiguity": {
+          "pass_at": 0.7,
+          "revise_at": 0.4
+        },
+        "plan": {
+          "pass_at": 0.75,
+          "revise_at": 0.5
+        },
+        "gate": {
+          "pass_at": 0.8,
+          "revise_at": 0.6
+        },
+        "autonomy": {
+          "guided": 0.5,
+          "autonomous": 0.9
+        }
+      },
+      "stages": [
+        {
+          "stage_id": "measure",
+          "title": "Measure the sheet",
+          "role": "planner",
+          "tier": "fast",
+          "kind": "work",
+          "template": "Sample prompt \u00b7 write down the size of {{issue.title}}.",
+          "acceptance_checks": [
+            "The size is written down"
+          ],
+          "max_retries": 1,
+          "requires": {
+            "documents": [
+              "summary"
+            ]
+          },
+          "on_pass": {
+            "goto": "mark"
+          },
+          "on_fail": "retry",
+          "on_exhausted": "escalate"
+        },
+        {
+          "stage_id": "mark",
+          "title": "Mark the folds",
+          "role": "planner",
+          "tier": "balanced",
+          "kind": "work",
+          "template": "Sample prompt: mark where the folds of {{issue.title}} go.",
+          "max_retries": 2,
+          "requires": {
+            "documents": [
+              "plan"
+            ]
+          },
+          "on_pass": {
+            "goto": "fold"
+          },
+          "on_fail": "retry",
+          "on_exhausted": "escalate"
+        },
+        {
+          "stage_id": "fold",
+          "title": "Fold the plane",
+          "role": "implementer",
+          "tier": "balanced",
+          "kind": "work",
+          "template": "Sample prompt: Fold the sheet along the marks. Attempt {{attempt}}.",
+          "max_retries": 2,
+          "requires": {
+            "documents": [
+              "patch"
+            ]
+          },
+          "on_pass": {
+            "goto": "fly"
+          },
+          "on_fail": "retry",
+          "on_exhausted": "escalate",
+          "exact_calls": [
+            {
+              "type": "provider_turn",
+              "role": "implementer",
+              "tier": "balanced",
+              "allowed_tools": [
+                "paper_tray",
+                "ruler"
+              ],
+              "max_turns": 25
+            },
+            {
+              "type": "git_action",
+              "action_key": "status"
+            }
+          ]
+        },
+        {
+          "stage_id": "fly",
+          "title": "Fly it once",
+          "role": "tester",
+          "tier": "fast",
+          "kind": "verify",
+          "template": "Sample prompt: throw the plane and note how far it went.",
+          "max_retries": 0,
+          "requires": {
+            "tests_pass": true,
+            "lint_pass": true,
+            "documents": [
+              "test_report"
+            ]
+          },
+          "on_pass": {
+            "goto": "judge"
+          },
+          "on_fail": {
+            "goto": "smooth"
+          },
+          "exact_calls": [
+            {
+              "type": "provider_turn",
+              "role": "tester",
+              "tier": "fast",
+              "allowed_tools": [
+                "stopwatch"
+              ]
+            },
+            {
+              "type": "verify_gate",
+              "gate_id": "sample-gate",
+              "required_checks": [
+                "flies",
+                "lands"
+              ]
+            }
+          ]
+        },
+        {
+          "stage_id": "smooth",
+          "title": "Smooth the creases",
+          "role": "repairer",
+          "tier": "balanced",
+          "kind": "work",
+          "template": "Sample prompt: the plane fell because {{prior.summary}}. Smooth it.",
+          "max_retries": 2,
+          "requires": {
+            "documents": [
+              "patch"
+            ]
+          },
+          "on_pass": {
+            "goto": "fly"
+          },
+          "on_fail": "retry",
+          "on_exhausted": "escalate"
+        },
+        {
+          "stage_id": "judge",
+          "title": "Judge the plane",
+          "role": "reviewer",
+          "tier": "frontier",
+          "kind": "review",
+          "template": "Sample prompt: say whether the plane may be shown.",
+          "max_retries": 1,
+          "requires": {
+            "documents": [
+              "review"
+            ]
+          },
+          "on_pass": "complete",
+          "on_fail": "retry",
+          "on_revise": {
+            "goto": "fold"
+          },
+          "on_exhausted": "escalate",
+          "exact_calls": [
+            {
+              "type": "provider_turn",
+              "role": "reviewer",
+              "tier": "frontier",
+              "allowed_tools": [
+                "ruler"
+              ]
+            },
+            {
+              "type": "mcp_tool",
+              "server": "sample-server",
+              "tool": "rate",
+              "args_schema_ref": "sample.rate.v1"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "workflow_id": "quick-card",
+      "version": "1.0.0",
+      "title": "Sample: make a card",
+      "entry": "draw",
+      "limits": {
+        "max_total_steps": 30,
+        "max_loops": 3,
+        "run_ttl_ms": 7200000,
+        "step_ttl_ms": 600000,
+        "wait_ttl_ms": 900000,
+        "suspension_ttl_ms": 900000
+      },
+      "gates": {
+        "ambiguity": {
+          "pass_at": 0.7,
+          "revise_at": 0.4
+        },
+        "plan": {
+          "pass_at": 0.75,
+          "revise_at": 0.5
+        },
+        "gate": {
+          "pass_at": 0.8,
+          "revise_at": 0.6
+        },
+        "autonomy": {
+          "guided": 0.5,
+          "autonomous": 0.9
+        }
+      },
+      "stages": [
+        {
+          "stage_id": "draw",
+          "title": "Draw the card",
+          "role": "tester",
+          "tier": "fast",
+          "kind": "work",
+          "template": "Sample prompt: draw {{issue.title}} on a card.",
+          "max_retries": 1,
+          "requires": {
+            "documents": [
+              "test_report"
+            ]
+          },
+          "on_pass": {
+            "goto": "cut"
+          },
+          "on_fail": "retry",
+          "on_exhausted": "escalate"
+        },
+        {
+          "stage_id": "cut",
+          "title": "Cut it out",
+          "role": "implementer",
+          "tier": "balanced",
+          "kind": "work",
+          "template": "Sample prompt: cut the card out.",
+          "max_retries": 2,
+          "requires": {
+            "documents": [
+              "patch"
+            ]
+          },
+          "on_pass": {
+            "goto": "press"
+          },
+          "on_fail": "retry",
+          "on_exhausted": "escalate"
+        },
+        {
+          "stage_id": "press",
+          "title": "Press it flat",
+          "role": "tester",
+          "tier": "fast",
+          "kind": "verify",
+          "template": "Sample prompt: check that the card lies flat.",
+          "max_retries": 0,
+          "requires": {
+            "tests_pass": true
+          },
+          "on_pass": "complete",
+          "on_fail": {
+            "goto": "cut"
+          }
+        }
+      ]
+    },
+    {
+      "workflow_id": "many-planes",
+      "version": "1.0.0",
+      "title": "Sample: fold several planes",
+      "entry": "count",
+      "limits": {
+        "max_total_steps": 30,
+        "max_loops": 3,
+        "run_ttl_ms": 7200000,
+        "step_ttl_ms": 600000,
+        "wait_ttl_ms": 900000,
+        "suspension_ttl_ms": 900000
+      },
+      "gates": {
+        "ambiguity": {
+          "pass_at": 0.7,
+          "revise_at": 0.4
+        },
+        "plan": {
+          "pass_at": 0.75,
+          "revise_at": 0.5
+        },
+        "gate": {
+          "pass_at": 0.8,
+          "revise_at": 0.6
+        },
+        "autonomy": {
+          "guided": 0.5,
+          "autonomous": 0.9
+        }
+      },
+      "stages": [
+        {
+          "stage_id": "count",
+          "title": "Count the sheets",
+          "role": "planner",
+          "tier": "balanced",
+          "kind": "work",
+          "template": "Sample prompt: count the sheets.",
+          "max_retries": 1,
+          "requires": {
+            "documents": [
+              "plan"
+            ]
+          },
+          "on_pass": {
+            "goto": "share"
+          },
+          "on_fail": "retry",
+          "on_exhausted": "escalate"
+        },
+        {
+          "stage_id": "share",
+          "title": "Share them out",
+          "role": "orchestrator",
+          "tier": "balanced",
+          "kind": "fanout",
+          "max_retries": 0,
+          "on_pass": {
+            "goto": "collect"
+          },
+          "on_fail": "escalate",
+          "on_depth_limit": "escalate",
+          "spawn": [
+            {
+              "workflow_id": "one-fold",
+              "role": "implementer",
+              "label": "left half"
+            },
+            {
+              "workflow_id": "one-fold",
+              "role": "implementer",
+              "label": "right half"
+            }
+          ],
+          "await_all": true
+        },
+        {
+          "stage_id": "collect",
+          "title": "Collect the planes",
+          "role": "reviewer",
+          "tier": "frontier",
+          "kind": "review",
+          "template": "Sample prompt: compare the planes.",
+          "max_retries": 1,
+          "requires": {
+            "documents": [
+              "review"
+            ]
+          },
+          "on_pass": "complete",
+          "on_fail": "retry",
+          "on_revise": {
+            "goto": "share"
+          },
+          "on_exhausted": "escalate"
+        }
+      ]
+    },
+    {
+      "workflow_id": "one-fold",
+      "version": "1.0.0",
+      "title": "Sample: one fold",
+      "child_only": true,
+      "entry": "bend",
+      "limits": {
+        "max_total_steps": 30,
+        "max_loops": 3,
+        "run_ttl_ms": 7200000,
+        "step_ttl_ms": 600000,
+        "wait_ttl_ms": 900000,
+        "suspension_ttl_ms": 900000
+      },
+      "gates": {
+        "ambiguity": {
+          "pass_at": 0.7,
+          "revise_at": 0.4
+        },
+        "plan": {
+          "pass_at": 0.75,
+          "revise_at": 0.5
+        },
+        "gate": {
+          "pass_at": 0.8,
+          "revise_at": 0.6
+        },
+        "autonomy": {
+          "guided": 0.5,
+          "autonomous": 0.9
+        }
+      },
+      "stages": [
+        {
+          "stage_id": "bend",
+          "title": "Bend the paper",
+          "role": "implementer",
+          "tier": "balanced",
+          "kind": "work",
+          "template": "Sample prompt: make one fold.",
+          "max_retries": 1,
+          "requires": {
+            "documents": [
+              "patch"
+            ]
+          },
+          "on_pass": {
+            "goto": "hold"
+          },
+          "on_fail": "retry",
+          "on_exhausted": "escalate"
+        },
+        {
+          "stage_id": "hold",
+          "title": "See if it holds",
+          "role": "tester",
+          "tier": "fast",
+          "kind": "verify",
+          "template": "Sample prompt: check the fold.",
+          "max_retries": 0,
+          "requires": {
+            "tests_pass": true
+          },
+          "on_pass": "complete",
+          "on_fail": {
+            "goto": "bend"
+          }
+        }
+      ]
+    },
+    {
+      "workflow_id": "nested-boxes",
+      "version": "1.0.0",
+      "title": "Sample: boxes in boxes",
+      "entry": "open",
+      "limits": {
+        "max_total_steps": 30,
+        "max_loops": 3,
+        "run_ttl_ms": 7200000,
+        "step_ttl_ms": 600000,
+        "wait_ttl_ms": 900000,
+        "suspension_ttl_ms": 900000
+      },
+      "gates": {
+        "ambiguity": {
+          "pass_at": 0.7,
+          "revise_at": 0.4
+        },
+        "plan": {
+          "pass_at": 0.75,
+          "revise_at": 0.5
+        },
+        "gate": {
+          "pass_at": 0.8,
+          "revise_at": 0.6
+        },
+        "autonomy": {
+          "guided": 0.5,
+          "autonomous": 0.9
+        }
+      },
+      "stages": [
+        {
+          "stage_id": "open",
+          "title": "Open the box",
+          "role": "planner",
+          "tier": "fast",
+          "kind": "work",
+          "template": "Sample prompt: say what is in the box.",
+          "max_retries": 0,
+          "on_pass": {
+            "goto": "unpack"
+          },
+          "on_fail": "escalate"
+        },
+        {
+          "stage_id": "unpack",
+          "title": "Unpack the boxes inside",
+          "role": "orchestrator",
+          "tier": "balanced",
+          "kind": "fanout",
+          "max_retries": 0,
+          "on_pass": {
+            "goto": "close"
+          },
+          "on_fail": "escalate",
+          "on_depth_limit": {
+            "goto": "lift"
+          },
+          "spawn": [
+            {
+              "workflow_id": "nested-boxes",
+              "role": "implementer",
+              "label": "inner box"
+            }
+          ],
+          "await_all": true
+        },
+        {
+          "stage_id": "lift",
+          "title": "Lift out what is there",
+          "role": "implementer",
+          "tier": "balanced",
+          "kind": "work",
+          "template": "Sample prompt: lift it out.",
+          "max_retries": 1,
+          "on_pass": "complete",
+          "on_fail": "retry",
+          "on_exhausted": "escalate"
+        },
+        {
+          "stage_id": "close",
+          "title": "Close the box",
+          "role": "planner",
+          "tier": "balanced",
+          "kind": "work",
+          "template": "Sample prompt: close the box.",
+          "max_retries": 1,
+          "on_pass": "complete",
+          "on_fail": "retry",
+          "on_exhausted": "escalate"
+        }
+      ]
+    }
+  ]
+}

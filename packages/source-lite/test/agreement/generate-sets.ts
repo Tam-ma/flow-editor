@@ -3,12 +3,14 @@
 //
 //   pnpm tsx packages/source-lite/test/agreement/generate-sets.ts <binary> <commit>
 //
-// Each case gets its own temporary git repository: `base` committed, `head` written over it.
+// Each case gets its own temporary git repository: `base` and the release
+// manifests committed, `head` written over it.
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { releaseText } from "../helpers.ts";
 import { setCases } from "./set-cases.ts";
 
 const [binary, commit] = process.argv.slice(2);
@@ -33,6 +35,11 @@ for (const c of setCases) {
   };
   try {
     mkdirSync(join(root, "deploy", "lite", "r2", "packs"), { recursive: true });
+    for (const [path, body] of Object.entries(releaseText)) {
+      const file = join(root, ...path.split("/"));
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, body);
+    }
     put(c.base);
     run("git", ["init", "-q"]);
     run("git", ["add", "."]);
