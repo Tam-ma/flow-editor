@@ -23,10 +23,10 @@ export interface Resolved {
 }
 
 /**
- * Replaces each `{ "$param": name }` with the parameter's default, or with {@link RUNTIME} when the
+ * Replaces each `{ "$param": name }` with the parameter's default, or with `standIn` when the
  * parameter has none (its value comes when the flow starts).
  */
-export function resolveParams(value: unknown, g: FlowGraph): Resolved {
+export function resolveParams(value: unknown, g: FlowGraph, standIn: unknown = RUNTIME): Resolved {
   const missing: string[] = [];
   const runtime: string[] = [];
   const walk = (v: unknown, at: string): unknown => {
@@ -38,7 +38,7 @@ export function resolveParams(value: unknown, g: FlowGraph): Resolved {
       }
       if (p.default === undefined) {
         runtime.push(at);
-        return RUNTIME;
+        return standIn;
       }
       return p.default;
     }
@@ -52,6 +52,25 @@ export function resolveParams(value: unknown, g: FlowGraph): Resolved {
   };
   return { value: walk(value, ""), missing, runtime };
 }
+
+/** The floor on a parameter: every bound the list gives it, the tightest of each. */
+export function floorOn(floors: readonly Floor[], param: string): Floor | undefined {
+  const mine = floors.filter((f) => f.param === param);
+  if (!mine.length) return undefined;
+  const mins = mine.flatMap((f) => f.min ?? []);
+  const maxes = mine.flatMap((f) => f.max ?? []);
+  const note = mine.find((f) => f.note !== undefined)?.note;
+  return {
+    param,
+    ...(maxes.length ? { max: Math.min(...maxes) } : {}),
+    ...(mins.length ? { min: Math.max(...mins) } : {}),
+    ...(note === undefined ? {} : { note }),
+  };
+}
+
+/** Each parameter with a floor, once, with {@link floorOn}'s bounds. */
+export const floorsOf = (floors: readonly Floor[]): Floor[] =>
+  [...new Set(floors.map((f) => f.param))].map((param) => floorOn(floors, param)!);
 
 function floorIssue(
   f: Floor,
@@ -92,7 +111,7 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
 /** Every value a code floor applies to tightens it, never loosens it; every reference is declared. */
 export function checkFloors(g: FlowGraph, catalog: ActionCatalog): Issue[] {
   const issues: Issue[] = [];
-  for (const f of catalog.flowFloors) {
+  for (const f of floorsOf(catalog.flowFloors)) {
     if (f.param in g.limits) {
       const issue = floorIssue(
         f,
@@ -103,7 +122,7 @@ export function checkFloors(g: FlowGraph, catalog: ActionCatalog): Issue[] {
       if (issue) issues.push(issue);
     }
   }
-  const loopFloor = catalog.flowFloors.find((f) => f.param === "max_iterations");
+  const loopFloor = floorOn(catalog.flowFloors, "max_iterations");
   for (const n of g.nodes) {
     if (n.kind === "loop" && loopFloor && n.maxIterations !== undefined) {
       const issue = floorIssue(
@@ -129,7 +148,7 @@ export function checkFloors(g: FlowGraph, catalog: ActionCatalog): Issue[] {
     const action = n.kind === "action" ? actionOf(catalog, n.action) : undefined;
     if (!action || resolved.missing.length || !isObject(resolved.value)) continue;
     const values = resolved.value;
-    for (const f of action.floors) {
+    for (const f of floorsOf(action.floors)) {
       if (!(f.param in values)) continue;
       const issue = floorIssue(
         f,
@@ -146,8 +165,8 @@ export function checkFloors(g: FlowGraph, catalog: ActionCatalog): Issue[] {
 
 /**
  * Each flow parameter's default has its declared type, and each reachable action step's
- * parameters are what its action takes. A run-time parameter's value is not known here, so it is
- * not checked against the action's inputs.
+ * parameters are what its action takes. A run-time parameter's value is not known here, so only
+ * what is wrong whatever it turns out to be is reported.
  */
 export function checkParams(g: FlowGraph, catalog: ActionCatalog): Issue[] {
   const issues: Issue[] = [];
@@ -164,13 +183,15 @@ export function checkParams(g: FlowGraph, catalog: ActionCatalog): Issue[] {
     if (n.kind !== "action" || !live.has(n.id)) continue;
     const action = actionOf(catalog, n.action);
     if (!action) continue;
-    const resolved = resolveParams(n.params ?? {}, g);
+    const resolved = resolveParams(n.params ?? {}, g, null);
     if (resolved.missing.length) continue; // reported by checkFloors
-    const base = paramsPointer(n);
-    const runtime = new Set(resolved.runtime);
-    for (const issue of checkSchema(action.inputs, resolved.value, base, "bad-params")) {
-      const rel = (issue.pointer ?? base).slice(base.length);
-      if ([...runtime].some((r) => rel === r || rel.startsWith(`${r}/`))) continue;
+    for (const issue of checkSchema(
+      action.inputs,
+      resolved.value,
+      paramsPointer(n),
+      "bad-params",
+      resolved.runtime,
+    )) {
       issues.push({ ...issue, nodeId: n.id, message: `step ${n.id}: ${issue.message}` });
     }
   }
