@@ -1,14 +1,18 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { type DesktopDoc, desktopCatalog, raiseFlow, removeStep } from "../src/index.ts";
+import { type DesktopDoc, desktopCatalog, desktopVersions, removeStep } from "../src/index.ts";
 
 const text = readFileSync(
   new URL("../fixtures/flows/sample.repos.list/1.0.0.json", import.meta.url),
   "utf8",
 );
 const shipped = JSON.parse(text) as DesktopDoc;
-const raise = (doc: DesktopDoc, taken = ["1.0.0"]) =>
-  raiseFlow(doc, shipped, desktopCatalog, taken);
+const raise = (doc: DesktopDoc, taken: string[] = []) =>
+  desktopVersions.raise(doc, {
+    files: [{ version: shipped.version, published: true, doc: shipped }],
+    catalog: desktopCatalog,
+    taken,
+  });
 
 describe("raising a Desktop flow's version", () => {
   it("takes the smallest bump the change needs", () => {

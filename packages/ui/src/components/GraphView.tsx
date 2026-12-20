@@ -3,6 +3,7 @@ import {
   END,
   edgeHandles,
   type FlowEdge,
+  type FlowGraph,
   type FlowNode,
   issueNodeId,
   liveEdges,
@@ -24,7 +25,15 @@ import {
   useUpdateNodeInternals,
   ViewportPortal,
 } from "@xyflow/react";
-import { type CSSProperties, memo, type RefObject, useEffect, useMemo, useRef } from "react";
+import {
+  type CSSProperties,
+  memo,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+} from "react";
 import {
   fitReadable,
   isInside,
@@ -59,6 +68,7 @@ import type { EditorStore } from "../store.ts";
 import { LANE_COLOR, TONES, type Tone, toneOf, toneOfEdge } from "../tones.ts";
 import { useEditorState } from "../useStore.ts";
 import { KIND_INFO } from "./kinds.tsx";
+import { type GraphMarks, type RouteMark, routeText, type StepMark } from "./marks.ts";
 import { TipProvider, useTip, useTipProps } from "./Tip.tsx";
 
 interface StepData extends Record<string, unknown> {
@@ -71,6 +81,9 @@ interface StepData extends Record<string, unknown> {
   errors: number;
   warnings: number;
   subtitle: string;
+  mark: StepMark | undefined;
+  /** Its routes can be drawn anew. */
+  editable: boolean;
   selected: boolean;
   onSelect: (id: string) => void;
   /** The keyboard reached the step: it comes into view. */
@@ -121,6 +134,7 @@ const useZoom = () => useStore((s) => s.transform[2]);
 const StepNode = memo(function StepNode({ data }: NodeProps<StepNodeType>) {
   const { node, ports, tones, again, errors, warnings, subtitle, selected, onSelect, onReach } =
     data;
+  const { mark, editable } = data;
   const status = errors ? "has-errors" : warnings ? "has-warnings" : "";
   const zoom = useZoom();
   const view = stepView(ports, zoom);
@@ -129,7 +143,7 @@ const StepNode = memo(function StepNode({ data }: NodeProps<StepNodeType>) {
   const sub = node.title ? `${node.id} · ${subtitle}` : subtitle;
   const ran = useStepMark(node.id);
   const tip = useTipProps();
-  const about = `${name} (${node.kind})\n${sub}`;
+  const about = `${name} (${node.kind}${mark ? `, ${mark.word}` : ""})\n${sub}`;
   const onName = tip(about);
   const kind = (
     <span className="step-kind" aria-hidden={detail !== "full"}>
@@ -150,9 +164,10 @@ const StepNode = memo(function StepNode({ data }: NodeProps<StepNodeType>) {
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: hover only, the name has the focus
     <div
-      className={`step ${detail} k-${node.kind} ${status} ${selected ? "selected" : ""} ${ran.className}`}
+      className={`step ${detail} k-${node.kind} ${status} ${selected ? "selected" : ""}${mark ? ` m-${mark.state}` : ""} ${ran.className}`}
       data-testid={`node-${node.id}`}
       data-issues={errors + warnings}
+      data-mark={mark?.state}
       onMouseEnter={onName.onMouseEnter}
       onMouseLeave={onName.onMouseLeave}
       style={
@@ -165,6 +180,12 @@ const StepNode = memo(function StepNode({ data }: NodeProps<StepNodeType>) {
       }
     >
       <Handle type="target" position={Position.Top} id="in" className="in-handle" />
+      {mark ? (
+        <span className="step-mark" style={{ fontSize: Math.max(11, 11 / zoom) }}>
+          {mark.sign}
+          {detail === "shape" ? <span className="sr-only"> {mark.word}</span> : ` ${mark.word}`}
+        </span>
+      ) : null}
       {detail === "full" ? (
         <div className="step-top">
           {kind}
@@ -195,11 +216,11 @@ const StepNode = memo(function StepNode({ data }: NodeProps<StepNodeType>) {
         const area = portArea(p, zoom);
         const whole = labels && p.text === p.label;
         const on = tip(
-          area.usable
-            ? whole
+          !editable || (area.usable && !whole)
+            ? p.label
+            : area.usable
               ? `${p.label}: drag its dot to a step`
-              : p.label
-            : `${p.label}\nZoom in to drag it to a step, or route it in the inspector.`,
+              : `${p.label}\nZoom in to drag it to a step, or route it in the inspector.`,
         );
         return (
           <span
@@ -232,7 +253,7 @@ const StepNode = memo(function StepNode({ data }: NodeProps<StepNodeType>) {
               type="source"
               position={Position.Bottom}
               id={p.handle}
-              isConnectable={area.usable && detail !== "shape"}
+              isConnectable={editable && area.usable && detail !== "shape"}
               className="out-handle"
               style={{ "--dot": TONES[tone] } as CSSProperties}
               onMouseEnter={on.onMouseEnter}
@@ -325,11 +346,20 @@ const arrowInto = (b: Box) => ({
   width: ARROW,
   height: ARROW,
 });
-const arrow = (color: string) => ({
+/** The width of a route's line. */
+const LINE = 1.6;
+/** An arrow of one size, however wide its line is. */
+const arrow = (color: string, line = LINE) => ({
   type: MarkerType.ArrowClosed,
   color,
-  width: ARROW,
-  height: ARROW,
+  width: (ARROW * LINE) / line,
+  height: (ARROW * LINE) / line,
+});
+/** The look of a line as its mark says. */
+const lineOf = (color: string, mark: RouteMark | undefined) => ({
+  stroke: mark?.color ?? color,
+  strokeWidth: mark?.width ?? LINE,
+  ...(mark?.dash ? { strokeDasharray: mark.dash } : {}),
 });
 
 const NOWHERE = new Map<string, Box>();
@@ -346,18 +376,6 @@ export interface GraphViewProps {
   flow: object;
 }
 
-/** The words on a route; none for a plain "next". */
-const routeText = (e: FlowEdge) =>
-  e.kind === "next"
-    ? ""
-    : e.kind === "case"
-      ? (e.label ?? "case")
-      : e.kind === "on"
-        ? (e.label ?? "")
-        : e.kind === "timeout"
-          ? "on timeout"
-          : e.kind;
-
 interface Route {
   id: string;
   edge: FlowEdge;
@@ -367,13 +385,13 @@ interface Route {
   merged: boolean;
 }
 
+const NO_COUNT = { errors: 0, warnings: 0 };
+
 function Graph(props: GraphViewProps) {
   const { store, catalog, held, fit, flow } = props;
   const state = useEditorState(store);
   const { graph, doc, selected, issues, stale } = state;
   const editor = store.editor;
-  const rf = useReactFlow();
-  const tip = useTip();
 
   const counts = useMemo(() => {
     const m = new Map<string, { errors: number; warnings: number }>();
@@ -400,14 +418,67 @@ function Graph(props: GraphViewProps) {
   );
 
   const live = useMemo(() => new Set(graph ? liveEdges(graph, catalog) : []), [graph, catalog]);
+  const handles = useMemo(() => edgeHandles(graph?.edges ?? []), [graph]);
+  const stepOf = useCallback(
+    (id: string) => (editor && doc !== null ? editor.step(doc, id) : undefined),
+    [editor, doc],
+  );
+  const onSelect = useCallback((id: string | null) => store.select(id), [store]);
+
+  return (
+    <FlowCanvas
+      graph={graph}
+      handles={handles}
+      ports={ports}
+      live={live}
+      counts={counts}
+      stepOf={stepOf}
+      selected={selected}
+      onSelect={onSelect}
+      onConnect={
+        editor && !stale ? (from, handle, to) => store.connect(from, handle, to) : undefined
+      }
+      held={held}
+      fit={fit}
+      flow={flow}
+    />
+  );
+}
+
+export interface FlowCanvasProps extends Pick<GraphViewProps, "held" | "fit" | "flow"> {
+  graph: FlowGraph | null;
+  /** Where each route leaves its step, by its place in the graph's edges. */
+  handles: readonly string[];
+  ports: ReadonlyMap<string, Port[]>;
+  /** The routes a run can take. */
+  live: ReadonlySet<FlowEdge>;
+  /** The issues of each step. */
+  counts?: ReadonlyMap<string, { errors: number; warnings: number }>;
+  /** A step as it is stored, for its second line. */
+  stepOf: (id: string) => Record<string, unknown> | undefined;
+  /** What is drawn over the flow. */
+  marks?: GraphMarks;
+  selected: string | null;
+  onSelect: (id: string | null) => void;
+  /** Routes a step from a port to another step; left out for a graph to look at. */
+  onConnect?: ((from: string, handle: string, to: string) => void) | undefined;
+}
+
+/** Draws a graph, laid out automatically. It must stand in a TipProvider and a ReactFlowProvider. */
+export function FlowCanvas(props: FlowCanvasProps) {
+  const { graph, handles, ports, live, counts, stepOf, marks, selected, onSelect, held, fit } =
+    props;
+  const { onConnect, flow } = props;
+  const editable = onConnect !== undefined;
+  const rf = useReactFlow();
+  const tip = useTip();
 
   const layout = useMemo<Layout | null>(() => {
     if (!graph) return null;
-    const handles = edgeHandles(graph.edges);
     const portX = (i: number) =>
       ports.get(graph.edges[i]!.from)?.find((p) => p.handle === handles[i])?.x ?? NODE_WIDTH / 2;
     return layoutFlow(graph, { portX, live });
-  }, [graph, ports, live]);
+  }, [graph, handles, ports, live]);
   const positions = layout?.boxes ?? NOWHERE;
 
   // React Flow measures a port when its step changes size, which a new port does not do.
@@ -419,15 +490,13 @@ function Graph(props: GraphViewProps) {
   const reach = useRef((_id: string) => {});
   const nodes = useMemo<(StepNodeType | EndNodeType)[]>(() => {
     if (!graph) return [];
-    const handles = edgeHandles(graph.edges);
     const tones = new Map<string, Map<string, Tone>>(graph.nodes.map((n) => [n.id, new Map()]));
     graph.edges.forEach((e, i) => {
       tones.get(e.from)?.set(handles[i]!, toneOfEdge(e));
     });
     const out: (StepNodeType | EndNodeType)[] = graph.nodes.map((n) => {
       const box = positions.get(n.id) ?? { x: 0, y: 0 };
-      const c = counts.get(n.id) ?? { errors: 0, warnings: 0 };
-      const step = editor && doc !== null ? editor.step(doc, n.id) : undefined;
+      const c = counts?.get(n.id) ?? NO_COUNT;
       return {
         id: n.id,
         type: "step",
@@ -437,14 +506,17 @@ function Graph(props: GraphViewProps) {
           node: n,
           ports: ports.get(n.id) ?? [],
           tones: tones.get(n.id)!,
-          again: (layout?.loops.get(n.id) ?? []).map(
-            (i) => routeText(graph.edges[i]!) || graph.edges[i]!.kind,
-          ),
+          again: (layout?.loops.get(n.id) ?? []).map((i) => {
+            const e = graph.edges[i]!;
+            return marks?.route(e)?.text || routeText(e) || e.kind;
+          }),
           errors: c.errors,
           warnings: c.warnings,
-          subtitle: subtitleOf(n, step),
+          subtitle: subtitleOf(n, stepOf(n.id)),
+          mark: marks?.step(n.id),
+          editable,
           selected: n.id === selected,
-          onSelect: store.select.bind(store),
+          onSelect,
           onReach: (id: string) => reach.current(id),
         },
       };
@@ -453,7 +525,7 @@ function Graph(props: GraphViewProps) {
     if (end) {
       const from = new Map<string, string[]>();
       for (const e of graph.edges) {
-        const outcome = routeText(e) || e.kind;
+        const outcome = marks?.route(e)?.text || routeText(e) || e.kind;
         if (e.to === END) from.set(outcome, [...(from.get(outcome) ?? []), e.from]);
       }
       const ways = [...from].map(([outcome, steps]) => `${outcome}: ${steps.join(", ")}`);
@@ -461,23 +533,35 @@ function Graph(props: GraphViewProps) {
       out.push({ id: END, type: "end", position: { x: end.x, y: end.y }, data });
     }
     return out;
-  }, [graph, layout, positions, ports, counts, selected, editor, doc, store]);
+  }, [
+    graph,
+    handles,
+    layout,
+    positions,
+    ports,
+    counts,
+    selected,
+    stepOf,
+    marks,
+    editable,
+    onSelect,
+  ]);
 
   const routes = useMemo<Route[]>(() => {
     if (!graph || !layout) return [];
-    const handles = edgeHandles(graph.edges);
     return graph.edges.flatMap((edge, i) => {
       const corners = layout.routes.get(i);
       if (!corners) return [];
       const id = `${edge.from}->${edge.to}#${i}`;
       return [{ id, edge, handle: handles[i]!, corners, merged: layout.merged.has(i) }];
     });
-  }, [graph, layout]);
+  }, [graph, handles, layout]);
 
   const edges = useMemo<Edge[]>(() => {
     const drawn: Edge[] = routes.map(({ id, edge: e, handle, corners, merged }) => {
-      const color = TONES[toneOfEdge(e)];
-      const faded = !live.has(e);
+      const mark = marks?.route(e);
+      const line = lineOf(TONES[toneOfEdge(e)], mark);
+      const faded = !live.has(e) && (!mark || !!mark.quiet);
       return {
         id,
         source: e.from,
@@ -486,20 +570,30 @@ function Graph(props: GraphViewProps) {
         targetHandle: "in",
         type: "route",
         className: faded ? "faded" : undefined,
-        data: { text: routeText(e), lines: [corners] },
+        // What changed is never under what did not.
+        ...(mark && !mark.quiet ? { zIndex: 1 } : {}),
+        data: { text: mark?.text ?? routeText(e), lines: [corners] },
         style: {
-          stroke: color,
-          strokeWidth: 1.6,
+          ...line,
           ...(faded ? { strokeDasharray: "4 4", opacity: 0.35 } : {}),
         },
-        ...(merged ? {} : { markerEnd: arrow(color) }),
+        ...(merged ? {} : { markerEnd: arrow(line.stroke, line.strokeWidth) }),
         ...(faded ? { ariaLabel: "impossible route: every outcome is routed" } : {}),
       };
     });
     // The lane that the routes to the end share, under them.
     const inLane = routes.filter((r) => r.merged);
     if (inLane[0] && layout) {
-      const all = inLane.map((r) => `${r.edge.from}: ${routeText(r.edge) || r.edge.kind}`);
+      const all = inLane.map(
+        ({ edge: e }) => `${e.from}: ${marks?.route(e)?.text || routeText(e) || e.kind}`,
+      );
+      // It looks like the routes in it when they all look the same.
+      const first = marks?.route(inLane[0].edge);
+      const same = inLane.every(({ edge }) => {
+        const m = marks?.route(edge);
+        return m?.color === first?.color && m?.dash === first?.dash;
+      });
+      const line = lineOf(LANE_COLOR, same && !first?.quiet ? first : undefined);
       drawn.unshift({
         id: "end-lane",
         source: inLane[0].edge.from,
@@ -509,12 +603,12 @@ function Graph(props: GraphViewProps) {
         type: "route",
         selectable: false,
         data: { text: `To the end\n${all.join("\n")}`, lines: layout.endLane },
-        style: { stroke: LANE_COLOR, strokeWidth: 1.6 },
-        markerEnd: arrow(LANE_COLOR),
+        style: line,
+        markerEnd: arrow(line.stroke, line.strokeWidth),
       });
     }
     return drawn;
-  }, [routes, live, layout]);
+  }, [routes, live, layout, marks]);
 
   const width = useStore((s) => s.width);
   const height = useStore((s) => s.height);
@@ -593,7 +687,7 @@ function Graph(props: GraphViewProps) {
       nodeTypes={nodeTypes}
       edgeTypes={edgeTypes}
       nodesDraggable={false}
-      nodesConnectable={!!editor && !stale}
+      nodesConnectable={editable}
       elementsSelectable
       edgesFocusable={false}
       // The step's name has the focus, and says more than the box around it.
@@ -616,17 +710,22 @@ function Graph(props: GraphViewProps) {
         if (text) tip.show("hover", line ?? e.currentTarget, text);
       }}
       onEdgeMouseLeave={() => tip.hide("hover")}
-      onNodeClick={(_, n) => store.select(n.id === END ? null : n.id)}
-      onPaneClick={() => store.select(null)}
+      onNodeClick={(_, n) => onSelect(n.id === END ? null : n.id)}
+      onPaneClick={() => onSelect(null)}
       onConnect={(c: Connection) => {
-        if (stale) return;
-        if (c.source && c.target && c.sourceHandle)
-          store.connect(c.source, c.sourceHandle, c.target);
+        if (c.source && c.target && c.sourceHandle) onConnect?.(c.source, c.sourceHandle, c.target);
       }}
       isValidConnection={(c) => c.source !== c.target || c.sourceHandle === "body"}
     >
       <Background gap={20} size={1} color="#d9dee7" />
-      <RouteLabels routes={routes} live={live} layout={layout} ports={ports} store={store} />
+      <RouteLabels
+        routes={routes}
+        live={live}
+        layout={layout}
+        ports={ports}
+        marks={marks}
+        onSelect={onSelect}
+      />
     </ReactFlow>
   );
 }
@@ -641,18 +740,19 @@ interface Label {
 /** The words on the routes, kept readable at every zoom and clear of steps and each other. */
 function RouteLabels(props: {
   routes: Route[];
-  live: Set<FlowEdge>;
+  live: ReadonlySet<FlowEdge>;
   layout: Layout | null;
-  ports: Map<string, Port[]>;
-  store: GraphViewProps["store"];
+  ports: ReadonlyMap<string, Port[]>;
+  marks: GraphMarks | undefined;
+  onSelect: (id: string) => void;
 }) {
-  const { routes, live, layout, ports, store } = props;
+  const { routes, live, layout, ports, marks, onSelect } = props;
   const zoom = useZoom();
   const tip = useTipProps();
   const labels = useMemo(() => {
     const all = new Map<string, Label>();
     for (const r of routes) {
-      const text = routeText(r.edge);
+      const text = marks?.route(r.edge)?.text ?? routeText(r.edge);
       if (!text) continue;
       const id = r.merged ? `end: ${text}` : r.id;
       const l = all.get(id);
@@ -660,7 +760,7 @@ function RouteLabels(props: {
       else all.set(id, { id, text, routes: [r] });
     }
     return [...all.values()];
-  }, [routes]);
+  }, [routes, marks]);
   const placed = useMemo(() => {
     if (!layout) return new Map<string, PlacedLabel>();
     const rows = [...layout.boxes.values()];
@@ -671,6 +771,8 @@ function RouteLabels(props: {
     ]);
     // A port that shows the whole label says it already.
     const said = ({ edge, handle }: Route) => {
+      const mark = marks?.route(edge);
+      if (mark && !mark.quiet) return false;
       const own = ports.get(edge.from) ?? [];
       const port = own.find((p) => p.handle === handle);
       return !port || (port.text === port.label && stepView(own, zoom).labels);
@@ -696,7 +798,7 @@ function RouteLabels(props: {
       [...obstacles, ...(end ? [arrowInto(end)] : [])],
       zoom,
     );
-  }, [labels, layout, ports, zoom]);
+  }, [labels, layout, ports, marks, zoom]);
   return (
     <ViewportPortal>
       {labels.map(({ id, text, routes: of }) => {
@@ -709,7 +811,9 @@ function RouteLabels(props: {
             key={id}
             type="button"
             className={
-              of.some((r) => live.has(r.edge)) ? "route-label nopan" : "route-label nopan faded"
+              of.some((r) => live.has(r.edge) || (marks && !marks.route(r.edge)?.quiet))
+                ? "route-label nopan"
+                : "route-label nopan faded"
             }
             aria-label={`${from} to ${edge.to === END ? "the end" : edge.to}: ${text}`}
             tabIndex={l.text === text ? -1 : 0}
@@ -719,9 +823,9 @@ function RouteLabels(props: {
               width: l.width,
               height: l.height,
               fontSize: l.font,
-              color: TONES[toneOfEdge(edge)],
+              color: marks?.route(edge)?.color ?? TONES[toneOfEdge(edge)],
             }}
-            onClick={() => store.select(edge.from)}
+            onClick={() => onSelect(edge.from)}
             {...tip(of.length > 1 ? `${text}, from ${from}` : text)}
           >
             {l.text}

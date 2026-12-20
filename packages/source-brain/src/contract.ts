@@ -11,6 +11,7 @@ import {
 } from "@flow-editor/core";
 import catalogJson from "../contract/activity-catalog.json" with { type: "json" };
 import schemaJson from "../contract/brain-flow.schema.json" with { type: "json" };
+import type { ReleaseManifest } from "./manifest.ts";
 import { INT32_MAX } from "./types.ts";
 
 /** Where the Brain contract files are in a product checkout (Tam-ma/tamma). */
@@ -73,6 +74,8 @@ export interface BrainContract {
   /** The flow schema (JSON Schema draft-07). */
   schema: object;
   catalog: BrainCatalogFile;
+  /** The release manifests there are, oldest first: what each cell release has and ships. */
+  releases?: ReleaseManifest[];
   /** `exported`: read from a product checkout; `stub`: the cut-down copies kept here. */
   origin: "stub" | "exported";
 }
@@ -185,7 +188,7 @@ export const COMPLETE = "Elsa.Complete";
 const SWITCH = "Elsa.FlowSwitch";
 const BRANCHES: ReadonlySet<string> = new Set(["Elsa.FlowDecision", SWITCH]);
 /** The activities that start another flow, named by their `workflowDefinitionId`. */
-const CALLS: ReadonlySet<string> = new Set([
+export const CALLS: ReadonlySet<string> = new Set([
   "Elsa.DispatchWorkflow",
   "Elsa.ExecuteWorkflow",
   "Elsa.BulkDispatchWorkflows",
@@ -225,7 +228,7 @@ export const plainType = (type: string) => (type.endsWith("?") ? type.slice(0, -
 function inputSchema(i: BrainInput): Record<string, unknown> {
   const type = plainType(i.type);
   const base = type.endsWith("[]") ? { type: "array" } : undefined;
-  const known = JSON_TYPES[type];
+  const known = Object.hasOwn(JSON_TYPES, type) ? JSON_TYPES[type] : undefined;
   return {
     ...(base ?? (known ? { type: known } : {})),
     ...(i.description ? { description: i.description } : {}),

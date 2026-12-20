@@ -11,6 +11,7 @@ import {
   seed,
   setNext,
 } from "./flows.ts";
+import { onlyThere, openSheet, openTidy, versionsPage } from "./versions.ts";
 
 /**
  * Full-window screenshots for the pull request (`pnpm screenshots`), at the two window sizes
@@ -216,7 +217,9 @@ for (const size of [...SIZES, SMALLEST]) {
       await page.getByTestId("tab-graph").click();
       await shot(page, "lite-published", FOLDER);
       await page.getByTestId("new-version").click();
-      await page.getByLabel("Title").fill("Sample: fold a better plane");
+      await page.getByTestId("part-quick-card").click();
+      await page.getByLabel("Title").fill("Sample: make a better card");
+      await page.getByTestId("part-paper-plane").click();
       await expect(page.getByTestId("raise-note")).toBeVisible();
       await shot(page, "lite-new-version", FOLDER);
     });
@@ -232,6 +235,84 @@ for (const size of [...SIZES, SMALLEST]) {
       await page.getByTestId("save").click();
       await expect(page.getByRole("dialog")).toBeVisible();
       await shot(page, "desktop-unknown-save", FOLDER);
+    });
+  });
+}
+
+for (const size of [...SIZES, SMALLEST]) {
+  test.describe(`flow history at ${size.width}x${size.height}`, () => {
+    test.use({ viewport: size });
+    const FOLDER = "versions";
+    const still = async (page: Page, name: string) => {
+      const { width, height } = size;
+      await page.mouse.move(0, height - 1);
+      await page.waitForTimeout(300);
+      await page.screenshot({ path: `${OUT}${FOLDER}/${name}-${width}x${height}.png` });
+    };
+
+    test("history, comparison, rollback and callers of a shared flow", async ({ page }) => {
+      await openTidy(page);
+      await versionsPage(page, "history");
+      await still(page, "history");
+      await page.getByRole("button", { name: "What changed in 2.0.0" }).click();
+      await expect(page.getByTestId("verdict")).toContainText("major");
+      await still(page, "compare-graph");
+      await page.getByTestId("compare-before").selectOption("1.0.0");
+      await still(page, "compare-graph-far");
+      await page.getByTestId("compare-before").selectOption("1.1.1");
+      await page.getByRole("button", { name: /Step note was removed/ }).click();
+      await still(page, "compare-graph-step");
+      await page.getByTestId("compare-side").click();
+      await still(page, "compare-side");
+      await page.getByTestId("compare-inline").click();
+      await still(page, "compare-inline");
+      await versionsPage(page, "callers");
+      await expect(page.getByTestId("caller-brain-sample-build")).toBeVisible();
+      await still(page, "callers");
+      await versionsPage(page, "releases");
+      await still(page, "releases-unknown");
+      await versionsPage(page, "history");
+      await page.getByRole("button", { name: "Go back to 1.1.0" }).click();
+      await expect(page.getByRole("dialog")).toBeVisible();
+      await still(page, "rollback");
+    });
+
+    test("a version that is only on origin/main, and a save that is refused", async ({ page }) => {
+      await page.goto("/?seed=versions");
+      await onlyThere(page);
+      await page.getByTestId("flow-sample.tidy").click();
+      await versionsPage(page, "history");
+      await still(page, "history-origin");
+      await page.getByTestId("tab-graph").click();
+      await page.getByLabel("Version", { exact: true }).fill("1.1.2");
+      await page.getByTestId("save").click();
+      await expect(page.getByRole("dialog")).toContainText("1.1.2 is not enough");
+      await still(page, "save-refused");
+    });
+
+    test("a run that is going, with all panels open and beside a comparison", async ({ page }) => {
+      await seed(page, changedReview);
+      await openFlow(page, "sample.review");
+      await page.getByRole("button", { name: "Dismiss" }).click();
+      await openRunPanel(page);
+      await page.getByTestId("mode-sandbox").click();
+      await page.getByTestId("run-steps").click();
+      await expect(page.getByTestId("run-status")).toHaveText("Paused");
+      await still(page, "run-panels");
+      await versionsPage(page, "compare");
+      await expect(page.getByTestId("run-going")).toBeVisible();
+      await still(page, "run-compare");
+    });
+
+    test("the versions of a playbook, and the gateways that run them", async ({ page }) => {
+      await openSheet(page);
+      await versionsPage(page, "history");
+      await still(page, "playbook-history");
+      await page.getByTestId("scope-file").check();
+      await page.getByRole("button", { name: "What changed in 1.1.1" }).click();
+      await still(page, "pack-compare");
+      await versionsPage(page, "releases");
+      await still(page, "releases");
     });
   });
 }

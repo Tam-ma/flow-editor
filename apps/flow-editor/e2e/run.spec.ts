@@ -198,6 +198,60 @@ test("a recording of many steps is read and replayed with the window in use", as
   expect(longest).toBeLessThan(1000);
 });
 
+for (const letters of ["the usual", "wide"]) {
+  test(`the tab bar has room for all it says in the smallest window, in ${letters} letters`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1100, height: 680 });
+    if (letters === "wide") {
+      await page.evaluate(() =>
+        document.documentElement.style.setProperty("--sans", "Verdana, 'DejaVu Sans', sans-serif"),
+      );
+    }
+    await page.getByTestId("mode-sandbox").click();
+    await page.getByTestId("run-steps").click();
+    await expect(status(page)).toHaveText("Paused");
+    const whole = async () => {
+      const out = await page.locator(".tabbar").evaluate((bar) => {
+        const box = bar.getBoundingClientRect();
+        const all = [...bar.querySelectorAll<HTMLElement>("button, [role=note], .run-going-name")]
+          .map((el) => ({ el, r: el.getBoundingClientRect() }))
+          .filter(({ r }) => r.width > 0);
+        const name = (el: HTMLElement) => el.dataset.testid ?? el.textContent ?? "";
+        return [
+          ...all
+            .filter(({ r }) => r.left < box.left || r.right > box.right)
+            .map(({ el }) => `${name(el)} is outside`),
+          ...all
+            .filter(({ el }) => el.scrollWidth > el.clientWidth + 1)
+            .map(({ el }) => `${name(el)} is cut`),
+          ...all.flatMap((a, i) =>
+            all
+              .slice(i + 1)
+              .filter(({ r }) => r.left < a.r.right - 0.5 && a.r.left < r.right - 0.5)
+              .map(({ el }) => `${name(a.el)} is on ${name(el)}`),
+          ),
+        ];
+      });
+      expect(out).toEqual([]);
+    };
+    // The graph's own tools, with both side panels open.
+    await expect(page.getByTestId("graph-simulated")).toBeVisible();
+    await expect(page.getByTestId("tab-versions")).toBeVisible();
+    await expect(page.getByTestId("add-step")).toBeVisible();
+    await whole();
+    // The Versions view has the whole width, says which run is going, and can stop it.
+    await page.getByTestId("tab-versions").click();
+    await expect(page.getByTestId("run-going")).toContainText("sample.review 1.2.0");
+    await whole();
+    await page.getByTestId("run-going").getByRole("button", { name: "Show" }).click();
+    await expect(status(page)).toHaveText("Paused");
+    await page.getByTestId("tab-versions").click();
+    await page.getByTestId("run-going").getByRole("button", { name: "Stop" }).click();
+    await expect(page.getByTestId("run-going")).toHaveCount(0);
+  });
+}
+
 test("says so when the checkout has no runner", async ({ page }) => {
   await page.evaluate(() => {
     const { __memoryHost: host } = window as unknown as {

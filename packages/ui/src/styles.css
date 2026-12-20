@@ -1,3 +1,5 @@
+@import "./versions/versions.css";
+
 :root {
   --bg: #f3f5f8;
   --panel: #ffffff;
@@ -408,8 +410,38 @@ textarea.bad {
   white-space: nowrap;
 }
 
+.flow-item .flow-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+}
+
+.flow-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* It goes on a line of its own rather than be cut off. */
+.flow-state {
+  flex: none;
+  border: 1px solid #5a6b94;
+  border-radius: 4px;
+  padding: 0 5px;
+  color: var(--side-text);
+  font-family: var(--sans, inherit);
+  font-size: 10.5px;
+  line-height: 15px;
+}
+
+/* A heading stays while its flows are scrolled under it, and never in half. */
 .flow-group {
-  padding: 8px 8px 2px;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--side);
+  padding: 4px 8px 4px;
   color: var(--side-muted);
   font-size: 11px;
   font-weight: 600;
@@ -866,6 +898,7 @@ textarea.bad {
 }
 
 .tabbar {
+  container: tabbar / inline-size;
   height: 44px;
   flex: none;
   display: flex;
@@ -949,6 +982,79 @@ textarea.bad {
   border: 1px solid #f3c7c7;
   border-radius: 12px;
   padding: 2px 9px;
+}
+
+/* Between both side panels in a small window. */
+@container tabbar (max-width: 600px) {
+  .tabs .tab {
+    padding: 4px 7px;
+  }
+
+  .zoom button {
+    padding: 4px 6px;
+  }
+
+  .add-word {
+    display: none;
+  }
+
+  .step-word {
+    display: inline-block;
+    text-transform: capitalize;
+  }
+
+  /* No room for it: the inspector beside it says the same. */
+  .stale-pill {
+    display: none;
+  }
+}
+
+/* With the Run panel open too, and what it shows in the graph said beside the tabs. */
+@container tabbar (max-width: 480px) {
+  /* The bar cannot change its own gap here. */
+  .tabbar > * + * {
+    margin-left: -5px;
+  }
+
+  .tabs .tab {
+    padding: 4px 5px;
+  }
+
+  .zoom button {
+    padding: 4px 5px;
+  }
+
+  .graph-simulated {
+    padding: 2px 6px;
+    letter-spacing: 0;
+    text-transform: none;
+  }
+
+  .zoom-level,
+  .graph-simulated .run-word,
+  .step-word {
+    display: none;
+  }
+}
+
+.run-going {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.run-going-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.run-going button {
+  flex: none;
+  padding: 3px 9px;
+  font-size: 12px;
 }
 
 .error-bar {

@@ -31,7 +31,7 @@ export function resolveParams(value: unknown, g: FlowGraph, standIn: unknown = R
   const runtime: string[] = [];
   const walk = (v: unknown, at: string): unknown => {
     if (isRef(v)) {
-      const p = g.params[v.$param];
+      const p = Object.hasOwn(g.params, v.$param) ? g.params[v.$param] : undefined;
       if (!p) {
         missing.push(v.$param);
         return undefined;
@@ -206,7 +206,7 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
 export function checkFloors(g: FlowGraph, catalog: ActionCatalog): Issue[] {
   const issues: Issue[] = [];
   for (const f of catalog.flowFloors) {
-    if (f.param in g.limits) {
+    if (Object.hasOwn(g.limits, f.param)) {
       const issue = checkBound(
         f,
         g.limits[f.param],
@@ -243,7 +243,7 @@ export function checkFloors(g: FlowGraph, catalog: ActionCatalog): Issue[] {
     if (!action || resolved.missing.length || !isObject(resolved.value)) continue;
     const values = resolved.value;
     for (const f of action.floors) {
-      if (!(f.param in values)) continue;
+      if (!Object.hasOwn(values, f.param)) continue;
       const issue = checkBound(
         f,
         values[f.param],
@@ -265,7 +265,8 @@ export function checkFloors(g: FlowGraph, catalog: ActionCatalog): Issue[] {
 export function checkParams(g: FlowGraph, catalog: ActionCatalog): Issue[] {
   const issues: Issue[] = [];
   for (const [name, p] of Object.entries(g.params)) {
-    const schema = p.type ? TYPE_SCHEMAS[p.type] : undefined;
+    const known = p.type !== undefined && Object.hasOwn(TYPE_SCHEMAS, p.type);
+    const schema = known ? TYPE_SCHEMAS[p.type as string] : undefined;
     if (!schema || p.default === undefined) continue;
     const at = joinPointer(p.pointer ?? joinPointer("/params", name), "default");
     for (const issue of checkSchema(schema, p.default, at, "bad-params")) {

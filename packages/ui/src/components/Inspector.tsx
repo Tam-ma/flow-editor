@@ -832,7 +832,8 @@ function FlowPanel(
           onSubmit={(e) => {
             e.preventDefault();
             const n = newTrigger.trim();
-            if (n && !(n in triggers) && store.setField(["triggers", n], {})) setNewTrigger("");
+            if (n && !Object.hasOwn(triggers, n) && store.setField(["triggers", n], {}))
+              setNewTrigger("");
           }}
         >
           <input
@@ -915,7 +916,11 @@ function FlowPanel(
           onSubmit={(e) => {
             e.preventDefault();
             const n = newParam.trim();
-            if (n && !(n in params) && store.setField(["params", n], { type: "string" })) {
+            if (
+              n &&
+              !Object.hasOwn(params, n) &&
+              store.setField(["params", n], { type: "string" })
+            ) {
               setNewParam("");
             }
           }}

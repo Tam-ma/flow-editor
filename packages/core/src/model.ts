@@ -10,6 +10,7 @@
 
 import type { SourceEditor } from "./editor.ts";
 import type { Position } from "./locate.ts";
+import type { SourceVersions } from "./versions/model.ts";
 
 /** Which repository a flow comes from. */
 export type SourceId = "desktop" | "lite" | "brain";
@@ -269,6 +270,16 @@ export interface ValidationContext {
   catalog: ActionCatalog;
   /** The shipped (main branch) text of the same flow, for the version rules. */
   shipped?: string;
+  /**
+   * Every published version of the flow there is, when they are known, `shipped` among them: for
+   * rules that look further back than the last one.
+   */
+  published?: readonly unknown[];
+  /**
+   * The versions in the checkout that are not published, as their files have them: a new version
+   * comes after them too. One with the document's own version is the file that it was read from.
+   */
+  unpublished?: readonly unknown[];
   /** The engine to check against (a test run may target one); defaults to the catalog's current. */
   engine?: number;
   /** The file's path, for sources whose layout ties a path to the id and version. */
@@ -321,4 +332,6 @@ export interface SourceAdapter<Doc = unknown> {
   ): { bump: "none" | "patch" | "minor" | "major"; reasons: string[] };
   /** Structured edits, for the graph view and the inspector; a source without it is read-only. */
   editor?: SourceEditor<Doc>;
+  /** What the history, the comparisons, rollbacks and callers need of the source's files. */
+  versions?: SourceVersions<Doc>;
 }

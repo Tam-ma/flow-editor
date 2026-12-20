@@ -1,6 +1,6 @@
 // Reading the Brain contract from a product checkout needs the file system: this module is for Node
 // (the CLI, tests). The app's Rust host reads the same files and passes their text in.
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   BRAIN_CATALOG_PATH,
@@ -28,7 +28,8 @@ export function readBrainCheckout(checkout: string): BrainContract {
     read(checkout, BRAIN_CATALOG_PATH),
   );
   if ("error" in r) throw new Error(`the Brain contract in ${checkout} cannot be used: ${r.error}`);
-  return r;
+  const manifest = join(checkout, ...BRAIN_MANIFEST_PATH.split("/"));
+  return existsSync(manifest) ? { ...r, releases: [readBrainManifest(checkout)] } : r;
 }
 
 /** The release manifest of a product checkout: what its cell release ships. */
