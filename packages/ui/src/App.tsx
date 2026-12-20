@@ -121,6 +121,13 @@ interface Session {
 /** A text that is open and not saved, with the file it is the text of. */
 type Draft = OpenText & { path: string };
 
+/** To the list of problems below the work. */
+function toProblems() {
+  const list = document.getElementById(PROBLEMS);
+  list?.scrollIntoView?.({ block: "nearest" });
+  list?.focus();
+}
+
 /** Each session's own key, for what is said of its saves: one flow's result never hides another's. */
 const sessionKeys = new WeakMap<Session, string>();
 let sessionCount = 0;
@@ -423,6 +430,14 @@ export function App(props: {
   const asking = question !== null || dupOpen || dialog !== null || settingsOpen;
   useFocusBack(asking, "main");
   useFocusBack(browsing, "main");
+  /** The problems list is to be gone to, when the actions are left for it. */
+  const goToProblems = useRef(false);
+  // After the focus has come back from the actions.
+  useEffect(() => {
+    if (!goToProblems.current || browsing) return;
+    goToProblems.current = false;
+    toProblems();
+  });
   useFocusInView();
   const askSeq = useRef(0);
   const ask = useCallback(
@@ -602,7 +617,7 @@ export function App(props: {
     } finally {
       if (live()) setLoading(false);
     }
-  }, [host, source, sourceId, chosenAny, error]);
+  }, [host, source, sourceId, chosenAny]);
 
   useEffect(() => {
     host.loadSettings().then(setSettings, (e) => {
@@ -1720,11 +1735,14 @@ export function App(props: {
         ]
       : []),
   ];
-  /** To the messages that are not above the work. */
+  /** What is said above the work and below it: the actions are not about a folder's rules. */
+  const said = browsing ? messages.filter((m) => m.key !== "contract") : messages;
+  /** To the messages that are not above the work: the actions are left, as the list is not there. */
   const toMore = () => {
-    const list = document.getElementById(PROBLEMS);
-    list?.scrollIntoView({ block: "nearest" });
-    list?.focus();
+    if (!browsing) return toProblems();
+    // Once the work is back, and the focus with it.
+    goToProblems.current = true;
+    setBrowsing(false);
   };
 
   return (
@@ -1779,11 +1797,7 @@ export function App(props: {
           onPanel={togglePanel}
           noInspector={unseen}
         />
-        <MessageBar
-          // The actions are not about a folder's rules: what is wrong with those waits for the flows.
-          messages={browsing ? messages.filter((m) => m.key !== "contract") : messages}
-          onMore={toMore}
-        />
+        <MessageBar messages={said} onMore={toMore} />
         <div
           className={
             !inspecting ? "workspace no-inspector" : running ? "workspace run" : "workspace"
@@ -1811,7 +1825,7 @@ export function App(props: {
                       }}
                     />
                   }
-                  messages={messages}
+                  messages={said}
                   checkedFor={
                     engine === catalog.engine?.current
                       ? undefined
@@ -1883,7 +1897,7 @@ export function App(props: {
                 ) : (
                   <div />
                 )}
-                <MessageList messages={messages} />
+                <MessageList messages={said} />
               </div>
             )}
           </div>
