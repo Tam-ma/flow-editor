@@ -413,7 +413,7 @@ describe("the callers", () => {
     pack.version = "2.0.0";
     // A major version, which the album's range does not take.
     Object.assign(pack.workflows[0]!, { version: "2.0.0", stages: was!.stages });
-    typeText(written(pack));
+    await typeText(written(pack));
     await versions("callers");
     const list = await screen.findByTestId("caller-lite-craft-pack");
     expect(textOf(list)).toContain("album");

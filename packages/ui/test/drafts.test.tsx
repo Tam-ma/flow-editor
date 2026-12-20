@@ -306,7 +306,7 @@ describe("the playbooks of a pack", () => {
     await newPack("1.1.2");
     // It comes after the draft, whose quick-card is another.
     expect(version()).toBe("v1.1.2");
-    typeText(
+    await typeText(
       edited("pack-1.1.1.json", (d) => {
         d.version = "1.1.2";
         d.workflows[1].version = "1.1.1";

@@ -185,7 +185,7 @@ describe("saving", () => {
     const host = await tidy();
     const next = { ...copy(FLOWS[3]), version: "2.0.1" };
     next.stages = next.stages.slice(0, 1);
-    typeText(written(next));
+    await typeText(written(next));
     click("save");
     pressed(/^Raise it to 3\.0\.0/, await screen.findByRole("dialog"));
     await waitFor(() => expect(host.files.has(`${TIDY}/3.0.0.json`)).toBe(true));
@@ -206,7 +206,7 @@ describe("saving", () => {
     const next = copy(PACKS[2]);
     next.workflows[0].stages.length = 1;
     next.workflows[0].stages[0].on_pass = "complete";
-    typeText(written(next));
+    await typeText(written(next));
     click("save");
     const dialog = await screen.findByRole("dialog");
     expect(textOf(dialog)).toContain("one-sheet 2.0.0");
@@ -258,7 +258,7 @@ describe("the comparison of what is open", () => {
 
   it("has a playbook's text that does not parse, and says so", async () => {
     await craft("one-sheet");
-    typeText("{ not json");
+    await typeText("{ not json");
     await waitFor(() => expect(screen.getByTestId("stale")).toBeTruthy());
     await versions();
     expect(rows()[0]).toBe("open");
@@ -322,7 +322,7 @@ describe("the callers", () => {
     // Its version is published, so the change is in a new one.
     click("new-version");
     await waitFor(() => expect(openVersion()).toBe("v1.0.1"));
-    typeText(text.replace("sample.tidy", "sample.monday").replace('"1.0.0"', '"1.0.1"'));
+    await typeText(text.replace("sample.tidy", "sample.monday").replace('"1.0.0"', '"1.0.1"'));
     click("flow-sample.monday");
     await waitFor(() => expect(idShown()).toBe("sample.monday"));
     await versions("callers");
@@ -395,7 +395,7 @@ describe("the callers", () => {
     Object.assign(next.workflows[0], { version: "2.0.0", changelog: "Only folds" });
     next.workflows[0].stages.length = 1;
     next.workflows[0].stages[0].on_pass = "complete";
-    typeText(written(next));
+    await typeText(written(next));
     await versions("callers");
     pressed("Change to ^2.0.0", await screen.findByTestId("caller-lite-craft-pack"));
     click("save");

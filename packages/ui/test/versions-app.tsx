@@ -70,9 +70,14 @@ export const rows = () =>
     .map((li) => li.getAttribute("data-version"));
 export const changes = () => screen.getAllByTestId("change").map((li) => textOf(li));
 
-/** Puts another text in the JSON view. */
-export function typeText(text: string) {
-  const view = EditorView.findFromDOM(document.querySelector(".cm-editor") as HTMLElement)!;
+/** Puts another text in the JSON view, once that is there: it comes just after the flow's name. */
+export async function typeText(text: string) {
+  const editor = await waitFor(() => {
+    const found = document.querySelector<HTMLElement>(".cm-editor");
+    expect(found).not.toBeNull();
+    return found as HTMLElement;
+  });
+  const view = EditorView.findFromDOM(editor)!;
   act(() => view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } }));
 }
 /** A document as its file has it. */
