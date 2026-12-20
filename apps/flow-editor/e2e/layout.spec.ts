@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import { crowded, long, openFlow, seed, stages, wordy } from "./flows.ts";
+import { crowded, long, openFlow, seed, stages, wideLetters, wordy } from "./flows.ts";
 
 const CONDITION = "steps.scan.output.count > 0";
 
@@ -20,14 +20,6 @@ async function openPlaybook(page: Page) {
   await page.getByTestId("tab-split").click();
   await expect(page.getByTestId("node-measure")).toBeVisible();
 }
-
-/** Draws the window in a font with wide letters, such as Linux may have. */
-const wideLetters = (page: Page) =>
-  page.addInitScript(() => {
-    document.addEventListener("readystatechange", () =>
-      document.documentElement.style.setProperty("--sans", "Verdana, 'DejaVu Sans', sans-serif"),
-    );
-  });
 
 /** The outcomes named at the end of the sample playbook, apart from the main path's own. */
 const outcomesAtEnd = (page: Page) =>

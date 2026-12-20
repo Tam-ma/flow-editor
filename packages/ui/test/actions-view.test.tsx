@@ -171,6 +171,29 @@ describe("the keys of the window while a list is open", () => {
   });
 });
 
+describe("the panel that adds a step", () => {
+  it("keeps the keyboard in it, and the graph behind it out of reach, while it is open", async () => {
+    await begin(workshop());
+    await open("sample.kite");
+    fireEvent.click(screen.getByTestId("tab-graph"));
+    const views = () => document.querySelector(".views")!;
+    expect(views().hasAttribute("inert")).toBe(false);
+    click("add-step");
+    expect(views().hasAttribute("inert")).toBe(true);
+    const panel = screen.getByRole("dialog", { name: "Add a step" });
+    const stops = [...panel.querySelectorAll<HTMLElement>("input, button")];
+    stops.at(-1)!.focus();
+    fireEvent.keyDown(stops.at(-1)!, { key: "Tab" });
+    expect(document.activeElement).toBe(stops[0]);
+    key("Escape", search());
+    expect(views().hasAttribute("inert")).toBe(false);
+    click("add-step");
+    fireEvent.click(screen.getByTestId("tab-versions"));
+    fireEvent.click(screen.getByTestId("tab-graph"));
+    expect(views().hasAttribute("inert")).toBe(false);
+  });
+});
+
 describe("Escape that only ends the composing of a character", () => {
   const composing = { key: "Escape", isComposing: true };
   it("closes no list, by the search box or a button beside it", async () => {

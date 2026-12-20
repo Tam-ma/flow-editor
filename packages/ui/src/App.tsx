@@ -35,7 +35,7 @@ import { JsonView } from "./components/JsonView.tsx";
 import { type FlowListItem, type PartAt, Sidebar } from "./components/Sidebar.tsx";
 import { TopBar, type VersionChoice } from "./components/TopBar.tsx";
 import { VersionNotes } from "./components/VersionNotes.tsx";
-import { leaveField, useFocusBack, writeField } from "./focus.ts";
+import { leaveField, useFocusBack, useFocusInView, writeField } from "./focus.ts";
 import type { View } from "./geometry.ts";
 import {
   type CheckoutOf,
@@ -399,6 +399,7 @@ export function App(props: {
   const asking = question !== null || dupOpen || dialog !== null;
   useFocusBack(asking, "main");
   useFocusBack(browsing, "main");
+  useFocusInView();
   const askSeq = useRef(0);
   const ask = useCallback(
     (title: string, body: string, choices: Choice[]) =>
@@ -1823,6 +1824,8 @@ function Center(props: {
   /** The view the person panned or zoomed to, until another flow opens or they ask for a fit. */
   const held = useRef<View | null>(null);
   const [fit, setFit] = useState(0);
+  /** A step is being added: the panel for it lies over the graph. */
+  const [adding, setAdding] = useState(false);
   const shown = useRef({ store, part: props.part });
   if (shown.current.store !== store || shown.current.part !== props.part) {
     shown.current = { store, part: props.part };
@@ -1864,6 +1867,7 @@ function Center(props: {
             catalog={props.catalog}
             onAction={(entry) => addAction(store, props.catalog, entry)}
             onAdd={(k) => store.addStep(k)}
+            onOpen={setAdding}
             disabled={!store.editor || state.doc === null || state.stale || state.readOnly !== null}
           />
         )}
@@ -1885,7 +1889,7 @@ function Center(props: {
         props.versions
       ) : (
         <>
-          <div className={`views ${tab}`}>
+          <div className={`views ${tab}`} inert={adding}>
             {tab !== "json" ? (
               <GraphView
                 store={store}

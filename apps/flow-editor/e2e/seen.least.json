@@ -10,11 +10,11 @@
     "edge of a step": 7,
     "kind of a step": 7,
     "port": 23,
-    "edge of a port": 7,
+    "edge of a port": 16,
     "picked": 3,
     "pointer": 56,
     "picked under the pointer": 3,
-    "focus": 35
+    "focus": 47
   },
   "split": {
     "text": 187,
@@ -27,11 +27,11 @@
     "edge of a step": 7,
     "kind of a step": 7,
     "port": 23,
-    "edge of a port": 7,
+    "edge of a port": 16,
     "picked": 3,
     "pointer": 56,
     "picked under the pointer": 3,
-    "focus": 35
+    "focus": 47
   },
   "json": {
     "text": 171,
@@ -42,7 +42,7 @@
     "picked": 3,
     "pointer": 14,
     "picked under the pointer": 3,
-    "focus": 26
+    "focus": 30
   },
   "split-panels-collapsed": {
     "text": 140,
@@ -54,11 +54,11 @@
     "edge of a step": 7,
     "kind of a step": 7,
     "port": 23,
-    "edge of a port": 7,
+    "edge of a port": 16,
     "picked": 1,
     "pointer": 48,
     "picked under the pointer": 1,
-    "focus": 17
+    "focus": 26
   },
   "start": {
     "text": 29,
@@ -83,11 +83,11 @@
     "kind of a step": 7,
     "ring of a step": 1,
     "port": 23,
-    "edge of a port": 7,
+    "edge of a port": 16,
     "picked": 4,
     "pointer": 54,
     "picked under the pointer": 5,
-    "focus": 33
+    "focus": 45
   },
   "step-branch": {
     "text": 108,
@@ -101,11 +101,11 @@
     "kind of a step": 7,
     "ring of a step": 1,
     "port": 23,
-    "edge of a port": 7,
+    "edge of a port": 16,
     "picked": 4,
     "pointer": 56,
     "picked under the pointer": 5,
-    "focus": 31
+    "focus": 40
   },
   "step-call": {
     "text": 111,
@@ -119,11 +119,11 @@
     "kind of a step": 7,
     "ring of a step": 1,
     "port": 23,
-    "edge of a port": 7,
+    "edge of a port": 16,
     "picked": 4,
     "pointer": 54,
     "picked under the pointer": 5,
-    "focus": 32
+    "focus": 40
   },
   "step-loop": {
     "text": 110,
@@ -137,11 +137,11 @@
     "kind of a step": 7,
     "ring of a step": 1,
     "port": 23,
-    "edge of a port": 7,
+    "edge of a port": 16,
     "picked": 4,
     "pointer": 54,
     "picked under the pointer": 5,
-    "focus": 31
+    "focus": 39
   },
   "step-wait": {
     "text": 110,
@@ -155,11 +155,11 @@
     "kind of a step": 7,
     "ring of a step": 1,
     "port": 23,
-    "edge of a port": 7,
+    "edge of a port": 16,
     "picked": 4,
     "pointer": 54,
     "picked under the pointer": 5,
-    "focus": 31
+    "focus": 40
   },
   "step-gate": {
     "text": 109,
@@ -173,11 +173,11 @@
     "kind of a step": 7,
     "ring of a step": 1,
     "port": 23,
-    "edge of a port": 7,
+    "edge of a port": 16,
     "picked": 4,
     "pointer": 54,
     "picked under the pointer": 5,
-    "focus": 31
+    "focus": 39
   },
   "step-outcome": {
     "text": 106,
@@ -191,14 +191,14 @@
     "kind of a step": 7,
     "ring of a step": 1,
     "port": 23,
-    "edge of a port": 7,
+    "edge of a port": 16,
     "picked": 4,
     "pointer": 54,
     "picked under the pointer": 5,
-    "focus": 28
+    "focus": 37
   },
   "lite-playbook": {
-    "text": 192,
+    "text": 189,
     "edge of a control": 18,
     "placeholder": 1,
     "value": 8,
@@ -212,7 +212,8 @@
     "picked": 3,
     "pointer": 87,
     "picked under the pointer": 3,
-    "focus": 38
+    "focus": 66,
+    "edge of a port": 26
   },
   "lite-step": {
     "text": 117,
@@ -230,7 +231,8 @@
     "picked": 4,
     "pointer": 89,
     "picked under the pointer": 5,
-    "focus": 39
+    "focus": 70,
+    "edge of a port": 26
   },
   "published": {
     "text": 120,
@@ -247,7 +249,8 @@
     "picked": 4,
     "pointer": 87,
     "picked under the pointer": 5,
-    "focus": 31
+    "focus": 56,
+    "edge of a port": 26
   },
   "run-ready": {
     "text": 112,
@@ -260,12 +263,12 @@
     "edge of a step": 7,
     "kind of a step": 7,
     "port": 23,
-    "edge of a port": 7,
+    "edge of a port": 16,
     "breakpoint": 7,
     "picked": 4,
     "pointer": 64,
     "picked under the pointer": 4,
-    "focus": 40
+    "focus": 48
   },
   "run-paused": {
     "text": 124,
@@ -279,13 +282,13 @@
     "kind of a step": 7,
     "ring of a step": 1,
     "port": 23,
-    "edge of a port": 7,
+    "edge of a port": 16,
     "breakpoint": 7,
     "mark": 3,
     "picked": 5,
-    "pointer": 66,
+    "pointer": 64,
     "picked under the pointer": 7,
-    "focus": 39
+    "focus": 47
   },
   "run-finished": {
     "text": 147,
@@ -299,16 +302,16 @@
     "kind of a step": 7,
     "ring of a step": 1,
     "port": 23,
-    "edge of a port": 7,
+    "edge of a port": 16,
     "breakpoint": 7,
     "mark": 7,
     "picked": 5,
     "pointer": 69,
     "picked under the pointer": 7,
-    "focus": 42
+    "focus": 51
   },
   "run-compared": {
-    "text": 166,
+    "text": 161,
     "edge of a control": 12,
     "placeholder": 1,
     "value": 2,
@@ -319,13 +322,13 @@
     "kind of a step": 7,
     "ring of a step": 1,
     "port": 23,
-    "edge of a port": 7,
+    "edge of a port": 16,
     "breakpoint": 7,
     "mark": 7,
     "picked": 5,
     "pointer": 71,
     "picked under the pointer": 5,
-    "focus": 45
+    "focus": 54
   },
   "versions-history": {
     "text": 75,
@@ -450,7 +453,7 @@
     "focus": 3
   },
   "exported": {
-    "text": 86,
+    "text": 82,
     "edge of a control": 19,
     "placeholder": 3,
     "value": 5,
@@ -464,41 +467,29 @@
     "picked": 3,
     "pointer": 36,
     "picked under the pointer": 3,
-    "focus": 30
+    "focus": 33
   },
   "add-step": {
-    "text": 126,
-    "edge of a control": 20,
-    "placeholder": 3,
+    "text": 98,
+    "edge of a control": 21,
+    "placeholder": 4,
     "value": 5,
     "picture": 3,
-    "route": 9,
-    "end of a route": 3,
-    "edge of a step": 7,
-    "kind of a step": 7,
-    "port": 23,
-    "edge of a port": 7,
     "picked": 3,
     "pointer": 61,
     "picked under the pointer": 3,
-    "focus": 40
+    "focus": 38
   },
   "add-step-hover": {
-    "text": 126,
-    "edge of a control": 20,
-    "placeholder": 3,
+    "text": 98,
+    "edge of a control": 21,
+    "placeholder": 4,
     "value": 5,
     "picture": 3,
-    "route": 9,
-    "end of a route": 3,
-    "edge of a step": 7,
-    "kind of a step": 7,
-    "port": 23,
-    "edge of a port": 7,
     "picked": 3,
     "pointer": 61,
     "picked under the pointer": 3,
-    "focus": 40
+    "focus": 38
   },
   "step-added": {
     "text": 122,
@@ -512,15 +503,15 @@
     "kind of a step": 8,
     "ring of a step": 1,
     "port": 26,
-    "edge of a port": 10,
+    "edge of a port": 18,
     "mark": 3,
     "picked": 4,
     "pointer": 63,
     "picked under the pointer": 5,
-    "focus": 35
+    "focus": 49
   },
   "undo-and-redo": {
-    "text": 87,
+    "text": 83,
     "edge of a control": 19,
     "placeholder": 3,
     "value": 5,
@@ -535,10 +526,10 @@
     "picked": 3,
     "pointer": 38,
     "picked under the pointer": 3,
-    "focus": 31
+    "focus": 35
   },
   "invalid-field": {
-    "text": 92,
+    "text": 89,
     "edge of a control": 19,
     "placeholder": 2,
     "value": 5,
@@ -554,10 +545,10 @@
     "picked": 4,
     "pointer": 36,
     "picked under the pointer": 5,
-    "focus": 29
+    "focus": 35
   },
   "issue-in-the-json": {
-    "text": 166,
+    "text": 163,
     "edge of a control": 19,
     "placeholder": 2,
     "value": 5,
@@ -573,10 +564,10 @@
     "picked": 4,
     "pointer": 36,
     "picked under the pointer": 5,
-    "focus": 29
+    "focus": 35
   },
   "invalid-json": {
-    "text": 162,
+    "text": 159,
     "edge of a control": 19,
     "placeholder": 2,
     "value": 5,
@@ -604,10 +595,10 @@
     "selection": 3,
     "pointer": 14,
     "picked under the pointer": 3,
-    "focus": 26
+    "focus": 30
   },
   "tip-hover": {
-    "text": 103,
+    "text": 98,
     "edge of a control": 19,
     "placeholder": 5,
     "value": 3,
@@ -620,7 +611,8 @@
     "picked": 3,
     "pointer": 118,
     "picked under the pointer": 3,
-    "focus": 42
+    "focus": 48,
+    "edge of a port": 42
   },
   "tip-focus": {
     "text": 187,
@@ -633,11 +625,11 @@
     "edge of a step": 7,
     "kind of a step": 7,
     "port": 23,
-    "edge of a port": 7,
+    "edge of a port": 16,
     "picked": 3,
     "pointer": 56,
     "picked under the pointer": 3,
-    "focus": 35
+    "focus": 47
   },
   "crowded-branch": {
     "text": 91,
@@ -650,14 +642,14 @@
     "edge of a step": 3,
     "kind of a step": 3,
     "port": 19,
-    "edge of a port": 5,
+    "edge of a port": 16,
     "picked": 3,
     "pointer": 53,
     "picked under the pointer": 3,
-    "focus": 30
+    "focus": 43
   },
   "connecting": {
-    "text": 86,
+    "text": 82,
     "edge of a control": 19,
     "placeholder": 3,
     "value": 5,
@@ -671,7 +663,7 @@
     "picked": 3,
     "pointer": 35,
     "picked under the pointer": 3,
-    "focus": 28
+    "focus": 33
   },
   "engine-too-old": {
     "text": 109,
@@ -684,12 +676,12 @@
     "edge of a step": 7,
     "kind of a step": 7,
     "port": 23,
-    "edge of a port": 7,
+    "edge of a port": 16,
     "mark": 1,
     "picked": 3,
     "pointer": 56,
     "picked under the pointer": 3,
-    "focus": 36
+    "focus": 48
   },
   "filter-nothing": {
     "text": 23,
@@ -752,15 +744,15 @@
     "edge of a step": 7,
     "kind of a step": 7,
     "port": 23,
-    "edge of a port": 7,
+    "edge of a port": 16,
     "mark": 1,
     "picked": 3,
     "pointer": 58,
     "picked under the pointer": 3,
-    "focus": 36
+    "focus": 49
   },
   "save-failed": {
-    "text": 87,
+    "text": 83,
     "edge of a control": 19,
     "placeholder": 3,
     "value": 5,
@@ -775,10 +767,10 @@
     "picked": 3,
     "pointer": 38,
     "picked under the pointer": 3,
-    "focus": 31
+    "focus": 35
   },
   "saved": {
-    "text": 86,
+    "text": 82,
     "edge of a control": 19,
     "placeholder": 3,
     "value": 5,
@@ -792,7 +784,7 @@
     "picked": 3,
     "pointer": 37,
     "picked under the pointer": 3,
-    "focus": 31
+    "focus": 34
   },
   "save-refused": {
     "text": 3,
@@ -816,10 +808,11 @@
     "picked": 3,
     "pointer": 93,
     "picked under the pointer": 3,
-    "focus": 42
+    "focus": 72,
+    "edge of a port": 26
   },
   "published-unknown": {
-    "text": 86,
+    "text": 82,
     "edge of a control": 19,
     "placeholder": 3,
     "value": 5,
@@ -833,10 +826,10 @@
     "picked": 3,
     "pointer": 36,
     "picked under the pointer": 3,
-    "focus": 30
+    "focus": 33
   },
   "buttons-focus": {
-    "text": 87,
+    "text": 83,
     "edge of a control": 19,
     "placeholder": 3,
     "value": 5,
@@ -851,7 +844,7 @@
     "picked": 3,
     "pointer": 37,
     "picked under the pointer": 3,
-    "focus": 31
+    "focus": 34
   },
   "sidebar-focus": {
     "text": 111,
@@ -864,11 +857,11 @@
     "edge of a step": 7,
     "kind of a step": 7,
     "port": 23,
-    "edge of a port": 7,
+    "edge of a port": 16,
     "picked": 3,
     "pointer": 56,
     "picked under the pointer": 3,
-    "focus": 35
+    "focus": 47
   },
   "sidebar-hover": {
     "text": 111,
@@ -881,11 +874,11 @@
     "edge of a step": 7,
     "kind of a step": 7,
     "port": 23,
-    "edge of a port": 7,
+    "edge of a port": 16,
     "picked": 3,
     "pointer": 56,
     "picked under the pointer": 3,
-    "focus": 35
+    "focus": 47
   },
   "mode-focus": {
     "text": 111,
@@ -898,11 +891,11 @@
     "edge of a step": 7,
     "kind of a step": 7,
     "port": 23,
-    "edge of a port": 7,
+    "edge of a port": 16,
     "picked": 3,
     "pointer": 56,
     "picked under the pointer": 3,
-    "focus": 35
+    "focus": 47
   },
   "run-empty": {
     "text": 33,
@@ -926,12 +919,12 @@
     "edge of a step": 7,
     "kind of a step": 7,
     "port": 23,
-    "edge of a port": 7,
+    "edge of a port": 16,
     "breakpoint": 7,
     "picked": 4,
     "pointer": 63,
     "picked under the pointer": 4,
-    "focus": 42
+    "focus": 50
   },
   "run-graph": {
     "text": 98,
@@ -945,13 +938,13 @@
     "kind of a step": 7,
     "ring of a step": 1,
     "port": 23,
-    "edge of a port": 7,
+    "edge of a port": 16,
     "breakpoint": 7,
     "mark": 3,
     "picked": 3,
     "pointer": 59,
     "picked under the pointer": 5,
-    "focus": 31
+    "focus": 39
   },
   "run-events": {
     "text": 149,
@@ -965,13 +958,13 @@
     "kind of a step": 7,
     "ring of a step": 1,
     "port": 23,
-    "edge of a port": 7,
+    "edge of a port": 16,
     "breakpoint": 7,
     "mark": 7,
     "picked": 5,
     "pointer": 82,
     "picked under the pointer": 6,
-    "focus": 50
+    "focus": 63
   },
   "run-aborted": {
     "text": 121,
@@ -985,13 +978,13 @@
     "kind of a step": 7,
     "ring of a step": 1,
     "port": 23,
-    "edge of a port": 7,
+    "edge of a port": 16,
     "breakpoint": 7,
     "mark": 3,
     "picked": 5,
     "pointer": 63,
     "picked under the pointer": 7,
-    "focus": 37
+    "focus": 45
   },
   "run-list": {
     "text": 117,
@@ -1005,13 +998,13 @@
     "kind of a step": 7,
     "ring of a step": 1,
     "port": 23,
-    "edge of a port": 7,
+    "edge of a port": 16,
     "breakpoint": 7,
     "mark": 1,
     "picked": 5,
     "pointer": 65,
     "picked under the pointer": 6,
-    "focus": 40
+    "focus": 49
   },
   "run-replay-ready": {
     "text": 112,
@@ -1024,12 +1017,12 @@
     "edge of a step": 7,
     "kind of a step": 7,
     "port": 23,
-    "edge of a port": 7,
+    "edge of a port": 16,
     "breakpoint": 7,
     "picked": 4,
     "pointer": 63,
     "picked under the pointer": 4,
-    "focus": 39
+    "focus": 47
   },
   "run-replay-cut-off": {
     "text": 166,
@@ -1042,13 +1035,13 @@
     "edge of a step": 7,
     "kind of a step": 7,
     "port": 23,
-    "edge of a port": 7,
+    "edge of a port": 16,
     "breakpoint": 7,
     "mark": 7,
     "picked": 4,
     "pointer": 70,
     "picked under the pointer": 4,
-    "focus": 43
+    "focus": 52
   },
   "run-no-runner": {
     "text": 102,
@@ -1061,11 +1054,11 @@
     "edge of a step": 7,
     "kind of a step": 7,
     "port": 23,
-    "edge of a port": 7,
+    "edge of a port": 16,
     "picked": 3,
     "pointer": 54,
     "picked under the pointer": 3,
-    "focus": 26
+    "focus": 35
   },
   "run-going-elsewhere": {
     "text": 107,
@@ -1286,22 +1279,15 @@
     "focus": 16
   },
   "in-add-step": {
-    "text": 126,
+    "text": 115,
     "edge of a control": 20,
     "placeholder": 3,
     "value": 3,
     "picture": 3,
-    "route": 6,
-    "end of a route": 2,
-    "edge of a step": 3,
-    "kind of a step": 3,
-    "ring of a step": 1,
-    "port": 14,
-    "edge of a port": 11,
     "picked": 4,
     "pointer": 47,
     "picked under the pointer": 6,
-    "focus": 33
+    "focus": 36
   },
   "no-flow": {
     "text": 98,

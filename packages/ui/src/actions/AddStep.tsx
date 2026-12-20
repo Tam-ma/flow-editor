@@ -1,7 +1,7 @@
 import type { ActionCatalog, NodeKind, SourceId } from "@flow-editor/core";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { KIND_INFO } from "../components/kinds.tsx";
-import { composing } from "../focus.ts";
+import { composing, trapTab } from "../focus.ts";
 import { ActionList } from "./ActionList.tsx";
 import { isStep, PICKING } from "./ActionPick.tsx";
 import { type ActionEntry, entriesOf } from "./entries.ts";
@@ -14,9 +14,18 @@ export function AddStep(props: {
   onAdd: (kind: NodeKind) => void;
   onAction: (entry: ActionEntry) => void;
   disabled?: boolean;
+  /** It opened or closed: what is behind it is out of reach while it is open. */
+  onOpen?: (open: boolean) => void;
 }) {
   const { kinds, source, catalog } = props;
   const [open, setOpen] = useState(false);
+  const { onOpen } = props;
+  // Also when it goes while open, with the view it is in.
+  useEffect(() => {
+    if (!open) return;
+    onOpen?.(true);
+    return () => onOpen?.(false);
+  }, [open, onOpen]);
   const [place, setPlace] = useState(PICKING);
   const ref = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -64,6 +73,7 @@ export function AddStep(props: {
           role="dialog"
           aria-label="Add a step"
           onKeyDown={(e) => {
+            trapTab(e);
             if (e.key !== "Escape" || e.defaultPrevented || composing(e)) return;
             e.preventDefault();
             close();

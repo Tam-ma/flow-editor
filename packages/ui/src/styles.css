@@ -10,6 +10,8 @@
 
 * {
   box-sizing: border-box;
+  /* What has the focus is scrolled into view with the ring around it. */
+  scroll-padding: 5px;
 }
 
 html,
@@ -536,6 +538,11 @@ textarea.bad {
   padding: 0;
   overflow: auto;
   min-height: 0;
+}
+
+/* Clear of the heading that stays at the top. */
+.flow-list {
+  scroll-padding-top: 28px;
 }
 
 .pad {
@@ -1685,6 +1692,17 @@ textarea.bad {
 .port-button:focus-visible,
 .route-label:focus-visible {
   outline: calc(2px * var(--grow, 1)) solid var(--accent);
+}
+
+/* The ring lies over the words of the routes around it. */
+.react-flow__node:has(:focus-visible) {
+  /* biome-ignore lint/complexity/noImportantStyles: React Flow sets it on the element itself */
+  z-index: 6 !important;
+}
+
+/* Around the dot, not the larger area to press, which reaches under the words of a route. */
+.port-dot:focus-visible {
+  outline-offset: calc((var(--dot-size) - var(--hit)) / 2 + 2px * var(--grow, 1));
 }
 
 .tip {
