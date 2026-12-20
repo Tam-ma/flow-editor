@@ -1,29 +1,32 @@
 import { END, type FlowEdge, type FlowNode } from "@flow-editor/core";
 import { conditions, desktopAdapter, desktopContract } from "@flow-editor/source-desktop";
 import { compareRuns } from "./diff.ts";
-import { asObject, parseStream } from "./events.ts";
+import { parseStream } from "./events.ts";
 import type { RunMode } from "./runner.ts";
-import { readStandIns, type StandIn, type StandIns, standInFor } from "./standins.ts";
 import { type RunState, reduceRun, startRun } from "./state.ts";
+import { asObject, asText, parsed } from "./values.ts";
 
 /**
  * A runner that only acts one out: it reads a Desktop definition, walks its steps and writes
- * the events a runner would, with made-up outputs. Nothing runs. It is for building and testing
- * the Run panel before Desktop's runner exists (tamma-desktop#963), and every line it writes
- * says `simulated`, so a run of it is never taken for a real one, also when it was recorded.
+ * the events a runner would, with made-up outputs. Nothing runs. It speaks as Desktop's runner
+ * will (tamma-desktop#963), so that the Run panel can be built and tested before that exists, and
+ * every line it writes says `simulated`, so a run of it is never taken for a real one, also when
+ * it was recorded.
  */
 export interface SimulatedOptions {
   mode: RunMode;
   /** The definition's text. */
   definition: string;
+  /** A second version to run after it: each line then says which of the two it is about. */
+  against?: string;
   engine?: number;
   breakpoints?: readonly string[];
   /** Pause before every stage. */
   step?: boolean;
   /** `replay`: the recorded run's text. */
   recording?: string;
-  /** Stand-in results, as the file the editor saves ({@link standInsText}). */
-  standIns?: string;
+  /** Stand-in results, as Desktop's `--results` file: `{ <stageId>: { outcome, output } }`. */
+  results?: string;
   /** Takes each line written, without its line end. */
   emit: (line: string) => void;
   /** How long a step seems to take. */
@@ -33,7 +36,7 @@ export interface SimulatedOptions {
 export interface SimulatedRun {
   /** One order, as the line a runner reads on its stdin. */
   order(line: string): void;
-  /** Nothing more will be ordered: a pause would never end, so it aborts the run. */
+  /** Whoever started it is gone, as every runner must take the end of its stdin: it cancels. */
   inputEnded(): void;
   /** The exit code. */
   done: Promise<number>;
@@ -44,8 +47,8 @@ const SCHEMA = "flow-editor.simulated-run.v1";
 const ENGINE = 2;
 const MAX_STEPS = 500;
 
-/** The exit codes, as Brain's runner has them; Desktop's are not written down yet. */
-const EXIT = { ok: 0, differs: 1, unreadable: 2, engine: 3, notFinished: 4 } as const;
+/** Desktop's exit codes: ended whatever the outcome, replay differences, not run or stopped. */
+const EXIT = { ended: 0, differs: 1, stopped: 2 } as const;
 
 /** Why a run stops early. */
 class Stop extends Error {
@@ -88,79 +91,102 @@ function holds(text: string, did: ReadonlyMap<string, Did>): boolean {
         : value <= want;
 }
 
-/** A stand-in that a step of this flow could never report, and why; or null. */
-function wrongStandIn(
-  standIns: StandIns,
-  flow: string,
+/** The results given for steps, or why they cannot be used. */
+function readResults(
+  text: string | undefined,
   nodes: ReadonlyMap<string, FlowNode>,
-): string | null {
+): Map<string, Did> | string {
+  const results = new Map<string, Did>();
+  if (text === undefined) return results;
+  const file = asObject(parsed(text));
+  if (!file) return "the results are not a JSON object";
   const { catalog } = desktopContract([]);
-  for (const [key, of] of standIns) {
-    const id = key.startsWith(`${flow}/`) ? key.slice(flow.length + 1) : key;
+  for (const [id, of] of Object.entries(file)) {
     const n = nodes.get(id);
-    if (!n) continue;
-    const asks = n.kind === "gate";
-    if (!asks && n.kind !== "action" && n.kind !== "call") {
-      return `${id} is a ${n.kind}, which has no result to stand in for`;
+    const result = asObject(of);
+    const outcome = asText(result?.outcome);
+    if (outcome === undefined) return `the result of ${id} has no outcome`;
+    if (n && n.kind !== "gate" && n.kind !== "action" && n.kind !== "call") {
+      return `${id} is a ${n.kind}, which has no result of its own`;
     }
-    const can = catalog.actions.find((a) => a.id === n.action)?.outcomes;
-    for (const s of "every" in of ? [of.every] : of.visits) {
-      if (asks && (s.outcome ?? s.outputs) !== undefined) {
-        return `${id} asks a person: give a choice`;
-      }
-      if (!asks && (s.choice ?? s.answer) !== undefined) return `${id} does not ask a person`;
-      if (asks && s.choice !== undefined && !["approved", "rejected"].includes(s.choice)) {
-        return `${id} cannot be answered with "${s.choice}"`;
-      }
-      if (can && s.outcome !== undefined && !can.includes(s.outcome)) {
-        return `${id} cannot end with "${s.outcome}"`;
-      }
-    }
+    const can =
+      n?.kind === "gate"
+        ? ["approved", "rejected"]
+        : catalog.actions.find((a) => a.id === n?.action)?.outcomes;
+    if (can && !can.includes(outcome)) return `${id} cannot end with "${outcome}"`;
+    results.set(id, { outcome, output: result?.output ?? {} });
   }
-  return null;
+  return results;
 }
 
 export function simulateRun(opts: SimulatedOptions): SimulatedRun {
-  const queue: string[] = [];
+  const queue: Record<string, unknown>[] = [];
   let aborted = false;
-  let ended = false;
   let wake: () => void = () => {};
+  const abort = () => {
+    aborted = true;
+    wake();
+  };
   const sim: SimulatedRun = {
     order(line) {
-      const [name, ...rest] = line.trim().split(/\s+/);
-      // An abort goes ahead of the orders before it.
-      if (name === "abort") aborted = true;
-      else queue.push([name, ...rest].join(" "));
+      const order = asObject(parsed(line));
+      if (order?.control === "abort") abort();
+      else if (order) queue.push(order);
       wake();
     },
-    inputEnded() {
-      ended = true;
-      wake();
-    },
+    inputEnded: abort,
     // Started in a moment, so that the caller has this handle when the first line comes.
-    done: Promise.resolve().then(() => walk()),
+    done: Promise.resolve().then(async () => {
+      if (opts.against === undefined) return walk(opts.definition);
+      const a = await walk(opts.definition, "a");
+      return Math.max(a, aborted ? a : await walk(opts.against, "b"));
+    }),
   };
 
-  const lines: string[] = [];
-  let head: Record<string, unknown> = {};
-  const emit = (type: string, rest: Record<string, unknown> = {}) => {
-    const line = JSON.stringify({ schema: SCHEMA, simulated: true, ...head, type, ...rest });
-    lines.push(line);
-    opts.emit(line);
-  };
+  async function walk(definition: string, run?: "a" | "b"): Promise<number> {
+    const lines: string[] = [];
+    let head: Record<string, unknown> = run ? { run } : {};
+    const emit = (type: string, rest: Record<string, unknown> = {}) => {
+      const line = JSON.stringify({ schema: SCHEMA, simulated: true, ...head, type, ...rest });
+      lines.push(line);
+      opts.emit(line);
+    };
+    try {
+      return await steps(definition, emit, lines, (h) => {
+        head = { ...head, ...h };
+      });
+    } catch (e) {
+      // Whatever a definition does to it, a run ends and says how.
+      const stop = e instanceof Stop;
+      const message = e instanceof Error ? e.message : String(e);
+      emit("run.finished", {
+        status: stop ? e.status : "failed",
+        ...(message
+          ? { message: stop ? message : `the flow cannot be acted out: ${message}` }
+          : {}),
+      });
+      return EXIT.stopped;
+    }
+  }
 
-  async function walk(): Promise<number> {
-    const { doc } = desktopAdapter.parse(opts.definition);
+  /** Runs one definition's steps; the exit code. */
+  async function steps(
+    definition: string,
+    emit: (type: string, rest?: Record<string, unknown>) => void,
+    lines: readonly string[],
+    about: (head: Record<string, unknown>) => void,
+  ): Promise<number> {
+    const { doc } = desktopAdapter.parse(definition);
     const engine = opts.engine ?? ENGINE;
     const graph = doc ? desktopAdapter.toGraph(doc, desktopContract([]).catalog) : null;
-    head = {
+    about({
       ...(graph?.id ? { flowId: graph.id } : {}),
       ...(graph?.version ? { flowVersion: graph.version } : {}),
       engine,
-    };
-    const refuse = (errorCode: string, message: string, code: number) => {
+    });
+    const refuse = (errorCode: string, message: string) => {
       emit("run.finished", { status: "refused", errorCode, message });
-      return code;
+      return EXIT.stopped;
     };
     if (!doc || !graph?.entry) {
       emit("engine.event", {
@@ -171,57 +197,37 @@ export function simulateRun(opts: SimulatedOptions): SimulatedRun {
           reason: "the definition has no steps that can be read",
         },
       });
-      return refuse(
-        "WORKFLOW.SHARED_FLOW.DISABLED",
-        "the definition does not load",
-        EXIT.unreadable,
-      );
+      return refuse("WORKFLOW.SHARED_FLOW.DISABLED", "the definition does not load");
     }
     const needs = /^>=\s*(\d+)$/.exec(graph.requires?.engine ?? "")?.[1];
     if (needs !== undefined && Number(needs) > engine) {
       return refuse(
         "WORKFLOW.SHARED_FLOW.DISABLED",
         `the flow needs engine >=${needs}, and this is engine ${engine}`,
-        EXIT.engine,
       );
     }
     let recorded: RunState | null = null;
     if (opts.mode === "replay") {
       recorded = reduceRun(startRun("desktop"), parseStream("desktop", opts.recording ?? ""));
       if (!recorded.stages.length) {
-        return refuse("SIMULATED.RECORDING", "the recording has no run in it", EXIT.unreadable);
+        return refuse("SIMULATED.RECORDING", "the recording has no run in it");
       }
     }
 
     const { catalog } = desktopContract([]);
     const nodes = new Map(graph.nodes.map((n) => [n.id, n]));
     const outcomesOf = (n: FlowNode) => catalog.actions.find((a) => a.id === n.action)?.outcomes;
-    let standIns: StandIns = new Map();
-    if (opts.standIns !== undefined) {
-      const read = readStandIns(opts.standIns);
-      const wrong = "error" in read ? read.error : wrongStandIn(read.standIns, graph.id, nodes);
-      if (wrong) return refuse("SIMULATED.STAND_INS", wrong, EXIT.unreadable);
-      if ("standIns" in read) standIns = read.standIns;
-    }
-    const unused = new Set(standIns.keys());
-    /** The stand-in for a visit to a step. One for this flow by name wins. */
-    const standIn = (id: string, visit: number): StandIn | undefined => {
-      const key = [`${graph.id}/${id}`, id].find((k) => standIns.has(k));
-      if (key === undefined) return undefined;
-      unused.delete(key);
-      return standInFor(standIns.get(key), visit);
-    };
+    const results = readResults(opts.results, nodes);
+    if (typeof results === "string") return refuse("SIMULATED.RESULTS", results);
+    const unused = new Set(results.keys());
     const routes = (id: string) => graph.edges.filter((e) => e.from === id);
-    const steps = (Array.isArray(doc.stages) ? doc.stages : []) as unknown as Record<
-      string,
-      unknown
-    >[];
+    const stages = (Array.isArray(doc.stages) ? doc.stages : []).map((s) => asObject(s) ?? {});
     const until = (id: string) =>
-      conditions(steps.find((s) => s.stage_id === id) ?? {})[0]?.text ?? "";
+      conditions(stages.find((s) => s.stage_id === id) ?? {})[0]?.text ?? "";
     const did = new Map<string, Did>();
     const visits = new Map<string, number>();
     const rounds = new Map<string, number>();
-    let breakpoints = new Set(opts.breakpoints);
+    let breakpoints = new Set<unknown>(opts.breakpoints);
     let pauseNext = opts.step ?? false;
     let count = 0;
     let last = "finished";
@@ -230,18 +236,18 @@ export function simulateRun(opts: SimulatedOptions): SimulatedRun {
     const obey = async (paused: boolean) => {
       for (;;) {
         if (aborted) throw new Stop("aborted");
-        const line = queue.shift();
-        if (line === undefined) {
+        const order = queue.shift();
+        if (order === undefined) {
           if (!paused) return;
-          if (ended) throw new Stop("aborted");
           await new Promise<void>((r) => {
             wake = r;
           });
           continue;
         }
-        const [name, ...rest] = line.split(" ");
-        if (name === "breakpoints") breakpoints = new Set(rest);
-        else if (name === "pause") pauseNext = true;
+        const name = order.control;
+        if (name === "breakpoints") {
+          breakpoints = new Set(Array.isArray(order.stageIds) ? order.stageIds : []);
+        } else if (name === "pause") pauseNext = true;
         else if ((name === "resume" || name === "step") && paused) {
           pauseNext = name === "step";
           return;
@@ -265,7 +271,7 @@ export function simulateRun(opts: SimulatedOptions): SimulatedRun {
     const act = (
       n: FlowNode,
       occurrence: number,
-      given: StandIn | undefined,
+      given: Did | undefined,
     ): Did & { to: string; recorded?: boolean } => {
       const out = routes(n.id);
       const to = (e: FlowEdge | undefined) => e?.to ?? END;
@@ -295,10 +301,10 @@ export function simulateRun(opts: SimulatedOptions): SimulatedRun {
           };
         }
         case "gate": {
-          const outcome = given?.choice ?? before?.outcome ?? "approved";
+          const outcome = given?.outcome ?? before?.outcome ?? "approved";
           return {
             outcome,
-            output: given?.answer === undefined ? {} : { answer: given.answer },
+            output: given?.output ?? before?.outputs ?? {},
             to: to(by(outcome === "rejected" ? "rejected" : "approved")),
             recorded: !!before,
           };
@@ -328,14 +334,8 @@ export function simulateRun(opts: SimulatedOptions): SimulatedRun {
             before?.outcome ??
             can[Math.min(occurrence, can.length) - 1] ??
             "finished";
-          const normal = before ? before.outputs : n.kind === "call" ? {} : { count: 3 };
-          const output = given?.outputs
-            ? Object.fromEntries(
-                Object.entries({ ...asObject(normal), ...given.outputs }).filter(
-                  ([, v]) => v !== null,
-                ),
-              )
-            : normal;
+          const output =
+            given?.output ?? (before ? before.outputs : n.kind === "call" ? {} : { count: 3 });
           return {
             outcome,
             output,
@@ -355,9 +355,9 @@ export function simulateRun(opts: SimulatedOptions): SimulatedRun {
         if (++count > MAX_STEPS) throw new Stop("failed", `more than ${MAX_STEPS} steps`);
         const occurrence = (visits.get(id) ?? 0) + 1;
         visits.set(id, occurrence);
-        const about = { stage: id, kind: n.kind, ...(n.action ? { action: n.action } : {}) };
+        const step = { stageId: id, kind: n.kind, ...(n.action ? { action: n.action } : {}) };
         emit("stage.started", {
-          ...about,
+          ...step,
           occurrence,
           inputs: n.kind === "call" ? { flow: n.callee, ...n.params } : (n.params ?? {}),
         });
@@ -365,14 +365,15 @@ export function simulateRun(opts: SimulatedOptions): SimulatedRun {
         if (pauseNext || breakpoints.has(id)) {
           const reason = breakpoints.has(id) ? "breakpoint" : "step";
           pauseNext = false;
-          emit("stage.paused", { stage: id, reason });
+          emit("stage.paused", { stageId: id, reason });
           await obey(true);
         }
         await take();
-        const given = standIn(id, occurrence);
+        const given = results.get(id);
+        unused.delete(id);
         // Nobody says what a called flow, or an action the catalog does not know, reports.
         if (!given && !recorded && (n.kind === "call" || (n.kind === "action" && !outcomesOf(n)))) {
-          emit("stub.undeclared", { stage: id });
+          emit("stub.undeclared", { stageId: id });
         }
         const r = act(n, occurrence, given);
         did.set(id, { outcome: r.outcome, output: r.output });
@@ -388,7 +389,7 @@ export function simulateRun(opts: SimulatedOptions): SimulatedRun {
           });
         }
         emit("stage.finished", {
-          ...about,
+          ...step,
           occurrence,
           outputs: r.output,
           outcome: r.outcome,
@@ -409,23 +410,17 @@ export function simulateRun(opts: SimulatedOptions): SimulatedRun {
     };
 
     emit("run.started", { mode: opts.mode, title: graph.title });
-    try {
-      await go(graph.entry);
-    } catch (e) {
-      if (!(e instanceof Stop)) throw e;
-      emit("run.finished", { status: e.status, ...(e.message ? { message: e.message } : {}) });
-      return EXIT.notFinished;
-    }
+    await go(graph.entry);
     emit("run.finished", {
       status: "finished",
       outcome: last,
       ...(unused.size ? { unusedStandIns: [...unused] } : {}),
     });
-    if (!recorded) return EXIT.ok;
+    if (!recorded) return EXIT.ended;
     const now = reduceRun(startRun("desktop"), parseStream("desktop", lines.join("\n")));
     const { differences, unknown } = compareRuns(recorded, now, { recording: true });
     emit("replay.summary", { differences, unknown });
-    return differences ? EXIT.differs : EXIT.ok;
+    return differences ? EXIT.differs : EXIT.ended;
   }
 
   return sim;

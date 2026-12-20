@@ -3,9 +3,11 @@
  * The simulated runner as a program, with the arguments and the stdin orders of a real one:
  *
  *   node simulated-runner.ts flow dry-run|sandbox|replay --definition <file> [--project <dir>]
- *     [--engine N] [--break <stage>]… [--step] [--events <recorded.jsonl>] [--stubs <file>]
+ *     [--engine N] [--break <stage>]… [--step] [--events <recorded.jsonl>] [--results <file>]
+ *   node simulated-runner.ts flow --version
  *
- * Nothing it reports happens: see src/simulated.ts.
+ * As every runner must, it cancels the run when its stdin ends or its stdout cannot be written:
+ * whoever started it is gone. Nothing it reports happens: see src/simulated.ts.
  */
 import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
@@ -23,10 +25,15 @@ function read() {
       break: { type: "string", multiple: true },
       step: { type: "boolean" },
       events: { type: "string" },
-      stubs: { type: "string" },
+      results: { type: "string" },
+      version: { type: "boolean" },
     },
   });
   const [flow, mode] = positionals;
+  if (flow === "flow" && values.version) {
+    console.log("simulated");
+    process.exit(0);
+  }
   if (flow !== "flow" || !["dry-run", "sandbox", "replay"].includes(mode ?? "")) {
     throw new Error("the first words are: flow dry-run, flow sandbox or flow replay");
   }
@@ -39,7 +46,7 @@ function read() {
     definition: readFileSync(values.definition, "utf8"),
     ...(engine === undefined ? {} : { engine }),
     ...(values.events ? { recording: readFileSync(values.events, "utf8") } : {}),
-    ...(values.stubs ? { standIns: readFileSync(values.stubs, "utf8") } : {}),
+    ...(values.results ? { results: readFileSync(values.results, "utf8") } : {}),
     breakpoints: values.break ?? [],
     step: values.step ?? false,
   };
@@ -57,6 +64,7 @@ const run = simulateRun({
   stepMs: Number(process.env.SIMULATED_STEP_MS ?? 0),
   emit: (line) => process.stdout.write(`${line}\n`),
 });
+process.stdout.on("error", () => run.inputEnded());
 const input = createInterface({ input: process.stdin });
 input.on("line", (line) => run.order(line));
 input.on("close", () => run.inputEnded());

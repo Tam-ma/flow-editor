@@ -1,9 +1,11 @@
 import type { SourceId } from "@flow-editor/core";
+import { clientOf } from "./clients/index.ts";
+import { asLabel, asObject, asText } from "./values.ts";
 
 /**
  * The lines a flow runner writes: one JSON object each, in an envelope its source chose. Each
  * source names the same things differently, so a line is read into one {@link RunEvent} by its
- * source's {@link Names}. Nothing here trusts the line: a value of the wrong type is left out,
+ * source's `Names`. Nothing here trusts the line: a value of the wrong type is left out,
  * and the line as written stays in `raw`.
  */
 export interface RunEvent {
@@ -44,21 +46,6 @@ export interface RunEvent {
 export type ReadLine =
   { kind: "event"; event: RunEvent } | { kind: "bad"; line: number; text: string; reason: string };
 
-/** What a source calls each thing in its envelope; the first name that is there counts. */
-interface Names {
-  flowId: string;
-  flowVersion: string;
-  packVersion?: string;
-  runId?: string;
-  parentRunId?: string;
-  stage: readonly string[];
-  action: string;
-  occurrence: string;
-  outputs: readonly string[];
-  /** The event types it has besides the {@link COMMON} ones. */
-  types: readonly string[];
-}
-
 const COMMON = [
   "run.started",
   "stage.started",
@@ -73,57 +60,6 @@ const COMMON = [
   "error",
 ];
 
-const NAMES: Record<SourceId, Names> = {
-  // Desktop's format is not written down yet (tamma-desktop#963); the envelope's names are.
-  desktop: {
-    flowId: "flowId",
-    flowVersion: "flowVersion",
-    runId: "runId",
-    parentRunId: "parentRunId",
-    stage: ["stage", "stageId"],
-    action: "action",
-    occurrence: "occurrence",
-    outputs: ["outputs"],
-    types: [],
-  },
-  lite: {
-    flowId: "flow_id",
-    flowVersion: "flow_version",
-    packVersion: "pack_version",
-    runId: "run_id",
-    parentRunId: "parent_run_id",
-    stage: ["stage_id", "stage"],
-    action: "kind",
-    occurrence: "visit",
-    outputs: ["receipt", "children", "outputs"],
-    types: [
-      "flow.resolved",
-      "wait.started",
-      "wait.answered",
-      "control.rejected",
-      "replay.difference",
-      "replay.finished",
-    ],
-  },
-  brain: {
-    flowId: "flow_id",
-    flowVersion: "flow_version",
-    stage: ["activity_id", "stage_id"],
-    action: "activity_type",
-    occurrence: "occurrence",
-    outputs: ["outputs"],
-    types: [
-      "bridge.directive",
-      "bridge.fan_in",
-      "client.reply",
-      "control.accepted",
-      "control.rejected",
-      "control.aborting",
-      "script.mismatch",
-    ],
-  },
-};
-
 /** The types that say nothing without a stage. */
 const NEEDS_STAGE = new Set([
   "stage.started",
@@ -134,19 +70,9 @@ const NEEDS_STAGE = new Set([
   "stub.undeclared",
 ]);
 
-export const asObject = (v: unknown): Record<string, unknown> | undefined =>
-  v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
-
-export const asText = (v: unknown): string | undefined =>
-  typeof v === "string" && v !== "" ? v : undefined;
-
-/** Text, or a number as text: versions and engines are both, by source. */
-export const asLabel = (v: unknown): string | undefined =>
-  typeof v === "number" ? String(v) : asText(v);
-
 /** The stage an object names, the way the source names it. */
 export function stageOf(source: SourceId, o: Record<string, unknown>): string | undefined {
-  for (const name of NAMES[source].stage) {
+  for (const name of clientOf(source).names.stage) {
     const s = asText(o[name]);
     if (s !== undefined) return s;
   }
@@ -155,7 +81,7 @@ export function stageOf(source: SourceId, o: Record<string, unknown>): string | 
 
 /** A pass count, when it is one. */
 export function occurrenceOf(source: SourceId, o: Record<string, unknown>): number | undefined {
-  const n = o[NAMES[source].occurrence];
+  const n = o[clientOf(source).names.occurrence];
   return typeof n === "number" && Number.isInteger(n) && n > 0 ? n : undefined;
 }
 
@@ -172,7 +98,7 @@ export function parseLine(source: SourceId, text: string, line = 1): ReadLine {
   if (!raw) return bad("the line is not a JSON object");
   const type = asText(raw.type);
   if (type === undefined) return bad("the line has no type");
-  const names = NAMES[source];
+  const names = clientOf(source).names;
   const stage = stageOf(source, raw);
   if (NEEDS_STAGE.has(type) && stage === undefined) return bad(`this ${type} names no stage`);
   const nested = asObject(raw.event);

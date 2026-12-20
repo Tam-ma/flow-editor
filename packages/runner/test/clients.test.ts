@@ -23,7 +23,7 @@ describe("a recording that is read", () => {
   });
 
   it("gives way to the window, and says how far it is", async () => {
-    const text = Array.from({ length: 6000 }, (_, i) =>
+    const text = Array.from({ length: 30_000 }, (_, i) =>
       desktop(i % 2 ? "stage.finished" : "stage.started", { stageId: "a", outcome: "ok" }),
     ).join("\n");
     const far: number[] = [];
@@ -31,7 +31,7 @@ describe("a recording that is read", () => {
     const tick = setInterval(() => turns++, 0);
     const s = await readRecording("desktop", text, { onProgress: (p) => far.push(p) });
     clearInterval(tick);
-    expect(s.stages).toHaveLength(3000);
+    expect(s.stages).toHaveLength(15_000);
     expect(turns).toBeGreaterThan(1);
     expect(far.at(-1)).toBe(1);
     expect(far.length).toBeGreaterThan(2);

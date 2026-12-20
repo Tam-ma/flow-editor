@@ -31,13 +31,27 @@ export interface RunDiff {
   run: { kind: DiffKind; a?: string; b?: string; reported?: string[] };
   /** Differences the runner reports that belong to no stage shown. */
   others: string[];
+  /** Everything that differs: stages, the whole run's end, and the others. */
   differences: number;
+  /** The stages both ran that ended differently, and those only one of them reached. */
+  changed: number;
+  absent: number;
   unknown: number;
-  /** The recording stops before its run ended. */
+  /** Part of a run is missing, so finding no difference does not mean there is none. */
   incomplete: boolean;
+  /** What is missing of each run. */
+  gaps: { a: string[]; b: string[] };
 }
 
-/** How a stage ended; undefined when it never ran. */
+/** Whether only one of the two runs reached a stage. */
+export const isAbsent = (d: { kind: DiffKind }): boolean =>
+  d.kind === "only-a" || d.kind === "only-b";
+
+/** Whether a stage, or the whole run, is known to differ: seen here, or the runner says so. */
+export const differs = (d: { kind: DiffKind; reported?: string[] }): boolean =>
+  !!d.reported?.length || (d.kind !== "same" && d.kind !== "unknown");
+
+/** How a stage ended. */
 const ending = (s: StageRun): string => s.outcome ?? s.status;
 
 /** The stages that ran, each pass by name. */
@@ -59,35 +73,55 @@ function passes(s: RunState): { key: string; at: StageRun }[] {
     });
 }
 
+/** Whether the run came to an end of its own, which can be compared. */
+const endedItself = (s: RunState) => isOver(s) && s.told && s.status !== "aborted";
+
+/** What is missing of a run: what the other one did there cannot be compared. */
+function gapsOf(s: RunState): string[] {
+  const lines = s.malformed === 1 ? "1 line" : `${s.malformed} lines`;
+  return [
+    ...(endedItself(s)
+      ? []
+      : [
+          s.status === "aborted"
+            ? "it was aborted before its end"
+            : "it stops before its run ended",
+        ]),
+    ...(s.malformed ? [`${lines} of it cannot be read`] : []),
+    ...(s.droppedStages ? [`its ${s.droppedStages} oldest steps are no longer kept`] : []),
+  ];
+}
+
 /**
  * Two runs, stage by stage: each pass of a stage with the same pass in the other. A stage only
- * one of them reached stands where that run reached it. `recording`: `a` is what `b` replayed,
- * so what `b` says about the recording counts, and what the recording does not have is unknown.
+ * one of them reached stands where that run reached it. What a run has a gap for is unknown:
+ * neither the same nor different. `recording`: `a` is what `b` replayed, so what `b` says about
+ * the recording, and its differences from it, count.
  */
 export function compareRuns(a: RunState, b: RunState, opts: { recording?: boolean } = {}): RunDiff {
   const inA = passes(a);
   const inB = passes(b);
   const keysA = new Set(inA.map((x) => x.key));
   const byB = new Map(inB.map((x, i) => [x.key, i]));
-  const incomplete = !!opts.recording && (!isOver(a) || b.recording?.complete === false);
+  const gaps = { a: gapsOf(a), b: gapsOf(b) };
+  if (opts.recording && b.recording?.complete === false && !gaps.a.length) {
+    gaps.a.push("its runner says that it is not whole");
+  }
   const unsure = new Set(opts.recording ? b.recording?.unsure : []);
 
+  const kindOf = (x: StageRun | undefined, y: StageRun | undefined): DiffKind => {
+    if (unsure.has(((x ?? y) as StageRun).stage)) return "unknown";
+    // It may have been cut off in the middle of the stage.
+    const hasX = x && !(gaps.a.length && x.outcome === undefined);
+    const hasY = y && !(gaps.b.length && y.outcome === undefined);
+    if (!hasX) return x || gaps.a.length ? "unknown" : "only-b";
+    if (!hasY) return y || gaps.b.length ? "unknown" : "only-a";
+    return ending(x) === ending(y) ? "same" : "outcome";
+  };
   const stages: StageDiff[] = [];
   const add = (x: StageRun | undefined, y: StageRun | undefined) => {
     const s = (x ?? y) as StageRun;
-    // The recording may have stopped in the middle of the stage.
-    const ended = x && !(incomplete && x.outcome === undefined);
-    const kind: DiffKind = unsure.has(s.stage)
-      ? "unknown"
-      : !ended
-        ? incomplete
-          ? "unknown"
-          : "only-b"
-        : !y
-          ? "only-a"
-          : ending(x) === ending(y)
-            ? "same"
-            : "outcome";
+    const kind = kindOf(x, y);
     stages.push({
       flowId: s.flowId,
       stage: s.stage,
@@ -118,31 +152,47 @@ export function compareRuns(a: RunState, b: RunState, opts: { recording?: boolea
 
   const endOf = (s: RunState) => (s.status === "finished" ? (s.outcome ?? s.status) : s.status);
   const run: RunDiff["run"] = {
-    kind: incomplete ? "unknown" : endOf(a) === endOf(b) ? "same" : "outcome",
+    kind:
+      !endedItself(a) || !endedItself(b) || (opts.recording && b.recording?.complete === false)
+        ? "unknown"
+        : endOf(a) === endOf(b)
+          ? "same"
+          : "outcome",
     a: endOf(a),
     b: endOf(b),
   };
   const others: string[] = [];
-  for (const r of b.reported) {
-    if (r.stage === null) {
-      if (r.occurrence === null) others.push(r.what);
-      else run.reported = [...(run.reported ?? []), r.what];
-      continue;
+  if (opts.recording) {
+    const byStage = new Map<string, StageDiff[]>();
+    for (const s of stages) {
+      const all = byStage.get(s.stage);
+      if (all) all.push(s);
+      else byStage.set(s.stage, [s]);
     }
-    const at = stages.find(
-      (s) => s.stage === r.stage && (r.occurrence === null || s.occurrence === r.occurrence),
-    );
-    if (at) at.reported = [...(at.reported ?? []), r.what];
-    else others.push(`${r.stage}: ${r.what}`);
+    for (const r of b.reported) {
+      if (r.stage === null) {
+        if (r.occurrence === null) others.push(r.what);
+        else run.reported = [...(run.reported ?? []), r.what];
+        continue;
+      }
+      const at = byStage
+        .get(r.stage)
+        ?.find((s) => r.occurrence === null || s.occurrence === r.occurrence);
+      if (at) at.reported = [...(at.reported ?? []), r.what];
+      else others.push(`${r.stage}: ${r.what}`);
+    }
   }
-  const differs = (d: { kind: DiffKind; reported?: string[] }) =>
-    d.kind !== "unknown" && (d.kind !== "same" || !!d.reported?.length);
+  const different = stages.filter(differs);
+  const absent = different.filter(isAbsent).length;
   return {
     stages,
     run,
     others,
-    differences: stages.filter(differs).length + (differs(run) ? 1 : 0) + others.length,
-    unknown: stages.filter((s) => s.kind === "unknown").length + (run.kind === "unknown" ? 1 : 0),
-    incomplete,
+    differences: different.length + (differs(run) ? 1 : 0) + others.length,
+    changed: different.length - absent,
+    absent,
+    unknown: [...stages, run].filter((x) => x.kind === "unknown" && !differs(x)).length,
+    incomplete: gaps.a.length > 0 || gaps.b.length > 0,
+    gaps,
   };
 }

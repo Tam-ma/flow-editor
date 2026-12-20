@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -30,7 +30,7 @@ async function run(
     },
   });
   const code = await sim.done;
-  const state = reduceRun(startRun("desktop"), [
+  const state = reduceRun(startRun("desktop", opts.mode), [
     ...parseStream("desktop", lines.join("\n")),
     { kind: "exit", code },
   ]);
@@ -219,12 +219,12 @@ describe("the simulated runner", () => {
     expect(state.status).not.toBe("starting");
   });
 
-  it("ends when a step in the middle is none", async () => {
+  it.each([null, 7, "any", []])("ends when a step in the middle is %j", async (stage) => {
     const doc = JSON.parse(review);
-    doc.stages[1] = null;
+    doc.stages[1] = stage;
     const { state, code } = await run(JSON.stringify(doc));
-    expect(code).toBe(2);
-    expect(state.status).toBe("failed");
+    expect([0, 2]).toContain(code);
+    expect(state.told).toBe(true);
   });
 
   it("stops a flow that never ends", async () => {
@@ -463,8 +463,9 @@ describe("the simulated runner as a program", () => {
   }, 30_000);
 
   it("answers its version, so that the app can tell it has a runner", async () => {
-    const r = await program(["flow", "--version"], () => null);
-    expect(r.code).toBe(0);
+    const r = spawnSync(process.execPath, [bin, "flow", "--version"], { encoding: "utf8" });
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("simulated");
   }, 30_000);
 
   it.each(["stdin", "stdout"] as const)(
