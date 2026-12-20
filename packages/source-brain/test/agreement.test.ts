@@ -1,16 +1,10 @@
 import { readFileSync } from "node:fs";
-import { type IssueCode, validateText } from "@flow-editor/core";
+import { type IssueCode, parseEngineRequirement, validateText } from "@flow-editor/core";
 import { describe, expect, it } from "vitest";
-import {
-  brainBump,
-  brainSatisfies,
-  invalidLoops,
-  publishedHash,
-  validateFlows,
-} from "../src/index.ts";
+import { brainBump, brainSatisfies, invalidLoops, validateFlows } from "../src/index.ts";
 import { activitiesUnder } from "../src/types.ts";
-import { cases } from "./agreement/cases.ts";
-import { adapter, build, catalog, changed, sha256, step, text } from "./helpers.ts";
+import { type BoundKind, cases } from "./agreement/cases.ts";
+import { adapter, build, catalog, changed, step, text } from "./helpers.ts";
 
 /** What Tamma's own code said about the same cases: see contract/README.md. */
 const tamma = JSON.parse(
@@ -20,9 +14,11 @@ const tamma = JSON.parse(
   bumps: Record<string, string>;
   ranges: boolean[];
   graphs: Record<string, string[]>;
-  sets: Record<string, { history: boolean; lock: boolean; subflows: boolean }>;
+  sets: Record<string, { history: boolean; subflows: boolean }>;
   walks: Record<string, string[]>;
   numbers: (number | null)[];
+  bounds: boolean[];
+  engines: number[];
 };
 const all = cases();
 const doc = (text: string) => adapter.parse(text).doc;
@@ -36,6 +32,8 @@ describe("the editor agrees with Tamma", () => {
     expect(tamma.ranges).toHaveLength(all.ranges.length);
     expect(Object.keys(tamma.walks).sort()).toEqual(all.walks.map((c) => c.name).sort());
     expect(tamma.numbers).toHaveLength(all.numbers.length);
+    expect(tamma.bounds).toHaveLength(all.bounds.length);
+    expect(tamma.engines).toHaveLength(all.engines.length);
   });
 
   // The checks of a file's shape, version and path; the others look at what it does.
@@ -91,25 +89,15 @@ describe("the editor agrees with Tamma", () => {
   });
 
   it.each(all.sets.map((c) => [c.name, c] as const))("on a set of files: %s", (name, c) => {
-    const hash = publishedHash(sha256);
-    const entries = Object.fromEntries(
-      Object.entries(c.lock).map(([key, v]) => {
-        const file = c.files.find((f) => f.path === `${key.replace("@", "/")}.json`);
-        return [key, v === "\u0000hash" ? (file ? hash(file.text) : "") : v];
-      }),
-    );
     const { files, other } = validateFlows(
       c.files.map((f) => ({ text: f.text, file: f.path })),
       { catalog },
-      { lock: { entries, hash }, complete: true },
+      { complete: true },
     );
     const errors = [...files.flat(), ...other].filter((i) => i.severity === "error");
-    // The sentences that say a file and the lock do not agree.
-    const lock = /published\.lock\.json|published and must not|published, and its file is gone/;
     const of = (code: IssueCode) => errors.filter((i) => i.code === code);
     const said = {
-      history: of("version-bump").every((i) => lock.test(i.message)),
-      lock: !of("version-bump").some((i) => lock.test(i.message)),
+      history: of("version-bump").length === 0,
       subflows: of("unsatisfied-range").length + of("unknown-flow").length === 0,
     };
     expect(said, JSON.stringify(errors.map((i) => i.message))).toEqual(tamma.sets[name]);
@@ -132,12 +120,11 @@ describe("the editor agrees with Tamma", () => {
     (_, c, i) => {
       const flow = changed(build, (d) => {
         d.variables.push(c.variable as never);
-        step(d, "Begin").maxSteps = { typeName: "Int32", expression: c.expression };
+        step(d, "Begin").priority = { typeName: "Int32", expression: c.expression };
       });
       const said = validateText(adapter, text(flow), { catalog }).issues;
-      // Whatever is accepted, or only breaks the bound, is read as the number it says.
-      const about = said.filter((x) => x.code !== "loosened-floor" && x.severity === "error");
-      if (about.length) return;
+      // Whatever is accepted is read as the number it says.
+      if (said.some((x) => x.severity === "error")) return;
       const value = c.expression.type === "Literal" ? c.expression.value : c.variable.value;
       expect(tamma.numbers[i]).toBe(Number(value ?? 0));
     },
@@ -150,7 +137,7 @@ describe("the editor agrees with Tamma", () => {
         text(
           changed(build, (d) => {
             d.variables.push(c.variable as never);
-            step(d, "Begin").maxSteps = { typeName: "Int32", expression: c.expression };
+            step(d, "Begin").priority = { typeName: "Int32", expression: c.expression };
           }),
         ),
         { catalog },
@@ -158,5 +145,39 @@ describe("the editor agrees with Tamma", () => {
     const unread = all.numbers.filter((_, i) => tamma.numbers[i] === null);
     expect(unread.length).toBeGreaterThan(4);
     expect(unread.filter((c) => !refused(c))).toEqual([]);
+  });
+
+  /** The sample catalog's inputs with each kind of bound. */
+  const BOUNDED: Record<BoundKind, { name: string; min: number; max: number }> = {
+    plain: { name: "maxSteps", min: 1, max: 100 },
+    "zero or less": { name: "waitSeconds", min: 60, max: 86400 },
+    "below zero": { name: "maxProbes", min: 0, max: 5 },
+    "each number": { name: "retriesJson", min: 0, max: 5 },
+  };
+  it.each(all.bounds.map((c, i) => [c.kind, c.input, i] as const))(
+    "on an input with a bound (%s): %s",
+    (kind, input, i) => {
+      const { name, min, max } = BOUNDED[kind];
+      const value = input
+        .replaceAll("UNDER", `${min - 1}`)
+        .replaceAll("OVER", `${max + 1}`)
+        .replaceAll("MIN", `${min}`)
+        .replaceAll("MAX", `${max}`);
+      const flow = text(
+        changed(build, (d) => {
+          d.variables.push({ id: "v", name: "v", typeName: "Int32", value: "5" });
+          step(d, "Begin")[name] = "HERE" as never;
+        }),
+      ).replace('"HERE"', value);
+      const said = validateText(adapter, flow, { catalog }).issues;
+      expect(said.every((x) => x.severity === "error")).toBe(true);
+      // Tamma's validator takes a lone number for budgets, which the step then cannot read.
+      const alone = kind === "each number" && input.includes('"value":"MAX"');
+      expect(said.length === 0, JSON.stringify(said)).toBe(tamma.bounds[i] && !alone);
+    },
+  );
+
+  it.each(all.engines.map((text, i) => [text, i] as const))("on the engine %j needs", (text, i) => {
+    expect(parseEngineRequirement(text, { parts: true }) ?? 0).toBe(tamma.engines[i]);
   });
 });

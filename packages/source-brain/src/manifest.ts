@@ -2,7 +2,7 @@ import { checkSchema, listed, readJson } from "@flow-editor/core";
 import { parseBrainVersion } from "./semver.ts";
 import { FLOW_ID, INT32_MAX } from "./types.ts";
 
-/** One flow version a cell release carries. */
+/** One flow version a cell has. */
 export interface ManifestFlow {
   flow_id: string;
   /** `major.minor.patch`. */
@@ -11,12 +11,15 @@ export interface ManifestFlow {
   pools: string[];
   /** SHA-256 of the file's text with LF line endings, in lower-case hex. */
   sha256: string;
+  /** The sub-flows it starts, each with its range, and the versions here that start it. */
+  calls?: Record<string, string>;
+  called_by?: string[];
 }
 
 /**
- * What a cell release ships (`flows/brain/release-manifest.json`, and what a running cell answers
- * about itself): its version, its engine, the protocol versions it speaks, and every flow version it
- * carries. Fields a later release adds are kept.
+ * What a cell has, as it answers about itself (`GET /internal/brain/v1/manifest`): its version, its
+ * engine, the protocol versions it speaks, and every flow version. Tamma's runner lists a flows folder
+ * in the same form (`manifest --flows`). Fields a later release adds are kept.
  */
 export interface ReleaseManifest {
   manifest_version: 1;
@@ -50,6 +53,8 @@ const MANIFEST_SCHEMA = {
           requires_engine: ENGINE,
           pools: NAMES,
           sha256: { type: "string", pattern: "^[0-9a-f]{64}$" },
+          calls: { type: "object", additionalProperties: NAME },
+          called_by: NAMES,
         },
       },
     },

@@ -303,9 +303,19 @@ Desktop checkout, by fixed name, confined to it like a definition:
 | `flow-catalog.v1.json` | the action catalog (#962 W0) |
 
 Desktop confirmed the names, and what the catalog holds: `source`, `version`, `actions`,
-`flowFloors` and `engine`, with any other field ignored. Every engine value is an integer. An action
+`flowFloors` and `engine`, with any other field ignored. `source` is `tamma-desktop` (or `desktop`)
+and `version` a whole number or text. Every engine value is an integer. An action
 has `id`, `title`, `level`, `mutating`, `inputs`, `outcomes`, `roles` and
 `floors: [{param, max|min}]`; the editor does without `roles`, which the stub lacks.
+
+The catalog may list every action Desktop has. One with `callable: false` has no `inputs`,
+`outcomes` or `floors`, and may say why in `not_callable_reason`; no step is offered it, and a step
+that names it is refused (`unknown-action`). No `callable` means true. The editor also reads, when
+they are there, each action's `description`, `group: {id, title}`, `matrix_action` (the action whose
+approval level it uses) and `outcome_descriptions`, and the file's
+`levels: [{level, title, description}]`. These are only shown: one that cannot be read is left out,
+and the catalog still counts. `inputs`, `outcomes` or `floors` on an action with `callable: false`
+are ignored.
 
 - A file the checkout does not have is replaced by the bundled copy, and the stub banner names
   exactly those.
@@ -319,6 +329,8 @@ has `id`, `title`, `level`, `mutating`, `inputs`, `outcomes`, `roles` and
   tighten them; one that is looser, or leaves one out, cannot be used.
 - Schemas are interpreted, not compiled, so the strict CSP stays: draft 2020-12, or draft-07 when
   `$schema` says so. `$ref` works inside one file.
+- A Brain schema that does not ask for what every flow has, such as `{}`, cannot be used, and neither
+  can a catalog that lists an activity's input, output or outcome twice.
 - A schema that would check less than it says cannot be used: a value its draft's metaschema does
   not allow, an unknown or misspelled keyword, a keyword of another draft, a `format` the interpreter
   cannot check, `$dynamicRef`, or a reference that leads back to itself without
@@ -422,15 +434,15 @@ version, and the release manifests as they are in the working tree.
 **Brain contract:** see [contracts/brain.md](contracts/brain.md). A flow is an Elsa workflow definition,
 one file per version. The schema and the activity catalog come from the product checkout, and the
 flows from a flows folder; the two are separate inputs everywhere. The copies in
-`packages/source-brain/contract` are pinned to tamma `569ace21`, with every activity that only one
+`packages/source-brain/contract` are pinned to tamma `a11ddeba`, with every activity that only one
 real flow uses left out.
 
 - **Editing:** like a Lite document, a Brain document remembers its text, and a write changes only what
   was edited.
 - **Version rules** are Tamma's own, through `checkVersion`, `readsVersion` and `requiredBump`. What is
-  published is an input: the files at a git revision, Tamma's lock, or both, each checked on its own.
-- **Brain is off in the sidebar** until the app part is built. The inspector prints an action's level
-  and whether it changes things; Brain has neither, so it must learn to leave them out first.
+  published is an input: the files at a git revision.
+- **In the app** the host, the source table and the store take Brain's flows and its `tamma` checkout
+  like the other sources'. **It is off in the sidebar** until the window's own part is merged.
 
 **What Brain added to core**, all of it optional:
 
@@ -485,20 +497,24 @@ pack. These flags are Lite-only, or mean something else for it:
 `--source brain` takes flow files, or the whole flows folder. Its flags are `--flows <folder>`,
 `--checkout <tamma>`, `--base <rev>`, `--tamma-check` and `--dotnet <path>`:
 [contracts/brain.md](contracts/brain.md#command-line) describes them. `--tamma-check` runs Tamma's
-own .NET tests, and a run that did not check everything is an error, never a pass.
+own .NET tests on the flows folder, and a run that did not check everything is an error, never a pass.
 
 ## Publish
 
-Publishing opens a pull request in the flows repository, for every source. Nothing is opened in a
-product's repository. Review, merge and deploy happen there; the editor never merges.
+Publishing opens a pull request in the flows repository, for every source, and merges it once its
+checks have passed. Nothing is opened in a product's repository. A coding agent on the person's own
+computer reviews the flows before anything is sent. The person's one yes is for the pull request and
+for its merge.
 
 **The page's part** (`packages/ui/src/publish`) says what is wrong before anything runs. `rules.ts`
 has no rules of its own: it asks the source's adapter, with every published version as `origin/main`
 has it, so the bump, the notes and what a Lite playbook must say are the ones that the editor and
 the Versions view show. Other drafts do not count, since `main` does not have them. Other drafts can
 come along (`candidates.ts`). The pull request is then named for the first flow; its text has the
-note of each flow, that one first, and lists every file. `session.ts` follows a publish, and
-`progress.ts` reads what GitHub says of it.
+note of each flow, that one first, and lists every file. With them go what changed in words, as the
+Versions view has it, and the checkout's schema and catalog, for the review. `session.ts` follows a
+publish and its merge, `review.ts` holds what the person has to answer, and `progress.ts` reads what
+GitHub says of it.
 
 **The host** (`src-tauri/src/publish`) does the rest, one publish at a time:
 
@@ -519,13 +535,73 @@ note of each flow, that one first, and lists every file. `session.ts` follows a 
    done with those commits and with the very files chosen, by their SHA-256. The commit is then made
    from the texts in memory, and git is asked what is in it. A problem is shown under its file, and
    a check that could not do everything is no pass.
-5. **Ask.** The plan has the account, the repository, the author, the branch, the commit, the files,
-   the title, the whole text, the products' commits, and other open pull requests with the same
-   files. Nothing has been sent until the person says yes, and a yes is to one question only: when
-   `main` moved or another account is signed in, it asks anew.
-6. **Push** one new branch and **open** the pull request. The push can only make the branch: one
-   that is there already is never moved. The account is read again right before. When no pull request
-   comes of it, the branch is removed, if it is still at the commit that was pushed.
+5. **Review** them, as told below.
+6. **Ask.** The plan has the review, the account, the repository, the author, the branch, the commit,
+   the files, the title, the whole text, the products' commits, and other open pull requests with the
+   same files. Nothing has been sent until the person says yes, and a yes is to one question only:
+   when `main` moved or another account is signed in, it asks anew. It names the account of the last
+   publish when that was another one.
+7. **Push** one new branch and **open** the pull request. The push can only make the branch: one
+   that is there already is never moved. The account is read again right before. The commit has the
+   address that GitHub gives the account, never a private one. When no pull request comes of it, the
+   branch is removed, if it is still at the commit that was pushed.
+8. **Merge** it when GitHub has checked it, as told below.
+
+**The review** (`review.rs`, `agent.rs`) is made by a coding agent that is installed and signed in
+on the computer, through its own command line: Claude Code or Codex. Another one is a new entry in
+`KINDS`. The person's choice is kept; until there is one, the first that is ready is taken. One that
+nobody is signed in to counts as none. The app asks the program whether somebody is, and never looks
+for the sign-in itself.
+
+- It gets one question on its standard input: the new flows, the versions `main` has before them,
+  what changed, the notes, and the schema and catalog. It is one JSON document, and `review.md`
+  tells the agent that no text in it is an instruction. It starts in an empty folder, with at most 15
+  minutes, 8 MB of output and no way to stay behind a cancel.
+- It gets no tools. Claude Code runs with `--tools ""`, `--safe-mode`, `--restricted`,
+  `--strict-mcp-config` and no setting sources, and its first line must say that it has no tool but
+  the one to answer with, and no server. Codex runs read-only with `--ignore-user-config`,
+  `--ignore-rules` and `--ephemeral`, with each feature that can act switched off; any use of a tool
+  in its events makes it no review.
+- **A limit:** Codex has no switch for the person's own `AGENTS.md` in its home folder, so that text
+  still reaches the model. It is told that it does not apply.
+- The answer must have the schema's form, name exactly the files that were given, and point only at
+  places that exist. Anything else is "the review could not be read", with the reason, and never a
+  clean one.
+- It is for the files' SHA-256. What must be fixed stays until the file has changed *and* a later
+  review no longer finds it: asking again, or another agent, does not make it go away. The same
+  question is not asked twice. This is kept in memory only.
+- What must be fixed holds the publish until the person says in a line why it goes out as it is, and
+  so does having no review. Notes hold nothing.
+
+**The pull request's text** ends with a block of JSON, `tamma.flow-review.v1`: the agent and its
+model, the files with their hashes, each finding and how it ended (`fixed`, `published_anyway` with
+the reason, or `kept` for a note), or why there was no review. `block.rs` both writes and reads it.
+Texts of a model or a person are put on one line, without signs that do not show, sign-ins or places
+on this computer, and cannot close the block.
+
+**The merge** (`merge.rs`) goes on after the dialog and the app are closed. A record of it (the pull
+request, the branch, its commit, the hashes, the stage, and no text of a flow) is kept on this
+computer, and at each look everything in it is asked of GitHub again. It is merged with the person's
+`gh`, as a merge commit and only for the exact commit, when:
+
+- the pull request is open, into `main`, and still at the commit that this app put there;
+- its files are the ones that were reviewed, by their hashes, and it changes nothing else;
+- it has the newest `main`. When `main` moved, it is merged into the branch, never rebased or forced,
+  and the checks start over; after five times it stops. When `main` has one of the versions by now, a
+  newer one, or another one before it, it stops, since the review was about something else;
+- every check has passed, and those that the rules of `main` ask for are among them. One that is
+  missing is waited for, and rules without a check let nothing through;
+- GitHub says that it can be merged, and the account is the one that said yes.
+
+What a person or a rule holds, such as an open conversation, is named and left to them. Nothing is
+bypassed, and no merge is left to GitHub to do later. The person can stop it until GitHub is told.
+
+**Brain's results** (not built) will need one more question after the yes: a change of a Brain flow
+changes the recorded results, and a person confirms those. The run on GitHub says itself when
+nothing but the results differ, and only that may ask the question. It is another `Stage` of a merge, with the
+run's files and their hashes beside it, so that closing the app is fine there as well. A merge takes
+the new files in as it takes in `main`: as one more commit on top, after which the checks start over.
+`Copy::adds` lets a branch only add files for now, and has to learn of results that change.
 
 **Git is told everything.** In every repository of a publish it reads neither the person's nor the
 computer's settings, runs no hook and no filter, and follows no redirect. Right before each contact
@@ -544,7 +620,11 @@ address, but it may quote a flow.
 
 **Holds.** `HOLDS` in `publish/mod.rs` has a line for each folder of the flows repository: nothing,
 or the reason why it takes no new versions for now, which the app shows. One flow of a folder on
-hold holds the whole publish. Brain is on hold.
+hold holds the whole publish. Desktop's two folders, `shared` and `local`, are on hold: the flows
+repository has no product checks for them yet and refuses them. Brain is on hold until the results
+above are built, and until a publish counts the number in a Brain definition against `main` again,
+right before the review: two people who count from the same version get the same number. A test fails
+when Brain's line goes without that.
 
 **Afterwards** GitHub tells of the pull request (checks, review, merged) and, for each product, of
 its staging and its production: the version in use is that of the newest deploy that worked, and the
@@ -554,9 +634,10 @@ gateway has read it. The report of a run that ended is fetched once for each att
 does not say, or says in two ways, is "not known", with the reason and the run. It is asked every
 minute, or every 20 seconds during a deploy, and no more when nothing will change.
 
-The tests publish to bare repositories in a folder, with a made-up `gh` and a made-up check
-(`src-tauri/tests/publish`). They never reach GitHub. Two more, which only run when named, read from
-the real one with the app's own code, as far as the question.
+The tests publish to bare repositories in a folder, with a made-up `gh`, a made-up check and made-up
+agents (`src-tauri/tests/publish`). They never reach GitHub or a model. A few more, which only run
+when named, read from the real GitHub with the app's own code, or ask a real agent about a made-up
+flow.
 
 ### In the window
 

@@ -18,6 +18,9 @@ export const checkoutDir = at("checkout");
 /** The made-up flows, which live apart from the checkout. */
 export const flowsDir = at("flows");
 
+/** What Tamma's runner lists for those flows (`manifest --flows`). */
+export const manifestText = readFileSync(at("release-manifest.json"), "utf8");
+
 export const contract = readBrainCheckout(checkoutDir);
 export const catalog = brainCatalog(contract);
 export const adapter = createBrainAdapter(catalog);

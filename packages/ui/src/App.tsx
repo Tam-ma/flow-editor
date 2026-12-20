@@ -29,7 +29,7 @@ import { JsonView } from "./components/JsonView.tsx";
 import { type FlowListItem, type PartAt, Sidebar } from "./components/Sidebar.tsx";
 import { AddStepMenu, TopBar, type VersionChoice } from "./components/TopBar.tsx";
 import { VersionNotes } from "./components/VersionNotes.tsx";
-import { useFocusBack } from "./focus.ts";
+import { leaveField, useFocusBack, writeField } from "./focus.ts";
 import type { View } from "./geometry.ts";
 import {
   type CheckoutOf,
@@ -208,7 +208,7 @@ const isEditable = (t: EventTarget | null) => {
 
 /** Whether an event is in a field whose text is its own, not the flow's. */
 const ownText = (t: EventTarget | null) =>
-  isEditable(t) && !!(t as HTMLElement).closest(".run-panel");
+  isEditable(t) && !!(t as HTMLElement).closest(".run-panel, .sidebar");
 
 const NO_FLOWS: FlowEntry[] = [];
 const BOTH_OPEN: Panels = { sidebar: true, inspector: true };
@@ -574,6 +574,7 @@ export function App(props: {
   const seenSeq = useRef(0);
   const showSource = (id: SourceId) => {
     if (id === sourceId || locked.current) return;
+    leaveField();
     shown.current.set(sourceId, { listing, contract, headings, openPath });
     const was = shown.current.get(id);
     // Answers about the source left behind are dropped.
@@ -590,6 +591,7 @@ export function App(props: {
 
   /** Opens a session: of the drafts of its flow, it is now the one seen last. */
   const show = useCallback((s: Session) => {
+    leaveField();
     s.seen = ++seenSeq.current;
     setOpenPath(s.path);
   }, []);
@@ -598,6 +600,7 @@ export function App(props: {
   const showPart = useCallback((s: Session, part: number) => {
     const { contract } = context.current;
     if (part < 0 || part === s.part || !contract) return;
+    leaveField();
     s.part = part;
     s.store.setContract(contract.adapter(part), contract.catalog);
     s.store.select(null);
@@ -738,7 +741,8 @@ export function App(props: {
 
   /**
    * Whether the version a session is to be saved as is enough for what changed. When it is not,
-   * the person is asked, and the right one is given. Answers with what could not be compared.
+   * the person is asked, and the right one is given. A place in the history that a file says is
+   * the one it has among the files there are now. Answers with what could not be compared.
    */
   const checkVersion = useCallback(
     async (s: Session, to: { id: string; version: string }) => {
@@ -746,6 +750,7 @@ export function App(props: {
       const { doc } = s.store.getState();
       let raised: Stamped<unknown> | null;
       let unread: string[];
+      let settle: ((now: unknown) => unknown) | null = null;
       try {
         const among = await amongFor(s, to.id);
         // A version that is there already is refused when it is written, for that reason.
@@ -753,13 +758,17 @@ export function App(props: {
           (f) => "path" in f && f.path !== s.path && f.version === to.version,
         );
         raised = there ? null : raiseOf(among.versions, doc, s, among);
-        unread = among.files.flatMap((f) =>
+        const { versions, files } = among;
+        const placed = (now: unknown) => versions.settle?.(now, files) ?? now;
+        if (!there && doc !== null && placed(doc) !== doc) settle = placed;
+        unread = files.flatMap((f) =>
           f.doc === null && f.version !== to.version ? [`${f.version} could not be read`] : [],
         );
       } catch (e) {
         return { unread: [failure(e)] };
       }
-      if (!raised || at !== epoch.current) return { unread };
+      if (at !== epoch.current) return { unread };
+      if (!raised) return settle && s.store.edit(settle) ? "settled" : { unread };
       const { version, reasons } = raised;
       const why = reasons.length
         ? `${listed(reasons.slice(0, 3))}${reasons.length > 3 ? `, and ${reasons.length - 3} more` : ""}`
@@ -817,7 +826,7 @@ export function App(props: {
       }
       const checked = await checkVersion(s, to);
       if (at !== epoch.current || checked === "refused") return;
-      if (checked === "raised") return saveNow(s);
+      if (checked === "raised" || checked === "settled") return saveNow(s);
       const opened = { checkout: s.checkout, id: s.flowId, version: s.version, file: s.file };
       const write = async (mode: WriteMode) => {
         s.writing = to;
@@ -1050,6 +1059,7 @@ export function App(props: {
       while (there()) {
         await s.saving;
         const raised = await nextVersionOf(s);
+        leaveField();
         const { doc, stale, text } = s.store.getState();
         if (doc === null || stale) {
           error("No new version: the JSON does not parse");
@@ -1058,7 +1068,10 @@ export function App(props: {
         const why = await addNew(s.store.serialize(raised(doc).doc), "New version:", {
           part: s.part,
           since,
-          still: () => there() && !s.writing && s.store.getState().text === text,
+          still: () => {
+            leaveField();
+            return there() && !s.writing && s.store.getState().text === text;
+          },
         });
         if (why === CHANGED) continue;
         if (why) error(why);
@@ -1118,6 +1131,7 @@ export function App(props: {
       // A save under way belongs to this checkout: it ends first, and may leave nothing unsaved.
       // Another product checkout concerns its own source; the flows checkout, every one.
       await Promise.all([...sessions.current.values()].map((s) => s.saving));
+      leaveField();
       const concerned = [...sessions.current.values()].filter(
         (s) => what === "flows" || s.source === what,
       );
@@ -1229,8 +1243,9 @@ export function App(props: {
     return () => window.removeEventListener("keydown", onKey);
   }, [togglePanel, inVersions]);
 
-  // Keyboard: undo, redo, save, delete the selected step.
-  useEffect(() => {
+  // Keyboard: undo, redo, save, delete the selected step. From the moment a flow is drawn: a later
+  // effect would let a key pressed at once act on the flow that was here before.
+  useLayoutEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!store || locked.current || e.defaultPrevented || e.isComposing) return;
       const mod = isShortcut(e);
@@ -1252,6 +1267,7 @@ export function App(props: {
         store.redo();
       } else if (mod && key === "s") {
         e.preventDefault();
+        writeField();
         void save();
       } else if ((e.key === "Delete" || e.key === "Backspace") && !isEditable(e.target)) {
         const inJson = (e.target as HTMLElement | null)?.closest?.(".cm-editor");
@@ -1455,11 +1471,19 @@ export function App(props: {
           saveLabel={saveLabel}
           onImport={() => void doImport()}
           onExport={() => void doExport()}
+<<<<<<< HEAD
           onDuplicate={() => setDupOpen(true)}
           {...(toPublish || publishJob || unfinished
             ? { onPublish: () => setPublishing(true) }
             : {})}
           publishLabel={publishLabel(publishJob, toPublish?.open.published ?? false, unfinished)}
+=======
+          onDuplicate={() => {
+            // The copy is of this flow, so one still being opened does not take its place.
+            openSeq.current++;
+            setDupOpen(true);
+          }}
+>>>>>>> feat/publish-review
           canImport={!!checkout && !switching}
           engines={engines}
           engine={engine}
@@ -1644,6 +1668,8 @@ export function App(props: {
               />
             ) : store ? (
               <Inspector
+                // Another flow's boxes are others, so none keeps what was typed here.
+                key={`${store.uid}:${open?.part}`}
                 store={store}
                 catalog={catalog}
                 flowIds={source.callsFlows ? entries.map((e) => e.id) : []}

@@ -2,10 +2,11 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MemoryHost } from "../src/memoryHost.ts";
-import { type PublishSource, useChoices } from "../src/publish/candidates.ts";
-import type { PublishRequest } from "../src/publish/host.ts";
-import { MemoryPublisher } from "../src/publish/memoryPublisher.ts";
-import { EVERY_MS, PublishSession, useProgress } from "../src/publish/session.ts";
+import { type PublishSource, requestOf, useChoices } from "../src/publish/candidates.ts";
+import type { MergeStage, PublishRequest, ReviewFinding } from "../src/publish/host.ts";
+import { cleanReview, MemoryPublisher } from "../src/publish/memoryPublisher.ts";
+import { answersOf } from "../src/publish/review.ts";
+import { EVERY_MS, PublishSession, useMerges, useProgress } from "../src/publish/session.ts";
 import { sourceOf } from "../src/sources.ts";
 import { flow, LOCAL, ROOT, seeded } from "./flows-app.tsx";
 
@@ -22,8 +23,10 @@ const version = {
 };
 const request: PublishRequest = {
   summary: "folds twice",
-  flows: [{ ...version, text: "{}", note: "Folds it twice." }],
+  flows: [{ ...version, text: "{}", note: "Folds it twice.", changes: [] }],
+  reference: [],
 };
+const YES = { kept: [], skipped: null };
 function session() {
   const host = new MemoryPublisher();
   host.pauseMs = 1;
@@ -42,7 +45,7 @@ describe("a publish", () => {
     // Another publish does not take its place.
     await start();
     expect(host.calls.filter((c) => c === "start")).toHaveLength(1);
-    await s.confirm();
+    await s.confirm(YES);
     await until("opened");
     expect(host.calls).toContain("confirm 1");
     s.clear();
@@ -55,11 +58,11 @@ describe("a publish", () => {
     host.switches = "another";
     await start();
     await until("confirm");
-    await s.confirm();
+    await s.confirm(YES);
     expect(state()).toMatchObject({ state: "confirm", plan: { ask: 2, moved: true } });
-    await s.confirm();
+    await s.confirm(YES);
     expect(state()).toMatchObject({ plan: { ask: 3, account: "another", was: "someone" } });
-    await s.confirm();
+    await s.confirm(YES);
     await until("opened");
   });
 
@@ -87,7 +90,7 @@ describe("a publish", () => {
     const { host, s, until, start } = session();
     host.leaves = true;
     await start();
-    await s.confirm();
+    await s.confirm(YES);
     await until("failed");
     const [left] = s.getLeft();
     expect(left?.branch).toBe("flow/local-sample.one-1.0.1");
@@ -100,7 +103,7 @@ describe("a publish", () => {
       versions: [version],
       state: { state: "confirm", plan: { pushed: true } },
     });
-    await next.confirm();
+    await next.confirm(YES);
     expect(next.getState()?.state.state).toBe("opened");
     expect(next.getLeft()).toEqual([]);
   });
@@ -111,6 +114,102 @@ describe("a publish", () => {
     await start();
     expect(state()).toMatchObject({ state: "failed", message: "choose the flows checkout first" });
     expect(s.getState()?.telling).toBe(false);
+  });
+});
+
+describe("a review", () => {
+  const finding = (severity: ReviewFinding["severity"], earlier = false): ReviewFinding => ({
+    file: version.file,
+    pointer: "/steps/0",
+    severity,
+    message: "It finds nothing.",
+    change: "Set the limit to 10.",
+    earlier,
+  });
+
+  it("holds the publish until each thing to fix has a reason, and no note does", async () => {
+    const { host, s, state, until, start } = session();
+    const findings = [finding("note"), finding("must_fix"), finding("must_fix", true)];
+    host.found = { ...cleanReview(), findings };
+    await start();
+    await until("confirm");
+    await s.confirm(YES);
+    expect(s.getState()?.refused).toContain("why");
+    expect(state()?.state).toBe("confirm");
+    const answers = (...reasons: [number, string][]) => answersOf(host.found, new Map(reasons), "");
+    expect(answers([1, "Meant."])).toBe(null);
+    expect(answers([1, "Meant."], [2, "  "])).toBe(null);
+    const all = answers([1, " Meant. "], [2, "Later."], [0, ""]);
+    expect(all).toEqual({
+      kept: [
+        { finding: 1, reason: "Meant." },
+        { finding: 2, reason: "Later." },
+      ],
+      skipped: null,
+    });
+    await s.confirm(all!);
+    await until("opened");
+    expect(host.answers).toEqual(all);
+  });
+
+  it("that there is none of needs a reason too, or another agent", async () => {
+    const { host, s, state, until, start } = session();
+    host.found = { ...cleanReview(), agent: null, name: null, model: null, why: "not signed in" };
+    await start();
+    await until("confirm");
+    expect(answersOf(host.found, new Map(), " ")).toBe(null);
+    expect(answersOf(host.found, new Map(), " Urgent. ")).toEqual({ kept: [], skipped: "Urgent." });
+    host.found = cleanReview("codex");
+    await s.review("codex");
+    await until("confirm");
+    expect(host.calls).toContain("review 1 codex");
+    expect(state()).toMatchObject({ plan: { ask: 2, review: { agent: "codex", why: null } } });
+    expect((await host.agents()).filter((a) => a.chosen).map((a) => a.id)).toEqual(["codex"]);
+    // What is not asked for is not told.
+    expect(answersOf(host.found, new Map([[0, "x"]]), "Urgent.")).toEqual(YES);
+    await s.confirm(YES);
+    await until("opened");
+  });
+});
+
+describe("a merge", () => {
+  async function opened(stages: MemoryPublisher["stages"]) {
+    const all = session();
+    all.host.stages = stages;
+    await all.start();
+    await all.until("confirm");
+    await all.s.confirm(YES);
+    await all.until("opened");
+    return all;
+  }
+  const waiting: MergeStage = { stage: "waiting", why: "a check", blocked: false, checks: [] };
+
+  it("is followed until it is there, also after the window was closed", async () => {
+    const { host, s } = await opened([waiting, waiting, { stage: "merging" }]);
+    expect(s.getMerges()).toMatchObject([{ pull: 7, stage: "waiting" }]);
+    host.stages.push({ stage: "merged", commit: "c".repeat(40) });
+    // Another editor, with the same records.
+    const next = new PublishSession(host);
+    const { result, unmount } = renderHook(() => useMerges(next));
+    await waitFor(() => expect(result.current[0]?.stage).toBe("merged"));
+    const asked = host.looks;
+    await act(() => new Promise((f) => setTimeout(f, host.pauseMs * 5)));
+    expect(host.looks).toBe(asked);
+    unmount();
+    expect(await next.tellMerge(7, "forget")).toBe(null);
+    expect(next.getMerges()).toEqual([]);
+  });
+
+  it("is stopped and goes on, and says when it is too late to stop", async () => {
+    const { host, s } = await opened([waiting]);
+    expect(await s.tellMerge(7, "stop")).toBe(null);
+    expect(s.getMerges()).toMatchObject([{ stage: "stopped", again: true }]);
+    expect(await s.tellMerge(7, "resume")).toBe(null);
+    expect(s.getMerges()).toMatchObject([{ stage: "waiting" }]);
+    host.stages = [{ stage: "merging" }];
+    await s.lookAtMerges();
+    expect(await s.tellMerge(7, "stop")).toContain("cannot be stopped");
+    expect(s.getMerges()).toMatchObject([{ stage: "merging" }]);
   });
 });
 
@@ -169,6 +268,32 @@ describe("the versions to choose from", () => {
     ]);
     expect(all.map((c) => c.problems.length > 0)).toEqual([false, false, true]);
     expect(all[0]?.text).toBe(draft());
+  });
+
+  it("say in words what changed since the version that is published", async () => {
+    const files = { [`${LOCAL}/1.0.1.json`]: draft() };
+    const [changed, first] = await choices(seeded({ files }));
+    expect(changed?.changes).toHaveLength(1);
+    expect(changed?.changes[0]).toContain("Find the");
+    // There is nothing before the first one.
+    expect(first?.changes).toEqual([]);
+  });
+
+  it("go out with what a review needs to judge them", async () => {
+    const files = { [`${LOCAL}/1.0.1.json`]: draft() };
+    const host = seeded({ files });
+    const [choice] = await choices(host);
+    host.readContract = async () => [
+      { state: "present", name: "catalog.json", text: "{}" },
+      { state: "missing", name: "schema.json" },
+    ];
+    const request = await requestOf(host, "desktop", "finds it", [{ ...choice!, note: "Finds." }]);
+    const { folder: _, problems: __, ...sent } = choice!;
+    expect(request).toEqual({
+      summary: "finds it",
+      flows: [{ ...sent, note: "Finds." }],
+      reference: [["catalog.json", "{}"]],
+    });
   });
 
   it("are not ready with changes that are not saved, or when nobody can say what is published", async () => {

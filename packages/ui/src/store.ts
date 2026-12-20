@@ -92,12 +92,16 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const STALE_EDIT =
   "the JSON does not parse: fix it in the JSON view, or discard the text and go back to the last version that parsed";
 
+let made = 0;
+
 /**
  * The state of one open flow. The text is the document of record: every edit, structured or
  * typed, produces a new text, and the document, graph and issues are derived from it. Undo and
  * redo keep text states. While the text does not parse, the graph keeps the last good state.
  */
 export class EditorStore<Doc = unknown> {
+  /** Tells it from every other store. */
+  readonly uid = ++made;
   private adapter: SourceAdapter<Doc>;
   private catalog: ActionCatalog;
   private knownFlows: ReadonlyMap<string, readonly string[]> | undefined;

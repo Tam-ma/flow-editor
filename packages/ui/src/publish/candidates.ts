@@ -1,8 +1,10 @@
 /** The versions that a publish may take, read and checked. */
+import { diffVersions, newestFile, type SourceId } from "@flow-editor/core";
 import { useEffect, useRef, useState } from "react";
-import { type FlowEntry, type FlowVersionFile, failure, type Listing } from "../host.ts";
+import { type FlowEntry, type FlowVersionFile, failure, type Host, type Listing } from "../host.ts";
 import type { SourceContract, SourceDef } from "../sources.ts";
-import { type Reader, readVersions } from "../versions/read.ts";
+import { type AnyAdapter, type Reader, type ReadVersion, readVersions } from "../versions/read.ts";
+import type { PublishRequest } from "./host.ts";
 import { type Candidate, type PublishRules, rulesOf } from "./rules.ts";
 
 /** A version that is not published, as the dialog lists it. */
@@ -13,6 +15,8 @@ export interface Choice {
   file: string;
   text: string;
   note: string;
+  /** What changed since the published version before it, in words. */
+  changes: string[];
   problems: string[];
 }
 
@@ -23,6 +27,46 @@ export interface PublishSource {
   reader: Reader;
   /** Whether the file, by its path, is open with changes that are not saved. */
   unsaved(path: string): boolean;
+}
+
+/** What changed since the newest published version below this one; nothing for the first. */
+function changesOf(
+  { versions }: AnyAdapter,
+  { catalog }: SourceContract,
+  files: readonly ReadVersion[],
+  own: ReadVersion,
+): string[] {
+  if (!versions?.reads(own.version) || !own.doc) return [];
+  const below = files.filter(
+    (f) =>
+      f.published &&
+      f.doc &&
+      versions.reads(f.version) &&
+      versions.compare(f.version, own.version) < 0,
+  );
+  const before = newestFile(versions, below);
+  if (!before) return [];
+  const earlier = below
+    .filter((f) => f !== before)
+    .sort((a, b) => versions.compare(a.version, b.version))
+    .map((f) => f.doc);
+  const { changes } = diffVersions(versions, before.doc, own.doc, { catalog, earlier });
+  return changes.map((c) => (c.part === undefined ? c.text : `${c.part}: ${c.text}`));
+}
+
+/** What the host is asked to publish, with what a review needs to judge it. */
+export async function requestOf(
+  host: Host,
+  source: SourceId,
+  summary: string,
+  choices: readonly Choice[],
+): Promise<PublishRequest> {
+  const files = await host.readContract(source);
+  return {
+    summary,
+    flows: choices.map(({ folder: _, problems: __, ...flow }) => flow),
+    reference: files.flatMap((f) => (f.state === "present" ? [[f.name, f.text]] : [])),
+  };
 }
 
 async function read(
@@ -40,10 +84,12 @@ async function read(
     file: file.file,
     text: "",
     note: "",
+    changes: [],
     problems: [],
   };
   try {
-    const files = await readVersions(reader, contract.adapter(0), entry, listing.published);
+    const adapter = contract.adapter(0);
+    const files = await readVersions(reader, adapter, entry, listing.published);
     const own = files.find((f) => f.version === file.version);
     if (own?.text == null) {
       return { ...choice, problems: [`it cannot be read: ${own?.why ?? "it is gone"}`] };
@@ -66,6 +112,7 @@ async function read(
         : {}),
     };
     choice.note = rules.note(candidate);
+    choice.changes = changesOf(adapter, contract, files, own);
     choice.problems = rules.problems(candidate);
   } catch (e) {
     choice.problems = [`it cannot be read: ${failure(e)}`];

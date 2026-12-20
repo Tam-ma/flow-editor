@@ -18,7 +18,7 @@ import {
   lineNumbers,
 } from "@codemirror/view";
 import { type LocatedIssue, pointerAt } from "@flow-editor/core";
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import type { EditorStore } from "../store.ts";
 import { useEditorState } from "../useStore.ts";
 
@@ -71,8 +71,9 @@ export function JsonView(props: {
   const applying = useRef(false);
   const readOnly = useRef(new Compartment());
 
-  // The view is made once per store.
-  useEffect(() => {
+  // The view is made once per store. In a layout effect, as are the next two: one that came later
+  // would let what is typed at once go to the flow that was here before.
+  useLayoutEffect(() => {
     if (!host.current) return;
     const v = new EditorView({
       parent: host.current,
@@ -117,13 +118,13 @@ export function JsonView(props: {
   }, [store]);
 
   // A published version is shown, selected and copied, but not typed in.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const locked = EditorState.readOnly.of(state.readOnly !== null);
     view.current?.dispatch({ effects: readOnly.current.reconfigure(locked) });
   }, [state.readOnly]);
 
   // Follow the store's text (structured edits, undo, another flow).
-  useEffect(() => {
+  useLayoutEffect(() => {
     const v = view.current;
     if (!v) return;
     const current = v.state.doc.toString();

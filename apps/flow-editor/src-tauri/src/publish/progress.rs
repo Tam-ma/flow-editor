@@ -7,7 +7,6 @@ use super::{branch_of, hub, HOLDS};
 use crate::flows::{self, ErrorKind, HostError, LIMIT};
 use crate::layout::is_flow_id;
 use crate::published::is_revision;
-use crate::runner::Files;
 use serde::Serialize;
 use serde_json::Value;
 use std::fs;
@@ -64,28 +63,21 @@ pub struct Deploy {
     pub report: Option<String>,
 }
 
-pub(super) fn shell(finder: &Finder) -> Result<Shell, HostError> {
-    let tools = finder.find(&[Need::Gh], &|_, _| None);
-    Ok(Shell {
-        files: Files::new().map_err(crate::io)?,
-        marks: None,
-        stop: Default::default(),
-        tools: tools.map_err(|missing| {
-            let missing: Vec<_> = missing
-                .iter()
-                .map(|m| format!("{} is missing. {}", m.name, m.why))
-                .collect();
-            HostError::new(ErrorKind::Io, missing.join(" "))
-        })?,
-        protocol: "none",
-        network: LONG,
-    })
+fn shell(finder: &Finder) -> Result<Shell, HostError> {
+    Shell::open(finder, &[Need::Gh], "none", LONG, None, Default::default()).map_err(failed)
 }
 
 pub(super) fn failed(end: End) -> HostError {
     let message = match end {
         End::Cancelled => "it was stopped".into(),
-        End::Failed(f) => f.message,
+        End::Failed(f) if f.missing.is_empty() => f.message,
+        End::Failed(f) => {
+            let all = f.missing.iter();
+            let all: Vec<_> = all
+                .map(|m| format!("{} is missing. {}", m.name, m.why))
+                .collect();
+            all.join(" ")
+        }
     };
     HostError::new(ErrorKind::Io, message)
 }

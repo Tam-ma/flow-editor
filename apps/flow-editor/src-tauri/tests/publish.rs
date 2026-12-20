@@ -2,345 +2,26 @@
 //! repositories here, and `gh` and the flows repository's check are the stand-ins in `publish/`:
 //! nothing leaves this computer.
 
+#[path = "publish/merge.rs"]
+mod merge;
+#[path = "publish/review.rs"]
+mod review;
+#[path = "publish/world.rs"]
+mod world;
+
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-#[cfg(unix)]
-use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tamma_flow_editor_lib::flows::ErrorKind;
 use tamma_flow_editor_lib::publish::{
+    review::Answers,
     tools::{Finder, Need, Tool},
-    Chosen, Finish, Plan, Publisher, Request, Setup, State, Target,
+    Chosen, Finish, Publisher, Request, Setup, State, Target,
 };
-
-struct World {
-    dir: PathBuf,
-    publisher: Publisher,
-    python: Tool,
-}
-
-impl Drop for World {
-    fn drop(&mut self) {
-        self.publisher.stop(Duration::from_secs(10));
-        let _ = fs::remove_dir_all(&self.dir);
-    }
-}
-
-fn git(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .args(["-c", "core.autocrlf=false", "-c", "commit.gpgsign=false"])
-        .args([
-            "-c",
-            "user.name=Seed",
-            "-c",
-            "user.email=seed@example.invalid",
-        ])
-        .args(args)
-        .current_dir(dir)
-        .env_remove("XDG_CONFIG_HOME")
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stdout).unwrap().trim().to_owned()
-}
-
-fn text(id: &str, version: &str, says: &str) -> String {
-    format!("{{\"id\":\"{id}\",\"version\":\"{version}\",\"title\":\"{says}\"}}\n")
-}
-
-/// The person's own git settings, which the worlds here share: each adds one that sends its pushes
-/// somewhere else. None of them may count in a publish. Windows has no folder of its own for them.
-#[cfg(unix)]
-fn poison(world: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    static SETTINGS: Mutex<String> = Mutex::new(String::new());
-    let dir =
-        std::env::temp_dir().join(format!("flow-editor-publish-config-{}", std::process::id()));
-    let mut settings = SETTINGS.lock().unwrap();
-    if settings.is_empty() {
-        fs::create_dir_all(dir.join("git")).unwrap();
-        fs::create_dir_all(dir.join("hooks")).unwrap();
-        // Says in the folder it runs in, and beside it, that it ran.
-        let hook = dir.join("hooks/post-checkout");
-        let ran = dir.join("hook-ran");
-        fs::write(&hook, format!("#!/bin/sh\necho x >> '{}'\n", ran.display())).unwrap();
-        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
-        settings.push_str(&format!(
-            "[core]\n\thooksPath = {}\n[author]\n\tname = Nobody Asked\n",
-            dir.join("hooks").display()
-        ));
-        std::env::set_var("XDG_CONFIG_HOME", &dir);
-    }
-    let hub = world.join("hub/Tam-ma/flows.git");
-    settings.push_str(&format!(
-        "[url \"{}\"]\n\tpushInsteadOf = {}\n",
-        world.join("elsewhere.git").display(),
-        hub.display()
-    ));
-    let next = dir.join("git/next");
-    fs::write(&next, &*settings).unwrap();
-    fs::rename(next, dir.join("git/config")).unwrap();
-}
-
-#[cfg(unix)]
-fn hook_ran() -> bool {
-    std::env::temp_dir()
-        .join(format!(
-            "flow-editor-publish-config-{}/hook-ran",
-            std::process::id()
-        ))
-        .exists()
-}
-
-const BRANCH: &str = "flow/lite-sample-pack-1.1.0";
-const FILE: &str = "lite/sample-pack/1.1.0.json";
-
-impl World {
-    /// The flows repository with one published pack, its checkout with the next version of it,
-    /// and a checkout of the product.
-    fn new(name: &str) -> World {
-        Self::with(name, "fine")
-    }
-
-    fn with(name: &str, says: &str) -> World {
-        let dir =
-            std::env::temp_dir().join(format!("flow-editor-publish-{}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join("gh")).unwrap();
-        let dir = fs::canonicalize(&dir).unwrap();
-        #[cfg(windows)]
-        let dir = PathBuf::from(dir.to_string_lossy().trim_start_matches(r"\\?\"));
-        let ask = |t: &Tool, args: &[&str]| {
-            let out = Command::new(&t.program)
-                .args(&t.first)
-                .args(args)
-                .output()
-                .ok()?;
-            out.status
-                .success()
-                .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
-        };
-        let found = Finder::system().find(&[Need::Python], &ask);
-        #[cfg(unix)]
-        poison(&dir);
-        let w = World {
-            python: found
-                .expect("the tests need Python")
-                .get(Need::Python)
-                .clone(),
-            dir,
-            publisher: Publisher::default(),
-        };
-        let seed = w.dir.join("seed");
-        fs::create_dir_all(seed.join("tools")).unwrap();
-        git(&w.dir, &["init", "-q", "-b", "main", "seed"]);
-        // A commit of the product, for its released version and the next.
-        w.put("seed", "README.md", "a product");
-        git(&seed, &["add", "-A"]);
-        git(&seed, &["commit", "-q", "-m", "released"]);
-        let released = git(&seed, &["rev-parse", "HEAD"]);
-        let layout = json!({ "layout_version": 1, "sources": {
-            "shared": { "path": "shared", "tooling": null },
-            "local": { "path": "local", "tooling": null },
-            "brain": { "path": "brain", "tooling": { "repository": "Tam-ma/tamma", "released": released } },
-            "lite": { "path": "lite", "tooling": { "repository": "Tam-ma/tamma-brain", "released": released } },
-        }});
-        w.put("seed", "flows.json", &layout.to_string());
-        w.put("seed", ".gitignore", ".flow-editor/\n");
-        w.put("seed", ".gitattributes", "* -text\n");
-        w.put("seed", "tools/check.py", include_str!("publish/check.py"));
-        w.put(
-            "seed",
-            "lite/sample-pack/1.0.0.json",
-            &text("sample-pack", "1.0.0", "first"),
-        );
-        git(&seed, &["add", "-A"]);
-        git(&seed, &["commit", "-q", "-m", "first"]);
-        let hub = w.dir.join("hub").join("Tam-ma");
-        fs::create_dir_all(&hub).unwrap();
-        for repo in ["flows.git", "tamma-brain.git"] {
-            git(&hub, &["clone", "-q", "--bare", "../../seed", repo]);
-        }
-        git(&w.dir, &["clone", "-q", "--bare", "seed", "elsewhere.git"]);
-        let from = hub.join("flows.git");
-        git(&w.dir, &["clone", "-q", from.to_str().unwrap(), "checkout"]);
-        let checkout = w.checkout();
-        git(&checkout, &["config", "user.name", "Some One"]);
-        git(&checkout, &["config", "author.name", "Some One"]);
-        git(
-            &checkout,
-            &["config", "user.email", "some.one@example.invalid"],
-        );
-        w.put("checkout", FILE, &text("sample-pack", "1.1.0", says));
-        // The person's own work, on a branch of their own.
-        git(&checkout, &["checkout", "-q", "-b", "mine"]);
-        w.put("checkout", "staged.txt", "staged");
-        git(&checkout, &["add", "staged.txt"]);
-        w.put("checkout", ".gitignore", ".flow-editor/\nchanged\n");
-        w
-    }
-
-    fn put(&self, repo: &str, file: &str, text: &str) {
-        let path = self.dir.join(repo).join(file);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-
-    fn checkout(&self) -> PathBuf {
-        self.dir.join("checkout")
-    }
-
-    fn gh(&self, file: &str) -> PathBuf {
-        self.dir.join("gh").join(file)
-    }
-
-    fn hub(&self, args: &[&str]) -> String {
-        git(&self.dir.join("hub/Tam-ma/flows.git"), args)
-    }
-
-    fn branches(&self) -> String {
-        self.hub(&["for-each-ref", "--format=%(refname:short)"])
-    }
-
-    /// Everything of the person's checkout that a publish must leave alone.
-    fn mine(&self) -> Vec<String> {
-        let c = self.checkout();
-        [
-            vec!["rev-parse", "HEAD"],
-            vec!["symbolic-ref", "HEAD"],
-            vec!["for-each-ref"],
-            vec!["status", "--porcelain=v2", "--untracked-files=all"],
-            vec!["ls-files", "-s"],
-            vec!["config", "--local", "--list"],
-        ]
-        .iter()
-        .map(|args| git(&c, args))
-        .collect()
-    }
-
-    fn setup(&self) -> Setup {
-        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/publish/fake_gh.py");
-        let mut gh = self.python.clone();
-        gh.first.extend([script.into(), self.gh("").into()]);
-        let mut finder = Finder::system();
-        finder.given = HashMap::from([
-            (Need::Gh, gh),
-            (Need::Python, self.python.clone()),
-            // The stand-ins need none of these.
-            (Need::Node, self.python.clone()),
-            (Need::Cargo, self.python.clone()),
-        ]);
-        Setup {
-            target: Target::at(self.dir.join("hub").to_str().unwrap()),
-            finder,
-            flows: self.checkout(),
-            network: Duration::from_secs(60),
-        }
-    }
-
-    fn chosen(&self, file: &str, note: &str) -> Chosen {
-        let parts: Vec<&str> = file.split('/').collect();
-        Chosen {
-            file: file.into(),
-            id: parts[1].into(),
-            version: parts[2].trim_end_matches(".json").into(),
-            text: fs::read_to_string(self.checkout().join(file)).unwrap(),
-            note: note.into(),
-        }
-    }
-
-    fn request(&self) -> Request {
-        Request {
-            summary: "a better card".into(),
-            flows: vec![self.chosen(FILE, "The card says more.\n\nIt is longer too.")],
-        }
-    }
-
-    fn start(&self) -> u32 {
-        self.publisher.start(self.setup(), self.request()).unwrap()
-    }
-
-    /// Waits until there is nothing left for the job to do by itself.
-    fn rest(&self, job: u32) -> State {
-        self.until(job, |s| !matches!(s, State::Working { .. }))
-    }
-
-    fn until(&self, job: u32, good: impl Fn(&State) -> bool) -> State {
-        let end = Instant::now() + Duration::from_secs(60);
-        loop {
-            let now = self.publisher.read(job).unwrap();
-            if good(&now) {
-                return now;
-            }
-            assert!(Instant::now() < end, "{now:?}");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    }
-
-    /// Publishes as far as the question.
-    fn asked(&self) -> (u32, Plan) {
-        let job = self.start();
-        (job, self.plan(job))
-    }
-
-    fn plan(&self, job: u32) -> Plan {
-        match self.rest(job) {
-            State::Confirm { plan } => plan,
-            other => panic!("{other:?}"),
-        }
-    }
-
-    /// Says yes, and waits for the end or another question.
-    fn yes(&self, job: u32, plan: &Plan) -> State {
-        self.publisher.confirm(job, plan.ask).unwrap();
-        self.until(job, |s| match s {
-            State::Working { .. } => false,
-            State::Confirm { plan: p } => p.ask != plan.ask,
-            _ => true,
-        })
-    }
-
-    /// Publishes as far as the question, and says yes.
-    fn confirmed(&self) -> State {
-        let (job, plan) = self.asked();
-        self.yes(job, &plan)
-    }
-
-    /// A program GitHub runs when it gets a push, as `hub` has it.
-    fn hook(&self, name: &str, script: &str) {
-        let file = self.dir.join("hub/Tam-ma/flows.git/hooks").join(name);
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(&file, format!("#!/bin/sh\n{script}\n")).unwrap();
-        #[cfg(unix)]
-        fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    }
-
-    /// Keeps a note of what is under way from now on, as the app does.
-    fn noted(&self, publisher: &Publisher) {
-        publisher.watch(self.dir.join("data"));
-    }
-
-    fn fails(&self) -> (String, State) {
-        let state = self.rest(self.start());
-        let State::Failed { message, .. } = &state else {
-            panic!("{state:?}");
-        };
-        assert_eq!(self.branches(), "main");
-        assert!(!self.gh("opened").exists());
-        (message.clone(), state)
-    }
-
-    fn opened(&self) -> Value {
-        serde_json::from_str(&fs::read_to_string(self.gh("opened")).unwrap()).unwrap()
-    }
-}
+use world::*;
 
 #[test]
 fn opens_a_pull_request_with_the_chosen_file_and_leaves_the_checkout_alone() {
@@ -355,7 +36,7 @@ fn opens_a_pull_request_with_the_chosen_file_and_leaves_the_checkout_alone() {
         (&*plan.account, &*plan.repository),
         ("someone", "Tam-ma/flows")
     );
-    assert_eq!(plan.author, "Some One <some.one@example.invalid>");
+    assert_eq!(plan.author, "Some One <1+someone@users.noreply.github.com>");
     assert_eq!(plan.branch, BRANCH);
     assert_eq!(plan.title, "lite/sample-pack@1.1.0: a better card");
     assert!(plan
@@ -383,8 +64,13 @@ fn opens_a_pull_request_with_the_chosen_file_and_leaves_the_checkout_alone() {
     );
     // Nothing is sent before the person has said yes, and to this very commit.
     assert_eq!(w.branches(), "main");
-    assert!(w.publisher.confirm(job, plan.ask + 1).is_err());
-    w.publisher.confirm(job, plan.ask).unwrap();
+    assert!(w
+        .publisher
+        .confirm(job, plan.ask + 1, Answers::default())
+        .is_err());
+    w.publisher
+        .confirm(job, plan.ask, Answers::default())
+        .unwrap();
     let state = w.until(job, |s| {
         matches!(s, State::Opened { .. } | State::Failed { .. })
     });
@@ -467,6 +153,20 @@ fn stops_at_what_the_check_says_and_names_it() {
 }
 
 #[test]
+fn tells_the_check_the_name_of_the_branch_when_it_takes_one() {
+    let w = World::new("branch-option");
+    w.push("tools/knows-branch", "x");
+    let (_, state) = w.fails();
+    let State::Failed { report, .. } = state else {
+        panic!();
+    };
+    assert_eq!(
+        report.unwrap().problems,
+        [format!("{BRANCH} was looked at, on purpose")]
+    );
+}
+
+#[test]
 fn refuses_a_version_that_main_has_or_gets_meanwhile() {
     let w = World::new("published");
     let publish = |says: &str| {
@@ -483,7 +183,9 @@ fn refuses_a_version_that_main_has_or_gets_meanwhile() {
         panic!();
     };
     publish("theirs");
-    w.publisher.confirm(job, plan.ask).unwrap();
+    w.publisher
+        .confirm(job, plan.ask, Answers::default())
+        .unwrap();
     let state = w.until(job, |s| {
         matches!(s, State::Failed { .. } | State::Opened { .. })
     });
@@ -508,7 +210,9 @@ fn checks_and_asks_again_when_main_moved() {
     git(&seed, &["add", "-A"]);
     git(&seed, &["commit", "-q", "-m", "more"]);
     git(&seed, &["push", "-q", "../hub/Tam-ma/flows.git", "main"]);
-    w.publisher.confirm(job, plan.ask).unwrap();
+    w.publisher
+        .confirm(job, plan.ask, Answers::default())
+        .unwrap();
     let state = w.until(
         job,
         |s| matches!(s, State::Confirm { plan: p } if p.commit != plan.commit),
@@ -519,8 +223,13 @@ fn checks_and_asks_again_when_main_moved() {
     assert!(again.moved && !plan.moved);
     assert_eq!(w.branches(), "main");
     // The old yes was for another commit.
-    assert!(w.publisher.confirm(job, plan.ask).is_err());
-    w.publisher.confirm(job, again.ask).unwrap();
+    assert!(w
+        .publisher
+        .confirm(job, plan.ask, Answers::default())
+        .is_err());
+    w.publisher
+        .confirm(job, again.ask, Answers::default())
+        .unwrap();
     w.until(job, |s| matches!(s, State::Opened { .. }));
     assert_eq!(
         w.hub(&["rev-parse", &format!("{BRANCH}^")]),
@@ -558,7 +267,10 @@ fn a_cancel_stops_everything_and_leaves_nothing() {
     w.publisher.cancel(job).unwrap();
     w.until(job, |s| matches!(s, State::Cancelled));
     assert!(!plan.folder.exists());
-    assert!(w.publisher.confirm(job, plan.ask).is_err());
+    assert!(w
+        .publisher
+        .confirm(job, plan.ask, Answers::default())
+        .is_err());
     assert_eq!(w.branches(), "main");
 }
 
@@ -580,7 +292,9 @@ fn takes_its_branch_back_when_no_pull_request_comes_of_it() {
     };
     fs::write(w.gh("refuses"), "").unwrap();
     fs::write(w.gh("no-answer"), "").unwrap();
-    w.publisher.confirm(job, plan.ask).unwrap();
+    w.publisher
+        .confirm(job, plan.ask, Answers::default())
+        .unwrap();
     let state = w.until(job, |s| matches!(s, State::Failed { .. }));
     let State::Failed { message, .. } = state else {
         panic!();
@@ -595,7 +309,9 @@ fn takes_its_branch_back_when_no_pull_request_comes_of_it() {
         panic!();
     };
     fs::write(w.gh("loses-answer"), "").unwrap();
-    w.publisher.confirm(job, plan.ask).unwrap();
+    w.publisher
+        .confirm(job, plan.ask, Answers::default())
+        .unwrap();
     let state = w.until(job, |s| {
         !matches!(s, State::Working { .. } | State::Confirm { .. })
     });
@@ -739,9 +455,18 @@ fn asks_anew_when_another_account_is_signed_in() {
         (&*again.account, again.was.as_deref(), again.pushed),
         ("another", Some("someone"), false)
     );
-    assert_eq!((w.branches(), &again.commit), ("main".into(), &plan.commit));
+    assert_eq!(w.branches(), "main");
+    // The commit is theirs now, by the address of their account.
+    assert_eq!(
+        again.author,
+        "Some One <2+another@users.noreply.github.com>"
+    );
+    assert_ne!(again.commit, plan.commit);
     // The yes was for the other account, also when it comes twice.
-    assert!(w.publisher.confirm(job, plan.ask).is_err());
+    assert!(w
+        .publisher
+        .confirm(job, plan.ask, Answers::default())
+        .is_err());
     assert!(matches!(w.yes(job, &again), State::Opened { .. }));
 
     // Once more between the push and the pull request.
@@ -842,6 +567,28 @@ fn offers_to_finish_what_a_failure_left() {
     assert_eq!(w.opened()["body"], json!(plan.body));
     assert!(w.publisher.unfinished().is_empty());
 
+    // Its pull request is there already, and this editor does not know: it is asked about the
+    // merge, and follows it.
+    let w = World::new("finish-open");
+    w.noted(&w.publisher);
+    fs::write(w.gh("refuses"), "").unwrap();
+    w.hub(&["config", "receive.denyDeletes", "true"]);
+    assert!(matches!(w.confirmed(), State::Failed { .. }));
+    let [plan] = &w.publisher.unfinished()[..] else {
+        panic!();
+    };
+    let there = json!([{ "number": 7, "html_url": "u", "head": { "sha": plan.commit } }]);
+    fs::write(w.gh("pulls"), there.to_string()).unwrap();
+    let job = w
+        .publisher
+        .finish(w.setup(), &plan.commit, Finish::Open)
+        .unwrap();
+    assert!(w.publisher.merges().is_empty());
+    let again = w.plan(job);
+    let state = w.yes(job, &again);
+    assert!(matches!(state, State::Opened { already: true, .. }));
+    assert_eq!(w.publisher.merges().len(), 1);
+
     // Or the branch is removed: only the one that was pushed.
     for moved in [false, true] {
         let w = World::new(&format!("remove-{moved}"));
@@ -876,7 +623,9 @@ fn ends_in_time_when_the_editor_quits_and_says_so_the_next_time() {
     w.noted(&w.publisher);
     w.hook("post-receive", "sleep 60");
     let (job, plan) = w.asked();
-    w.publisher.confirm(job, plan.ask).unwrap();
+    w.publisher
+        .confirm(job, plan.ask, Answers::default())
+        .unwrap();
     let end = Instant::now() + Duration::from_secs(30);
     while !w.branches().contains(BRANCH) {
         assert!(Instant::now() < end);
@@ -930,12 +679,14 @@ fn refuses_before_it_starts_what_it_must_not_publish() {
     refuse(r);
 
     // One flow of a source on hold holds them all.
-    let held = "brain/sample-flow/1.0.0.json";
-    w.put("checkout", held, &text("sample-flow", "1.0.0", "fine"));
-    let mut r = w.request();
-    r.flows.push(w.chosen(held, "new"));
-    let e = refuse(r);
-    assert!(e.message.contains("on hold"), "{e}");
+    for folder in ["brain", "shared", "local"] {
+        let held = format!("{folder}/sample-flow/1.0.0.json");
+        w.put("checkout", &held, &text("sample-flow", "1.0.0", "fine"));
+        let mut r = w.request();
+        r.flows.push(w.chosen(&held, "new"));
+        let e = refuse(r);
+        assert!(e.message.contains("on hold"), "{e}");
+    }
     assert!(!w.gh("calls").exists());
 }
 
@@ -1089,6 +840,7 @@ fn asks_the_real_repository_and_sends_nothing() {
         version: parts[2].trim_end_matches(".json").into(),
         text: fs::read_to_string(flows.join(&file)).unwrap(),
         note: "A made-up note.".into(),
+        changes: vec![],
     };
     let setup = Setup {
         target: Target::github(),
@@ -1098,6 +850,8 @@ fn asks_the_real_repository_and_sends_nothing() {
     };
     let request = Request {
         summary: "a made-up change".into(),
+        agent: std::env::var("AGENT").ok(),
+        reference: vec![],
         flows: vec![chosen],
     };
     let begun = Instant::now();

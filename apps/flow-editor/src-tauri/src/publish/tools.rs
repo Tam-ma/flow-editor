@@ -24,6 +24,8 @@ pub enum Need {
     Node,
     Dotnet,
     Cargo,
+    Claude,
+    Codex,
 }
 
 /// A program that is not there, or too old.
@@ -44,6 +46,8 @@ impl Need {
             Need::Node => &[("node", &[])],
             Need::Dotnet => &[("dotnet", &[])],
             Need::Cargo => &[("cargo", &[])],
+            Need::Claude => &[("claude", &[])],
+            Need::Codex => &[("codex", &[])],
         }
     }
 
@@ -55,6 +59,8 @@ impl Need {
             Need::Node => "Node.js",
             Need::Dotnet => ".NET SDK 8 or newer",
             Need::Cargo => "Rust (cargo)",
+            Need::Claude => "Claude Code",
+            Need::Codex => "Codex",
         }
     }
 
@@ -65,6 +71,9 @@ impl Need {
             Need::Python | Need::Node => "The flows repository's checks need it.",
             Need::Dotnet => "Brain's checks need it.",
             Need::Cargo => "Lite's checks need it.",
+            Need::Claude | Need::Codex => {
+                "It is not installed, or too old for a review: update it."
+            }
         }
     }
 
@@ -96,9 +105,44 @@ impl Need {
                     major.is_some_and(|n| n >= 8)
                 })
             })),
+            // An older one would not know how to be told that it may do nothing but answer.
+            Need::Claude => Some((&["--help"], |said| {
+                has_all(
+                    said,
+                    &[
+                        "--json-schema",
+                        "--tools",
+                        "--safe-mode",
+                        "--restricted",
+                        "--strict-mcp-config",
+                        "--setting-sources",
+                        "--no-session-persistence",
+                        "--permission-prompts",
+                    ],
+                )
+            })),
+            Need::Codex => Some((&["exec", "--help"], |said| {
+                has_all(
+                    said,
+                    &[
+                        "--output-schema",
+                        "--ephemeral",
+                        "--ignore-user-config",
+                        "--ignore-rules",
+                        "--no-subagents",
+                        "--disable",
+                        "--sandbox",
+                    ],
+                )
+            })),
             _ => None,
         }
     }
+}
+
+fn has_all(help: &str, options: &[&str]) -> bool {
+    let has: Vec<&str> = help.split([' ', ',', '\n']).collect();
+    options.iter().all(|o| has.contains(o))
 }
 
 /// Where programs are looked for.
@@ -256,7 +300,18 @@ fn usual() -> Vec<PathBuf> {
         .map(Into::into)
         .into();
     if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
-        dirs.extend([".cargo/bin", ".dotnet", ".local/bin", ".volta/bin"].map(|d| home.join(d)));
+        dirs.extend(
+            [
+                ".cargo/bin",
+                ".dotnet",
+                ".local/bin",
+                ".claude/local",
+                ".volta/bin",
+                ".bun/bin",
+                ".npm-global/bin",
+            ]
+            .map(|d| home.join(d)),
+        );
         let node = newest_in(&home.join(".nvm/versions/node"));
         dirs.extend(node.into_iter().map(|d| d.join("bin")));
     }
@@ -293,12 +348,15 @@ fn usual() -> Vec<PathBuf> {
                 "Programs\\Git\\cmd",
                 "Programs\\GitHub CLI",
                 "Microsoft\\WindowsApps",
+                "Microsoft\\WinGet\\Links",
             ]
             .map(|d| local.join(d)),
         );
     }
     if let Some(home) = var("USERPROFILE") {
-        dirs.extend([".cargo\\bin", ".dotnet", "scoop\\shims"].map(|d| home.join(d)));
+        dirs.extend(
+            [".cargo\\bin", ".dotnet", ".local\\bin", "scoop\\shims"].map(|d| home.join(d)),
+        );
     }
     if let Some(windows) = var("SystemRoot") {
         dirs.push(windows.join("System32"));
@@ -418,6 +476,16 @@ mod tests {
             ]
         );
         assert!(missing[3].why.contains("python3"), "{}", missing[3].why);
+        // An agent must know every way to be held back.
+        let (claude, codex) = (
+            Need::Claude.asked().unwrap().1,
+            Need::Codex.asked().unwrap().1,
+        );
+        let all =
+            "--json-schema <s> --tools <t...>\n --safe-mode --restricted, --strict-mcp-config \
+                   --setting-sources --no-session-persistence --permission-prompts";
+        assert!(claude(all) && !claude(&all.replace("--restricted", "--restrict")));
+        assert!(!codex("--output-schema --ephemeral") && !codex(all));
         let old_git = |_: &Tool, _: &[&str]| Some("git version 2.25.1".to_owned());
         assert!(finder.find(&[Need::Git], &old_git).is_err());
         let _ = fs::remove_dir_all(&root);

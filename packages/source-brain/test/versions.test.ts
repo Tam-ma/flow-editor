@@ -7,7 +7,6 @@ import {
   checkFlowSet,
   parseBrainRange,
   parseBrainVersion,
-  publishedHash,
   validateFlows,
 } from "../src/index.ts";
 import {
@@ -19,7 +18,6 @@ import {
   changed,
   route,
   sampleCheck,
-  sha256 as sha,
   step,
 } from "./helpers.ts";
 
@@ -243,95 +241,6 @@ describe("a set of flow files", () => {
   it("compares with versions that are there but were not given", () => {
     const r = checkFlowSet([entry(at("1.0.1", 2, () => {}, build11))], { others: [entry(build)] });
     expect(codes(r)).toEqual(["0 bump-too-small"]);
-  });
-
-  describe("with Tamma's lock", () => {
-    const lock = (entries: Record<string, string>) => ({ entries, hash: publishedHash(sha) });
-
-    it("holds each locked version to its hash", () => {
-      const entries = { "sample-build@1.0.0": sha(build) };
-      expect(checkFlowSet([entry(build)], { lock: lock(entries) })).toEqual([]);
-      const r = checkFlowSet(
-        [
-          entry(
-            at("1.0.0", 1, (d) => {
-              d.name = "New";
-            }),
-          ),
-        ],
-        {
-          lock: lock(entries),
-        },
-      );
-      expect(codes(r)).toEqual(["0 mutated"]);
-    });
-
-    it("says that a version is not in the lock yet", () => {
-      const r = checkFlowSet([entry(build), entry(build11)], {
-        lock: lock({ "sample-build@1.0.0": sha(build) }),
-      });
-      expect(codes(r)).toEqual(["1 not-locked"]);
-      expect(r[0]?.message).toContain("TAMMA_UPDATE_BRAIN_FLOWS");
-      // Without a lock (the flows repository has none) there is nothing to be missing from.
-      expect(checkFlowSet([entry(build), entry(build11)], { published: [entry(build)] })).toEqual(
-        [],
-      );
-    });
-
-    it("holds the files to the revision and to the lock, each on its own", () => {
-      const between = entry(at("1.0.1", 2, (d) => void Object.assign(d, { name: "Other" })));
-      const top = entry(changed(build11, (d) => void Object.assign(d, { version: 3 })));
-      const [first, hashes] = [entry(build), { "sample-build@1.0.0": sha(build) }];
-      const all = {
-        ...hashes,
-        "sample-build@1.0.1": sha(between.text),
-        "sample-build@1.1.0": sha(top.text),
-      };
-      const published = [first, top];
-      const files = [first, between, top];
-      // A version put between two published ones, which the lock already has.
-      const inserted = checkFlowSet(files, { published, lock: lock(all), complete: true });
-      expect(codes(inserted)).toEqual(["1 older-than-published"]);
-      // The right text by the revision, and another hash in the lock.
-      const wrong = { ...all, "sample-build@1.1.0": "0".repeat(64) };
-      const hash = checkFlowSet([first, top], {
-        published,
-        lock: lock({ ...hashes, "sample-build@1.1.0": wrong["sample-build@1.1.0"] }),
-      });
-      expect(codes(hash)).toEqual(["1 mutated"]);
-      expect(hash[0]?.message).toContain("published.lock.json");
-      // At the revision, and no longer in the lock.
-      expect(codes(checkFlowSet([first, top], { published, lock: lock(hashes) }))).toEqual([
-        "1 not-locked",
-      ]);
-      // Another text than the revision's, with a lock that was changed along with it.
-      const changedToo = checkFlowSet([between], {
-        published: [entry(at("1.0.1", 2))],
-        lock: lock({ "sample-build@1.0.1": sha(between.text) }),
-      });
-      expect(codes(changedToo)).toEqual(["0 mutated"]);
-    });
-
-    it("holds locked versions to the history rules, as Tamma's test does", () => {
-      const second = entry(at("1.0.1", 5, (d) => void Object.assign(d, { name: "Other" })));
-      const r = checkFlowSet([entry(build), second], {
-        published: [entry(build), second],
-        lock: lock({
-          "sample-build@1.0.0": sha(build),
-          "sample-build@1.0.1": sha(second.text),
-        }),
-        complete: true,
-      });
-      expect(codes(r)).toEqual(["1 history-position"]);
-    });
-
-    it("reports a locked version whose file is gone, when every file is known", () => {
-      const entries = { "sample-build@1.0.0": sha(build), "sample-gone@1.0.0": "00" };
-      expect(checkFlowSet([entry(build)], { lock: lock(entries) })).toEqual([]);
-      const r = checkFlowSet([entry(build)], { lock: lock(entries), complete: true });
-      expect(codes(r)).toEqual(["- removed"]);
-      expect(r[0]?.message).toMatch(/sample-gone@1\.0\.0/);
-    });
   });
 
   it("says when a rollback is none", () => {
