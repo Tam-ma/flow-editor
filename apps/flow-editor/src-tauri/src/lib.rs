@@ -13,7 +13,7 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Builder, Manager, Runtime, State};
 use tauri_plugin_dialog::DialogExt;
 
 /// Each source's checkout root, canonical, as `flows::open_checkout` returned it.
@@ -35,14 +35,14 @@ fn io(e: impl std::fmt::Display) -> HostError {
     HostError::new(ErrorKind::Io, e.to_string())
 }
 
-fn config_dir(app: &AppHandle) -> Result<PathBuf, HostError> {
+fn config_dir<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, HostError> {
     app.path().app_config_dir().map_err(io)
 }
 
 /// The settings, and each kept checkout that still is one becomes the source's root.
 #[tauri::command]
-fn load_settings(
-    app: AppHandle,
+fn load_settings<R: Runtime>(
+    app: AppHandle<R>,
     checkouts: State<Checkouts>,
 ) -> Result<serde_json::Value, HostError> {
     let s = settings::load(&config_dir(&app)?).map_err(io)?;
@@ -70,8 +70,8 @@ fn check_checkout(source: String, folder: String) -> Result<String, HostError> {
 
 /// Makes `folder` the source's checkout, if it is one, and keeps it in the settings.
 #[tauri::command]
-fn set_checkout(
-    app: AppHandle,
+fn set_checkout<R: Runtime>(
+    app: AppHandle<R>,
     checkouts: State<Checkouts>,
     source: String,
     folder: String,
@@ -140,7 +140,7 @@ fn write_flow(
 // The dialogs block until the owner answers, so these run off the main thread (async).
 
 #[tauri::command]
-async fn pick_folder(app: AppHandle) -> Result<Option<String>, HostError> {
+async fn pick_folder<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>, HostError> {
     let picked = app
         .dialog()
         .file()
@@ -162,7 +162,7 @@ struct ImportedFile {
 }
 
 #[tauri::command]
-async fn import_file(app: AppHandle) -> Result<Option<ImportedFile>, HostError> {
+async fn import_file<R: Runtime>(app: AppHandle<R>) -> Result<Option<ImportedFile>, HostError> {
     let Some(picked) = app
         .dialog()
         .file()
@@ -184,8 +184,8 @@ async fn import_file(app: AppHandle) -> Result<Option<ImportedFile>, HostError> 
 /// Writes a definition where the owner chooses in the save dialog: the one write that may land
 /// outside the checkout, and only where the owner picked.
 #[tauri::command]
-async fn export_file(
-    app: AppHandle,
+async fn export_file<R: Runtime>(
+    app: AppHandle<R>,
     suggested_name: String,
     text: String,
 ) -> Result<Option<String>, HostError> {
@@ -204,9 +204,9 @@ async fn export_file(
     Ok(Some(path.to_string_lossy().into_owned()))
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
-    tauri::Builder::default()
+/// The app: its plugin, state and commands, on any runtime (the tests use Tauri's mock one).
+pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
+    builder
         .plugin(tauri_plugin_dialog::init())
         .manage(Checkouts::default())
         .invoke_handler(tauri::generate_handler![
@@ -221,6 +221,105 @@ pub fn run() {
             import_file,
             export_file
         ])
-        .run(tauri::generate_context!())
+}
+
+/// The app's context: its config, assets and capabilities (generated once per crate).
+fn context<R: Runtime>() -> tauri::Context<R> {
+    tauri::generate_context!()
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    app(tauri::Builder::default())
+        .run(context())
         .expect("error while running the flow editor");
+}
+
+#[cfg(test)]
+mod ipc_tests {
+    //! What the page may call, through the app's real capability and command manifest.
+
+    use super::*;
+    use serde_json::{json, Value};
+    use tauri::ipc::{CallbackFn, InvokeBody};
+    use tauri::test::{get_ipc_response, mock_builder, MockRuntime, INVOKE_KEY};
+    use tauri::webview::InvokeRequest;
+    use tauri::WebviewWindow;
+
+    fn window() -> WebviewWindow<MockRuntime> {
+        let app = app(mock_builder())
+            .build(context())
+            .expect("the app builds");
+        tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .expect("the main window opens")
+    }
+
+    fn invoke(w: &WebviewWindow<MockRuntime>, cmd: &str, body: Value) -> Result<Value, Value> {
+        let url = if cfg!(windows) {
+            "http://tauri.localhost"
+        } else {
+            "tauri://localhost"
+        };
+        get_ipc_response(
+            w,
+            InvokeRequest {
+                cmd: cmd.into(),
+                callback: CallbackFn(0),
+                error: CallbackFn(1),
+                url: url.parse().unwrap(),
+                body: InvokeBody::Json(body),
+                headers: Default::default(),
+                invoke_key: INVOKE_KEY.into(),
+            },
+        )
+        .map(|b| b.deserialize::<Value>().unwrap())
+    }
+
+    #[test]
+    fn the_page_may_call_the_app_commands() {
+        let w = window();
+        let dir = std::env::temp_dir().join(format!("flow-editor-ipc-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("crates").join("tamma-workflows")).unwrap();
+        let root = invoke(
+            &w,
+            "check_checkout",
+            json!({ "source": "desktop", "folder": dir }),
+        );
+        assert_eq!(
+            root,
+            Ok(json!(std::fs::canonicalize(&dir)
+                .unwrap()
+                .to_string_lossy()))
+        );
+        // Allowed, and answered by the command itself: no checkout chosen in this window yet.
+        for (cmd, body) in [
+            ("list_flows", json!({ "source": "desktop" })),
+            (
+                "read_flow",
+                json!({ "source": "desktop", "id": "project.x", "version": "1.0.0" }),
+            ),
+            (
+                "write_flow",
+                json!({ "source": "desktop", "id": "project.x", "version": "1.0.0", "text": "{}", "mode": "create" }),
+            ),
+        ] {
+            let e = invoke(&w, cmd, body).unwrap_err();
+            assert_eq!(e["kind"], "not-a-checkout", "{cmd}: {e}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_page_may_call_nothing_else() {
+        let w = window();
+        for cmd in [
+            "plugin:dialog|open",
+            "plugin:event|listen",
+            "plugin:window|close",
+        ] {
+            let e = invoke(&w, cmd, json!({})).unwrap_err();
+            assert!(e.to_string().contains("not allowed"), "{cmd}: {e}");
+        }
+    }
 }
