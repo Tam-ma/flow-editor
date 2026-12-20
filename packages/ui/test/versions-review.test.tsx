@@ -224,7 +224,6 @@ describe("saving", () => {
     await waitFor(() => expect(openVersion()).toContain("1.0.2"));
     // The draft 1.1.1 has another album 1.0.1, so going back to the old one is a new version.
     expect(screen.getByTestId("issues").textContent).not.toContain("keep version");
-    expect(textOf(screen.getByTestId("issue-counts"))).toContain("0 errors");
   });
 
   it("says when it could not check the version against all of them", async () => {

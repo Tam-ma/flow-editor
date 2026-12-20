@@ -25,13 +25,7 @@ import { checkRequires } from "./requires.ts";
 import { parseLiteVersion } from "./semver.ts";
 import type { LitePack } from "./types.ts";
 import { list, obj, str, workflowsOf } from "./types.ts";
-import {
-  checkPackSet,
-  checkVersions,
-  packBump,
-  type VersionFinding,
-  workflowBump,
-} from "./versions.ts";
+import { checkPackSet, packBump, type VersionFinding, workflowBump } from "./versions.ts";
 
 export * from "./checkout.ts";
 export * from "./contract.ts";
@@ -155,8 +149,8 @@ export function liteAdapter(
     },
     checkVersion(doc, shipped, ctx) {
       const at = index(doc);
-      return versionIssues(checkVersions(doc, ctx.published ?? [shipped], ctx.catalog)).filter(
-        (i) => concerns(doc, i, at),
+      return versionIssues(newVersion(doc, ctx.published ?? [shipped], ctx)).filter((i) =>
+        concerns(doc, i, at),
       );
     },
     validateWhole: (text, ctx) => inOrder([...broken, ...wholePack(text, ctx, which)]),
@@ -271,7 +265,28 @@ export function validatePack(
 ): LocatedIssue[] {
   const before = ctx.shipped === undefined ? null : liteAdapter(0).parse(ctx.shipped).doc;
   const base = options.history ?? (before ? (ctx.published ?? [before]) : undefined);
-  return validatePacks([{ text }], ctx, base ? { base } : {})[0] ?? [];
+  const doc = liteAdapter(0).parse(text).doc;
+  return inOrder([
+    ...packIssues(text, ctx),
+    ...versionIssues(newVersion(doc, base, ctx)).map(placeIn(text)),
+  ]);
+}
+
+/** What the version rules say of `doc`, which comes with the checkout's other drafts. */
+function newVersion(
+  doc: unknown,
+  published: readonly unknown[] | undefined,
+  ctx: ValidationContext,
+): VersionFinding[] {
+  const own = packTag(doc);
+  const drafts = (published ? (ctx.unpublished ?? []) : []).filter((d) => {
+    const { id, version } = packTag(d);
+    return id === own.id && version !== own.version;
+  });
+  // Last, so that what two of them share is found on this one.
+  return checkPackSet([...drafts, doc], published, ctx.catalog)
+    .filter((f) => f.file === drafts.length)
+    .map(({ file: _, ...f }) => f);
 }
 
 /**

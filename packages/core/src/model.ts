@@ -275,6 +275,11 @@ export interface ValidationContext {
    * rules that look further back than the last one.
    */
   published?: readonly unknown[];
+  /**
+   * The versions in the checkout that are not published, as their files have them: a new version
+   * comes after them too. One with the document's own version is the file that it was read from.
+   */
+  unpublished?: readonly unknown[];
   /** The engine to check against (a test run may target one); defaults to the catalog's current. */
   engine?: number;
   /** The file's path, for sources whose layout ties a path to the id and version. */

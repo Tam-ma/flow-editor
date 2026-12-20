@@ -79,9 +79,12 @@ for (const size of [
       await expect(steps).toHaveCount(5);
       await expectInside(page, ["save", "inspector", "version-select", "graph"]);
       await page.getByTestId("save").click();
+      // The playbook's version is published without the change.
+      await page.getByRole("button", { name: "Raise it to 1.1.1 and save" }).click();
       await expect(page.getByTestId("note")).toContainText("Saved sample-pack 1.1.1");
       const pack = JSON.parse((await stored(page, `${PACK}/1.1.1.json`))!);
       expect(pack.workflows[1].stages[0].title).toBe("A changed step");
+      expect(pack.workflows[1].version).toBe("1.1.1");
       expect(pack.workflows).toHaveLength(2);
     });
 
@@ -101,7 +104,8 @@ for (const size of [
       await page.getByTestId("new-version").click();
       await expect(page.getByTestId("version-select")).toHaveValue("1.1.2");
       await page.getByLabel("Title").fill("A better plane");
-      await page.getByTestId("raise").click();
+      // It is after the draft there is, so its playbook has a version of its own already.
+      await expect(page.getByTestId("flow-version")).toHaveText("v1.1.2");
       await expect(page.getByTestId("raise-note")).toHaveCount(0);
       await page.getByTestId("save").click();
       await expect(page.getByTestId("note")).toContainText("Saved sample-pack");

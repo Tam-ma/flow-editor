@@ -561,7 +561,9 @@ for (const letters of ["the usual", "wide"]) {
     await page.getByTestId("version-select").selectOption("1.1.0");
     await page.getByTestId("tab-graph").click();
     await page.getByTestId("new-version").click();
-    await page.getByLabel("Title").fill("Sample: fold a better plane");
+    await page.getByTestId("part-quick-card").click();
+    await page.getByLabel("Title").fill("Sample: make a better card");
+    await page.getByTestId("part-paper-plane").click();
     await expect(page.getByTestId("raise-note")).toBeVisible();
     const m = await settled(page);
     expectWhole(m, 10);

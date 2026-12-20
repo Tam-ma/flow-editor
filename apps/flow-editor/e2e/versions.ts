@@ -23,3 +23,29 @@ export async function versionsPage(
   await page.getByTestId(`versions-${name}`).click();
   await expect(page.getByTestId(name)).toBeVisible();
 }
+
+/** Publishes a next version of the shared flow that this checkout does not have, and lists again. */
+export async function onlyThere(page: Page) {
+  await expect(page.getByTestId("flow-sample.tidy")).toBeVisible();
+  await page.evaluate(() => {
+    const { __memoryHost: host } = window as unknown as {
+      __memoryHost: {
+        files: Map<string, string>;
+        published: Set<string>;
+        publishedTexts: Map<string, string>;
+        next: { folder?: string };
+      };
+    };
+    const dir = "/memory/versions/shared/sample.tidy";
+    const doc = JSON.parse(host.files.get(`${dir}/2.0.0.json`) as string);
+    doc.version = "2.1.0";
+    doc.changelog = "Counts what it found.";
+    doc.stages.push({ ...doc.stages[1], stage_id: "count" });
+    host.published.add(`${dir}/2.1.0.json`);
+    host.publishedTexts.set(`${dir}/2.1.0.json`, `${JSON.stringify(doc, null, 2)}\n`);
+    host.next.folder = "/memory/versions";
+  });
+  await page.getByTestId("change-flows").click();
+  await page.getByRole("button", { name: "Dismiss" }).click();
+  await expect(page.getByTestId("flow-sample.tidy")).toBeVisible();
+}

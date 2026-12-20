@@ -1011,8 +1011,23 @@ textarea.bad {
 
 /* With the Run panel open too, and what it shows in the graph said beside the tabs. */
 @container tabbar (max-width: 480px) {
+  /* The bar cannot change its own gap here. */
+  .tabbar > * + * {
+    margin-left: -5px;
+  }
+
   .tabs .tab {
     padding: 4px 5px;
+  }
+
+  .zoom button {
+    padding: 4px 5px;
+  }
+
+  .graph-simulated {
+    padding: 2px 6px;
+    letter-spacing: 0;
+    text-transform: none;
   }
 
   .zoom-level,

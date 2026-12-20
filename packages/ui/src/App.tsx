@@ -474,8 +474,9 @@ export function App(props: {
       // What it was measured from before is better than nothing.
       if (base && base.text === null) error(`Could not read ${id} ${base.version}: ${base.why}`);
       else {
-        const published = files.flatMap((f) => (f.published && f.doc !== null ? [f.doc] : []));
-        s.store.setShipped(base?.text ?? undefined, published);
+        const docs = (published: boolean) =>
+          files.flatMap((f) => (f.published === published && f.doc !== null ? [f.doc] : []));
+        s.store.setShipped(base?.text ?? undefined, docs(true), docs(false));
       }
       const own = files.find((f) => f.version === s.version);
       const { text = null } = (state.published && !isNew && own) || {};

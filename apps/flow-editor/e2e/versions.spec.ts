@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openSheet, openTidy, versionsPage } from "./versions.ts";
+import { onlyThere, openSheet, openTidy, versionsPage } from "./versions.ts";
 
 test("compares two versions, and marks what breaks callers", async ({ page }) => {
   await openTidy(page);
@@ -82,3 +82,46 @@ test("shows a playbook's own versions, its pack's, and the gateways for them", a
   await versionsPage(page, "releases");
   await expect(page.getByRole("row").nth(1)).toContainText("0.2.0");
 });
+
+test("shows a version that is only on origin/main like the others", async ({ page }) => {
+  await page.goto("/?seed=versions");
+  await onlyThere(page);
+  await page.getByTestId("flow-sample.tidy").click();
+  await versionsPage(page, "history");
+  const last = page.locator('[data-version="2.1.0"]');
+  await expect(last).toContainText("not in this checkout");
+  await expect(last).toContainText("Counts what it found.");
+  await page.getByRole("button", { name: "What changed in 2.1.0" }).click();
+  await expect(page.getByTestId("changes")).toContainText("Step count was added");
+});
+
+for (const size of [
+  { width: 1100, height: 680 },
+  { width: 1280, height: 800 },
+  { width: 1440, height: 900 },
+]) {
+  test(`the list of flows says what is not published, whole, at ${size.width}x${size.height}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(size);
+    await openTidy(page);
+    const badge = page.getByTestId("flow-sample.tidy").getByTestId("flow-state");
+    await badge.scrollIntoViewIfNeeded();
+    await expect(badge).toHaveText("not published");
+    const list = (await page.getByTestId("flow-list").boundingBox())!;
+    const b = (await badge.boundingBox())!;
+    expect(b.x + b.width).toBeLessThanOrEqual(list.x + list.width);
+    expect(await badge.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
+    // However far the list is scrolled, a heading is there as a whole.
+    for (const top of [0, 7, 15, 40, 90]) {
+      await page.getByTestId("flow-list").evaluate((e, y) => e.scrollTo(0, y), top);
+      const cut = await page.getByTestId("flow-list").evaluate((e) => {
+        const box = e.getBoundingClientRect();
+        return [...e.querySelectorAll(".flow-group")]
+          .map((g) => g.getBoundingClientRect())
+          .filter((g) => g.top < box.top - 0.5 && g.bottom > box.top + 0.5).length;
+      });
+      expect(cut, `scrolled by ${top}`).toBe(0);
+    }
+  });
+}
