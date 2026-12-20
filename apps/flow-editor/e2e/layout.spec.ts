@@ -46,7 +46,7 @@ const meet = (a: Box, b: Box) =>
   b.top < a.bottom - 0.5;
 
 function expectWhole(m: Measured) {
-  expect(m.nodes).toHaveLength(11);
+  expect(m.nodes).toHaveLength(10);
   for (const n of m.nodes) {
     expect(n.left, `${n.name} left`).toBeGreaterThanOrEqual(m.pane.left);
     expect(n.top, `${n.name} top`).toBeGreaterThanOrEqual(m.pane.top);

@@ -19,7 +19,7 @@ export interface Panels {
 }
 
 export interface Settings {
-  /** Each source's checkout folder. */
+  /** Each source's checkout folder: its root, as the host names it. */
   checkouts: Partial<Record<SourceId, string>>;
   /** Both are open until one is closed. */
   panels?: Panels;
@@ -31,7 +31,8 @@ export interface ImportedFile {
 }
 
 /** Why a host call failed: the Tauri host's `flows::ErrorKind`, kebab-case. */
-export type HostErrorKind = "not-a-checkout" | "invalid" | "missing" | "exists" | "outside" | "io";
+export type HostErrorKind =
+  "not-a-checkout" | "checkout-changed" | "invalid" | "missing" | "exists" | "outside" | "io";
 
 export class HostError extends Error {
   constructor(
@@ -70,9 +71,14 @@ export interface Host {
   flowPath(source: SourceId, id: string, version: string): Promise<string>;
   /** A flow version's text exactly as stored (BOM and line endings included). */
   readFlow(source: SourceId, id: string, version: string): Promise<string>;
-  /** Writes a flow version's text byte for byte, creating its folder; returns its path. */
+  /**
+   * Writes a flow version's text byte for byte, creating its folder; returns its path.
+   * `checkout` is the root the flow was opened from: the host refuses the write when the
+   * source's checkout is another one now. The host still makes the path.
+   */
   writeFlow(
     source: SourceId,
+    checkout: string,
     id: string,
     version: string,
     text: string,

@@ -29,6 +29,46 @@ impl Checkouts {
             )
         })
     }
+
+    /// The source's root, when it still is the `checkout` the page opened the flow from. The page
+    /// only names what it means: the path written to is always made from the root kept here.
+    fn bound(&self, source: &str, checkout: &str) -> Result<PathBuf, HostError> {
+        let root = self.root(source)?;
+        if text(&root) == checkout {
+            return Ok(root);
+        }
+        Err(HostError::new(
+            ErrorKind::CheckoutChanged,
+            format!(
+                "the checkout is now {}, and this was opened from {checkout}",
+                root.display()
+            ),
+        ))
+    }
+}
+
+/// A root as the page knows it.
+fn text(root: &Path) -> String {
+    root.to_string_lossy().into_owned()
+}
+
+/// Each checkout kept in the settings that still is one becomes its source's root, and is named
+/// in `settings` as that root, which is how the page names it when it writes.
+fn adopt(checkouts: &Checkouts, settings: &mut serde_json::Value) {
+    let mut roots = checkouts.0.lock().unwrap();
+    roots.clear();
+    let kept = settings
+        .get_mut("checkouts")
+        .and_then(|c| c.as_object_mut());
+    for (source, folder) in kept.into_iter().flatten() {
+        let root = folder
+            .as_str()
+            .and_then(|f| flows::open_checkout(source, Path::new(f)).ok());
+        if let Some(root) = root {
+            *folder = serde_json::Value::String(text(&root));
+            roots.insert(source.clone(), root);
+        }
+    }
 }
 
 fn io(e: impl std::fmt::Display) -> HostError {
@@ -55,19 +95,8 @@ fn load_settings<R: Runtime>(
     app: AppHandle<R>,
     checkouts: State<Checkouts>,
 ) -> Result<serde_json::Value, HostError> {
-    let s = settings::load(&config_dir(&app)?).map_err(io)?;
-    let mut roots = checkouts.0.lock().unwrap();
-    roots.clear();
-    if let Some(map) = s.get("checkouts").and_then(|c| c.as_object()) {
-        for (source, folder) in map {
-            if let Some(Ok(root)) = folder
-                .as_str()
-                .map(|f| flows::open_checkout(source, Path::new(f)))
-            {
-                roots.insert(source.clone(), root);
-            }
-        }
-    }
+    let mut s = settings::load(&config_dir(&app)?).map_err(io)?;
+    adopt(&checkouts, &mut s);
     Ok(s)
 }
 
@@ -75,7 +104,7 @@ fn load_settings<R: Runtime>(
 #[tauri::command]
 fn check_checkout(source: String, folder: String) -> Result<String, HostError> {
     let root = flows::open_checkout(&source, Path::new(&folder))?;
-    Ok(root.to_string_lossy().into_owned())
+    Ok(text(&root))
 }
 
 /// Makes `folder` the source's checkout, if it is one, and keeps it in the settings.
@@ -92,7 +121,7 @@ fn set_checkout<R: Runtime>(
     if !s["checkouts"].is_object() {
         s["checkouts"] = serde_json::json!({});
     }
-    s["checkouts"][&source] = serde_json::Value::String(root.to_string_lossy().into_owned());
+    s["checkouts"][&source] = serde_json::Value::String(text(&root));
     settings::save(&dir, &s).map_err(io)?;
     checkouts.0.lock().unwrap().insert(source, root);
     Ok(s)
@@ -142,10 +171,13 @@ fn read_flow(
     flows::read_flow(&source, &checkouts.root(&source)?, &id, &version)
 }
 
+/// Writes a flow version in `checkout`, the root it was opened from; refused when the source's
+/// checkout is another one now.
 #[tauri::command]
 fn write_flow(
     checkouts: State<Checkouts>,
     source: String,
+    checkout: String,
     id: String,
     version: String,
     text: String,
@@ -153,7 +185,7 @@ fn write_flow(
 ) -> Result<String, HostError> {
     let p = flows::write_flow(
         &source,
-        &checkouts.root(&source)?,
+        &checkouts.bound(&source, &checkout)?,
         &id,
         &version,
         &text,
@@ -331,12 +363,55 @@ mod ipc_tests {
             ),
             (
                 "write_flow",
-                json!({ "source": "desktop", "id": "project.x", "version": "1.0.0", "text": "{}", "mode": "create" }),
+                json!({ "source": "desktop", "checkout": "/x", "id": "project.x", "version": "1.0.0", "text": "{}", "mode": "create" }),
             ),
         ] {
             let e = invoke(&w, cmd, body).unwrap_err();
             assert_eq!(e["kind"], "not-a-checkout", "{cmd}: {e}");
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_write_goes_only_to_the_checkout_it_was_opened_from() {
+        let dir = std::env::temp_dir().join(format!("flow-editor-bound-{}", std::process::id()));
+        let checkout = |name: &str| {
+            let root = dir.join(name);
+            std::fs::create_dir_all(root.join("crates").join("tamma-workflows")).unwrap();
+            flows::open_checkout("desktop", &root).unwrap()
+        };
+        let (old, new) = (checkout("old"), checkout("new"));
+        let checkouts = Checkouts::default();
+        let is_now = |root: &Path| {
+            let mut roots = checkouts.0.lock().unwrap();
+            roots.insert("desktop".into(), root.to_owned());
+        };
+        is_now(&old);
+        let opened_from = text(&old);
+        assert_eq!(checkouts.bound("desktop", &opened_from), Ok(old.clone()));
+        is_now(&new);
+        let e = checkouts.bound("desktop", &opened_from).unwrap_err();
+        assert_eq!(e.kind, ErrorKind::CheckoutChanged);
+        assert!(e.message.contains(&opened_from), "{e}");
+        assert_eq!(
+            serde_json::to_value(e.kind).unwrap(),
+            json!("checkout-changed")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_settings_name_each_checkout_as_writes_must() {
+        let dir = std::env::temp_dir().join(format!("flow-editor-names-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("crates").join("tamma-workflows")).unwrap();
+        let checkouts = Checkouts::default();
+        // Kept in another spelling than the host's own.
+        let kept = dir.join("crates").join("..");
+        let mut s = json!({ "checkouts": { "desktop": kept, "lite": "/nowhere" } });
+        adopt(&checkouts, &mut s);
+        let named = s["checkouts"]["desktop"].as_str().unwrap();
+        assert!(checkouts.bound("desktop", named).is_ok(), "{named}");
+        assert_eq!(s["checkouts"]["lite"], "/nowhere");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

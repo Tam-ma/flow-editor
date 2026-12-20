@@ -1,4 +1,10 @@
-import { type ActionCatalog, type ContractFile, readCatalog, readSchema } from "@flow-editor/core";
+import {
+  type ActionCatalog,
+  type ContractFile,
+  floorOf,
+  readCatalog,
+  readSchema,
+} from "@flow-editor/core";
 import catalogJson from "../contract/action-catalog.stub.json" with { type: "json" };
 import schemaV2 from "../contract/flow-definition.v2.stub.schema.json" with { type: "json" };
 import schemaV1 from "../contract/shared-flow.schema.v1.json" with { type: "json" };
@@ -14,15 +20,35 @@ export const desktopCatalog = catalogJson as unknown as ActionCatalog;
 export const desktopSchemas: DesktopSchemas = { v1: schemaV1, v2: schemaV2 };
 
 /**
- * The contract files a checkout publishes, in `crates/tamma-workflows/flows/`. The hosts read
- * these names and no others.
+ * The contract files a checkout publishes, in `crates/tamma-workflows/flows/` (names confirmed by
+ * Desktop). The hosts read these names and no others.
  */
 export const DESKTOP_CONTRACT_FILES = {
   schemaV1: "shared-flow.schema.json",
-  /** Not published yet: the name follows #962's catalog file until W0 settles it. */
   schemaV2: "flow-definition.v2.schema.json",
   catalog: "flow-catalog.v1.json",
 } as const;
+
+/**
+ * The ceilings Desktop's code keeps on `repos.find`, whatever a catalog says. A checkout's
+ * catalog may tighten them; one that is looser, or leaves one out, cannot be used.
+ */
+const CEILINGS: Record<string, Record<string, number>> = {
+  "repos.find": { max_depth: 6, max_entries: 50_000, deadline_ms: 10_000 },
+};
+
+function looserThanCode(catalog: ActionCatalog): string[] {
+  return catalog.actions.flatMap((a) =>
+    Object.entries(CEILINGS[a.id] ?? {}).flatMap(([param, ceiling]) => {
+      const max = floorOf(a, param)?.max;
+      if (max !== undefined && max <= ceiling) return [];
+      const says = max === undefined ? "no ceiling" : `a ceiling of ${max}`;
+      return [
+        `${param} of action ${a.id} has ${says}, looser than the ${ceiling} Desktop's code keeps`,
+      ];
+    }),
+  );
+}
 
 /** A contract file that is in the checkout but cannot be used. */
 export interface ContractError {
@@ -75,7 +101,12 @@ export function readContractFiles(files: readonly ContractFile[]): DesktopContra
       missing.push(part);
       return bundled;
     }
-    const got = file.state === "present" ? read(file.text) : { error: file.message };
+    let got: T | { error: string };
+    try {
+      got = file.state === "present" ? read(file.text) : { error: file.message };
+    } catch (e) {
+      got = { error: e instanceof Error ? e.message : String(e) };
+    }
     if (got && typeof got === "object" && "error" in got) {
       errors.push({ file: name, message: String(got.error) });
       return bundled;
@@ -90,7 +121,9 @@ export function readContractFiles(files: readonly ContractFile[]): DesktopContra
   const v2 = use("schemaV2", { value: schemaV2 as object }, schema).value;
   const catalog = use("catalog", { value: desktopCatalog }, (text) => {
     const r = readCatalog(text, "desktop");
-    return "error" in r ? r : { value: r.catalog };
+    if ("error" in r) return r;
+    const looser = looserThanCode(r.catalog);
+    return looser.length ? { error: looser.join("; ") } : { value: r.catalog };
   }).value;
   return {
     schemas: { v1, v2 },

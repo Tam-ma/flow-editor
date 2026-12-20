@@ -76,7 +76,8 @@ describe("a checkout with contract files", () => {
     schema.required.push("owner");
     const c = desktopContract(files({ [V2]: JSON.stringify(schema) }));
     expect(issues(c)).toEqual([]);
-    const text = discover.replace("{", '{ "format": 2,').replace(">=1", ">=2");
+    const doc = JSON.parse(discover);
+    const text = JSON.stringify({ ...doc, format: 2, requires: { engine: ">=2" } });
     const found = validateText(c.adapter, text, { catalog: c.catalog, engine: 2 }).issues;
     expect(found.map((i) => i.message)).toContain('missing field "owner"');
   });
@@ -91,6 +92,52 @@ describe("a checkout with contract files", () => {
     expect(c.errors).toEqual([]);
     expect(c.catalog).toMatchObject({ version: "7", origin: "exported", engine: { current: 3 } });
     expect(issues(c).map((i) => i.code)).toContain("unknown-action");
+  });
+});
+
+describe("Desktop's own ceilings", () => {
+  const withMax = (max: number) => {
+    const c = JSON.parse(catalog);
+    c.actions[0].floors[0].max = max;
+    return desktopContract(files({ [CATALOG]: JSON.stringify(c) }));
+  };
+  const depth = (n: number) => discover.replace(/"max_depth": \d+/, () => `"max_depth": ${n}`);
+
+  it("may be tightened by the checkout's catalog", () => {
+    const c = withMax(5);
+    expect(c.errors).toEqual([]);
+    expect(issues(c, depth(5))).toEqual([]);
+    expect(issues(c, depth(6)).map((i) => i.code)).toEqual(["loosened-floor"]);
+  });
+
+  it("hold when the catalog is refused", () => {
+    expect(issues(withMax(12), depth(9)).map((i) => i.code)).toEqual([
+      "contract",
+      "loosened-floor",
+    ]);
+  });
+});
+
+describe("a run-time parameter", () => {
+  it("leaves its siblings checked", () => {
+    const sample = JSON.parse(read("fixtures/flows/project.review.sample/1.2.0.json"));
+    const check = () =>
+      validateText(desktopContract(files()).adapter, JSON.stringify(sample), {
+        catalog: desktopCatalog,
+        engine: 2,
+      }).issues;
+    const before = check();
+    delete sample.params.depth.default;
+    expect(check()).toEqual(before);
+    const step = sample.stages.find((s: { action?: string }) => s.action === "repos.find");
+    step.params.roots = 7;
+    step.params.nonsense = true;
+    expect(check().map((i) => i.message)).toEqual(
+      expect.arrayContaining([
+        `step ${step.stage_id}: must be array`,
+        `step ${step.stage_id}: unknown field "nonsense"`,
+      ]),
+    );
   });
 });
 
@@ -120,6 +167,33 @@ describe("a contract file that cannot be used", () => {
       action((a) => delete a.outcomes),
       /\/actions\/0.*"outcomes"/,
     ],
+    [
+      "a floor without a bound",
+      CATALOG,
+      action((a) => delete a.floors[0].max),
+      /the floor on max_depth of action repos\.find sets no bound/,
+    ],
+    [
+      "a ceiling above Desktop's own",
+      CATALOG,
+      action((a) => (a.floors[0].max = 12)),
+      /max_depth.*repos\.find.*12.*looser than.*6/,
+    ],
+    [
+      "a missing ceiling",
+      CATALOG,
+      action((a) => (a.floors = a.floors.slice(0, 2))),
+      /deadline_ms.*repos\.find.*looser than.*10,?000/,
+    ],
+    [
+      "only a lower bound",
+      CATALOG,
+      action((a) => (a.floors[1] = { param: "max_entries", min: 1 })),
+      /max_entries.*repos\.find.*looser than.*50,?000/,
+    ],
+    ["a schema without a draft name", V1, '{"$schema":7}', /\/\$schema/],
+    ["a misspelled keyword", V1, '{"requierd":["id"]}', /\/requierd.*not a keyword/],
+    ["a reference to itself", V2, '{"$ref":"#"}', /\/\$ref.*refers back to itself/],
     ["unusable action inputs", CATALOG, action((a) => (a.inputs.type = 7)), /repos\.find.*\/type/],
     [
       "an action listed twice",

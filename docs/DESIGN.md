@@ -141,17 +141,40 @@ configured checkout, by fixed name, confined to it like a definition:
 | File | What |
 | --- | --- |
 | `shared-flow.schema.json` | the format-1 schema (#947) |
-| `flow-definition.v2.schema.json` | the format-2 schema (#962 W0; the name is assumed until then) |
-| `flow-catalog.v1.json` | the action catalog (#962 W0), in the stub's shape |
+| `flow-definition.v2.schema.json` | the format-2 schema (#962 W0) |
+| `flow-catalog.v1.json` | the action catalog (#962 W0) |
+
+Desktop confirmed the names, and what the catalog holds: `source`, `version`, `actions`,
+`flowFloors` and `engine`, with any other field ignored. Every engine value is an integer. An action
+has `id`, `title`, `level`, `mutating`, `inputs`, `outcomes`, `roles` and
+`floors: [{param, max|min}]`; the editor does without `roles`, which the stub lacks.
 
 - A file the checkout does not have is replaced by the bundled copy, and the stub banner names
   exactly those.
 - A file that is there but cannot be read, parsed or used (a broken schema, a catalog without what
   the editor needs, a link out of the checkout) is an error: a banner says why, and every flow
   carries a `contract` error. The bundled copy only keeps the views working; it never replaces
-  the file silently.
+  the file silently. Saving still works then, and says the flow was saved but not checked.
+- The host reads a contract file only when it is a regular file of at most 4 MiB.
+- Each floor in a catalog needs a bound, and bounds that allow something. Desktop's code keeps three
+  ceilings on `repos.find` (`max_depth` 6, `max_entries` 50000, `deadline_ms` 10000). A catalog may
+  tighten them; one that is looser, or leaves one out, cannot be used.
 - Schemas are interpreted, not compiled, so the strict CSP stays: draft 2020-12, or draft-07 when
-  `$schema` says so. `$ref` works inside one file; `$dynamicRef` is refused as unsupported.
+  `$schema` says so. `$ref` works inside one file.
+- A schema that would check less than it says cannot be used: a value its draft's metaschema does
+  not allow, an unknown or misspelled keyword, a keyword of another draft, a `format` the interpreter
+  cannot check (such as `uint32`), `$dynamicRef`, or a reference that leads back to itself without
+  looking at any part of the value. Annotations are fine: `title`, `description`, `default`,
+  `examples`, `$comment` and the like, and any `x-` keyword.
+- Tests hold the interpreter to Ajv's issues. Three differences are kept on purpose: `multipleOf` is
+  decimal, so 0.3 is a multiple of 0.1; in draft-07 whatever stands beside a `$ref` is ignored, as
+  that draft says; and `unevaluatedItems` lets through only the items `contains` matched, as
+  2020-12 says. Formats are checked, which Ajv does only with a plugin.
+- A parameter without a default gets its value when the flow starts. The step's other parameters are
+  still checked; only what could depend on the unknown value is left out.
+- The host writes a flow only to the checkout it was opened from. The page names that checkout with
+  each write, and the host refuses when it has another one by then. While the checkout is being
+  changed nothing can be edited or saved.
 - The command line still uses the bundled copies.
 
 **#947's format (final at `319d1d797`, not merged yet; the copies here are test fixtures pinned to that commit, and the app reads the checkout's own files):** `version` is strict `major.minor.patch`; `requires` is

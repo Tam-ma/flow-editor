@@ -166,7 +166,8 @@ export class MemoryHost implements Host {
   loadSettings(): Promise<Settings> {
     return this.run("loadSettings", () => {
       this.adoptCheckouts();
-      return structuredClone(this.settings);
+      const checkouts = { ...this.settings.checkouts, ...Object.fromEntries(this.roots) };
+      return structuredClone({ ...this.settings, checkouts });
     });
   }
 
@@ -240,12 +241,20 @@ export class MemoryHost implements Host {
 
   writeFlow(
     source: SourceId,
+    checkout: string,
     id: string,
     version: string,
     text: string,
     mode: WriteMode,
   ): Promise<string> {
     return this.run("writeFlow", () => {
+      const root = this.root(source);
+      if (root !== checkout) {
+        throw new HostError(
+          "checkout-changed",
+          `the checkout is now ${root}, and this was opened from ${checkout}`,
+        );
+      }
       const path = this.path(source, id, version);
       if (mode === "create" && this.files.has(path)) {
         throw new HostError("exists", `${path} already exists`);

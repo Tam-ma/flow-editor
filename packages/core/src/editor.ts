@@ -1,3 +1,4 @@
+import { floorOn } from "./floors.ts";
 import { pointerSegments } from "./locate.ts";
 import type {
   ActionCatalog,
@@ -9,6 +10,7 @@ import type {
   Issue,
   NodeKind,
 } from "./model.ts";
+import { inputFields } from "./schema.ts";
 
 /**
  * A place a route leaves a step from: the graph view draws one handle per slot, and dragging
@@ -140,16 +142,14 @@ export function defaultValue(schema: unknown, floor?: Floor): unknown {
 }
 
 export function floorOf(action: CatalogAction, param: string): Floor | undefined {
-  return action.floors.find((f) => f.param === param);
+  return floorOn(action.floors, param);
 }
 
 /** Parameters for a new step running `action`: each required input gets a value. */
 export function defaultParams(action: CatalogAction): Record<string, unknown> {
-  const inputs = obj(action.inputs) ?? {};
-  const props = obj(inputs.properties) ?? {};
-  const required = Array.isArray(inputs.required) ? (inputs.required as string[]) : [];
+  const { properties, required } = inputFields(action.inputs);
   const out: Record<string, unknown> = {};
-  for (const name of required) out[name] = defaultValue(props[name], floorOf(action, name));
+  for (const name of required) out[name] = defaultValue(properties[name], floorOf(action, name));
   return out;
 }
 

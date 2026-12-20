@@ -28,6 +28,8 @@ export function Sidebar(props: {
   flows: FlowListItem[];
   openId: string | null;
   loading: boolean;
+  /** Nothing here can be used for now. */
+  inert?: boolean;
   onChangeCheckout: () => void;
   onOpen: (id: string) => void;
   // biome-ignore lint/suspicious/noExplicitAny: any source's document
@@ -47,6 +49,7 @@ export function Sidebar(props: {
       data-testid="sidebar"
       aria-label="Sources and flows"
       hidden={props.hidden}
+      inert={props.inert}
     >
       <div className="brand">
         <span className="brand-mark" aria-hidden>

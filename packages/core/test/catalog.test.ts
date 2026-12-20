@@ -1,0 +1,139 @@
+import { describe, expect, it } from "vitest";
+import {
+  type CatalogAction,
+  defaultParams,
+  floorOf,
+  inputFields,
+  readCatalog,
+} from "../src/index.ts";
+
+const action = (over: Partial<CatalogAction> = {}): CatalogAction => ({
+  id: "a",
+  title: "A",
+  level: 0,
+  mutating: false,
+  inputs: { type: "object" },
+  outcomes: ["done"],
+  floors: [],
+  ...over,
+});
+const catalog = (over: Record<string, unknown> = {}) => ({
+  source: "desktop",
+  version: "1",
+  flowFloors: [],
+  actions: [action()],
+  engine: { baseline: 1, current: 1, features: {} },
+  ...over,
+});
+const error = (c: unknown) => {
+  const r = readCatalog(JSON.stringify(c), "desktop");
+  return "error" in r ? r.error : null;
+};
+
+describe("a catalog from a checkout", () => {
+  it("may hold more than the editor reads, and roles or none", () => {
+    const c = catalog({
+      generated: { by: "a test" },
+      actions: [action({ roles: ["owner"] }), { ...action({ id: "b" }), extra: 1 }],
+    });
+    expect(error(c)).toBeNull();
+  });
+
+  it("must bound each floor it lists", () => {
+    const floors = (f: unknown[]) => catalog({ actions: [action({ floors: f as never })] });
+    expect(error(floors([{ param: "d", max: 6 }]))).toBeNull();
+    expect(
+      error(
+        floors([
+          { param: "d", min: 1 },
+          { param: "d", max: 6 },
+        ]),
+      ),
+    ).toBeNull();
+    expect(error(floors([{ param: "d" }]))).toContain("the floor on d of action a sets no bound");
+    expect(error(catalog({ flowFloors: [{ param: "max_steps", note: "n" }] }))).toContain(
+      "the flow floor on max_steps sets no bound",
+    );
+    const apart = "the floor on d of action a allows nothing: its min 7 is above its max 6";
+    expect(error(floors([{ param: "d", min: 7, max: 6 }]))).toContain(apart);
+    expect(
+      error(
+        floors([
+          { param: "d", min: 7 },
+          { param: "d", max: 6 },
+        ]),
+      ),
+    ).toContain(apart);
+  });
+
+  it("has an engine table of integers that can be counted", () => {
+    const engine = (current: unknown) =>
+      catalog({ engine: { baseline: 1, current, features: {} } });
+    expect(error(engine(1.5))).toContain("/engine/current");
+    expect(error(engine(1e300))).toContain("/engine/current");
+    expect(error(engine(4294967295))).toBeNull();
+  });
+
+  it("reads every bound a parameter has, listed apart or together", () => {
+    const a = action({
+      floors: [
+        { param: "d", min: 1 },
+        { param: "d", max: 9, note: "n" },
+        { param: "d", max: 6 },
+      ],
+    });
+    expect(floorOf(a, "d")).toEqual({ param: "d", min: 1, max: 6, note: "n" });
+    expect(floorOf(a, "e")).toBeUndefined();
+  });
+
+  it("never throws", () => {
+    for (const text of ["", "[]", "null", "{", `${"[".repeat(20000)}`]) {
+      expect(readCatalog(text, "desktop")).toEqual({ error: expect.any(String) });
+    }
+  });
+});
+
+describe("the fields of an action's inputs", () => {
+  const inputs = {
+    $ref: "#/$defs/Find",
+    $defs: {
+      Find: {
+        type: "object",
+        required: ["depth", "mode"],
+        allOf: [{ $ref: "#/$defs/Common" }],
+        properties: {
+          depth: { $ref: "#/$defs/Depth", description: "how deep" },
+          mode: { $ref: "#/$defs/Mode" },
+          names: { type: "array", items: { $ref: "#/$defs/Name" } },
+        },
+      },
+      Common: { required: ["dry"], properties: { dry: { type: "boolean" } } },
+      Depth: { type: "integer", minimum: 2, description: "a depth" },
+      Mode: { $ref: "#/$defs/ModeNames" },
+      ModeNames: { enum: ["fast", "slow"] },
+      Name: { type: "string" },
+    },
+  };
+
+  it("are found behind local references", () => {
+    const f = inputFields(inputs);
+    expect(Object.keys(f.properties)).toEqual(["depth", "mode", "names", "dry"]);
+    expect(f.required).toEqual(["depth", "mode", "dry"]);
+    expect(f.properties.depth).toMatchObject({
+      type: "integer",
+      minimum: 2,
+      description: "how deep",
+    });
+    expect(f.properties.mode).toMatchObject({ enum: ["fast", "slow"] });
+    expect(f.properties.names).toMatchObject({ type: "array", items: { type: "string" } });
+  });
+
+  it("start from values they take", () => {
+    expect(defaultParams(action({ inputs }))).toEqual({ depth: 2, mode: "fast", dry: false });
+  });
+
+  it("are none when the inputs have none", () => {
+    expect(inputFields({ type: "object" })).toEqual({ properties: {}, required: [] });
+    expect(inputFields(undefined)).toEqual({ properties: {}, required: [] });
+  });
+});

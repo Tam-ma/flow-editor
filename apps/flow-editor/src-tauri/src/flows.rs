@@ -136,6 +136,8 @@ pub enum ErrorKind {
     Missing,
     /// Creating a file that already exists.
     Exists,
+    /// The source's checkout is no longer the one the page means.
+    CheckoutChanged,
     /// The path leads outside the checkout (a symlink or junction).
     Outside,
     /// Any other file error.
@@ -356,9 +358,28 @@ fn read_if_there(root: &Path, path: &Path) -> Result<Option<String>, HostError> 
             Err(e) => return Err(io_error(e, &next)),
         }
     }
-    fs::read_to_string(&at)
-        .map(Some)
-        .map_err(|e| io_error(e, &at))
+    read_small(&at, path).map(Some)
+}
+
+/// The most a contract file may hold. Desktop's are a few kilobytes.
+const CONTRACT_LIMIT: u64 = 4 * 1024 * 1024;
+
+/// The text of a regular file of at most [`CONTRACT_LIMIT`]. Anything else (a folder, a pipe, a
+/// device) is refused before it is opened: opening or reading one may never end.
+fn read_small(file: &Path, name: &Path) -> Result<String, HostError> {
+    use std::io::Read;
+    let refuse = |why: &str| HostError::new(ErrorKind::Io, format!("{} {why}", name.display()));
+    if !fs::metadata(file).map_err(|e| io_error(e, file))?.is_file() {
+        return Err(refuse("is not a file"));
+    }
+    let mut bytes = vec![];
+    fs::File::open(file)
+        .and_then(|f| f.take(CONTRACT_LIMIT + 1).read_to_end(&mut bytes))
+        .map_err(|e| io_error(e, file))?;
+    if bytes.len() as u64 > CONTRACT_LIMIT {
+        return Err(refuse("is larger than 4 MiB"));
+    }
+    String::from_utf8(bytes).map_err(|_| refuse("is not UTF-8 text"))
 }
 
 /// How a write treats a file that is already there.
@@ -744,6 +765,55 @@ mod tests {
         );
         assert_eq!(json[2]["name"], "flow-catalog.v1.json");
         assert!(json[2]["message"].is_string());
+    }
+
+    #[test]
+    fn refuses_contract_files_that_are_too_big_or_not_files() {
+        let t = TempDir::new();
+        let root = open_checkout("desktop", &checkout(&t)).unwrap();
+        fs::create_dir_all(flows_of(&root).join("shared-flow.schema.json")).unwrap();
+        let limit = usize::try_from(CONTRACT_LIMIT).unwrap();
+        put(
+            &flows_of(&root).join("flow-definition.v2.schema.json"),
+            &" ".repeat(limit),
+        );
+        put(
+            &flows_of(&root).join("flow-catalog.v1.json"),
+            &" ".repeat(limit + 1),
+        );
+        let files = contract(&root);
+        let ContractFile::Unreadable { message, .. } = &files[0] else {
+            panic!("a folder was read");
+        };
+        assert!(message.contains("not a file"), "{message}");
+        assert!(matches!(&files[1], ContractFile::Present { text, .. } if text.len() == limit));
+        let ContractFile::Unreadable { message, .. } = &files[2] else {
+            panic!("a file over the limit was read");
+        };
+        assert!(message.contains("larger than 4 MiB"), "{message}");
+    }
+
+    /// Reading a pipe would wait for ever.
+    #[cfg(unix)]
+    #[test]
+    fn refuses_a_contract_file_that_is_a_pipe() {
+        let t = TempDir::new();
+        let root = open_checkout("desktop", &checkout(&t)).unwrap();
+        fs::create_dir_all(flows_of(&root)).unwrap();
+        let made = std::process::Command::new("mkfifo")
+            .arg(flows_of(&root).join("flow-catalog.v1.json"))
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let (send, receive) = std::sync::mpsc::channel();
+        std::thread::spawn(move || send.send(contract(&root)));
+        let files = receive
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("reading the pipe hangs");
+        assert!(
+            matches!(&files[2], ContractFile::Unreadable { message, .. } if message.contains("not a file")),
+            "{files:?}"
+        );
     }
 
     #[cfg(unix)]

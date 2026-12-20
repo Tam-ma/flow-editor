@@ -80,7 +80,7 @@ test("opens a flow as a graph", async ({ page }) => {
 test("edits a parameter in the inspector and the JSON follows", async ({ page }) => {
   await openFlow(page, "project.repos.discover");
   await page.getByTestId("node-find").click();
-  await expect(page.getByLabel("Id")).toHaveValue("find");
+  await expect(page.getByLabel("Id", { exact: true })).toHaveValue("find");
   await page.getByLabel("max_depth").fill("4");
   await page.getByTestId("tab-json").click();
   await expect.poll(() => jsonText(page)).toContain('"max_depth": 4,');
@@ -101,7 +101,7 @@ test("loosening a floor shows at the field, on the step and in the issues", asyn
   await expect(page.getByTestId("tab-split")).toHaveAttribute("aria-selected", "true");
   await expect(page.locator(".cm-lintRange-error").first()).toBeVisible();
   await expect(page.locator(".cm-activeLine")).toContainText('"max_depth": 9');
-  await expect(page.getByLabel("Id")).toHaveValue("find");
+  await expect(page.getByLabel("Id", { exact: true })).toHaveValue("find");
 });
 
 test("adds, removes and reorders steps", async ({ page }) => {
@@ -166,7 +166,7 @@ test("editing the JSON changes the graph, and broken JSON keeps the last graph",
   await line.scrollIntoViewIfNeeded();
   await line.click();
   // The cursor in the JSON selects the step it is in.
-  await expect(page.getByLabel("Id")).toHaveValue("record");
+  await expect(page.getByLabel("Id", { exact: true })).toHaveValue("record");
   await page.keyboard.press("End");
   await page.keyboard.press("Backspace");
   await page.keyboard.press("Backspace");
