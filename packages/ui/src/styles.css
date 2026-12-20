@@ -602,7 +602,7 @@ textarea.bad {
 /* The id gives way: it is in the sidebar and the inspector too. */
 .title-meta > .flow-id {
   flex: 0 1 auto;
-  min-width: 56px;
+  min-width: 24px;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -614,7 +614,9 @@ textarea.bad {
   color: #36425a;
 }
 
-.version-select {
+.title-meta > .version-select {
+  flex: 0 1 auto;
+  min-width: 64px;
   width: auto;
   padding: 0 4px;
   font-size: 11.5px;
@@ -669,6 +671,16 @@ textarea.bad {
 
   .topbar {
     gap: 10px;
+  }
+}
+
+@media (max-width: 1200px) {
+  .toolbar {
+    gap: 4px;
+  }
+
+  .toolbar button {
+    padding-inline: 8px;
   }
 }
 
