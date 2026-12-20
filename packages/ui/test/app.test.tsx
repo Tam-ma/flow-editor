@@ -239,7 +239,7 @@ describe("while the checkout is being changed", () => {
     await openFlow("sample.repos.list");
     host.next.folder = OTHER;
     const release = host.hold("setCheckout");
-    fireEvent.click(screen.getByTestId("change-checkout"));
+    fireEvent.click(screen.getByTestId("change-product"));
     await waitFor(() => expect(host.calls).toContain("setCheckout"));
     expect((await screen.findByTestId("switching")).textContent).toContain(OTHER);
     expect(screen.queryByLabelText("Title")).toBeNull();
@@ -259,7 +259,7 @@ describe("while the checkout is being changed", () => {
     edit("Changed");
     host.next.folder = OTHER;
     host.failNext.setCheckout = new HostError("io", "disk on fire");
-    fireEvent.click(screen.getByTestId("change-checkout"));
+    fireEvent.click(screen.getByTestId("change-product"));
     fireEvent.click(await screen.findByRole("button", { name: "Drop them" }));
     await waitFor(() => expect(screen.getByTestId("note").textContent).toContain("disk on fire"));
     expect((screen.getByLabelText("Title") as HTMLInputElement).value).toBe("Changed");
@@ -273,7 +273,7 @@ describe("while the checkout is being changed", () => {
     await openFlow("sample.repos.list");
     edit("Changed");
     host.next.folder = OTHER;
-    fireEvent.click(screen.getByTestId("change-checkout"));
+    fireEvent.click(screen.getByTestId("change-product"));
     await screen.findByText("Drop unsaved changes?");
     saveKey();
     fireEvent.keyDown(window, { key: "z", ...MOD });
@@ -292,7 +292,7 @@ describe("while the checkout is being changed", () => {
     fireEvent.click(saveButton());
     await waitFor(() => expect(host.calls).toContain("writeFlow"));
     host.next.folder = OTHER;
-    fireEvent.click(screen.getByTestId("change-checkout"));
+    fireEvent.click(screen.getByTestId("change-product"));
     await waitFor(() => expect(host.calls).toContain("checkCheckout"));
     expect(host.calls).not.toContain("setCheckout");
     await act(async () => release());
@@ -483,7 +483,7 @@ describe("the checkout's contract", () => {
     await start(host);
     expect(problems()).toContain("flow-catalog.v1.json");
     host.next.folder = OTHER;
-    fireEvent.click(screen.getByTestId("change-checkout"));
+    fireEvent.click(screen.getByTestId("change-product"));
     await screen.findByTestId("flow-project.other");
     expect(problems()).toBe("");
     expect(banner()).toContain("flow-catalog.v1.json");

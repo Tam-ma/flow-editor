@@ -1,4 +1,4 @@
-import { END, requiredEngine, validateText } from "@flow-editor/core";
+import { END, issueNodeId, requiredEngine, validateText } from "@flow-editor/core";
 import { describe, expect, it } from "vitest";
 import {
   flowId,
@@ -152,17 +152,17 @@ describe("one workflow of a pack is one flow", () => {
 });
 
 describe("the Lite catalog as an action catalog", () => {
-  it("makes each stage kind an action with its outcomes, at level 0", () => {
+  it("makes each stage kind an action with its outcomes, and makes up no level", () => {
     expect(catalog.source).toBe("lite");
     expect(catalog.origin).toBe("stub");
-    expect(catalog.actions.map((a) => [a.id, a.level, a.outcomes])).toEqual([
-      ["work", 0, ["pass", "fail", "revise", "blocked", "exhausted"]],
-      ["verify", 0, ["pass", "fail", "revise", "blocked", "exhausted"]],
-      ["review", 0, ["pass", "fail", "revise", "blocked", "exhausted", "review_approval_unknown"]],
-      ["fanout", 0, ["pass", "fail", "depth_limit"]],
+    expect([...catalog.actions, ...catalog.lite.calls].filter((a) => "level" in a)).toEqual([]);
+    expect(catalog.actions.map((a) => [a.id, a.outcomes])).toEqual([
+      ["work", ["pass", "fail", "revise", "blocked", "exhausted"]],
+      ["verify", ["pass", "fail", "revise", "blocked", "exhausted"]],
+      ["review", ["pass", "fail", "revise", "blocked", "exhausted", "review_approval_unknown"]],
+      ["fanout", ["pass", "fail", "depth_limit"]],
       [
         "deliver",
-        0,
         ["pass", "fail", "blocked", "needs_approval", "denied", "checks_failed", "exhausted"],
       ],
     ]);
@@ -302,5 +302,53 @@ describe("validation", () => {
     expect(validatePack(t, { catalog }).map((i) => [i.code, i.pointer])).toEqual([
       ["loosened-floor", "/workflows"],
     ]);
+  });
+
+  describe("checked as a whole, from one workflow of it", () => {
+    const ctx = { catalog };
+    const broken = text(
+      changed("1.1.1", (p) => {
+        // The same stage id is in the other workflow too, with nothing wrong.
+        p.workflows[0]!.stages[1]!.stage_id = "draw";
+        p.workflows[1]!.stages[0]!.on_exhausted = { goto: "nowhere" };
+        (p as unknown as Record<string, unknown>).extra = true;
+      }),
+    );
+    const key = (i: { code: string; message: string }) => `${i.code} ${i.message}`;
+
+    it("has every issue once, and none of another workflow on this one's steps", () => {
+      const all = validatePack(broken, ctx);
+      for (const which of [0, 1]) {
+        const adapter = liteAdapter(which, catalog);
+        const { graph } = validateText(adapter, broken, ctx);
+        const issues = adapter.validateWhole!(broken, ctx);
+        expect(issues.map(key)).toEqual(all.map(key));
+        const found = issues.find((i) => i.message.includes("nowhere"))!;
+        expect(found.pointer).toBe("/workflows/1/stages/0");
+        expect(found.line).toBeGreaterThan(1);
+        expect(issueNodeId(found, graph)).toBe(which === 1 ? "draw" : undefined);
+      }
+    });
+
+    it("is not cut short by a workflow that needs a newer engine", () => {
+      const doc = JSON.parse(broken);
+      doc.workflows[0].requires = { engine: ">=999", gateway: ">=0.1.0" };
+      const issues = liteAdapter(0, catalog).validateWhole!(text(doc), ctx);
+      expect(issues.map((i) => i.code)).toContain("needs-newer-engine");
+      expect(issues.map((i) => i.code)).toContain("unknown-target");
+    });
+
+    it("holds every workflow to the version rules, and names a broken contract file", () => {
+      const t = text(
+        changed("1.1.1", (p) => {
+          p.version = "1.1.2";
+          p.workflows[1]!.title = "Other words";
+        }),
+      );
+      const adapter = liteAdapter(0, catalog, [{ file: "x.json", message: "torn" }]);
+      const issues = adapter.validateWhole!(t, { catalog, shipped: packText["1.1.1"] });
+      expect(issues.some((i) => /needs a patch bump.*quick-card/.test(i.message))).toBe(true);
+      expect(issues.filter((i) => i.code === "contract")).toHaveLength(1);
+    });
   });
 });

@@ -1,15 +1,60 @@
 import type { ContractFile, SourceId } from "@flow-editor/core";
+import { compareLiteVersions, parseLiteVersion } from "@flow-editor/source-lite";
 
 /** One version of a flow, as a file in the source's checkout. */
 export interface FlowVersionFile {
   version: string;
   path: string;
+  /** The path from the checkout's root, with `/`. */
+  file: string;
+  /**
+   * On the checkout's origin/main, so it never changes; null when nobody can say. The file here
+   * may still have another text than the published one ({@link Host.readPublished}).
+   */
+  published: boolean | null;
+}
+
+/** The file a flow was opened from, or that a new one is to be made as: what a save may write. */
+export interface OpenedFile {
+  /** The checkout's root, as {@link FlowsPlace} names it. */
+  checkout: string;
+  id: string;
+  version: string;
+  /** The path from the root, as {@link FlowVersionFile} has it. */
+  file: string;
 }
 
 /** A flow in a checkout, with every version kept, oldest first. */
 export interface FlowEntry {
   id: string;
+  /** The folder of `flows.json` it is in (`shared`, `local`, …); null in an old folder. */
+  folder: string | null;
+  /** None when the flow is only on origin/main. */
   versions: FlowVersionFile[];
+  /** Versions on origin/main that the checkout does not have. */
+  ahead: string[];
+}
+
+/** Where a source's flows are. */
+export interface FlowsPlace {
+  /** The checkout's root, as a write names it. */
+  checkout: string;
+  /** The flows checkout, or the source's old folder in its product checkout. */
+  kind: "flows" | "old";
+  /** The folders the flows are in, from the root. The first takes a new flow. */
+  folders: string[];
+  /** Their names in `flows.json`, in the same order; none for an old folder. */
+  names: string[];
+}
+
+/** A source's flows, as its checkout has them. */
+export interface Listing {
+  place: FlowsPlace;
+  /** Whether it is known what is published, by which commit, and if not, why. */
+  published: { known: boolean; why: string | null; revision: string | null };
+  flows: FlowEntry[];
+  /** What is wrong with the checkout itself. */
+  problems: string[];
 }
 
 /** Which side panels are open. */
@@ -18,11 +63,43 @@ export interface Panels {
   inspector: boolean;
 }
 
+/** What a folder is chosen as: the one flows checkout, or a source's product checkout. */
+export type CheckoutOf = SourceId | "flows";
+
 export interface Settings {
-  /** Each source's checkout folder: its root, as the host names it. */
+  /** The flows checkout: the repository with every source's flows. */
+  flows?: string;
+  /** Each source's product checkout: its schema, catalog and runner, and its old flows folder. */
   checkouts: Partial<Record<SourceId, string>>;
   /** Both are open until one is closed. */
   panels?: Panels;
+}
+
+/** The sources that have a product checkout, or will. */
+const CHECKOUT_SOURCES: readonly SourceId[] = ["desktop", "lite", "brain"];
+
+/**
+ * The settings as the views use them, whatever the file holds: a person may have edited it. Each
+ * value that is not what it should be is left out on its own, and the others are kept.
+ */
+export function settingsOf(raw: unknown): Settings {
+  const obj = (v: unknown): Record<string, unknown> =>
+    v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+  const path = (v: unknown) => (typeof v === "string" && v !== "" ? v : undefined);
+  const s = obj(raw);
+  const kept = obj(s.checkouts);
+  const panels = obj(s.panels);
+  const flows = path(s.flows);
+  const checkouts: Settings["checkouts"] = {};
+  for (const id of CHECKOUT_SOURCES) {
+    const root = path(kept[id]);
+    if (root !== undefined) checkouts[id] = root;
+  }
+  return {
+    ...(flows !== undefined ? { flows } : {}),
+    checkouts,
+    panels: { sidebar: panels.sidebar !== false, inspector: panels.inspector !== false },
+  };
 }
 
 export interface ImportedFile {
@@ -32,7 +109,15 @@ export interface ImportedFile {
 
 /** Why a host call failed: the Tauri host's `flows::ErrorKind`, kebab-case. */
 export type HostErrorKind =
-  "not-a-checkout" | "checkout-changed" | "invalid" | "missing" | "exists" | "outside" | "io";
+  | "not-a-checkout"
+  | "checkout-changed"
+  | "invalid"
+  | "missing"
+  | "exists"
+  | "published"
+  | "published-unknown"
+  | "outside"
+  | "io";
 
 export class HostError extends Error {
   constructor(
@@ -44,46 +129,61 @@ export class HostError extends Error {
   }
 }
 
-/** A write that makes a new file (never replacing one), or replaces a file whole. */
-export type WriteMode = "create" | "replace";
+/**
+ * A write that makes a new file (never replacing one), or replaces a file whole. A published
+ * version is never written. `replace` is refused while nobody can say what is published;
+ * `replace-unchecked` is the owner, told so, going ahead.
+ */
+export type WriteMode = "create" | "replace" | "replace-unchecked";
 
 /**
  * What the views need from the machine. The app gives a Tauri host (Rust commands); tests,
- * Playwright and `vite dev` give the in-memory one. The host owns each source's checkout: the
- * views name a definition by source, id and version, never by path, and every read and write
- * stays inside the checkout. Failures are {@link HostError}s.
+ * Playwright and `vite dev` give the in-memory one. The host owns the checkouts: the views name
+ * a definition by source, id and version, never by path, and every read and write stays inside the
+ * folder of the source's flows. Failures are {@link HostError}s.
  */
 export interface Host {
   readonly kind: "memory" | "tauri";
-  /** The settings; each kept checkout that still is one becomes its source's checkout. */
+  /** The settings; the checkouts kept in them are the ones in use. */
   loadSettings(): Promise<Settings>;
-  /** The folder as the source's checkout would be kept, if it is one; changes nothing. */
-  checkCheckout(source: SourceId, folder: string): Promise<string>;
-  /** Makes the folder the source's checkout, if it is one; the settings as kept. */
-  setCheckout(source: SourceId, folder: string): Promise<Settings>;
+  /** The folder as that checkout would be kept, if it is one; changes nothing. */
+  checkCheckout(what: CheckoutOf, folder: string): Promise<string>;
+  /** Makes the folder the flows checkout, or a source's product checkout; the settings as kept. */
+  setCheckout(what: CheckoutOf, folder: string): Promise<Settings>;
   /** Keeps which side panels are open in the settings. */
   savePanels(panels: Panels): Promise<void>;
-  /** The source's contract files (its schemas and catalog, by fixed names), read-only. */
+  /** The contract files (schemas and catalog, by fixed names) of the source's product checkout. */
   readContract(source: SourceId): Promise<ContractFile[]>;
-  /** The flows of the source's checkout. */
-  listFlows(source: SourceId): Promise<FlowEntry[]>;
-  /** Where a flow version lives in the checkout (the file may not exist yet). */
-  flowPath(source: SourceId, id: string, version: string): Promise<string>;
-  /** A flow version's text exactly as stored (BOM and line endings included). */
-  readFlow(source: SourceId, id: string, version: string): Promise<string>;
+  /** The source's flows, where they are, and what is published. */
+  listFlows(source: SourceId): Promise<Listing>;
+  /** Where a flow version is, or would be; a new flow goes in `folder` of `flows.json`. */
+  flowPath(
+    source: SourceId,
+    id: string,
+    version: string,
+    folder?: string,
+  ): Promise<FlowVersionFile>;
   /**
-   * Writes a flow version's text byte for byte, creating its folder; returns its path.
-   * `checkout` is the root the flow was opened from: the host refuses the write when the
-   * source's checkout is another one now. The host still makes the path.
+   * A flow version's text exactly as stored (BOM and line endings included). With `file`, the one
+   * a listing named, it is refused when the version is in another file now.
+   */
+  readFlow(source: SourceId, id: string, version: string, file?: string): Promise<string>;
+  /** The published text of a version at `revision`, the commit the listing named. */
+  readPublished(source: SourceId, id: string, version: string, revision: string): Promise<string>;
+  /**
+   * Writes a flow version's text byte for byte, creating its folder; says where. `opened` is the
+   * file the flow was opened from, or was to be made as: the host refuses the write when that is
+   * in another checkout or folder now. The host still makes the path.
    */
   writeFlow(
     source: SourceId,
-    checkout: string,
+    opened: OpenedFile,
     id: string,
     version: string,
     text: string,
     mode: WriteMode,
-  ): Promise<string>;
+    folder?: string,
+  ): Promise<FlowVersionFile>;
   /** Asks for a folder; null when the owner cancels. */
   pickFolder(): Promise<string | null>;
   /** Asks for a definition file to import; null when cancelled. */
@@ -95,14 +195,10 @@ export interface Host {
 /** A failure's message, for a note. */
 export const failure = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-/** Orders semver strings; anything else sorts after, by text. */
+/** Orders semver strings, pre-releases before their release; anything else sorts after, by text. */
 export function compareSemver(a: string, b: string): number {
-  const pa = /^(\d+)\.(\d+)\.(\d+)$/.exec(a);
-  const pb = /^(\d+)\.(\d+)\.(\d+)$/.exec(b);
+  const pa = parseLiteVersion(a);
+  const pb = parseLiteVersion(b);
   if (!pa || !pb) return pa ? -1 : pb ? 1 : a.localeCompare(b);
-  for (let i = 1; i <= 3; i++) {
-    const d = Number(pa[i]) - Number(pb[i]);
-    if (d !== 0) return d;
-  }
-  return 0;
+  return compareLiteVersions(pa, pb);
 }

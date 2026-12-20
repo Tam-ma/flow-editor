@@ -1,6 +1,6 @@
-//! The file work behind the commands: where each source keeps its definitions, listing them,
-//! and reading and writing files. Paths are built with `std::path`, never by joining strings, so
-//! they are right on Windows too.
+//! The file work behind the commands: reading and writing definitions inside a checkout, and a
+//! product checkout's contract files. Paths are built with `std::path`, never by joining strings,
+//! so they are right on Windows too. Which folder a definition is in is for `place` to say.
 
 use serde::Serialize;
 use std::cmp::Ordering;
@@ -8,115 +8,79 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// One version of a flow: `<flows>/<id>/<version>.json`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct FlowVersionFile {
-    pub version: String,
-    pub path: String,
+/// A version's number, when it is written as semver writes it.
+fn number(part: &str) -> Option<u64> {
+    let written = part.bytes().all(|b| b.is_ascii_digit());
+    let padded = part.len() > 1 && part.starts_with('0');
+    (written && !padded).then(|| part.parse().ok()).flatten()
 }
 
-/// A flow with every version kept, oldest first.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct FlowEntry {
-    pub id: String,
-    pub versions: Vec<FlowVersionFile>,
-}
-
-/// Where a source keeps its definitions inside its checkout. Only Desktop has one yet.
-pub fn flows_dir(source: &str, checkout: &Path) -> Option<PathBuf> {
-    match source {
-        "desktop" => Some(
-            checkout
-                .join("crates")
-                .join("tamma-workflows")
-                .join("flows"),
-        ),
-        _ => None,
-    }
-}
-
-/// Files in the flows folder that are not definitions.
-fn skipped(name: &str) -> bool {
-    name.ends_with(".schema.json") || name.starts_with("flow-catalog")
-}
-
-fn semver(v: &str) -> Option<(u64, u64, u64)> {
+/// `major.minor.patch`, each a number written as semver writes it.
+pub fn semver(v: &str) -> Option<(u64, u64, u64)> {
     let mut it = v.split('.');
-    let a = it.next()?.parse().ok()?;
-    let b = it.next()?.parse().ok()?;
-    let c = it.next()?.parse().ok()?;
-    if it.next().is_some() {
-        return None;
-    }
-    Some((a, b, c))
+    let parsed = (
+        number(it.next()?)?,
+        number(it.next()?)?,
+        number(it.next()?)?,
+    );
+    it.next().is_none().then_some(parsed)
 }
 
-/// Semver order; anything that is not semver sorts after, by text.
+/// [`semver`], or one with a pre-release (`2.0.0-rc.1`), as Lite's versions may have.
+pub fn semver_or_pre(v: &str) -> Option<((u64, u64, u64), &str)> {
+    let Some((core, pre)) = v.split_once('-') else {
+        return semver(v).map(|core| (core, ""));
+    };
+    let valid = |id: &str| {
+        !id.is_empty()
+            && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            && (!id.bytes().all(|b| b.is_ascii_digit()) || number(id).is_some())
+    };
+    pre.split('.')
+        .all(valid)
+        .then(|| semver(core).map(|core| (core, pre)))
+        .flatten()
+}
+
+/// Semver order, a pre-release before its release; anything that is not semver sorts after, by
+/// text.
 pub fn compare_versions(a: &str, b: &str) -> Ordering {
-    match (semver(a), semver(b)) {
-        (Some(x), Some(y)) => x.cmp(&y),
+    match (semver_or_pre(a), semver_or_pre(b)) {
+        (Some((x, p)), Some((y, q))) => x.cmp(&y).then_with(|| match (p, q) {
+            ("", "") => Ordering::Equal,
+            ("", _) => Ordering::Greater,
+            (_, "") => Ordering::Less,
+            _ => compare_pre(p, q),
+        }),
         (Some(_), None) => Ordering::Less,
         (None, Some(_)) => Ordering::Greater,
         (None, None) => a.cmp(b),
     }
 }
 
-/// The flows of a source in a checkout: one folder per id, one file per version. A missing
-/// folder lists nothing.
-pub fn list_flows(source: &str, checkout: &Path) -> io::Result<Vec<FlowEntry>> {
-    let Some(dir) = flows_dir(source, checkout) else {
-        return Ok(vec![]);
-    };
-    if !dir.is_dir() {
-        return Ok(vec![]);
-    }
-    // A flows folder that links outside the checkout lists nothing.
-    if let (Ok(root), Ok(real)) = (fs::canonicalize(checkout), fs::canonicalize(&dir)) {
-        if !real.starts_with(&root) {
-            return Ok(vec![]);
-        }
-    }
-    let mut flows = vec![];
-    for entry in fs::read_dir(&dir)? {
-        let entry = entry?;
-        if !entry.file_type()?.is_dir() {
-            continue;
-        }
-        let Some(id) = entry.file_name().to_str().map(str::to_owned) else {
-            continue;
+/// Word by word: numbers by value and before text, and the shorter first when it starts the other.
+fn compare_pre(a: &str, b: &str) -> Ordering {
+    let (mut xs, mut ys) = (a.split('.'), b.split('.'));
+    loop {
+        let order = match (xs.next(), ys.next()) {
+            (None, None) => return Ordering::Equal,
+            (None, _) => Ordering::Less,
+            (_, None) => Ordering::Greater,
+            (Some(x), Some(y)) => match (number(x), number(y)) {
+                (Some(x), Some(y)) => x.cmp(&y),
+                (Some(_), None) => Ordering::Less,
+                (None, Some(_)) => Ordering::Greater,
+                (None, None) => x.cmp(y),
+            },
         };
-        let mut versions = vec![];
-        for file in fs::read_dir(entry.path())? {
-            let file = file?;
-            if !file.file_type()?.is_file() {
-                continue;
-            }
-            let Some(name) = file.file_name().to_str().map(str::to_owned) else {
-                continue;
-            };
-            let Some(version) = name.strip_suffix(".json") else {
-                continue;
-            };
-            if skipped(&name) {
-                continue;
-            }
-            versions.push(FlowVersionFile {
-                version: version.to_owned(),
-                path: file.path().to_string_lossy().into_owned(),
-            });
+        if order != Ordering::Equal {
+            return order;
         }
-        if versions.is_empty() {
-            continue;
-        }
-        versions.sort_by(|a, b| compare_versions(&a.version, &b.version));
-        flows.push(FlowEntry { id, versions });
     }
-    flows.sort_by(|a, b| a.id.cmp(&b.id));
-    Ok(flows)
 }
 
 /// A flow id or version may name one folder or file, nothing more.
-fn plain_segment(s: &str) -> bool {
+pub fn plain_segment(s: &str) -> bool {
     !s.is_empty()
         && s != "."
         && s != ".."
@@ -138,7 +102,11 @@ pub enum ErrorKind {
     Exists,
     /// The source's checkout is no longer the one the page means.
     CheckoutChanged,
-    /// The path leads outside the checkout (a symlink or junction).
+    /// The version is on the checkout's origin/main: it never changes.
+    Published,
+    /// Nobody can say whether the version is published, so it is not replaced unasked.
+    PublishedUnknown,
+    /// The path leads outside the checkout, or through a link (a symlink or junction).
     Outside,
     /// Any other file error.
     Io,
@@ -165,7 +133,7 @@ impl std::fmt::Display for HostError {
     }
 }
 
-fn io_error(e: io::Error, path: &Path) -> HostError {
+pub fn io_error(e: io::Error, path: &Path) -> HostError {
     let kind = if e.kind() == io::ErrorKind::NotFound {
         ErrorKind::Missing
     } else {
@@ -178,12 +146,13 @@ fn io_error(e: io::Error, path: &Path) -> HostError {
 fn marker(source: &str) -> Option<[&'static str; 2]> {
     match source {
         "desktop" => Some(["crates", "tamma-workflows"]),
+        "lite" => Some(["crates", "tamma-brain-core"]),
         _ => None,
     }
 }
 
-/// The checkout's root, canonical, when `folder` is a checkout of the source's repository: the
-/// root every read and write of the source's definitions stays inside.
+/// The root of a product checkout, canonical, when `folder` is one of the source's repository:
+/// nothing outside it is read.
 pub fn open_checkout(source: &str, folder: &Path) -> Result<PathBuf, HostError> {
     let Some(marker) = marker(source) else {
         return Err(HostError::new(
@@ -210,35 +179,6 @@ pub fn open_checkout(source: &str, folder: &Path) -> Result<PathBuf, HostError> 
     Ok(root)
 }
 
-/// Checks the id and version name one folder and one file.
-fn check_names(id: &str, version: &str) -> Result<(), HostError> {
-    if !plain_segment(id) {
-        return Err(HostError::new(
-            ErrorKind::Invalid,
-            format!("\"{id}\" is not a flow id"),
-        ));
-    }
-    if semver(version).is_none() {
-        return Err(HostError::new(
-            ErrorKind::Invalid,
-            format!("\"{version}\" is not a version (major.minor.patch)"),
-        ));
-    }
-    Ok(())
-}
-
-/// Where a flow version lives in a checkout (the file may not exist yet). Touches nothing.
-pub fn flow_path(source: &str, root: &Path, id: &str, version: &str) -> Result<PathBuf, HostError> {
-    let dir = flows_dir(source, root).ok_or_else(|| {
-        HostError::new(
-            ErrorKind::NotACheckout,
-            format!("the {source} source has no flows folder yet"),
-        )
-    })?;
-    check_names(id, version)?;
-    Ok(dir.join(id).join(format!("{version}.json")))
-}
-
 /// `path`, which exists, resolved through every symlink and junction; refused unless it is
 /// inside `root` (canonical).
 fn inside(root: &Path, path: &Path) -> Result<PathBuf, HostError> {
@@ -253,20 +193,27 @@ fn inside(root: &Path, path: &Path) -> Result<PathBuf, HostError> {
     }
 }
 
-/// The folder of a flow's versions ([`folder_inside`]).
-fn flow_folder(source: &str, root: &Path, id: &str, create: bool) -> Result<PathBuf, HostError> {
-    let flows = flows_dir(source, Path::new("")).ok_or_else(|| {
-        HostError::new(
-            ErrorKind::NotACheckout,
-            format!("the {source} source has no flows folder yet"),
-        )
-    })?;
-    folder_inside(root, &flows.join(id), create)
+/// [`inside`], and reached through no link, not even one to another place in the checkout: git
+/// knows a file by its real path only, so a published one would pass for new. `root` is canonical
+/// and `path` is made from it. A name in another case than the folder has is refused too.
+pub fn no_link(root: &Path, path: &Path) -> Result<PathBuf, HostError> {
+    let real = inside(root, path)?;
+    if real == path {
+        return Ok(real);
+    }
+    Err(HostError::new(
+        ErrorKind::Outside,
+        format!(
+            "{} is a link, or is named {} in the checkout",
+            path.display(),
+            real.display()
+        ),
+    ))
 }
 
-/// A folder under the root, walked down one folder at a time: each one must resolve inside the
-/// root, and a missing one is created (inside it) when `create`.
-fn folder_inside(root: &Path, folder: &Path, create: bool) -> Result<PathBuf, HostError> {
+/// A folder under the root, walked down one folder at a time through no link ([`no_link`]). A
+/// missing one is created when `create`.
+pub fn folder_inside(root: &Path, folder: &Path, create: bool) -> Result<PathBuf, HostError> {
     let mut dir = root.to_path_buf();
     for seg in folder {
         let next = dir.join(seg);
@@ -277,7 +224,7 @@ fn folder_inside(root: &Path, folder: &Path, create: bool) -> Result<PathBuf, Ho
             }
             Err(e) => return Err(io_error(e, &next)),
         }
-        dir = inside(root, &next)?;
+        dir = no_link(root, &next)?;
         if !dir.is_dir() {
             return Err(HostError::new(
                 ErrorKind::Io,
@@ -288,26 +235,88 @@ fn folder_inside(root: &Path, folder: &Path, create: bool) -> Result<PathBuf, Ho
     Ok(dir)
 }
 
-/// A flow version's text, exactly as stored.
-pub fn read_flow(source: &str, root: &Path, id: &str, version: &str) -> Result<String, HostError> {
-    check_names(id, version)?;
-    let root = fs::canonicalize(root).map_err(|e| io_error(e, root))?;
-    let file = flow_folder(source, &root, id, false)?.join(format!("{version}.json"));
-    fs::symlink_metadata(&file).map_err(|e| io_error(e, &file))?;
-    let real = inside(&root, &file)?;
-    fs::read_to_string(&real).map_err(|e| io_error(e, &file))
+/// A definition's text, exactly as stored. `file` is relative to the root (canonical).
+pub fn read_file(root: &Path, file: &Path) -> Result<String, HostError> {
+    let (dir, name) = split(file)?;
+    let path = folder_inside(root, dir, false)?.join(name);
+    fs::symlink_metadata(&path).map_err(|e| io_error(e, &path))?;
+    read_small(&no_link(root, &path)?, &path)
 }
 
-/// The contract files a source publishes in its flows folder: its definition schemas and its
-/// action catalog. The page cannot ask for any other name.
-fn contract_files(source: &str) -> &'static [&'static str] {
+/// A relative path as its folder and its file's name.
+fn split(file: &Path) -> Result<(&Path, &std::ffi::OsStr), HostError> {
+    file.parent().zip(file.file_name()).ok_or_else(|| {
+        HostError::new(
+            ErrorKind::Invalid,
+            format!("{} names no file", file.display()),
+        )
+    })
+}
+
+/// Where Lite's checkout keeps the manifest of each gateway it released: `<version>.json`.
+const LITE_RELEASES: [&str; 3] = ["deploy", "lite", "releases"];
+
+/// The most release manifests read.
+const MOST_RELEASES: usize = 1000;
+
+/// The contract files of a source in its product checkout, by the name the page knows each by:
+/// its definition schemas, its action catalog, and what says which engine a release has. The page
+/// cannot ask for any other.
+fn contract_files(source: &str, root: &Path) -> Result<Vec<(String, PathBuf)>, HostError> {
+    let at = |path: &str| (path.to_owned(), path.split('/').collect::<PathBuf>());
     match source {
-        "desktop" => &[
+        "desktop" => Ok([
             "shared-flow.schema.json",
             "flow-definition.v2.schema.json",
             "flow-catalog.v1.json",
-        ],
-        _ => &[],
+        ]
+        .map(|name| {
+            (
+                name.to_owned(),
+                at("crates/tamma-workflows/flows").1.join(name),
+            )
+        })
+        .into()),
+        "lite" => {
+            let mut files = vec![
+                at("schemas/flows/v1/lite-pack.schema.json"),
+                at("schemas/flows/v1/lite-catalog.json"),
+                at("crates/tamma-brain-core/Cargo.toml"),
+                at("Cargo.toml"),
+            ];
+            let releases: PathBuf = LITE_RELEASES.iter().collect();
+            let dir = match folder_inside(root, &releases, false) {
+                Ok(dir) => dir,
+                Err(e) if e.kind == ErrorKind::Missing => return Ok(files),
+                Err(e) => return Err(e),
+            };
+            let mut names = vec![];
+            for entry in fs::read_dir(&dir).map_err(|e| io_error(e, &dir))? {
+                let name = entry.map_err(|e| io_error(e, &dir))?.file_name();
+                names.extend(
+                    name.to_str()
+                        .filter(|n| n.ends_with(".json"))
+                        .map(str::to_owned),
+                );
+            }
+            if names.len() > MOST_RELEASES {
+                return Err(HostError::new(
+                    ErrorKind::Io,
+                    format!("{} has more than {MOST_RELEASES} manifests", dir.display()),
+                ));
+            }
+            names.sort();
+            files.extend(
+                names
+                    .into_iter()
+                    .map(|n| (format!("{}/{n}", LITE_RELEASES.join("/")), releases.join(n))),
+            );
+            Ok(files)
+        }
+        _ => Err(HostError::new(
+            ErrorKind::NotACheckout,
+            format!("the {source} source has no contract files yet"),
+        )),
     }
 }
 
@@ -321,27 +330,18 @@ pub enum ContractFile {
     Unreadable { name: String, message: String },
 }
 
-/// The source's contract files, read-only, confined to the checkout as [`read_flow`] is.
+/// The source's contract files, read-only, and only from inside the checkout.
 pub fn read_contract(source: &str, root: &Path) -> Result<Vec<ContractFile>, HostError> {
-    let flows = flows_dir(source, Path::new("")).ok_or_else(|| {
-        HostError::new(
-            ErrorKind::NotACheckout,
-            format!("the {source} source has no flows folder yet"),
-        )
-    })?;
     let root = fs::canonicalize(root).map_err(|e| io_error(e, root))?;
-    Ok(contract_files(source)
-        .iter()
-        .map(|&name| {
-            let name = name.to_owned();
-            match read_if_there(&root, &flows.join(&name)) {
-                Ok(Some(text)) => ContractFile::Present { name, text },
-                Ok(None) => ContractFile::Missing { name },
-                Err(e) => ContractFile::Unreadable {
-                    name,
-                    message: e.message,
-                },
-            }
+    Ok(contract_files(source, &root)?
+        .into_iter()
+        .map(|(name, path)| match read_if_there(&root, &path) {
+            Ok(Some(text)) => ContractFile::Present { name, text },
+            Ok(None) => ContractFile::Missing { name },
+            Err(e) => ContractFile::Unreadable {
+                name,
+                message: e.message,
+            },
         })
         .collect())
 }
@@ -361,12 +361,12 @@ fn read_if_there(root: &Path, path: &Path) -> Result<Option<String>, HostError> 
     read_small(&at, path).map(Some)
 }
 
-/// The most a contract file may hold. Desktop's are a few kilobytes.
-const CONTRACT_LIMIT: u64 = 4 * 1024 * 1024;
+/// The most a file read here may hold, and a definition written: what a flow store takes.
+pub const LIMIT: u64 = 4 * 1024 * 1024;
 
-/// The text of a regular file of at most [`CONTRACT_LIMIT`]. Anything else (a folder, a pipe, a
+/// The text of a regular file of at most [`LIMIT`]. Anything else (a folder, a pipe, a
 /// device) is refused before it is opened: opening or reading one may never end.
-fn read_small(file: &Path, name: &Path) -> Result<String, HostError> {
+pub fn read_small(file: &Path, name: &Path) -> Result<String, HostError> {
     use std::io::Read;
     let refuse = |why: &str| HostError::new(ErrorKind::Io, format!("{} {why}", name.display()));
     if !fs::metadata(file).map_err(|e| io_error(e, file))?.is_file() {
@@ -374,9 +374,9 @@ fn read_small(file: &Path, name: &Path) -> Result<String, HostError> {
     }
     let mut bytes = vec![];
     fs::File::open(file)
-        .and_then(|f| f.take(CONTRACT_LIMIT + 1).read_to_end(&mut bytes))
+        .and_then(|f| f.take(LIMIT + 1).read_to_end(&mut bytes))
         .map_err(|e| io_error(e, file))?;
-    if bytes.len() as u64 > CONTRACT_LIMIT {
+    if bytes.len() as u64 > LIMIT {
         return Err(refuse("is larger than 4 MiB"));
     }
     String::from_utf8(bytes).map_err(|_| refuse("is not UTF-8 text"))
@@ -388,23 +388,32 @@ fn read_small(file: &Path, name: &Path) -> Result<String, HostError> {
 pub enum WriteMode {
     /// A new file: refused when one exists.
     Create,
-    /// The file, replaced whole (written aside, then renamed over it), or created.
+    /// The file, replaced whole (written aside, then renamed over it), or created. Refused when
+    /// it is published, or when nobody can say.
     Replace,
+    /// The same, when nobody can say whether it is published and the owner, told so, goes ahead.
+    ReplaceUnchecked,
 }
 
-/// Writes a flow version's text, byte for byte, inside the checkout. Returns its path.
-pub fn write_flow(
-    source: &str,
+/// Writes a definition's text, byte for byte, making its folders. `relative` is the file from the
+/// root (canonical). `last` is asked just before the file is made or replaced, and its refusal
+/// leaves everything as it was. Returns the file's path.
+pub fn write_file(
     root: &Path,
-    id: &str,
-    version: &str,
+    relative: &Path,
     text: &str,
     mode: WriteMode,
+    last: &dyn Fn() -> Result<(), HostError>,
 ) -> Result<PathBuf, HostError> {
-    check_names(id, version)?;
-    let root = fs::canonicalize(root).map_err(|e| io_error(e, root))?;
-    let dir = flow_folder(source, &root, id, true)?;
-    let file = dir.join(format!("{version}.json"));
+    let (dir, name) = split(relative)?;
+    if text.len() as u64 > LIMIT {
+        return Err(HostError::new(
+            ErrorKind::Invalid,
+            format!("{} would be larger than 4 MiB", relative.display()),
+        ));
+    }
+    let dir = folder_inside(root, dir, true)?;
+    let file = dir.join(name);
     match fs::symlink_metadata(&file) {
         Ok(_) if mode == WriteMode::Create => {
             return Err(HostError::new(
@@ -413,8 +422,8 @@ pub fn write_flow(
             ));
         }
         Ok(meta) => {
-            inside(&root, &file)?;
-            if !meta.is_file() && !meta.file_type().is_symlink() {
+            no_link(root, &file)?;
+            if !meta.is_file() {
                 return Err(HostError::new(
                     ErrorKind::Io,
                     format!("{} is not a file", file.display()),
@@ -425,24 +434,29 @@ pub fn write_flow(
         Err(e) => return Err(io_error(e, &file)),
     }
     match mode {
-        WriteMode::Create => write_new(&file, text).map_err(|e| {
-            if e.kind() == io::ErrorKind::AlreadyExists {
-                HostError::new(
-                    ErrorKind::Exists,
-                    format!("{} already exists", file.display()),
-                )
-            } else {
-                io_error(e, &file)
-            }
-        })?,
-        WriteMode::Replace => {
-            let temp = dir.join(format!(".{version}.json.{}.tmp", std::process::id()));
+        WriteMode::Create => {
+            last()?;
+            write_new(&file, text).map_err(|e| {
+                if e.kind() == io::ErrorKind::AlreadyExists {
+                    HostError::new(
+                        ErrorKind::Exists,
+                        format!("{} already exists", file.display()),
+                    )
+                } else {
+                    io_error(e, &file)
+                }
+            })?;
+        }
+        WriteMode::Replace | WriteMode::ReplaceUnchecked => {
+            let name = name.to_string_lossy();
+            let temp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
             let _ = fs::remove_file(&temp);
             write_new(&temp, text)
-                .and_then(|()| fs::rename(&temp, &file))
-                .map_err(|e| {
+                .map_err(|e| io_error(e, &file))
+                .and_then(|()| last())
+                .and_then(|()| fs::rename(&temp, &file).map_err(|e| io_error(e, &file)))
+                .inspect_err(|_| {
                     let _ = fs::remove_file(&temp);
-                    io_error(e, &file)
                 })?;
         }
     }
@@ -491,6 +505,7 @@ pub fn write_export(path: &Path, text: &str) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::place::{self, Place};
     use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 
     static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -518,10 +533,34 @@ mod tests {
         fs::write(path, text).unwrap();
     }
 
+    /// Desktop's old folder, in a checkout that git does not know: these tests are about files.
+    fn place(source: &str, root: &Path) -> Result<Place, HostError> {
+        place::of(source, None, Some(root))
+    }
+
+    fn read_flow(source: &str, root: &Path, id: &str, version: &str) -> Result<String, HostError> {
+        place(source, root)?.read(id, version)
+    }
+
+    fn write_flow(
+        source: &str,
+        root: &Path,
+        id: &str,
+        version: &str,
+        text: &str,
+        mode: WriteMode,
+    ) -> Result<PathBuf, HostError> {
+        Ok(PathBuf::from(
+            place(source, root)?
+                .write(id, version, text, mode, None)?
+                .path,
+        ))
+    }
+
     #[test]
     fn lists_desktop_flows_by_id_with_versions_in_order() {
         let t = TempDir::new();
-        let flows = flows_dir("desktop", &t.0).unwrap();
+        let flows = flows_of(&t.0);
         put(&flows.join("project.a").join("1.10.0.json"), "{}");
         put(&flows.join("project.a").join("1.2.0.json"), "{}");
         put(&flows.join("project.a").join("1.0.0.json"), "{}");
@@ -532,7 +571,7 @@ mod tests {
         put(&flows.join("shared.schema.json"), "{}");
         fs::create_dir_all(flows.join("project.empty")).unwrap();
 
-        let list = list_flows("desktop", &t.0).unwrap();
+        let list = place("desktop", &t.0).unwrap().list().unwrap().flows;
         let ids: Vec<_> = list.iter().map(|f| f.id.as_str()).collect();
         assert_eq!(ids, ["project.a", "project.b"]);
         let versions: Vec<_> = list[0]
@@ -542,34 +581,17 @@ mod tests {
             .collect();
         assert_eq!(versions, ["1.0.0", "1.2.0", "1.10.0"]);
         assert_eq!(
-            PathBuf::from(&list[1].versions[0].path),
-            flows.join("project.b").join("2.0.0.json")
+            list[1].versions[0].file,
+            "crates/tamma-workflows/flows/project.b/2.0.0.json"
         );
     }
 
     #[test]
-    fn lists_nothing_without_a_flows_folder_or_for_other_sources() {
+    fn lists_nothing_without_a_flows_folder() {
         let t = TempDir::new();
-        assert!(list_flows("desktop", &t.0).unwrap().is_empty());
-        assert!(list_flows("lite", &t.0).unwrap().is_empty());
-    }
-
-    #[test]
-    fn names_a_flow_version_file_and_refuses_paths_in_ids() {
-        let t = TempDir::new();
-        let p = flow_path("desktop", &t.0, "project.x", "1.0.0").unwrap();
-        assert_eq!(
-            p,
-            t.0.join("crates")
-                .join("tamma-workflows")
-                .join("flows")
-                .join("project.x")
-                .join("1.0.0.json")
-        );
-        assert!(flow_path("desktop", &t.0, "../etc", "1.0.0").is_err());
-        assert!(flow_path("desktop", &t.0, "a/b", "1.0.0").is_err());
-        assert!(flow_path("desktop", &t.0, "project.x", "1.0").is_err());
-        assert!(flow_path("brain", &t.0, "project.x", "1.0.0").is_err());
+        let list = place("desktop", &t.0).unwrap().list().unwrap();
+        assert!(list.flows.is_empty());
+        assert!(place("brain", &t.0).is_err());
     }
 
     /// A checkout: the folder with the Desktop workflows crate in it.
@@ -580,7 +602,7 @@ mod tests {
     }
 
     fn flows_of(root: &Path) -> PathBuf {
-        flows_dir("desktop", root).unwrap()
+        root.join("crates").join("tamma-workflows").join("flows")
     }
 
     #[test]
@@ -594,7 +616,7 @@ mod tests {
         let e = open_checkout("desktop", &t.0.join("nowhere")).unwrap_err();
         assert_eq!(e.kind, ErrorKind::NotACheckout);
         assert_eq!(
-            open_checkout("lite", &root).unwrap_err().kind,
+            open_checkout("brain", &root).unwrap_err().kind,
             ErrorKind::NotACheckout
         );
     }
@@ -621,7 +643,7 @@ mod tests {
             "project.x",
             "1.0.0",
             "{}\n",
-            WriteMode::Replace,
+            WriteMode::ReplaceUnchecked,
         )
         .unwrap();
         assert_eq!(fs::read_to_string(&p).unwrap(), "{}\n");
@@ -741,8 +763,36 @@ mod tests {
             }
         );
         assert_eq!(
-            read_contract("lite", &root).unwrap_err().kind,
+            read_contract("brain", &root).unwrap_err().kind,
             ErrorKind::NotACheckout
+        );
+    }
+
+    #[test]
+    fn reads_lites_contract_with_each_release_there_is() {
+        let t = TempDir::new();
+        let root = fs::canonicalize(&t.0).unwrap();
+        let names = || -> Vec<String> {
+            let json = serde_json::to_value(read_contract("lite", &root).unwrap()).unwrap();
+            let say = |f: &serde_json::Value| format!("{} {}", f["state"], f["name"]);
+            let files = json.as_array().unwrap();
+            files.iter().map(|f| say(f).replace('"', "")).collect()
+        };
+        assert_eq!(names()[0], "missing schemas/flows/v1/lite-pack.schema.json");
+        assert_eq!(names().len(), 4);
+        let releases = root.join("deploy").join("lite").join("releases");
+        put(&releases.join("0.2.0.json"), "{}");
+        put(&releases.join("0.1.0.json"), "{}");
+        put(&releases.join("README.md"), "x");
+        put(&root.join("Cargo.toml"), "x");
+        assert_eq!(
+            names()[2..],
+            [
+                "missing crates/tamma-brain-core/Cargo.toml",
+                "present Cargo.toml",
+                "present deploy/lite/releases/0.1.0.json",
+                "present deploy/lite/releases/0.2.0.json"
+            ]
         );
     }
 
@@ -772,7 +822,7 @@ mod tests {
         let t = TempDir::new();
         let root = open_checkout("desktop", &checkout(&t)).unwrap();
         fs::create_dir_all(flows_of(&root).join("shared-flow.schema.json")).unwrap();
-        let limit = usize::try_from(CONTRACT_LIMIT).unwrap();
+        let limit = usize::try_from(LIMIT).unwrap();
         put(
             &flows_of(&root).join("flow-definition.v2.schema.json"),
             &" ".repeat(limit),
@@ -905,7 +955,7 @@ mod tests {
             "project.y",
             "1.0.0",
             "{}",
-            WriteMode::Replace,
+            WriteMode::ReplaceUnchecked,
         )
         .unwrap_err();
         assert_eq!(e.kind, ErrorKind::Outside);
@@ -964,5 +1014,8 @@ mod tests {
         assert_eq!(compare_versions("1.2.0", "1.10.0"), Ordering::Less);
         assert_eq!(compare_versions("2.0.0", "1.99.99"), Ordering::Greater);
         assert_eq!(compare_versions("1.0.0", "draft"), Ordering::Less);
+        for no in ["1.0", "1.0.0.0", "01.0.0", "+1.0.0", "1.0.x", "", "1..0"] {
+            assert_eq!(semver(no), None, "{no}");
+        }
     }
 }

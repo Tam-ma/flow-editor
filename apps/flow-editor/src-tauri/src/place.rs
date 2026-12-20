@@ -1,0 +1,731 @@
+//! Where a source's flows are: its folders in the flows checkout, or its old one in a product's.
+//! Every read and write of a definition goes through here, and stays in those folders.
+
+use crate::flows::{self, ErrorKind, HostError, WriteMode};
+use crate::layout::{is_flow_id, Layout};
+use crate::{legacy, published};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeSet, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// The folders of the flows checkout a source's flows are in. The first takes a new flow, when
+/// the page names none.
+fn folders_of(source: &str) -> &'static [&'static str] {
+    match source {
+        "desktop" => &["local", "shared"],
+        "lite" => &["lite"],
+        "brain" => &["brain"],
+        _ => &[],
+    }
+}
+
+/// The folder whose ids no other folder uses: any flow may call one of its flows.
+const SHARED: &str = "shared";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Kind {
+    /// The flows checkout.
+    Flows,
+    /// The folder in the product's own checkout ([`legacy`]).
+    Old,
+}
+
+/// The folder of one kind of flow: `<path>/<id>/<version>.json`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Folder {
+    /// Its name in `flows.json`; none for an old folder.
+    name: Option<&'static str>,
+    path: PathBuf,
+}
+
+/// Where a source's flows are.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Place {
+    source: String,
+    /// The checkout, canonical: nothing outside it is read or written.
+    pub root: PathBuf,
+    pub kind: Kind,
+    folders: Vec<Folder>,
+    /// The flows checkout's other folders, whose ids a new flow must not take.
+    others: Vec<Folder>,
+}
+
+/// One version of a flow.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FlowVersionFile {
+    pub version: String,
+    pub path: String,
+    /// The path from the checkout's root, with `/`.
+    pub file: String,
+    /// On the checkout's origin/main, whatever text it has there; none when that is unknown.
+    pub published: Option<bool>,
+}
+
+/// A flow with every version kept, oldest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FlowEntry {
+    pub id: String,
+    /// The folder of `flows.json` it is in; none in an old folder.
+    pub folder: Option<String>,
+    pub versions: Vec<FlowVersionFile>,
+    /// Versions on origin/main that the checkout does not have; when it has none, all of them.
+    pub ahead: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PlaceInfo {
+    /// The root, as a write names it.
+    pub checkout: String,
+    pub kind: Kind,
+    /// The folders the flows are in, from the root, with `/`. The first takes a new flow.
+    pub folders: Vec<String>,
+    /// Their names in `flows.json`, in the same order; none for an old folder.
+    pub names: Vec<String>,
+}
+
+/// Whether it is known what is published, and if not, why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Published {
+    pub known: bool,
+    pub why: Option<String>,
+    /// The commit that says what is published; its texts are read there.
+    pub revision: Option<String>,
+}
+
+/// The file a flow was opened from, or that a new one was to be made as: what the page may write.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Opened {
+    /// The checkout's root, as [`PlaceInfo`] names it.
+    pub checkout: String,
+    pub id: String,
+    pub version: String,
+    /// The path from the root, as [`FlowVersionFile`] has it.
+    pub file: String,
+}
+
+/// What is on origin/main.
+struct OnMain {
+    revision: String,
+    files: HashSet<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Listing {
+    pub place: PlaceInfo,
+    pub published: Published,
+    pub flows: Vec<FlowEntry>,
+    /// What is wrong with the checkout itself.
+    pub problems: Vec<String>,
+}
+
+/// Where `source`'s flows are, given the flows checkout and the source's product checkout: the
+/// flows checkout, unless it has none for this source yet and the old folder does.
+pub fn of(source: &str, flows: Option<&Path>, product: Option<&Path>) -> Result<Place, HostError> {
+    let old = |root: &Path| -> Result<Option<Place>, HostError> {
+        let Some(path) = legacy::folder(source) else {
+            return Ok(None);
+        };
+        Ok(Some(Place {
+            source: source.to_owned(),
+            root: fs::canonicalize(root).map_err(|e| flows::io_error(e, root))?,
+            kind: Kind::Old,
+            folders: vec![Folder { name: None, path }],
+            others: vec![],
+        }))
+    };
+    let old = || product.map(old).transpose().map(Option::flatten);
+    let Some(flows) = flows else {
+        return old()?.ok_or_else(|| {
+            HostError::new(ErrorKind::NotACheckout, "choose the flows checkout first")
+        });
+    };
+    let place = in_flows(source, &Layout::open(flows)?);
+    if place.scan()?.is_empty() {
+        if let Some(old) = old()? {
+            if !old.scan()?.is_empty() {
+                return Ok(old);
+            }
+        }
+    }
+    Ok(place)
+}
+
+fn in_flows(source: &str, layout: &Layout) -> Place {
+    let folder = |(name, path): (&'static str, &Path)| Folder {
+        name: Some(name),
+        path: path.to_owned(),
+    };
+    let mine = folders_of(source);
+    Place {
+        source: source.to_owned(),
+        root: layout.root.clone(),
+        kind: Kind::Flows,
+        folders: mine
+            .iter()
+            .filter_map(|n| layout.folder(n))
+            .map(folder)
+            .collect(),
+        others: layout
+            .folders()
+            .filter(|(n, _)| !mine.contains(n))
+            .map(folder)
+            .collect(),
+    }
+}
+
+/// A flow found in a folder: its version files, as version and file name.
+struct Found {
+    id: String,
+    folder: usize,
+    versions: Vec<(String, String)>,
+    /// Files named as versions that are none.
+    odd: Vec<String>,
+}
+
+fn invalid(message: String) -> HostError {
+    HostError::new(ErrorKind::Invalid, message)
+}
+
+impl Place {
+    /// Every flow of the folders, by id and then folder. A folder that is not there has none.
+    fn scan(&self) -> Result<Vec<Found>, HostError> {
+        let mut out = vec![];
+        for (folder, f) in self.folders.iter().enumerate() {
+            let dir = match flows::folder_inside(&self.root, &f.path, false) {
+                Ok(dir) => dir,
+                Err(e) if e.kind == ErrorKind::Missing => continue,
+                Err(e) => return Err(e),
+            };
+            let io = |e| flows::io_error(e, &dir);
+            for entry in fs::read_dir(&dir).map_err(io)? {
+                let entry = entry.map_err(io)?;
+                // Not a link either: those are not followed.
+                if !entry.file_type().map_err(io)?.is_dir() {
+                    continue;
+                }
+                let Some(id) = entry.file_name().to_str().map(str::to_owned) else {
+                    continue;
+                };
+                if self.kind == Kind::Flows && !is_flow_id(&id) {
+                    continue;
+                }
+                let (versions, odd) = self.versions_in(&entry.path())?;
+                if !versions.is_empty() || !odd.is_empty() {
+                    out.push(Found {
+                        id,
+                        folder,
+                        versions,
+                        odd,
+                    });
+                }
+            }
+        }
+        out.sort_by(|a, b| a.id.cmp(&b.id).then(a.folder.cmp(&b.folder)));
+        Ok(out)
+    }
+
+    /// The version files of a flow's folder, and those whose version is none.
+    #[allow(clippy::type_complexity)]
+    fn versions_in(&self, dir: &Path) -> Result<(Vec<(String, String)>, Vec<String>), HostError> {
+        let io = |e| flows::io_error(e, dir);
+        let (mut out, mut odd) = (vec![], vec![]);
+        for file in fs::read_dir(dir).map_err(io)? {
+            let file = file.map_err(io)?;
+            if !file.file_type().map_err(io)?.is_file() {
+                continue;
+            }
+            let Some(name) = file.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            let path = file.path();
+            match self.version_of(&name, &|| flows::read_small(&path, &path).ok()) {
+                Some(v) if self.is_version(&v) => out.push((v, name)),
+                Some(_) if self.kind == Kind::Old => odd.push(name),
+                _ => {}
+            }
+        }
+        out.sort_by(|a, b| flows::compare_versions(&a.0, &b.0));
+        odd.sort();
+        Ok((out, odd))
+    }
+
+    /// The version a file of a flow's folder holds, by its name, or else by its text.
+    fn version_of(&self, name: &str, read: &dyn Fn() -> Option<String>) -> Option<String> {
+        match self.kind {
+            Kind::Old => legacy::version_of(&self.source, name, read),
+            Kind::Flows => name.strip_suffix(".json").map(str::to_owned),
+        }
+    }
+
+    fn is_version(&self, version: &str) -> bool {
+        match self.kind {
+            Kind::Old => legacy::is_version(&self.source, version),
+            Kind::Flows => flows::semver(version).is_some(),
+        }
+    }
+
+    fn is_id(&self, id: &str) -> bool {
+        match self.kind {
+            Kind::Flows => is_flow_id(id),
+            Kind::Old => flows::plain_segment(id),
+        }
+    }
+
+    fn file_name(&self, dir: &Path, version: &str) -> String {
+        if self.kind == Kind::Old {
+            return legacy::file_name(&self.source, dir, version);
+        }
+        format!("{version}.json")
+    }
+
+    /// What is on the checkout's origin/main, or why that is unknown.
+    fn on_main(&self) -> Result<OnMain, String> {
+        let folders: Vec<&Path> = self.folders.iter().map(|f| f.path.as_path()).collect();
+        let revision = published::revision(&self.root)?;
+        let files = published::files(&self.root, &revision, &folders)?;
+        Ok(OnMain { revision, files })
+    }
+
+    /// The published versions of the flow in `dir`, each with its file.
+    fn published_in(&self, main: &OnMain, dir: &Path) -> Vec<(String, String)> {
+        let prefix = format!("{}/", published::slashed(dir));
+        main.files
+            .iter()
+            .filter_map(|file| {
+                let name = file.strip_prefix(&prefix).filter(|n| !n.contains('/'))?;
+                let read = || published::text(&self.root, &main.revision, file).ok();
+                Some((self.version_of(name, &read)?, file.clone()))
+            })
+            .filter(|(version, _)| self.is_version(version))
+            .collect()
+    }
+
+    fn has_published(&self, main: &OnMain, version: &str, file: &Path) -> bool {
+        let dir = file.parent().unwrap_or(file);
+        Self::is_published(
+            &self.published_in(main, dir),
+            version,
+            &published::slashed(file),
+        )
+    }
+
+    /// Whether a version is published: its file is, or another that holds it ([`legacy`]).
+    fn is_published(published: &[(String, String)], version: &str, file: &str) -> bool {
+        published.iter().any(|(v, f)| v == version || f == file)
+    }
+
+    pub fn list(&self) -> Result<Listing, HostError> {
+        let main = self.on_main();
+        let mut problems = vec![];
+        let mut entries: Vec<FlowEntry> = vec![];
+        for found in self.scan()? {
+            let folder = &self.folders[found.folder];
+            if entries.last().is_some_and(|e| e.id == found.id) {
+                problems.push(format!(
+                    "{} is in more than one folder; a shared flow's id is used nowhere else. The one \
+                     in {} is left out here",
+                    found.id,
+                    published::slashed(&folder.path),
+                ));
+                continue;
+            }
+            let dir = folder.path.join(&found.id);
+            problems.extend(found.odd.iter().map(|name| {
+                format!(
+                    "{} is left out: its name has no version this editor reads",
+                    published::slashed(&dir.join(name))
+                )
+            }));
+            if found.versions.is_empty() {
+                continue;
+            }
+            let on = main.as_ref().ok().map(|m| self.published_in(m, &dir));
+            let versions: Vec<FlowVersionFile> = found
+                .versions
+                .into_iter()
+                .map(|(version, name)| {
+                    let file = published::slashed(&dir.join(&name));
+                    FlowVersionFile {
+                        path: text(&self.root.join(&dir).join(&name)),
+                        published: on
+                            .as_ref()
+                            .map(|on| Self::is_published(on, &version, &file)),
+                        version,
+                        file,
+                    }
+                })
+                .collect();
+            let ahead = Self::ahead(on.unwrap_or_default(), &versions);
+            entries.push(FlowEntry {
+                id: found.id,
+                folder: folder.name.map(str::to_owned),
+                versions,
+                ahead,
+            });
+        }
+        if let Ok(main) = &main {
+            self.add_only_published(main, &mut entries);
+        }
+        Ok(Listing {
+            place: PlaceInfo {
+                checkout: text(&self.root),
+                kind: self.kind,
+                folders: self
+                    .folders
+                    .iter()
+                    .map(|f| published::slashed(&f.path))
+                    .collect(),
+                names: self
+                    .folders
+                    .iter()
+                    .filter_map(|f| f.name.map(str::to_owned))
+                    .collect(),
+            },
+            published: Published {
+                known: main.is_ok(),
+                revision: main.as_ref().ok().map(|m| m.revision.clone()),
+                why: main.err(),
+            },
+            flows: entries,
+            problems,
+        })
+    }
+
+    /// The published versions that are not among `here`, oldest first.
+    fn ahead(published: Vec<(String, String)>, here: &[FlowVersionFile]) -> Vec<String> {
+        let mut out: Vec<String> = published
+            .into_iter()
+            .map(|(version, _)| version)
+            .filter(|version| !here.iter().any(|v| v.version == *version))
+            .collect();
+        out.sort_by(|a, b| flows::compare_versions(a, b));
+        out
+    }
+
+    /// Adds the flows that are on origin/main and not in the checkout, with no version here.
+    fn add_only_published(&self, main: &OnMain, entries: &mut Vec<FlowEntry>) {
+        for folder in &self.folders {
+            let prefix = format!("{}/", published::slashed(&folder.path));
+            let ids: BTreeSet<&str> = main
+                .files
+                .iter()
+                .filter_map(|f| Some(f.strip_prefix(&prefix)?.split_once('/')?.0))
+                .filter(|id| self.is_id(id))
+                .collect();
+            for id in ids {
+                if entries.iter().any(|e| e.id == id) {
+                    continue;
+                }
+                let ahead = Self::ahead(self.published_in(main, &folder.path.join(id)), &[]);
+                if !ahead.is_empty() {
+                    entries.push(FlowEntry {
+                        id: id.to_owned(),
+                        folder: folder.name.map(str::to_owned),
+                        versions: vec![],
+                        ahead,
+                    });
+                }
+            }
+        }
+        entries.sort_by(|a, b| a.id.cmp(&b.id));
+    }
+
+    /// Checks the id and version name one folder and one file.
+    fn check_names(&self, id: &str, version: &str) -> Result<(), HostError> {
+        if !self.is_id(id) {
+            return Err(invalid(format!("\"{id}\" is not a flow id")));
+        }
+        if !self.is_version(version) {
+            return Err(invalid(format!(
+                "\"{version}\" is not a version (major.minor.patch)"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Whether the folder has something of this id, whatever it is.
+    fn has(&self, folder: &Folder, id: &str) -> bool {
+        fs::symlink_metadata(self.root.join(&folder.path).join(id)).is_ok()
+    }
+
+    /// The folder of a flow: the one it is in, or for a new flow the one asked for.
+    fn folder_for(&self, id: &str, asked: Option<&str>) -> Result<&Folder, HostError> {
+        let wanted = match asked {
+            Some(name) => Some(
+                self.folders
+                    .iter()
+                    .find(|f| f.name == Some(name))
+                    .ok_or_else(|| invalid(format!("{} flows are not in {name}", self.source)))?,
+            ),
+            None => None,
+        };
+        if let Some(there) = self.folders.iter().find(|f| self.has(f, id)) {
+            if wanted.is_some_and(|w| w != there) {
+                return Err(invalid(format!(
+                    "{id} is already a flow in {}: its versions stay there",
+                    published::slashed(&there.path)
+                )));
+            }
+            return Ok(there);
+        }
+        let folder = wanted.or(self.folders.first()).ok_or_else(|| {
+            HostError::new(
+                ErrorKind::Missing,
+                format!("flows.json names no folder for {} flows", self.source),
+            )
+        })?;
+        let clash = self
+            .others
+            .iter()
+            .filter(|o| folder.name == Some(SHARED) || o.name == Some(SHARED))
+            .find(|o| self.has(o, id));
+        match clash {
+            Some(o) => Err(invalid(format!(
+                "{id} is already a flow in {}, and a shared flow's id is used nowhere else",
+                published::slashed(&o.path)
+            ))),
+            None => Ok(folder),
+        }
+    }
+
+    /// Where a flow version is, or would be, from the root. Touches nothing.
+    fn file(&self, id: &str, version: &str, folder: Option<&str>) -> Result<PathBuf, HostError> {
+        self.check_names(id, version)?;
+        let dir = self.folder_for(id, folder)?.path.join(id);
+        let name = self.file_name(&self.root.join(&dir), version);
+        Ok(dir.join(name))
+    }
+
+    /// Where a flow version lives (the file may not exist yet).
+    pub fn path(
+        &self,
+        id: &str,
+        version: &str,
+        folder: Option<&str>,
+    ) -> Result<FlowVersionFile, HostError> {
+        let file = self.file(id, version, folder)?;
+        let slashed = published::slashed(&file);
+        let main = self.on_main().ok();
+        Ok(FlowVersionFile {
+            version: version.to_owned(),
+            path: text(&self.root.join(&file)),
+            published: main.map(|m| self.has_published(&m, version, &file)),
+            file: slashed,
+        })
+    }
+
+    /// A flow version's text, exactly as stored.
+    pub fn read(&self, id: &str, version: &str) -> Result<String, HostError> {
+        flows::read_file(&self.root, &self.file(id, version, None)?)
+    }
+
+    /// A published version's text at `revision`, the commit a listing named.
+    pub fn read_published(
+        &self,
+        id: &str,
+        version: &str,
+        revision: &str,
+    ) -> Result<String, HostError> {
+        self.check_names(id, version)?;
+        if !published::is_revision(revision) {
+            return Err(invalid(format!("\"{revision}\" is not a commit")));
+        }
+        let unknown = |why: String| {
+            HostError::new(
+                ErrorKind::PublishedUnknown,
+                format!("the published {id} {version} cannot be read: {why}"),
+            )
+        };
+        // In the folder the flow is in here, or else in the one it was published in.
+        let here = self.folders.iter().find(|f| self.has(f, id));
+        let dirs: Vec<PathBuf> = match here {
+            Some(f) => vec![f.path.join(id)],
+            None => self.folders.iter().map(|f| f.path.join(id)).collect(),
+        };
+        for dir in dirs {
+            let main = OnMain {
+                files: published::files(&self.root, revision, &[&dir]).map_err(unknown)?,
+                revision: revision.to_owned(),
+            };
+            let found = self.published_in(&main, &dir);
+            if let Some((_, file)) = found.iter().find(|(v, _)| v == version) {
+                return published::text(&self.root, revision, file).map_err(unknown);
+            }
+        }
+        Err(HostError::new(
+            ErrorKind::Missing,
+            format!("{id} {version} is not published"),
+        ))
+    }
+
+    /// Refuses when `opened` is in another checkout now, or is another file of it: `flows.json`
+    /// may have changed since. `folder` is the one a new flow was to be made in.
+    pub fn still_has(&self, opened: &Opened, folder: Option<&str>) -> Result<(), HostError> {
+        let changed = |message: String| HostError::new(ErrorKind::CheckoutChanged, message);
+        if text(&self.root) != opened.checkout {
+            return Err(changed(format!(
+                "the flows are now in {}, and this was opened from {}",
+                self.root.display(),
+                opened.checkout
+            )));
+        }
+        let now = self
+            .file(&opened.id, &opened.version, folder)
+            .map_err(|e| changed(e.message))?;
+        let now = published::slashed(&now);
+        if now != opened.file {
+            return Err(changed(format!(
+                "{} {} is now {now}, and this was opened as {}",
+                opened.id, opened.version, opened.file
+            )));
+        }
+        Ok(())
+    }
+
+    /// Refuses to write a version that is published. While it is unknown what is published, a
+    /// file is replaced only when the owner, told so, asks.
+    fn may_write(&self, main: &Result<OnMain, String>, w: &Writing) -> Result<(), HostError> {
+        let Writing { id, version, .. } = w;
+        match main {
+            Ok(m) if self.has_published(m, version, &w.file) => Err(HostError::new(
+                ErrorKind::Published,
+                format!("{id} {version} is published: it never changes. Make a new version"),
+            )),
+            Err(why) if w.mode == WriteMode::Replace => Err(HostError::new(
+                ErrorKind::PublishedUnknown,
+                format!("whether {id} {version} is published is unknown: {why}"),
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    /// Writes a flow version's text, byte for byte, when [`Self::may_write`] lets it. That is
+    /// asked again just before the file changes, for a fetch may have come in between.
+    pub fn write(
+        &self,
+        id: &str,
+        version: &str,
+        text: &str,
+        mode: WriteMode,
+        folder: Option<&str>,
+    ) -> Result<FlowVersionFile, HostError> {
+        self.write_while(id, version, text, mode, folder, &|| {})
+    }
+
+    /// `meanwhile` is for the tests: it runs between the first question and the last.
+    fn write_while(
+        &self,
+        id: &str,
+        version: &str,
+        text: &str,
+        mode: WriteMode,
+        folder: Option<&str>,
+        meanwhile: &dyn Fn(),
+    ) -> Result<FlowVersionFile, HostError> {
+        let w = Writing {
+            id,
+            version,
+            file: self.file(id, version, folder)?,
+            mode,
+        };
+        let first = self.on_main();
+        self.may_write(&first, &w)?;
+        let path = flows::write_file(&self.root, &w.file, text, mode, &|| {
+            meanwhile();
+            let now = published::revision(&self.root).ok();
+            if now.is_some() && now.as_ref() == first.as_ref().ok().map(|m| &m.revision) {
+                return Ok(());
+            }
+            self.may_write(&self.on_main(), &w)
+        })?;
+        Ok(FlowVersionFile {
+            version: version.to_owned(),
+            path: self::text(&path),
+            file: published::slashed(&w.file),
+            published: first.is_ok().then_some(false),
+        })
+    }
+}
+
+/// What is being written.
+struct Writing<'a> {
+    id: &'a str,
+    version: &'a str,
+    /// From the root.
+    file: PathBuf,
+    mode: WriteMode,
+}
+
+/// A path as the page knows it.
+fn text(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    /// origin/main moves after the question whether the version is published, and before the file
+    /// is replaced: the file stays, and so does nothing else.
+    #[test]
+    fn asks_again_just_before_it_replaces_a_file() {
+        let root = std::env::temp_dir().join(format!("flow-editor-recheck-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let dir = root.join("lite").join("sample-pack");
+        fs::create_dir_all(&dir).unwrap();
+        let root = fs::canonicalize(&root).unwrap();
+        let layout = r#"{"layout_version": 1, "sources": {"lite": {"path": "lite"}}}"#;
+        fs::write(root.join("flows.json"), layout).unwrap();
+        let file = dir.join("1.0.0.json");
+        let git = |args: &[&str]| {
+            let out = Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+                .args(["-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"])
+                .args(args)
+                .current_dir(root.to_string_lossy().trim_start_matches(r"\\?\"))
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&out.stderr);
+            assert!(out.status.success(), "git {args:?}: {said}");
+        };
+        let fetch = || git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        git(&["init", "-q"]);
+        git(&["add", "flows.json"]);
+        git(&["commit", "-q", "-m", "x"]);
+        fetch();
+        fs::write(&file, "theirs").unwrap();
+        git(&["add", "-A"]);
+        git(&["commit", "-q", "-m", "x"]);
+
+        let place = of("lite", Some(&root), None).unwrap();
+        let write = |version: &str, mode: WriteMode, meanwhile: &dyn Fn()| {
+            place.write_while("sample-pack", version, "mine", mode, None, meanwhile)
+        };
+        // Nothing came in between.
+        write("1.1.0", WriteMode::Create, &|| {}).unwrap();
+        let e = write("1.0.0", WriteMode::Replace, &fetch).unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Published, "{e}");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "theirs");
+        // Nor is a file left behind.
+        let names = || fs::read_dir(&dir).unwrap().count();
+        assert_eq!(names(), 2);
+
+        // The same for a file that is made.
+        git(&["add", "-A"]);
+        git(&["commit", "-q", "-m", "x"]);
+        fs::remove_file(dir.join("1.1.0.json")).unwrap();
+        let e = write("1.1.0", WriteMode::Create, &fetch).unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Published, "{e}");
+        assert_eq!(names(), 1);
+
+        // Or when git stops answering in between.
+        let gone = || git(&["update-ref", "-d", "refs/remotes/origin/main"]);
+        fs::write(dir.join("1.2.0.json"), "theirs").unwrap();
+        let e = write("1.2.0", WriteMode::Replace, &gone).unwrap_err();
+        assert_eq!(e.kind, ErrorKind::PublishedUnknown, "{e}");
+        let _ = fs::remove_dir_all(&root);
+    }
+}

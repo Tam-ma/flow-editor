@@ -40,6 +40,26 @@ export function bumpVersion(v: string, bump: Exclude<Bump, "none">): string | nu
   return next && parseVersion(next) ? next : null;
 }
 
+/**
+ * The smallest version a change of `newest` that needs `bump` may have, above every version in
+ * `taken`. A change that needs none still gets a patch: a version is written once.
+ */
+export function nextVersion(newest: string, bump: Bump, taken: readonly string[]): string | null {
+  const least = bumpVersion(newest, bump === "none" ? "patch" : bump);
+  const last = taken
+    .filter((v) => parseVersion(v))
+    .reduce<string | null>((m, v) => (m === null || compareVersions(v, m) > 0 ? v : m), null);
+  if (least === null || last === null || compareVersions(least, last) > 0) return least;
+  return bumpVersion(last, "patch");
+}
+
+/** Whether going from `from` to `to` is at least the bump `need`. */
+export function bumpsEnough(from: string, to: string, need: Bump): boolean {
+  if (need === "none") return true;
+  const least = bumpVersion(from, need);
+  return least !== null && parseVersion(to) !== null && compareVersions(to, least) >= 0;
+}
+
 /** Whether `range` can be read (and has no leading zeros). */
 export function validRange(range: string): boolean {
   if (typeof range !== "string" || /(^|[^\d])0\d/.test(range)) return false;

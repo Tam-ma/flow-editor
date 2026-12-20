@@ -9,6 +9,7 @@
  */
 
 import type { SourceEditor } from "./editor.ts";
+import type { Position } from "./locate.ts";
 
 /** Which repository a flow comes from. */
 export type SourceId = "desktop" | "lite" | "brain";
@@ -306,6 +307,12 @@ export interface SourceAdapter<Doc = unknown> {
    * shipped version (Lite follows tamma-brain's).
    */
   checkVersion?(doc: Doc, shipped: Doc, ctx: ValidationContext): Issue[];
+  /**
+   * Every issue of the file, once each, for a source whose file holds more than the flow this
+   * adapter is for (the other playbooks of a Lite pack): a save writes them all. Issues of
+   * another flow name no step of this one's, only their place.
+   */
+  validateWhole?(text: string, ctx: ValidationContext): (Issue & Partial<Position>)[];
   /** The smallest bump from `before` to `after` by the source's own rules, with the reasons. */
   requiredBump?(
     before: Doc,

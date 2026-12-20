@@ -1,5 +1,5 @@
 import type { EdgeKind } from "@flow-editor/core";
-import { type Box, NODE_HEIGHT, NODE_WIDTH } from "./layout.ts";
+import { type Box, LOOP_SIZE, NODE_HEIGHT, NODE_WIDTH, PORT_Y, type Point } from "./layout.ts";
 import { cutTo, textWidth } from "./measure.ts";
 
 // The graph's geometry, in the flow's own units unless it says "on screen". It is worked out
@@ -16,8 +16,6 @@ const TITLE_FONT = 13;
 const TITLE_FONT_MIN = 11.5;
 const SUB_FONT = 11.5;
 const SUB_FONT_MIN = 10.5;
-/** A port's dot, centred this far down from the step's top. */
-export const PORT_Y = NODE_HEIGHT + 8;
 const PORT_SIZE = 8;
 const PORT_GAP = 4;
 /** How far a step's port labels may reach past its sides, half the space between steps. */
@@ -282,4 +280,90 @@ export function placeLabels(
   };
   for (const r of routes) place(r);
   return placed;
+}
+
+/** The mark of a step's routes back to itself: beside it, level with its middle. */
+export function loopRect(step: Rect, zoom: number): Rect {
+  const size = Math.min(LOOP_SIZE, 16 / zoom);
+  const x = step.x + step.width + 4;
+  return { x, y: step.y + (step.height - size) / 2, width: size, height: size };
+}
+
+/**
+ * Where a label may stand along a route, the best first: in the gaps between rows that the route
+ * crosses or runs along, nearest to where it starts, then on its long lines.
+ */
+export function labelPlaces(
+  corners: readonly Point[],
+  rows: readonly Rect[],
+  zoom: number,
+): Point[] {
+  const gaps = [...new Map(rows.map((r) => [r.y, r.height]))].sort((a, b) => a[0] - b[0]);
+  const dot = 4 * Math.max(1, 1 / zoom);
+  // Between the ports above and the steps below.
+  const middles = gaps.flatMap(([y, height], i) => {
+    const next = gaps[i + 1];
+    return next ? [{ from: y + height, to: next[0], at: (y + PORT_Y + dot + next[0]) / 2 }] : [];
+  });
+  const out: Point[] = [];
+  corners.slice(1).forEach((b, i) => {
+    const a = corners[i]!;
+    if (a.y === b.y) {
+      const gap = middles.find((m) => a.y >= m.from && a.y <= m.to);
+      const y = gap?.at ?? a.y;
+      const width = b.x - a.x;
+      for (const part of [0.5, 0.25, 0.75, 1]) out.push({ x: a.x + width * part, y });
+    } else {
+      const [top, bottom] = [Math.min(a.y, b.y), Math.max(a.y, b.y)];
+      const crossed = middles.filter((m) => m.to >= top && m.from <= bottom);
+      for (const m of b.y > a.y ? crossed : crossed.reverse()) out.push({ x: a.x, y: m.at });
+    }
+  });
+  return out;
+}
+
+/**
+ * Places beside a box, between two sides, then in a row right below it: the room kept around a
+ * fitted flow is enough for that row. The nearest first.
+ */
+export function placesAround(box: Rect, left: number, right: number, zoom: number): Point[] {
+  const middle = box.x + box.width / 2;
+  const row = (y: number, from: number) => {
+    const out: Point[] = [];
+    for (let d = from; d < right - left; d += 8)
+      for (const x of new Set([middle + d, middle - d]))
+        if (x > left && x < right) out.push({ x, y });
+    return out;
+  };
+  const height = 16 * scaleFor(ROUTE_FONT, ROUTE_FONT_MIN, zoom);
+  return [
+    ...row(box.y + box.height / 2, box.width / 2),
+    ...row(box.y + box.height + 2 / zoom + height / 2, 0),
+  ];
+}
+
+/** How round a route's corners are. */
+const ROUND = 6;
+
+/** An SVG path along corners, rounded. */
+export function roundedPath(corners: readonly Point[]): string {
+  const [start, ...rest] = corners;
+  if (!start) return "";
+  let d = `M${start.x},${start.y}`;
+  let was = start;
+  rest.forEach((c, i) => {
+    const next = rest[i + 1];
+    if (!next) {
+      d += `L${c.x},${c.y}`;
+      return;
+    }
+    const toward = (p: Point) => {
+      const length = Math.hypot(p.x - c.x, p.y - c.y) || 1;
+      const r = Math.min(ROUND, length / 2) / length;
+      return `${c.x + (p.x - c.x) * r},${c.y + (p.y - c.y) * r}`;
+    };
+    d += `L${toward(was)}Q${c.x},${c.y} ${toward(next)}`;
+    was = c;
+  });
+  return d;
 }

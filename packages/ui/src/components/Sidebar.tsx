@@ -1,8 +1,10 @@
 import type { SourceId } from "@flow-editor/core";
-import { useState } from "react";
-import type { SourceDef } from "../sources.ts";
+import { Fragment, useState } from "react";
+import type { CheckoutOf, Listing, Settings } from "../host.ts";
+import type { FilePart, SourceDef } from "../sources.ts";
 import type { EditorStore } from "../store.ts";
 import { useEditorState } from "../useStore.ts";
+import { Checkouts } from "./Checkouts.tsx";
 import { KIND_INFO } from "./kinds.tsx";
 
 export interface FlowListItem {
@@ -12,26 +14,94 @@ export interface FlowListItem {
   versions: number;
   dirty: boolean;
   isNew: boolean;
+  /** Its newest version is not published yet. */
+  draft: boolean;
+  /** The folder it is listed under, when the source has several; empty otherwise. */
+  group: string;
+  /** The flows the file holds, when it holds several: a pack's playbooks. */
+  parts: FilePart[];
 }
 
-/** The middle of a long path, elided, so both ends stay readable. */
-function elide(path: string, max = 34): string {
-  if (path.length <= max) return path;
-  const keep = Math.floor((max - 1) / 2);
-  return `${path.slice(0, keep)}…${path.slice(path.length - keep)}`;
+/** A flow of a file: by its id, and by its place in the list it was picked from. */
+export interface PartAt {
+  id: string;
+  at: number;
+}
+
+const cap = (word: string) => `${word.charAt(0).toUpperCase()}${word.slice(1)}`;
+
+/** One flow of the list, or a pack with its playbooks under it. */
+function FlowRow(props: {
+  item: FlowListItem;
+  open: boolean;
+  openPart: number | null;
+  onOpen: (id: string, part?: PartAt) => void;
+}) {
+  const { item: x, open } = props;
+  const status = x.isNew ? "new" : x.draft ? "not published" : "";
+  return (
+    <li>
+      <button
+        type="button"
+        className={open && !x.parts.length ? "flow-item open" : "flow-item"}
+        onClick={() => props.onOpen(x.id)}
+        data-testid={`flow-${x.id}`}
+      >
+        <span className="flow-title">
+          {x.title || x.id}
+          {x.dirty ? (
+            <span className="dirty-dot" title="unsaved changes">
+              <span className="sr-only">unsaved</span>
+            </span>
+          ) : null}
+        </span>
+        <span className="flow-meta mono">
+          {x.title ? `${x.id} · ` : ""}v{x.latest}
+          {x.versions > 1 ? ` (+${x.versions - 1})` : ""}
+          {status ? ` · ${status}` : ""}
+        </span>
+      </button>
+      {x.parts.length ? (
+        <ul className="part-list" aria-label={`Playbooks of ${x.id}`}>
+          {x.parts.map((p, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: a playbook is known by its place
+            <li key={i}>
+              <button
+                type="button"
+                className={open && props.openPart === i ? "part-item open" : "part-item"}
+                aria-current={open && props.openPart === i ? "true" : undefined}
+                onClick={() => props.onOpen(x.id, { id: p.id, at: i })}
+                title={p.title}
+                data-testid={`part-${p.id}`}
+              >
+                <span className="part-title">{p.title || p.id}</span>
+                <span className="flow-meta mono">{p.id}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </li>
+  );
 }
 
 export function Sidebar(props: {
   sources: readonly SourceDef[];
   active: SourceId;
-  checkout: string | undefined;
+  settings: Settings | null;
+  listing: Listing | null;
   flows: FlowListItem[];
   openId: string | null;
+  openPart: number | null;
+  words: SourceDef["words"];
+  /** What is wrong with the checkout itself. */
+  problems: string[];
+  onSource: (id: SourceId) => void;
   loading: boolean;
   /** Nothing here can be used for now. */
   inert?: boolean;
-  onChangeCheckout: () => void;
-  onOpen: (id: string) => void;
+  onChangeCheckout: (what: CheckoutOf) => void;
+  onOpen: (id: string, part?: PartAt) => void;
   // biome-ignore lint/suspicious/noExplicitAny: any source's document
   store: EditorStore<any> | null;
   hidden?: boolean;
@@ -39,8 +109,13 @@ export function Sidebar(props: {
   const [filter, setFilter] = useState("");
   const f = filter.trim().toLowerCase();
   const shown = props.flows.filter(
-    (x) => !f || x.id.toLowerCase().includes(f) || x.title.toLowerCase().includes(f),
+    (x) =>
+      !f ||
+      [x.id, x.title, ...x.parts.flatMap((p) => [p.id, p.title])].some((t) =>
+        t.toLowerCase().includes(f),
+      ),
   );
+  const groups = [...new Set(shown.map((x) => x.group))].sort();
   const active = props.sources.find((s) => s.id === props.active);
   return (
     <nav
@@ -66,6 +141,8 @@ export function Sidebar(props: {
                 type="button"
                 className={s.id === props.active ? "source-button active" : "source-button"}
                 disabled={!s.available}
+                onClick={() => props.onSource(s.id)}
+                data-testid={`source-${s.id}`}
                 aria-current={s.id === props.active ? "true" : undefined}
                 title={s.available ? s.repo : `${s.displayName}: not yet (a later PR)`}
               >
@@ -82,24 +159,21 @@ export function Sidebar(props: {
           ))}
         </ul>
       </div>
-      <div className="side-section">
-        <h4>Checkout</h4>
-        <div className="checkout">
-          <span
-            className="checkout-path mono"
-            title={props.checkout ?? ""}
-            data-testid="checkout-path"
-          >
-            {props.checkout ? elide(props.checkout) : "No checkout chosen"}
-          </span>
-          <button type="button" onClick={props.onChangeCheckout} data-testid="change-checkout">
-            {props.checkout ? "Change…" : "Choose…"}
-          </button>
-        </div>
-        {active ? <div className="checkout-hint">{active.repo}</div> : null}
-      </div>
+      {active ? (
+        <Checkouts
+          source={active}
+          settings={props.settings}
+          listing={props.listing}
+          onChange={props.onChangeCheckout}
+        />
+      ) : null}
       <div className="side-section flows-section">
-        <h4>Flows</h4>
+        <h4>{cap(props.words.file)}s</h4>
+        {props.problems.map((p) => (
+          <div key={p} className="side-problem" role="alert">
+            {p}
+          </div>
+        ))}
         <input
           type="search"
           className="filter"
@@ -112,31 +186,28 @@ export function Sidebar(props: {
           {props.loading ? <li className="muted small pad">Loading…</li> : null}
           {!props.loading && shown.length === 0 ? (
             <li className="muted small pad">
-              {props.flows.length ? "No flow matches." : "No flows in this checkout."}
+              {`No ${props.words.file}${props.flows.length ? " matches." : "s in this checkout."}`}
             </li>
           ) : null}
-          {shown.map((x) => (
-            <li key={x.id}>
-              <button
-                type="button"
-                className={x.id === props.openId ? "flow-item open" : "flow-item"}
-                onClick={() => props.onOpen(x.id)}
-                data-testid={`flow-${x.id}`}
-              >
-                <span className="flow-title">
-                  {x.title || x.id}
-                  {x.dirty ? (
-                    <span className="dirty-dot" title="unsaved changes">
-                      <span className="sr-only">unsaved</span>
-                    </span>
-                  ) : null}
-                </span>
-                <span className="flow-meta mono">
-                  {x.id} · {x.isNew ? "new" : `v${x.latest}`}
-                  {x.versions > 1 ? ` (+${x.versions - 1})` : ""}
-                </span>
-              </button>
-            </li>
+          {groups.map((g) => (
+            <Fragment key={g}>
+              {g ? (
+                <li className="flow-group" data-testid={`group-${g}`}>
+                  {cap(g)}
+                </li>
+              ) : null}
+              {shown
+                .filter((x) => x.group === g)
+                .map((x) => (
+                  <FlowRow
+                    key={x.id}
+                    item={x}
+                    open={x.id === props.openId}
+                    openPart={props.openPart}
+                    onOpen={props.onOpen}
+                  />
+                ))}
+            </Fragment>
           ))}
         </ul>
       </div>
@@ -161,7 +232,7 @@ function StepList(props: {
         {nodes.map((n, i) => (
           <li
             key={n.id}
-            draggable={!state.stale}
+            draggable={!state.stale && state.readOnly === null}
             data-testid={`step-item-${n.id}`}
             className={[
               "step-item",

@@ -32,6 +32,7 @@ import {
   workflowBump,
 } from "./versions.ts";
 
+export * from "./checkout.ts";
 export * from "./contract.ts";
 export { liteEditor } from "./editor.ts";
 export * from "./edits.ts";
@@ -45,6 +46,7 @@ export {
   workflowFeatures,
   workflowIds,
 } from "./graph.ts";
+export * from "./raise.ts";
 export * from "./releases.ts";
 export {
   checkRequires,
@@ -91,12 +93,24 @@ export function versionIssues(findings: readonly VersionFinding[]): Issue[] {
  * file is the document: every workflow's adapter reads and writes the whole file, and its graph
  * is that workflow, `<pack_id>/<workflow_id>`. Issues about the pack as a whole come with every
  * workflow; {@link validatePack} reports each once. `catalog` is the checkout's: edits fill in
- * values from it, so it must be the one the checks and the inspector use.
+ * values from it, so it must be the one the checks and the inspector use. Each of `errors`, the
+ * contract files of the checkout that cannot be used, is an issue of every workflow.
  */
 export function liteAdapter(
   which: WorkflowSelector,
   catalog: ActionCatalog = pinnedCatalog,
+  errors: readonly { file: string; message: string }[] = [],
 ): SourceAdapter<LitePack> {
+  // A contract file the checkout has but that cannot be used: what was checked is not what
+  // tamma-brain checks, whatever else is found.
+  const broken = errors.map(
+    (e): Issue => ({
+      code: "contract",
+      severity: "error",
+      message: `the checkout's ${e.file} cannot be used: ${e.message}`,
+      pointer: "",
+    }),
+  );
   const index = (doc: LitePack) => selectWorkflow(doc, which)?.index;
   const pick = (doc: LitePack) => selectWorkflow(doc, which)?.w;
   return {
@@ -129,7 +143,7 @@ export function liteAdapter(
       // With a shipped version, the version rules check `requires` (see checkVersion).
       const own =
         ctx.shipped === undefined ? versionIssues(checkRequires(doc, undefined, ctx.catalog)) : [];
-      return [...checkPack(doc, ctx), ...own].filter((i) => concerns(doc, i, at));
+      return [...broken, ...[...checkPack(doc, ctx), ...own].filter((i) => concerns(doc, i, at))];
     },
     checksRequires: true,
     canonical(doc) {
@@ -144,6 +158,7 @@ export function liteAdapter(
         concerns(doc, i, at),
       );
     },
+    validateWhole: (text, ctx) => inOrder([...broken, ...wholePack(text, ctx, which)]),
     readsVersion: (version) => parseLiteVersion(version) !== null,
     editor: liteEditor(which, catalog),
     requiredBump(before, after, catalog) {
@@ -209,15 +224,15 @@ function packIssues(text: string, ctx: ValidationContext): LocatedIssue[] {
   if (parsed.doc === null) return parsed.issues.map(place);
   const doc = parsed.doc;
   const { shipped: _, ...rest } = ctx;
+  const found = checkPack(doc, rest);
   // The pack as a whole, whatever of it makes a graph; each workflow's own issues come below.
-  const issues = [
-    ...parsed.issues,
-    ...checkPack(doc, rest).filter((i) => concerns(doc, i, -1)),
-  ].map(place);
+  const issues = [...parsed.issues, ...found.filter((i) => concerns(doc, i, -1))].map(place);
   for (const { index } of workflowsOf(doc)) {
+    // Read and checked once for them all.
     const adapter: SourceAdapter<LitePack> = {
       ...liteAdapter(index),
-      validateSource: (d, c) => checkPack(d, c).filter((i) => concerns(d, i, index)),
+      parse: () => ({ doc, issues: parsed.issues }),
+      validateSource: () => found.filter((i) => concerns(doc, i, index)),
     };
     issues.push(...validateText(adapter, text, rest).issues);
   }
@@ -227,6 +242,18 @@ function packIssues(text: string, ctx: ValidationContext): LocatedIssue[] {
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
+  });
+}
+
+/** {@link validatePack} as workflow `which` shows it: another workflow's issue is at no step. */
+function wholePack(text: string, ctx: ValidationContext, which: WorkflowSelector): LocatedIssue[] {
+  const issues = validatePack(text, ctx);
+  const own = selectWorkflow(liteAdapter(0).parse(text).doc, which)?.index;
+  return issues.map((i) => {
+    const at = /^\/workflows\/(\d+)(\/|$)/.exec(i.pointer ?? "")?.[1];
+    if (at === undefined || Number(at) === own) return i;
+    const { nodeId: _, ...rest } = i;
+    return rest;
   });
 }
 

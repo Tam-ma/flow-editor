@@ -34,13 +34,16 @@ const stepOrder = (page: Page) =>
     .locator("li")
     .evaluateAll((els) => els.map((e) => e.getAttribute("data-testid")?.replace("step-item-", "")));
 
-test("shows the three sources, with Lite and Brain not yet available", async ({ page }) => {
+test("shows the three sources, with Brain not yet available", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByRole("button", { name: /Desktop/ })).toBeEnabled();
-  await expect(page.getByRole("button", { name: /Lite/ })).toBeDisabled();
-  await expect(page.getByRole("button", { name: /Brain/ })).toBeDisabled();
+  await expect(page.getByRole("button", { name: /^Desktop/ })).toBeEnabled();
+  await expect(page.getByRole("button", { name: /^Lite/ })).toBeEnabled();
+  await expect(page.getByRole("button", { name: /^Brain/ })).toBeDisabled();
   await expect(page.getByTestId("stub-banner")).toContainText("Stub contract");
-  await expect(page.getByTestId("checkout-path")).toHaveText("/memory/tamma-desktop");
+  await expect(page.getByTestId("product-path")).toHaveText("/memory/tamma-desktop");
+  await expect(page.getByTestId("flows-path")).toHaveText("/memory/flows");
+  // The flows checkout has none of Desktop's yet.
+  await expect(page.getByTestId("place")).toContainText("Flows from the old folder");
 });
 
 test("checks against the engine chosen, and the palette follows it", async ({ page }) => {
