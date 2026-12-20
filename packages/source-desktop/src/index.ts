@@ -9,7 +9,6 @@ import {
   joinPointer,
   type NodeKind,
   parseJson,
-  registerPrecompiled,
   type SourceAdapter,
   stableStringify,
   writeLike,
@@ -18,7 +17,6 @@ import catalogJson from "../contract/action-catalog.stub.json" with { type: "jso
 import schemaV2 from "../contract/flow-definition.v2.stub.schema.json" with { type: "json" };
 import schemaV1 from "../contract/shared-flow.schema.v1.json" with { type: "json" };
 import { checkExpressionRefs } from "./expressions.ts";
-import { precompiled } from "./generated/validators.ts";
 
 export { desktopEditor } from "./editor.ts";
 export * from "./edits.ts";
@@ -59,9 +57,6 @@ export interface DesktopDoc {
 
 export const desktopCatalog = catalogJson as unknown as ActionCatalog;
 
-// The definition schemas and each action's inputs, compiled ahead of time: the app's CSP
-// forbids compiling code at run time.
-registerPrecompiled(precompiled);
 export const desktopSchemas = { v1: schemaV1, v2: schemaV2 } as const;
 
 /** The route target that ends the flow; no step may use it as its id. */
