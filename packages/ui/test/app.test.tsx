@@ -7,6 +7,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
 import { HostError } from "../src/host.ts";
 import { MemoryHost } from "../src/memoryHost.ts";
+import { clickSetting, inSettings, pickSetting, settingValue } from "./in-settings.ts";
 
 // jsdom replaces URL, so build the path from this file's own path.
 const here = dirname(fileURLToPath(import.meta.url));
@@ -160,14 +161,14 @@ describe("new flows", () => {
   });
 });
 
-describe("changing the checkout", () => {
+describe("changing the folder", () => {
   it("changes nothing when the folder is not a checkout", async () => {
     const host = await start();
     await openFlow("sample.repos.list");
     setTitle("Unsaved");
     host.next.folder = "/elsewhere";
-    fireEvent.click(screen.getByRole("button", { name: /Change/ }));
-    await waitFor(() => expect(note()).toMatch(/not a checkout/));
+    clickSetting("change-product");
+    await waitFor(() => expect(note()).toMatch(/is not the right folder/));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByTestId("flow-id").textContent).toBe("sample.repos.list");
     expect(screen.getByLabelText("Title")).toHaveProperty("value", "Unsaved");
@@ -179,15 +180,17 @@ describe("changing the checkout", () => {
     await openFlow("sample.repos.list");
     setTitle("Unsaved");
     host.next.folder = OTHER;
-    fireEvent.click(screen.getByRole("button", { name: /Change/ }));
+    clickSetting("change-product");
     const dialog = await screen.findByRole("dialog");
     expect(dialog.textContent).toMatch(/sample\.repos\.list/);
     fireEvent.click(within(dialog).getByRole("button", { name: "Keep them" }));
     expect(screen.getByLabelText("Title")).toHaveProperty("value", "Unsaved");
     expect((await host.loadSettings()).checkouts.desktop).toBe(ROOT);
 
-    const change = screen.getByRole("button", { name: /Change/ });
-    await waitFor(() => expect(change.closest("[inert]")).toBeNull());
+    // The settings can be used again once the question is answered.
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const change = screen.getByTestId("change-product") as HTMLButtonElement;
+    await waitFor(() => expect(change.closest("[inert]") ?? change.disabled).toBe(false));
     host.next.folder = OTHER;
     fireEvent.click(change);
     fireEvent.click(
@@ -204,27 +207,27 @@ describe("changing the checkout", () => {
     render(<App host={host} initialTab="json" />);
     await waitFor(() => expect(host.calls).toContain("listFlows"));
     host.next.folder = OTHER;
-    fireEvent.click(screen.getByRole("button", { name: /Change/ }));
+    clickSetting("change-product");
     await screen.findByTestId("flow-project.other");
     await act(async () => releaseList());
     expect(screen.queryByTestId("flow-sample.repos.list")).toBeNull();
 
     // A flow still being read from the old checkout does not open.
     host.next.folder = ROOT;
-    fireEvent.click(screen.getByRole("button", { name: /Change/ }));
+    clickSetting("change-product");
     await screen.findByTestId("flow-sample.repos.list");
     const releaseRead = host.hold("readFlow");
     fireEvent.click(screen.getByTestId("flow-sample.repos.list"));
     await waitFor(() => expect(host.calls.at(-1)).toBe("readFlow"));
     host.next.folder = OTHER;
-    fireEvent.click(screen.getByRole("button", { name: /Change/ }));
+    clickSetting("change-product");
     await screen.findByTestId("flow-project.other");
     await act(async () => releaseRead());
     expect(screen.queryByTestId("flow-id")).toBeNull();
   });
 });
 
-describe("while the checkout is being changed", () => {
+describe("while the folder is being changed", () => {
   const edit = (title: string) => {
     fireEvent.change(screen.getByLabelText("Title"), { target: { value: title } });
     fireEvent.blur(screen.getByLabelText("Title"));
@@ -239,7 +242,7 @@ describe("while the checkout is being changed", () => {
     await openFlow("sample.repos.list");
     host.next.folder = OTHER;
     const release = host.hold("setCheckout");
-    fireEvent.click(screen.getByTestId("change-product"));
+    clickSetting("change-product");
     await waitFor(() => expect(host.calls).toContain("setCheckout"));
     expect((await screen.findByTestId("switching")).textContent).toContain(OTHER);
     expect(screen.queryByLabelText("Title")).toBeNull();
@@ -259,7 +262,7 @@ describe("while the checkout is being changed", () => {
     edit("Changed");
     host.next.folder = OTHER;
     host.failNext.setCheckout = new HostError("io", "disk on fire");
-    fireEvent.click(screen.getByTestId("change-product"));
+    clickSetting("change-product");
     fireEvent.click(await screen.findByRole("button", { name: "Drop them" }));
     await waitFor(() => expect(screen.getByTestId("note").textContent).toContain("disk on fire"));
     expect((screen.getByLabelText("Title") as HTMLInputElement).value).toBe("Changed");
@@ -273,7 +276,7 @@ describe("while the checkout is being changed", () => {
     await openFlow("sample.repos.list");
     edit("Changed");
     host.next.folder = OTHER;
-    fireEvent.click(screen.getByTestId("change-product"));
+    clickSetting("change-product");
     await screen.findByText("Drop unsaved changes?");
     saveKey();
     fireEvent.keyDown(window, { key: "z", ...MOD });
@@ -292,7 +295,7 @@ describe("while the checkout is being changed", () => {
     fireEvent.click(saveButton());
     await waitFor(() => expect(host.calls).toContain("writeFlow"));
     host.next.folder = OTHER;
-    fireEvent.click(screen.getByTestId("change-product"));
+    clickSetting("change-product");
     await waitFor(() => expect(host.calls).toContain("checkCheckout"));
     expect(host.calls).not.toContain("setCheckout");
     await act(async () => release());
@@ -322,7 +325,7 @@ describe("opening flows", () => {
     const release = host.hold("readFlow");
     fireEvent.click(screen.getByTestId("flow-sample.review"));
     await waitFor(() => expect(host.calls.at(-1)).toBe("readFlow"));
-    fireEvent.change(screen.getByTestId("engine"), { target: { value: "2" } });
+    pickSetting("engine", "2");
     await act(async () => release());
     await waitFor(() => expect(screen.getByTestId("flow-id").textContent).toBe("sample.review"));
     expect(screen.getByTestId("issue-counts").textContent).toMatch(/^0 errors/);
@@ -350,7 +353,7 @@ describe("host failures reach the owner", () => {
     const host = await start();
     host.files.delete(LISTING);
     fireEvent.click(screen.getByTestId("flow-sample.repos.list"));
-    await waitFor(() => expect(note()).toMatch(/no longer in the checkout/));
+    await waitFor(() => expect(note()).toMatch(/no longer in the folder/));
     await waitFor(() => expect(screen.queryByTestId("flow-sample.repos.list")).toBeNull());
   });
 
@@ -372,11 +375,13 @@ describe("host failures reach the owner", () => {
   });
 });
 
-describe("the checkout's contract", () => {
+describe("the rules in the folder", () => {
   const contract = (name: string) =>
     readFileSync(join(here, "../../source-desktop/contract", name), "utf8");
   const CATALOG = `${FLOWS}/flow-catalog.v1.json`;
-  const banner = () => screen.queryByTestId("stub-banner")?.textContent ?? "";
+  /** What the settings say the open flow is checked by the editor's own copy of. */
+  const own = () =>
+    inSettings((d) => d.querySelector("[data-testid=own-copies]")?.textContent ?? "");
   const problems = () => screen.queryByTestId("contract-error")?.textContent ?? "";
   /** The bundled catalog, as a checkout whose engine runs format 2 would publish it. */
   const engine2 = () => {
@@ -385,17 +390,20 @@ describe("the checkout's contract", () => {
     return JSON.stringify(c);
   };
 
-  it("names exactly what is still a stub", async () => {
+  it("names exactly what the open flow is checked by the editor's own copy of", async () => {
     const host = seeded();
     host.files.set(CATALOG, engine2());
     host.files.set(`${FLOWS}/shared-flow.schema.json`, contract("shared-flow.schema.v1.json"));
     await start(host);
-    await waitFor(() => expect(banner()).toContain("flow-definition.v2.schema.json"));
-    expect(banner()).not.toMatch(/catalog|shared-flow/);
+    await openFlow("sample.review");
+    expect(own()).toContain("flow-definition.v2.schema.json");
+    expect(own()).not.toMatch(/catalog|shared-flow/);
     expect(problems()).toBe("");
+    // Nothing is said on the screen itself.
+    expect(screen.queryByTestId("own-copies")).toBeNull();
   });
 
-  it("checks flows with the checkout's catalog and schema, and shows no stub banner", async () => {
+  it("checks flows with the folder's catalog and schema, and has no own copy to name", async () => {
     const host = seeded();
     const schema = JSON.parse(contract("shared-flow.schema.v1.json"));
     schema.required.push("owner");
@@ -406,10 +414,10 @@ describe("the checkout's contract", () => {
       contract("flow-definition.v2.stub.schema.json"),
     );
     await start(host);
-    expect(screen.queryByTestId("stub-banner")).toBeNull();
-    expect((screen.getByTestId("engine") as HTMLSelectElement).value).toBe("2");
+    expect(settingValue("engine")).toBe("2");
     await openFlow("sample.repos.list");
     expect(screen.getByText('missing field "owner"')).toBeTruthy();
+    expect(own()).toBe("");
   });
 
   it("shows a contract file it cannot use, and an error on each flow, until it is fixed", async () => {
@@ -417,7 +425,6 @@ describe("the checkout's contract", () => {
     host.files.set(CATALOG, "{");
     await start(host);
     expect(problems()).toMatch(/flow-catalog\.v1\.json.*not valid JSON/);
-    expect(banner()).not.toContain("flow-catalog");
     expect(problems()).toContain("checked against the editor's own copy");
     await openFlow("sample.repos.list");
     expect(screen.getByTestId("issue-counts").textContent).toMatch(/^1 error/);
@@ -446,7 +453,6 @@ describe("the checkout's contract", () => {
     await start(host);
     expect(problems()).toContain("disk on fire");
     expect(problems()).toContain("shared-flow.schema.json");
-    expect(screen.queryByTestId("stub-banner")).toBeNull();
   });
 
   it.each([
@@ -469,12 +475,13 @@ describe("the checkout's contract", () => {
     c.engine.current = 4294967295;
     host.files.set(CATALOG, JSON.stringify(c));
     await start(host);
-    const picker = screen.getByTestId("engine") as HTMLSelectElement;
-    expect(picker.value).toBe("4294967295");
-    expect(picker.options.length).toBeLessThan(30);
-    expect([...picker.options].map((o) => o.value)).toEqual(
-      expect.arrayContaining(["1", "2", "4294967296"]),
-    );
+    const options = inSettings((d) => {
+      const picker = within(d).getByTestId("engine") as HTMLSelectElement;
+      expect(picker.value).toBe("4294967295");
+      return [...picker.options].map((o) => o.value);
+    });
+    expect(options.length).toBeLessThan(30);
+    expect(options).toEqual(expect.arrayContaining(["1", "2", "4294967296"]));
   });
 
   it("follows the checkout: another one brings its own contract", async () => {
@@ -483,10 +490,11 @@ describe("the checkout's contract", () => {
     await start(host);
     expect(problems()).toContain("flow-catalog.v1.json");
     host.next.folder = OTHER;
-    fireEvent.click(screen.getByTestId("change-product"));
+    clickSetting("change-product");
     await screen.findByTestId("flow-project.other");
     expect(problems()).toBe("");
-    expect(banner()).toContain("flow-catalog.v1.json");
+    await openFlow("project.other");
+    expect(own()).toContain("flow-catalog.v1.json");
   });
 });
 
@@ -591,15 +599,14 @@ describe("the side panels", () => {
 
 describe("the colours", () => {
   const theme = () => document.documentElement.dataset.theme;
-  const pick = (mode: string) =>
-    fireEvent.change(screen.getByTestId("mode"), { target: { value: mode } });
+  const pick = (mode: string) => pickSetting("mode", mode);
 
   it("are the ones chosen before", async () => {
     const host = seeded();
     await host.saveMode("dark");
     await start(host);
     await waitFor(() => expect(theme()).toBe("dark"));
-    expect((screen.getByTestId("mode") as HTMLSelectElement).value).toBe("dark");
+    expect(settingValue("mode")).toBe("dark");
   });
 
   it("change when picked, and are remembered", async () => {
@@ -635,7 +642,7 @@ describe("the colours", () => {
       host.failNext.loadSettings = new Error("no access");
       render(<App host={host} initialTab="json" />);
       await waitFor(() => expect(note()).toMatch(/no access/));
-      expect((screen.getByTestId("mode") as HTMLSelectElement).value).toBe("system");
+      expect(settingValue("mode")).toBe("system");
       system.matches = true;
       act(() => tell?.());
       expect(theme()).toBe("dark");

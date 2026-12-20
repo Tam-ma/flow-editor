@@ -259,7 +259,7 @@ test("says so when the checkout has no runner", async ({ page }) => {
     };
     host.runner.status = {
       state: "missing",
-      why: "This Desktop checkout has no flow runner yet. Flows can be edited and checked, but not run.",
+      why: "This Desktop folder has no flow runner yet. Flows can be edited and checked, but not run.",
       issue: "Tam-ma/tamma-desktop#963",
     };
   });

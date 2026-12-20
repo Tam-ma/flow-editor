@@ -1,4 +1,5 @@
 import { expect, type Page } from "@playwright/test";
+import { changeFolder } from "./settings.ts";
 
 /** Opens the window on the made-up flows with a history, at one of them. */
 export async function openTidy(page: Page) {
@@ -45,7 +46,7 @@ export async function onlyThere(page: Page) {
     host.publishedTexts.set(`${dir}/2.1.0.json`, `${JSON.stringify(doc, null, 2)}\n`);
     host.next.folder = "/memory/versions";
   });
-  await page.getByTestId("change-flows").click();
+  await changeFolder(page, "flows");
   await page.getByRole("button", { name: "Dismiss" }).click();
   await expect(page.getByTestId("flow-sample.tidy")).toBeVisible();
 }

@@ -7,6 +7,7 @@ import { App } from "../src/App.tsx";
 import { HostError } from "../src/host.ts";
 import type { MemoryHost, MemoryHostSeed } from "../src/memoryHost.ts";
 import { fillJsdom } from "./flows-app.tsx";
+import { clickSetting, pickSetting, settingText } from "./in-settings.ts";
 import {
   CRAFT,
   changes,
@@ -65,7 +66,7 @@ describe("a version that is only on origin/main", () => {
     await versions();
     expect(rows()).toEqual(["2.0.0", "1.1.1", "1.1.0", "1.0.0"]);
     const last = row("2.0.0");
-    expect(textOf(last)).toContain("not in this checkout");
+    expect(textOf(last)).toContain("not in this folder");
     expect(textOf(last)).toContain("Stops recording");
     expect(textOf(last)).toContain("step note was removed or renamed");
     expect(within(last).queryByRole("button", { name: /^Open/ })).toBeNull();
@@ -109,7 +110,7 @@ describe("a version that is only on origin/main", () => {
     );
     await versions("callers");
     const caller = await screen.findByTestId("caller-desktop-sample.friday");
-    expect(textOf(caller)).toContain("not in this checkout");
+    expect(textOf(caller)).toContain("not in this folder");
     expect(textOf(screen.getByTestId("callers"))).not.toContain("No flow");
   });
 
@@ -347,9 +348,7 @@ describe("the callers", () => {
   it("may be missing while nobody knows what is on origin/main", async () => {
     await open("sample.monday", seeded({ published: null }));
     await versions("callers");
-    await waitFor(() =>
-      expect(textOf(screen.getByTestId("callers"))).toContain("only on origin/main"),
-    );
+    await waitFor(() => expect(textOf(screen.getByTestId("callers"))).toContain("only published"));
     expect(textOf(screen.getByTestId("callers"))).not.toContain("No flow");
   });
 
@@ -365,8 +364,8 @@ describe("the callers", () => {
     const go = host.hold("readFlow");
     pressed(/new version/i, caller);
     host.next.folder = "/other";
-    click("change-flows");
-    await waitFor(() => expect(screen.getByTestId("flows-path").textContent).toBe("/other"));
+    clickSetting("change-flows");
+    await waitFor(() => expect(settingText("flows-path")).toBe("/other"));
     await screen.findByTestId("flow-sample.monday");
     const before = new Map(host.files);
     go();
@@ -497,7 +496,7 @@ describe("a run that is going", () => {
       files: { "/m/desktop/crates/tamma-workflows/Cargo.toml": "" },
     });
     await tidy(host);
-    fireEvent.change(screen.getByTestId("engine"), { target: { value: "2" } });
+    pickSetting("engine", "2");
     click("side-run");
     await screen.findByTestId("mode-sandbox");
     click("mode-sandbox");

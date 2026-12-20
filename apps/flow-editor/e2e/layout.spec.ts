@@ -1,11 +1,12 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { crowded, long, openFlow, seed, stages, wideLetters, wordy } from "./flows.ts";
+import { pickSetting } from "./settings.ts";
 
 const CONDITION = "steps.scan.output.count > 0";
 
 async function openSplit(page: Page, id = "sample.review") {
   await page.goto("/");
-  await page.getByTestId("engine").selectOption("2");
+  await pickSetting(page, "engine", "2");
   await page.getByTestId(`flow-${id}`).click();
   await expect(page.getByTestId("flow-id")).toHaveText(id);
   await page.getByTestId("tab-split").click();

@@ -112,9 +112,9 @@ describe("a publish", () => {
 
   it("that the host does not take says why", async () => {
     const { host, s, state, start } = session();
-    host.start = () => Promise.reject(new Error("choose the flows checkout first"));
+    host.start = () => Promise.reject(new Error("choose the flows folder first"));
     await start();
-    expect(state()).toMatchObject({ state: "failed", message: "choose the flows checkout first" });
+    expect(state()).toMatchObject({ state: "failed", message: "choose the flows folder first" });
     expect(s.getState()?.telling).toBe(false);
   });
 });

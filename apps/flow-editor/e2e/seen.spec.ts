@@ -2,6 +2,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { wideLetters } from "./flows.ts";
 import { SCENES, type Scene } from "./scenes.ts";
 import { faint, hovered, LEAST, type Seen, tooFew } from "./seen.ts";
+import { pickSetting } from "./settings.ts";
 
 type Mode = "light" | "dark";
 
@@ -117,16 +118,16 @@ test.describe("the colours chosen", () => {
     }
   });
 
-  test("are picked in the sidebar, and no longer follow the system", async ({ page }) => {
+  test("are picked in the settings, and no longer follow the system", async ({ page }) => {
     await page.emulateMedia({ colorScheme: "light" });
     await page.goto("/");
     const html = page.locator("html");
-    await page.getByTestId("mode").selectOption("dark");
+    await pickSetting(page, "mode", "dark");
     await expect(html).toHaveAttribute("data-theme", "dark");
     await page.emulateMedia({ colorScheme: "dark" });
-    await page.getByTestId("mode").selectOption("light");
+    await pickSetting(page, "mode", "light");
     await expect(html).toHaveAttribute("data-theme", "light");
-    await page.getByTestId("mode").selectOption("system");
+    await pickSetting(page, "mode", "system");
     await expect(html).toHaveAttribute("data-theme", "dark");
   });
 
@@ -139,7 +140,7 @@ test.describe("the colours chosen", () => {
       (window as unknown as { __MODE__: string }).__MODE__ = "light";
     });
     await page.goto("/");
-    await page.getByTestId("mode").selectOption("dark");
+    await pickSetting(page, "mode", "dark");
     await page.route("**/assets/*.js", (route) => route.abort());
     await page.reload();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");

@@ -38,26 +38,26 @@ describe("the contract files", () => {
 });
 
 describe("a checkout without contract files", () => {
-  it("is checked against the bundled copies, each named in the note", () => {
+  it("is checked against the editor's own copies, each named with what it holds", () => {
     const c = desktopContract(files());
     expect(c.catalog).toBe(desktopCatalog);
     expect(c.errors).toEqual([]);
-    expect(c.stubNote).toBe(
-      "Not in this checkout: shared-flow.schema.json (using a copy of #947's), flow-definition.v2.schema.json and flow-catalog.v1.json (using a stub until #962).",
-    );
+    expect(c.ownCopies).toEqual([
+      { file: V1, what: "the rules for flows of format 1", format: 1 },
+      { file: V2, what: "the rules for flows of format 2", format: 2 },
+      { file: CATALOG, what: "the list of actions a flow can use" },
+    ]);
     expect(issues(c)).toEqual([]);
   });
 
   it("names only what is missing", () => {
     const c = desktopContract(files({ [V1]: v1, [CATALOG]: catalog }));
-    expect(c.stubNote).toBe(
-      "Not in this checkout: flow-definition.v2.schema.json (using a stub until #962).",
-    );
+    expect(c.ownCopies?.map((o) => o.file)).toEqual([V2]);
   });
 
-  it("has no note once nothing is missing", () => {
+  it("uses none of its own once nothing is missing", () => {
     const c = desktopContract(files({ [V1]: v1, [V2]: v2, [CATALOG]: catalog }));
-    expect(c.stubNote).toBeUndefined();
+    expect(c.ownCopies).toEqual([]);
     expect(c.errors).toEqual([]);
   });
 });
@@ -268,7 +268,7 @@ describe("a contract file that cannot be used", () => {
     expect(c.errors[0]?.file).toBe(name);
     expect(c.errors[0]?.message).toMatch(says);
     // It is there, so it is not one of the files the checkout does not have.
-    expect(c.stubNote).not.toContain(name);
+    expect(c.ownCopies?.map((o) => o.file)).not.toContain(name);
     const found = issues(c);
     expect(found).toHaveLength(1);
     expect(found[0]).toMatchObject({ code: "contract", severity: "error" });

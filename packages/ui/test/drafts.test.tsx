@@ -21,7 +21,7 @@ import {
   setTitle,
   start,
 } from "./flows-app.tsx";
-
+import { clickSetting, settingText } from "./in-settings.ts";
 import { typeText } from "./versions-app.tsx";
 
 beforeAll(fillJsdom);
@@ -179,8 +179,8 @@ describe("questions that come together", () => {
     await waitFor(() => expect(saveButton().disabled).toBe(true));
     host.files.set("/other/flows.json", LAYOUT);
     host.next.folder = "/other";
-    click("change-flows");
-    await waitFor(() => expect(screen.getByTestId("flows-path").textContent).toBe("/other"));
+    clickSetting("change-flows");
+    await waitFor(() => expect(settingText("flows-path")).toBe("/other"));
   });
 });
 

@@ -30,7 +30,7 @@ describe("Lite's contract, from the files the app's host read", () => {
   it("is the checkout's schema, catalog, releases and build", () => {
     const c = liteCheckoutContract(checkout());
     expect(c.errors).toEqual([]);
-    expect(c.stubNote).toBeUndefined();
+    expect(c.ownCopies).toEqual([]);
     const { contract } = liteInfo(c.catalog);
     expect(contract.origin).toBe("exported");
     expect(contract.build).toEqual({ gateway: "0.2.0", engine: c.catalog.engine?.current });
@@ -49,13 +49,14 @@ describe("Lite's contract, from the files the app's host read", () => {
   it("uses the bundled pair when one is missing, and says so", () => {
     const none = liteCheckoutContract([]);
     expect(none.catalog.origin).toBe("stub");
-    expect(none.stubNote).toContain(LITE_CATALOG_PATH);
+    expect(none.ownCopies?.map((o) => o.file)).toEqual([LITE_SCHEMA_PATH, LITE_CATALOG_PATH]);
     const one = liteCheckoutContract(
       checkout({ catalog: { state: "missing", name: LITE_CATALOG_PATH } }),
     );
     expect(one.catalog.origin).toBe("stub");
-    expect(one.stubNote).toContain(LITE_CATALOG_PATH);
-    expect(one.stubNote).not.toContain(LITE_SCHEMA_PATH);
+    expect(one.ownCopies).toEqual([
+      { file: LITE_CATALOG_PATH, what: "the list of the kinds of stages a playbook can use" },
+    ]);
     expect(one.errors).toEqual([]);
   });
 

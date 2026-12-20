@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
+import { changeFolder, closeSettings, openSettings, ownCopies } from "./settings.ts";
 
 const contract = (name: string) =>
   readFileSync(
@@ -38,8 +39,14 @@ test("the production build works under the app's CSP", async ({ page }) => {
   const depth = page.getByRole("spinbutton", { name: "max_depth" });
   await depth.fill("9");
   await depth.blur();
-  await expect(page.getByRole("button", { name: /Issue loosened-floor/ }).first()).toBeVisible();
-  await expect(page.getByRole("button", { name: /Issue (parse|schema)/ })).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: /Problem: Outside the allowed limit/ }).first(),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", {
+      name: /Problem: (The JSON cannot be read|A field is missing or wrong)/,
+    }),
+  ).toHaveCount(0);
 
   const violations = await page.evaluate(
     () => (window as unknown as { __violations: string[] }).__violations,
@@ -51,7 +58,7 @@ test("the production build works under the app's CSP", async ({ page }) => {
 });
 
 // A schema the build has never seen is checked under the CSP: nothing is compiled.
-test("checks flows against the schema and catalog of the checkout", async ({ page }) => {
+test("checks flows against the schema and catalog of the folder", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => {
@@ -63,7 +70,8 @@ test("checks flows against the schema and catalog of the checkout", async ({ pag
   catalog.engine.current = 2;
 
   await page.goto("/");
-  await expect(page.getByTestId("stub-banner")).toContainText("flow-catalog.v1.json");
+  await page.getByTestId("flow-sample.repos.list").click();
+  await expect(ownCopies(page)).resolves.toContain("flow-catalog.v1.json");
   /** Puts files in another checkout, next to a copy of the flow, and switches to it. */
   const switchTo = async (root: string, files: Record<string, string>) => {
     await page.evaluate(
@@ -86,8 +94,10 @@ test("checks flows against the schema and catalog of the checkout", async ({ pag
       },
       [root, files] as const,
     );
-    await page.getByTestId("change-product").click();
-    await expect(page.getByTestId("product-path")).toHaveText(root);
+    await changeFolder(page, "product");
+    await expect(page.getByTestId("flow-sample.repos.list")).toBeVisible();
+    await expect((await openSettings(page)).getByTestId("product-path")).toHaveText(root);
+    await closeSettings(page);
     await page.getByTestId("flow-sample.repos.list").click();
     await expect(page.getByTestId("node-scan")).toBeVisible();
   };
@@ -96,13 +106,16 @@ test("checks flows against the schema and catalog of the checkout", async ({ pag
     "shared-flow.schema.json": JSON.stringify(schema),
     "flow-catalog.v1.json": JSON.stringify(catalog),
   });
-  await expect(page.getByTestId("engine")).toHaveValue("2");
   await expect(page.getByText('missing field "owner"')).toBeVisible();
-  await expect(page.getByTestId("stub-banner")).toContainText("flow-definition.v2.schema.json");
-  await expect(page.getByTestId("stub-banner")).not.toContainText("catalog");
+  await expect((await openSettings(page)).getByTestId("engine")).toHaveValue("2");
+  await closeSettings(page);
+  // The flow open is of format 1: no copy of the editor's own is used for it.
+  await expect(ownCopies(page)).resolves.toBe("");
 
   await switchTo("/memory/broken", { "flow-catalog.v1.json": '{ "actions": [' });
   await expect(page.getByTestId("contract-error")).toContainText("flow-catalog.v1.json");
-  await expect(page.getByRole("button", { name: /Issue contract/ })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /Problem: The rules could not be read/ }),
+  ).toBeVisible();
   expect(errors).toEqual([]);
 });

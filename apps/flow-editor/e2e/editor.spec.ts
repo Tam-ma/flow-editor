@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import { closeSettings, openSettings, pickSetting } from "./settings.ts";
 
 const FLOWS = "/memory/tamma-desktop/crates/tamma-workflows/flows";
 const LISTING = `${FLOWS}/sample.repos.list/1.0.0.json`;
@@ -39,22 +40,27 @@ test("shows the three sources, with Brain not yet available", async ({ page }) =
   await expect(page.getByRole("button", { name: /^Desktop/ })).toBeEnabled();
   await expect(page.getByRole("button", { name: /^Lite/ })).toBeEnabled();
   await expect(page.getByRole("button", { name: /^Brain/ })).toBeDisabled();
-  await expect(page.getByTestId("stub-banner")).toContainText("Stub contract");
-  await expect(page.getByTestId("product-path")).toHaveText("/memory/tamma-desktop");
-  await expect(page.getByTestId("flows-path")).toHaveText("/memory/flows");
-  // The flows checkout has none of Desktop's yet.
-  await expect(page.getByTestId("place")).toContainText("Flows from the old folder");
+  // Which of the editor's own copies is used shows only in the settings, and only for what is open.
+  await expect(page.getByText(/stub|contract/i)).toHaveCount(0);
+  const settings = await openSettings(page);
+  await expect(settings.getByTestId("own-copies")).toHaveCount(0);
+  await expect(settings.getByTestId("product-path")).toHaveText("/memory/tamma-desktop");
+  await expect(settings.getByTestId("flows-path")).toHaveText("/memory/flows");
+  // The flows folder has none of Desktop's yet.
+  await expect(settings.getByTestId("place")).toContainText("read from the Desktop folder itself");
+  await closeSettings(page);
 });
 
 test("checks against the engine chosen, and the palette follows it", async ({ page }) => {
   await openFlow(page, "sample.review");
-  await expect(page.getByTestId("engine")).toHaveValue("1");
-  await expect(page.getByRole("button", { name: /Issue needs-newer-engine/ })).toBeVisible();
+  await expect((await openSettings(page)).getByTestId("engine")).toHaveValue("1");
+  await closeSettings(page);
+  await expect(page.getByRole("button", { name: /Problem: Needs a newer engine/ })).toBeVisible();
   await page.getByTestId("add-step").click();
   await expect(page.getByTestId("add-action")).toBeVisible();
   await expect(page.getByTestId("add-branch")).toHaveCount(0);
   await page.getByTestId("add-step").click();
-  await page.getByTestId("engine").selectOption("2");
+  await pickSetting(page, "engine", "2");
   await expect(page.getByTestId("issue-counts")).toHaveText("0 errors · 0 warnings");
   await page.getByTestId("add-step").click();
   await expect(page.getByTestId("add-branch")).toBeVisible();
@@ -84,7 +90,7 @@ test("edits a parameter in the inspector and the JSON follows", async ({ page })
   await openFlow(page, "sample.repos.list");
   await page.getByTestId("node-scan").click();
   await expect(page.getByLabel("Id", { exact: true })).toHaveValue("scan");
-  await page.getByLabel("max_depth").fill("4");
+  await page.getByLabel("Max depth").fill("4");
   await page.getByTestId("tab-json").click();
   await expect.poll(() => jsonText(page)).toContain('"max_depth": 4,');
 });
@@ -92,10 +98,10 @@ test("edits a parameter in the inspector and the JSON follows", async ({ page })
 test("loosening a floor shows at the field, on the step and in the issues", async ({ page }) => {
   await openFlow(page, "sample.repos.list");
   await page.getByTestId("node-scan").click();
-  await page.getByLabel("max_depth").fill("9");
+  await page.getByLabel("Max depth").fill("9");
   await expect(page.getByTestId("loosened-max_depth")).toContainText("ceiling is 6");
   await expect(page.getByTestId("flag-scan")).toBeVisible();
-  const issue = page.getByRole("button", { name: /Issue loosened-floor/ });
+  const issue = page.getByRole("button", { name: /Problem: Outside the allowed limit/ });
   await expect(issue).toBeVisible();
   await page.getByTestId("tab-graph").click();
   await page.getByText("List the sample repositories").first().click(); // anywhere neutral
@@ -137,7 +143,7 @@ test("undo and redo cover every edit", async ({ page }) => {
   await page.getByTestId("add-action").click();
   await expect(page.getByTestId("node-action_1")).toBeVisible();
   await page.getByTestId("node-scan").click();
-  await page.getByLabel("max_depth").fill("5");
+  await page.getByLabel("Max depth").fill("5");
   await page.getByRole("button", { name: "Undo" }).click();
   await page.getByRole("button", { name: "Undo" }).click();
   await expect(page.getByTestId("node-action_1")).toHaveCount(0);
@@ -177,7 +183,9 @@ test("editing the JSON changes the graph, and broken JSON keeps the last graph",
   // Mid-edit the text does not parse: the graph keeps the last good state and the error shows.
   await expect(page.getByTestId("stale")).toBeVisible();
   await expect(page.getByTestId("node-note")).toBeVisible();
-  await expect(page.getByRole("button", { name: /Issue parse/ })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /Problem: The JSON cannot be read/ }),
+  ).toBeVisible();
   // The last good version is read-only until the JSON parses again.
   await expect(page.getByTestId("stale-banner")).toBeVisible();
   await expect(page.getByTestId("add-step")).toBeDisabled();
@@ -212,7 +220,7 @@ test("saves to the checkout, keeping a CRLF file CRLF", async ({ page }) => {
   }, LISTING);
   await page.getByTestId("flow-sample.repos.list").click();
   await page.getByTestId("node-scan").click();
-  await page.getByLabel("max_depth").fill("2");
+  await page.getByLabel("Max depth").fill("2");
   await expect(page.locator(".tag.dirty")).toHaveText("unsaved");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByTestId("note")).toContainText("Saved sample.repos.list 1.0.0");

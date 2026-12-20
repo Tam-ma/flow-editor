@@ -11,6 +11,7 @@ import {
   seed,
   setNext,
 } from "./flows.ts";
+import { pickSetting } from "./settings.ts";
 import { onlyThere, openSheet, openTidy, versionsPage } from "./versions.ts";
 
 /**
@@ -27,8 +28,8 @@ const SMALLEST = { width: 1100, height: 680 };
 
 async function open(page: Page, id: string, engine = 1) {
   await page.goto("/");
-  // The format-2 sample needs the assumed engine 2.
-  await page.getByTestId("engine").selectOption(String(engine));
+  // The format-2 sample needs engine 2, which is not released yet.
+  await pickSetting(page, "engine", String(engine));
   await page.getByTestId(`flow-${id}`).click();
   await expect(page.getByTestId("flow-id")).toHaveText(id);
 }
@@ -186,7 +187,7 @@ for (const size of SIZES) {
         };
         host.runner.status = {
           state: "missing",
-          why: "This Desktop checkout has no flow runner yet. Flows can be edited and checked, but not run.",
+          why: "This Desktop folder has no flow runner yet. Flows can be edited and checked, but not run.",
           issue: "Tam-ma/tamma-desktop#963",
         };
       });

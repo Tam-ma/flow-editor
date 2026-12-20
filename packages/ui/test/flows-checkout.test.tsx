@@ -22,6 +22,7 @@ import {
   setTitle,
   start,
 } from "./flows-app.tsx";
+import { clickSetting, inSettings, settingText } from "./in-settings.ts";
 
 beforeAll(fillJsdom);
 afterEach(cleanup);
@@ -102,7 +103,7 @@ describe("when nobody can say what is published", () => {
     for (const title of ["First", "Second"]) {
       setTitle(title);
       const d = await dialogue();
-      expect(d.textContent).toMatch(/git cannot read origin\/main/);
+      expect(d.textContent).toMatch(/git cannot read what is published/);
       const first = within(d).getByRole("button", { name: "Save as a new version" });
       expect(document.activeElement).toBe(first);
       expect(json(host, `${LOCAL}/1.0.0.json`).title).not.toBe(title);
@@ -142,7 +143,7 @@ describe("folders of the flows checkout", () => {
     expect(screen.getAllByTestId("flow-sample.common")).toHaveLength(1);
     expect(screen.getByTestId("group-shared")).toBeTruthy();
     expect(screen.getByTestId("group-local")).toBeTruthy();
-    expect(screen.getByTestId("place").textContent).toBe("Flows from local and shared");
+    expect(settingText("place")).toBe("Desktop flows are read from local and shared.");
   });
 
   it("asks where a new imported flow goes", async () => {
@@ -174,7 +175,7 @@ describe("folders of the flows checkout", () => {
     await start(host);
     click("source-lite");
     await waitFor(() =>
-      expect(screen.getByTestId("flow-list").textContent).toMatch(/No packs in this checkout/),
+      expect(screen.getByTestId("flow-list").textContent).toMatch(/No packs in this folder/),
     );
     expect(note()).toBe("");
   });
@@ -321,27 +322,32 @@ describe("changing the source", () => {
   });
 });
 
-describe("choosing the flows checkout", () => {
+describe("choosing the flows folder", () => {
   it("asks for it when nothing is chosen, and opens both sources from it", async () => {
     const host = seeded({ settings: { checkouts: {} } });
     render(<App host={host} />);
-    await waitFor(() => expect(screen.getByText("Choose the flows checkout")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("Choose your flows folder")).toBeTruthy());
+    expect(screen.getByTestId("folder-state").textContent).toBe("No flows folder");
     host.next.folder = ROOT;
-    click("change-flows");
+    click("choose-flows");
     await screen.findByTestId("flow-sample.one");
-    expect(screen.getByTestId("stub-banner").textContent).toMatch(/No Desktop checkout is chosen/);
+    expect(screen.queryByTestId("folder-state")).toBeNull();
+    const own = () => inSettings((d) => within(d).queryByTestId("own-copies")?.textContent ?? "");
+    click("flow-sample.one");
+    await waitFor(() => expect(own()).toMatch(/No Desktop folder is chosen/));
     click("source-lite");
     await screen.findByTestId("part-quick-card");
-    expect(screen.getByTestId("stub-banner").textContent).toMatch(/No Lite checkout is chosen/);
+    click("part-quick-card");
+    await waitFor(() => expect(own()).toMatch(/No Lite folder is chosen/));
   });
 
   it("refuses a layout it does not know, and keeps the one in use", async () => {
     const host = await start();
     host.files.set("/newer/flows.json", LAYOUT.replace('"layout_version":1', '"layout_version":2'));
     host.next.folder = "/newer";
-    click("change-flows");
+    clickSetting("change-flows");
     await waitFor(() => expect(note()).toMatch(/layout_version is 2/));
-    expect(screen.getByTestId("flows-path").textContent).toBe(ROOT);
+    expect(settingText("flows-path")).toBe(ROOT);
   });
 
   it("asks before it drops unsaved changes of any source", async () => {
@@ -351,10 +357,10 @@ describe("choosing the flows checkout", () => {
     click("source-desktop");
     host.files.set("/other/flows.json", LAYOUT);
     host.next.folder = "/other";
-    click("change-flows");
+    clickSetting("change-flows");
     const d = await screen.findByRole("dialog");
     expect(d.textContent).toMatch(/sample-pack 1\.1\.1/);
     fireEvent.click(within(d).getByRole("button", { name: "Keep them" }));
-    await waitFor(() => expect(screen.getByTestId("flows-path").textContent).toBe(ROOT));
+    await waitFor(() => expect(settingText("flows-path")).toBe(ROOT));
   });
 });
