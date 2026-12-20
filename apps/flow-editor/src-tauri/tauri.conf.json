@@ -42,7 +42,7 @@
         "background": "installer/macos/background.png",
         "windowSize": {
           "width": 660,
-          "height": 400
+          "height": 428
         },
         "appPosition": {
           "x": 180,

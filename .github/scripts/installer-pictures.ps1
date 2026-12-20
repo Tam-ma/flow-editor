@@ -78,6 +78,8 @@ try {
     Start-Sleep -Milliseconds 500
   }
   Start-Sleep -Seconds 2
+  Save-Window $w 'installer-done'
+  Next-Page $w
   Save-Window $w 'installer-finish'
   # Finish starts the editor (its box is ticked): it is stopped before the uninstall.
   Next-Page $w

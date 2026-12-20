@@ -4,7 +4,7 @@
   is at the top of every page between the first and the last; the sidebar is down the left of the
   first and the last pages, the installer's and the uninstaller's.
 - `windows/hooks.nsh`: what the installer does besides Tauri's own (`installerHooks`).
-- `macos/background.png` (660×400): the DMG window, with the app at (180, 190) and Applications at
+- `macos/background.png` (660×400): the DMG window (660×428 with its title bar), with the app at (180, 190) and Applications at
   (480, 190), as `tauri.conf.json` places them. Their names are on the band, in a colour both
   black and white can be read on: Finder writes them in black over a picture, in dark mode too.
 

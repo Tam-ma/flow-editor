@@ -158,7 +158,11 @@ jobs:
           )
           for ($i = 0; $i -lt 60 -and @($left | Where-Object { Test-Path $_ }).Count; $i++) { Start-Sleep -Seconds 1 }
           $still = @($left | Where-Object { Test-Path $_ })
-          if ($still.Count) { throw "the uninstall left: $($still -join ', ')" }
+          if ($still.Count) {
+            foreach ($p in $still) { Get-ChildItem -Recurse -Force $p -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "left: $($_.FullName)" } }
+            Get-Process | Where-Object { $_.Path -like "$dir*" } | ForEach-Object { Write-Host "still running: $($_.Path)" }
+            throw "the uninstall left: $($still -join ', ')"
+          }
 
       # Never from a fork: its run would offer an installer of code nobody here has read.
       - uses: actions/upload-artifact@v4
