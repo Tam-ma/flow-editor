@@ -173,6 +173,16 @@ describe("the words of the catalog", () => {
     expect(readBrainCatalog(odd(key))).toEqual({ error: expect.stringMatching(key) });
   });
 
+  it("says which file is missing apart from which copies are in use: both of the pair", () => {
+    const files = sourceFiles().filter((f) => !f.name.endsWith("brain-flow.schema.json"));
+    const read = brainCheckoutContract(files);
+    expect(read.ownCopies.map((c) => [c.file.split("/").pop(), c.missing ?? false])).toEqual([
+      ["brain-flow.schema.json", true],
+      ["activity-catalog.json", false],
+    ]);
+    expect(read.ownCopies[1]?.what).toContain("only the shared ones");
+  });
+
   it("falls back on the copy here, rather than fail later", () => {
     const files = sourceFiles().map((f) =>
       f.name.endsWith("activity-catalog.json") ? { ...f, text: odd("description") } : f,

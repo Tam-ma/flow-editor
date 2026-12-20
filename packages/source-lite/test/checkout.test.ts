@@ -54,8 +54,14 @@ describe("Lite's contract, from the files the app's host read", () => {
       checkout({ catalog: { state: "missing", name: LITE_CATALOG_PATH } }),
     );
     expect(one.catalog.origin).toBe("stub");
+    // Which file is missing, and apart from that, which copies are in use: both of the pair.
     expect(one.ownCopies).toEqual([
-      { file: LITE_CATALOG_PATH, what: "the list of the kinds of stages a playbook can use" },
+      { file: LITE_SCHEMA_PATH, what: "the rules for packs and their playbooks" },
+      {
+        file: LITE_CATALOG_PATH,
+        what: "the list of the kinds of stages a playbook can use",
+        missing: true,
+      },
     ]);
     expect(one.errors).toEqual([]);
   });
