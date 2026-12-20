@@ -613,3 +613,49 @@ fn publishes_only_to_the_flows_repository_and_only_signed_in() {
     let job = w.start();
     assert!(matches!(w.rest(job), State::Confirm { .. }));
 }
+
+#[test]
+fn asks_what_became_of_a_version() {
+    use tamma_flow_editor_lib::publish::progress::{ask, deploy, Deploy};
+    let w = World::new("progress");
+    let finder = w.setup().finder;
+    let reply = json!({ "data": { "repository": { "pullRequests": { "nodes": [] } } } });
+    fs::write(w.gh("graphql"), reply.to_string()).unwrap();
+    let said = ask(&finder, "lite", "sample-pack", "1.1.0").unwrap();
+    assert_eq!(said, json!({ "pullRequests": { "nodes": [] } }));
+    let calls = fs::read_to_string(w.gh("calls")).unwrap();
+    assert!(calls.contains(&format!("branch={BRANCH}")), "{calls}");
+    for (folder, id, version) in [
+        ("other", "sample-pack", "1.1.0"),
+        ("lite", "../x", "1.1.0"),
+        ("lite", "sample-pack", "1.1"),
+    ] {
+        assert!(ask(&finder, folder, id, version).is_err());
+    }
+    fs::write(w.gh("graphql"), "{\"data\":{\"repository\":null}}").unwrap();
+    assert!(ask(&finder, "lite", "sample-pack", "1.1.0").is_err());
+
+    let commit = "0a".repeat(20);
+    assert!(deploy(&finder, "main").is_err());
+    assert_eq!(deploy(&finder, &commit).unwrap(), Deploy::default());
+    let run = |status: &str| {
+        let run = json!({ "id": 3, "status": status, "conclusion": null, "html_url": "u" });
+        fs::write(w.gh("runs"), json!({ "workflow_runs": [run] }).to_string()).unwrap();
+        run
+    };
+    // Its report comes at the end, and not always.
+    fs::write(w.gh("report"), "{\"a\":1}").unwrap();
+    let want = Deploy {
+        run: Some(run("in_progress")),
+        report: None,
+    };
+    assert_eq!(deploy(&finder, &commit).unwrap(), want);
+    let run = run("completed");
+    let got = deploy(&finder, &commit).unwrap();
+    assert_eq!(
+        (got.run.as_ref(), got.report.as_deref()),
+        (Some(&run), Some("{\"a\":1}"))
+    );
+    fs::remove_file(w.gh("report")).unwrap();
+    assert_eq!(deploy(&finder, &commit).unwrap().report, None);
+}
