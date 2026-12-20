@@ -93,6 +93,10 @@ function FlowRow(props: {
   );
 }
 
+/** A cog with a hole, in the colour of the text. */
+const COG =
+  "M6.9.8h2.2l.4 1.9 1.2.5 1.6-1.1 1.6 1.6-1.1 1.6.5 1.2 1.9.4v2.2l-1.9.4-.5 1.2 1.1 1.6-1.6 1.6-1.6-1.1-1.2.5-.4 1.9H6.9l-.4-1.9-1.2-.5-1.6 1.1-1.6-1.6 1.1-1.6-.5-1.2L.8 9.1V6.9l1.9-.4.5-1.2-1.1-1.6 1.6-1.6 1.6 1.1 1.2-.5ZM8 5.6a2.4 2.4 0 1 0 0 4.8 2.4 2.4 0 0 0 0-4.8Z";
+
 export function Sidebar(props: {
   sources: readonly SourceDef[];
   active: SourceId;
@@ -111,6 +115,7 @@ export function Sidebar(props: {
   onChangeCheckout: (what: CheckoutOf) => void;
   mode: Mode;
   onMode: (mode: Mode) => void;
+  onSettings: () => void;
   onOpen: (id: string, part?: PartAt) => void;
   // biome-ignore lint/suspicious/noExplicitAny: any source's document
   store: EditorStore<any> | null;
@@ -144,6 +149,18 @@ export function Sidebar(props: {
         </span>
         <span className="brand-name">Tamma Flow Editor</span>
         <ModePick mode={props.mode} onMode={props.onMode} />
+        <button
+          type="button"
+          className="settings-button"
+          aria-label="Settings"
+          title="Settings"
+          data-testid="settings-button"
+          onClick={props.onSettings}
+        >
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+            <path d={COG} fill="currentColor" fillRule="evenodd" />
+          </svg>
+        </button>
       </div>
       <div className="side-section">
         <h4>Sources</h4>

@@ -14,6 +14,17 @@ interface Origin {
 
 const origins = new WeakMap<object, Origin>();
 
+/**
+ * A list made from the items of another by taking some away or moving them: for each item, the
+ * place it had there, or undefined for a new one. A number keeps its own text through that, even
+ * where another item has the same value.
+ */
+const rearrangements = new WeakMap<object, { of: object; from: readonly (number | undefined)[] }>();
+/** A tracked list's items, by the place each had in the text. */
+const itemPlaces = new WeakMap<object, readonly (number | undefined)[]>();
+/** The members of a container that were typed anew: they are written as they are now. */
+const fresh = new WeakMap<object, Set<string>>();
+
 const isContainer = (v: unknown): v is object => typeof v === "object" && v !== null;
 const rawOf = (o: Origin, n: Node) => o.text.slice(n.offset, n.offset + n.length);
 const endOf = (n: Node) => n.offset + n.length;
@@ -64,7 +75,33 @@ export function cloneTracked<T>(value: T): T {
     : Object.fromEntries(Object.entries(value).map(([k, v]) => [k, cloneTracked(v)]));
   const o = origins.get(value);
   if (o) origins.set(copy, o);
+  const places = itemPlaces.get(value);
+  if (places) itemPlaces.set(copy, places);
+  const moved = rearrangements.get(value);
+  if (moved) rearrangements.set(copy, moved);
+  const typed = fresh.get(value);
+  if (typed) fresh.set(copy, new Set(typed));
   return copy as T;
+}
+
+/**
+ * Says that `next` holds the items of `of` at the places `from` gives (undefined: a new item), so
+ * that each keeps its own text when the list is written. Returns `next`.
+ */
+export function rearranged<T>(
+  next: T[],
+  of: readonly T[],
+  from: readonly (number | undefined)[],
+): T[] {
+  rearrangements.set(next, { of, from });
+  return next;
+}
+
+/** Says that member `key` of `container` was typed anew: it is written as it is, not as it was. */
+export function typedAnew(container: object, key: string | number): void {
+  const typed = fresh.get(container) ?? new Set<string>();
+  typed.add(String(key));
+  fresh.set(container, typed);
 }
 
 const same = (a: unknown, b: unknown): boolean => {
@@ -131,7 +168,20 @@ export function adoptSource(
   const o = from && origins.get(from);
   if (o) origins.set(next, o);
   if (Array.isArray(next)) {
-    const pairs = pairItems(next, (from as unknown[] | undefined) ?? [], identify);
+    const moved = rearrangements.get(next);
+    // The list it was made from may be a copy of this one: the same text tells.
+    const known = moved && o !== undefined && origins.get(moved.of) === o;
+    if (moved && known) {
+      const before = itemPlaces.get(moved.of) ?? itemPlaces.get(from as object);
+      itemPlaces.set(
+        next,
+        moved.from.map((j) => (j === undefined ? undefined : before ? before[j] : j)),
+      );
+    }
+    const pairs =
+      moved && known
+        ? moved.from.map((j) => (j === undefined ? undefined : (moved.of as unknown[])[j]))
+        : pairItems(next, (from as unknown[] | undefined) ?? [], identify);
     next.forEach((x, i) => {
       adoptSource(x, pairs[i], identify);
     });
@@ -204,8 +254,9 @@ function rewrite(v: object, o: Origin, at: Layout): string {
   const there = (n: Node): Layout =>
     inner.indent === null ? inner : { ...inner, indent: indentAt(text, n.offset) };
   /** One value in the place of `was`: the old text when it has not changed. */
-  const value = (x: unknown, was: Node): string => {
-    if (isContainer(x) || was.children) return write(x, there(was));
+  const typed = fresh.get(v);
+  const value = (x: unknown, was: Node, key: string): string => {
+    if (isContainer(x) || was.children || typed?.has(key)) return write(x, there(was));
     const raw = rawOf(o, was);
     return Object.is(JSON.parse(raw), x) ? raw : write(x, there(was));
   };
@@ -215,6 +266,7 @@ function rewrite(v: object, o: Origin, at: Layout): string {
   if (Array.isArray(v)) {
     const places = new Map(old.map((n, i) => [n, i]));
     const free = new Set(old.flatMap((n, i) => (n.children ? [] : [i])));
+    const placed = itemPlaces.get(v);
     v.forEach((x, i) => {
       const from = isContainer(x) ? originOf(x) : undefined;
       if (from) {
@@ -227,7 +279,18 @@ function rewrite(v: object, o: Origin, at: Layout): string {
       }
       const equal = (j: number) =>
         free.has(j) && Object.is(JSON.parse(rawOf(o, old[j] as Node)), x);
-      const was = isContainer(x) ? undefined : equal(i) ? i : [...free].find(equal);
+      // An item knows its place when it was moved; one typed anew is written as it is.
+      const at = placed?.[i];
+      const was =
+        isContainer(x) || typed?.has(String(i))
+          ? undefined
+          : placed
+            ? at !== undefined && equal(at)
+              ? at
+              : undefined
+            : equal(i)
+              ? i
+              : [...free].find(equal);
       if (was !== undefined) free.delete(was);
       out.push({
         s: was === undefined ? write(x, inner) : rawOf(o, old[was] as Node),
@@ -243,7 +306,7 @@ function rewrite(v: object, o: Origin, at: Layout): string {
       if (!was || !rest.has(key)) return;
       const s =
         kept.get(key) === was
-          ? text.slice(p.offset, was.offset) + value(rest.get(key), was)
+          ? text.slice(p.offset, was.offset) + value(rest.get(key), was, key)
           : rawOf(o, p); // an earlier copy of a repeated key
       out.push({ s, was: i });
     });

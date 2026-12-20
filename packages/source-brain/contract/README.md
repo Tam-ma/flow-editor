@@ -50,3 +50,11 @@ checkout (its own catalog of `Sample.*` activities), `fixtures/flows` is a separ
 made-up flows, and `fixtures/release-manifest.json` is what Tamma's runner would list for them.
 
 **Never add a real flow here, nor a name, prompt or text from one.**
+
+## Elsa's join modes
+
+`elsa-join-modes.json` lists the members of Elsa's `FlowJoinMode`, which the activity catalog names
+as the type of a join's `mode` and does not list. They are read from Elsa's published source at the
+tag of the Elsa version the tamma checkout above pins (3.5.3, `PackageReference Include="Elsa"` in
+`apps/tamma-elsa/src/*/*.csproj`), and `test/elsa.test.ts` holds the editor to them. When Brain pins
+another Elsa, read the enum again at that tag and change the file and the test together.

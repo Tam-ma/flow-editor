@@ -12,6 +12,7 @@ pub mod legacy;
 pub mod place;
 pub mod publish;
 pub mod published;
+pub mod release;
 pub mod runner;
 pub mod settings;
 pub mod window;
@@ -352,7 +353,9 @@ async fn export_file<R: Runtime>(
 pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
     builder
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Checkouts::default())
+        .manage(release::Pending::default())
         .manage(runner::Runner::default())
         // A page that loads, again or anew, follows no run.
         .on_page_load(|webview, load| {
@@ -401,7 +404,13 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             runner::run_start,
             runner::run_read,
             runner::run_order,
-            runner::run_stop
+            runner::run_stop,
+            release::release_version,
+            release::release_check,
+            release::release_download,
+            release::release_restart,
+            release::release_first_run,
+            release::release_saw_first_run
         ])
 }
 

@@ -29,21 +29,23 @@ import {
   kindOf,
   plainType,
 } from "./contract.ts";
+import { flowFields, followVariables, outputsField } from "./fields.ts";
 import { DONE, portsOf, slotOf, toGraph } from "./graph.ts";
 import {
   activitiesOf,
   type BrainActivity,
   type BrainConnection,
   type BrainFlow,
+  copyOf,
   declarationsOf,
   FLOW_ID,
   FLOW_VERSION,
   heldBy,
   type Link,
   linksOf,
+  list,
   OWN_FIELDS,
   obj,
-  POOLS,
   ROLLBACK_OF,
   STEP_ID,
   str,
@@ -58,53 +60,6 @@ const KIND_ORDER: readonly NodeKind[] = [
   "call",
   "wait",
   "outcome",
-];
-
-/** The flow's own fields, as `flow` gives them and `setField` takes them. */
-const FLOW_FIELDS: readonly StepField[] = [
-  { path: ["title"], label: "Name", control: { type: "text" }, required: true },
-  { path: ["description"], label: "Description", control: { type: "text", multiline: true } },
-  {
-    path: ["version"],
-    label: "Version",
-    control: { type: "text" },
-    required: true,
-    hint: "major.minor.patch",
-  },
-  {
-    path: ["elsaVersion"],
-    label: "Elsa version",
-    control: { type: "integer", min: 1 },
-    required: true,
-    hint: "its place in the history: one more with each version",
-  },
-  {
-    path: ["requires", "engine"],
-    label: "Engine",
-    control: { type: "text", placeholder: ">=1" },
-    required: true,
-    hint: "the lowest engine of a cell that can run it",
-  },
-  {
-    path: ["requires", "flows"],
-    label: "Sub-flows",
-    control: { type: "json" },
-    hint: "a range of versions for each flow it starts",
-  },
-  {
-    path: ["customProperties", POOLS],
-    label: "Pools",
-    control: { type: "json" },
-    required: true,
-    hint: "the pools whose cells load it",
-  },
-  {
-    path: ["variables"],
-    label: "Variables",
-    control: { type: "json" },
-    required: true,
-    hint: "what its steps pass on to each other",
-  },
 ];
 
 /** Engine features in words: activities, and the inputs of activities that are older than them. */
@@ -271,8 +226,7 @@ function shown(input: unknown): unknown {
 function variableExpression(doc: BrainFlow, id: string): Record<string, unknown> {
   const v = variablesOf(doc).get(id);
   if (!v) throw new Error(`the flow declares no variable ${id}`);
-  const { isArray, ...rest } = v;
-  return { type: "Variable", value: clone(isArray === true ? v : rest) };
+  return { type: "Variable", value: copyOf(v) };
 }
 
 function expressionOf(doc: BrainFlow, value: unknown): unknown {
@@ -567,6 +521,12 @@ export function brainEditor(catalog: ActionCatalog): SourceEditor<BrainFlow> {
     };
   }
 
+  /** Whether a step puts something in a variable, also as an output the catalog does not know. */
+  const heldOutputs = (at: { doc: BrainFlow; id: string } | undefined) => {
+    const s = at && indexOfFlow(at.doc).steps.get(at.id);
+    return !!s && Object.keys(obj(view(at.doc, s as BrainActivity).outputs) ?? {}).length > 0;
+  };
+
   return {
     stepKinds,
     newStep,
@@ -659,7 +619,7 @@ export function brainEditor(catalog: ActionCatalog): SourceEditor<BrainFlow> {
         version: obj(doc.customProperties)?.[FLOW_VERSION],
         elsaVersion: doc.version,
       },
-    flowFields: FLOW_FIELDS,
+    flowFields: (doc, flows) => flowFields(doc, flows, info.contract),
     requirements,
     variablesFor(doc, id, name) {
       const { steps, declared } = indexOfFlow(doc);
@@ -702,6 +662,7 @@ export function brainEditor(catalog: ActionCatalog): SourceEditor<BrainFlow> {
       const next = clone(doc);
       const at = Object.hasOwn(alias, field) ? alias[field] : undefined;
       setPath(next, at ? [...at, ...path.slice(1)] : path, value);
+      if (field === "variables") followVariables(next, list(doc.variables));
       return next;
     },
     duplicate(doc, id) {
@@ -725,7 +686,9 @@ export function brainEditor(catalog: ActionCatalog): SourceEditor<BrainFlow> {
       const from = (links.get(id) ?? []).map((l) => doc.root.connections[l.index]!);
       return s && view(doc, s as BrainActivity, routesOf(doc, id, from));
     },
-    stepFields(kind): StepField[] {
+    stepFields(kind, at): StepField[] {
+      const type = at && indexOfFlow(at.doc).steps.get(at.id)?.type;
+      const entry = info.activities.get(str(type) ?? "");
       return [
         { path: ["name"], label: "Name", control: { type: "text" } },
         { path: ["action"], label: "Activity", control: { type: "action" }, required: true },
@@ -735,15 +698,12 @@ export function brainEditor(catalog: ActionCatalog): SourceEditor<BrainFlow> {
           control: { type: "params" },
           hint: `a value, or {"$variable": "<variable id>"}`,
         },
+        ...(kind === "outcome" || (entry && !entry.outputs.length && !heldOutputs(at))
+          ? []
+          : [outputsField(entry, at?.doc)]),
         ...(kind === "outcome"
           ? []
           : [
-              {
-                path: ["outputs"],
-                label: "Outputs",
-                control: { type: "json" as const },
-                hint: "the variable each output goes to",
-              },
               {
                 path: ["on"],
                 label: "Outcomes",

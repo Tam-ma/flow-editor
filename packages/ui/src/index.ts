@@ -10,3 +10,5 @@ export { MemoryHost, type MemoryHostSeed, type MemoryOp } from "./memoryHost.ts"
 export { MemoryRunner } from "./run/memoryRunner.ts";
 export { SOURCES, type SourceContract, type SourceDef, sourceOf } from "./sources.ts";
 export { type EditorState, EditorStore, type SavePoint, type StoreOptions } from "./store.ts";
+export { MemoryRelease, type MemoryReleaseSeed } from "./updates/memoryRelease.ts";
+export type { Release, ReleaseHost, System } from "./updates/model.ts";
