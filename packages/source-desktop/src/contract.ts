@@ -41,9 +41,16 @@ function looserThanCode(catalog: ActionCatalog): string[] {
   return catalog.actions.flatMap((a) =>
     Object.entries(Object.hasOwn(CEILINGS, a.id) ? (CEILINGS[a.id] ?? {}) : {}).flatMap(
       ([param, ceiling]) => {
-        const max = floorOf(a, param)?.max;
-        if (max !== undefined && max <= ceiling) return [];
-        const says = max === undefined ? "no ceiling" : `a ceiling of ${max}`;
+        const floor = floorOf(a, param);
+        const max = floor?.max;
+        const free = floor?.unset !== undefined || floor?.zero !== undefined;
+        if (max !== undefined && max <= ceiling && !free) return [];
+        const says =
+          max === undefined
+            ? "no ceiling"
+            : free
+              ? "values its ceiling does not hold for"
+              : `a ceiling of ${max}`;
         return [
           `${param} of action ${a.id} has ${says}, looser than the ${ceiling} Desktop's code keeps`,
         ];
