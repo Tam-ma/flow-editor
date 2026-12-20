@@ -2,11 +2,11 @@
 
 An owner-only desktop app (macOS and Windows) for editing and testing every Tamma flow:
 
-| Source      | What it edits                                       | Lives in                         | Runs against                                               | Publishes to            |
-| ----------- | --------------------------------------------------- | -------------------------------- | ---------------------------------------------------------- | ----------------------- |
-| **Desktop** | Tamma Desktop's local flows (shared and not shared) | `Tam-ma/tamma-desktop`           | Desktop's headless runner (#963): dry run, sandbox, replay | a PR in `tamma-desktop` |
-| **Lite**    | Lite tier playbooks (pack JSON)                     | `Tam-ma/tamma-brain`             | tamma-brain's offline workerd test path (never Cloudflare) | a PR in `tamma-brain`   |
-| **Brain**   | Full-mode Elsa workflows (Desktop pool)             | `Tam-ma/tamma` `apps/tamma-elsa` | a local Elsa engine on a local Postgres (never live cells) | a PR in `tamma`         |
+| Source      | What it edits                                       | Lives in                         | Runs against                                                                 | Publishes to            |
+| ----------- | --------------------------------------------------- | -------------------------------- | ---------------------------------------------------------------------------- | ----------------------- |
+| **Desktop** | Tamma Desktop's local flows (shared and not shared) | `Tam-ma/tamma-desktop`           | Desktop's headless runner (#963): dry run, sandbox, replay                   | a PR in `tamma-desktop` |
+| **Lite**    | Lite tier playbooks (pack JSON)                     | `Tam-ma/tamma-brain`             | tamma-brain's offline workerd test path (never Cloudflare)                   | a PR in `tamma-brain`   |
+| **Brain**   | Full-mode Elsa workflows (Desktop pool)             | `Tam-ma/tamma` `apps/tamma-elsa` | a local Elsa engine, in-memory or SQLite store, no Docker (never live cells) | a PR in `tamma`         |
 
 It is not part of Tamma: it is not shipped in any Tamma product and users never see it.
 
