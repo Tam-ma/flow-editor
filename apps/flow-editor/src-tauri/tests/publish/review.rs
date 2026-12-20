@@ -1081,3 +1081,135 @@ fn a_damaged_note_of_findings_is_kept_aside_each_time_and_a_review_is_needed() {
     assert!(!needed.exists());
     stop(&w, job);
 }
+
+/// Says yes, and waits for what comes of it: the end, or another question.
+fn said_yes(w: &World, job: u32, plan: &Plan, answers: Answers) -> State {
+    w.publisher.confirm(job, plan.ask, answers).unwrap();
+    w.until(job, |s| match s {
+        State::Working { .. } => false,
+        State::Confirm { plan: p } => p.ask != plan.ask,
+        _ => true,
+    })
+}
+
+#[test]
+fn a_note_does_not_hide_what_another_editor_found_must_be_fixed_in_the_same_words() {
+    let a = World::new("note-and-must");
+    a.noted(&a.publisher);
+    answers(
+        &a,
+        json!([finding(json!("/title"), "note", "It says nothing.")]),
+    );
+    let (job, plan) = a.asked();
+    let b = beside(&a);
+    answers(
+        &b,
+        json!([finding(json!("/title"), "must_fix", "It says nothing.")]),
+    );
+    let (other, _) = b.asked();
+    stop(&b, other);
+    let State::Confirm { plan: again } = said_yes(&a, job, &plan, Answers::default()) else {
+        panic!("it was taken")
+    };
+    let must: Vec<_> = again
+        .review
+        .findings
+        .iter()
+        .filter(|f| f.finding.severity == Severity::MustFix)
+        .collect();
+    assert_eq!(must.len(), 1, "{:?}", again.review);
+    stop(&a, job);
+}
+
+#[test]
+fn what_must_be_fixed_is_kept_when_what_was_found_before_cannot_be_read() {
+    let w = World::new("damaged-with-must");
+    w.noted(&w.publisher);
+    let dir = w.dir.join("data/merges");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("findings.json"), "{ damaged").unwrap();
+    answers(
+        &w,
+        json!([finding(json!("/title"), "must_fix", "It says nothing.")]),
+    );
+    let (job, plan) = w.asked();
+    // What the agent found is shown all the same.
+    let [found] = &plan.review.findings[..] else {
+        panic!("{:?}", plan.review)
+    };
+    assert_eq!(found.finding.message, "It says nothing.");
+    // And nothing goes out, whatever is said, until a review is done with what was found before.
+    for answers in [skipped("It is only an example."), kept("It is meant so.")] {
+        assert!(w.publisher.confirm(job, plan.ask, answers).is_err());
+    }
+    stop(&w, job);
+    answers(&w, json!([]));
+    let (job, plan) = w.asked();
+    assert_eq!(plan.review.why, None);
+    assert!(w
+        .publisher
+        .confirm(job, plan.ask, Answers::default())
+        .is_ok());
+    w.until(job, |s| matches!(s, State::Opened { .. }));
+}
+
+#[test]
+fn a_yes_is_not_taken_when_what_was_found_was_damaged_meanwhile() {
+    let a = World::new("damaged-meanwhile");
+    a.noted(&a.publisher);
+    answers(&a, json!([]));
+    let (job, plan) = a.asked();
+    assert_eq!(plan.review.why, None);
+    // Another editor finds the note damaged, and sets it aside.
+    let dir = a.dir.join("data/merges");
+    fs::write(dir.join("findings.json"), "{ damaged").unwrap();
+    let b = beside(&a);
+    let (other, _) = b.asked();
+    stop(&b, other);
+    // What A said yes to may have had something the damage took away.
+    let State::Confirm { plan: again } = said_yes(&a, job, &plan, Answers::default()) else {
+        panic!("it was taken")
+    };
+    assert!(a
+        .publisher
+        .confirm(job, again.ask, skipped("It is only an example."))
+        .is_err());
+    stop(&a, job);
+}
+
+#[test]
+fn finishing_a_publish_asks_for_a_new_one_when_something_was_found_since() {
+    let a = World::new("finish-stale");
+    a.noted(&a.publisher);
+    answers(&a, json!([]));
+    fs::write(a.gh("refuses"), "").unwrap();
+    a.hub(&["config", "receive.denyDeletes", "true"]);
+    let (job, plan) = a.asked();
+    let state = said_yes(&a, job, &plan, Answers::default());
+    assert!(matches!(state, State::Failed { .. }), "{state:?}");
+    assert_eq!(a.publisher.unfinished().len(), 1);
+    // Meanwhile another editor finds what must be fixed in the very same file, in a publish of
+    // its own. Its note is made elsewhere, of the same made-up file, and put here.
+    let b = World::new("finish-stale-other");
+    b.noted(&b.publisher);
+    answers(
+        &b,
+        json!([finding(json!("/title"), "must_fix", "It says nothing.")]),
+    );
+    let (other, _) = b.asked();
+    stop(&b, other);
+    let note = "data/merges/findings.json";
+    fs::copy(b.dir.join(note), a.dir.join(note)).unwrap();
+    fs::remove_file(a.gh("refuses")).unwrap();
+    let job = a
+        .publisher
+        .finish(a.setup(), &plan.commit, Finish::Open)
+        .unwrap();
+    let left = a.plan(job);
+    let state = said_yes(&a, job, &left, Answers::default());
+    let State::Failed { message, .. } = &state else {
+        panic!("{state:?}")
+    };
+    assert!(message.contains("publish it again"), "{message}");
+    assert!(!a.gh("opened").exists());
+}

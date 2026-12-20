@@ -6,7 +6,6 @@ use serde_json::{json, Value};
 use std::fs;
 use std::time::{Duration, Instant};
 use tamma_flow_editor_lib::publish::merge::{Follow, Merge, Passed, Stage};
-use tamma_flow_editor_lib::publish::review::Answers;
 use tamma_flow_editor_lib::publish::{Finish, Publisher, Setup, State};
 
 fn follow(w: &World) -> Follow {
@@ -710,25 +709,10 @@ fn keeps_the_first_note_until_the_next_one_is_there() {
     let w = World::new("no-note");
     w.noted(&w.publisher);
     let (job, plan) = w.asked();
-    // Nothing can be written where the merges are noted.
-    let _ = fs::remove_dir_all(w.dir.join("data/merges"));
-    fs::create_dir_all(w.dir.join("data")).unwrap();
-    fs::write(w.dir.join("data/merges"), "").unwrap();
-    // Nor can what reviews found be read again: it is asked once more, as without a review.
-    let State::Confirm { plan: unread } = w.yes(job, &plan) else {
-        panic!("it was taken without what reviews found")
-    };
-    assert!(unread.review.why.is_some());
-    let skipped = Answers {
-        skipped: Some("It is only an example.".into()),
-        ..Answers::default()
-    };
-    w.publisher.confirm(job, unread.ask, skipped).unwrap();
-    let state = w.until(job, |s| match s {
-        State::Working { .. } => false,
-        State::Confirm { plan: p } => p.ask != unread.ask,
-        _ => true,
-    });
+    // Nothing can be written where this merge is to be noted.
+    let note = w.dir.join("data/merges/7.json");
+    fs::create_dir_all(note.join("in-the-way")).unwrap();
+    let state = w.yes(job, &plan);
     let State::Failed { message, .. } = &state else {
         panic!("{state:?}")
     };
@@ -738,7 +722,7 @@ fn keeps_the_first_note_until_the_next_one_is_there() {
     );
     assert_eq!(w.publisher.unfinished().len(), 1);
     // Once it can be, the publish is finished with the pull request that is there.
-    fs::remove_file(w.dir.join("data/merges")).unwrap();
+    fs::remove_dir_all(&note).unwrap();
     let there = json!([{ "number": 7, "html_url": "https://github.com/Tam-ma/flows/pull/7", "head": { "sha": plan.commit } }]);
     fs::write(w.gh("pulls"), there.to_string()).unwrap();
     let job = w
@@ -909,4 +893,35 @@ fn says_when_somebody_else_merged_other_files_and_not_that_it_is_published() {
         "{m:?}"
     );
     assert_eq!(calls(&w, "/merge"), 0);
+}
+
+#[test]
+fn is_not_published_when_it_was_merged_into_another_branch() {
+    let w = opened("merged-elsewhere");
+    // Somebody pointed the pull request at another branch, and merged it there as it was.
+    let head = w.hub(&["rev-parse", BRANCH]);
+    let main = w.hub(&["rev-parse", "refs/heads/main"]);
+    let merged = w.hub(&[
+        "commit-tree",
+        "-p",
+        &main,
+        "-p",
+        &head,
+        "-m",
+        "Merge pull request #7",
+        &format!("{head}^{{tree}}"),
+    ]);
+    w.hub(&["update-ref", "refs/heads/other", &merged]);
+    pull(
+        &w,
+        json!({ "state": "MERGED", "baseRefName": "other", "mergeCommit": { "oid": merged } }),
+    );
+    w.publisher.follow(follow(&w));
+    let m = until(&w.publisher, |m| {
+        matches!(m.stage, Stage::Merged { .. } | Stage::Stopped { .. })
+    });
+    assert!(
+        matches!(&m.stage, Stage::Stopped { why, again: false } if why.contains("main")),
+        "{m:?}"
+    );
 }

@@ -952,3 +952,79 @@ describe("a published version", () => {
     expect(host.publisher.calls.length).toBe(asked);
   });
 });
+
+describe("what the check starts from", () => {
+  /** The draft opened, with a change of its own, and the dialog open on it. */
+  async function changed(host: MemoryHost) {
+    await start(host);
+    await open("sample.one");
+    setTitle("Find the sample repositories, twice");
+    await waitFor(() => expect(saveButton().disabled).toBe(false));
+    click("publish-open");
+    await write();
+    await waitFor(() => expect(button("Save and check it").disabled).toBe(false));
+  }
+
+  it("does not save over what another editor saved meanwhile", async () => {
+    const host = withDraft();
+    await changed(host);
+    // Another editor saves the same file first.
+    const theirs = draft().replace("Find the sample", "Their sample");
+    host.files.set(`${LOCAL}/1.0.1.json`, theirs);
+    click("publish-check");
+    await screen.findByTestId("publish-unsaved");
+    expect(host.files.get(`${LOCAL}/1.0.1.json`)).toBe(theirs);
+    expect(host.publisher.request).toBe(null);
+  });
+
+  it("starts nothing when the dialog is closed while it saves", async () => {
+    const host = withDraft();
+    await changed(host);
+    let release = () => {};
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    const write = host.writeFlow.bind(host);
+    host.writeFlow = async (...args: Parameters<typeof write>) => {
+      await gate;
+      return write(...args);
+    };
+    click("publish-check");
+    fireEvent.click(button("Cancel"));
+    release();
+    await waitFor(() => expect(saveButton().disabled).toBe(true));
+    await act(() => new Promise((r) => setTimeout(r, 200)));
+    expect(host.publisher.request).toBe(null);
+    expect(screen.queryByTestId("publish")).toBe(null);
+  });
+
+  it("checks the version that the save made, from the list as it is after it", async () => {
+    const host = withDraft();
+    await start(host);
+    await open("sample.one");
+    const version = screen.getByLabelText("Version") as HTMLInputElement;
+    fireEvent.change(version, { target: { value: "1.0.2" } });
+    fireEvent.blur(version);
+    await waitFor(() => expect(saveButton().disabled).toBe(false));
+    click("publish-open");
+    await write();
+    await waitFor(() => expect(button("Save and check it").disabled).toBe(false));
+    click("publish-check");
+    await until("confirm");
+    const [sent] = host.publisher.request?.flows ?? [];
+    expect([sent?.version, sent?.file]).toEqual(["1.0.2", "local/sample.one/1.0.2.json"]);
+    expect(sent?.text).toBe(host.files.get(`${LOCAL}/1.0.2.json`));
+  });
+
+  it("says in plain words that a step was not taken, with the host's words under Details", async () => {
+    const host = await checked();
+    host.publisher.confirm = async () => {
+      throw new Error("gh: exit status 1: refs/heads/flow/local-sample.one-1.0.1 was rejected");
+    };
+    click("publish-yes");
+    const dialog = screen.getByTestId("publish");
+    await waitFor(() => expect(dialog.textContent).toContain("refs/heads"));
+    expect(plain(dialog)).not.toContain("refs/heads");
+    expect(plain(dialog)).toContain("That was not done.");
+  });
+});

@@ -295,3 +295,17 @@ describe("where a version is", () => {
     });
   });
 });
+
+describe("the run of a deploy", () => {
+  it("is the one of that very attempt: another attempt at the same commit says nothing of it", () => {
+    const again = deployment("lite", "staging", { "sample-pack": "1.1.1" }, "SUCCESS", {
+      run_attempt: 2,
+    });
+    const a = answer(merged, [again]);
+    // The first attempt of that run ended well; the second, which put it there, is not known.
+    expect(staging(a, done).where.at).not.toBe("active");
+    const second = run("completed", "success");
+    second.run = { ...second.run!, run_attempt: 2 };
+    expect(staging(a, second).where.at).toBe("active");
+  });
+});
