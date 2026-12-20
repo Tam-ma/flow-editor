@@ -397,6 +397,24 @@ describe("publishing a draft", () => {
     await until("failed");
     const left = await screen.findByTestId("unfinished");
     expect(left.textContent).toContain("flow/local-sample.one-1.0.1");
+    // One story: what happened in a sentence, one main button, and the failure under Details.
+    const dialog = screen.getByTestId("publish");
+    const said = plain(dialog);
+    expect(said).toContain("was sent to GitHub but not finished.");
+    expect(said).not.toContain("It was not published");
+    expect(said).not.toContain("could not be sent");
+    expect(within(dialog).queryByRole("alert")).toBe(null);
+    const buttons = within(dialog).getAllByRole("button");
+    expect(buttons.map((b) => b.textContent)).toEqual([
+      "Take it back",
+      "Close",
+      "Finish publishing",
+    ]);
+    expect(dialog.querySelectorAll("button.primary")).toHaveLength(1);
+    expect(button("Finish publishing").classList.contains("primary")).toBe(true);
+    expect(within(dialog).getByTestId("unfinished-why").textContent).toContain(
+      "It could not be sent to GitHub.",
+    );
     // The button says what it leads to.
     expect(label()).toBe("Finish publishing…");
     cleanup();
@@ -407,7 +425,7 @@ describe("publishing a draft", () => {
     await waitFor(() => expect(label()).toBe("Finish publishing…"));
     click("publish-open");
     await screen.findByTestId("unfinished");
-    fireEvent.click(button("Finish it"));
+    fireEvent.click(button("Finish publishing"));
     await until("confirm");
     expect(screen.getByTestId("publish").textContent).toContain("It is on GitHub already");
     click("publish-yes");
