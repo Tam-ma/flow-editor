@@ -269,6 +269,12 @@ impl Job {
                         continue;
                     }
                 };
+                // Another editor may have found something in these files meanwhile.
+                if let Some(review) = self.past.lock().unwrap().again(&plan.review, flows) {
+                    plan.review = review;
+                    plan.body = words.with(&plan.review, &Answers::default());
+                    continue;
+                }
                 unedited(setup, flows)?;
                 if work.bench.copy.main(false)? != base {
                     break None;
@@ -559,7 +565,10 @@ impl Send<'_> {
                 pull.number
             )
         })?;
-        self.job.past.lock().unwrap().forget(&plan.files);
+        if let Err(why) = self.job.past.lock().unwrap().forget(&plan.review) {
+            // What was found comes back with the next publish of these files.
+            self.job.said(&why);
+        }
         self.notes.drop(&plan.commit);
         Ok(Done::Opened { pull, already })
     }

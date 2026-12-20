@@ -333,6 +333,8 @@ fn read(answer: &str, flows: &[Flow]) -> Result<Vec<Finding>, String> {
             return Err("it does not say in a sentence what is wrong and what to change".into());
         };
         out.push(Finding {
+            // The whole file is no place in it.
+            pointer: f.pointer.filter(|p| !p.is_empty()),
             message,
             change,
             ..f
@@ -392,19 +394,96 @@ impl Past {
     /// read, this is no review: it is never taken for nothing to fix.
     pub(super) fn with(&mut self, review: Review, flows: &[Flow]) -> Review {
         let personal = review.personal;
-        self.noted(|past| past.mix(review, flows))
-            .unwrap_or_else(|why| Review {
-                personal,
-                ..Review::none(why, flows)
-            })
+        let review = match self.noted(|past| past.mix(review, flows)) {
+            Ok(review) => review,
+            Err(why) => {
+                return Review {
+                    personal,
+                    ..Review::none(why, flows)
+                }
+            }
+        };
+        let Some(needed) = self.dir.as_ref().map(|d| d.join(NEEDED)) else {
+            return review;
+        };
+        match &review.why {
+            // A review was done again: nothing is missing any more.
+            None => {
+                let _ = fs::remove_file(needed);
+                review
+            }
+            Some(why) if needed.exists() => Review {
+                why: Some(format!("{why}. {LOST}")),
+                ..review
+            },
+            Some(_) => review,
+        }
     }
 
-    /// The person has said why each of these is as it is, and they are sent. When that cannot be
-    /// noted, they come back with the next publish of the same files: not one is lost.
-    pub(super) fn forget(&mut self, files: &[String]) {
-        let _ = self.noted(|past| {
-            past.kept.retain(|old| !files.contains(&old.finding.file));
-        });
+    /// When a review is said yes to, what the reviews have found since that it does not show:
+    /// another editor may have found something in the same files meanwhile. Then that review with
+    /// it, to be asked again. When that cannot be read, it is asked again as one without a review;
+    /// a yes to that stands.
+    pub(super) fn again(&mut self, review: &Review, flows: &[Flow]) -> Option<Review> {
+        match self.noted(|past| past.missing(review, flows)) {
+            Ok(missing) => missing,
+            Err(_) if review.why.is_some() => None,
+            Err(why) => Some(Review {
+                personal: review.personal,
+                ..Review::none(why, flows)
+            }),
+        }
+    }
+
+    fn missing(&self, review: &Review, flows: &[Flow]) -> Option<Review> {
+        let shown: BTreeSet<_> = review.findings.iter().map(|f| key(&f.finding)).collect();
+        let now: BTreeMap<&str, &str> = review
+            .files
+            .iter()
+            .map(|f| (&*f.path, &*f.sha256))
+            .collect();
+        let more: Vec<Found> = self
+            .kept
+            .iter()
+            .filter(|old| {
+                let hash = now.get(&*old.finding.file);
+                hash.is_some_and(|h| old.hashes.contains(*h)) && !shown.contains(&key(&old.finding))
+            })
+            .map(|old| {
+                let flow = flows.iter().find(|x| x.chosen.file == old.finding.file);
+                let there = |p: &String| flow.is_some_and(|x| is_there(&x.chosen.text, p));
+                let mut finding = old.finding.clone();
+                finding.pointer = finding.pointer.filter(there);
+                Found {
+                    finding,
+                    earlier: true,
+                }
+            })
+            .collect();
+        if more.is_empty() {
+            return None;
+        }
+        let mut review = review.clone();
+        review.findings.extend(more);
+        Some(review)
+    }
+
+    /// The person has said why each of these is as it is, and they are sent: what that review
+    /// showed is forgotten, and nothing that was found after it. When that cannot be noted, they
+    /// come back with the next publish of the same files: not one is lost.
+    pub(super) fn forget(&mut self, review: &Review) -> Result<(), String> {
+        let shown: BTreeSet<(String, String)> = review
+            .findings
+            .iter()
+            .chain(&review.fixed)
+            .map(|f| (f.finding.file.clone(), f.finding.message.clone()))
+            .collect();
+        self.noted(|past| {
+            past.kept.retain(|old| {
+                let (file, message) = key(&old.finding);
+                !shown.contains(&(file.to_owned(), message.to_owned()))
+            });
+        })
     }
 
     /// Does `change` with what is noted, under the lock, and notes what comes of it.
@@ -425,6 +504,9 @@ impl Past {
                 match kept.filter(|k| k.iter().all(Old::fits)) {
                     Some(kept) => kept,
                     None => {
+                        // Noted first: until a review is done again, it is known that one is
+                        // needed.
+                        fs::write(dir.join(NEEDED), b"").map_err(failed)?;
                         set_aside(&file).map_err(failed)?;
                         return Err(DAMAGED.into());
                     }
@@ -434,6 +516,11 @@ impl Past {
             Err(e) => return Err(failed(e)),
         };
         let out = change(self);
+        if !self.kept.iter().all(Old::fits) {
+            return Err(
+                "what the review found cannot be noted on this computer: review again".into(),
+            );
+        }
         let text = left::noted(&self.kept).map_err(failed)?;
         left::write(&file, &text).map_err(failed)?;
         Ok(out)
@@ -495,10 +582,27 @@ impl Past {
 const DAMAGED: &str = "what earlier reviews found is damaged on this computer, or from another \
                        version of the app, and was set aside: review again";
 
-/// Moves a note that cannot be read out of the way, where a person can still look at it.
-fn set_aside(file: &Path) -> io::Result<()> {
-    let aside = file.with_extension("damaged");
-    fs::rename(file, &aside).or_else(|_| fs::remove_file(file))
+/// That a note was damaged and no review has been done since, beside the note.
+const NEEDED: &str = "findings.review-needed";
+
+const LOST: &str = "What earlier reviews found was damaged on this computer, so it needs a review";
+
+/// A finding, wherever in its file it is.
+fn key(f: &Finding) -> (&str, &str) {
+    (&f.file, &f.message)
+}
+
+/// Moves a note that cannot be read out of the way, where a person can still look at it: under a
+/// name of its own, so that no earlier one is written over. Under the lock of the notes.
+fn set_aside(file: &Path) -> io::Result<PathBuf> {
+    for n in 1.. {
+        let aside = file.with_extension(format!("damaged-{n}"));
+        if !aside.try_exists()? {
+            fs::rename(file, &aside)?;
+            return Ok(aside);
+        }
+    }
+    unreachable!()
 }
 
 /// What a review is asked with: the same question is not asked twice.

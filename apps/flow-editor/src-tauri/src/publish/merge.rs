@@ -526,7 +526,7 @@ impl Look<'_> {
         let stop = self.stop.clone();
         let shell = &Shell::open(finder, &needs, target.protocol, *network, None, stop)?;
         let seen = hub::request(shell, self.merge.pull)?;
-        if let Some(stage) = over(&mut self.merge, &seen) {
+        if let Some(stage) = self.ended(shell, &seen)? {
             return Ok(stage);
         }
         if let Some(stage) = self.account(shell)? {
@@ -555,6 +555,30 @@ impl Look<'_> {
             Some(stage) => Ok(stage),
             None => self.merge(shell),
         }
+    }
+
+    /// Whether it has ended on GitHub, as `over` tells. Merged from another commit than this app
+    /// sent, it is published only when main got the very files that were reviewed.
+    fn ended(&mut self, shell: &Shell, seen: &Request) -> Result<Option<Stage>, End> {
+        let stage = over(&mut self.merge, seen);
+        let Some(Stage::Merged { merged }) = &stage else {
+            return Ok(stage);
+        };
+        let sent = [Some(&self.merge.commit), self.merge.next.as_ref()];
+        if sent.contains(&Some(&seen.head)) {
+            return Ok(stage);
+        }
+        let copy = self.copy(shell)?;
+        copy.main(false)?;
+        for (path, sha256) in self.merge.want() {
+            let there = ["ls-tree", "--name-only", merged, "--", path];
+            if copy.git("git", &there)?.is_empty()
+                || super::check::sha256(&copy.blob(merged, path)?) != sha256
+            {
+                return Ok(Some(ends(BY_ANOTHER)));
+            }
+        }
+        Ok(stage)
     }
 
     /// Nothing is done for anybody but the one who said yes.
@@ -660,7 +684,7 @@ impl Look<'_> {
     /// commit is this one, by its number, and that main has not moved, by main's own rule.
     fn merge(&mut self, shell: &Shell) -> Result<Stage, End> {
         let seen = hub::request(shell, self.merge.pull)?;
-        if let Some(stage) = over(&mut self.merge, &seen) {
+        if let Some(stage) = self.ended(shell, &seen)? {
             return Ok(stage);
         }
         if self.merge.base.as_ref() != Some(&seen.main) {
@@ -695,7 +719,7 @@ impl Look<'_> {
         };
         // GitHub knows better: the answer may be what went missing.
         let seen = hub::request(shell, self.merge.pull)?;
-        if let Some(stage) = over(&mut self.merge, &seen) {
+        if let Some(stage) = self.ended(shell, &seen)? {
             return Ok(stage);
         }
         if self.merge.base.as_ref() != Some(&seen.main) {
@@ -748,6 +772,9 @@ impl Merge {
         self.updates += 1;
     }
 }
+
+const BY_ANOTHER: &str = "it was merged on GitHub by somebody else, with other contents than were \
+                          reviewed, so it is not what you published. Look at it there";
 
 /// Whether it has ended on GitHub, or is not what was sent any more.
 fn over(merge: &mut Merge, seen: &Request) -> Option<Stage> {

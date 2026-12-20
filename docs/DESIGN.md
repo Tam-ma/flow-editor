@@ -601,9 +601,16 @@ for the sign-in itself.
   one is remembered only while the app is open).
 - What must be fixed is noted on this computer, in `findings.json` beside the notes of the pull
   requests, under the same lock and read just as strictly. Closing the app forgets none of it. Only
-  the findings and the hashes of the files are in it, never a flow's text. A note that cannot be
-  read is set aside, and that review counts as none: the person reviews again, and it is never
-  taken for nothing to fix.
+  the findings and the hashes of the files are in it, never a flow's text, and a finding of the
+  whole file has no place rather than an empty one. A note that cannot be read is set aside under a
+  name of its own (`findings.damaged-1`, `-2`, …, none written over), and that review counts as
+  none: the person reviews again, and it is never taken for nothing to fix. Until a review is done
+  again, `findings.review-needed` says so, and a publish without a review says what was lost. What
+  would not read back is never written.
+- Two editors may review the same files. Before a yes is taken, the note is read again under the
+  lock: when another review has found something in these very contents since, the person is asked
+  again with it (and, when the note cannot be read then, as without a review). When the pull request
+  opens, only what that review showed is forgotten.
 - What must be fixed holds the publish until the person says in a line why it goes out as it is, and
   so does having no review. Notes hold nothing.
 
@@ -636,6 +643,10 @@ person's `gh`, as a merge commit and only for the exact commit, when:
   is waited for. One that was skipped is a pass only where nobody asks for it;
 - GitHub says that it can be merged, and the account is the one that said yes;
 - its source is not on hold.
+
+When somebody else merged it on GitHub from another commit, perhaps while the editor was closed, it
+counts as published only when `main` got the very files that were reviewed, by their hashes.
+Otherwise it says that it was merged by somebody else with other contents.
 
 Several editors may be open. The records on the disk are the only ones: they are written by one at a
 time, under a lock that other programs heed too, and one editor of all goes on with the merges until

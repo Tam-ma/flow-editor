@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 use std::fs;
 use std::time::{Duration, Instant};
 use tamma_flow_editor_lib::publish::merge::{Follow, Merge, Passed, Stage};
+use tamma_flow_editor_lib::publish::review::Answers;
 use tamma_flow_editor_lib::publish::{Finish, Publisher, Setup, State};
 
 fn follow(w: &World) -> Follow {
@@ -713,7 +714,21 @@ fn keeps_the_first_note_until_the_next_one_is_there() {
     let _ = fs::remove_dir_all(w.dir.join("data/merges"));
     fs::create_dir_all(w.dir.join("data")).unwrap();
     fs::write(w.dir.join("data/merges"), "").unwrap();
-    let state = w.yes(job, &plan);
+    // Nor can what reviews found be read again: it is asked once more, as without a review.
+    let State::Confirm { plan: unread } = w.yes(job, &plan) else {
+        panic!("it was taken without what reviews found")
+    };
+    assert!(unread.review.why.is_some());
+    let skipped = Answers {
+        skipped: Some("It is only an example.".into()),
+        ..Answers::default()
+    };
+    w.publisher.confirm(job, unread.ask, skipped).unwrap();
+    let state = w.until(job, |s| match s {
+        State::Working { .. } => false,
+        State::Confirm { plan: p } => p.ask != unread.ask,
+        _ => true,
+    });
     let State::Failed { message, .. } = &state else {
         panic!("{state:?}")
     };
