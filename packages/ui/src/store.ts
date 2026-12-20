@@ -8,12 +8,10 @@ import {
   type NodeKind,
   type SourceAdapter,
   type SourceEditor,
-  stableStringify,
   styleOf,
   type TextStyle,
   uniqueStepId,
   validateText,
-  writeLike,
 } from "@flow-editor/core";
 
 export interface StoreOptions<Doc> {
@@ -108,9 +106,6 @@ export class EditorStore<Doc = unknown> {
   private mergeAt = 0;
   /** The file as read, bytes and all. */
   private original = "";
-  /** Whether the file as read parsed with no issues (no duplicate keys): only then are its
-   * bytes written back as they were. */
-  private originalClean = false;
   /** The text of the last state that parsed, for going back to it. */
   private goodText = "";
   private savedText = "";
@@ -214,7 +209,6 @@ export class EditorStore<Doc = unknown> {
     const text = normalize(file.text);
     this.savedText = file.isNew ? "" : text;
     const derived = this.derive(text, { text: "", doc: null, graph: null });
-    this.originalClean = this.adapter.parse(file.text).issues.length === 0;
     this.apply(
       {
         path: file.path,
@@ -453,28 +447,14 @@ export class EditorStore<Doc = unknown> {
   }
 
   /**
-   * The bytes to save: the file as read when the document did not change, otherwise the text
-   * in the file's own line endings and BOM. Throws while the text does not parse.
+   * The bytes to save: the text as it is shown, in the file's own line endings and BOM, and the
+   * file's own bytes while the text is the one that was read. Every typed change counts, also one
+   * that reads the same (1 to 1.0). Throws while the text does not parse.
    */
   fileText(): string {
     const { text, doc, stale, style } = this.state;
     if (stale || doc === null) throw new Error("the text is not valid JSON: fix it before saving");
-    // The file's own bytes go back only when they parsed cleanly: bytes with a duplicate key
-    // parse to the same document but are not what is shown.
-    if (this.original && this.originalClean) {
-      if (text === normalize(this.original)) return this.original;
-      const parsedOriginal = this.adapter.parse(this.original).doc;
-      if (parsedOriginal !== null && stableStringify(parsedOriginal) === stableStringify(doc)) {
-        return this.original;
-      }
-    }
-    if (text === this.adapter.serialize(doc) && this.original && this.originalClean) {
-      return writeLike(this.original, doc, this.adapter);
-    }
-    if (!this.originalClean && text === normalize(this.original)) {
-      return applyStyle(this.adapter.serialize(doc), style);
-    }
-    return applyStyle(text, style);
+    return text === normalize(this.original) ? this.original : applyStyle(text, style);
   }
 
   /**
@@ -491,7 +471,6 @@ export class EditorStore<Doc = unknown> {
   /** The point was written (at `path`, when it moved). */
   markSaved(point: SavePoint, path?: string): void {
     this.original = point.bytes;
-    this.originalClean = true;
     this.savedText = point.text;
     this.mergeKey = null;
     this.set({ isNew: false, ...(path ? { path } : {}), style: styleOf(point.bytes) });

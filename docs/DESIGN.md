@@ -234,12 +234,12 @@ UI builds against a fake runner that speaks this protocol, so it works before #9
 
 - The document is the pack file, and edits and writes keep the whole pack. A pack file
   round-trips byte for byte when nothing changed.
-- **An edit changes only what the person changed.** A Lite document remembers the text it was read
+- **An edit changes only what the person changed.** A document remembers the text it was read
   from (`packages/core/src/source-text.ts`), and a write copies that text and replaces only the
   values that differ. So `1.0`, `9007199254740993`, escapes and the file's own spacing stay as
   they were. A form cannot set a whole number above 2^53, because JavaScript would change it: the
-  edit is refused, and the JSON text takes it. Desktop's writer still goes through
-  `JSON.stringify`.
+  edit is refused, and the JSON text takes it. Desktop's definitions are
+  written the same way.
 - An edit names its workflow by id or by its place in the pack. An id that two workflows or two
   stages share is refused, never resolved to the first.
 - Each workflow in the pack is one graph, and its flow id is `<pack_id>/<workflow_id>`.

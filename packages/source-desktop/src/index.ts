@@ -12,7 +12,9 @@ import {
   parseJson,
   type SourceAdapter,
   stableStringify,
+  trackSource,
   writeLike,
+  writeTracked,
 } from "@flow-editor/core";
 import {
   type ContractError,
@@ -378,9 +380,10 @@ export function desktopAdapterFor(
           ],
         };
       }
-      return { doc: value as unknown as DesktopDoc, issues };
+      return { doc: trackSource(text, value) as unknown as DesktopDoc, issues };
     },
-    serialize: (doc) => `${JSON.stringify(doc, null, 2)}\n`,
+    // The text the document was read from, changed only where the document was.
+    serialize: writeTracked,
     toGraph: (doc) => toGraph(doc),
     validateSource: (doc, ctx) => [...broken, ...validateSource(doc, schemas, ctx.file)],
     canonical(doc) {

@@ -4,6 +4,7 @@ import { checkGraph } from "./graph.ts";
 import { locate, type Position, positionAt } from "./locate.ts";
 import type { FlowGraph, Issue, SourceAdapter, ValidationContext } from "./model.ts";
 import { parseVersion, U32_MAX } from "./semver.ts";
+import { canonicalSource } from "./source-text.ts";
 import { stableStringify } from "./stable.ts";
 import { checkEngine, checkVersion, parseEngineRequirement } from "./versioning.ts";
 
@@ -62,10 +63,10 @@ export function validateText<Doc>(
     } else if (shipped.doc !== null) {
       issues.push(
         ...checkVersion(
-          { graph, canonical: stableStringify(adapter.canonical(doc)) },
+          { graph, canonical: canonicalSource(adapter.canonical(doc)) },
           {
             graph: adapter.toGraph(shipped.doc, ctx.catalog),
-            canonical: stableStringify(adapter.canonical(shipped.doc)),
+            canonical: canonicalSource(adapter.canonical(shipped.doc)),
           },
           ctx.catalog,
         ),

@@ -1,5 +1,6 @@
 import {
   type ActionCatalog,
+  cloneTracked as clone,
   defaultParams,
   END,
   type NodeKind,
@@ -13,6 +14,7 @@ import {
   moveStep,
   removeStep,
   renameStep,
+  setKey,
   setStepField,
   toFormat2,
 } from "./edits.ts";
@@ -36,7 +38,6 @@ const ID_PATTERN = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$/;
 
 const obj = (v: unknown): Record<string, unknown> | undefined =>
   v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
-const clone = <T>(v: T): T => structuredClone(v);
 
 function findStage(doc: DesktopDoc, id: string): Stage | undefined {
   return Array.isArray(doc.stages) ? doc.stages.find((s) => s?.stage_id === id) : undefined;
@@ -314,8 +315,7 @@ function setField(doc: DesktopDoc, path: string[], value: unknown): DesktopDoc {
   if (last === "__proto__" || last === "constructor" || last === "prototype") {
     throw new Error(`"${last}" is not a field of a definition`);
   }
-  if (value === undefined) delete holder[last];
-  else holder[last] = clone(value);
+  setKey(holder, last, value);
   // A format-2 field emptied by the edit goes away with its last entry.
   if (path.length > 1 && V2_FLOW_FIELDS.has(first)) {
     const top = (next as unknown as Record<string, unknown>)[first];

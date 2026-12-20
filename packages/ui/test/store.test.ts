@@ -382,17 +382,40 @@ describe("saving", () => {
     expect(() => store.savePoint()).toThrow(/not valid JSON/);
   });
 
-  it("does not reuse the file's bytes when they had duplicate keys", () => {
-    const withDuplicate = listing.replace(
-      '"title": "List the sample repositories",',
-      '"title": "Old title",\n  "title": "List the sample repositories",',
+  it("saves a typed change that reads the same", () => {
+    const { store, s } = make();
+    for (const [from, to] of [
+      ['"max_depth": 1,', '"max_depth": 1.0,'],
+      ['"max_entries": 500,', '"max_entries":  5e2,'],
+      ["A made-up flow", "\\u0041 made-up flow"],
+    ] as const) {
+      const typed = s().text.replace(from, to);
+      expect(typed).not.toBe(s().text);
+      store.setText(typed);
+      expect(s().dirty).toBe(true);
+      const point = store.savePoint();
+      expect(point.bytes).toBe(typed);
+      store.markSaved(point);
+      expect(s().dirty).toBe(false);
+    }
+  });
+
+  it("keeps the digits of a number nobody edited", () => {
+    const { store } = make(
+      listing.replace('"max_entries": 500', '"max_entries": 9007199254740993'),
     );
-    expect(withDuplicate).not.toBe(listing);
-    const { store } = make(withDuplicate);
-    const bytes = store.savePoint().bytes;
-    expect(bytes).not.toBe(withDuplicate);
-    expect(bytes.match(/"title"/g)).toHaveLength(1);
-    expect(JSON.parse(bytes).title).toBe("List the sample repositories");
+    store.setStepField("scan", ["params", "max_depth"], 2);
+    expect(store.savePoint().bytes).toContain('"max_entries": 9007199254740993');
+  });
+
+  it("saves a repeated key as it is shown, and without it once it is typed away", () => {
+    const title = '"title": "List the sample repositories",';
+    const twice = listing.replace(title, `"title": "Old title",\n  ${title}`);
+    const { store } = make(twice);
+    expect(store.savePoint().bytes).toBe(twice);
+    expect(store.getState().issues.map((i) => i.code)).toContain("parse");
+    store.setText(listing);
+    expect(store.savePoint().bytes).toBe(listing);
   });
 
   it("reuses the file's bytes when nothing changed and they parse cleanly", () => {
