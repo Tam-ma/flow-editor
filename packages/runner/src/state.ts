@@ -544,7 +544,7 @@ function finish(s: Draft, e: RunEvent): void {
   s.told = true;
   if (e.outcome !== undefined) s.outcome = e.outcome;
   const unused = e.raw.unused_receipts ?? e.raw.unusedStandIns;
-  if (Array.isArray(unused)) {
+  if (Array.isArray(unused) && !s.cut) {
     s.unused = unused.map(unusedName);
   }
   const said = s.cut

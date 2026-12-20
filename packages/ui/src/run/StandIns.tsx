@@ -1,5 +1,12 @@
-import type { ActionCatalog, FlowGraph, FlowNode } from "@flow-editor/core";
-import type { Answer, PerVisit, Result, StandInSupport, StepStandIns } from "@flow-editor/runner";
+import type { ActionCatalog, FlowGraph, FlowNode, SourceId } from "@flow-editor/core";
+import {
+  type Answer,
+  clientOf,
+  type PerVisit,
+  type Result,
+  type StandInSupport,
+  type StepStandIns,
+} from "@flow-editor/runner";
 import { type ReactNode, useEffect, useState } from "react";
 import type { RunSession } from "./session.ts";
 import { useRunSession } from "./useRunSession.ts";
@@ -20,15 +27,17 @@ const canStandIn = (n: FlowNode) => n.kind === "action" || n.kind === "call" || 
 /** What chosen steps report in the next run, in place of their normal made-up results. */
 export function StandInsForm(props: {
   session: RunSession;
+  source: SourceId;
   flowId: string;
   graph: FlowGraph;
   catalog: ActionCatalog;
   supports: StandInSupport;
 }) {
-  const { session, flowId, graph, catalog, supports } = props;
+  const { session, source, flowId, graph, catalog, supports } = props;
+  const { choices, noResult } = clientOf(source);
   const s = useRunSession(session);
   const given = s.standIns.get(flowId);
-  const steps = graph.nodes.filter(canStandIn);
+  const steps = graph.nodes.filter((n) => canStandIn(n) && !noResult?.includes(n.action ?? ""));
   const left = steps.filter((n) => !given?.has(n.id));
   const unreadable = session.standInsProblem(flowId, null);
   const add = (n: FlowNode) => {
@@ -53,6 +62,7 @@ export function StandInsForm(props: {
           node={steps.find((n) => n.id === step || `${flowId}/${n.id}` === step)}
           catalog={catalog}
           supports={supports}
+          choices={supports.answers ? choices : undefined}
           onChange={(v) => session.setStandIn(flowId, step, v)}
         />
       ))}
@@ -105,9 +115,16 @@ function StepStandIn(props: {
   node: FlowNode | undefined;
   catalog: ActionCatalog;
   supports: StandInSupport;
+  /** What the step may offer a person, where any step may ask. */
+  choices: readonly string[] | undefined;
   onChange: (v: StepStandIns | null) => void;
 }) {
-  const { session, flowId, step, of, node, catalog, supports, onChange } = props;
+  const { session, flowId, step, of, node, catalog, supports, choices, onChange } = props;
+  /** Without one kind, when the other is there. */
+  const without = (kind: keyof StepStandIns) => {
+    const { [kind]: _, ...rest } = of;
+    return Object.keys(rest).length ? () => onChange(rest) : undefined;
+  };
   const outcomes =
     node?.kind === "gate" ? CHOICES : catalog.actions.find((a) => a.id === node?.action)?.outcomes;
   const usual = supports.whole ? "choose the outcome" : "the usual outcome";
@@ -131,6 +148,7 @@ function StepStandIn(props: {
           step={step}
           of={of.results}
           supports={supports}
+          onNone={without("results")}
           onChange={(results) => onChange({ ...of, results })}
         >
           {(v, i, about, change) => (
@@ -174,6 +192,7 @@ function StepStandIn(props: {
           step={step}
           of={of.answers}
           supports={supports}
+          onNone={without("answers")}
           onChange={(answers) => onChange({ ...of, answers })}
         >
           {(v, _i, about, change) => (
@@ -184,7 +203,7 @@ function StepStandIn(props: {
                 onChange={(e) => change(tidy<Answer>({ ...v, choice: e.target.value }))}
               >
                 <option value="">the usual answer</option>
-                {CHOICES.map((c) => (
+                {(choices ?? CHOICES).map((c) => (
                   <option key={c} value={c}>
                     {c}
                   </option>
@@ -200,6 +219,17 @@ function StepStandIn(props: {
             </>
           )}
         </Visits>
+      ) : choices ? (
+        <div className="stand-in-more">
+          <button
+            type="button"
+            className="link"
+            onClick={() => onChange({ ...of, answers: { visits: [{}] } })}
+            data-testid={`add-answer-${step}`}
+          >
+            + answer, for when it asks
+          </button>
+        </div>
       ) : null}
     </div>
   );
@@ -211,10 +241,12 @@ function Visits<T extends object>(props: {
   step: string;
   of: PerVisit<T>;
   supports: StandInSupport;
+  /** Takes the last one away, where the step can do without. */
+  onNone: (() => void) | undefined;
   onChange: (v: PerVisit<T>) => void;
   children: (v: T, i: number, about: string, change: (v: T) => void) => ReactNode;
 }) {
-  const { name, step, of, supports, onChange, children } = props;
+  const { name, step, of, supports, onNone, onChange, children } = props;
   const every = "every" in of;
   const visits = every ? [of.every] : of.visits;
   const change = (i: number, to: T) =>
@@ -258,6 +290,15 @@ function Visits<T extends object>(props: {
               onClick={() => onChange({ visits: visits.slice(0, -1) })}
             >
               − visit {visits.length}
+            </button>
+          ) : onNone ? (
+            <button
+              type="button"
+              className="link"
+              onClick={onNone}
+              aria-label={`Remove the ${name} of ${step}, visit 1`}
+            >
+              − {name}
             </button>
           ) : null}
           {!supports.normalVisit && visits.some((v) => !Object.keys(v).length) ? (

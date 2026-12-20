@@ -93,6 +93,16 @@ describe("what Lite's runner really writes", () => {
     expect(after("paused-aborted").status).toBe("aborted");
   });
 
+  it("an aborted run leaves results unused, which is no mistake of theirs", () => {
+    const text = recorded("paused-aborted").replace(
+      '"unused_receipts":[]',
+      '"unused_receipts":[{"count":1,"key":"show","kind":"stage"}]',
+    );
+    expect(text).toContain('"key":"show"');
+    const s = reduceRun(startRun("lite"), parseStream("lite", text));
+    expect(s).toMatchObject({ status: "aborted", unused: [] });
+  });
+
   it("an abort that comes between two steps stops before the next one ran", () => {
     const lines = recorded("paused-aborted")
       .split("\n")

@@ -317,8 +317,7 @@ fn desktop_supports() -> Supports {
     }
 }
 
-/// Desktop reads each order as a JSON object. `step` and `abort` are taken to have the form of
-/// the others, which are settled.
+/// Desktop reads each order as a JSON object, of the form it has confirmed.
 fn desktop_line(order: &Order) -> Result<String, HostError> {
     use serde_json::json;
     let line = match order {

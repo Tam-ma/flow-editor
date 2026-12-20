@@ -30,8 +30,12 @@ export interface RunnerClient {
   fileOf?(label: string): { file: string; version: string } | null;
   /** What each kind of run does, where it is not what most runners do. */
   says?: Readonly<Partial<Record<RunMode, string>>>;
+  /** Why a run of its takes a while to begin. */
+  starts?: string;
   /** What a person may be asked to choose from, when any step may ask. */
   choices?: readonly string[];
+  /** The actions whose result is not their own, so none can stand in for it. */
+  noResult?: readonly string[];
   /** The line that gives an order. */
   orderLine(order: Order): string;
   /** What its exit codes say. */

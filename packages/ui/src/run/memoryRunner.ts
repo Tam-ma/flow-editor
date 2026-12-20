@@ -12,7 +12,79 @@ import {
 } from "@flow-editor/runner";
 import { type SimulatedRun, simulateRun } from "@flow-editor/runner/simulated";
 
+/** What a run that was recorded wrote, and the code it ended with. */
+export interface Recorded {
+  text: string;
+  code: number;
+}
+
+/** Writes a recorded run's lines again. At each pause it waits for an order, whichever it is. */
+function playRun(recorded: Recorded, emit: (line: string) => void): SimulatedRun {
+  let wake = () => {};
+  let given = 0;
+  let gone = false;
+  const order = () => {
+    given++;
+    wake();
+  };
+  return {
+    order,
+    inputEnded() {
+      gone = true;
+      wake();
+    },
+    done: Promise.resolve().then(async () => {
+      for (const line of recorded.text.split("\n").filter(Boolean)) {
+        emit(line);
+        if (!line.includes('"type":"stage.paused"')) continue;
+        while (!given && !gone) {
+          await new Promise<void>((r) => {
+            wake = r;
+          });
+        }
+        if (gone) break;
+        given--;
+      }
+      return recorded.code;
+    }),
+  };
+}
+
+/** Lite's runner as the app finds it, for a test that plays what it wrote. */
+export const liteReady = (): RunnerStatus => ({
+  state: "ready",
+  simulated: false,
+  program: {
+    path: "/memory/tamma-brain/target/debug/tamma-brain-flows",
+    picked: false,
+    version: "engine 3",
+    uses: [
+      { name: "Worker", path: "/memory/tamma-brain/crates/tamma-brain-lite-worker/build" },
+      { name: "Node", path: "/opt/homebrew/bin" },
+    ],
+  },
+  supports: {
+    modes: {
+      "dry-run": other,
+      sandbox: {
+        ...other,
+        standIns: {
+          everyVisit: false,
+          eachVisit: true,
+          normalVisit: false,
+          answers: true,
+          whole: false,
+        },
+      },
+      replay: other,
+    },
+    engine: true,
+    validate: false,
+  },
+});
+
 interface Going {
+  source: SourceId;
   sim: SimulatedRun;
   out: RunOutput[];
   wake: () => void;
@@ -60,6 +132,8 @@ export class MemoryRunner implements RunnerHost {
     /** The status once the owner has picked a program, or why it is none. */
     runner?: RunnerStatus | Error | null;
   } = {};
+  /** What there is of Lite's: its status, and a recorded run to play, never one made up here. */
+  lite: { status: RunnerStatus; play: Recorded | null } | null = null;
   /** The stand-in results saved, by file name. */
   readonly saved = new Map<string, string>();
   /** What was asked to run, and the lines sent to the runner, in order. */
@@ -87,10 +161,9 @@ export class MemoryRunner implements RunnerHost {
   constructor(readonly stepMs = 0) {}
 
   async runnerStatus(source: SourceId): Promise<RunnerStatus> {
-    if (source !== "desktop") {
-      return { state: "missing", why: `The editor cannot run ${source} flows yet.` };
-    }
-    return this.status;
+    if (source === "desktop") return this.status;
+    if (source === "lite" && this.lite) return this.lite.status;
+    return { state: "missing", why: `Only the app can run ${source} flows, not this page.` };
   }
 
   async pickProject(): Promise<Picked | null> {
@@ -153,7 +226,7 @@ export class MemoryRunner implements RunnerHost {
     const why = this.failNext;
     this.failNext = null;
     if (why) throw why;
-    const { status } = this;
+    const status = await this.runnerStatus(request.source);
     if (status.state !== "ready") throw new Error(status.why);
     if (this.runs.get(run) !== null) throw new Error("the run was stopped before it started");
     const recording = this.recordings.get(request.recording ?? "");
@@ -161,6 +234,7 @@ export class MemoryRunner implements RunnerHost {
     const going: Going = {
       out: [...this.extra],
       wake: () => {},
+      source: request.source,
       sim: undefined as never,
       alive: true,
       ended: new Promise((r) => {
@@ -178,20 +252,24 @@ export class MemoryRunner implements RunnerHost {
       going.wake();
     };
     const { hangs, silent } = this;
-    going.sim = simulateRun({
-      mode: request.mode,
-      definition: request.definition,
-      ...(request.against === undefined ? {} : { against: request.against }),
-      ...(request.engine === undefined ? {} : { engine: request.engine }),
-      breakpoints: request.breakpoints,
-      step: request.step,
-      stepMs: this.stepMs,
-      ...(recording === undefined ? {} : { recording }),
-      ...(request.standIns === undefined ? {} : { results: request.standIns }),
-      emit: (text) => {
-        if (!silent) put({ kind: "line", text });
-      },
-    });
+    const emit = (text: string) => {
+      if (!silent) put({ kind: "line", text });
+    };
+    const played = request.source === "lite" ? (this.lite?.play ?? { text: "", code: 2 }) : null;
+    going.sim = played
+      ? playRun(played, emit)
+      : simulateRun({
+          mode: request.mode,
+          definition: request.definition,
+          ...(request.against === undefined ? {} : { against: request.against }),
+          ...(request.engine === undefined ? {} : { engine: request.engine }),
+          breakpoints: request.breakpoints,
+          step: request.step,
+          stepMs: this.stepMs,
+          ...(recording === undefined ? {} : { recording }),
+          ...(request.standIns === undefined ? {} : { results: request.standIns }),
+          emit,
+        });
     // It may not go wrong, and if it does, the run has ended all the same.
     const over = (code: number | null) => {
       if (!hangs) going.end(code);
@@ -237,10 +315,10 @@ export class MemoryRunner implements RunnerHost {
   }
 
   async sendOrder(run: number, order: Order): Promise<string> {
-    const line = controlLine("desktop", order);
     const why = this.failOrder;
     this.failOrder = null;
     const going = this.runs.get(run);
+    const line = controlLine(going?.source ?? "desktop", order);
     if (why) throw why;
     if (!going?.alive) throw new Error("the runner takes no more orders");
     this.orders.push(line);

@@ -46,7 +46,11 @@ export const lite: RunnerClient = {
     sandbox:
       "On a gateway of its own on this computer, with the stand-in results below. Every other step passes.",
   },
+  starts:
+    "Its gateway starts first. That takes some seconds, and longer the first time, when npx fetches wrangler.",
   choices: ["approve", "deny", "retry", "resume", "repair", "abort"],
+  // Its children decide.
+  noResult: ["fanout"],
   orderLine: (order) => inWords(order, ","),
   exits: {
     0: "finished",

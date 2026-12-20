@@ -45,6 +45,20 @@ export interface StandInSupport {
   whole: boolean;
 }
 
+/** What else a runner runs with, such as Lite's Worker, and where it is. */
+export interface Used {
+  name: string;
+  path: string;
+}
+
+/** Something a runner does not start without, with the commands that bring it, if there are any. */
+export interface Need {
+  what: string;
+  commands?: readonly string[];
+  /** The folder the commands are for. */
+  dir?: string;
+}
+
 /** Whether a source's flows can be run here. */
 export type RunnerStatus =
   | {
@@ -53,10 +67,13 @@ export type RunnerStatus =
       simulated: boolean;
       supports: RunnerSupports;
       /** Where the program is, and whether the owner picked it. */
-      program?: { path: string; picked: boolean; version?: string };
+      program?: { path: string; picked: boolean; version?: string; uses?: readonly Used[] };
     }
-  /** The checkout has no runner (yet). `picked`: the program the owner picked is not one. */
-  | { state: "missing"; why: string; issue?: string; picked?: string }
+  /**
+   * The checkout has no runner (yet). `picked`: the program the owner picked is not one. `needs`:
+   * what is missing of a runner the editor knows how to start.
+   */
+  | { state: "missing"; why: string; issue?: string; picked?: string; needs?: readonly Need[] }
   /** There is one, and it does not run on this system. */
   | { state: "unavailable"; why: string };
 
