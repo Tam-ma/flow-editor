@@ -601,7 +601,7 @@ textarea.bad {
 
 /* The id gives way: it is in the sidebar and the inspector too. */
 .title-meta > .flow-id {
-  flex: 0 1 auto;
+  flex: 0 1000 auto;
   min-width: 24px;
   overflow: hidden;
   text-overflow: ellipsis;
