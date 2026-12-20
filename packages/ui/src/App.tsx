@@ -37,6 +37,10 @@ import {
   type WriteMode,
 } from "./host.ts";
 import { isShortcut } from "./keys.ts";
+import { RunMarksContext, SimulatedBadge } from "./run/marks.tsx";
+import { RunPanel, runsAs } from "./run/RunPanel.tsx";
+import { RunSession } from "./run/session.ts";
+import { useRunMarks } from "./run/useRunSession.ts";
 import {
   type FilePart,
   headOf,
@@ -189,6 +193,10 @@ const isEditable = (t: EventTarget | null) => {
   );
 };
 
+/** Whether an event is in a field whose text is its own, not the flow's. */
+const ownText = (t: EventTarget | null) =>
+  isEditable(t) && !!(t as HTMLElement).closest(".run-panel");
+
 const NO_FLOWS: FlowEntry[] = [];
 const BOTH_OPEN: Panels = { sidebar: true, inspector: true };
 
@@ -214,6 +222,12 @@ const isFor = (s: Session, id: string, version: string): boolean =>
 /** The flows of a session's file, as its text has them now. */
 const partsOf = (s: Session): FilePart[] =>
   sourceOf(s.source).parts?.(s.store.getState().doc) ?? [];
+
+/** The flow a session shows, as its runner is told of it: its file, and which flow of that. */
+function asRun(s: Session): { flowId: string; part?: string } {
+  const part = partsOf(s)[s.part]?.id;
+  return { flowId: s.flowId, ...(part === undefined ? {} : { part }) };
+}
 
 /** Which flow of a file is meant, by its id; none when the file has no such flow. */
 function placeOf(parts: readonly FilePart[], part: PartAt): number {
@@ -276,6 +290,9 @@ export function App(props: {
   const engine = engines.some((e) => e.version === chosen)
     ? (chosen as number)
     : (catalog.engine?.current ?? 1);
+  const [runs] = useState(() => new RunSession(host.runner));
+  /** What the panel beside the graph shows. */
+  const [side, setSide] = useState<"inspector" | "run">("inspector");
   const [note, setNote] = useState<Note | null>(null);
   const [dupOpen, setDupOpen] = useState(false);
   /** What is asked, one after another: two saves may both have to ask. */
@@ -296,6 +313,26 @@ export function App(props: {
   const locked = useRef(false);
   const open = openPath && !switching?.to ? (sessions.current.get(openPath) ?? null) : null;
   const store = open?.store ?? null;
+  const running = panels.inspector && side === "run";
+  const product = settings?.checkouts[sourceId];
+  const marks = useRunMarks(
+    runs,
+    open
+      ? {
+          source: sourceId,
+          checkout: open.checkout,
+          product,
+          flowId: runsAs(sourceId, asRun(open)),
+          text: open.store.getState().text,
+        }
+      : null,
+    running,
+  );
+  // Whether there is a runner depends on the checkout, and it may have been built meanwhile.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another checkout may have another
+  useEffect(() => {
+    if (running) void runs.look(sourceId);
+  }, [running, runs, sourceId, product]);
   /** Bumped when the checkout changes: answers asked for before then are dropped. */
   const epoch = useRef(0);
   /** Bumped by each open: an open overtaken by a later one is dropped. */
@@ -1017,6 +1054,15 @@ export function App(props: {
         );
         if (answer !== "drop") return;
       }
+      // A run's program is its source's product checkout's; its flow closes with the flows
+      // checkout, and one about to start may still be read from there. Another source's product
+      // checkout has no part in it.
+      try {
+        await runs.stop(what === "flows" ? undefined : what);
+      } catch (e) {
+        error(`Not switched: the run that is going did not stop: ${failure(e)}`);
+        return;
+      }
       setSwitching({ to: root });
       let next: Settings;
       try {
@@ -1041,7 +1087,7 @@ export function App(props: {
       const name = SOURCES.find((x) => x.id === what)?.displayName ?? "Flows";
       setNote({ kind: "ok", text: `${name} checkout: ${root}` });
     },
-    [host, ask, error],
+    [host, runs, ask, error],
   );
 
   const changeCheckout = useCallback(
@@ -1113,6 +1159,7 @@ export function App(props: {
         if (mod && key === "s") e.preventDefault();
         return;
       }
+      if (mod && (key === "z" || key === "y") && ownText(e.target)) return;
       if (mod && key === "z") {
         e.preventDefault();
         if (e.shiftKey) store.redo();
@@ -1364,19 +1411,25 @@ export function App(props: {
             </button>
           </div>
         ) : null}
-        <div className={panels.inspector ? "workspace" : "workspace no-inspector"}>
+        <div
+          className={
+            !panels.inspector ? "workspace no-inspector" : running ? "workspace run" : "workspace"
+          }
+        >
           <div className="center">
             {store ? (
-              <Center
-                store={store}
-                part={open?.part ?? 0}
-                parts={parts}
-                onPart={(at) => open && showPart(open, at)}
-                tab={tab}
-                setTab={setTab}
-                kinds={kinds}
-                catalog={catalog}
-              />
+              <RunMarksContext value={marks}>
+                <Center
+                  store={store}
+                  part={open?.part ?? 0}
+                  parts={parts}
+                  onPart={(at) => open && showPart(open, at)}
+                  tab={tab}
+                  setTab={setTab}
+                  kinds={kinds}
+                  catalog={catalog}
+                />
+              </RunMarksContext>
             ) : switching?.to ? (
               <div className="center-empty" role="status" data-testid="switching">
                 <p className="muted">Switching to {switching.to}…</p>
@@ -1400,7 +1453,43 @@ export function App(props: {
             data-testid="inspector-panel"
             hidden={!panels.inspector}
           >
-            {store ? (
+            <fieldset className="side-tabs" aria-label="Side panel">
+              {(["inspector", "run"] as const).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  aria-pressed={side === t}
+                  className={side === t ? "active" : ""}
+                  onClick={() => setSide(t)}
+                  data-testid={`side-${t}`}
+                >
+                  {t === "inspector" ? "Inspector" : "Run"}
+                </button>
+              ))}
+            </fieldset>
+            {side === "run" ? (
+              <RunPanel
+                host={host}
+                session={runs}
+                source={sourceId}
+                flow={
+                  open
+                    ? {
+                        store: open.store,
+                        checkout: open.checkout,
+                        product,
+                        ...asRun(open),
+                        version: open.version,
+                        versions: entry?.versions.map((v) => v.version) ?? [],
+                      }
+                    : null
+                }
+                catalog={catalog}
+                engines={engines}
+                engine={engine}
+                onEngine={setChosen}
+              />
+            ) : store ? (
               <Inspector
                 store={store}
                 catalog={catalog}
@@ -1504,6 +1593,7 @@ function Center(props: {
             JSON does not parse · graph shows the last good state
           </span>
         ) : null}
+        {tab !== "json" ? <SimulatedBadge /> : null}
         <span className="spacer" />
         {tab !== "json" ? <ZoomControls held={held} onFit={() => setFit((n) => n + 1)} /> : null}
         <AddStepMenu
@@ -1527,7 +1617,13 @@ function Center(props: {
       ) : null}
       <div className={`views ${tab}`}>
         {tab !== "json" ? (
-          <GraphView store={store} catalog={props.catalog} held={held} fit={fit} />
+          <GraphView
+            store={store}
+            catalog={props.catalog}
+            held={held}
+            fit={fit}
+            flow={shown.current}
+          />
         ) : null}
         {tab !== "graph" ? <JsonView store={store} /> : null}
       </div>

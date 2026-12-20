@@ -1,0 +1,75 @@
+import type { Answer, PerVisit, Result } from "../standins.ts";
+import { asText } from "../values.ts";
+import { inWords, type RunnerClient } from "./client.ts";
+
+/** Each visit's own, since its runner has no way to say "every visit". */
+function visitsOf<T>(step: string, of: PerVisit<T> | undefined): readonly T[] | null {
+  if (!of) return null;
+  if ("every" in of) {
+    throw new Error(`${step}: Lite's runner takes results visit by visit, not for every visit`);
+  }
+  return of.visits;
+}
+
+/** Lite's runner (tamma-brain's docs/FLOW-RUNNER.md). The app does not start it yet. */
+export const lite: RunnerClient = {
+  name: "Lite",
+  names: {
+    flowId: "flow_id",
+    flowVersion: "flow_version",
+    packVersion: "pack_version",
+    runId: "run_id",
+    parentRunId: "parent_run_id",
+    stage: ["stage_id", "stage"],
+    action: "kind",
+    occurrence: "visit",
+    outputs: ["receipt", "children", "outputs"],
+    types: [
+      "flow.resolved",
+      "wait.started",
+      "wait.answered",
+      "control.rejected",
+      "replay.difference",
+      "replay.finished",
+    ],
+  },
+  wrote: (line) => /^tamma\.flow-runner\.v\d+$/.test(asText(line.schema) ?? ""),
+  // A flow is a playbook of a pack, and its id is both.
+  flowId: (file, part) => (part === undefined ? file : `${file}/${part}`),
+  orderLine: (order) => inWords(order, ","),
+  exits: {
+    0: "finished",
+    1: "finished, with differences from the recording",
+    2: "could not run the flow",
+    3: "was aborted",
+  },
+  abortedExit: 3,
+  /** Results and answers are lists of their own: a step may ask once and act twice. */
+  standInsFile(_, standIns) {
+    const stages: Record<string, unknown[]> = {};
+    const waits: Record<string, unknown[]> = {};
+    for (const [step, of] of standIns) {
+      const results = visitsOf<Result>(step, of.results);
+      const answers = visitsOf<Answer>(step, of.answers);
+      if (results) {
+        stages[step] = results.map((r, i) => {
+          if ((r.outcome === undefined) === (r.outputs === undefined)) {
+            throw new Error(
+              `${step}, visit ${i + 1}: Lite's runner needs either an outcome or a whole receipt`,
+            );
+          }
+          return r.outcome === undefined ? { receipt: r.outputs } : { outcome: r.outcome };
+        });
+      }
+      if (answers) {
+        waits[step] = answers.map((a, i) => {
+          if (a.choice === undefined) {
+            throw new Error(`${step}, answer ${i + 1}: Lite's runner needs the option picked`);
+          }
+          return { choice: a.choice, ...(a.answer === undefined ? {} : { answer: a.answer }) };
+        });
+      }
+    }
+    return `${JSON.stringify({ schema: "tamma.flow-receipts.v1", stages, waits }, null, 2)}\n`;
+  },
+};

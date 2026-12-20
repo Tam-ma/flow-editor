@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@flow-editor/core": "workspace:*",
+    "@flow-editor/runner": "workspace:*",
     "@flow-editor/ui": "workspace:*",
     "@tauri-apps/api": "2.13.0",
     "@xyflow/react": "12.12.1",

@@ -3,6 +3,7 @@
 //! - `flows`: the flows checkout;
 //! - `checkouts`: each source's product checkout. Before there was a flows checkout, Desktop's
 //!   was the one its flows were in; it is kept as it is;
+//! - `runners`: the program that runs a source's flows, when the owner picked one;
 //! - `panels`: which side panels are open.
 
 use serde_json::{json, Value};
@@ -60,6 +61,21 @@ pub struct Panels {
 pub fn save_panels(dir: &Path, panels: Panels) -> io::Result<()> {
     let mut s = load(dir)?;
     s["panels"] = serde_json::to_value(panels).map_err(io::Error::other)?;
+    save(dir, &s)
+}
+
+/// Keeps the program the owner picked to run a source's flows, or forgets it.
+pub fn set_runner(dir: &Path, source: &str, program: Option<&str>) -> io::Result<()> {
+    let mut s = load(dir)?;
+    if !s["runners"].is_object() {
+        s["runners"] = json!({});
+    }
+    match program {
+        Some(p) => s["runners"][source] = json!(p),
+        None => {
+            s["runners"].as_object_mut().map(|r| r.remove(source));
+        }
+    }
     save(dir, &s)
 }
 
@@ -128,6 +144,18 @@ mod tests {
         let mut s = json!({ "checkouts": null });
         set_checkout(&mut s, "desktop", "/x");
         assert_eq!(s, json!({ "checkouts": { "desktop": "/x" } }));
+    }
+
+    #[test]
+    fn keeps_and_forgets_the_runner_the_owner_picked() {
+        let d = dir("runner");
+        set_runner(&d, "desktop", Some("/bin/tamma")).unwrap();
+        let s = load(&d).unwrap();
+        assert_eq!(s["runners"], json!({ "desktop": "/bin/tamma" }));
+        assert_eq!(s["checkouts"], json!({}));
+        set_runner(&d, "desktop", None).unwrap();
+        assert_eq!(load(&d).unwrap()["runners"], json!({}));
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]

@@ -1,0 +1,442 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { isOver } from "@flow-editor/runner";
+import { describe, expect, it } from "vitest";
+import { MemoryRunner } from "../src/run/memoryRunner.ts";
+import {
+  comparisonOf,
+  hasEnded,
+  isSimulated,
+  MAX_RUNS,
+  RunSession,
+  type StartOptions,
+} from "../src/run/session.ts";
+
+const review = readFileSync(
+  fileURLToPath(
+    new URL("../../source-desktop/fixtures/flows/sample.review/1.2.0.json", import.meta.url),
+  ),
+  "utf8",
+);
+
+const setup = async () => {
+  const runner = new MemoryRunner();
+  const session = new RunSession(runner);
+  await session.look("desktop");
+  return { runner, session };
+};
+
+const sandbox = (more: Partial<StartOptions> = {}): StartOptions => ({
+  source: "desktop",
+  checkout: "/m/desktop",
+  product: "/m/desktop",
+  mode: "sandbox",
+  flowId: "sample.review",
+  engine: 2,
+  step: false,
+  stages: ["scan", "any", "note"],
+  versions: [{ label: "1.2.0", definition: review }],
+  ...more,
+});
+
+/** Waits until the session is as asked. */
+async function until(session: RunSession, ok: () => boolean) {
+  for (let i = 0; i < 1500 && !ok(); i++) await new Promise((r) => setTimeout(r, 2));
+  expect(ok(), JSON.stringify(session.getState().runs[0]?.parts[0]?.state.status)).toBe(true);
+}
+
+/** Waits for a pause at which an order is taken. */
+const paused = (session: RunSession, stage?: string) =>
+  until(session, () => {
+    const now = session.getState().runs[0]?.parts.at(-1)?.state;
+    return (
+      now?.status === "paused" &&
+      !session.getState().held &&
+      (stage === undefined || now.paused?.stage === stage)
+    );
+  });
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const say = (control: string, stageIds?: string[]) =>
+  JSON.stringify({ control, ...(stageIds ? { stageIds } : {}) });
+
+const last = (s: RunSession) => s.getState().runs[0]!;
+const state = (s: RunSession) => last(s).parts.at(-1)!.state;
+
+describe("a run session", () => {
+  it("runs a flow to its end and keeps it in the history", async () => {
+    const { session } = await setup();
+    await session.start(sandbox());
+    expect(state(session)).toMatchObject({
+      status: "finished",
+      outcome: "approved",
+      simulated: true,
+    });
+    expect(session.getState()).toMatchObject({ going: null, shown: last(session).id });
+    expect(last(session)).toMatchObject({ mode: "sandbox", flowId: "sample.review", engine: 2 });
+  });
+
+  it("pauses at the breakpoints set on this flow, and only at steps it still has", async () => {
+    const { runner, session } = await setup();
+    session.toggleBreakpoint("sample.review", "note");
+    session.toggleBreakpoint("sample.review", "gone");
+    session.toggleBreakpoint("another.flow", "scan");
+    const done = session.start(sandbox());
+    await paused(session);
+    expect(state(session).paused?.stage).toBe("note");
+    expect(runner.requests[0]?.breakpoints).toEqual(["note"]);
+    session.order("resume");
+    await done;
+    expect(state(session).status).toBe("finished");
+  });
+
+  it("takes the second click of a double click for what it is", async () => {
+    const { runner, session } = await setup();
+    const done = session.start(sandbox({ step: true }));
+    session.order("resume");
+    await paused(session, "scan");
+    session.order("step");
+    session.order("step");
+    // The next pause comes long before the second click of a slow double click.
+    await wait(130);
+    expect(state(session).paused?.stage).toBe("any");
+    session.order("step");
+    session.order("resume");
+    expect(runner.orders).toEqual([say("step")]);
+    await paused(session, "any");
+    session.order("resume");
+    await done;
+    expect(runner.orders).toEqual([say("step"), say("resume")]);
+    session.order("abort");
+    await wait(5);
+    expect(runner.orders).toHaveLength(2);
+  });
+
+  it("changes the breakpoints of a run that is going", async () => {
+    const { runner, session } = await setup();
+    const done = session.start(sandbox({ step: true }));
+    await paused(session);
+    session.toggleBreakpoint("sample.review", "note");
+    session.order("resume");
+    await paused(session, "note");
+    expect(runner.orders).toEqual([say("breakpoints", ["note"]), say("resume")]);
+    session.order("abort");
+    await done;
+    expect(state(session)).toMatchObject({ status: "aborted" });
+    expect(state(session).stages.at(-1)).toMatchObject({ stage: "note", status: "not-run" });
+  });
+
+  it("an order that is not written changes nothing, and says so", async () => {
+    const { runner, session } = await setup();
+    const done = session.start(sandbox({ step: true }));
+    await paused(session);
+    runner.failOrder = new Error("the pipe is gone");
+    session.order("step");
+    await until(session, () => !!session.getState().error);
+    expect(session.getState().error).toContain("the pipe is gone");
+    expect(state(session)).toMatchObject({ status: "paused", ordering: null });
+
+    runner.failOrder = new Error("the pipe is gone");
+    session.clearError();
+    session.toggleBreakpoint("sample.review", "note");
+    expect([...session.breakpointsOf("sample.review")]).toEqual(["note"]);
+    await until(session, () => !!session.getState().error);
+    expect([...session.breakpointsOf("sample.review")]).toEqual([]);
+
+    // It can still be done.
+    await paused(session);
+    session.order("resume");
+    await done;
+    expect(state(session).status).toBe("finished");
+  });
+
+  it("an abort that is not written stops the runner all the same", async () => {
+    const { runner, session } = await setup();
+    const done = session.start(sandbox({ step: true }));
+    await paused(session);
+    runner.failOrder = new Error("the pipe is gone");
+    session.order("abort");
+    await done;
+    expect(runner.alive).toBe(0);
+    expect(state(session).status).toBe("aborted");
+  });
+
+  it("says why a run does not start, and starts no second one", async () => {
+    const { runner, session } = await setup();
+    runner.failNext = new Error("no disk");
+    await session.start(sandbox());
+    expect(session.getState().error).toContain("no disk");
+    expect(session.getState().runs).toEqual([]);
+    await session.start(
+      sandbox({ versions: [{ label: "1", definition: () => Promise.reject(new Error("gone")) }] }),
+    );
+    expect(session.getState().error).toContain("gone");
+    const done = session.start(sandbox({ step: true }));
+    await session.start(sandbox());
+    await paused(session);
+    expect(runner.requests).toHaveLength(2);
+    session.order("abort");
+    await done;
+  });
+
+  it("stops a runner it can no longer read, and only then is done with it", async () => {
+    const { runner, session } = await setup();
+    const done = session.start(sandbox({ step: true }));
+    await paused(session);
+    expect(runner.alive).toBe(1);
+    runner.failStop = new Error("it does not end");
+    runner.breakReading(new Error("the pipe broke"));
+    await until(session, () =>
+      state(session).log.some((l) => l.kind === "note" && l.text.includes("does not end")),
+    );
+    // It is still there: so is the run, and Abort tries again.
+    expect(session.getState().going).toBe(last(session).id);
+    expect(hasEnded(last(session))).toBe(false);
+    expect(runner.alive).toBe(1);
+    session.order("abort");
+    await done;
+    expect(runner.alive).toBe(0);
+    expect(state(session)).toMatchObject({ exit: { code: null } });
+    expect(isOver(state(session))).toBe(true);
+    expect(state(session).log.some((l) => l.kind === "note" && l.text.includes("pipe"))).toBe(true);
+    await session.start(sandbox());
+    expect(state(session).status).toBe("finished");
+  });
+
+  it("a runner that hangs after its last event can be aborted", async () => {
+    const { runner, session } = await setup();
+    runner.hangs = true;
+    const done = session.start(sandbox());
+    await until(session, () => session.getState().runs.length > 0);
+    await until(session, () => state(session).status === "finished");
+    await wait(20);
+    expect(hasEnded(last(session))).toBe(false);
+    expect(session.getState().going).not.toBeNull();
+    session.order("abort");
+    await done;
+    expect(runner.alive).toBe(0);
+    expect(state(session)).toMatchObject({ status: "finished", outcome: "approved" });
+  });
+
+  it.each([
+    ["while the flow is read", "read"],
+    ["while the host starts it", "start"],
+    ["once it runs", "run"],
+  ])("is stopped and waited for %s", async (_, when) => {
+    const { runner, session } = await setup();
+    let go = () => {};
+    const gate = new Promise<void>((r) => {
+      go = r;
+    });
+    if (when === "start") runner.startAfter = gate;
+    const done = session.start(
+      sandbox({
+        step: true,
+        versions: [
+          {
+            label: "1.2.0",
+            definition: when === "read" ? () => gate.then(() => review) : review,
+          },
+        ],
+      }),
+    );
+    expect(session.getState().starting).toBe(true);
+    if (when === "run") await paused(session);
+    else await wait(5);
+    const stopped = session.stop();
+    await wait(5);
+    go();
+    await stopped;
+    await done;
+    expect(runner.alive).toBe(0);
+    expect(runner.requests).toHaveLength(when === "read" ? 0 : 1);
+    expect(session.getState()).toMatchObject({ going: null, starting: false, error: null });
+    expect(session.getState().runs).toHaveLength(when === "run" ? 1 : 0);
+    if (when === "run") expect(state(session).status).toBe("aborted");
+    // Nothing is left that stands in the way of the next.
+    runner.startAfter = null;
+    await session.start(sandbox());
+    expect(state(session).status).toBe("finished");
+  });
+
+  it("does not say that it stopped a runner that is still there", async () => {
+    const { runner, session } = await setup();
+    const done = session.start(sandbox({ step: true }));
+    await paused(session);
+    runner.failStop = new Error("it does not end");
+    await expect(session.stop()).rejects.toThrow("does not end");
+    expect(session.getState().going).not.toBeNull();
+    await session.stop();
+    await done;
+    expect(runner.alive).toBe(0);
+  });
+
+  it("keeps what the runner can do as it was when the run started", async () => {
+    const { runner, session } = await setup();
+    const done = session.start(sandbox({ step: true }));
+    await paused(session);
+    runner.status = { state: "missing", why: "another checkout" };
+    await session.look("desktop");
+    session.order("abort");
+    await done;
+    expect(state(session).status).toBe("aborted");
+  });
+
+  it("names the flow of the file to a runner whose files hold several", async () => {
+    const { runner, session } = await setup();
+    await session.start(
+      sandbox({ source: "lite", flowId: "sample_pack/greet", workflow: "greet" }),
+    );
+    expect(runner.requests[0]).toMatchObject({ source: "lite", workflow: "greet" });
+  });
+
+  it("is simulated from its start, also when it ends before its first event", async () => {
+    const { runner, session } = await setup();
+    runner.silent = true;
+    await session.start(sandbox());
+    expect(state(session).log.some((l) => l.kind === "event")).toBe(false);
+    expect(isSimulated(last(session))).toBe(true);
+  });
+
+  it("shows unknown events, broken lines and lines cut short, and goes on", async () => {
+    const { runner, session } = await setup();
+    runner.extra = [
+      { kind: "line", text: '{"type":"stage.teleported","flowId":"sample.review"}' },
+      { kind: "line", text: "oops" },
+      { kind: "cut", bytes: 5_000_000 },
+      { kind: "stderr", text: "a warning" },
+    ];
+    await session.start(sandbox());
+    expect(state(session).status).toBe("finished");
+    expect(state(session).malformed).toBe(2);
+    expect(state(session).log.some((l) => l.kind === "stderr")).toBe(true);
+    expect(state(session).log.some((l) => l.kind === "bad" && l.reason.includes("5,000,000"))).toBe(
+      true,
+    );
+  });
+
+  it("keeps the newest runs", async () => {
+    const { session } = await setup();
+    for (let i = 0; i < MAX_RUNS + 2; i++) await session.start(sandbox());
+    expect(session.getState().runs).toHaveLength(MAX_RUNS);
+    expect(session.getState().runs[0]!.id).toBeGreaterThan(session.getState().runs[1]!.id);
+  });
+
+  it("looks for the runner again when asked", async () => {
+    const { runner, session } = await setup();
+    runner.status = { state: "missing", why: "none here", issue: "x#1" };
+    await session.look("desktop");
+    expect(session.getState().status).toMatchObject({ state: "missing" });
+  });
+});
+
+describe("a replay", () => {
+  const recorded = async () => {
+    const { session } = await setup();
+    await session.start(sandbox());
+    return state(session)
+      .log.flatMap((l) => (l.kind === "event" ? [JSON.stringify(l.event.raw)] : []))
+      .join("\n");
+  };
+  const changed = review.replace("count > 0", "count > 5").replace("1.2.0", "1.3.0");
+
+  it("is compared with its recording, stage by stage", async () => {
+    const { runner, session } = await setup();
+    runner.next.recording = { path: "/runs/a.jsonl", text: await recorded() };
+    await session.pickRecording("desktop");
+    const { recording } = session.getState();
+    expect(recording).toMatchObject({ path: "/runs/a.jsonl", state: { flowId: "sample.review" } });
+    await session.start(
+      sandbox({ mode: "replay", versions: [{ label: "1.3.0", definition: changed }] }),
+    );
+    const c = comparisonOf(last(session))!;
+    expect([c.a, c.b]).toEqual(["Recorded", "1.3.0"]);
+    expect(c.diff.stages.find((s) => s.stage === "any")).toMatchObject({ kind: "outcome" });
+    expect(c.diff.run).toMatchObject({ a: "approved", b: "rejected" });
+  });
+
+  it("against two versions compares the one with the other", async () => {
+    const { runner, session } = await setup();
+    runner.next.recording = { path: "/runs/a.jsonl", text: await recorded() };
+    await session.pickRecording("desktop");
+    await session.start(
+      sandbox({
+        mode: "replay",
+        versions: [
+          { label: "1.2.0", definition: review },
+          { label: "1.3.0", definition: changed },
+        ],
+      }),
+    );
+    expect(runner.requests).toHaveLength(2);
+    expect(last(session).parts.map((p) => p.state.outcome)).toEqual(["approved", "rejected"]);
+    const c = comparisonOf(last(session))!;
+    expect([c.a, c.b]).toEqual(["1.2.0", "1.3.0"]);
+    expect(c.diff.differences).toBeGreaterThan(0);
+  });
+
+  it("gets both versions in one run from a runner that takes two", async () => {
+    const { runner, session } = await setup();
+    if (runner.status.state !== "ready") throw new Error("it is");
+    const { supports } = runner.status;
+    const replay = { ...supports.modes.replay!, versions: true };
+    runner.status = {
+      ...runner.status,
+      supports: { ...supports, modes: { ...supports.modes, replay } },
+    };
+    await session.look("desktop");
+    runner.next.recording = { path: "/runs/a.jsonl", text: await recorded() };
+    await session.pickRecording("desktop");
+    const versions = [
+      { label: "1.2.0", definition: review },
+      { label: "1.3.0", definition: changed },
+    ];
+    await session.start(sandbox({ mode: "replay", versions }));
+    expect(runner.requests).toHaveLength(1);
+    expect(runner.requests[0]?.against).toBe(changed);
+    expect(last(session).parts.map((p) => p.state.outcome)).toEqual(["approved", "rejected"]);
+    expect(last(session).parts.every((p) => p.state.exit)).toBe(true);
+  });
+
+  it("reads a long recording in parts, and says how far it is", async () => {
+    const { runner, session } = await setup();
+    const line = (i: number) =>
+      JSON.stringify({
+        type: i % 2 ? "stage.finished" : "stage.started",
+        flowId: "sample.review",
+        stageId: "scan",
+        outcome: "ok",
+      });
+    const text = Array.from({ length: 30_000 }, (_, i) => line(i)).join("\n");
+    runner.next.recording = { path: "/runs/long.jsonl", text };
+    const far = new Set<number | null>();
+    const off = session.subscribe(() => far.add(session.getState().readingRecording));
+    await session.pickRecording("desktop");
+    off();
+    expect(session.getState().recording?.state.stages).toHaveLength(15_000);
+    expect(session.getState().readingRecording).toBeNull();
+    expect(far.size).toBeGreaterThan(2);
+  });
+
+  it("refuses the recording of another source, by its lines", async () => {
+    const { runner, session } = await setup();
+    const line = '{"schema":"tamma.flow-runner.event/v1","type":"run.started","flow_id":"x"}';
+    runner.next.recording = { path: "/runs/brain.jsonl", text: line };
+    await session.pickRecording("desktop");
+    expect(session.getState().error).toContain("Brain");
+    expect(session.getState().recording).toBeNull();
+  });
+
+  it("an abort keeps the second version from starting", async () => {
+    const { runner, session } = await setup();
+    runner.next.recording = { path: "/runs/a.jsonl", text: await recorded() };
+    await session.pickRecording("desktop");
+    const two = { label: "1.2.0", definition: review };
+    const done = session.start(sandbox({ mode: "replay", step: true, versions: [two, two] }));
+    await paused(session);
+    session.order("abort");
+    await done;
+    expect(runner.requests).toHaveLength(1);
+    expect(comparisonOf(last(session))!.diff).toBeDefined();
+  });
+});

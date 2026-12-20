@@ -45,6 +45,47 @@ export function fitWhole(boxes: Rect[], width: number, height: number, pad: numb
   };
 }
 
+/** The least room around a flow that only just fits; below it, for the row of labels at its end. */
+const PAD_MIN = 6;
+const PAD_BELOW = 18;
+
+/**
+ * The view a flow opens with: the whole of it, as {@link fitWhole} has it, as long as its steps
+ * show their names. A flow too large for that shows its `start`, at the least zoom that does.
+ */
+export function fitReadable(
+  boxes: Rect[],
+  start: Rect,
+  width: number,
+  height: number,
+  pad: number,
+): { view: View; whole: boolean } {
+  const whole = fitWhole(boxes, width, height, pad);
+  if (whole.zoom >= NAME_ZOOM) return { view: whole, whole: true };
+  const tight = fitWhole(boxes, width, height - (PAD_BELOW - PAD_MIN), PAD_MIN);
+  if (tight.zoom >= NAME_ZOOM) return { view: tight, whole: true };
+  const zoom = NAME_ZOOM;
+  const along = (from: number, to: number, first: number, room: number) => {
+    const size = (to - from) * zoom;
+    if (size + 2 * pad <= room) return (room - size) / 2 - from * zoom;
+    // `first` in the middle, but no empty space beside the flow.
+    return Math.min(pad - from * zoom, Math.max(room - pad - to * zoom, room / 2 - first * zoom));
+  };
+  const x = along(
+    Math.min(...boxes.map((b) => b.x)),
+    Math.max(...boxes.map((b) => b.x + b.width)),
+    start.x + start.width / 2,
+    width,
+  );
+  const y = along(
+    Math.min(...boxes.map((b) => b.y)),
+    Math.max(...boxes.map((b) => b.y + b.height)),
+    start.y + start.height / 2,
+    height,
+  );
+  return { view: { x, y, zoom }, whole: false };
+}
+
 /**
  * The view moved as little as it takes to bring a box into the pane, `pad` clear of its edges
  * where there is room. The same view when the box is in the pane already.
@@ -169,7 +210,7 @@ const KIND_LINE = 16;
 const LINE = 1.3;
 /** Below these zooms a step has no line naming its kind, and then no words at all. */
 const FULL_ZOOM = 0.9;
-const NAME_ZOOM = 0.3;
+const NAME_ZOOM = 0.27;
 /** Below this zoom the name has no room to share with the mark of its kind. */
 const MARK_ZOOM = 0.42;
 

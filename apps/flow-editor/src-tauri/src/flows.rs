@@ -108,6 +108,10 @@ pub enum ErrorKind {
     PublishedUnknown,
     /// The path leads outside the checkout, or through a link (a symlink or junction).
     Outside,
+    /// A run is still going.
+    Busy,
+    /// The source has no runner here.
+    NoRunner,
     /// Any other file error.
     Io,
 }

@@ -1,6 +1,7 @@
 //! The Tauri host of the flow editor. It only does what the page cannot: pick folders and
 //! files, read and write definitions, and keep the checkouts' paths in the app config folder. The
-//! one program it starts is git, to read what is published (see `published`).
+//! programs it starts are git, to read what is published (see `published`), and the sources' own
+//! flow runners (see `runner`).
 //!
 //! The host owns the checkouts' roots: the page names a definition by source, id and version,
 //! never by path, and every read and write stays inside its folder (see `place` and `flows`).
@@ -10,6 +11,7 @@ pub mod layout;
 pub mod legacy;
 pub mod place;
 pub mod published;
+pub mod runner;
 pub mod settings;
 
 use flows::{ErrorKind, HostError, WriteMode};
@@ -19,7 +21,8 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use tauri::{AppHandle, Builder, Manager, Runtime, State};
+use tauri::webview::PageLoadEvent;
+use tauri::{AppHandle, Builder, Manager, RunEvent, Runtime, State, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 
 #[derive(Default)]
@@ -124,9 +127,11 @@ fn app_ready() -> Result<(), HostError> {
 fn load_settings<R: Runtime>(
     app: AppHandle<R>,
     checkouts: State<Checkouts>,
+    runner: State<runner::Runner>,
 ) -> Result<serde_json::Value, HostError> {
     let mut s = settings::load(&config_dir(&app)?).map_err(io)?;
     adopt(&checkouts, &mut s);
+    runner.adopt(&s);
     Ok(s)
 }
 
@@ -336,6 +341,18 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
     builder
         .plugin(tauri_plugin_dialog::init())
         .manage(Checkouts::default())
+        .manage(runner::Runner::default())
+        // A page that loads, again or anew, follows no run.
+        .on_page_load(|webview, load| {
+            if load.event() == PageLoadEvent::Started {
+                webview.state::<runner::Runner>().stop();
+            }
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::Destroyed = event {
+                window.state::<runner::Runner>().stop();
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             app_ready,
             load_settings,
@@ -350,7 +367,19 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             write_flow,
             pick_folder,
             import_file,
-            export_file
+            export_file,
+            runner::runner_status,
+            runner::pick_project,
+            runner::pick_recording,
+            runner::save_stand_ins,
+            runner::open_stand_ins,
+            runner::pick_runner,
+            runner::forget_runner,
+            runner::run_reserve,
+            runner::run_start,
+            runner::run_read,
+            runner::run_order,
+            runner::run_stop
         ])
 }
 
@@ -361,9 +390,17 @@ fn context<R: Runtime>() -> tauri::Context<R> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    app(tauri::Builder::default())
-        .run(context())
-        .expect("error while running the flow editor");
+    let app = app(tauri::Builder::default())
+        .build(context())
+        .expect("error while starting the flow editor");
+    if let Ok(dir) = app.path().app_local_data_dir() {
+        app.state::<runner::Runner>().watch(dir.join("runs"));
+    }
+    app.run(|app, event| {
+        if let RunEvent::Exit = event {
+            app.state::<runner::Runner>().stop();
+        }
+    });
 }
 
 #[cfg(test)]
@@ -448,6 +485,28 @@ mod ipc_tests {
             let e = invoke(&w, cmd, body).unwrap_err();
             assert_eq!(e["kind"], "not-a-checkout", "{cmd}: {e}");
         }
+        assert_eq!(
+            invoke(&w, "runner_status", json!({ "source": "desktop" })).unwrap()["state"],
+            "missing"
+        );
+        let run = json!({ "source": "desktop", "mode": "sandbox", "definition": "{}" });
+        let order = json!({ "run": 1, "order": { "type": "resume" } });
+        let reserved = invoke(&w, "run_reserve", json!({})).unwrap();
+        for (cmd, body, kind) in [
+            ("run_start", json!({ "run": 77, "request": run }), "missing"),
+            (
+                "run_start",
+                json!({ "run": reserved, "request": run }),
+                "no-runner",
+            ),
+            ("run_read", json!({ "run": 1 }), "missing"),
+            ("run_order", order, "missing"),
+            ("pick_runner", json!({ "source": "brain" }), "invalid"),
+        ] {
+            let e = invoke(&w, cmd, body).unwrap_err();
+            assert_eq!(e["kind"], kind, "{cmd}: {e}");
+        }
+        assert_eq!(invoke(&w, "run_stop", json!({ "run": 1 })), Ok(Value::Null));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
