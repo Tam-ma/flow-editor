@@ -4,7 +4,7 @@ import type { Host } from "../host.ts";
 import type { SourceContract, SourceDef } from "../sources.ts";
 import { sameText } from "../store.ts";
 import { Confirm, nameOf } from "./Confirm.tsx";
-import { type Changelog, Draft } from "./Draft.tsx";
+import { type Changelog, Draft, type OpenFlow } from "./Draft.tsx";
 import type {
   PublishFailure,
   PublishMerge,
@@ -25,6 +25,17 @@ import {
   usePublishJob,
   versionOf,
 } from "./session.ts";
+
+/** What went wrong at each step, in plain words: the host's own words are under Details. */
+const FAILED: Record<PublishStep, string> = {
+  tools: "The programs it needs are not ready on this computer.",
+  "sign-in": "It could not sign in to GitHub.",
+  fetch: "It could not get the newest flows from GitHub.",
+  check: "The checks could not be run.",
+  review: "The review could not be done.",
+  push: "It could not be sent to GitHub.",
+  open: "It could not be sent to GitHub.",
+};
 
 /** What is done at each step of the host: in short, and what exactly. */
 const STEPS: Record<PublishStep, [says: string, exactly: string]> = {
@@ -67,6 +78,8 @@ export interface PublishTarget {
   open: PublishedVersion & { published: boolean; title?: string };
   /** The open flow's own changelog field, where it has one: edited here as in the flow. */
   changelog?: Changelog;
+  /** The flow that is open, saved before it is checked. */
+  own?: OpenFlow;
 }
 
 interface Props {
@@ -318,6 +331,22 @@ function whereIs(
 /** A branch that a publish left without a pull request, as far as is known here. */
 function Unfinished(props: { plan: PublishPlan; session: PublishSession }) {
   const { plan, session } = props;
+  if (plan.broken !== null) {
+    return (
+      <div className="banner-note warn" role="note" data-testid="unfinished">
+        <strong>The record of a publish on this computer is damaged,</strong> so nobody can say what
+        it was. Look at GitHub for a branch it may have left.
+        <Details>
+          {sentence(plan.broken)} The record is of commit <code>{plan.commit}</code>.
+        </Details>
+        <div className="dialog-actions">
+          <button type="button" onClick={() => void session.finish(plan, "remove")}>
+            Forget this record
+          </button>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="banner-note warn" role="note" data-testid="unfinished">
       <strong>A publish was not finished:</strong>{" "}
@@ -389,7 +418,7 @@ function Failed(props: { failure: PublishFailure; onBack: () => void; onClose: (
         <strong>It was not published.</strong>{" "}
         {problems
           ? `The checks found ${problems === 1 ? "a problem" : `${problems} problems`}:`
-          : sentence(f.message)}
+          : FAILED[f.step]}
       </div>
       {f.missing.length ? (
         <ul data-testid="publish-missing">

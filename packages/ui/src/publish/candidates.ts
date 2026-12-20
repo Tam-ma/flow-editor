@@ -25,6 +25,11 @@ export interface Choice {
   title?: string;
   text: string;
   note: string;
+  /**
+   * The one changelog field the note was read from: the flow's own (null), or the playbook's with
+   * this id. Absent when it is no one field's.
+   */
+  noteFrom?: string | null;
   /** What changed since the published version before it, in words. */
   changes: string[];
   problems: string[];
@@ -138,15 +143,26 @@ async function read(
         : {}),
     };
     choice.note = rules.note(candidate);
+    const noteFrom = rules.noteFrom(candidate);
+    if (noteFrom !== undefined) choice.noteFrom = noteFrom;
     choice.changes = changesOf(adapter, contract, files, own);
     choice.problems = rules.problems(candidate);
   } catch (e) {
     choice.problems = [`it cannot be read: ${failure(e)}`];
   }
   if (from.unsaved(file.path)) {
-    choice.problems = ["it has changes that are not saved: save them first", ...choice.problems];
+    choice.problems = [UNSAVED, ...choice.problems];
   }
   return choice;
+}
+
+/** What is said of a version whose file is open with changes that are not saved. */
+export const UNSAVED = "it has changes that are not saved: save them first";
+
+/** The versions to choose from, read now. */
+export function readChoices(from: PublishSource, id: string, version: string): Promise<Choice[]> {
+  const rules = rulesOf(from.source, from.contract);
+  return Promise.all(draftsOf(from.listing, id, version).map(([e, f]) => read(from, rules, e, f)));
 }
 
 /** The version that is open, and then the newest version of each other flow that is a draft. */

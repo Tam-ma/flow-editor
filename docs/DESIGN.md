@@ -713,8 +713,10 @@ pull requests with the same files). The repository, branch, commit, files and ch
 Details, closed at first, and so is what an agent wrote when it failed. A review by an agent that
 has personal instructions of the person's says so, without reading them. The account is the one
 `gh` says the merge will use, or "your GitHub account" when that is not known. Where the flow has a
-changelog field, the note starts as that field and stays it: writing in either changes both, as one
-undo step, and the flow is saved, since a publish takes what is saved. A publish left unfinished is
+changelog field, and the note was read from just that field of just that flow or playbook, the
+note starts as that field and stays it: writing in either changes both, as one undo step. Nothing
+is saved by itself. When the open flow has changes, the one button is "Save and check it": it saves
+as Save does, reads the files again, and checks only when what it read is what was saved. A publish left unfinished is
 "Finish publishing…" in the top bar. Each state has one button
 that goes on, and a scene of its own in `e2e/scenes.ts`, pictured in both modes. Below the drafts are the callers that the version
 leaves behind. Each can come along in the new version that the Callers page makes for it, which is

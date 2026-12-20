@@ -45,6 +45,8 @@ export interface PublishJob {
   telling: boolean;
   /** Why the host did not take it. */
   refused: string | null;
+  /** The flows checkout and the source it was started from, when it was started here. */
+  from: { checkout: string; source: string | null } | null;
 }
 
 /** How long to wait between two looks at what the host is doing. */
@@ -142,8 +144,10 @@ export class PublishSession {
     checkout: string,
     request: PublishRequest | Promise<PublishRequest>,
     versions: JobVersion[],
+    source: string | null = null,
   ) {
-    return this.begin(versions, async () => this.host.start(checkout, await request));
+    const from = { checkout, source };
+    return this.begin(versions, async () => this.host.start(checkout, await request), from);
   }
 
   /** Opens the pull request of what was left, after another yes, or removes its branch. */
@@ -152,10 +156,15 @@ export class PublishSession {
     return this.begin(left.files.map(versionOf), () => this.host.finish(left.commit, how));
   }
 
-  private async begin(versions: JobVersion[], start: () => Promise<number>) {
+  private async begin(
+    versions: JobVersion[],
+    start: () => Promise<number>,
+    from: PublishJob["from"] = null,
+  ) {
     if (this.job && !isOver(this.job.state)) return;
     this.job = {
       id: null,
+      from,
       versions,
       state: { state: "working", step: "tools", said: null },
       telling: false,

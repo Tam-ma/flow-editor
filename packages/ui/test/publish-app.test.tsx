@@ -706,9 +706,22 @@ describe("the note of what changed", () => {
   });
 
   it("is saved with the flow when the check starts, and what is checked is what was saved", async () => {
-    const host = await opened();
+    // A version that may be published: it says what it needs.
+    const pack = JSON.parse(packText("pack-1.1.1.json"));
+    pack.workflows[0].requires = { engine: ">=3", gateway: ">=0.2.0" };
+    const host = seeded({ files: { [`${PACK}/1.1.1.json`]: JSON.stringify(pack, null, 2) } });
+    await lite(host);
+    await openPart("paper-plane");
+    await waitFor(() =>
+      expect(screen.getByTestId("publish-open")).toHaveProperty("disabled", false),
+    );
+    click("publish-open");
+    await screen.findByTestId("publish-note-sample-pack");
     fireEvent.change(box(), { target: { value: "Fold slowly, then fly" } });
-    await waitFor(() => expect(button("Save and check it").disabled).toBe(false));
+    const check = screen.getByTestId("publish-check") as HTMLButtonElement;
+    await waitFor(() =>
+      expect([check.textContent, check.disabled]).toEqual(["Save and check it", false]),
+    );
     click("publish-check");
     await until("confirm");
     const saved = host.files.get(`${PACK}/1.1.1.json`)!;

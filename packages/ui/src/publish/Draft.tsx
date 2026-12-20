@@ -1,11 +1,11 @@
 /** What to publish, the words for it, and who reviews it. */
 import { useEffect, useState } from "react";
 import { failure, type Host } from "../host.ts";
-import { type Choice, requestOf, useChoices } from "./candidates.ts";
+import { type Choice, readChoices, requestOf, UNSAVED, useChoices } from "./candidates.ts";
 import type { PublishInfo, ReviewAgent } from "./host.ts";
 import { LeftBehind, type WithCallers } from "./LeftBehind.tsx";
 import { Published } from "./Merging.tsx";
-import { Others } from "./parts.tsx";
+import { Details, Others } from "./parts.tsx";
 import type { PublishedVersion } from "./progress.ts";
 import { summaryOf } from "./rules.ts";
 import { type PublishSession, useProgress } from "./session.ts";
@@ -15,10 +15,20 @@ const keyOf = (c: Choice) => c.file;
 /** The changelog of the flow that is open, as the editor has it now. */
 export interface Changelog {
   value: string;
-  /** The changelog as a text of the flow's file has it, which may be older than the editor's. */
-  in(text: string): string;
-  /** Changes it in the flow, as an edit of its own field would, and saves it. */
+  /** Whose field it is: the flow's own (null), or the playbook's with this id. */
+  part: string | null;
+  /** Changes it in the flow, as an edit of its own field would. Nothing is saved by it. */
   set(text: string): void;
+}
+
+/** The flow that is open, which is saved before it is checked, so that the check sees it. */
+export interface OpenFlow {
+  /** It has changes that are not saved. */
+  unsaved: boolean;
+  /** Saves it as Save does; whether nothing is left unsaved then. */
+  save(): Promise<boolean>;
+  /** Whether a text is the one it was last saved as, with nothing changed since. */
+  isSaved(text: string): boolean;
 }
 
 /** What to publish, and the words for it. */
@@ -29,12 +39,16 @@ export function Draft(props: {
   open: PublishedVersion;
   agents: readonly ReviewAgent[] | null;
   changelog?: Changelog;
+  own?: OpenFlow;
   onClose: () => void;
 }) {
-  const { host, session, from, open, changelog } = props;
-  const choices = useChoices(from, open.id, open.version);
-  // The note is the flow's changelog when the note was read from just that field; it is decided
-  // once, so that it does not come and go while the two are being written.
+  const { host, session, from, open, changelog, own } = props;
+  const read = useChoices(from, open.id, open.version);
+  /** As they were read again when the check was asked for. */
+  const [fresh, setFresh] = useState<Choice[] | null>(null);
+  const choices = fresh ?? read;
+  // The note is the flow's changelog when the note was read from just that field of just that
+  // flow or playbook; it is decided once, so that it does not come and go while both are written.
   const first = choices?.[0];
   const [bound, setBound] = useState<boolean | null>(null);
   useEffect(() => {
@@ -42,9 +56,13 @@ export function Draft(props: {
     setBound(
       !!changelog &&
         first.file === open.file &&
-        first.note.trim() === changelog.in(first.text).trim(),
+        first.noteFrom !== undefined &&
+        first.noteFrom === changelog.part,
     );
   }, [bound, first, changelog, open.file]);
+  const [saving, setSaving] = useState(false);
+  /** Why the check did not start: the flow could not be saved, or changed meanwhile. */
+  const [unsaved, setUnsaved] = useState<string | null>(null);
   const there = useProgress(host.publisher, [open], false);
   const [info, setInfo] = useState<PublishInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -74,7 +92,10 @@ export function Draft(props: {
   const pull = found && found.state !== "closed" ? found : null;
   if (pull && look) return <Published host={host} versions={[open]} onClose={props.onClose} />;
   const [main, ...others] = choices ?? [];
-  const isBound = (c: Choice) => !!bound && !!changelog && c === main;
+  const isBound = (c: Choice) => !!bound && !!changelog && c.file === main?.file;
+  // The open flow is saved when the check starts: until then it is not held against it.
+  const problemsOf = (c: Choice) =>
+    own && c.file === open.file ? c.problems.filter((p) => p !== UNSAVED) : c.problems;
   const holdOf = (folder: string) => info?.holds.find((h) => h.folder === folder)?.why;
   const held = holdOf(open.folder);
   const noteOf = (c: Choice) =>
@@ -85,15 +106,41 @@ export function Draft(props: {
     !!info &&
     !held &&
     !pull &&
+    !saving &&
     chosen.length > 0 &&
     summary.trim() !== "" &&
-    chosen.every((c) => c.problems.length === 0 && noteOf(c).trim() !== "");
+    chosen.every((c) => problemsOf(c).length === 0 && noteOf(c).trim() !== "");
   /** Pull requests with what goes along. One with the main flow keeps it from starting. */
   const same = (there.progress?.others ?? []).filter(
     (p) => p.number !== pull?.number && chosen.some((c) => p.files.includes(c.file)),
   );
-  const start = () => {
-    const sent = chosen.map((c) => ({ ...c, note: noteOf(c).trim() }));
+  /**
+   * Saves the open flow first, when it has changes, and reads all again: what is checked is what
+   * is saved, and nothing else.
+   */
+  const start = async () => {
+    setSaving(true);
+    setUnsaved(null);
+    let now: Choice[];
+    try {
+      if (own?.unsaved && !(await own.save())) {
+        setUnsaved("It was not saved, so nothing was checked. Save it, and check it again.");
+        return;
+      }
+      const all = await readChoices(from, open.id, open.version);
+      setFresh(all);
+      const byFile = new Map(all.map((c) => [c.file, c]));
+      const again = chosen.map((c) => byFile.get(c.file));
+      const mine = again.find((c) => c?.file === open.file);
+      if (again.some((c) => !c || c.problems.length) || (own && mine && !own.isSaved(mine.text))) {
+        setUnsaved("It changed while it was saved, so nothing was checked. Check it again.");
+        return;
+      }
+      now = again as Choice[];
+    } finally {
+      setSaving(false);
+    }
+    const sent = now.map((c) => ({ ...c, note: noteOf(c).trim() }));
     const request = requestOf(host, from.source, summary.trim(), sent).then((r) =>
       // Another one than the host would take.
       agent && agent.id !== before?.id && (picked || before) ? { ...r, agent: agent.id } : r,
@@ -102,7 +149,7 @@ export function Draft(props: {
       ...{ folder, id, version, file, note, changes, text },
       ...(title ? { title } : {}),
     }));
-    void session.start(from.listing.place.checkout, request, versions);
+    void session.start(from.listing.place.checkout, request, versions, from.source.id);
   };
   const noteField = (c: Choice, label: string) => (
     <label>
@@ -124,7 +171,7 @@ export function Draft(props: {
       className="publish-part"
       onSubmit={(e) => {
         e.preventDefault();
-        if (ready) start();
+        if (ready) void start();
       }}
     >
       {held ? (
@@ -139,22 +186,31 @@ export function Draft(props: {
       )}
       {pull ? (
         <div className="banner-note" role="status" data-testid="has-pull">
-          {pull.state === "merged"
-            ? "It is published already. The folder on this computer does not know yet: fetch in it."
-            : "It is on its way already."}{" "}
+          {pull.state === "merged" ? "It is published already." : "It is on its way already."}{" "}
           <button type="button" className="link" onClick={() => setLook(true)}>
             See where it is
           </button>
+          {pull.state === "merged" ? (
+            <Details>
+              The flows checkout on this computer does not have it yet: fetch main there to see it.
+            </Details>
+          ) : null}
         </div>
       ) : null}
       {error ? (
         <div className="error-note" role="alert">
-          {error}
+          What publishing needs could not be read on this computer.
+          <Details>{error}</Details>
+        </div>
+      ) : null}
+      {unsaved ? (
+        <div className="error-note" role="alert" data-testid="publish-unsaved">
+          {unsaved}
         </div>
       ) : null}
       {main ? (
         <>
-          <Problems of={main} />
+          <Problems of={main} problems={problemsOf(main)} />
           {noteField(main, "What changed, for those who use it")}
           <label>
             The same in one short line
@@ -196,7 +252,7 @@ export function Draft(props: {
                 {why ? <div className="muted small">On hold. {why}</div> : null}
                 {on ? (
                   <>
-                    <Problems of={c} />
+                    <Problems of={c} problems={problemsOf(c)} />
                     {noteField(c, "What changed in it")}
                   </>
                 ) : null}
@@ -226,7 +282,7 @@ export function Draft(props: {
           Cancel
         </button>
         <button type="submit" className="primary" disabled={!ready} data-testid="publish-check">
-          Check and review it
+          {own?.unsaved ? (saving ? "Saving…" : "Save and check it") : "Check and review it"}
         </button>
       </div>
     </form>
@@ -236,8 +292,9 @@ export function Draft(props: {
 /** The most problems of one version that are listed. */
 const MOST = 6;
 
-function Problems(props: { of: Choice }) {
-  const { id, problems } = props.of;
+function Problems(props: { of: Choice; problems: readonly string[] }) {
+  const { id } = props.of;
+  const { problems } = props;
   if (!problems.length) return null;
   return (
     <div className="error-note" role="alert" data-testid={`publish-problems-${id}`}>

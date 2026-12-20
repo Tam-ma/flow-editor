@@ -1040,29 +1040,13 @@ export function App(props: {
     return s.saving;
   }, [open, saveNow]);
 
-  /** A note being written in the publish dialog, saved once the typing pauses. */
-  const noteEdit = useRef<{ session: Session; timer: ReturnType<typeof setTimeout> } | null>(null);
   /**
    * Writes the open flow's changelog from the publish dialog: one edit of the field, as the
-   * Inspector's, and saved when nothing else was unsaved, for a publish takes what is saved.
+   * Inspector's. It is saved with the rest of the flow, by Save or when the check starts.
    */
   const writeNote = useCallback(
-    (text: string) => {
-      const s = open;
-      if (!s) return;
-      const was = noteEdit.current;
-      const clean = !s.store.getState().dirty || was?.session === s;
-      s.store.setField(["changelog"], text, "flow:changelog");
-      if (was) clearTimeout(was.timer);
-      noteEdit.current = null;
-      if (!clean || locked.current) return;
-      const timer = setTimeout(() => {
-        noteEdit.current = null;
-        s.saving = s.saving.then(() => saveNow(s));
-      }, 400);
-      noteEdit.current = { session: s, timer };
-    },
-    [open, saveNow],
+    (text: string) => void open?.store.setField(["changelog"], text, "flow:changelog"),
+    [open],
   );
 
   /** Tells, later on, what is no longer as it is now: the checkout, or what is shown of it. */
@@ -1514,20 +1498,30 @@ export function App(props: {
   // The open flow's changelog, where its format has one.
   const flowDoc = now?.doc == null ? null : (store?.editor?.flow?.(now.doc) ?? now.doc);
   const takesNote = !!now?.doc && (adapter?.versions?.takesNote?.(now.doc) ?? true);
-  const noteIn = (doc: unknown) => {
-    const flow = doc == null ? null : (store?.editor?.flow?.(doc) ?? doc);
+  const noteOf = (flow: unknown) => {
     const note =
       flow && typeof flow === "object" ? (flow as Record<string, unknown>).changelog : "";
     return typeof note === "string" ? note : "";
   };
   const changelog =
-    takesNote && flowDoc && typeof flowDoc === "object"
+    open && takesNote && flowDoc && typeof flowDoc === "object"
       ? {
-          value: noteIn(now?.doc),
-          in: (text: string) => noteIn(adapter?.parse(text).doc ?? null),
+          value: noteOf(flowDoc),
+          part: partsOf(open)[open.part]?.id ?? null,
           set: writeNote,
         }
       : null;
+  /** The open flow, saved as Save does before it is checked. */
+  const own = open
+    ? {
+        unsaved: !!now?.dirty,
+        save: async () => {
+          await save();
+          return sessions.current.get(open.path) === open && !open.store.getState().dirty;
+        },
+        isSaved: (text: string) => !open.store.getState().dirty && open.store.hasSaved(text),
+      }
+    : null;
   // Only a file of the flows checkout goes to the flows repository.
   const toPublish =
     open && entry?.folder && !isNew && contract && listing && state
@@ -1550,6 +1544,7 @@ export function App(props: {
             published: state.published === true,
           },
           ...(changelog ? { changelog } : {}),
+          ...(own ? { own } : {}),
         }
       : null;
   // What a review found is shown beside the steps it is about.
@@ -1562,7 +1557,25 @@ export function App(props: {
     }
   }, [found, contract, source, sourceId, open?.path]);
   /** Opens the flow a finding is in, at its step. */
+  /**
+   * The open flow of a file that a publish sends, whichever source shows it: by the checkout it was
+   * started from, and the file's place in it.
+   */
+  const publishedFrom = (from: { checkout: string } | null, file: string) =>
+    [...sessions.current.values()].find(
+      (s) => s.file === file && (from === null || s.checkout === from.checkout),
+    );
+  /** A thing to fix that is shown once its source is. */
+  const pendingFinding = useRef<ReviewFinding | null>(null);
   const showFinding = async (f: ReviewFinding) => {
+    // The flow is shown in the source the publish was started from.
+    const from = publishJob?.from ?? null;
+    const own = publishedFrom(from, f.file)?.source ?? from?.source ?? sourceId;
+    if (own !== sourceId && SOURCES.some((d) => d.id === own)) {
+      pendingFinding.current = f;
+      showSource(own as SourceId);
+      return;
+    }
     const at = entries.flatMap((e) =>
       e.versions.filter((v) => v.file === f.file).map((v) => ({ id: e.id, file: v })),
     )[0];
@@ -1579,6 +1592,14 @@ export function App(props: {
     const issue = { code: "review", severity: "error", message: sentences(f), pointer } as const;
     s.store.revealIssue({ ...issue, line, column });
   };
+  // Once the source of a thing to fix is shown, with its flows and contract.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: shown when the list of the source is
+  useEffect(() => {
+    const f = pendingFinding.current;
+    if (!f || !listing || !contract) return;
+    pendingFinding.current = null;
+    void showFinding(f);
+  }, [listing, contract]);
   const openId = open?.flowId;
   const openAt = open?.path;
   const raise = useMemo(() => {
@@ -1947,11 +1968,7 @@ export function App(props: {
           session={publisher}
           target={toPublish}
           merges={merges}
-          textOf={(file) =>
-            mine()
-              .find((s) => s.file === file)
-              ?.store.getState().text
-          }
+          textOf={(file) => publishedFrom(publishJob?.from ?? null, file)?.store.getState().text}
           onShow={(f) => void showFinding(f)}
           onClose={() => setPublishing(false)}
         />

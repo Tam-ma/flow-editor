@@ -347,7 +347,11 @@ function whereOf(
   }
   const deploy = deploys.get(commit);
   const run = deploy?.run;
-  if (using) return product === "lite" ? inGateway(run, using, deploys) : { at: "active" };
+  // Only the run of the deploy that put it there says whether the gateway has read it.
+  if (using) {
+    if (product !== "lite") return { at: "active" };
+    return inGateway(using.commit === commit ? run : undefined, using, deploys);
+  }
   if (!run) {
     const merged = Date.parse(pull?.mergedAt ?? "");
     return now - merged < SOON_MS
@@ -403,8 +407,7 @@ export function runToAsk(
     const commit = origins[i]?.commit;
     if (!commit) continue;
     if (!deploys.has(commit)) return commit;
-    const run = deploys.get(commit)?.run;
-    if (v.folder !== "lite" || (run && (!ended(run) || run.conclusion === "success"))) continue;
+    if (v.folder !== "lite") continue;
     for (const channel of CHANNELS) {
       const using = newestWith(readAttempts(answer, "lite", channel), v)?.commit;
       if (using !== undefined && !deploys.has(using)) return using;

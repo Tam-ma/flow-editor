@@ -72,6 +72,11 @@ export interface SourceDef {
   bundled: readonly ContractFile[];
   /** Those of them that a document is written by: the schema of its format, and the catalog. */
   judgedBy: { schemas(doc: unknown): string[]; catalog: string };
+  /**
+   * Whether the checks take the bundled schema and catalog together, when the checkout lacks
+   * either one (Lite, Brain), rather than each file where it is (Desktop).
+   */
+  bundledTogether: boolean;
   /** The contract of a checkout, from those files as the host read them. */
   contract?: (files: readonly ContractFile[]) => SourceContract;
   /** What a file's document says it is. */
@@ -119,6 +124,7 @@ export const SOURCES: readonly SourceDef[] = [
       ],
       catalog: DESKTOP_CONTRACT_FILES.catalog,
     },
+    bundledTogether: false,
     contract(files) {
       const { adapter, ...rest } = desktopContract(files);
       return { adapter: () => adapter, ...rest };
@@ -137,6 +143,7 @@ export const SOURCES: readonly SourceDef[] = [
       [LITE_CATALOG_PATH]: litePinned.catalog,
     }),
     judgedBy: { schemas: () => [LITE_SCHEMA_PATH], catalog: LITE_CATALOG_PATH },
+    bundledTogether: true,
     contract(files) {
       const { catalog, errors, stubNote } = liteCheckoutContract(files);
       return {
@@ -172,6 +179,7 @@ export const SOURCES: readonly SourceDef[] = [
       [BRAIN_CATALOG_PATH]: brainPinned.catalog,
     }),
     judgedBy: { schemas: () => [BRAIN_SCHEMA_PATH], catalog: BRAIN_CATALOG_PATH },
+    bundledTogether: true,
     contract(files) {
       const contract = brainCheckoutContract(files);
       const adapter = createBrainAdapter(contract.catalog, contract.errors);

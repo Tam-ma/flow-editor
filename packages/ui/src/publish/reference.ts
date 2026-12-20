@@ -52,8 +52,11 @@ export function referenceOf(
     return f?.state === "present" ? parsed(f.text) : undefined;
   };
   const out: PublishRequest["reference"] = [];
-  for (const name of new Set([...docs.flatMap(schemas), catalog])) {
-    const own = valueIn(files, name);
+  const names = new Set([...docs.flatMap(schemas), catalog]);
+  // As the checks choose: some sources take the bundled pair when the checkout lacks either.
+  const whole = !source.bundledTogether || [...names].every((n) => valueIn(files, n) !== undefined);
+  for (const name of names) {
+    const own = whole ? valueIn(files, name) : undefined;
     const copy = own === undefined ? valueIn(source.bundled, name) : undefined;
     const value = own ?? copy;
     if (value === undefined) return null;
