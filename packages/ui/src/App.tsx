@@ -1460,12 +1460,14 @@ export function App(props: {
     const by = [...source.judgedBy.schemas(doc), source.judgedBy.catalog];
     return contract.ownCopies.filter((c) => by.includes(c.file));
   })();
+  /** The flows of the folder could not be listed. */
+  const listFailed = notes.some((n) => n.about === "list" && n.level === "error");
   /** A folder that is missing or cannot be read, in a word for the sidebar. */
   const folderWord = !chosenAny
     ? settings
       ? { word: "No flows folder", first: true }
       : null
-    : notes.some((n) => n.about === "list" && n.level === "error")
+    : listFailed
       ? { word: "Flows folder unreadable", first: false }
       : contract?.errors.length
         ? { word: `${source.displayName} folder unreadable`, first: false }
@@ -1666,7 +1668,18 @@ export function App(props: {
               </div>
             ) : (
               <div className="center-empty">
-                {checkout ? (
+                {listFailed ? (
+                  <div className="empty-card" data-testid="unlisted">
+                    <h2>No flows to show</h2>
+                    <p className="muted">
+                      The flows folder cannot be read now. Choose another in the settings, or fix it
+                      and choose it again.
+                    </p>
+                    <button type="button" onClick={() => setSettingsOpen(true)}>
+                      Open settings
+                    </button>
+                  </div>
+                ) : checkout ? (
                   <div className="empty-card">
                     <h2>{`Pick a ${source.words.file}`}</h2>
                     <p className="muted">

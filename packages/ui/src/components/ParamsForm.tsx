@@ -59,7 +59,7 @@ export function FloorNote(props: { name: string; floor: Floor | undefined; value
       <span
         className="ceiling"
         data-testid={`ceiling-${props.name}`}
-        title={props.floor.note ?? "code floor"}
+        title={props.floor.note ?? "The limit the product's own code keeps"}
       >
         {floorText(props.floor)}
       </span>
