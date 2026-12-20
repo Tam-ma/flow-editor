@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   bumpFindings,
   callersOf,
+  checkParams,
   diffVersions,
   earlierDocs,
   historyOf,
@@ -11,6 +12,7 @@ import {
   type ProductReleases,
   releaseMatrix,
   requiredEngine,
+  resolveParams,
   rollback,
   updateRanges,
   type VersionFile,
@@ -342,6 +344,22 @@ describe("names that every object has", () => {
     expect(
       bumpFindings(trigger("1"), "a", trigger("2"), "b", catalog).map((f) => f.reason),
     ).toEqual([`trigger ${name}'s rule changed`]);
+  });
+
+  it.each(names)("are told as fields that came and went: %s", (name) => {
+    const uses = JSON.parse(`{ "${name}": "^1.0" }`) as Record<string, string>;
+    const none = toy("x", "1.0.0", [step("a")], { uses: {} });
+    const some = toy("x", "1.0.0", [step("a")], { uses });
+    const of = (a: ToyFlow, b: ToyFlow) => texts(diffVersions(toyVersions, a, b, { catalog }));
+    expect(of(none, some)).toEqual([`uses.${name} was added: "^1.0"`]);
+    expect(of(some, none)).toEqual([`uses.${name} was removed (it was "^1.0")`]);
+  });
+
+  it.each(names)("are no parameters and no types of their own: %s", (name) => {
+    const g = graph([node("scan", { params: { max_depth: { $param: name } } })], []);
+    expect(resolveParams(g.nodes[0]?.params, g).missing).toEqual([name]);
+    const typed = graph([node("scan")], [], { params: { a: { type: name, default: 1 } } });
+    expect(checkParams(typed, catalog)).toEqual([]);
   });
 
   it.each(names)("are no features of an engine: %s", (id) => {

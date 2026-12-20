@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import {
+  adoptSource,
   callersOf,
   diffVersions,
   historyOf,
@@ -158,5 +159,95 @@ describe("the versions of a Desktop flow", () => {
     const rows = historyOf(versions, files, { catalog });
     const product = versions.releases?.(catalog) ?? null;
     expect(releaseMatrix(rows, product)).toEqual({ known: false });
+  });
+
+  describe("keep the text of what nobody changed", () => {
+    // A value JavaScript would round, another way to write a character, and a list on one line.
+    const text = readFileSync(
+      new URL("../fixtures/flows/sample.repos.list/1.0.0.json", import.meta.url),
+      "utf8",
+    )
+      .replace(/"title": "[^"]*"/, '"title": "Caf\\u00e9"')
+      .replace('"max_depth": 1', '"max_depth": 9007199254740993');
+    const odd = desktopAdapter.parse(text).doc as DesktopDoc;
+
+    it("in a rollback", () => {
+      const newer = { ...odd, version: "1.1.0", title: "Other" };
+      const r = rollback(versions, [file(odd), file(newer)], { to: "1.0.0", catalog });
+      expect(desktopAdapter.serialize(r.doc)).toBe(
+        text.replace('"version": "1.0.0"', '"version": "1.1.1"'),
+      );
+    });
+
+    it("in a new version with another range", () => {
+      const pins = text.replace(
+        '"engine": ">=1"',
+        '"engine": ">=1",\n    "flows": { "sample.one": "^1.0" }',
+      );
+      const doc = desktopAdapter.parse(pins).doc as DesktopDoc;
+      const [call] = versions.calls(doc);
+      const known = { source: "desktop", folder: null, id: odd.id, versions, files: [file(doc)] };
+      const r = updateRanges<DesktopDoc>(known as KnownFlow<DesktopDoc>, [call!], "2.0.0", {
+        catalog,
+      });
+      expect(desktopAdapter.serialize(r.doc)).toBe(
+        pins.replace("^1.0", "^2.0").replace('"version": "1.0.0"', `"version": "${r.version}"`),
+      );
+    });
+
+    it("in a version that was raised", () => {
+      const now = { ...odd, title: "Other" };
+      adoptSource(now, odd);
+      const r = versions.raise(now, { files: [file(odd)], catalog });
+      expect(r).toMatchObject({ version: "1.0.1", bump: "patch" });
+      expect(desktopAdapter.serialize(r!.doc)).toContain("9007199254740993");
+    });
+  });
+
+  it("change a range only where the call still is", () => {
+    const listing = versions.calls(review).find((c) => c.range === "^1")!;
+    expect(() => versions.withRange(list, listing, "^2")).toThrow("does not call");
+    const other = structuredClone(review);
+    other.stages.unshift({ kind: "call", stage_id: "new", flow: "sample.other", range: "^5.0" });
+    expect(() => versions.withRange(other, listing, "^2")).toThrow("does not call");
+  });
+
+  it("call a flow with the name of something every object has", () => {
+    const own = {
+      ...review,
+      requires: { engine: ">=2" },
+      stages: [{ kind: "call", stage_id: "a", flow: "constructor" }],
+    } as unknown as DesktopDoc;
+    expect(versions.calls(own)).toEqual([
+      { flow: "constructor", step: "a", place: ["stages", 0, "range"] },
+    ]);
+  });
+
+  describe("need what is sure only when they say it right", () => {
+    const needs = (engine?: string) => {
+      const doc = { ...review, requires: { engine } } as DesktopDoc;
+      if (engine === undefined) delete (doc as { requires?: unknown }).requires;
+      return versions.head(doc, catalog)?.needs;
+    };
+
+    it("and not when they say too little", () => {
+      expect(needs(">=1")).toEqual([
+        {
+          name: "engine",
+          least: "2",
+          declared: true,
+          doubt: expect.stringContaining("It says engine 1, but what it uses needs engine 2"),
+        },
+      ]);
+      expect(needs()?.[0]?.doubt).toContain("It does not say that it needs engine 2");
+    });
+
+    it("and not when what they say cannot be read", () => {
+      expect(needs("soon")?.[0]).toMatchObject({
+        least: "2",
+        doubt: 'Its requires.engine is "soon", which cannot be read',
+      });
+      expect(needs(">=2")).toEqual([{ name: "engine", least: "2", declared: true }]);
+    });
   });
 });

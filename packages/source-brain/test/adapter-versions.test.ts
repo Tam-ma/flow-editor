@@ -1,6 +1,7 @@
 import {
   callersOf,
   diffVersions,
+  earlierDocs,
   historyOf,
   type KnownFlow,
   leftBehind,
@@ -220,5 +221,50 @@ describe("the versions of a Brain flow", () => {
     expect(releaseMatrix(rows, versions.releases?.(empty) ?? null)).toEqual(m);
     // Without a manifest nothing is known.
     expect(versions.releases?.(brainCatalog({ ...contract, releases: [] })) ?? null).toBeNull();
+  });
+
+  it("are a rollback in the comparison as they are in the history", () => {
+    const back = rollback(versions, files, { to: "1.0.0", catalog });
+    const all = [...files, { version: back.version, published: false, doc: back.doc }];
+    const [row] = historyOf(versions, all, { catalog });
+    expect(row).toMatchObject({ needed: "patch", enough: true });
+    const earlier = earlierDocs(versions, all, "1.1.0", { catalog });
+    const d = diffVersions(versions, files[1]!.doc!, back.doc, { catalog, earlier });
+    expect(d).toMatchObject({ bump: "patch", reasons: ["rollback to 1.0.0"] });
+  });
+
+  it("can be raised to the version their changes need", () => {
+    const other = changed(build11, (d) => {
+      step(d, "Pick").type = "Sample.RunActivity";
+    });
+    const doc = read(text(other));
+    doc.customProperties["tamma:flowVersion"] = "1.1.1";
+    const r = versions.raise(doc, { files, catalog });
+    const more = historyOf(versions, [...files, { version: "1.1.1", published: false, doc }], {
+      catalog,
+    })[0];
+    expect(r?.bump).toBe(more?.needed);
+    expect(r?.doc.customProperties["tamma:flowVersion"]).toBe(r?.version);
+    expect(versions.raise(r!.doc, { files, catalog })).toBeNull();
+  });
+
+  it("change a range only where the call still is", () => {
+    const [call] = versions.calls(files[0]!.doc!);
+    const gone = read(
+      text(
+        changed(build, (d) => {
+          d.requires.flows = { other: "^1.0.0" };
+          d.root.activities = [];
+        }),
+      ),
+    );
+    expect(() => versions.withRange(gone, call!, "^2.0.0")).toThrow("does not call");
+  });
+
+  it("need an engine that is not sure when it cannot be read", () => {
+    const of = (engine: string) =>
+      versions.head({ ...files[0]!.doc!, requires: { engine } }, catalog)?.needs[0];
+    expect(of("soon")?.doubt).toContain("cannot be read");
+    expect(of(">=1")).toEqual({ name: "engine", least: "1", declared: true });
   });
 });
