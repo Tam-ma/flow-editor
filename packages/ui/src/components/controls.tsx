@@ -1,4 +1,4 @@
-import { readValue, stableStringify } from "@flow-editor/core";
+import { inexactIn, readValue, stableStringify, writtenValue } from "@flow-editor/core";
 import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 /**
@@ -288,24 +288,31 @@ export function JsonInput(props: {
   label?: string;
   rows?: number;
 }) {
-  const parse = (s: string): { ok: true; value: unknown } | { ok: false } => {
+  const parse = (s: string): { ok: true; value: unknown } | { ok: false; why?: string } => {
     try {
-      return { ok: true, value: readValue(s) };
+      const value = readValue(s);
+      // A number it cannot hold exactly would be written as another one.
+      const why = inexactIn(s);
+      return why === undefined ? { ok: true, value } : { ok: false, why };
     } catch {
       return { ok: false };
     }
   };
   const [draft, setDraft] = useDraft(
     props.value,
-    (v) => (v === undefined ? "" : JSON.stringify(v, null, 1).replace(/\n\s*/g, " ")),
+    // As the file writes it: JavaScript has 9007199254740993 as 9007199254740992.
+    (v) => (v === undefined ? "" : writtenValue(v).replace(/\n\s*/g, " ")),
     parse,
   );
-  const bad = !parse(draft).ok && draft.trim() !== "";
-  return (
+  const parsed = parse(draft);
+  const bad = !parsed.ok && draft.trim() !== "";
+  const why = parsed.ok ? undefined : parsed.why;
+  const box = (
     <textarea
       id={props.id}
       aria-label={props.label}
       aria-invalid={bad}
+      title={why}
       className={bad ? "mono bad" : "mono"}
       rows={props.rows ?? 2}
       value={draft}
@@ -315,6 +322,14 @@ export function JsonInput(props: {
         if (p.ok) props.onChange(p.value);
       }}
     />
+  );
+  return why === undefined ? (
+    box
+  ) : (
+    <>
+      {box}
+      <span className="warn-text small">{why}</span>
+    </>
   );
 }
 

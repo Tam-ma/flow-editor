@@ -20,6 +20,7 @@ import {
   setTitle,
   start,
 } from "./flows-app.tsx";
+import { typeText, written } from "./versions-app.tsx";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const DESKTOP = "/m/desktop";
@@ -84,6 +85,16 @@ describe("a flow of format 2 on a checkout of format 1", () => {
     await waitFor(() => expect(note()).toMatch(/format 2.*format 1/));
     expect(screen.queryByTestId("flow-sample.two")).toBeNull();
   });
+
+  it("is not imported when Desktop cannot read it at all, and says why", async () => {
+    const h = host();
+    await start(h);
+    const deep = `${"[".repeat(130)}${"]".repeat(130)}`;
+    h.next.importFile = { name: "two.json", text: two().replace(/}\s*$/, `,"x":${deep}}`) };
+    fireEvent.click(screen.getByRole("button", { name: /Import/ }));
+    await waitFor(() => expect(note()).toMatch(/^Not imported: .*nested more than 127/));
+    expect(screen.queryByTestId("flow-sample.two")).toBeNull();
+  });
 });
 
 describe("an id Desktop does not load", () => {
@@ -119,6 +130,52 @@ describe("saving what Desktop refuses", () => {
       ),
     );
     expect(screen.getByTestId("note").className).not.toContain("ok");
+  });
+
+  it.each([
+    ["an id built into Desktop", { id: "sample.core" }, /built into Tamma/],
+    ["an id with no dot", { id: "sample" }, /needs a dot/],
+    ["format 2, at another version", { format: 2, version: "1.1.0" }, /format 2.*format 1/],
+  ])("makes no new file of it: %s", async (_, change, why) => {
+    const h = host({ [WIP]: flow("sample.wip") });
+    const before = new Map(h.files);
+    await start(h);
+    await open("sample.wip");
+    await typeText(written({ ...json(h, WIP), ...change }));
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(error()).toMatch(why));
+    expect(error()).toMatch(/^Not saved: /);
+    expect(h.files).toEqual(before);
+  });
+
+  it("still saves the file that is being worked on, of format 2", async () => {
+    const h = host({ [`${V2}/1.0.0.json`]: two() });
+    await start(h);
+    await open("sample.two");
+    await typeText(written({ ...JSON.parse(two()), title: "Changed" }));
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(json(h, `${V2}/1.0.0.json`).title).toBe("Changed"));
+  });
+
+  it("is not saved when no version can be high enough for the change, and says why", async () => {
+    const BIG = `${ROOT}/local/sample.big`;
+    const at = (v: string) => `${BIG}/${v}.json`;
+    const h = host(
+      {
+        [at("4294967295.0.0")]: flow("sample.big", "4294967295.0.0"),
+        [at("4294967295.0.1")]: flow("sample.big", "4294967295.0.1"),
+      },
+      [at("4294967295.0.0")],
+    );
+    const before = new Map(h.files);
+    await start(h);
+    await open("sample.big");
+    const doc = json(h, at("4294967295.0.1"));
+    doc.stages.pop();
+    await typeText(written(doc));
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(error()).toMatch(/^Not saved: .*no version after 4294967295/));
+    expect(h.files).toEqual(before);
   });
 
   it("says nothing more when all is well", async () => {

@@ -218,8 +218,11 @@ enum Stray {
     Passed,
     /// A folder whose name is no flow id.
     NoId,
-    /// A `.json` file of a flow's folder whose name is no version: its loader reads it anyway.
+    /// A `.json` entry of a flow's folder whose name is no version, or that is a folder: its loader
+    /// reads it anyway.
     NoVersion(String),
+    /// A version's file that is a link: Desktop reads what it leads to, the editor follows none.
+    Link(String),
 }
 
 /// A flow found in a folder: its version files, as version and file name.
@@ -309,6 +312,10 @@ impl Place {
                         "{shown} isn't a version of {id}: Desktop turns the flow {id} off until it \
                          is removed or moved"
                     ),
+                    Stray::Link(id) => format!(
+                        "{shown} is a link: Desktop reads it as a version of {id}, but the editor \
+                         follows no link, so it shows none until it is a file"
+                    ),
                 });
             };
             // Desktop's check passes over only what starts with a dot; tamma-brain's, the files
@@ -336,15 +343,18 @@ impl Place {
                             continue;
                         }
                         let json = name.strip_suffix(".json");
-                        let version = json.filter(|_| kind.is_file());
-                        if version.is_some_and(|v| self.is_version(v)) {
+                        let named = json.is_some_and(|v| self.is_version(v));
+                        if named && kind.is_file() {
                             continue;
                         }
-                        // Desktop's loader reads every .json of a flow's folder as a version of it.
-                        let why = if json.is_some() && !kind.is_dir() {
-                            Stray::NoVersion(shown.to_string())
-                        } else {
+                        // Desktop's loader reads every .json of a flow's folder as a version of it,
+                        // a folder too, which it cannot; a link it follows.
+                        let why = if !desktop || json.is_none() {
                             Stray::Passed
+                        } else if named && kind.is_symlink() {
+                            Stray::Link(shown.to_string())
+                        } else {
+                            Stray::NoVersion(shown.to_string())
                         };
                         stray(&path.join(&inner), why);
                     }

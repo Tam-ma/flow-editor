@@ -462,7 +462,11 @@ export function desktopAdapterFor(
     canonical,
     editor: offers === ALL_OFFERED ? desktopEditor : editorFor(offers),
     versions: versionsFor(offers, (doc, catalog) => {
-      const { issues } = validateText(adapter, adapter.serialize(doc), { catalog });
+      // What it has is checked whatever engine it needs, which is no reason to keep it out.
+      const { issues } = validateText(adapter, adapter.serialize(doc), {
+        catalog,
+        pastEngine: true,
+      });
       return issues.find((i) => i.severity === "error" && !NOT_CONTENT.has(i.code))?.message;
     }),
   };

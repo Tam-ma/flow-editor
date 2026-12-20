@@ -11,7 +11,12 @@ import {
   type ValidationContext,
   validateText,
 } from "@flow-editor/core";
-import { desktopAdapter, desktopCatalog, pathParts } from "@flow-editor/source-desktop";
+import {
+  DESKTOP_CONTRACT_FILES,
+  desktopAdapter,
+  desktopCatalog,
+  pathParts,
+} from "@flow-editor/source-desktop";
 import { readDesktopContract } from "@flow-editor/source-desktop/node";
 import {
   LITE_PACKS_PATH,
@@ -105,11 +110,14 @@ folder and the product checkout are separate, and may be in different repositori
 Exit code 1 when any definition has an error, 2 on a wrong call.`;
 
 const SKIP = /(\.schema\.json|catalog[^/\\]*\.json)$/;
+/** Desktop's contract files, where they are: beside its folders of flows, never in one. */
+const DESKTOP_CONTRACT: ReadonlySet<string> = new Set(Object.values(DESKTOP_CONTRACT_FILES));
 
-function definitionFiles(path: string): string[] {
+function definitionFiles(path: string, source: string): string[] {
   if (!statSync(path).isDirectory()) return [path];
+  const skip = (f: string) => (source === "desktop" ? DESKTOP_CONTRACT.has(f) : SKIP.test(f));
   return readdirSync(path, { recursive: true, encoding: "utf8" })
-    .filter((f) => f.endsWith(".json") && !SKIP.test(f))
+    .filter((f) => f.endsWith(".json") && !skip(f))
     .sort()
     .map((f) => join(path, f));
 }
@@ -137,7 +145,8 @@ interface Source {
  */
 function desktopPlace(file: string, walked: boolean): string {
   const [id, name] = [basename(dirname(file)), basename(file)];
-  const held = walked || parseVersion(name.replace(/\.json$/, "")) !== null;
+  // Named like a version, whether or not its numbers fit: Desktop's check reads the name as one.
+  const held = walked || /^\d+\.\d+\.\d+\.json$/.test(name);
   return held && id ? `flows/${id}/${name}` : file;
 }
 
@@ -323,7 +332,9 @@ function validate(argv: string[], io: CliIO): number {
   }
   const { adapter } = chosen;
   const from = chosen;
-  const files = packs ? packs.files.map((f) => f.path) : named.flatMap(definitionFiles);
+  const files = packs
+    ? packs.files.map((f) => f.path)
+    : named.flatMap((p) => definitionFiles(p, source));
   const given = new Set(named);
   const loaded = files.map((f): Loaded => {
     const x = load(from, f);

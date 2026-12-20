@@ -125,19 +125,29 @@ function pairItems(
   return out;
 }
 
+const tooLarge = (n: number | string) =>
+  `${n} is too large to write exactly: edit it in the JSON text`;
+
 /**
  * Gives a value that replaces `old` the text of the parts it has in common with it: a form hands
- * back a whole object of which the person changed one field. Throws on a whole number that is
- * new and too large for JavaScript to hold exactly, rather than write another number.
+ * back a whole object of which the person changed one field. Throws on a whole number too large
+ * for JavaScript to hold exactly, rather than write another number: one that is new inside the
+ * value, or the value itself, which nothing tells from the number there.
  */
 export function adoptSource(
   next: unknown,
   old: unknown,
   identify: (item: unknown) => unknown = () => undefined,
 ): void {
+  if (Number.isInteger(next) && !Number.isSafeInteger(next))
+    throw new Error(tooLarge(next as number));
+  adoptInside(next, old, identify);
+}
+
+function adoptInside(next: unknown, old: unknown, identify: (item: unknown) => unknown): void {
   if (typeof next === "number") {
     if (Number.isInteger(next) && !Number.isSafeInteger(next) && !Object.is(next, old)) {
-      throw new Error(`${next} is too large to write exactly: edit it in the JSON text`);
+      throw new Error(tooLarge(next));
     }
     return;
   }
@@ -148,11 +158,11 @@ export function adoptSource(
   if (Array.isArray(next)) {
     const pairs = pairItems(next, (from as unknown[] | undefined) ?? [], identify);
     next.forEach((x, i) => {
-      adoptSource(x, pairs[i], identify);
+      adoptInside(x, pairs[i], identify);
     });
   } else {
     for (const [k, x] of Object.entries(next)) {
-      adoptSource(x, from && Object.hasOwn(from, k) ? Reflect.get(from, k) : undefined, identify);
+      adoptInside(x, from && Object.hasOwn(from, k) ? Reflect.get(from, k) : undefined, identify);
     }
   }
 }
@@ -314,6 +324,24 @@ export function writeTracked(doc: unknown): string {
     gap: spaced ? " " : "",
   });
   return text.slice(0, node.offset) + body + text.slice(endOf(node));
+}
+
+/** A value on one line, with the numbers as its file writes them, such as 9007199254740993. */
+export function writtenValue(value: unknown): string {
+  return write(value, { indent: null, unit: "", gap: " " });
+}
+
+/**
+ * Why a JSON text cannot be taken as a value from a form: a whole number in it that JavaScript
+ * cannot hold exactly, and so cannot tell from another, such as 9007199254740993. Undefined when
+ * there is none.
+ */
+export function inexactIn(text: string): string | undefined {
+  for (const m of text.matchAll(/"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g)) {
+    const t = m[0];
+    if (/^-?\d+$/.test(t) && !Number.isSafeInteger(Number(t))) return tooLarge(t);
+  }
+  return undefined;
 }
 
 /**

@@ -12,11 +12,13 @@ export {
   adoptSource,
   canonicalSource,
   cloneTracked,
+  inexactIn,
   numberText,
   trackSource,
   writePlainly,
   writeTracked,
   writtenNumber,
+  writtenValue,
 } from "./source-text.ts";
 export * from "./style.ts";
 export * from "./validate.ts";

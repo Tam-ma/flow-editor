@@ -194,13 +194,16 @@ export class EditorStore<Doc = unknown> {
     return style.bom && this.adapter.noByteOrderMark ? { ...style, bom: false } : style;
   }
 
-  /** What `text` holds. It is checked as it would be written, in the style it has. */
+  /**
+   * What `text` holds. It is checked as it would be written, in the style it has: as the file's own
+   * bytes while it is the text that was read, whatever line endings they mix.
+   */
   private derive(
     shown: string,
     fallback: Good<Doc>,
     style = this.styleFor(shown),
   ): Pick<EditorState<Doc>, "doc" | "graph" | "issues" | "stale" | "style" | "locked"> {
-    const text = applyStyle(shown, style);
+    const text = shown === this.originalText ? this.original : applyStyle(shown, style);
     let v: { doc: Doc | null; graph: FlowGraph | null; issues: LocatedIssue[] };
     const ctx = {
       catalog: this.catalog,

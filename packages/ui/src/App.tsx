@@ -653,8 +653,11 @@ export function App(props: {
   /** Why no new file is made of a text here, whichever way it comes. */
   const refusalOf = useCallback((text: string, part = 0) => {
     const adapter = context.current.contract?.adapter(part);
-    const doc = adapter?.parse(text).doc ?? null;
-    return doc === null ? undefined : adapter?.versions?.refuses?.(doc);
+    if (!adapter?.versions?.refuses) return undefined;
+    const { doc, issues } = adapter.parse(text);
+    // What the source cannot read at all, it refuses for that.
+    if (doc === null) return issues.find((i) => i.severity === "error")?.message;
+    return adapter.versions.refuses(doc);
   }, []);
 
   /**
@@ -826,8 +829,14 @@ export function App(props: {
       let unread: string[];
       let settle: ((now: unknown) => unknown) | null = null;
       let seen: FolderSeen;
+      let among: Awaited<ReturnType<typeof amongFor>>;
       try {
-        const among = await amongFor(s, to.id);
+        among = await amongFor(s, to.id);
+      } catch (e) {
+        return { unread: [failure(e)] };
+      }
+      // What was read says no version is right for this: that is no reason to save it anyway.
+      try {
         seen = among.seen;
         // A version that is there already is refused when it is written, for that reason.
         const there = among.files.some(
@@ -844,7 +853,8 @@ export function App(props: {
           f.doc === null && f.version !== to.version ? [`${f.version} could not be read`] : [],
         );
       } catch (e) {
-        return { unread: [failure(e)] };
+        error(`Not saved: ${failure(e)}`);
+        return "refused";
       }
       if (at !== epoch.current) return { unread };
       if (!raised)
@@ -866,10 +876,10 @@ export function App(props: {
         ],
       );
       if (at !== epoch.current || answer !== "raise") return "refused";
-      const among = await amongFor(s, to.id);
-      const { versions } = among;
+      const again = await amongFor(s, to.id);
+      const { versions } = again;
       // With whatever was typed meanwhile.
-      const done = s.store.edit((now) => raiseOf(versions, now, s, among)?.doc ?? now, {
+      const done = s.store.edit((now) => raiseOf(versions, now, s, again)?.doc ?? now, {
         always: true,
       });
       if (!done) error(`Not saved: ${s.store.getState().error}`);
@@ -905,6 +915,12 @@ export function App(props: {
       );
       if (moved && isOpen) {
         error(`Not saved: ${to.id} ${to.version} is open too. Give this one another version`);
+        return;
+      }
+      // A new file is refused for what any other way of making one is; the one there is kept.
+      const refused = moved || state.isNew ? refusalOf(point.text, s.part) : undefined;
+      if (refused !== undefined) {
+        error(`Not saved: ${refused}`);
         return;
       }
       const checked = await checkVersion(s, to);
@@ -1025,7 +1041,7 @@ export function App(props: {
       setNote({ kind: doubt || left ? "warn" : "ok", text });
       setListTick((n) => n + 1);
     },
-    [host, ask, error, nextVersionOf, checkVersion, knownOf],
+    [host, ask, error, nextVersionOf, checkVersion, knownOf, refusalOf],
   );
 
   /** The last save of each flow, of any of its versions. */

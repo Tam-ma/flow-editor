@@ -106,8 +106,9 @@ function unoffered(doc: DesktopDoc, offers: Offers): Use[] {
     if (!s) return;
     const at = joinPointer("/stages", i);
     const step = typeof s.stage_id === "string" ? s.stage_id : `#${i + 1}`;
-    const kind = String(s.kind);
-    const why = offers.kindOff(kind as NodeKind);
+    // A kind that is no text is the schema's to report.
+    const kind = typeof s.kind === "string" ? s.kind : undefined;
+    const why = kind === undefined ? undefined : offers.kindOff(kind as NodeKind);
     if (why) out.push({ what: `a ${kind} step`, why, kind: true, pointer: at, step });
     for (const field of V2_FIELDS) {
       const off = field in s ? offers.fieldOff(field) : undefined;

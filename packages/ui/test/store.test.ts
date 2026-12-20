@@ -77,6 +77,15 @@ describe("opening a flow", () => {
     expect(s().issues.map((i) => i.message)).toEqual([expect.stringContaining("4 MiB")]);
   });
 
+  it("measures a file that is as it was read by its own bytes, whatever its line endings", () => {
+    // One CRLF among LFs: 4 MiB as it is, and more were every line ending CRLF.
+    const mixed = listing.replace("\n", "\r\n");
+    const exact = mixed + "\n".repeat((4 << 20) - mixed.length);
+    const { store, s } = make(exact);
+    expect(s().issues).toEqual([]);
+    expect(store.fileText()).toBe(exact);
+  });
+
   it("only shows a flow its source locks, except for its text and its version", () => {
     const editor = { ...desktopAdapter.editor!, locked: () => "only its JSON here" };
     const store = new EditorStore({

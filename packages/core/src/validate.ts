@@ -53,7 +53,7 @@ export function validateText<Doc>(
   const graph = adapter.toGraph(doc, ctx.catalog);
   const readable = adapter.readsVersion ?? ((v: string) => parseVersion(v) !== null);
   const gate = engineGate(graph, ctx, readable);
-  if (gate?.stop) return { doc, graph, issues: [place(text, gate.issue)] };
+  if (gate?.stop && !ctx.pastEngine) return { doc, graph, issues: [place(text, gate.issue)] };
   const issues: Issue[] = [
     ...parsed.issues,
     ...adapter.validateSource(doc, ctx),

@@ -393,6 +393,8 @@ fn desktop_names_what_is_out_of_place_in_its_folders() {
     put(&root.join("local/sample.note/1.0.0.json"), "local");
     put(&root.join("local/sample.note/1.0.json"), "local");
     put(&root.join("local/sample.note/notes.txt"), "local");
+    // A folder by a version's way of naming: Desktop reads it as one, and cannot.
+    fs::create_dir_all(root.join("local/sample.note/extra.json")).unwrap();
     put(&root.join("local/stray.json"), "local");
     put(&root.join("shared/Not An Id/1.0.0.json"), "shared");
     put(&root.join("shared/README.md"), "shared");
@@ -411,12 +413,39 @@ fn desktop_names_what_is_out_of_place_in_its_folders() {
             "local/sample.note/1.0.json isn't a version of sample.note: Desktop turns the flow \
              sample.note off until it is removed or moved"
                 .to_owned(),
+            "local/sample.note/extra.json isn't a version of sample.note: Desktop turns the flow \
+             sample.note off until it is removed or moved"
+                .to_owned(),
             format!("local/sample.note/notes.txt {passed}"),
             format!("local/stray.json {passed}"),
             "shared/Not An Id isn't a flow id: Desktop loads nothing in it, and `tamma flow check` \
              refuses it until it is renamed or moved"
                 .to_owned(),
             format!("shared/README.md {passed}"),
+        ]
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn desktop_reads_a_version_by_a_link_that_the_editor_does_not_follow() {
+    let t = TempDir::new();
+    let root = flows_checkout(&t, &layout());
+    put(&root.join("local/sample.note/1.0.0.json"), "local");
+    std::os::unix::fs::symlink(
+        root.join("local/sample.note/1.0.0.json"),
+        root.join("local/sample.note/1.1.0.json"),
+    )
+    .unwrap();
+    let listed = place::of("desktop", Some(&root), None)
+        .unwrap()
+        .list()
+        .unwrap();
+    assert_eq!(
+        listed.problems,
+        [
+            "local/sample.note/1.1.0.json is a link: Desktop reads it as a version of sample.note, \
+             but the editor follows no link, so it shows none until it is a file"
         ]
     );
 }

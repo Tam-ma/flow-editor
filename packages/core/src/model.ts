@@ -302,6 +302,11 @@ export type ContractFile =
 /** Everything a check may look at besides the document itself. */
 export interface ValidationContext {
   catalog: ActionCatalog;
+  /**
+   * Checks what a definition has also when it needs an engine newer than the one checked against,
+   * which otherwise stops the checks there: for content that is to come back as it is.
+   */
+  pastEngine?: boolean;
   /** The shipped (main branch) text of the same flow, for the version rules. */
   shipped?: string;
   /**

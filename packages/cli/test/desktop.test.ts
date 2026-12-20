@@ -129,19 +129,63 @@ describe("where a Desktop file has to be", () => {
     const dir = folder({ "mine.json": listing });
     expect(cli(["validate", "mine.json"], dir).code).toBe(0);
   });
+
+  it("is asked of a file named like a version, whether or not the number fits", () => {
+    const dir = folder({ "sample.repos.list/4294967296.0.0.json": listing });
+    const r = cli(["validate", "sample.repos.list/4294967296.0.0.json"], dir);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("[path-mismatch]");
+  });
+
+  it("is asked of a flow's file that has a contract's name, which is no contract there", () => {
+    const dir = folder({
+      [`${FLOWS}/shared-flow.schema.json`]: read("contract/shared-flow.schema.v1.json"),
+      [CATALOG]: JSON.stringify(stub),
+      [`${FLOWS}/sample.repos.list/1.0.0.json`]: listing,
+      [`${FLOWS}/sample.repos.list/catalog.json`]: listing,
+    });
+    const r = cli(["validate", "--json", FLOWS], dir);
+    const files = JSON.parse(r.out).files.map((f: { file: string }) =>
+      f.file.split(/[\\/]/).at(-1),
+    );
+    expect(files).toEqual(["1.0.0.json", "catalog.json"]);
+    expect(paths(r.out).map((p: unknown[]) => p.length)).toEqual([0, 1]);
+  });
 });
 
 describe("which flows Desktop turns off", () => {
+  // Each with one fault alone, at the place its id and version name.
   it.each([
-    ["a built-in id", listing.replaceAll("sample.repos.list", "sample.core")],
-    ["a version that is none", listing.replace('"1.0.0"', '"1.0"')],
+    ["a built-in id", "sample.core", "1.0.0", ["built-in-id"]],
+    ["a version that is none", "sample.repos.list", "1.0", ["schema"]],
     [
       "a range that cannot be read",
-      listing.replace('"stages"', '"requires": {"flows": {"sample.x": "^4294967296"}}, "stages"'),
+      "sample.repos.list",
+      "1.0.0",
+      ["schema", "requires-flows"],
+      (f: string) => {
+        const doc = JSON.parse(f);
+        doc.requires = { ...doc.requires, flows: { "sample.x": "^4294967296" } };
+        return JSON.stringify(doc, null, 2);
+      },
     ],
-  ])("%s", (_what, flow) => {
-    const dir = folder(full({ ...stub, built_in: ["sample.core"] }, flow));
+  ])("%s", (_what, id, version, found, change = (f: string) => f) => {
+    const flow = change(
+      listing
+        .replaceAll("sample.repos.list", id)
+        .replace('"version": "1.0.0"', `"version": "${version}"`),
+    );
+    const file = `flows/${id}/${version}.json`;
+    const dir = folder({ ...full({ ...stub, built_in: ["sample.core"] }), [file]: flow });
+    const r = cli(["validate", "--json", "--checkout", ".", file], dir);
+    expect(codes(r.out)).toEqual(found);
+    expect(JSON.parse(r.out).off).toEqual([id]);
+  });
+
+  it("is none of them when the flow has no such fault", () => {
+    const dir = folder(full({ ...stub, built_in: ["sample.core"] }));
     const r = cli(["validate", "--json", "--checkout", ".", FILE], dir);
-    expect(JSON.parse(r.out).off).toEqual(["sample.repos.list"]);
+    expect(codes(r.out)).toEqual([]);
+    expect(JSON.parse(r.out).off ?? []).toEqual([]);
   });
 });
