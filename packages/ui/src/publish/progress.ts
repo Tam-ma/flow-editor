@@ -15,7 +15,7 @@ const PRODUCT: Record<string, string> = {
 export const PRODUCT_NAME: Record<string, string> = {
   desktop: "Desktop",
   lite: "Lite",
-  brain: "Full",
+  brain: "Brain",
 };
 export const CHANNELS = ["staging", "production"] as const;
 export type Channel = (typeof CHANNELS)[number];
