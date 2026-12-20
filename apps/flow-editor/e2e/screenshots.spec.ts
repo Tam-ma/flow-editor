@@ -22,7 +22,7 @@ async function open(page: Page, id: string, engine = 1) {
   await expect(page.getByTestId("flow-id")).toHaveText(id);
 }
 
-async function shot(page: Page, name: string, folder = "pr2") {
+async function shot(page: Page, name: string, folder: string) {
   const { width, height } = page.viewportSize() ?? { width: 0, height: 0 };
   // Show the inspector from its top, not wherever the last edit scrolled it.
   await page.getByTestId("inspector").evaluate((el) => el.scrollTo(0, 0));
@@ -35,24 +35,10 @@ for (const size of SIZES) {
   test.describe(`${size.width}x${size.height}`, () => {
     test.use({ viewport: size });
 
-    test("graph view of project.repos.discover", async ({ page }) => {
-      await open(page, "project.repos.discover");
-      await expect(page.getByTestId("node-report")).toBeVisible();
-      await shot(page, "graph-discover");
-    });
-
-    test("split view of the v2 sample with a step selected", async ({ page }) => {
-      await open(page, "project.review.sample", 2);
-      await page.getByTestId("tab-split").click();
-      await page.getByTestId("step-item-find").click();
-      await expect(page.getByLabel("Id", { exact: true })).toHaveValue("find");
-      await shot(page, "split-sample-selected");
-    });
-
     test("split view, whole flow, panels open and collapsed", async ({ page }) => {
-      await open(page, "project.review.sample", 2);
+      await open(page, "sample.review", 2);
       await page.getByTestId("tab-split").click();
-      await expect(page.getByTestId("node-find")).toBeVisible();
+      await expect(page.getByTestId("node-scan")).toBeVisible();
       await shot(page, "split-panels-open", "layout-polish");
       await page.getByRole("button", { name: "Hide the sidebar" }).click();
       await page.getByRole("button", { name: "Hide the inspector" }).click();
@@ -60,66 +46,16 @@ for (const size of SIZES) {
     });
 
     test("a long condition, whole in the tip and in the inspector", async ({ page }) => {
-      await open(page, "project.review.sample", 2);
+      await open(page, "sample.review", 2);
       await page.getByTestId("tab-split").click();
       await page.getByTestId("step-item-any").click();
       await expect(page.getByLabel("case 1 when")).toBeVisible();
       await page.getByTestId("inspector").evaluate((el) => el.scrollTo(0, 0));
-      await page.getByRole("button", { name: "any: steps.find.output.count > 0" }).focus();
+      await page.getByRole("button", { name: "any: steps.scan.output.count > 0" }).focus();
       await page.keyboard.press("Shift+Tab");
       await page.keyboard.press("Tab");
-      await expect(page.getByRole("tooltip")).toBeVisible();
+      await expect(page.getByRole("tooltip")).toContainText("steps.scan.output.count > 0");
       await shot(page, "split-condition", "layout-polish");
-    });
-
-    test("issues panel with a loosened floor", async ({ page }) => {
-      await open(page, "project.repos.discover");
-      await page.getByTestId("node-find").click();
-      await page.getByLabel("max_depth").fill("9");
-      await page.getByLabel("max_entries").fill("80000");
-      await expect(page.getByTestId("loosened-max_depth")).toBeVisible();
-      await page.getByRole("spinbutton", { name: "max_depth" }).blur();
-      await shot(page, "issues-loosened-floor");
-    });
-
-    test("a contract file in the checkout that cannot be used", async ({ page }) => {
-      await page.goto("/");
-      await page.evaluate(() => {
-        const host = (
-          window as unknown as {
-            __memoryHost: { files: Map<string, string>; next: { folder?: string } };
-          }
-        ).__memoryHost;
-        host.files.set(
-          "/memory/tamma-desktop/crates/tamma-workflows/flows/flow-catalog.v1.json",
-          '{ "source": "desktop", "version": "1", "actions": [',
-        );
-        host.next.folder = "/memory/tamma-desktop";
-      });
-      await page.getByTestId("change-checkout").click();
-      await expect(page.getByTestId("contract-error")).toBeVisible();
-      await page.getByRole("button", { name: "Dismiss" }).click();
-      await page.getByTestId("flow-project.repos.discover").click();
-      await expect(page.getByTestId("node-report")).toBeVisible();
-      await shot(page, "contract-error", "checkout-contract");
-      await page.getByLabel("Title").fill("Find the repositories");
-      await page.getByTestId("save").click();
-      await expect(page.getByTestId("note")).toContainText("not checked");
-      await shot(page, "saved-not-checked", "checkout-contract");
-    });
-
-    test("the note naming the bundled copies", async ({ page }) => {
-      await open(page, "project.repos.discover");
-      await shot(page, "stub-note", "checkout-contract");
-    });
-
-    test("JSON view with a lint marker", async ({ page }) => {
-      await open(page, "project.review.sample", 2);
-      await page.getByLabel("max_steps").fill("500");
-      await page.getByTestId("tab-json").click();
-      await page.getByRole("button", { name: /Issue loosened-floor/ }).click();
-      await expect(page.locator(".cm-lintRange-error").first()).toBeVisible();
-      await shot(page, "json-lint-marker");
     });
   });
 }

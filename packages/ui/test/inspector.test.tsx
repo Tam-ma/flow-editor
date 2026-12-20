@@ -13,11 +13,11 @@ import { EditorStore } from "../src/store.ts";
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = (name: string) =>
   readFileSync(join(here, "../../source-desktop/fixtures/flows", name), "utf8");
-const discover = fixture("project.repos.discover/1.0.0.json");
-const sample = fixture("project.review.sample/1.2.0.json");
+const listing = fixture("sample.repos.list/1.0.0.json");
+const sample = fixture("sample.review/1.2.0.json");
 
 function setup(
-  text = discover,
+  text = listing,
   select: string | null = null,
   engine?: number,
   catalog = desktopCatalog,
@@ -25,12 +25,12 @@ function setup(
   const store = new EditorStore({
     adapter: desktopAdapter,
     catalog,
-    knownFlows: new Map([["project.repos.discover", ["1.0.0"]]]),
+    knownFlows: new Map([["sample.repos.list", ["1.0.0"]]]),
     ...(engine ? { engine } : {}),
   });
   store.open({ path: "/c/x.json", text });
   if (select) store.select(select);
-  render(<Inspector store={store} catalog={catalog} flowIds={["project.repos.discover"]} />);
+  render(<Inspector store={store} catalog={catalog} flowIds={["sample.repos.list"]} />);
   const doc = () => store.getState().doc as DesktopDoc;
   const stage = (id: string) =>
     doc().stages.find((s) => s.stage_id === id) as unknown as Record<string, unknown> & {
@@ -52,14 +52,14 @@ afterEach(cleanup);
 
 describe("the step inspector", () => {
   it("shows the step's id, kind and action", () => {
-    setup(discover, "find");
-    expect(screen.getByLabelText("Id")).toHaveProperty("value", "find");
+    setup(listing, "scan");
+    expect(screen.getByLabelText("Id")).toHaveProperty("value", "scan");
     expect(screen.getByTestId("step-kind").textContent).toMatch(/action/i);
     expect(screen.getByLabelText("Action")).toHaveProperty("value", "repos.find");
   });
 
   it("generates a typed form from the action's inputs", () => {
-    setup(discover, "find");
+    setup(listing, "scan");
     expect(screen.getByLabelText("max_depth")).toHaveProperty("type", "number");
     expect(screen.getByLabelText("descend_into_repos")).toHaveProperty("type", "checkbox");
     expect(screen.getByLabelText("skip_case").tagName).toBe("SELECT");
@@ -82,53 +82,53 @@ describe("the step inspector", () => {
         },
       },
     };
-    const { stage } = setup(discover, "find", undefined, catalog);
+    const { stage } = setup(listing, "scan", undefined, catalog);
     expect(screen.queryByText(/not an input of/)).toBeNull();
     expect(screen.getByLabelText("max_depth")).toHaveProperty("type", "number");
     expect(screen.getByLabelText("roots").tagName).toBe("TEXTAREA");
     fireEvent.change(screen.getByLabelText("Action"), { target: { value: "repos.record" } });
     fireEvent.change(screen.getByLabelText("Action"), { target: { value: "repos.find" } });
-    expect(stage("find").params.max_depth).toBe(6);
-    expect(stage("find").params.roots).toEqual([]);
+    expect(stage("scan").params.max_depth).toBe(6);
+    expect(stage("scan").params.roots).toEqual([]);
   });
 
   it("shows each value with its floor's ceiling", () => {
-    setup(discover, "find");
+    setup(listing, "scan");
     expect(screen.getByTestId("ceiling-max_depth").textContent).toMatch(/6/);
     expect(screen.getByTestId("ceiling-max_entries").textContent).toMatch(/50,?000/);
     expect(screen.queryByTestId("ceiling-roots")).toBeNull();
   });
 
   it("edits a parameter in the document", () => {
-    const { stage } = setup(discover, "find");
+    const { stage } = setup(listing, "scan");
     fireEvent.change(screen.getByLabelText("max_depth"), { target: { value: "4" } });
-    expect(stage("find").params.max_depth).toBe(4);
+    expect(stage("scan").params.max_depth).toBe(4);
     fireEvent.click(screen.getByLabelText("descend_into_repos"));
-    expect(stage("find").params.descend_into_repos).toBe(true);
+    expect(stage("scan").params.descend_into_repos).toBe(true);
     fireEvent.change(screen.getByLabelText("roots"), { target: { value: ".\nsrc" } });
-    expect(stage("find").params.roots).toEqual([".", "src"]);
+    expect(stage("scan").params.roots).toEqual([".", "src"]);
     fireEvent.change(screen.getByLabelText("skip_case"), { target: { value: "sensitive" } });
-    expect(stage("find").params.skip_case).toBe("sensitive");
+    expect(stage("scan").params.skip_case).toBe("sensitive");
   });
 
   it("flags a loosened floor as it is typed", () => {
-    setup(discover, "find");
+    setup(listing, "scan");
     expect(screen.queryByTestId("loosened-max_depth")).toBeNull();
     fireEvent.change(screen.getByLabelText("max_depth"), { target: { value: "9" } });
     expect(screen.getByTestId("loosened-max_depth").textContent).toMatch(/ceiling.*6/);
   });
 
   it("shows a value taken from a flow parameter, with its default", () => {
-    const { stage } = setup(sample, "find");
+    const { stage } = setup(sample, "scan");
     const ref = screen.getByTestId("param-ref-max_depth");
     expect(ref.textContent).toMatch(/depth/);
     expect(ref.textContent).toMatch(/3/);
     fireEvent.click(within(ref).getByRole("button", { name: /unlink/i }));
-    expect(stage("find").params.max_depth).toBe(3);
+    expect(stage("scan").params.max_depth).toBe(3);
   });
 
   it("renames a step and its routes", () => {
-    const { store, stage } = setup(sample, "report");
+    const { store, stage } = setup(sample, "share");
     const id = screen.getByLabelText("Id");
     fireEvent.change(id, { target: { value: "tell" } });
     fireEvent.blur(id);
@@ -137,25 +137,25 @@ describe("the step inspector", () => {
   });
 
   it("refuses an id it cannot rename to, and keeps the step", () => {
-    const { store } = setup(sample, "report");
+    const { store } = setup(sample, "share");
     const id = screen.getByLabelText("Id");
-    fireEvent.change(id, { target: { value: "find" } });
+    fireEvent.change(id, { target: { value: "scan" } });
     fireEvent.keyDown(id, { key: "Enter" });
-    expect(store.getState().selected).toBe("report");
+    expect(store.getState().selected).toBe("share");
     expect(store.getState().error).toMatch(/already used/);
   });
 
   it("picks another action and resets its parameters", () => {
-    const { stage } = setup(discover, "record");
+    const { stage } = setup(listing, "note");
     fireEvent.change(screen.getByLabelText("Action"), { target: { value: "repos.report" } });
-    expect(stage("record").action).toBe("repos.report");
-    expect(stage("record").params).toEqual({});
+    expect(stage("note").action).toBe("repos.report");
+    expect(stage("note").params).toEqual({});
   });
 
   it("routes an outcome to a step", () => {
-    const { stage } = setup(sample, "find");
+    const { stage } = setup(sample, "scan");
     fireEvent.change(screen.getByLabelText("on found"), { target: { value: "ask" } });
-    expect(stage("find").on).toEqual({ failed: "rejected", found: "ask" });
+    expect(stage("scan").on).toEqual({ failed: "rejected", found: "ask" });
   });
 
   it("edits the fields of other kinds", () => {
@@ -167,34 +167,34 @@ describe("the step inspector", () => {
   });
 
   it("sets and clears a retry", () => {
-    const { stage } = setup(sample, "find");
+    const { stage } = setup(sample, "scan");
     fireEvent.change(screen.getByLabelText("Retry max"), { target: { value: "4" } });
-    expect(stage("find").retry).toEqual({ max: 4 });
+    expect(stage("scan").retry).toEqual({ max: 4 });
     fireEvent.change(screen.getByLabelText("Retry max"), { target: { value: "" } });
-    expect(stage("find").retry).toBeUndefined();
+    expect(stage("scan").retry).toBeUndefined();
   });
 
   it("moves and removes the step", () => {
-    const { store, doc } = setup(discover, "record");
+    const { store, doc } = setup(listing, "note");
     fireEvent.click(screen.getByRole("button", { name: /move up/i }));
-    expect(doc().stages.map((s) => s.stage_id)).toEqual(["record", "find", "report"]);
+    expect(doc().stages.map((s) => s.stage_id)).toEqual(["note", "scan", "share"]);
     fireEvent.click(screen.getByRole("button", { name: /remove step/i }));
-    expect(doc().stages.map((s) => s.stage_id)).toEqual(["find", "report"]);
+    expect(doc().stages.map((s) => s.stage_id)).toEqual(["scan", "share"]);
     expect(store.getState().selected).toBe(null);
   });
 
   it("follows the store when the step changes elsewhere", () => {
-    const { store } = setup(discover, "find");
-    act(() => store.setStepField("find", ["params", "max_depth"], 2));
+    const { store } = setup(listing, "scan");
+    act(() => store.setStepField("scan", ["params", "max_depth"], 2));
     expect(screen.getByLabelText("max_depth")).toHaveProperty("value", "2");
   });
 });
 
 describe("the flow panel", () => {
   it("shows when no step is selected and edits the title", () => {
-    const { doc } = setup(discover);
+    const { doc } = setup(listing);
     const title = screen.getByLabelText("Title");
-    expect(title).toHaveProperty("value", "Find the project's repositories");
+    expect(title).toHaveProperty("value", "List the sample repositories");
     fireEvent.change(title, { target: { value: "Find repos" } });
     expect(doc().title).toBe("Find repos");
   });
@@ -240,7 +240,7 @@ describe("entries the schema does not allow", () => {
     expect(store.getState().stale).toBe(false);
     expect(screen.getByLabelText("case 3 when")).toHaveProperty(
       "value",
-      "steps.find.output.count > 0",
+      "steps.scan.output.count > 0",
     );
     expect(screen.getAllByTestId("malformed")).toHaveLength(2);
     // Editing a good case keeps the malformed ones as they are.
@@ -249,32 +249,32 @@ describe("entries the schema does not allow", () => {
     expect((any as unknown as { cases: unknown[] }).cases).toEqual([
       null,
       "x",
-      { when: "true", goto: "discover" },
+      { when: "true", goto: "listing" },
     ]);
   });
 
   it("shows triggers, parameters, limits and routes that are not objects", () => {
-    const broken = discover
-      .replace('"project-added": {}', '"project-added": null')
-      .replace('"skip_if_completed_within_secs": 600,', '"skip_if_completed_within_secs": "soon",')
+    const broken = listing
+      .replace('"person-request": {}', '"person-request": null')
+      .replace('"skip_if_completed_within_secs": 60,', '"skip_if_completed_within_secs": "soon",')
       .replace(
         /"outcomes": \[\s*"changed",\s*"unchanged"\s*\]/,
         '"outcomes": [1, null, "changed"]',
       );
-    expect(broken).not.toBe(discover);
+    expect(broken).not.toBe(listing);
     setup(broken);
-    expect(screen.getByTestId("trigger-project-added")).toBeTruthy();
+    expect(screen.getByTestId("trigger-person-request")).toBeTruthy();
     expect(screen.getAllByLabelText("Expects outcomes")[1]).toHaveProperty("value", "changed");
   });
 
   it("shows a step whose routes and retry are not objects", () => {
-    const broken = discover.replace(
-      '"stage_id": "find",',
-      '"stage_id": "find",\n      "on": ["x"],\n      "retry": 3,\n      "params": null,',
+    const broken = listing.replace(
+      '"stage_id": "scan",',
+      '"stage_id": "scan",\n      "on": ["x"],\n      "retry": 3,\n      "params": null,',
     );
-    const { store } = setup(broken, "find");
+    const { store } = setup(broken, "scan");
     expect(store.getState().doc).not.toBeNull();
-    expect(screen.getByLabelText("Id")).toHaveProperty("value", "find");
+    expect(screen.getByLabelText("Id")).toHaveProperty("value", "scan");
   });
 });
 
@@ -285,14 +285,14 @@ describe("trigger outcomes", () => {
     await userEvent.type(input, "changed, failed");
     expect(input.value).toBe("changed, failed");
     await userEvent.tab();
-    expect(doc().triggers?.["project-added"]).toEqual({ outcomes: ["changed", "failed"] });
+    expect(doc().triggers?.["person-request"]).toEqual({ outcomes: ["changed", "failed"] });
     expect(input.value).toBe("changed, failed");
   });
 });
 
 describe("while the JSON does not parse", () => {
   it("shows the last good version read-only, with a way back to it", () => {
-    const { store } = setup(discover, "find");
+    const { store } = setup(listing, "scan");
     act(() => store.setText(`${store.getState().text}}`));
     expect(screen.getByTestId("stale-banner").textContent).toMatch(/does not parse/);
     expect(screen.getByLabelText("Id").matches(":disabled")).toBe(true);
@@ -300,7 +300,7 @@ describe("while the JSON does not parse", () => {
     expect(screen.getByRole("button", { name: "Remove step" }).matches(":disabled")).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: /Discard the text/ }));
     expect(store.getState().stale).toBe(false);
-    expect(store.getState().text).toBe(discover);
+    expect(store.getState().text).toBe(listing);
     expect(screen.getByLabelText("Id").matches(":disabled")).toBe(false);
   });
 });

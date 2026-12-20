@@ -15,15 +15,15 @@ const graphOf = (name: string) => {
 
 describe("automatic layout", () => {
   it("places a linear flow top to bottom, ending at the end node", () => {
-    const pos = layoutGraph(graphOf("project.repos.discover/1.0.0.json"));
+    const pos = layoutGraph(graphOf("sample.repos.list/1.0.0.json"));
     const y = (id: string) => pos.get(id)?.y ?? Number.NaN;
-    expect(y("find")).toBeLessThan(y("record"));
-    expect(y("record")).toBeLessThan(y("report"));
-    expect(y("report")).toBeLessThan(y(END));
+    expect(y("scan")).toBeLessThan(y("note"));
+    expect(y("note")).toBeLessThan(y("share"));
+    expect(y("share")).toBeLessThan(y(END));
   });
 
   it("places every step of a branching flow without overlaps", () => {
-    const g = graphOf("project.review.sample/1.2.0.json");
+    const g = graphOf("sample.review/1.2.0.json");
     const pos = layoutGraph(g);
     for (const n of g.nodes) expect(pos.has(n.id), n.id).toBe(true);
     const boxes = [...pos.values()];
@@ -42,7 +42,7 @@ describe("automatic layout", () => {
   });
 
   it("leaves out the end node when nothing ends the flow", () => {
-    const g = graphOf("project.repos.discover/1.0.0.json");
+    const g = graphOf("sample.repos.list/1.0.0.json");
     const pos = layoutGraph({ ...g, edges: g.edges.filter((e) => e.to !== END) });
     expect(pos.has(END)).toBe(false);
   });

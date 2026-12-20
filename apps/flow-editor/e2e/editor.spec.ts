@@ -1,7 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 
 const FLOWS = "/memory/tamma-desktop/crates/tamma-workflows/flows";
-const DISCOVER = `${FLOWS}/project.repos.discover/1.0.0.json`;
+const LISTING = `${FLOWS}/sample.repos.list/1.0.0.json`;
 
 /** The JSON view's text, as CodeMirror holds it. */
 async function jsonText(page: Page): Promise<string> {
@@ -44,7 +44,7 @@ test("shows the three sources, with Lite and Brain not yet available", async ({ 
 });
 
 test("checks against the engine chosen, and the palette follows it", async ({ page }) => {
-  await openFlow(page, "project.review.sample");
+  await openFlow(page, "sample.review");
   await expect(page.getByTestId("engine")).toHaveValue("1");
   await expect(page.getByRole("button", { name: /Issue needs-newer-engine/ })).toBeVisible();
   await page.getByTestId("add-step").click();
@@ -61,16 +61,16 @@ test("checks against the engine chosen, and the palette follows it", async ({ pa
 test("filters the flow list", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByTestId("flow-list").locator("li")).toHaveCount(2);
-  await page.getByLabel("Filter flows").fill("sample");
+  await page.getByLabel("Filter flows").fill("review");
   await expect(page.getByTestId("flow-list").locator("li")).toHaveCount(1);
-  await expect(page.getByTestId("flow-project.review.sample")).toBeVisible();
+  await expect(page.getByTestId("flow-sample.review")).toBeVisible();
 });
 
 test("opens a flow as a graph", async ({ page }) => {
-  await openFlow(page, "project.repos.discover");
-  await expect(page.getByTestId("flow-title")).toHaveText("Find the project's repositories");
+  await openFlow(page, "sample.repos.list");
+  await expect(page.getByTestId("flow-title")).toHaveText("List the sample repositories");
   await expect(page.getByTestId("flow-version")).toHaveText("v1.0.0");
-  for (const id of ["find", "record", "report"]) {
+  for (const id of ["scan", "note", "share"]) {
     await expect(page.getByTestId(`node-${id}`)).toBeVisible();
   }
   await expect(page.getByTestId("node-end")).toBeVisible();
@@ -78,62 +78,62 @@ test("opens a flow as a graph", async ({ page }) => {
 });
 
 test("edits a parameter in the inspector and the JSON follows", async ({ page }) => {
-  await openFlow(page, "project.repos.discover");
-  await page.getByTestId("node-find").click();
-  await expect(page.getByLabel("Id", { exact: true })).toHaveValue("find");
+  await openFlow(page, "sample.repos.list");
+  await page.getByTestId("node-scan").click();
+  await expect(page.getByLabel("Id", { exact: true })).toHaveValue("scan");
   await page.getByLabel("max_depth").fill("4");
   await page.getByTestId("tab-json").click();
   await expect.poll(() => jsonText(page)).toContain('"max_depth": 4,');
 });
 
 test("loosening a floor shows at the field, on the step and in the issues", async ({ page }) => {
-  await openFlow(page, "project.repos.discover");
-  await page.getByTestId("node-find").click();
+  await openFlow(page, "sample.repos.list");
+  await page.getByTestId("node-scan").click();
   await page.getByLabel("max_depth").fill("9");
   await expect(page.getByTestId("loosened-max_depth")).toContainText("ceiling is 6");
-  await expect(page.getByTestId("flag-find")).toBeVisible();
+  await expect(page.getByTestId("flag-scan")).toBeVisible();
   const issue = page.getByRole("button", { name: /Issue loosened-floor/ });
   await expect(issue).toBeVisible();
   await page.getByTestId("tab-graph").click();
-  await page.getByText("Find the project's repositories").first().click(); // anywhere neutral
+  await page.getByText("List the sample repositories").first().click(); // anywhere neutral
   await issue.click();
   // Picking it shows the JSON (split) with a lint marker at the line.
   await expect(page.getByTestId("tab-split")).toHaveAttribute("aria-selected", "true");
   await expect(page.locator(".cm-lintRange-error").first()).toBeVisible();
   await expect(page.locator(".cm-activeLine")).toContainText('"max_depth": 9');
-  await expect(page.getByLabel("Id", { exact: true })).toHaveValue("find");
+  await expect(page.getByLabel("Id", { exact: true })).toHaveValue("scan");
 });
 
 test("adds, removes and reorders steps", async ({ page }) => {
-  await openFlow(page, "project.repos.discover");
-  await page.getByTestId("node-find").click();
+  await openFlow(page, "sample.repos.list");
+  await page.getByTestId("node-scan").click();
   await page.getByTestId("add-step").click();
   await expect(page.getByTestId("add-branch")).toHaveCount(0); // not on engine 1
   await page.getByTestId("add-action").click();
   await expect(page.getByTestId("node-action_1")).toBeVisible();
-  expect(await stepOrder(page)).toEqual(["find", "action_1", "record", "report"]);
+  expect(await stepOrder(page)).toEqual(["scan", "action_1", "note", "share"]);
 
   await page.getByRole("button", { name: "Move down" }).click();
-  expect(await stepOrder(page)).toEqual(["find", "record", "action_1", "report"]);
+  expect(await stepOrder(page)).toEqual(["scan", "note", "action_1", "share"]);
 
-  await page.getByTestId("step-item-report").dragTo(page.getByTestId("step-item-find"));
-  expect(await stepOrder(page)).toEqual(["report", "find", "record", "action_1"]);
+  await page.getByTestId("step-item-share").dragTo(page.getByTestId("step-item-scan"));
+  expect(await stepOrder(page)).toEqual(["share", "scan", "note", "action_1"]);
 
   await page.getByTestId("step-item-action_1").click();
   await page.getByRole("button", { name: "Remove step" }).click();
   await expect(page.getByTestId("node-action_1")).toHaveCount(0);
-  expect(await stepOrder(page)).toEqual(["report", "find", "record"]);
+  expect(await stepOrder(page)).toEqual(["share", "scan", "note"]);
 });
 
 test("undo and redo cover every edit", async ({ page }) => {
-  await openFlow(page, "project.repos.discover");
+  await openFlow(page, "sample.repos.list");
   const save = page.getByRole("button", { name: "Save", exact: true });
   await expect(save).toBeDisabled();
-  await page.getByTestId("node-record").click();
+  await page.getByTestId("node-note").click();
   await page.getByTestId("add-step").click();
   await page.getByTestId("add-action").click();
   await expect(page.getByTestId("node-action_1")).toBeVisible();
-  await page.getByTestId("node-find").click();
+  await page.getByTestId("node-scan").click();
   await page.getByLabel("max_depth").fill("5");
   await page.getByRole("button", { name: "Undo" }).click();
   await page.getByRole("button", { name: "Undo" }).click();
@@ -155,9 +155,9 @@ test("undo and redo cover every edit", async ({ page }) => {
 test("editing the JSON changes the graph, and broken JSON keeps the last graph", async ({
   page,
 }) => {
-  await openFlow(page, "project.repos.discover");
+  await openFlow(page, "sample.repos.list");
   await page.getByTestId("tab-split").click();
-  const line = page.locator(".cm-line", { hasText: '"stage_id": "record"' });
+  const line = page.locator(".cm-line", { hasText: '"stage_id": "note"' });
   // CodeMirror renders only the lines near the view: scroll down until the line is there.
   for (let i = 0; i < 40 && (await line.count()) === 0; i++) {
     await page.locator(".cm-scroller").evaluate((el) => el.scrollBy(0, 300));
@@ -166,14 +166,14 @@ test("editing the JSON changes the graph, and broken JSON keeps the last graph",
   await line.scrollIntoViewIfNeeded();
   await line.click();
   // The cursor in the JSON selects the step it is in.
-  await expect(page.getByLabel("Id", { exact: true })).toHaveValue("record");
+  await expect(page.getByLabel("Id", { exact: true })).toHaveValue("note");
   await page.keyboard.press("End");
   await page.keyboard.press("Backspace");
   await page.keyboard.press("Backspace");
   await page.keyboard.type('2"');
   // Mid-edit the text does not parse: the graph keeps the last good state and the error shows.
   await expect(page.getByTestId("stale")).toBeVisible();
-  await expect(page.getByTestId("node-record")).toBeVisible();
+  await expect(page.getByTestId("node-note")).toBeVisible();
   await expect(page.getByRole("button", { name: /Issue parse/ })).toBeVisible();
   // The last good version is read-only until the JSON parses again.
   await expect(page.getByTestId("stale-banner")).toBeVisible();
@@ -181,14 +181,14 @@ test("editing the JSON changes the graph, and broken JSON keeps the last graph",
   await expect(page.getByLabel("Id", { exact: true })).toBeDisabled();
   await page.keyboard.type(",");
   await expect(page.getByTestId("stale")).toHaveCount(0);
-  await expect(page.getByTestId("node-record2")).toBeVisible();
-  await expect(page.getByTestId("node-record")).toHaveCount(0);
+  await expect(page.getByTestId("node-note2")).toBeVisible();
+  await expect(page.getByTestId("node-note")).toHaveCount(0);
 });
 
 test("dragging from a route slot to a step connects them", async ({ page }) => {
-  await openFlow(page, "project.repos.discover");
-  const from = page.locator('[data-testid="node-find"] [data-handleid="on:failed"]');
-  const to = page.getByTestId("node-report");
+  await openFlow(page, "sample.repos.list");
+  const from = page.locator('[data-testid="node-scan"] [data-handleid="on:failed"]');
+  const to = page.getByTestId("node-share");
   const a = await from.boundingBox();
   const b = await to.boundingBox();
   if (!a || !b) throw new Error("no boxes");
@@ -197,7 +197,7 @@ test("dragging from a route slot to a step connects them", async ({ page }) => {
   await page.mouse.move(b.x + b.width / 2, b.y + 20, { steps: 12 });
   await page.mouse.up();
   await page.getByTestId("tab-json").click();
-  await expect.poll(() => jsonText(page)).toContain('"failed": "report"');
+  await expect.poll(() => jsonText(page)).toContain('"failed": "share"');
   await expect.poll(() => jsonText(page)).toContain('"format": 2');
 });
 
@@ -206,31 +206,29 @@ test("saves to the checkout, keeping a CRLF file CRLF", async ({ page }) => {
   await page.evaluate((p) => {
     const h = (window as unknown as { __memoryHost: { files: Map<string, string> } }).__memoryHost;
     h.files.set(p, (h.files.get(p) ?? "").replaceAll("\n", "\r\n"));
-  }, DISCOVER);
-  await page.getByTestId("flow-project.repos.discover").click();
-  await page.getByTestId("node-find").click();
+  }, LISTING);
+  await page.getByTestId("flow-sample.repos.list").click();
+  await page.getByTestId("node-scan").click();
   await page.getByLabel("max_depth").fill("2");
   await expect(page.locator(".tag.dirty")).toHaveText("unsaved");
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.getByTestId("note")).toContainText("Saved project.repos.discover 1.0.0");
-  const text = (await stored(page, DISCOVER)) ?? "";
+  await expect(page.getByTestId("note")).toContainText("Saved sample.repos.list 1.0.0");
+  const text = (await stored(page, LISTING)) ?? "";
   expect(text).toContain('"max_depth": 2,\r\n');
   expect(text.replaceAll("\r\n", "")).not.toContain("\n");
   await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
 });
 
 test("duplicates a flow under a new id at version 1.0.0", async ({ page }) => {
-  await openFlow(page, "project.review.sample");
+  await openFlow(page, "sample.review");
   await page.getByRole("button", { name: "Duplicate…" }).click();
-  await page.getByLabel("New flow id").fill("project.review.copy");
+  await page.getByLabel("New flow id").fill("sample.copy");
   await page.getByRole("button", { name: "Duplicate", exact: true }).click();
-  await expect(page.getByTestId("flow-id")).toHaveText("project.review.copy");
+  await expect(page.getByTestId("flow-id")).toHaveText("sample.copy");
   await expect(page.getByTestId("flow-version")).toHaveText("v1.0.0");
-  await expect(page.getByTestId("flow-project.review.copy")).toContainText("new");
+  await expect(page.getByTestId("flow-sample.copy")).toContainText("new");
   await page.getByRole("button", { name: "Save", exact: true }).click();
-  expect(await stored(page, `${FLOWS}/project.review.copy/1.0.0.json`)).toContain(
-    '"id": "project.review.copy"',
-  );
+  expect(await stored(page, `${FLOWS}/sample.copy/1.0.0.json`)).toContain('"id": "sample.copy"');
 });
 
 test("imports and exports a definition", async ({ page }) => {
@@ -250,7 +248,7 @@ test("imports and exports a definition", async ({ page }) => {
           title: "Imported",
           description: "An imported flow.",
           triggers: { "person-request": {} },
-          stages: [{ kind: "action", stage_id: "report", action: "repos.report", params: {} }],
+          stages: [{ kind: "action", stage_id: "share", action: "repos.report", params: {} }],
         },
         null,
         2,
@@ -259,13 +257,13 @@ test("imports and exports a definition", async ({ page }) => {
   });
   await page.getByRole("button", { name: "Import…" }).click();
   await expect(page.getByTestId("flow-id")).toHaveText("project.imported");
-  await expect(page.getByTestId("node-report")).toBeVisible();
+  await expect(page.getByTestId("node-share")).toBeVisible();
   await page.getByRole("button", { name: "Export…" }).click();
   await expect(page.getByTestId("note")).toContainText("/exports/project.imported-1.0.0.json");
 });
 
 test("broken JSON can be discarded for the last version that parsed", async ({ page }) => {
-  await openFlow(page, "project.repos.discover");
+  await openFlow(page, "sample.repos.list");
   await page.getByTestId("tab-json").click();
   await page.locator(".cm-content").click();
   await page.keyboard.press("ControlOrMeta+End");

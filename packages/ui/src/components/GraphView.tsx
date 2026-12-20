@@ -126,7 +126,6 @@ const StepNode = memo(function StepNode({ data }: NodeProps<StepNodeType>) {
         {errors ? "!" : "?"} {errors + warnings}
       </span>
     ) : null;
-  const small = detail === "name" || detail === "shape";
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: hover only, the name has the focus
     <div
@@ -196,7 +195,7 @@ const StepNode = memo(function StepNode({ data }: NodeProps<StepNodeType>) {
               style={labels ? { width: portLabelWidth(p, zoom) } : undefined}
               aria-label={`${node.id}: ${p.label}`}
               // Only what is not shown whole is a stop for the keyboard.
-              tabIndex={whole || small ? -1 : 0}
+              tabIndex={whole || detail === "shape" ? -1 : 0}
               onClick={(e) => {
                 e.stopPropagation();
                 onSelect(node.id);

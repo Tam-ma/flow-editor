@@ -28,10 +28,7 @@ describe("fitting the whole flow", () => {
     JSON.parse(
       readFileSync(
         fileURLToPath(
-          new URL(
-            "../../source-desktop/fixtures/flows/project.review.sample/1.2.0.json",
-            import.meta.url,
-          ),
+          new URL("../../source-desktop/fixtures/flows/sample.review/1.2.0.json", import.meta.url),
         ),
         "utf8",
       ),
@@ -88,9 +85,9 @@ describe("ports", () => {
   });
 
   it("shorten a long condition and keep the whole of it", () => {
-    const [p] = portsOf([{ handle: "case:0", kind: "case", label: "steps.find.output.count > 0" }]);
+    const [p] = portsOf([{ handle: "case:0", kind: "case", label: "steps.scan.output.count > 0" }]);
     expect(p?.text).toMatch(/…$/);
-    expect(p?.label).toBe("steps.find.output.count > 0");
+    expect(p?.label).toBe("steps.scan.output.count > 0");
   });
 });
 
@@ -220,7 +217,7 @@ describe("route labels", () => {
       { x: 210, y: 100, width: 100, height: 40 },
     ];
     const short = placeLabels(
-      [route("r", 155, 120, "steps.find.output.count > 0")],
+      [route("r", 155, 120, "steps.scan.output.count > 0")],
       between,
       1,
     ).get("r");

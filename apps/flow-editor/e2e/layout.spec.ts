@@ -1,15 +1,15 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { crowded, long, openFlow, seed, stages, wordy } from "./flows.ts";
 
-const CONDITION = "steps.find.output.count > 0";
+const CONDITION = "steps.scan.output.count > 0";
 
-async function openSplit(page: Page, id = "project.review.sample") {
+async function openSplit(page: Page, id = "sample.review") {
   await page.goto("/");
   await page.getByTestId("engine").selectOption("2");
   await page.getByTestId(`flow-${id}`).click();
   await expect(page.getByTestId("flow-id")).toHaveText(id);
   await page.getByTestId("tab-split").click();
-  await expect(page.getByTestId("node-find")).toBeVisible();
+  await expect(page.getByTestId("node-scan")).toBeVisible();
 }
 
 /** What the graph shows, measured on screen. */
@@ -85,20 +85,22 @@ function expectWhole(m: Measured) {
 
 /** Every word is readable, on one step or route only, and cut words are stops for the keyboard. */
 function expectClear(m: Measured) {
+  const wrong: string[] = m.spill.map((t) => `${t} is wider than its label`);
+  const steps = new Map(m.nodes.map((n) => [n.name, n]));
   for (const t of m.titles) {
-    expect(t.px, `${t.name} size`).toBeGreaterThanOrEqual(10.9);
-    const n = m.nodes.find((x) => x.name === t.step)!;
-    expect(t.top, `${t.name} above its step`).toBeGreaterThanOrEqual(n.top - 0.5);
-    expect(t.bottom, `${t.name} below its step`).toBeLessThanOrEqual(n.bottom + 0.5);
+    const n = steps.get(t.step)!;
+    if (t.px < 10.9) wrong.push(`${t.name} is ${t.px} px`);
+    if (t.top < n.top - 0.5 || t.bottom > n.bottom + 0.5) wrong.push(`${t.name} leaves its step`);
   }
-  expect(m.spill).toEqual([]);
   for (const [i, a] of m.labels.entries()) {
-    expect(a.px, a.name).toBeGreaterThanOrEqual(9.4);
-    expect(a.tab, `${a.name} by keyboard`).toBe(a.cut ? 0 : -1);
+    if (a.px < 9.4) wrong.push(`${a.name} is ${a.px} px`);
+    if (a.tab !== (a.cut ? 0 : -1)) wrong.push(`${a.name} has tab index ${a.tab}`);
     for (const b of [...m.labels.slice(i + 1), ...m.titles, ...m.subs]) {
-      expect(meet(a, b), `${a.name} on ${b.name}`).toBe(false);
+      if (meet(a, b)) wrong.push(`${a.name} is on ${b.name}`);
     }
   }
+  // One check for all: there are thousands of pairs.
+  expect(wrong).toEqual([]);
 }
 
 /** Drags from a port of `pick` to the top of a step. */
@@ -126,12 +128,15 @@ async function tabTo(page: Page, to: Locator) {
 async function settled(page: Page): Promise<Measured> {
   let last = "";
   await expect
-    .poll(async () => {
-      const now = JSON.stringify(await measure(page));
-      const same = now === last;
-      last = now;
-      return same;
-    })
+    .poll(
+      async () => {
+        const now = JSON.stringify(await measure(page));
+        const same = now === last;
+        last = now;
+        return same;
+      },
+      { intervals: [60] },
+    )
     .toBe(true);
   return JSON.parse(last);
 }
@@ -291,7 +296,7 @@ test("a panned graph stays where it was put when the pane changes", async ({ pag
   await page.mouse.move(pane.x + 46, pane.y + pane.height - 36, { steps: 4 });
   await page.mouse.up();
   const panned = await settled(page);
-  const [was, is] = [fitted, panned].map((m) => m.nodes.find((n) => n.name === "node-find")!);
+  const [was, is] = [fitted, panned].map((m) => m.nodes.find((n) => n.name === "node-scan")!);
   expect(is!.left - was!.left).toBeCloseTo(40, 0);
   expect(is!.top - was!.top).toBeCloseTo(-30, 0);
   await page.getByRole("button", { name: "Hide the inspector" }).click();
@@ -365,7 +370,7 @@ for (const height of [680, 800]) {
     }
     await page.getByRole("button", { name: "Fit view" }).click();
     await settled(page);
-    const port = page.getByRole("button", { name: /^choose: steps\.find/ });
+    const port = page.getByRole("button", { name: /^choose: steps\.scan/ });
     await tabTo(page, port);
     const tip = page.getByRole("tooltip");
     await expect(tip).toContainText("== 59");
@@ -383,6 +388,15 @@ for (const height of [680, 800]) {
     }
   });
 }
+
+test("the keyboard reaches a condition where only names fit", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openSplit(page);
+  await settled(page);
+  await expect(page.getByTestId("node-any")).toHaveClass(/\bname\b/);
+  await tabTo(page, page.getByRole("button", { name: `any: ${CONDITION}` }));
+  await expect(page.getByRole("tooltip")).toContainText(CONDITION);
+});
 
 test("the tip belongs to what is hovered, then to what has the focus", async ({ page }) => {
   await openSplit(page);

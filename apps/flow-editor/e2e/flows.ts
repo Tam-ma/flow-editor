@@ -22,12 +22,12 @@ const flow = (id: string, stages: object[]) => ({
 });
 
 /** One branch with 14 cases, so that its ports crowd the step's edge. */
-export const crowded = flow("project.test.crowded", [
+export const crowded = flow("sample.crowded", [
   {
     kind: "branch",
     stage_id: "pick",
     cases: Array.from({ length: 14 }, (_, i) => ({
-      when: `steps.find.output.count == ${i}`,
+      when: `steps.even.output.count == ${i}`,
       goto: i % 2 ? "odd" : "even",
     })),
     else: "end",
@@ -38,7 +38,7 @@ export const crowded = flow("project.test.crowded", [
 ]);
 
 /** A flow of 28 steps, too many to read when the whole of it is in the window. */
-export const long = flow("project.test.long", [
+export const long = flow("sample.long", [
   ...Array.from({ length: 27 }, (_, i) => {
     const id = `step_${String(i + 1).padStart(2, "0")}`;
     return i % 5 === 3
@@ -54,12 +54,12 @@ export const long = flow("project.test.long", [
   { kind: "outcome", stage_id: "finish", outcome: "done" },
 ]);
 
-const LONG_WHEN = Array.from({ length: 60 }, (_, i) => `steps.find.output.count == ${i}`).join(
+const LONG_WHEN = Array.from({ length: 60 }, (_, i) => `steps.scan.output.count == ${i}`).join(
   " || ",
 );
 
 /** Wide letters, and a condition longer than the window is tall. */
-export const wordy = flow("project.test.wordy", [
+export const wordy = flow("sample.wordy", [
   {
     kind: "branch",
     stage_id: "choose",

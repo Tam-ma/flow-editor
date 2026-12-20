@@ -15,9 +15,9 @@ import {
 
 const read = (p: string) =>
   readFileSync(fileURLToPath(new URL(`../fixtures/flows/${p}`, import.meta.url)), "utf8");
-const discover = read("project.repos.discover/1.0.0.json");
-const sample = read("project.review.sample/1.2.0.json");
-const known = new Map([["project.repos.discover", ["1.0.0"]]]);
+const listing = read("sample.repos.list/1.0.0.json");
+const sample = read("sample.review/1.2.0.json");
+const known = new Map([["sample.repos.list", ["1.0.0"]]]);
 // The format-2 stub needs engine 2, which Desktop does not run yet: check against it explicitly.
 const ctx = { catalog: desktopCatalog, knownFlows: known, engine: 2 };
 const doc = (t: string) => JSON.parse(t) as DesktopDoc;
@@ -42,7 +42,7 @@ describe("validation never throws", () => {
 
 describe("expressions follow steps", () => {
   it("renaming a step rewrites steps.<id> in conditions", () => {
-    const next = renameStep(renameStep(doc(sample), "find", "lookup"), "report", "show");
+    const next = renameStep(renameStep(doc(sample), "scan", "lookup"), "share", "show");
     const text = desktopAdapter.serialize(next);
     expect(text).toContain("steps.lookup.output.count");
     expect(text).toContain("steps.show.outcome");
@@ -50,7 +50,7 @@ describe("expressions follow steps", () => {
   });
 
   it("a condition naming a step that does not exist is reported", () => {
-    const next = removeStep(doc(sample), "find");
+    const next = removeStep(doc(sample), "scan");
     const issues = validateText(desktopAdapter, desktopAdapter.serialize(next), ctx).issues;
     expect(issues.map((i) => i.code)).toContain("unknown-target");
   });
@@ -71,7 +71,7 @@ describe("removing a step keeps the other routes", () => {
 
 describe("the end target is reserved", () => {
   it("no step may be called end", () => {
-    expect(() => renameStep(doc(sample), "find", "end")).toThrow(/reserved/);
+    expect(() => renameStep(doc(sample), "scan", "end")).toThrow(/reserved/);
     expect(() =>
       addStep(doc(sample), { kind: "outcome", stage_id: "end", outcome: "x" }, null),
     ).toThrow(/reserved/);
@@ -82,7 +82,7 @@ describe("the end target is reserved", () => {
 
 describe("format 2 needs engine 2", () => {
   it("an action-only format-2 flow declaring engine 1 is refused", () => {
-    const d = doc(discover);
+    const d = doc(listing);
     const v2 = { format: 2, ...d, stages: d.stages.map((s) => ({ ...s, next: "end" })) };
     v2.stages = v2.stages.map((s, i, all) => ({ ...s, next: all[i + 1]?.stage_id ?? "end" }));
     const issues = validateText(desktopAdapter, JSON.stringify(v2, null, 2), ctx).issues;
@@ -92,14 +92,14 @@ describe("format 2 needs engine 2", () => {
 
 describe("writing keeps the file's own style", () => {
   it("returns the original text when nothing changed, for every fixture and CRLF", () => {
-    for (const text of [discover, sample, discover.replaceAll("\n", "\r\n"), `﻿${discover}`]) {
+    for (const text of [listing, sample, listing.replaceAll("\n", "\r\n"), `﻿${listing}`]) {
       const d = desktopAdapter.parse(text).doc as DesktopDoc;
       expect(writeDoc(text, d)).toBe(text);
     }
   });
 
   it("keeps CRLF and a BOM after an edit", () => {
-    const text = `﻿${discover.replaceAll("\n", "\r\n")}`;
+    const text = `﻿${listing.replaceAll("\n", "\r\n")}`;
     const d = desktopAdapter.parse(text).doc as DesktopDoc;
     d.title = "Changed";
     const out = writeDoc(text, d);
