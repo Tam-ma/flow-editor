@@ -198,3 +198,15 @@
   flex: 0 1 auto;
   white-space: normal;
 }
+
+/* What only some want to know, closed at first: it answers the pointer as a link does. */
+.publish summary {
+  cursor: pointer;
+  color: var(--muted);
+  width: fit-content;
+}
+
+.publish summary:hover {
+  color: var(--text);
+  text-decoration: underline;
+}

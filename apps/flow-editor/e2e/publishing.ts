@@ -164,3 +164,145 @@ export const refused = {
     },
   ],
 };
+
+/** A `flows.json` of `main` that says whether a product reads what is deployed to it. */
+export const readBy = (product: string, reads: boolean, note: string | null = null) => ({
+  index: {
+    text: JSON.stringify({
+      layout_version: 1,
+      targets: {
+        [product]: { sources: [product], bucket: "made-up", read_by_product: reads, note },
+      },
+    }),
+  },
+});
+
+/** Made up, as every word of these flows is. */
+export const NOT_READ = "No release of it reads the store yet.";
+
+/** The made-up pack, published and deployed: the run that waits for the gateway ended well. */
+export const live = {
+  answer: { ...deployed.answer, ...readBy("lite", true) },
+  deployAnswer: deployed.deployAnswer,
+};
+
+/** The same, when `flows.json` of `main` could not be read. */
+export const liveUnknown = deployed;
+
+/** The made-up Desktop flow of `?seed=versions` that calls the shared one, published and deployed. */
+export const desktopDeployed = {
+  answer: {
+    main: {
+      history: {
+        nodes: [
+          {
+            oid: "c".repeat(40),
+            associatedPullRequests: {
+              nodes: [
+                {
+                  number: 9,
+                  url: "https://example.invalid/pull/9",
+                  state: "MERGED",
+                  mergeCommit: { oid: "c".repeat(40) },
+                  files: { nodes: [{ path: "local/sample.digest/1.1.0.json" }] },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+    ...Object.fromEntries(
+      ["staging", "production"].map((channel) => [
+        `desktop_${channel}`,
+        {
+          pageInfo: { hasNextPage: false },
+          nodes: [
+            {
+              createdAt: "2026-12-20T10:00:00Z",
+              commitOid: "c".repeat(40),
+              payload: {
+                schema: "tamma.flow-deployment.v1",
+                run_id: 3,
+                run_attempt: 1,
+                target: "desktop",
+                channel,
+                active: { "sample.digest": "1.1.0" },
+              },
+              latestStatus: { state: "SUCCESS" },
+            },
+          ],
+        },
+      ]),
+    ),
+    ...readBy("desktop", false, NOT_READ),
+  },
+  deployAnswer: {
+    run: { id: 3, run_attempt: 1, status: "completed", conclusion: "success" },
+    report: null,
+  },
+};
+
+const FINDING = {
+  file: "lite/sample-pack/1.1.1.json",
+  severity: "must_fix",
+  earlier: false,
+};
+
+/** What a made-up review found: one thing to fix at a step, and a note. */
+export const findings = {
+  found: {
+    agent: "codex",
+    name: "Codex 1.2.3",
+    model: "made-up-1",
+    personal: true,
+    why: null,
+    details: [],
+    files: [],
+    findings: [
+      {
+        ...FINDING,
+        pointer: "/workflows/0/stages/1/template",
+        message: "The prompt does not say how many folds to mark.",
+        change: "Say how many folds, or where to read it.",
+      },
+      {
+        ...FINDING,
+        severity: "note",
+        pointer: "/workflows/0/stages/0/acceptance_checks",
+        message: "The check could name the unit of the size.",
+        change: "Write the size in centimetres.",
+      },
+    ],
+    fixed: [],
+  },
+};
+
+/** No agent could review it. */
+export const unreviewed = {
+  found: {
+    agent: null,
+    name: null,
+    model: null,
+    personal: false,
+    why: "Claude Code: it ended with an error",
+    details: ["error: a made-up complaint of the agent"],
+    files: [],
+    findings: [],
+    fixed: [],
+  },
+};
+
+/** Neither agent is ready. */
+export const nobody = {
+  reviewers: [
+    {
+      id: "claude",
+      name: "Claude Code",
+      why: "It is not installed.",
+      chosen: false,
+      personal: false,
+    },
+    { id: "codex", name: "Codex", why: "It is not signed in.", chosen: false, personal: false },
+  ],
+};

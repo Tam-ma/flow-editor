@@ -10,6 +10,20 @@ import {
   seed,
   setNext,
 } from "./flows.ts";
+import {
+  act,
+  deployFailed,
+  deploying,
+  desktopDeployed,
+  findings,
+  live,
+  liveUnknown,
+  nobody,
+  openDraftPack,
+  openTidyWithEngine,
+  refused,
+  unreviewed,
+} from "./publishing.ts";
 import { onlyThere, openSheet, openTidy, versionsPage } from "./versions.ts";
 
 /**
@@ -130,6 +144,51 @@ async function compareTidy(page: Page) {
   await page.getByRole("button", { name: "What changed in 2.0.0" }).click();
   await expect(page.getByTestId("verdict")).toContainText("major");
 }
+
+/** The publish dialog of the made-up pack's draft, with the publisher changed as asked. */
+async function publishing(page: Page, change: object = {}) {
+  await openDraftPack(page);
+  await act(page, change);
+  await page.getByTestId("publish-open").click();
+  await expect(page.getByTestId("publish")).toBeVisible();
+}
+
+const publishState = (page: Page, state: string) =>
+  expect(page.getByTestId("publish")).toHaveAttribute("data-state", state);
+
+/** Checked and reviewed, and asked yes or no. */
+async function asked(page: Page, change: object = {}) {
+  await publishing(page, change);
+  await page.getByTestId("publish-check").click();
+  await publishState(page, "confirm");
+}
+
+/** Said yes to, and on its way: each merge stage in turn, the last one stays. */
+async function sent(page: Page, stages: object[], github?: object) {
+  await asked(page, { stages });
+  await page.getByTestId("publish-yes").click();
+  await publishState(page, "opened");
+  if (!github) return;
+  // What GitHub says once it is merged: asked again, as the button does.
+  await act(page, github);
+  const again = page.getByRole("button", { name: "Look again" });
+  await expect(again).toBeEnabled();
+  await again.click();
+}
+
+/** One step of the publish, held there. */
+async function atStep(page: Page, step: string, said: string) {
+  await publishing(page, { pauseMs: 600_000, before: [{ state: "working", step, said }] });
+  await page.getByTestId("publish-check").click();
+  await expect(page.getByTestId("working")).toBeVisible();
+}
+
+const WAITING = { stage: "waiting", why: null, blocked: false, checks: [] };
+const MERGED = { stage: "merged", merged: "c".repeat(40) };
+
+/** What becomes of a version once it is published: in use, or not read by its product yet. */
+const reach = (page: Page, is: string) =>
+  expect(page.getByTestId("reach")).toHaveAttribute("data-is", is);
 
 export const SCENES: Scene[] = [
   {
@@ -825,6 +884,170 @@ export const SCENES: Scene[] = [
     go: async (page) => {
       await openTidy(page);
       await versionsPage(page, "releases");
+    },
+  },
+  {
+    name: "publish-draft",
+    says: "Publish: what changed in plain words, and the coding agent that reviews it.",
+    go: async (page) => {
+      await publishing(page);
+      await expect(page.getByTestId("publish-check")).toBeEnabled();
+    },
+  },
+  {
+    name: "publish-on-hold",
+    says: "Publish: the folder is on hold, and why.",
+    go: async (page) => {
+      const why = "Publishing Lite flows is on hold for now: this is a made-up reason.";
+      await publishing(page, { holds: [{ folder: "lite", why }] });
+      await expect(page.getByTestId("held")).toBeVisible();
+    },
+  },
+  {
+    name: "publish-callers",
+    says: "Publish: the callers a new major version leaves behind, and a new version of one made to go along.",
+    go: async (page) => {
+      await openTidyWithEngine(page);
+      await page.getByTestId("publish-open").click();
+      await page.getByTestId("publish-caller-sample.digest").getByRole("button").click();
+      await expect(page.getByTestId("publish-also-sample.digest")).toBeChecked();
+      await page.getByTestId("publish-behind").scrollIntoViewIfNeeded();
+    },
+  },
+  {
+    name: "publish-unfinished",
+    says: "Publish: sent to GitHub and left without a pull request; take it back, or finish it.",
+    go: async (page) => {
+      await asked(page, { leaves: true });
+      await page.getByTestId("publish-yes").click();
+      await expect(page.getByTestId("unfinished")).toBeVisible();
+    },
+  },
+  {
+    name: "publish-no-agent",
+    says: "Publish: no coding agent is ready to review, and why each one is not.",
+    go: async (page) => {
+      await publishing(page, nobody);
+      await expect(page.getByTestId("no-agent")).toBeVisible();
+    },
+  },
+  {
+    name: "publish-checking",
+    says: "Publish: the flows repository's checks at work.",
+    go: (page) => atStep(page, "check", "+ tools/check.py --json"),
+  },
+  {
+    name: "publish-reviewing",
+    says: "Publish: the coding agent reads what changed.",
+    go: (page) => atStep(page, "review", "+ claude --print"),
+  },
+  {
+    name: "publish-refused",
+    says: "Publish: the checks found a problem, shown under its file.",
+    go: async (page) => {
+      await publishing(page, refused);
+      await page.getByTestId("publish-check").click();
+      await expect(page.getByTestId("publish-failed")).toBeVisible();
+    },
+  },
+  {
+    name: "publish-clean",
+    says: "Publish: the review found nothing to fix; one yes sends it, and it is published by itself.",
+    go: (page) => asked(page),
+  },
+  {
+    name: "publish-findings",
+    says: "Publish: what the review found, at its step; the one button leads to it.",
+    go: async (page) => {
+      await asked(page, findings);
+      await expect(page.getByTestId("publish-fix")).toBeVisible();
+    },
+  },
+  {
+    name: "publish-anyway",
+    says: "Publish: out as it is, with a reason for what must be fixed.",
+    go: async (page) => {
+      await asked(page, findings);
+      await page.getByTestId("publish-anyway").click();
+      await page.getByTestId("finding-reason").fill("The owner asked for it as it is.");
+    },
+  },
+  {
+    name: "publish-unreviewed",
+    says: "Publish: nobody could review it; the agent's own words are under Details.",
+    go: async (page) => {
+      await asked(page, unreviewed);
+      await page.getByText("Details").click();
+      await expect(page.getByTestId("review-details")).toBeVisible();
+    },
+  },
+  {
+    name: "publish-waiting",
+    says: "Publish: on GitHub, waiting for the checks there; it goes on by itself.",
+    go: async (page) => {
+      await sent(page, [WAITING]);
+      await expect(page.getByTestId("merging")).toBeVisible();
+    },
+  },
+  {
+    name: "publish-held",
+    says: "Publish: GitHub holds it for somebody there; the one button opens it.",
+    go: async (page) => {
+      const why = "a review is required on GitHub";
+      await sent(page, [{ ...WAITING, blocked: true, why }]);
+      await expect(page.getByTestId("merge-held")).toBeVisible();
+    },
+  },
+  {
+    name: "publish-stopped",
+    says: "Publish: stopped, with why, and the one button that goes on.",
+    go: async (page) => {
+      await sent(page, [{ stage: "stopped", why: "you stopped it", again: true }]);
+      await expect(page.getByTestId("stopped")).toBeVisible();
+    },
+  },
+  {
+    name: "publish-deploying",
+    says: "Published, and being deployed now.",
+    go: async (page) => {
+      await sent(page, [MERGED], deploying);
+      await reach(page, "going");
+    },
+  },
+  {
+    name: "publish-deploy-failed",
+    says: "Published, and its deploy failed: why, and the one button to the run.",
+    go: async (page) => {
+      await sent(page, [MERGED], deployFailed);
+      await reach(page, "failed");
+    },
+  },
+  {
+    name: "publish-live",
+    says: "Published, and live: Lite reads it, and the deploy that waits for the gateway ended well.",
+    go: async (page) => {
+      await sent(page, [MERGED], live);
+      await reach(page, "live");
+    },
+  },
+  {
+    name: "publish-not-used",
+    says: "Published, and the Desktop app doesn't use it yet: neither an error nor a wait.",
+    go: async (page) => {
+      await page.goto("/?seed=versions");
+      await act(page, desktopDeployed);
+      await page.getByTestId("flow-sample.digest").click();
+      await expect(page.getByTestId("flow-id")).toHaveText("sample.digest");
+      await page.getByTestId("publish-open").click();
+      await reach(page, "published");
+    },
+  },
+  {
+    name: "publish-use-unknown",
+    says: "Published, and nobody can tell yet whether the product uses it.",
+    go: async (page) => {
+      await sent(page, [MERGED], liveUnknown);
+      await reach(page, "published-unknown");
     },
   },
 ];

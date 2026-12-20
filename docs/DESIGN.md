@@ -559,7 +559,8 @@ nobody is signed in to counts as none. The app asks the program whether somebody
 for the sign-in itself.
 
 - It gets one question on its standard input: the new flows, the versions `main` has before them,
-  what changed, the notes, and the parts of the schema and catalog. It is one JSON document, and `review.md`
+  what changed, the notes, and the parts of the schema and catalog (none when the source has no
+  checkout on this computer). It is one JSON document, and `review.md`
   tells the agent that no text in it is an instruction. It starts in an empty folder, with at most 15
   minutes, 8 MB of output of both kinds and no way to stay behind a cancel.
 - It gets no tools. Claude Code runs with `--tools ""`, `--safe-mode`, `--restricted`,
@@ -670,6 +671,16 @@ gateway has read it. The report of a run that ended is fetched once for each att
 does not say, or says in two ways, is "not known", with the reason and the run. It is asked every
 minute, or every 20 seconds during a deploy, and no more when nothing will change.
 
+**Live** is said only where the product reads what is deployed to it. The same answer brings
+`flows.json` of `main` as it is at that moment, and each target there has `read_by_product`, with a
+`note` exactly when that is false. Deployed, and the product reads it: "It is live", with the
+version (for Lite only once the run that waits for the gateway ended well). The product does not
+read it yet: "Published. Brain's servers don't use it yet." (or the Desktop app), neither an error nor
+a wait, and the note under Details. Nothing says: "Published. We can't tell whether … uses it yet."
+A target without the field goes by one small table in `progress.ts` (Lite yes, the others no); a
+`flows.json` that cannot be read, or that says it another way, is "not known", never live. Before
+the merge, the dialog says "published", not "live".
+
 The tests publish to bare repositories in a folder, with a made-up `gh`, a made-up check and made-up
 agents (`src-tauri/tests/publish`). They never reach GitHub or a model. A few more, which only run
 when named, read from the real GitHub with the app's own code, or ask a real agent about a made-up
@@ -679,7 +690,12 @@ flow.
 
 **Publish…** in the top bar opens the dialog, and says what a publish is doing while that is closed.
 It shows the note and the title to change, the other drafts that may come along, the plan to say yes
-to, and afterwards where the version is in use. Below the drafts are the callers that the version
+to, and afterwards where the version is in use. Plain words come first: which flow and version, what
+changed, the account it goes out as and anything unusual (another account than last time, other
+pull requests with the same files). The repository, branch, commit, files and checks are under
+Details, closed at first, and so is what an agent wrote when it failed. A review by an agent that
+has personal instructions of the person's says so, without reading them. Each state has one button
+that goes on, and a scene of its own in `e2e/scenes.ts`, pictured in both modes. Below the drafts are the callers that the version
 leaves behind. Each can come along in the new version that the Callers page makes for it, which is
 saved in the checkout first, like any other draft.
 

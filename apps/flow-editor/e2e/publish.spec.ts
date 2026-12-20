@@ -16,9 +16,12 @@ test("a pack is published: checked, shown, confirmed, and then followed", async 
   await page.getByTestId("publish-check").click();
   await expect(page.getByTestId("plan")).toContainText("flow/lite-sample-pack-1.1.1");
   await expect(page.getByTestId("plan")).toContainText("lite/sample-pack@1.1.1: slower folds");
+  await expect(page.getByTestId("plan")).toBeHidden();
+  await expect(page.getByTestId("sends")).toContainText("published by itself");
   await page.getByTestId("publish-yes").click();
-  await expect(page.getByTestId("opened")).toContainText("#7");
-  await expect(page.getByTestId("where-sample-pack-staging")).toContainText("not merged yet");
+  await expect(page.getByTestId("merging")).toContainText("waits for the checks");
+  await dialog(page).getByText("Details").click();
+  await expect(page.getByTestId("merge-details")).toContainText("#7");
   await dialog(page).getByRole("button", { name: "Close" }).click();
   await expect(dialog(page)).toHaveCount(0);
   await expect(page.getByTestId("publish-open")).toBeFocused();
