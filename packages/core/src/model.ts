@@ -174,17 +174,34 @@ export interface Floor {
   note?: string;
 }
 
-export interface CatalogAction {
+/** What a catalog says of every action, whether a flow can call it or not. */
+export interface ActionFacts {
   id: string;
   title: string;
   /** The level from the decide matrix (0 = never asks); left out by a source that has none. */
   level?: number;
   /** Whether it changes things; left out when the source does not say. */
   mutating?: boolean;
+  /** What it does, in plain words. */
+  description?: string;
+  group?: { id: string; title: string };
+}
+
+/** An action the product has and no flow can call. Its inputs and outcomes are not known. */
+export interface OtherAction extends ActionFacts {
+  callable: false;
+  not_callable_reason?: string;
+}
+
+/** An action a step can run. */
+export interface CatalogAction extends ActionFacts {
+  /** The action whose approval level it uses, where that has an id of its own. */
+  matrix_action?: string;
   /** JSON Schema of the parameters the action takes. */
   inputs: Record<string, unknown>;
   /** Outcomes a step running this action can end with. */
   outcomes: string[];
+  outcome_descriptions?: Record<string, string>;
   floors: Floor[];
   /** Roles allowed to run it; empty means any. */
   roles?: string[];
@@ -195,7 +212,12 @@ export interface ActionCatalog {
   /** Where the catalog came from: a stub kept here, or the file the source repo exports. */
   origin: "stub" | "exported";
   version: string;
+  /** The actions a step can run, and no others. */
   actions: CatalogAction[];
+  /** The other actions the product has, when the catalog lists them. */
+  notCallable?: OtherAction[];
+  /** The approval levels that have a name; a level between two of them has none. */
+  levels?: { level: number; title: string; description?: string }[];
   /** Ceilings on flow-level limits and loop bounds. */
   flowFloors: Floor[];
   /**

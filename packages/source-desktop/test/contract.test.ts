@@ -95,6 +95,29 @@ describe("a checkout with contract files", () => {
   });
 });
 
+describe("a catalog that lists all Desktop can do", () => {
+  it("is used, and a step may only run what a flow can call", () => {
+    const cat = JSON.parse(catalog);
+    const {
+      inputs: _,
+      outcomes: __,
+      floors: ___,
+      ...report
+    } = cat.actions.find((a: { id: string }) => a.id === "repos.report");
+    cat.actions = cat.actions
+      .filter((a: { id: string }) => a.id !== "repos.report")
+      .map((a: object) => ({ ...a, callable: true, matrix_action: "sample.id" }));
+    cat.actions.unshift({ ...report, callable: false });
+    cat.levels = [{ level: 0, title: "Never asks", description: "Runs without asking." }];
+    const c = desktopContract(files({ [CATALOG]: JSON.stringify(cat) }));
+    expect(c.errors).toEqual([]);
+    expect(c.catalog.actions.map((a) => a.id)).not.toContain("repos.report");
+    expect(issues(c).map((i) => i.message)).toContainEqual(
+      expect.stringContaining("repos.report, which a flow cannot call"),
+    );
+  });
+});
+
 describe("Desktop's own ceilings", () => {
   const withMax = (max: number) => {
     const c = JSON.parse(catalog);
@@ -108,6 +131,18 @@ describe("Desktop's own ceilings", () => {
     expect(c.errors).toEqual([]);
     expect(issues(c, depth(5))).toEqual([]);
     expect(issues(c, depth(6)).map((i) => i.code)).toEqual(["loosened-floor"]);
+  });
+
+  it("have no value that is free of them", () => {
+    for (const free of [{ unset: { below: 10 } }, { zero: "unbounded" }]) {
+      const c = JSON.parse(catalog);
+      Object.assign(c.actions[0].floors[0], free);
+      const read = desktopContract(files({ [CATALOG]: JSON.stringify(c) }));
+      expect(read.errors.map((e) => e.message)).toEqual([
+        "max_depth of action repos.find has values its ceiling does not hold for, looser than the 6 Desktop's code keeps",
+      ]);
+      expect(issues(read, depth(9)).map((i) => i.code)).toEqual(["contract", "loosened-floor"]);
+    }
   });
 
   it("hold when the catalog is refused", () => {
