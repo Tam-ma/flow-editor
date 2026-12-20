@@ -586,7 +586,13 @@ choice is `mode` in the app's settings (`light`, `dark`, `system`; `system` when
   each route has its word or its line besides. `colors.test.ts` checks the pairs of variables, and
   `e2e/seen.spec.ts` measures every screen, dialog and state as drawn (`e2e/scenes.ts`), in both
   modes, with the focus and with the pointer on everything. A new screen or state gets a scene
-  there, and with it its pictures (`pnpm screenshots modes`).
+  there, and with it its pictures (`pnpm screenshots modes`). How much is measured in each scene has
+  a least (`e2e/seen.least.json`): a scene without one fails, and says the line to add. A new kind
+  of thing to measure gets a planted fault in `e2e/seen.check.spec.ts`.
+- **Contrast themes of Windows** (forced colours) take fills and shadows away. What is picked has
+  the system's colours for it, boxes to tick are the system's own, and the graph, its key and the
+  dots keep their colours, which are what they mean (the end of `styles.css`). A new state that only
+  a fill or a shadow tells gets its place there and in `e2e/forced.spec.ts`.
 - **No flash.** The app makes its window itself (`src-tauri/src/window.rs`): in the mode chosen,
   with its background, and hidden until the page is drawn. `public/mode.js` sets `data-theme` before
   anything else of the page runs.
