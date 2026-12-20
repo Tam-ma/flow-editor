@@ -156,8 +156,17 @@ stand for, as after a change of `flows.json`. So it can never land in another ch
 
 **A save is written aside.** The text goes to a file in `.flow-editor` at the checkout's root, and is
 then moved into place: a crash in between leaves no half file, and nothing at all in a source's
-folder. `.flow-editor` ignores itself in git, is on the checkout's own disk, and can be no source's
-folder, because none starts with a dot. It can be deleted at any time.
+folder. `.flow-editor` is on the checkout's own disk, and can be no source's folder, because none
+starts with a dot. It can be deleted at any time.
+
+- Every save makes sure that its `.gitignore` ignores everything in it, whatever was there, and
+  fails when that cannot be.
+- It is for this user alone, and so is a draft in it. The file in place keeps the mode of the one it
+  replaces; a new one has the usual mode.
+- A new file is moved in with a rename that never replaces one, or with a hard link on a disk that
+  has no such rename. With neither, the save is refused. Nothing is written in place.
+- A draft has a random name, and no file that this save did not make is deleted. What a crash leaves
+  stays until somebody deletes it.
 
 **Open drafts** are kept per version, also several of one flow: each is listed under its flow until
 it is saved, and a save never takes the version of another open one.
@@ -394,11 +403,13 @@ pack. These flags are Lite-only, or mean something else for it:
 
 - `--flows <folder>`: the folder of packs in a flows checkout. It need not be given for a file in
   such a checkout: its `flows.json` names the folder. The packs named are checked together with the
-  rest of the folder, and only they are reported; with none named, all are. A pack in the wrong
-  place, and anything else that must not be there, is an error.
+  rest of the folder, and only they are reported; with none named, all are. Each one named must be
+  in the folder. A pack in the wrong place, and anything else that must not be there, is an error.
+  `flows.json` and the way to the folder have the app's rules (`packages/core/fixtures/flows-layouts.json`).
   - `--base` is then a revision of the flows repository, and the published packs are the folder's.
-  - When `<rev>` has no packs in the folder, these are the first. But when it has one of them in
-    another folder, this one was renamed, and the command is refused.
+  - When `<rev>` has no Lite packs, these are the first. The `flows.json` at `<rev>` says where its
+    packs are. When that is another folder and it has any pack, the command is refused, whatever
+    the packs are called: their history would be lost.
 - `--base <rev>`: what git has at `<rev>` is published.
   - A published version must be unchanged. The documents are compared, not the bytes, so a
     checkout with CRLF line endings is no change. Its version rules are not checked again.
@@ -413,13 +424,15 @@ pack. These flags are Lite-only, or mean something else for it:
   runs tamma-brain's own `tamma-brain-flows validate`, `versions --base <rev>` and, where there
   are release manifests, `release --check` (`cargo run`), and puts their findings in the report next to the editor's own.
   - For packs in a flows checkout, it gives only the contract and the tool: `validate --packs` and
-    `versions --packs --base <rev>`, with `--first` when `<rev>` has no packs there. There is no
+    `versions --packs --base <rev>`, with `--first` when `<rev>` has no Lite packs. There is no
     `release --check`, which is about tamma-brain's own build.
   - For tamma-brain's own folder, `validate` runs over the whole checkout, because only then does
     it check the bundles. Files outside the checkout's packs are checked by name as well.
   - A run counts only with exit code 0, or exit code 1 and at least one finding. Any other exit
-    code, and a report that is missing, malformed or leaves out a file, is an error
-    (`did not run`).
+    code, and a report that is missing, malformed or leaves out a file, also one that was not
+    named, is an error (`did not run`).
+  - A text that is not JSON is reported by its kind and place, and never quoted: a report may end
+    up in a public log.
 - `--flows-bin <path>`: with `--checkout`, runs a built `tamma-brain-flows` instead of `cargo run`.
 
 `--source brain` takes flow files, or the whole flows folder. Its flags are `--flows <folder>`,

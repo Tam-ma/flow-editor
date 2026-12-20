@@ -149,6 +149,45 @@ fn refuses_a_flows_json_that_is_not_a_layout() {
     }
 }
 
+/// The CLI has the same cases: a layout one of them takes, the other takes too.
+#[test]
+fn reads_a_layout_as_the_command_line_does() {
+    let file = [
+        "..",
+        "..",
+        "..",
+        "packages",
+        "core",
+        "fixtures",
+        "flows-layouts.json",
+    ]
+    .iter()
+    .fold(PathBuf::from(env!("CARGO_MANIFEST_DIR")), |p, s| p.join(s));
+    let shared: Value = serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap();
+    for case in shared["cases"].as_array().unwrap() {
+        let t = TempDir::new();
+        let read = Layout::open(&flows_checkout(&t, &case["json"]));
+        let Some(folders) = case["folders"].as_object() else {
+            assert!(read.is_err(), "{}", case["name"]);
+            continue;
+        };
+        let read = read.unwrap_or_else(|e| panic!("{}: {e}", case["name"]));
+        let named: serde_json::Map<_, _> = read
+            .folders()
+            .map(|(name, path)| {
+                let parts: Vec<_> = path.iter().map(|s| s.to_str().unwrap()).collect();
+                (name.to_owned(), json!(parts.join("/")))
+            })
+            .collect();
+        assert_eq!(&named, folders, "{}", case["name"]);
+    }
+    for path in shared["refused_paths"].as_array().unwrap() {
+        let t = TempDir::new();
+        let l = json!({ "layout_version": 1, "sources": { "lite": { "path": path } } });
+        assert!(Layout::open(&flows_checkout(&t, &l)).is_err(), "{path}");
+    }
+}
+
 #[test]
 fn refuses_folders_that_leave_the_checkout() {
     for path in [
@@ -700,8 +739,14 @@ fn names_what_should_not_be_in_the_folder_of_lites_packs() {
     let root = flows_checkout(&t, &layout());
     for name in [
         "lite/sample-pack/1.0.0.json",
-        "lite/sample-pack/.DS_Store",
+        "lite/sample-pack/.hidden",
         "lite/sample-pack/next.json",
+        // Finder and Explorer make these, and nobody can keep them away.
+        "lite/sample-pack/.DS_Store",
+        "lite/sample-pack/._1.0.0.json",
+        "lite/sample-pack/Thumbs.db",
+        "lite/sample-pack/Desktop.ini",
+        "lite/other-pack/thumbs.db/1.0.0.json",
         "lite/sample-pack/old/1.0.0.json",
         "lite/Other/1.0.0.json",
         "lite/loose.JSON",
@@ -732,7 +777,8 @@ fn names_what_should_not_be_in_the_folder_of_lites_packs() {
             "lite/Other",
             "lite/a-link",
             "lite/loose.JSON",
-            "lite/sample-pack/.DS_Store",
+            "lite/other-pack/thumbs.db",
+            "lite/sample-pack/.hidden",
             "lite/sample-pack/inner",
             "lite/sample-pack/next.json",
             "lite/sample-pack/old",
