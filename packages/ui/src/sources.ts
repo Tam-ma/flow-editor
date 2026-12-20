@@ -1,5 +1,10 @@
 import type { ActionCatalog, ContractFile, SourceAdapter, SourceId } from "@flow-editor/core";
-import { brainAdapter, pinnedCatalog as brainCatalog } from "@flow-editor/source-brain";
+import {
+  BRAIN_CONTRACT_FILES,
+  brainCheckoutContract,
+  createBrainAdapter,
+  flowTag,
+} from "@flow-editor/source-brain";
 import { DESKTOP_CONTRACT_FILES, desktopContract } from "@flow-editor/source-desktop";
 import { LITE_CONTRACT_FILES, liteAdapter, liteCheckoutContract } from "@flow-editor/source-lite";
 
@@ -111,10 +116,14 @@ export const SOURCES: readonly SourceDef[] = [
     repo: "Tam-ma/tamma",
     available: false,
     words: { file: "flow" },
-    contractFiles: [],
-    // Its flows are not opened yet, but they are read for the flows they call.
-    contract: () => ({ adapter: () => brainAdapter, catalog: brainCatalog, errors: [] }),
-    head,
+    contractFiles: BRAIN_CONTRACT_FILES,
+    // Its flows are not opened in the window yet, but they are read for the flows they call.
+    contract(files) {
+      const contract = brainCheckoutContract(files);
+      const adapter = createBrainAdapter(contract.catalog, contract.errors);
+      return { adapter: () => adapter, ...contract };
+    },
+    head: (doc) => ({ ...flowTag(doc), title: str(obj(doc)?.name) }),
     callsFlows: true,
   },
 ];

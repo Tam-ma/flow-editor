@@ -151,6 +151,7 @@ fn marker(source: &str) -> Option<[&'static str; 2]> {
     match source {
         "desktop" => Some(["crates", "tamma-workflows"]),
         "lite" => Some(["crates", "tamma-brain-core"]),
+        "brain" => Some(["apps", "tamma-elsa"]),
         _ => None,
     }
 }
@@ -161,7 +162,7 @@ pub fn open_checkout(source: &str, folder: &Path) -> Result<PathBuf, HostError> 
     let Some(marker) = marker(source) else {
         return Err(HostError::new(
             ErrorKind::NotACheckout,
-            format!("the {source} source cannot be opened yet"),
+            format!("{source} is no source"),
         ));
     };
     let root = fs::canonicalize(folder).map_err(|_| {
@@ -317,9 +318,13 @@ fn contract_files(source: &str, root: &Path) -> Result<Vec<(String, PathBuf)>, H
             );
             Ok(files)
         }
+        "brain" => Ok(vec![
+            at("apps/tamma-elsa/flows/brain/schema/brain-flow.schema.json"),
+            at("apps/tamma-elsa/flows/brain/catalog/activity-catalog.json"),
+        ]),
         _ => Err(HostError::new(
             ErrorKind::NotACheckout,
-            format!("the {source} source has no contract files yet"),
+            format!("{source} is no source"),
         )),
     }
 }
@@ -781,6 +786,7 @@ mod tests {
         let t = TempDir::new();
         let list = place("desktop", &t.0).unwrap().list().unwrap();
         assert!(list.flows.is_empty());
+        // Brain never had a folder in its product's checkout.
         assert!(place("brain", &t.0).is_err());
     }
 
@@ -805,8 +811,17 @@ mod tests {
         assert_eq!(e.kind, ErrorKind::NotACheckout);
         let e = open_checkout("desktop", &t.0.join("nowhere")).unwrap_err();
         assert_eq!(e.kind, ErrorKind::NotACheckout);
+        let e = open_checkout("brain", &root).unwrap_err();
+        assert_eq!(e.kind, ErrorKind::NotACheckout);
+        assert!(e.message.contains("apps/tamma-elsa"), "{e}");
+        let tamma = t.0.join("tamma");
+        fs::create_dir_all(tamma.join("apps").join("tamma-elsa")).unwrap();
         assert_eq!(
-            open_checkout("brain", &root).unwrap_err().kind,
+            open_checkout("brain", &tamma).unwrap(),
+            fs::canonicalize(&tamma).unwrap()
+        );
+        assert_eq!(
+            open_checkout("other", &tamma).unwrap_err().kind,
             ErrorKind::NotACheckout
         );
     }
@@ -984,8 +999,31 @@ mod tests {
             }
         );
         assert_eq!(
-            read_contract("brain", &root).unwrap_err().kind,
+            read_contract("other", &root).unwrap_err().kind,
             ErrorKind::NotACheckout
+        );
+    }
+
+    #[test]
+    fn reads_brains_schema_and_catalog() {
+        let t = TempDir::new();
+        let root = fs::canonicalize(&t.0).unwrap();
+        let names = [
+            "apps/tamma-elsa/flows/brain/schema/brain-flow.schema.json",
+            "apps/tamma-elsa/flows/brain/catalog/activity-catalog.json",
+        ];
+        assert_eq!(read_contract("brain", &root).unwrap(), names.map(missing));
+        for name in names {
+            put(&name.split('/').fold(root.clone(), |p, s| p.join(s)), name);
+        }
+        // Nothing else of the checkout is read.
+        put(&root.join("apps/tamma-elsa/flows/brain/other.json"), "{}");
+        assert_eq!(
+            read_contract("brain", &root).unwrap(),
+            names.map(|name| ContractFile::Present {
+                name: name.into(),
+                text: name.into()
+            })
         );
     }
 

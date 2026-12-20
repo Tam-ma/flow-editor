@@ -39,9 +39,10 @@ const contractPath = (source: SourceId, name: string) =>
 const LITE_RELEASES = "deploy/lite/releases/";
 
 /** The folder under a checkout that makes it one, per source. */
-const MARKER: Partial<Record<SourceId, string>> = {
+const MARKER: Record<SourceId, string> = {
   desktop: "crates/tamma-workflows",
   lite: "crates/tamma-brain-core",
+  brain: "apps/tamma-elsa",
 };
 
 /** Files of Desktop's old folder that are not definitions. */
@@ -190,7 +191,6 @@ export class MemoryHost implements Host {
   private checked(source: SourceId, folder: string): string {
     const marker = MARKER[source];
     const root = trimSlashes(folder);
-    if (!marker) throw new HostError("not-a-checkout", `the ${source} source cannot be opened yet`);
     const prefix = `${root}/${marker}/`;
     if (![...this.files.keys()].some((p) => p.startsWith(prefix))) {
       throw new HostError(
