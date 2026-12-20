@@ -646,6 +646,12 @@ mod tests {
             pin.commit
         );
         assert_eq!(pin.release, format!("flow-runner-{}", &pin.commit[..7]));
+        // The Node the installers bring with it, which the runner's wrangler starts on.
+        assert!(
+            version(&pin.node.version).is_some_and(|(major, minor, _)| (major, minor) >= NODE),
+            "{}",
+            pin.node.version
+        );
     }
 
     #[test]
@@ -1019,14 +1025,18 @@ mod tests {
         program
     }
 
-    /// What an installer puts in place: the program beside the editor's, and the Worker and COMMIT
-    /// in the editor's resources. Both folders.
+    /// What an installer puts in place: the program beside the editor's, and the Worker, COMMIT and
+    /// Node (with npm's npx-cli.js) in the editor's resources. Both folders.
     #[cfg(unix)]
     fn put_bundle(dir: &Path, commit: &str) -> (PathBuf, PathBuf) {
         let (programs, resources) = (dir.join("MacOS"), dir.join("Resources/lite-runner"));
         put_program(&programs.join(PROGRAM), "exit 0");
         put_worker(&resources.join("lite-worker"));
         fs::write(resources.join("COMMIT"), format!("{commit}\n")).unwrap();
+        let node = put_node(&resources.join("node"), &pin().node.version);
+        let npm = node.join(NPX_CLI);
+        fs::create_dir_all(npm.parent().unwrap()).unwrap();
+        fs::write(npm, "").unwrap();
         (programs, resources)
     }
 
@@ -1040,20 +1050,43 @@ mod tests {
         }
     }
 
+    /// Where the runner that is missing was to come from.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    fn whence(found: &Result<Found, Status>) -> Option<Origin> {
+        match found {
+            Err(Status::Missing { from, .. }) => *from,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// What the page says when the editor's own runner cannot be used: only that, why, and that it
+    /// can be tried again. Nothing to build or install.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    fn not_available(found: Result<Found, Status>) -> Vec<String> {
+        assert_eq!(whence(&found), Some(Origin::Editor), "{found:?}");
+        let (why, needs, _) = missing(found);
+        assert_eq!(why, "This version's runner isn't available.");
+        for n in &needs {
+            assert!(n.commands.is_empty() && n.dir.is_none(), "{n:?}");
+        }
+        needs.into_iter().map(|n| n.what).collect()
+    }
+
     #[cfg(unix)]
     #[test]
     fn all_that_is_missing_is_said_at_once() {
         let dir = fs::canonicalize(scratch("lite-find")).unwrap();
         let (runner, co) = (Runner::default(), dir.join("co"));
         let no_checkout = || Err(HostError::new(ErrorKind::NotACheckout, "none"));
-        let (why, needs, _) = missing(runner.find_lite(no_checkout(), None, "linux", vec![]));
-        assert!(
-            why.contains("tamma-brain") && needs.is_empty(),
-            "{why} {needs:?}"
-        );
+        // No runner came with this build, and there is no developer folder.
+        let said = not_available(runner.find_lite(no_checkout(), None, "linux", vec![]));
+        assert_eq!(said, [] as [String; 0]);
 
+        // Only a developer folder is told what to build, and that it needs a Node of its own.
         fs::create_dir_all(&co).unwrap();
-        let (_, needs, _) = missing(runner.find_lite(Ok(co.clone()), None, "macos", vec![]));
+        let found = runner.find_lite(Ok(co.clone()), None, "macos", vec![]);
+        assert_eq!(whence(&found), Some(Origin::Checkout));
+        let (_, needs, _) = missing(found);
         let of: Vec<_> = needs
             .iter()
             .map(|n| n.what.split(',').next().unwrap())
@@ -1133,36 +1166,47 @@ mod tests {
     fn the_runner_that_came_with_the_editor_is_used_unless_one_was_picked() {
         let dir = fs::canonicalize(scratch("lite-bundle")).unwrap();
         let (programs, resources) = put_bundle(&dir, &pin().commit);
-        let node = put_node(&dir.join("node"), "22.12.0");
+        let system = put_node(&dir.join("node"), "22.12.0");
         let runner = Runner::default();
         runner.bundle_at(programs.clone(), resources.clone());
         let no_checkout = || Err(HostError::new(ErrorKind::NotACheckout, "none"));
-        let find = |co| runner.find_lite(co, None, "macos", vec![node.clone()]);
+        let find = |co, places| runner.find_lite(co, None, "macos", places);
 
-        // No checkout is needed, and the checkout's own comes after it.
+        // No checkout is needed, and the checkout's own comes after it. Nor is a Node of the
+        // computer's: the one that came with the editor is used, also when there is one.
         let co = dir.join("co");
         let built = put_checkout(&co, "exit 0");
-        for co in [no_checkout(), Ok(co.clone())] {
-            let found = find(co).unwrap();
+        let ours = resources.join("node");
+        for (co, places) in [(no_checkout(), vec![]), (Ok(co.clone()), vec![system.clone()])] {
+            let found = find(co, places).unwrap();
             assert_eq!(found.program, programs.join(PROGRAM));
             let place = found.lite.unwrap();
             assert_eq!(place.worker, resources.join("lite-worker"));
             assert_eq!(place.root, resources);
+            assert_eq!(place.node, ours);
+            assert_eq!(found.env, [("PATH".into(), path_with(&ours))]);
             let real = found.real.unwrap();
             assert_eq!(real.from, Origin::Editor);
             assert_eq!(real.version, format!("{}, engine 3", &pin().commit[..7]));
+            let node = real.uses.iter().find(|u| u.name == "Node").unwrap();
+            assert_eq!(node.path, text(&ours));
         }
 
-        // One the owner picked comes first, with its own checkout's Worker.
+        // One the owner picked comes first, with its own checkout's Worker and the computer's Node.
         runner.adopt(&json!({ "runners": { "lite": built } }));
-        let found = find(no_checkout()).unwrap();
+        let found = find(no_checkout(), vec![system.clone()]).unwrap();
+        assert_eq!(found.lite.as_ref().unwrap().node, system);
         assert_eq!((&found.program, found.lite.unwrap().root), (&built, co));
         assert_eq!(found.real.unwrap().from, Origin::Picked);
+        let found = find(no_checkout(), vec![]);
+        assert_eq!(whence(&found), Some(Origin::Picked));
+        let (_, needs, _) = missing(found);
+        assert!(needs[0].what.starts_with("Node 22.12"), "{needs:?}");
         // When it is no runner, forgetting it goes back to the editor's own.
         let alone = dir.join("alone").join(PROGRAM);
         put_script(&alone, "exit 0");
         runner.adopt(&json!({ "runners": { "lite": alone } }));
-        let gone = find(no_checkout());
+        let gone = find(no_checkout(), vec![system.clone()]);
         assert!(
             matches!(
                 &gone,
@@ -1180,17 +1224,16 @@ mod tests {
     #[test]
     fn a_runner_that_came_with_the_editor_and_is_not_whole_says_to_install_it_again() {
         let dir = fs::canonicalize(scratch("lite-bundle-broken")).unwrap();
-        let node = put_node(&dir.join("node"), "22.12.0");
+        let system = put_node(&dir.join("node"), "22.12.0");
         let no_checkout = || Err(HostError::new(ErrorKind::NotACheckout, "none"));
+        // The checkout is no developer folder of the runner's when the editor brought one.
+        let co = dir.join("co");
+        put_checkout(&co, "exit 0");
         let needs = |programs: &Path, resources: &Path| {
             let runner = Runner::default();
             runner.bundle_at(programs.into(), resources.into());
-            let found = runner.find_lite(no_checkout(), None, "macos", vec![node.clone()]);
-            missing(found)
-                .1
-                .into_iter()
-                .map(|n| n.what)
-                .collect::<Vec<_>>()
+            let found = runner.find_lite(Ok(co.clone()), None, "macos", vec![system.clone()]);
+            not_available(found)
         };
 
         let (programs, resources) = put_bundle(&dir.join("other"), &"f".repeat(40));
@@ -1208,11 +1251,29 @@ mod tests {
         assert!(said[0].contains("lite-worker"), "{said:?}");
         assert!(said[0].contains("Install the editor again"), "{said:?}");
 
-        // A build for development has none beside it, and asks for the checkout.
+        // Its Node, and the npx and npm beside it.
+        for (part, file) in [
+            ("no-node", NODE_FILE),
+            ("no-npx", NPX_FILE),
+            ("no-npm", NPX_CLI),
+        ] {
+            let (programs, resources) = put_bundle(&dir.join(part), &pin().commit);
+            fs::remove_file(resources.join("node").join(file)).unwrap();
+            let said = needs(&programs, &resources);
+            assert!(said[0].contains(&format!("node/{file}")), "{said:?}");
+            assert!(said[0].contains("Install the editor again"), "{said:?}");
+        }
+        let (programs, resources) = put_bundle(&dir.join("broken-node"), &pin().commit);
+        put_script(&resources.join("node").join(NODE_FILE), "exit 1");
+        let said = needs(&programs, &resources);
+        assert!(said[0].contains("does not start"), "{said:?}");
+        assert!(said[0].contains("Install the editor again"), "{said:?}");
+
+        // A build without it and with no developer folder: the same, with nothing more to say.
         let runner = Runner::default();
         runner.bundle_at(dir.join("nowhere"), dir.join("nowhere"));
-        let (why, _, _) = missing(runner.find_lite(no_checkout(), None, "macos", vec![]));
-        assert!(why.contains("tamma-brain"), "{why}");
+        let said = not_available(runner.find_lite(no_checkout(), None, "macos", vec![]));
+        assert_eq!(said, [] as [String; 0]);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1371,8 +1432,8 @@ exit 3"#,
     /// Windows, the PATH it has). Either a release's, unpacked as its archive is, which is how the
     /// editor brings it (CI takes the pinned one), or one built in a checkout:
     ///
-    /// FLOW_EDITOR_LITE_BUNDLE=<an unpacked release> [FLOW_EDITOR_LITE_NODE=<Node's folder>] cargo test --lib real_lite -- --ignored --nocapture
-    /// FLOW_EDITOR_LITE_CHECKOUT=<a built tamma-brain> [FLOW_EDITOR_LITE_TARGET=<where>] cargo test --lib real_lite -- --ignored --nocapture
+    /// FLOW_EDITOR_LITE_BUNDLE=<an unpacked release, with its Node> cargo test --lib real_lite -- --ignored --nocapture
+    /// FLOW_EDITOR_LITE_CHECKOUT=<a built tamma-brain> [FLOW_EDITOR_LITE_TARGET=<where>] [FLOW_EDITOR_LITE_NODE=<Node's folder>] cargo test --lib real_lite -- --ignored --nocapture
     #[cfg(any(target_os = "macos", windows))]
     #[test]
     #[ignore = "needs Lite's runner: a release of it, or a tamma-brain checkout with it built"]
@@ -1413,6 +1474,10 @@ exit 3"#,
                 .unwrap_or_else(|s| panic!("{s:?}"));
             let from = found.real.as_ref().unwrap().from;
             assert_eq!(from == Origin::Editor, bundle.is_some());
+            // The Node that came with it, and no other.
+            if let Some(b) = &bundle {
+                assert_eq!(found.lite.as_ref().unwrap().node, b.join("node"));
+            }
             let mut ask = request(ask);
             ask.workflow = Some("paper-plane".into());
             ask.definition = pack.into();

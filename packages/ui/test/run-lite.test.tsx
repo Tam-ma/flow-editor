@@ -72,9 +72,36 @@ describe("running a Lite flow", () => {
       "cargo install worker-build\n(cd worker && worker-build --release)",
     );
     expect(screen.getByTestId("pick-runner")).toBeTruthy();
+    expect(text("look-again")).toBe("Look again");
     // Nothing is run in its place.
     expect(screen.queryByTestId("run")).toBeNull();
     expect(screen.queryByTestId("simulated")).toBeNull();
+  });
+
+  it("says only that this version's runner isn't available when it is the editor's own, and tries again", async () => {
+    const host = await open({
+      state: "missing",
+      why: "This version's runner isn't available.",
+      from: "editor",
+      needs: [
+        {
+          what: "The Lite runner that came with the editor is not whole: /app/lite-runner/node/node is missing. Install the editor again.",
+        },
+      ],
+    });
+    const note = await screen.findByTestId("no-runner");
+    expect(note.textContent).toContain("This version's runner isn't available.");
+    expect(screen.getAllByTestId("runner-need")).toHaveLength(1);
+    // Nothing to build or install, and no program to pick in its place.
+    expect(note.querySelector("pre")).toBeNull();
+    expect(note.textContent).not.toContain("Build it in");
+    expect(screen.queryByTestId("pick-runner")).toBeNull();
+    expect(screen.queryByTestId("forget-runner")).toBeNull();
+    expect(text("look-again")).toBe("Try again");
+    if (!host.runner.lite) throw new Error("it is");
+    host.runner.lite.status = liteReady();
+    click("look-again");
+    expect((await screen.findByTestId("run-program")).textContent).toBe("Came with the editor");
   });
 
   it("is unavailable on another system, with the reason, and the flow can still be edited", async () => {
@@ -98,7 +125,10 @@ describe("running a Lite flow", () => {
     const program = screen.getByTestId("run-program");
     expect(program.title).toContain("tamma-brain-flows");
     expect(program.title).toContain("Worker: /");
-    expect(program.title).toContain("Node: /");
+    // The Node that came with the editor, beside its runner.
+    expect(program.title).toContain(
+      "Node: /Applications/Tamma Flow Editor.app/Contents/Resources/lite-runner/node",
+    );
   });
 
   it("names the runner that came with the editor, and another can still be chosen", async () => {

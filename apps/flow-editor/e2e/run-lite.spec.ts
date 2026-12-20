@@ -1,5 +1,13 @@
 import { expect, type Page, test } from "@playwright/test";
-import { asPaused, asSandbox, liteNeeds, liteRun, openLite, setNext } from "./flows.ts";
+import {
+  asPaused,
+  asSandbox,
+  liteNeeds,
+  liteNotAvailable,
+  liteRun,
+  openLite,
+  setNext,
+} from "./flows.ts";
 
 /** Lite's Run tab. The runs are played from what its real runner wrote for the made-up pack. */
 
@@ -41,7 +49,19 @@ test("a replay is compared with its recording", async ({ page }) => {
   await expect(page.getByTestId("diff-summary")).toContainText("difference");
 });
 
-test("what is missing is listed with its commands, and nothing is simulated", async ({ page }) => {
+test("the editor's own runner that is not whole offers only to try again", async ({ page }) => {
+  await openLite(page, { status: liteNotAvailable });
+  const note = page.getByTestId("no-runner");
+  await expect(note).toContainText("This version's runner isn't available.");
+  await expect(note.locator("pre")).toHaveCount(0);
+  await expect(page.getByTestId("pick-runner")).toHaveCount(0);
+  await expect(page.getByTestId("look-again")).toHaveText("Try again");
+  await expect(page.getByTestId("run")).toHaveCount(0);
+});
+
+test("what is missing in a developer folder is listed with its commands, and nothing is simulated", async ({
+  page,
+}) => {
   await openLite(page, { status: liteNeeds });
   await expect(page.getByTestId("runner-need")).toHaveCount(3);
   await expect(page.getByTestId("no-runner")).toContainText("worker-build --release");

@@ -243,22 +243,26 @@ export const liteRun = (name: string) =>
     "utf8",
   );
 
-/** What the runner that came with the editor lacks on a computer without Node. */
-export const liteNoNode: RunnerStatus = {
+/** The runner that came with the editor, when part of it is gone: only that, and to try again. */
+export const liteNotAvailable: RunnerStatus = {
   state: "missing",
-  why: "Lite's runner cannot start yet:",
+  why: "This version's runner isn't available.",
+  from: "editor",
   needs: [
     {
-      what: "Node 22.12 or newer, with npx, was not found. The runner starts its gateway with it.",
-      commands: ["brew install node"],
+      what: "The Lite runner that came with the editor is not whole: /Applications/Tamma Flow Editor.app/Contents/Resources/lite-runner/node/node is missing. Install the editor again.",
     },
   ],
 };
 
-/** What Lite's runner lacks in a build for development, where nothing of it is built yet. */
+/**
+ * What Lite's runner lacks in a developer folder, a tamma-brain checkout where nothing of it is
+ * built yet: only there are the commands that build it shown, and the Node of the computer used.
+ */
 export const liteNeeds: RunnerStatus = {
   state: "missing",
   why: "Lite's runner cannot start yet:",
+  from: "checkout",
   needs: [
     {
       what: "The runner, tamma-brain-flows, is not built.",

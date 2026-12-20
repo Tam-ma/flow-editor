@@ -1565,6 +1565,24 @@ pub(super) mod tests {
                 }
             })
         );
+        // The editor's own runner, which a person cannot build: the page only offers to try again.
+        let missing = Status::Missing {
+            why: "This version's runner isn't available.".into(),
+            issue: None,
+            picked: None,
+            instead: None,
+            from: Some(Origin::Editor),
+            needs: Some(vec![]),
+        };
+        assert_eq!(
+            serde_json::to_value(missing).unwrap(),
+            json!({
+                "state": "missing",
+                "why": "This version's runner isn't available.",
+                "from": "editor",
+                "needs": []
+            })
+        );
     }
 
     #[test]

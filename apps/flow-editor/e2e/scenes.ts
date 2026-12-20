@@ -8,7 +8,7 @@ import {
   crowded,
   keptRoute,
   liteNeeds,
-  liteNoNode,
+  liteNotAvailable,
   liteRun,
   long,
   nobodyKnows,
@@ -1165,16 +1165,16 @@ function LITE_SCENES(): Scene[] {
         },
       },
       {
-        name: "lite-run-no-node",
-        says: "On a computer without Node: the one thing the editor's runner still needs.",
+        name: "lite-run-not-available",
+        says: "When the runner that came with the editor is not whole: only that, and to try again.",
         go: async (page) => {
-          await openLite(page, { status: liteNoNode });
-          await expect(page.getByTestId("runner-need")).toHaveCount(1);
+          await openLite(page, { status: liteNotAvailable });
+          await expect(page.getByTestId("look-again")).toHaveText("Try again");
         },
       },
       {
         name: "lite-run-not-built",
-        says: "In a build for development, which brings no runner: what to build in tamma-brain.",
+        says: "With a developer folder, a tamma-brain checkout: what to build there, and its Node.",
         go: async (page) => {
           await openLite(page, { status: liteNeeds });
           await expect(page.getByTestId("runner-need")).toHaveCount(3);
