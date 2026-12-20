@@ -39,6 +39,16 @@ fn config_dir<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, HostError> {
     app.path().app_config_dir().map_err(io)
 }
 
+/// The page is drawn and its settings are loaded. Writes the file `FLOW_EDITOR_READY_FILE` names,
+/// when whoever started the app set it: the installer check in CI waits for that file.
+#[tauri::command]
+fn app_ready() -> Result<(), HostError> {
+    match std::env::var_os("FLOW_EDITOR_READY_FILE") {
+        Some(file) => std::fs::write(file, "ready\n").map_err(io),
+        None => Ok(()),
+    }
+}
+
 /// The settings, and each kept checkout that still is one becomes the source's root.
 #[tauri::command]
 fn load_settings<R: Runtime>(
@@ -219,6 +229,7 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
         .plugin(tauri_plugin_dialog::init())
         .manage(Checkouts::default())
         .invoke_handler(tauri::generate_handler![
+            app_ready,
             load_settings,
             check_checkout,
             set_checkout,
@@ -291,6 +302,7 @@ mod ipc_tests {
         let w = window();
         let dir = std::env::temp_dir().join(format!("flow-editor-ipc-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("crates").join("tamma-workflows")).unwrap();
+        assert_eq!(invoke(&w, "app_ready", json!({})), Ok(Value::Null));
         let root = invoke(
             &w,
             "check_checkout",

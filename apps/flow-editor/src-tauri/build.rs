@@ -1,6 +1,7 @@
 // The app's own commands, each allowed by a permission the capability lists: a command left out
 // of capabilities/default.json cannot be called from the page.
 const COMMANDS: &[&str] = &[
+    "app_ready",
     "load_settings",
     "check_checkout",
     "set_checkout",

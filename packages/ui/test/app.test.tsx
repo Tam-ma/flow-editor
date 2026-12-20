@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
 import { HostError } from "../src/host.ts";
 import { MemoryHost } from "../src/memoryHost.ts";
@@ -262,8 +262,18 @@ describe("host failures reach the owner", () => {
   it("shows settings that could not be loaded", async () => {
     const host = seeded();
     host.failNext.loadSettings = new HostError("io", "settings unreadable");
-    render(<App host={host} initialTab="json" />);
+    const onReady = vi.fn();
+    render(<App host={host} initialTab="json" onReady={onReady} />);
     await waitFor(() => expect(note()).toMatch(/settings unreadable/));
+    expect(onReady).not.toHaveBeenCalled();
+  });
+
+  it("says it is ready once, when the settings are loaded", async () => {
+    const onReady = vi.fn();
+    render(<App host={seeded()} initialTab="json" onReady={onReady} />);
+    expect(onReady).not.toHaveBeenCalled();
+    await screen.findByTestId("flow-project.repos.discover");
+    expect(onReady).toHaveBeenCalledTimes(1);
   });
 });
 

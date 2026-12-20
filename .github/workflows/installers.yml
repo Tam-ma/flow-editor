@@ -1,0 +1,110 @@
+name: installers
+
+# Unsigned installers for macOS and Windows, kept as downloadable artifacts of the run.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+    paths-ignore:
+      - docs/**
+      - "**.md"
+
+permissions:
+  contents: read
+
+concurrency:
+  # A newer push replaces a PR's build; every build of main finishes and keeps its installers.
+  group: installers-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: installer (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macos
+            os: macos-latest
+            targets: aarch64-apple-darwin,x86_64-apple-darwin
+            args: --target universal-apple-darwin --bundles dmg
+            files: apps/flow-editor/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          - name: windows
+            os: windows-latest
+            targets: x86_64-pc-windows-msvc
+            args: --target x86_64-pc-windows-msvc --bundles nsis
+            files: apps/flow-editor/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.targets }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/flow-editor/src-tauri
+      - run: pnpm install --frozen-lockfile
+      - name: build the installer
+        run: pnpm --filter @flow-editor/app tauri build ${{ matrix.args }} -- --locked
+
+      - name: install it and check its window loads (macOS)
+        if: runner.os == 'macOS'
+        env:
+          FILES: ${{ matrix.files }}
+        run: |
+          set -euo pipefail
+          dmgs=($FILES)
+          test "${#dmgs[@]}" -eq 1
+          mkdir "$RUNNER_TEMP/dmg"
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" "${dmgs[0]}"
+          app="$RUNNER_TEMP/Tamma Flow Editor.app"
+          cp -R "$RUNNER_TEMP/dmg/Tamma Flow Editor.app" "$app"
+          hdiutil detach "$RUNNER_TEMP/dmg"
+          codesign --verify --deep --strict "$app"
+          lipo "$app/Contents/MacOS/tamma-flow-editor" -verify_arch arm64 x86_64
+          export FLOW_EDITOR_READY_FILE="$RUNNER_TEMP/ready"
+          "$app/Contents/MacOS/tamma-flow-editor" &
+          pid=$!
+          for _ in $(seq 60); do
+            test -e "$FLOW_EDITOR_READY_FILE" && break
+            kill -0 "$pid"
+            sleep 1
+          done
+          test -e "$FLOW_EDITOR_READY_FILE"
+          kill "$pid"
+
+      - name: install it and check its window loads (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          FILES: ${{ matrix.files }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = @(Get-ChildItem $env:FILES)
+          if ($setup.Count -ne 1) { throw "expected one installer, found $($setup.Count)" }
+          $install = Start-Process $setup[0].FullName -ArgumentList '/S' -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "the installer exited with $($install.ExitCode)" }
+          $exe = Join-Path $env:LOCALAPPDATA 'Tamma Flow Editor\tamma-flow-editor.exe'
+          $env:FLOW_EDITOR_READY_FILE = Join-Path $env:RUNNER_TEMP 'ready'
+          $app = Start-Process $exe -PassThru
+          for ($i = 0; $i -lt 60 -and -not (Test-Path $env:FLOW_EDITOR_READY_FILE); $i++) {
+            if ($app.HasExited) { throw "the app exited with $($app.ExitCode)" }
+            Start-Sleep -Seconds 1
+          }
+          if (-not (Test-Path $env:FLOW_EDITOR_READY_FILE)) { throw 'the app window never finished loading' }
+          Stop-Process -Id $app.Id -Force
+
+      # Never from a fork: its run would offer an installer of code nobody here has read.
+      - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        with:
+          name: tamma-flow-editor-${{ matrix.name }}
+          path: ${{ matrix.files }}
+          if-no-files-found: error
+          retention-days: 90
