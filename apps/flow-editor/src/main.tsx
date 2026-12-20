@@ -15,8 +15,12 @@ if (inTauri()) {
   host = tauri;
   onReady = () => void tauri.ready().catch(console.error);
 } else {
-  const seeds = { versions: versionsHost, none: emptyHost, brain: brainHost };
-  const memory = (seeds[query.get("seed") as keyof typeof seeds] ?? seededHost)();
+  const seeds = new Map([
+    ["versions", versionsHost],
+    ["none", emptyHost],
+    ["brain", brainHost],
+  ]);
+  const memory = (seeds.get(query.get("seed") ?? "") ?? seededHost)();
   // Playwright reaches the in-memory host to answer pickers and read what was saved.
   (window as unknown as { __memoryHost: typeof memory }).__memoryHost = memory;
   host = memory;
