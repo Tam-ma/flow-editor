@@ -16,7 +16,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 pub const PROGRAM: &str = "tamma-brain-flows";
 const BUILD_PROGRAM: &str = "cargo build -p tamma-brain-flows";
@@ -54,9 +54,12 @@ pub const LITE_LIMITS: Limits = Limits {
     ..LIMITS
 };
 
+/// The systems Lite's runner works on. This alone decides it: the window is only told why not.
+const SYSTEMS: [&str; 2] = ["macos", "linux"];
+
 /// Why Lite's flows cannot be run on this system at all.
 pub fn unavailable(os: &str) -> Option<String> {
-    (!matches!(os, "macos" | "linux")).then(|| {
+    (!SYSTEMS.contains(&os)).then(|| {
         "Lite's runner works on macOS and Linux only. Everything else works here: editing, \
          checking and saving Lite's flows."
             .into()
@@ -252,6 +255,11 @@ fn version(s: &str) -> Option<(u32, u32, u32)> {
 pub fn path_with(node: &Path) -> OsString {
     let all = [node, Path::new("/usr/bin"), Path::new("/bin")];
     std::env::join_paths(all).unwrap_or_default()
+}
+
+/// When the `npx` beside a Node was last changed; or that there is none.
+pub fn npx(dir: &Path) -> Result<SystemTime, String> {
+    is_program(&dir.join("npx")).map_err(|_| format!("{} has no npx", dir.display()))
 }
 
 /// Whether Node in this folder can run wrangler, tried the way the runner starts it: with its PATH,
@@ -809,6 +817,44 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_node_whose_npx_went_away_will_not_do_any_more() {
+        let dir = fs::canonicalize(scratch("lite-npx")).unwrap();
+        let co = dir.join("co");
+        put_checkout(&co, "exit 0");
+        let one = put_node(&dir.join("one"), "22.12.0");
+        let two = put_node(&dir.join("two"), "24.0.0");
+        let runner = Runner::default();
+        let find = |places: &[&PathBuf]| {
+            let places = places.iter().map(|p| (*p).clone()).collect();
+            runner.find_lite(Ok(co.clone()), None, "macos", places)
+        };
+        assert_eq!(find(&[&one, &two]).unwrap().lite.unwrap().node, one);
+        fs::remove_file(one.join("npx")).unwrap();
+        assert_eq!(find(&[&one, &two]).unwrap().lite.unwrap().node, two);
+        let (_, needs, _) = missing(find(&[&one]));
+        assert!(needs[0].what.contains("one has no npx"), "{needs:?}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_start_that_finds_something_gone_says_what() {
+        let dir = fs::canonicalize(scratch("lite-gone")).unwrap();
+        let co = dir.join("co");
+        put_checkout(&co, "exit 0");
+        let node = put_node(&dir.join("node"), "22.12.0");
+        let runner = Runner::default();
+        let find = || runner.find_lite(Ok(co.clone()), None, "macos", vec![node.clone()]);
+        assert!(find().is_ok());
+        fs::remove_file(co.join(WORKER).join("index.js")).unwrap();
+        let e = find().unwrap_err().refusal();
+        assert_eq!(e.kind, ErrorKind::NoRunner);
+        assert!(e.message.contains("The Lite Worker is not built"), "{e}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn on_windows_it_is_unavailable_whatever_is_there() {
         let found = Runner::default().find_lite(Ok("/".into()), None, "windows", vec![]);
@@ -1047,6 +1093,23 @@ exit 3"#,
             });
         });
         assert_eq!(processes(&mine), 0);
+
+        // The editor is killed while the gateway starts, which its runner does not see: the next
+        // editor stops both.
+        let (runner, run) = begin(json!({ "mode": "dry-run" }), None);
+        std::thread::sleep(Duration::from_millis(1500));
+        let there = processes(&mine);
+        let began = Instant::now();
+        super::super::leftover::as_if_killed(&dir.join("config/runs"));
+        runner.watch(dir.join("config/runs"));
+        runner.swept();
+        let left = processes(&mine);
+        eprintln!(
+            "editor killed while it starts: {there} processes, then {left}, in {:.1} s",
+            began.elapsed().as_secs_f32()
+        );
+        assert!(there > 2 && left == 0);
+        runner.stop_run(run).unwrap();
 
         // Stopped by force at a pause: it is over once its gateway is gone too.
         let (runner, run) = begin(json!({ "mode": "dry-run", "step": true }), None);

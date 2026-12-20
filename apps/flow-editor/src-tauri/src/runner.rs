@@ -154,6 +154,24 @@ pub enum Status {
     Unavailable { why: String },
 }
 
+impl Status {
+    /// Why no run can start, with all that is missing.
+    fn refusal(self) -> HostError {
+        let why = match self {
+            Status::Missing { why, needs, .. } => {
+                let needs = needs.into_iter().flatten().map(|n| n.what);
+                std::iter::once(why)
+                    .chain(needs)
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            }
+            Status::Unavailable { why } => why,
+            Status::Ready { .. } => String::new(),
+        };
+        HostError::new(ErrorKind::NoRunner, why)
+    }
+}
+
 /// A source's runner, found: the program, the arguments and variables that come before a run's
 /// own, and how it speaks.
 #[derive(Debug)]
@@ -514,11 +532,14 @@ pub struct Runner {
     next: AtomicU32,
     /// The programs the owner picked, by source.
     programs: Mutex<HashMap<String, PathBuf>>,
-    /// What each program said its version is when asked that way, while its file stays the same.
-    versions: Mutex<HashMap<(Asks, PathBuf), (SystemTime, String)>>,
+    /// What each program said its version is when asked that way, while its files stay the same.
+    versions: Mutex<HashMap<(Asks, PathBuf), (Vec<SystemTime>, String)>>,
     /// Where each run is noted for the next editor, once it is known.
     #[cfg_attr(not(unix), allow(dead_code))]
     marks: Mutex<Option<PathBuf>>,
+    /// Stops what a dead editor left. No run starts before it is done: its gateway may still be
+    /// installing what another needs.
+    sweep: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
 /// How a program is asked for its version.
@@ -548,14 +569,25 @@ impl Runner {
         #[cfg(unix)]
         {
             let dir = marks.clone();
-            std::thread::spawn(move || leftover::stop_leftovers(&dir, is_run_folder));
+            let sweep = move || leftover::stop_leftovers(&dir, is_run_folder, leftover::BY_ITSELF);
+            *self.sweep.lock().unwrap() = Some(std::thread::spawn(sweep));
         }
         *self.marks.lock().unwrap() = Some(marks);
     }
 
+    /// Waits until what a dead editor left is stopped.
+    fn swept(&self) {
+        if let Some(sweep) = self.sweep.lock().unwrap().take() {
+            let _ = sweep.join();
+        }
+    }
+
     /// The version of a program that is what it is asked as, or why it is not.
     fn version(&self, asks: Asks, program: &Path) -> Result<String, String> {
-        let changed = is_program(program).map_err(|e| e.message)?;
+        let mut changed = vec![is_program(program).map_err(|e| e.message)?];
+        if asks == Asks::Node {
+            changed.push(lite::npx(program.parent().unwrap_or(program))?);
+        }
         let key = (asks, program.to_owned());
         let known = self.versions.lock().unwrap().get(&key).cloned();
         if let Some((_, version)) = known.filter(|(at, _)| *at == changed) {
@@ -743,6 +775,7 @@ impl Runner {
     }
 
     fn start_reserved(&self, run: u32, found: Found, request: Request) -> Result<(), HostError> {
+        self.swept();
         let mut files = Files::new().map_err(io)?;
         let mut args = found.first;
         args.extend(self.arguments(&found.supports, found.lite.as_ref(), &request, &files)?);
@@ -1175,12 +1208,8 @@ pub(crate) async fn run_start<R: Runtime>(
         runner.is_reserved(run)?;
         let checkout = checkouts.product_checkout(&request.source);
         let found = runner.find(&request.source, checkout).map_err(|status| {
-            let why = match status {
-                Status::Missing { why, .. } | Status::Unavailable { why } => why,
-                Status::Ready { .. } => String::new(),
-            };
             let _ = runner.stop_run(run);
-            HostError::new(ErrorKind::NoRunner, why)
+            status.refusal()
         })?;
         let started = Started {
             simulated: found.real.is_none(),
