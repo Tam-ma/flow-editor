@@ -1,0 +1,188 @@
+// @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { type DesktopDoc, desktopAdapter, desktopCatalog } from "@flow-editor/source-desktop";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import { Inspector } from "../src/components/Inspector.tsx";
+import { EditorStore } from "../src/store.ts";
+
+const fixture = (name: string) =>
+  readFileSync(
+    fileURLToPath(new URL(`../../source-desktop/fixtures/flows/${name}`, import.meta.url)),
+    "utf8",
+  );
+const discover = fixture("project.repos.discover/1.0.0.json");
+const sample = fixture("project.review.sample/1.2.0.json");
+
+function setup(text = discover, select: string | null = null) {
+  const store = new EditorStore({
+    adapter: desktopAdapter,
+    catalog: desktopCatalog,
+    knownFlows: new Map([["project.repos.discover", ["1.0.0"]]]),
+  });
+  store.open({ path: "/c/x.json", text });
+  if (select) store.select(select);
+  render(<Inspector store={store} catalog={desktopCatalog} flowIds={["project.repos.discover"]} />);
+  const doc = () => store.getState().doc as DesktopDoc;
+  const stage = (id: string) =>
+    doc().stages.find((s) => s.stage_id === id) as Record<string, unknown> & {
+      params: Record<string, unknown>;
+    };
+  return { store, doc, stage };
+}
+
+afterEach(cleanup);
+
+describe("the step inspector", () => {
+  it("shows the step's id, kind and action", () => {
+    setup(discover, "find");
+    expect(screen.getByLabelText("Id")).toHaveProperty("value", "find");
+    expect(screen.getByTestId("step-kind").textContent).toMatch(/action/i);
+    expect(screen.getByLabelText("Action")).toHaveProperty("value", "repos.find");
+  });
+
+  it("generates a typed form from the action's inputs", () => {
+    setup(discover, "find");
+    expect(screen.getByLabelText("max_depth")).toHaveProperty("type", "number");
+    expect(screen.getByLabelText("descend_into_repos")).toHaveProperty("type", "checkbox");
+    expect(screen.getByLabelText("skip_case").tagName).toBe("SELECT");
+    expect(screen.getByLabelText("roots").tagName).toBe("TEXTAREA");
+  });
+
+  it("shows each value with its floor's ceiling", () => {
+    setup(discover, "find");
+    expect(screen.getByTestId("ceiling-max_depth").textContent).toMatch(/6/);
+    expect(screen.getByTestId("ceiling-max_entries").textContent).toMatch(/50,?000/);
+    expect(screen.queryByTestId("ceiling-roots")).toBeNull();
+  });
+
+  it("edits a parameter in the document", () => {
+    const { stage } = setup(discover, "find");
+    fireEvent.change(screen.getByLabelText("max_depth"), { target: { value: "4" } });
+    expect(stage("find").params.max_depth).toBe(4);
+    fireEvent.click(screen.getByLabelText("descend_into_repos"));
+    expect(stage("find").params.descend_into_repos).toBe(true);
+    fireEvent.change(screen.getByLabelText("roots"), { target: { value: ".\nsrc" } });
+    expect(stage("find").params.roots).toEqual([".", "src"]);
+    fireEvent.change(screen.getByLabelText("skip_case"), { target: { value: "sensitive" } });
+    expect(stage("find").params.skip_case).toBe("sensitive");
+  });
+
+  it("flags a loosened floor as it is typed", () => {
+    setup(discover, "find");
+    expect(screen.queryByTestId("loosened-max_depth")).toBeNull();
+    fireEvent.change(screen.getByLabelText("max_depth"), { target: { value: "9" } });
+    expect(screen.getByTestId("loosened-max_depth").textContent).toMatch(/ceiling.*6/);
+  });
+
+  it("shows a value taken from a flow parameter, with its default", () => {
+    const { stage } = setup(sample, "find");
+    const ref = screen.getByTestId("param-ref-max_depth");
+    expect(ref.textContent).toMatch(/depth/);
+    expect(ref.textContent).toMatch(/3/);
+    fireEvent.click(within(ref).getByRole("button", { name: /unlink/i }));
+    expect(stage("find").params.max_depth).toBe(3);
+  });
+
+  it("renames a step and its routes", () => {
+    const { store, stage } = setup(sample, "report");
+    const id = screen.getByLabelText("Id");
+    fireEvent.change(id, { target: { value: "tell" } });
+    fireEvent.blur(id);
+    expect(store.getState().selected).toBe("tell");
+    expect(stage("again").body).toBe("tell");
+  });
+
+  it("shows an id it cannot rename to, and keeps the step", () => {
+    const { store } = setup(sample, "report");
+    const id = screen.getByLabelText("Id");
+    fireEvent.change(id, { target: { value: "find" } });
+    fireEvent.keyDown(id, { key: "Enter" });
+    expect(store.getState().selected).toBe("report");
+    expect(screen.getByRole("alert").textContent).toMatch(/already used/);
+  });
+
+  it("picks another action and resets its parameters", () => {
+    const { stage } = setup(discover, "record");
+    fireEvent.change(screen.getByLabelText("Action"), { target: { value: "repos.report" } });
+    expect(stage("record").action).toBe("repos.report");
+    expect(stage("record").params).toEqual({});
+  });
+
+  it("routes an outcome to a step", () => {
+    const { stage } = setup(sample, "find");
+    fireEvent.change(screen.getByLabelText("on found"), { target: { value: "ask" } });
+    expect(stage("find").on).toEqual({ failed: "rejected", found: "ask" });
+  });
+
+  it("edits the fields of other kinds", () => {
+    const { stage } = setup(sample, "ask");
+    fireEvent.change(screen.getByLabelText("Question"), { target: { value: "Keep?" } });
+    expect(stage("ask").question).toBe("Keep?");
+    fireEvent.change(screen.getByLabelText("Rejected"), { target: { value: "end" } });
+    expect(stage("ask").rejected).toBe("end");
+  });
+
+  it("sets and clears a retry", () => {
+    const { stage } = setup(sample, "find");
+    fireEvent.change(screen.getByLabelText("Retry max"), { target: { value: "4" } });
+    expect(stage("find").retry).toEqual({ max: 4 });
+    fireEvent.change(screen.getByLabelText("Retry max"), { target: { value: "" } });
+    expect(stage("find").retry).toBeUndefined();
+  });
+
+  it("moves and removes the step", () => {
+    const { store, doc } = setup(discover, "record");
+    fireEvent.click(screen.getByRole("button", { name: /move up/i }));
+    expect(doc().stages.map((s) => s.stage_id)).toEqual(["record", "find", "report"]);
+    fireEvent.click(screen.getByRole("button", { name: /remove step/i }));
+    expect(doc().stages.map((s) => s.stage_id)).toEqual(["find", "report"]);
+    expect(store.getState().selected).toBe(null);
+  });
+
+  it("follows the store when the step changes elsewhere", () => {
+    const { store } = setup(discover, "find");
+    act(() => store.setStepField("find", ["params", "max_depth"], 2));
+    expect(screen.getByLabelText("max_depth")).toHaveProperty("value", "2");
+  });
+});
+
+describe("the flow panel", () => {
+  it("shows when no step is selected and edits the title", () => {
+    const { doc } = setup(discover);
+    const title = screen.getByLabelText("Title");
+    expect(title).toHaveProperty("value", "Find the project's repositories");
+    fireEvent.change(title, { target: { value: "Find repos" } });
+    expect(doc().title).toBe("Find repos");
+  });
+
+  it("lists triggers, params with defaults and limits with ceilings", () => {
+    setup(sample);
+    expect(screen.getByTestId("trigger-project-opened")).toBeTruthy();
+    expect(screen.getByLabelText("depth default")).toHaveProperty("value", "3");
+    expect(screen.getByLabelText("max_steps")).toHaveProperty("value", "50");
+    expect(screen.getByTestId("ceiling-max_steps").textContent).toMatch(/200/);
+  });
+
+  it("flags a loosened flow limit", () => {
+    setup(sample);
+    fireEvent.change(screen.getByLabelText("max_steps"), { target: { value: "500" } });
+    expect(screen.getByTestId("loosened-max_steps").textContent).toMatch(/200/);
+  });
+
+  it("edits a parameter default, requires.engine and the changelog", () => {
+    const { doc } = setup(sample);
+    fireEvent.change(screen.getByLabelText("depth default"), { target: { value: "4" } });
+    expect(doc().params?.depth?.default).toBe(4);
+    fireEvent.change(screen.getByLabelText("requires.engine"), { target: { value: ">=3" } });
+    expect(doc().requires?.engine).toBe(">=3");
+    fireEvent.change(screen.getByLabelText("Changelog"), { target: { value: "Faster." } });
+    expect(doc().changelog).toBe("Faster.");
+  });
+
+  it("shows the engine the flow needs", () => {
+    setup(sample);
+    expect(screen.getByTestId("engine-needed").textContent).toMatch(/>=2/);
+  });
+});
