@@ -41,6 +41,7 @@ const GLYPH = `
 function tile(size: number, inset: number, radius: number, shadow: boolean) {
   const s = size - 2 * inset;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">
+  <title>Tamma Flow Editor</title>
   <defs>
     <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="${A}"/><stop offset="1" stop-color="${B}"/>
@@ -59,7 +60,7 @@ function tile(size: number, inset: number, radius: number, shadow: boolean) {
   </g>
   <rect x="${inset + size * 0.004}" y="${inset + size * 0.004}" width="${s - size * 0.008}" height="${s - size * 0.008}" rx="${radius - size * 0.004}" fill="none" stroke="url(#rim)" stroke-width="${size * 0.008}"/>
   <rect x="${inset}" y="${inset}" width="${s}" height="${s}" rx="${radius}" fill="none" stroke="#1d2533" stroke-opacity="0.35" stroke-width="${size * 0.003}"/>
-  <svg x="${inset + s * 0.12}" y="${inset + s * 0.12}" width="${s * 0.76}" height="${s * 0.76}" viewBox="0 0 100 100">${GLYPH}</svg>
+  <svg x="${inset + s * 0.12}" y="${inset + s * 0.12}" width="${s * 0.76}" height="${s * 0.76}" viewBox="0 0 100 100"><title>Steps and routes</title>${GLYPH}</svg>
 </svg>`;
 }
 
