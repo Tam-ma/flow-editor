@@ -8,11 +8,26 @@ import {
   jsonTextControl,
   type LocatedIssue,
   pointerSegments,
+  type StoredUnit,
+  type TimeControl,
+  timeOf,
+  timeRange,
+  timeText,
+  timeTitle,
   type ValueControl,
   writtenNumber,
 } from "@flow-editor/core";
 import { type ReactNode, useId, useMemo, useState } from "react";
-import { Field, JsonInput, LinesInput, NumberInput, showsLines, TextInput } from "./controls.tsx";
+import {
+  Field,
+  JsonInput,
+  LinesInput,
+  NumberInput,
+  showsLines,
+  TextInput,
+  TimeInput,
+  useNotes,
+} from "./controls.tsx";
 import { WORDS } from "./fieldWords.ts";
 import { isFramed, ValueField } from "./ValueField.tsx";
 
@@ -34,25 +49,27 @@ const variableIn = (v: unknown): string | undefined => {
 
 const fmt = (n: number) => n.toLocaleString("en-US");
 
-/** What a floor allows, for the owner: `≤ 6`, `≥ 1`, or both. */
-export function floorText(f: Floor): string {
+/** What a floor allows, for the owner: `≤ 6`, `≥ 1`, or both; a time's in words. */
+export function floorText(f: Floor, time?: StoredUnit): string {
+  if (time) return timeRange({ unit: time, min: f.min, max: f.max }) ?? "";
   const parts = [];
   if (f.min !== undefined) parts.push(`≥ ${fmt(f.min)}`);
   if (f.max !== undefined) parts.push(`≤ ${fmt(f.max)}`);
   return parts.join(" and ");
 }
 
-/** Why a value loosens a floor, or null when it keeps to it. */
-export function loosens(f: Floor, value: unknown): string | null {
+/** Why a value loosens a floor, or null when it keeps to it. A time's is said in words. */
+export function loosens(f: Floor, value: unknown, time?: StoredUnit): string | null {
   if (value === undefined) return null;
   if (value === 0 && f.zero === "unbounded") return null;
   if (typeof value === "number" && f.unset && value < f.unset.below) return null;
   if (typeof value !== "number") return "a code floor applies: this must be a number";
+  const say = (n: number) => (time ? timeText(n, time) : fmt(n));
   if (f.max !== undefined && value > f.max) {
-    return `${fmt(value)} loosens the code floor: the ceiling is ${fmt(f.max)}`;
+    return `${say(value)} loosens the code floor: the ceiling is ${say(f.max)}`;
   }
   if (f.min !== undefined && value < f.min) {
-    return `${fmt(value)} loosens the code floor: the floor is ${fmt(f.min)}`;
+    return `${say(value)} loosens the code floor: the floor is ${say(f.min)}`;
   }
   return null;
 }
@@ -67,33 +84,22 @@ const issueAt = (issues: readonly LocatedIssue[] = [], name: string) =>
     return path[path[0] === "root" ? 3 : path.indexOf("params") + 1] === name;
   });
 
-/** The floor's ceiling beside a value, and a flag when the value loosens it. */
-export function FloorNote(props: {
-  name: string;
-  floor: Floor | undefined;
-  value: unknown;
-  /** Why the value is not allowed, when that is known already. */
-  why?: string | null;
-}) {
+/**
+ * The floor's bounds beside a value's name. What is wrong with the value is said under it: see
+ * {@link Field}'s `error`, with the test id `loosened-<name>`.
+ */
+export function FloorNote(props: { name: string; floor: Floor | undefined; time?: StoredUnit }) {
   if (!props.floor) return null;
-  const why = props.why !== undefined ? props.why : loosens(props.floor, props.value);
-  // Siblings of the label in the field's head: the flag wraps onto its own line.
-  return (
-    <>
-      <span
-        className="ceiling"
-        data-testid={`ceiling-${props.name}`}
-        title={props.floor.note ?? "code floor"}
-      >
-        {floorText(props.floor)}
-      </span>
-      {why ? (
-        <span className="loosened" role="status" data-testid={`loosened-${props.name}`}>
-          {why}
-        </span>
-      ) : null}
-    </>
-  );
+  const text = floorText(props.floor, props.time);
+  return text ? (
+    <span
+      className="ceiling"
+      data-testid={`ceiling-${props.name}`}
+      title={props.floor.note ?? "code floor"}
+    >
+      {text}
+    </span>
+  ) : null;
 }
 
 /**
@@ -130,7 +136,10 @@ const yesOrNo = (v: unknown) => (typeof v === "string" ? v.trim().toLowerCase() 
  */
 function showsPlain(schema: Schema, value: unknown): boolean {
   if (value === undefined || value === null) return true;
-  if (Array.isArray(schema.enum)) return schema.enum.some((o) => key(o) === key(value));
+  // A text that is none of these is shown as what it is, and kept.
+  if (Array.isArray(schema.enum)) {
+    return typeof value === "string" || schema.enum.some((o) => key(o) === key(value));
+  }
   switch (schema.type) {
     case "integer":
     case "number":
@@ -147,25 +156,42 @@ function showsPlain(schema: Schema, value: unknown): boolean {
   }
 }
 
+/** A value in words, as a field shows it: a yes or no, or its JSON. */
+const shownValue = (v: unknown) =>
+  typeof v === "boolean" ? (v ? "yes" : "no") : typeof v === "string" ? v : JSON.stringify(v);
+
 function ParamControl(props: {
   id: string;
+  label: string;
   schema: Schema;
   value: unknown;
   /** How the file writes it, when it is a number. */
   written: string | undefined;
   required: boolean;
+  /** A time, when the input is one. */
+  time: TimeControl | undefined;
+  /**
+   * Not giving a value is a state of its own: the flow that is called has the default then. A text
+   * that is emptied stays given, as an empty text.
+   */
+  given?: { fallback?: unknown } | undefined;
   onChange: (v: unknown) => void;
 }) {
-  const { schema, value, id } = props;
+  const { schema, value, id, given } = props;
   const unset = value === undefined || value === null;
+  const notes = useNotes();
   if (!showsPlain(schema, value)) {
     return <JsonInput id={id} value={value} onChange={props.onChange} />;
   }
+  const notGiven =
+    given && WORDS.notGiven(given.fallback === undefined ? undefined : shownValue(given.fallback));
   if (Array.isArray(schema.enum)) {
     const options = schema.enum as unknown[];
+    const odd = !unset && !options.some((o) => key(o) === key(value));
     return (
       <select
         id={id}
+        {...notes}
         value={value === undefined ? "" : key(value)}
         onChange={(e) =>
           props.onChange(
@@ -173,12 +199,17 @@ function ParamControl(props: {
           )
         }
       >
-        {value === undefined ? <option value="">(not set)</option> : null}
+        {value === undefined ? <option value="">{notGiven || "(not set)"}</option> : null}
         {options.map((o) => (
           <option key={key(o)} value={key(o)}>
             {String(o)}
           </option>
         ))}
+        {odd ? (
+          <option value={key(value)}>
+            {String(value)} ({WORDS.notOffered})
+          </option>
+        ) : null}
       </select>
     );
   }
@@ -187,25 +218,61 @@ function ParamControl(props: {
     case "number": {
       // Brain reads a number that is written as a text.
       const text = typeof value === "string";
+      const number = unset ? undefined : Number(value);
+      const written = text ? value.trim() : props.written;
+      if (props.time) {
+        return (
+          <TimeInput
+            id={id}
+            label={props.label}
+            value={number}
+            stored={props.time.unit}
+            min={props.time.min}
+            written={written}
+            optional={!props.required}
+            placeholder={notGiven || undefined}
+            onChange={props.onChange}
+          />
+        );
+      }
       return (
         <NumberInput
           id={id}
-          value={unset ? undefined : Number(value)}
-          written={text ? value.trim() : props.written}
+          value={number}
+          written={written}
           integer={schema.type === "integer"}
           min={typeof schema.minimum === "number" ? schema.minimum : undefined}
           optional={!props.required}
+          placeholder={notGiven || undefined}
           onChange={props.onChange}
         />
       );
     }
     case "boolean": {
       const on = yesOrNo(value) === "true";
+      if (given) {
+        // Yes, no, or not given: a tick has only two.
+        return (
+          <select
+            id={id}
+            {...notes}
+            value={unset ? "" : String(on)}
+            onChange={(e) =>
+              props.onChange(e.target.value === "" ? undefined : e.target.value === "true")
+            }
+          >
+            {unset ? <option value="">{notGiven}</option> : null}
+            <option value="true">yes</option>
+            <option value="false">no</option>
+          </select>
+        );
+      }
       return (
         <label className="check">
           <input
             id={id}
             type="checkbox"
+            {...notes}
             checked={on}
             onChange={(e) => props.onChange(e.target.checked)}
           />
@@ -220,7 +287,8 @@ function ParamControl(props: {
         <TextInput
           id={id}
           value={typeof value === "string" ? value : undefined}
-          optional={!props.required}
+          optional={!props.required && !given}
+          placeholder={notGiven || undefined}
           onChange={props.onChange}
         />
       );
@@ -281,6 +349,11 @@ export function ParamsForm(props: {
   issues?: readonly LocatedIssue[];
   /** Nobody knows what it takes: any name can be given, and any value. */
   open?: boolean;
+  /**
+   * What is left out is not given, which is a state of its own: the flow that is called then has
+   * its default. A value given here is taken away by its own button.
+   */
+  given?: boolean;
   /** `part` names what was changed inside the value. */
   onChange: (name: string, value: unknown, part?: string) => void;
 }) {
@@ -301,8 +374,11 @@ export function ParamsForm(props: {
         const id = `${base}-${name}`;
         const raw = props.params[name];
         const schema = properties[name] ?? {};
-        const label = typeof schema.title === "string" ? schema.title : name;
         const floor = floorOf(props.action, name);
+        const time = timeOf(name, schema, floor);
+        const titled = typeof schema.title === "string" ? schema.title : name;
+        // A time's unit is beside its value, so its name says nothing of it.
+        const label = time ? timeTitle(titled) : titled;
         if (isRef(raw)) {
           const p = props.graph?.params[raw.$param];
           const resolved = p?.default;
@@ -312,8 +388,10 @@ export function ParamsForm(props: {
               id={id}
               label={label}
               hint={hintOf(name, schema)}
-              invalid={!p || (floor ? loosens(floor, resolved) !== null : false)}
-              aside={<FloorNote name={name} floor={floor} value={resolved} />}
+              invalid={!p}
+              error={floor ? loosens(floor, resolved, time?.unit) : undefined}
+              errorTestId={`loosened-${name}`}
+              aside={<FloorNote name={name} floor={floor} time={time?.unit} />}
             >
               <div className="param-ref" data-testid={`param-ref-${name}`}>
                 <span id={id}>
@@ -345,7 +423,7 @@ export function ParamsForm(props: {
               key={name}
               id={id}
               label={label}
-              invalid={issue !== undefined}
+              error={issue?.message}
               aside={
                 <button
                   type="button"
@@ -356,11 +434,7 @@ export function ParamsForm(props: {
                   Write it out
                 </button>
               }
-              hint={hintOf(
-                name,
-                schema,
-                issue ? <span className="warn-text">{issue.message}</span> : undefined,
-              )}
+              hint={hintOf(name, schema)}
             >
               <select
                 id={id}
@@ -384,13 +458,23 @@ export function ParamsForm(props: {
         const issue = issueAt(props.issues, name);
         // The checks know how the runner reads the value. A floor says the same in fewer words.
         const said = issue?.message ?? null;
-        const why = floor && typeof raw === "number" ? (loosens(floor, raw) ?? said) : said;
+        const why =
+          floor && typeof raw === "number" ? (loosens(floor, raw, time?.unit) ?? said) : said;
         const written = props.written?.(name) ?? writtenNumber(props.params, name);
         const first = variables[0];
         const json = props.action.jsonTexts?.[name];
         const plain = isPlain(schema) && !json && !obj(raw)?.$expression;
-        /** Whether the limit stands beside the label, with what is wrong. */
-        const beside = plain && floor !== undefined && !first;
+        const remove =
+          props.open || (props.given && raw !== undefined) ? (
+            <button
+              type="button"
+              className="link"
+              aria-label={`remove ${name}`}
+              onClick={() => props.onChange(name, undefined)}
+            >
+              Remove
+            </button>
+          ) : null;
         const aside = first ? (
           <button
             type="button"
@@ -400,25 +484,20 @@ export function ParamsForm(props: {
           >
             Variable
           </button>
-        ) : props.open ? (
-          <button
-            type="button"
-            className="link"
-            aria-label={`remove ${name}`}
-            onClick={() => props.onChange(name, undefined)}
-          >
-            Remove
-          </button>
         ) : (
-          <FloorNote name={name} floor={floor} value={raw} why={beside ? why : null} />
+          <>
+            <FloorNote name={name} floor={floor} time={time?.unit} />
+            {remove}
+          </>
         );
+        const fallback = obj(schema)?.default;
         const hint = hintOf(
           name,
           schema,
           raw === undefined && required.has(name) ? (
             <span className="warn-text">required: not set</span>
-          ) : plain && why && !beside ? (
-            <span className="warn-text">{why}</span>
+          ) : props.given && raw === undefined ? (
+            WORDS.notGiven(fallback === undefined ? undefined : shownValue(fallback))
           ) : plain && !showsPlain(schema, raw) ? (
             WORDS.raw
           ) : floor?.unset ? (
@@ -445,18 +524,30 @@ export function ParamsForm(props: {
               aside={aside}
               hint={hint}
               problem={why && !saidInside(issue, control, raw) ? why : undefined}
+              problemTestId={`loosened-${name}`}
               onChange={(v, part) => props.onChange(name, v, part)}
             />
           );
         }
         return (
-          <Field key={name} id={id} label={label} invalid={why !== null} aside={aside} hint={hint}>
+          <Field
+            key={name}
+            id={id}
+            label={label}
+            aside={aside}
+            hint={hint}
+            error={why}
+            errorTestId={`loosened-${name}`}
+          >
             <ParamControl
               id={id}
+              label={label}
               schema={schema}
               value={raw}
               written={written}
               required={required.has(name)}
+              time={time}
+              given={props.given ? { fallback } : undefined}
               onChange={(v) => props.onChange(name, v)}
             />
           </Field>

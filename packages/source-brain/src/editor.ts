@@ -589,7 +589,7 @@ export function brainEditor(catalog: ActionCatalog): SourceEditor<BrainFlow> {
         version: obj(doc.customProperties)?.[FLOW_VERSION],
         elsaVersion: doc.version,
       },
-    flowFields,
+    flowFields: (doc, flows) => flowFields(doc, flows, info.contract),
     requirements,
     variablesFor(doc, id, name) {
       const { steps, declared } = indexOfFlow(doc);

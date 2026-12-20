@@ -7,6 +7,7 @@ import {
   type FlowNode,
   issueNodeId,
   liveEdges,
+  timeText,
 } from "@flow-editor/core";
 import {
   Background,
@@ -124,7 +125,7 @@ export function subtitleOf(n: FlowNode, step: Record<string, unknown> | undefine
       return typeof step?.question === "string" ? step.question : "asks a person";
     case "wait":
       return typeof step?.timeout_ms === "number"
-        ? `times out after ${step.timeout_ms} ms`
+        ? `times out after ${timeText(step.timeout_ms, "ms")}`
         : "waits";
     case "branch":
       return "on a condition";

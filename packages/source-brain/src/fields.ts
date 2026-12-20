@@ -1,12 +1,11 @@
 /** The form of a Brain flow's own fields, and of what its steps hand on. */
+import { type Choice, type StepField, sameValue, type ValueControl } from "@flow-editor/core";
 import {
-  adoptSource,
-  type Choice,
-  type StepField,
-  sameValue,
-  type ValueControl,
-} from "@flow-editor/core";
-import { type BrainActivityEntry, pinnedContract, titleFor } from "./contract.ts";
+  type BrainActivityEntry,
+  type BrainContract,
+  pinnedContract,
+  titleFor,
+} from "./contract.ts";
 import {
   activitiesOf,
   type BrainFlow,
@@ -20,12 +19,12 @@ import {
   variablesOf,
 } from "./types.ts";
 
-/** The pools the schema knows. */
-const POOL_NAMES = (() => {
-  const schema = pinnedContract.schema as { properties?: Record<string, unknown> };
+/** The pools a flow schema knows. */
+function poolNames(contract: BrainContract): string[] {
+  const schema = contract.schema as { properties?: Record<string, unknown> };
   const props = obj(obj(schema.properties?.customProperties)?.properties);
   return list(obj(obj(props?.[POOLS])?.items)?.enum).filter((x) => typeof x === "string");
-})() as string[];
+}
 
 const TYPES: Choice[] = [
   ["String", "Text"],
@@ -34,7 +33,7 @@ const TYPES: Choice[] = [
   ["Int64", "Large whole number"],
   ["Double", "Number"],
   ["Decimal", "Exact decimal number"],
-  ["Object", "Anything"],
+  ["Object", "Any type"],
 ].map(([value, label]) => ({ value, label: label as string, written: value as string }));
 
 const STORAGE = "Elsa.Workflows.WorkflowInstanceStorageDriver, Elsa.Workflows.Core";
@@ -73,15 +72,27 @@ export function followVariables(doc: BrainFlow, before: readonly unknown[]): voi
   const after = list(doc.variables);
   const declared = (all: readonly unknown[], id: unknown) =>
     all.filter((v) => obj(v)?.id === id).length;
+  // The flowchart's own variables are steps' variables too.
+  const rooted = list(obj(doc.root)?.variables);
   before.forEach((was, i) => {
     const id = str(obj(was)?.id);
-    if (id === undefined || declared(before, id) !== 1) return;
+    if (id === undefined) return;
     const renamed = before.length === after.length && declared(after, id) === 0;
     const now = obj(renamed ? after[i] : after.find((v) => obj(v)?.id === id));
     const to = str(now?.id);
+    if (renamed && to !== undefined && to !== id) {
+      // Whose steps those are then, nobody could say: nothing is changed.
+      if (declared(after, to) + declared(rooted, to) > 1) {
+        throw new Error(`"${to}" is the id of another variable: give this one an id of its own`);
+      }
+      if (declared(before, id) + declared(rooted, id) > 1) {
+        throw new Error(
+          `"${id}" is declared more than once, so which steps use this one is not known: change the id in the JSON`,
+        );
+      }
+    }
+    if (declared(before, id) !== 1) return;
     if (!now || !to || declared(after, to) !== 1 || sameValue(was, now)) return;
-    // It took the id of another one: whose steps these are then, nobody can say.
-    if (renamed && declared(before, to) > 0) return;
     const copy = copyOf(was as Record<string, unknown>);
     for (const { a } of activitiesOf(doc)) {
       for (const [name, v] of Object.entries(a)) {
@@ -90,9 +101,10 @@ export function followVariables(doc: BrainFlow, before: readonly unknown[]): voi
         if (at?.id !== id) continue;
         const held = obj(obj(v)?.expression);
         if (held && sameValue(at, copy)) {
+          // In place, so the copy keeps the order and the text it has.
           const next = copyOf(now);
-          adoptSource(next, at);
-          held.value = next;
+          for (const k of Object.keys(at)) if (!Object.hasOwn(next, k)) delete at[k];
+          for (const [k, x] of Object.entries(next)) if (!sameValue(at[k], x)) at[k] = x;
         } else at.id = to;
       }
     }
@@ -153,7 +165,12 @@ function variablesControl(doc: BrainFlow): ValueControl {
 }
 
 /** The flow's own fields, as `flow` gives them and `setField` takes them. */
-export const flowFields = (doc: BrainFlow, flows: readonly string[] = []): StepField[] => [
+/** The fields of a flow itself, with the pools of the schema of `contract`. */
+export const flowFields = (
+  doc: BrainFlow,
+  flows: readonly string[] = [],
+  contract: BrainContract = pinnedContract,
+): StepField[] => [
   { path: ["title"], label: "Name", control: { type: "text" }, required: true },
   { path: ["description"], label: "Description", control: { type: "text", multiline: true } },
   {
@@ -200,7 +217,7 @@ export const flowFields = (doc: BrainFlow, flows: readonly string[] = []): StepF
       of: {
         type: "checks",
         min: 1,
-        options: POOL_NAMES.map((value) => ({ value, label: value })),
+        options: poolNames(contract).map((value) => ({ value, label: value })),
       },
     },
     required: true,
@@ -233,6 +250,7 @@ export function outputsField(
     path: ["outputs"],
     label: "Outputs",
     hint: "the variable each output goes to",
+    apart: true,
     control: {
       type: "value",
       of: {

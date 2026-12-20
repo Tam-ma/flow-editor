@@ -13,6 +13,7 @@ import {
 } from "@flow-editor/core";
 import catalogJson from "../contract/activity-catalog.json" with { type: "json" };
 import schemaJson from "../contract/brain-flow.schema.json" with { type: "json" };
+import elsaJoins from "../contract/elsa-join-modes.json" with { type: "json" };
 import type { ReleaseManifest } from "./manifest.ts";
 import { INT32_MAX, list, obj } from "./types.ts";
 
@@ -94,6 +95,8 @@ export const pinnedContract: BrainContract = {
 
 const ENGINE = { type: "integer", minimum: 1, maximum: INT32_MAX };
 const NAME = { type: "string", minLength: 1 };
+/** Words the editor shows: a text, when it is there. */
+const TEXT = { type: "string" };
 
 const CATALOG_SCHEMA = {
   type: "object",
@@ -113,6 +116,8 @@ const CATALOG_SCHEMA = {
         required: ["type", "version", "since_engine", "inputs", "outputs", "outcomes", "suspends"],
         properties: {
           type: NAME,
+          display_name: TEXT,
+          description: TEXT,
           version: { type: "integer", minimum: 1 },
           since_engine: ENGINE,
           outcomes: { type: "array", items: NAME },
@@ -122,7 +127,7 @@ const CATALOG_SCHEMA = {
             items: {
               type: "object",
               required: ["name", "type"],
-              properties: { name: NAME, type: NAME },
+              properties: { name: NAME, type: NAME, display_name: TEXT, description: TEXT },
             },
           },
           inputs: {
@@ -133,6 +138,8 @@ const CATALOG_SCHEMA = {
               properties: {
                 name: NAME,
                 type: NAME,
+                display_name: TEXT,
+                description: TEXT,
                 since_engine: ENGINE,
                 safety_bounds: {
                   type: "object",
@@ -302,8 +309,11 @@ function jsonIn(i: BrainInput): JsonText | undefined {
   return { of: { type: "object", additionalProperties: number } };
 }
 
-/** What Elsa's join can wait for. The catalog gives the type alone. */
-const JOIN_MODES = ["WaitAll", "WaitAllActive", "WaitAny"];
+/**
+ * What Elsa's join can wait for: the catalog gives the type alone, so the modes are those of the Elsa
+ * that Brain pins (see contract/elsa-join-modes.json). A flow with another keeps it.
+ */
+const JOIN_MODES: readonly string[] = elsaJoins.modes;
 
 /** The JSON Schema of an input's value; an empty one for a type the editor does not know. */
 function inputSchema(i: BrainInput): Record<string, unknown> {

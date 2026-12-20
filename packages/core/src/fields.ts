@@ -6,6 +6,25 @@
 import type { Floor, JsonText } from "./model.ts";
 import { inputFields } from "./schema.ts";
 import { stableStringify } from "./stable.ts";
+import { type TimeControl, timeOf, timeTitle, timeWrong } from "./times.ts";
+
+/** The words a type is shown by, everywhere: the file keeps its own. */
+export const TYPE_WORDS: Readonly<Record<string, string>> = {
+  string: "Text",
+  integer: "Whole number",
+  number: "Number",
+  boolean: "Yes or no",
+  array: "List",
+  object: "Group",
+};
+
+/** A type in words; one the editor has no words for is shown as the file writes it. */
+export function typeWord(type: unknown): string {
+  if (type === undefined) return "Any type";
+  if (typeof type === "string")
+    return Object.hasOwn(TYPE_WORDS, type) ? (TYPE_WORDS[type] as string) : type;
+  return JSON.stringify(type);
+}
 
 /** One of the values a choice or a set of ticks offers. */
 export interface Choice {
@@ -38,6 +57,8 @@ export type ValueControl =
       /** The field beside this one that it may not be above. */
       notAbove?: { field: string; label: string };
     }
+  /** A time: a whole number of milliseconds or seconds, shown in the unit that reads best. */
+  | TimeControl
   /** One of these. A value that is none of them is shown with the words of `other`. */
   | { type: "choice"; options: readonly Choice[]; other?: (value: unknown) => string | undefined }
   /** Yes or no; not set counts as no. */
@@ -108,6 +129,7 @@ export function canShow(c: ValueControl, v: unknown): boolean {
     case "jsonText":
       return typeof v === "string";
     case "number":
+    case "time":
       return typeof v === "number";
     case "flag":
       return typeof v === "boolean";
@@ -248,23 +270,41 @@ export function fieldsOf(
   depth = 0,
 ): ValueField[] {
   const { properties, required } = inputFields(schema);
-  return Object.entries(properties).map(([name, s]) => ({
-    name,
-    label: typeof s.title === "string" ? s.title : titleOf(name),
-    control: controlOf(
+  return Object.entries(properties).map(([name, s]) => {
+    const floor = floors.find((f) => f.param === name);
+    const time = timeOf(name, s, floor);
+    const title = typeof s.title === "string" ? s.title : undefined;
+    return fieldOf(
+      name,
       s,
-      floors.find((f) => f.param === name),
-      depth,
-    ),
+      time ?? controlOf(s, floor, depth),
+      time ? timeTitle(title ?? name) : (title ?? titleOf(name)),
+      required,
+    );
+  });
+}
+
+function fieldOf(
+  name: string,
+  s: Record<string, unknown>,
+  control: ValueControl,
+  label: string,
+  required: readonly string[],
+): ValueField {
+  return {
+    name,
+    label,
+    control,
     ...(required.includes(name) ? { required: true } : {}),
     ...(typeof s.description === "string" ? { hint: s.description } : {}),
-  }));
+  };
 }
 
 /** A value a control can start with. */
 export function startOf(c: ValueControl): unknown {
   switch (c.type) {
     case "number":
+    case "time":
       return Math.min(Math.max(0, c.min ?? 0), c.max ?? Number.POSITIVE_INFINITY);
     case "flag":
       return false;
@@ -294,12 +334,13 @@ export function startWith(fields: readonly ValueField[]): Record<string, unknown
   return out;
 }
 
-/** What a number does wrong, in words, or undefined. */
+/** What a number, or a time, does wrong, in words, or undefined. */
 export function outOfRange(
-  c: Extract<ValueControl, { type: "number" }>,
+  c: Extract<ValueControl, { type: "number" | "time" }>,
   v: unknown,
   holder?: Record<string, unknown>,
 ): string | undefined {
+  if (c.type === "time") return timeWrong(c, v);
   if (typeof v !== "number") return undefined;
   if (c.integer && !Number.isInteger(v)) return "This must be a whole number.";
   const range = rangeText(c);

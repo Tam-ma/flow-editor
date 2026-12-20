@@ -64,6 +64,11 @@ export interface StepField {
   control: FieldControl;
   required?: boolean;
   hint?: string;
+  /**
+   * Each member of a group is written by itself, at its own path: a change of one does not write
+   * the others again (a step's outputs, of which one may be in a form no field can show).
+   */
+  apart?: boolean;
 }
 
 /** A value a flow declares about what it needs to run, next to the lowest one it may have. */

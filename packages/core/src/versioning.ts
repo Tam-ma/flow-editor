@@ -1,3 +1,4 @@
+import { typeWord } from "./fields.ts";
 import { flowOutcomes, whyNotCallable } from "./graph.ts";
 import type { ActionCatalog, FlowGraph, FlowNode, Issue } from "./model.ts";
 import { type Bump, bumpVersion, compareVersions, parseVersion, U32_MAX } from "./semver.ts";
@@ -61,6 +62,10 @@ const PLACES: FindingPlaces = {
  * trigger, or a step that now does something else. Minor: added optional inputs, outcomes,
  * steps or triggers. Patch: any other change to the definition.
  */
+/** A word of a type inside a sentence. */
+const lowered = (word: string) =>
+  /^[A-Z][a-z]/.test(word) ? word.charAt(0).toLowerCase() + word.slice(1) : word;
+
 export function bumpFindings(
   before: FlowGraph,
   beforeCanonical: string,
@@ -82,7 +87,7 @@ export function bumpFindings(
     else if (now.type !== input.type) {
       need(
         "major",
-        `input ${name} changed type from ${input.type ?? "any"} to ${now.type ?? "any"}`,
+        `input ${name} changed type from ${lowered(typeWord(input.type))} to ${lowered(typeWord(now.type))}`,
         `${where}/type`,
       );
     } else if (now.required && !input.required) {

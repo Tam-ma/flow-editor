@@ -8,17 +8,40 @@ import {
   outOfRange,
   parseJson,
   rangeText,
+  rearranged,
   sameValue,
   startOf,
+  TYPE_WORDS,
+  timeRange,
   trackSource,
+  typedAnew,
   type ValueControl,
   type ValueField as ValueFieldSpec,
   type Variant,
   writeTracked,
   writtenNumber,
 } from "@flow-editor/core";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
-import { Field, IdInput, JsonInput, LateText, NumberInput, TextInput } from "./controls.tsx";
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
+import {
+  Field,
+  FieldError,
+  IdInput,
+  JsonInput,
+  LateText,
+  NumberInput,
+  OwnNotes,
+  TextInput,
+  TimeInput,
+  useNotes,
+} from "./controls.tsx";
 import { WORDS } from "./fieldWords.ts";
 
 const obj = (v: unknown): Record<string, unknown> | undefined =>
@@ -30,6 +53,15 @@ type Of<T extends ValueControl["type"]> = Extract<ValueControl, { type: T }>;
 
 /** `part` names what was changed inside the value, so that each part is undone on its own. */
 type Change = (value: unknown, part?: string) => void;
+
+/** Says what could not be written; the inspector shows it where the store's errors are. */
+export const ReportProblem = createContext<(message: string) => void>(() => {});
+
+/**
+ * Changes when the document is put back by undo or redo: what was being typed in a list then
+ * belongs to nothing, and is dropped.
+ */
+export const DraftEpoch = createContext(0);
 
 interface Props {
   id: string;
@@ -54,6 +86,18 @@ export function isFramed(c: ValueControl, value: unknown): boolean {
     : FRAMED.has(c.type);
 }
 
+/** What is typed anew in a value at `part` (`a.0.b`) is written as typed, not as the file had it. */
+function markTyped(next: unknown, part: string | undefined): void {
+  if (!part) return;
+  const path = part.split(".");
+  const last = path.pop() as string;
+  let at: unknown = next;
+  for (const k of path) at = at && typeof at === "object" ? Reflect.get(at, k) : undefined;
+  if (!at || typeof at !== "object" || !Object.hasOwn(at, last)) return;
+  const v = Reflect.get(at, last);
+  if (v === null || typeof v !== "object") typedAnew(at, Array.isArray(at) ? Number(last) : last);
+}
+
 /** What a text with JSON holds when rows can show it, or null. */
 function readable(c: Of<"jsonText">, value: unknown): { inner: unknown } | null {
   if (!c.of) return null;
@@ -64,9 +108,13 @@ function readable(c: Of<"jsonText">, value: unknown): { inner: unknown } | null 
   return { inner: trackSource(text, inner) };
 }
 
-/** The JSON of `next` in the way `text` was written: what did not change keeps its spelling. */
-function rewritten(text: string | undefined, inner: unknown, next: unknown): string {
+/**
+ * The JSON of `next` in the way `text` was written: what did not change keeps its spelling, and
+ * what was typed at `part` is written as typed. Throws when it cannot be written exactly.
+ */
+function rewritten(text: string | undefined, inner: unknown, next: unknown, part?: string): string {
   if (!text?.trim()) return JSON.stringify(next);
+  markTyped(next, part);
   adoptSource(next, inner);
   return writeTracked(next);
 }
@@ -79,14 +127,17 @@ export function ValueField(
     aside?: ReactNode;
     /** What is wrong with it, when that is known from elsewhere. */
     problem?: string | undefined;
+    /** For the tests: the place what is wrong is said. */
+    problemTestId?: string | undefined;
   },
 ) {
   const { control: c, value, id, label } = props;
   const shown = canShow(c, value);
+  const own = useId();
   if (isFramed(c, value)) {
     const count = c.type === "rows" ? countText(c) : undefined;
     return (
-      <fieldset className="group">
+      <fieldset className="group" aria-describedby={props.problem ? own : undefined}>
         <legend>{label}</legend>
         {props.aside || count ? (
           <div className="group-aside">
@@ -95,25 +146,48 @@ export function ValueField(
           </div>
         ) : null}
         {props.hint ? <div className="field-hint">{props.hint}</div> : null}
-        {props.problem ? <Problem text={props.problem} /> : null}
-        <Control {...props} />
+        <OwnNotes>
+          <Control {...props} />
+        </OwnNotes>
+        {props.problem ? (
+          <FieldError id={own} text={props.problem} testId={props.problemTestId} />
+        ) : null}
       </fieldset>
     );
   }
-  const range = shown && c.type === "number" ? rangeText(c) : undefined;
+  const range = !shown
+    ? undefined
+    : c.type === "number"
+      ? rangeText(c)
+      : c.type === "time"
+        ? timeRange(c)
+        : undefined;
   const problem =
-    props.problem ?? (c.type === "number" ? outOfRange(c, value, props.holder) : undefined);
+    props.problem ??
+    (c.type === "number" || c.type === "time" ? outOfRange(c, value, props.holder) : undefined);
+  const free = shown && c.type === "time" && c.zero ? WORDS.noLimit : undefined;
   return (
     <Field
       id={id}
       label={label}
-      invalid={problem !== undefined}
-      hint={shown ? props.hint : WORDS.raw}
+      error={problem}
+      errorTestId={props.problemTestId}
+      hint={
+        !shown ? (
+          WORDS.raw
+        ) : free && props.hint ? (
+          <>
+            <div>{free}</div>
+            {props.hint}
+          </>
+        ) : (
+          (free ?? props.hint)
+        )
+      }
       aside={
         <>
           {range ? <span className="ceiling">{range}</span> : null}
           {props.aside}
-          {problem ? <Problem text={problem} /> : null}
         </>
       }
     >
@@ -122,11 +196,10 @@ export function ValueField(
   );
 }
 
-const Problem = (props: { text: string }) => (
-  <span className="loosened" role="status">
-    {props.text}
-  </span>
-);
+/** What is wrong with a value that has no field of its own, tied to its control. */
+function Problem(props: { id: string; text: string }) {
+  return <FieldError id={props.id} text={props.text} />;
+}
 
 /** The control alone, without a label of its own. */
 function Control(props: Props & { control: ValueControl }) {
@@ -178,6 +251,19 @@ function Control(props: Props & { control: ValueControl }) {
           onChange={onChange}
         />
       );
+    case "time":
+      return (
+        <TimeInput
+          id={id}
+          label={label}
+          value={typeof value === "number" ? value : undefined}
+          stored={c.unit}
+          min={c.min}
+          written={props.written}
+          optional={!required}
+          onChange={onChange}
+        />
+      );
     case "choice":
       return <ChoiceSelect {...props} control={c} />;
     case "flag":
@@ -211,6 +297,7 @@ function Control(props: Props & { control: ValueControl }) {
 /** A select over values of any kind. */
 function ChoiceSelect(props: Props & { control: Of<"choice"> }) {
   const { control: c, value } = props;
+  const notes = useNotes();
   const at = isUnset(value) ? -1 : c.options.findIndex((o) => sameValue(o.value, value));
   const odd = isUnset(value) || at >= 0 ? undefined : (c.other?.(value) ?? String(value));
   const groups = new Map<string | undefined, [Choice, number][]>();
@@ -229,6 +316,7 @@ function ChoiceSelect(props: Props & { control: Of<"choice"> }) {
       <select
         id={props.id}
         aria-label={props.label}
+        {...notes}
         value={odd !== undefined ? "odd" : at < 0 ? "" : at}
         onChange={(e) => {
           const v = e.target.value;
@@ -303,7 +391,11 @@ function Fields(
   const holder = obj(props.value) ?? {};
   const put = (name: string, v: unknown, part?: string) => {
     const at = part ? `${name}.${part}` : name;
-    if (v !== undefined) return onChange({ ...holder, [name]: v }, at);
+    if (v !== undefined) {
+      const next = { ...holder, [name]: v };
+      if (!part && (v === null || typeof v !== "object")) typedAnew(next, name);
+      return onChange(next, at);
+    }
     const { [name]: _, ...rest } = holder;
     onChange(rest, at);
   };
@@ -360,26 +452,65 @@ function Rows(props: Props & { control: Of<"rows"> }) {
   const { control: c, value, id, onChange } = props;
   const list = Array.isArray(value) ? value : [];
   const box = useRef<HTMLDivElement>(null);
-  /** The button of the row that was moved, so that the next press moves the same row. */
-  const follow = useRef<string | null>(null);
+  /**
+   * Where the focus goes once the rows are drawn again: the button of a row that was moved, so
+   * that the next press moves it again, the field of a new row, or the row after one removed.
+   */
+  const follow = useRef<{ row: number; to: "up" | "down" | "field" } | "add" | null>(null);
+  /**
+   * Rows are known by their place, so a draft in one would land on another item once the list
+   * changes: each change of the list's shape, or undo, draws them anew.
+   */
+  const [shape, setShape] = useState(0);
+  const epoch = useContext(DraftEpoch);
   useEffect(() => {
     const at = follow.current;
     follow.current = null;
-    if (!at) return;
-    const [row, way] = at.split(" ");
-    const buttons = box.current?.querySelectorAll<HTMLButtonElement>(
-      `:scope > [data-row="${row}"] > .row-head > .row-tools > button, :scope > [data-row="${row}"] > .row-tools > button`,
+    if (!at || !box.current) return;
+    if (at === "add") {
+      box.current.querySelector<HTMLButtonElement>(":scope > .row-add > button")?.focus();
+      return;
+    }
+    const row = box.current.querySelector(`:scope > [data-row="${at.row}"]`);
+    if (at.to === "field") {
+      row?.querySelector<HTMLElement>("input, select, textarea, button:not(:disabled)")?.focus();
+      return;
+    }
+    const buttons = row?.querySelectorAll<HTMLButtonElement>(
+      ":scope > .row-head > .row-tools > button, :scope > .row-tools > button",
     );
     const [up, down] = buttons ?? [];
-    const first = way === "up" ? up : down;
+    const first = at.to === "up" ? up : down;
     (first?.disabled ? (first === up ? down : up) : first)?.focus();
   });
+  /** A list of the items at these places, in this order, each keeping its own text. */
+  const reshape = (
+    from: number[],
+    focus: typeof follow.current,
+    items = from.map((j) => list[j]),
+  ) => {
+    follow.current = focus;
+    setShape((n) => n + 1);
+    onChange(rearranged(items, list, from), "order");
+  };
+  const places = [...list.keys()];
   const move = (i: number, by: -1 | 1) => {
-    const next = [...list];
-    const [row] = next.splice(i, 1);
-    next.splice(i + by, 0, row);
-    follow.current = `${i + by} ${by < 0 ? "up" : "down"}`;
-    onChange(next, "order");
+    const from = [...places];
+    const [row] = from.splice(i, 1);
+    from.splice(i + by, 0, row as number);
+    reshape(from, { row: i + by, to: by < 0 ? "up" : "down" });
+  };
+  const remove = (i: number) => {
+    const left = list.length - 1;
+    reshape(
+      places.filter((j) => j !== i),
+      left === 0 ? "add" : { row: Math.min(i, left - 1), to: "field" },
+    );
+  };
+  const add = () => {
+    follow.current = { row: list.length, to: "field" };
+    setShape((n) => n + 1);
+    onChange([...list, structuredClone(c.start)], "order");
   };
   const few = list.length <= (c.min ?? 0);
   const full = c.max !== undefined && list.length >= c.max;
@@ -389,7 +520,7 @@ function Rows(props: Props & { control: Of<"rows"> }) {
       {list.map((item, i) => (
         <Row
           // biome-ignore lint/suspicious/noArrayIndexKey: rows are known by their place
-          key={i}
+          key={`${epoch}.${shape}.${i}`}
           id={`${id}-${i}`}
           at={i}
           last={i === list.length - 1}
@@ -398,13 +529,17 @@ function Rows(props: Props & { control: Of<"rows"> }) {
           item={item}
           written={writtenNumber(list, i)}
           onMove={(by) => move(i, by)}
-          onRemove={() => onChange(list.toSpliced(i, 1), "order")}
-          onChange={(v, part) =>
-            onChange(
-              list.map((x, j) => (j === i ? (v === undefined ? startOf(c.item) : v) : x)),
-              part ? `${i}.${part}` : `${i}`,
-            )
-          }
+          onRemove={() => remove(i)}
+          onChange={(v, part) => {
+            const next = list.map((x, j) =>
+              j === i ? (v === undefined ? startOf(c.item) : v) : x,
+            );
+            // A value typed in the row is written as it was typed.
+            if (part === undefined && (next[i] === null || typeof next[i] !== "object")) {
+              typedAnew(next, i);
+            }
+            onChange(next, part ? `${i}.${part}` : `${i}`);
+          }}
         />
       ))}
       <div className="row-add">
@@ -412,13 +547,20 @@ function Rows(props: Props & { control: Of<"rows"> }) {
           type="button"
           disabled={full}
           title={full ? WORDS.full(c.max ?? 0, c.noun) : undefined}
-          onClick={() => onChange([...list, structuredClone(c.start)], "order")}
+          onClick={add}
         >
           + Add {c.noun}
         </button>
         {c.unset && Array.isArray(value) ? (
-          <button type="button" className="link" onClick={() => onChange(undefined, "order")}>
-            Take the list away
+          <button
+            type="button"
+            className="link"
+            onClick={() => {
+              setShape((n) => n + 1);
+              onChange(undefined, "order");
+            }}
+          >
+            {WORDS.removeAll}
           </button>
         ) : null}
       </div>
@@ -443,7 +585,9 @@ function Row(props: {
   const { control: c, item, at, few, onMove } = props;
   const name = `${c.noun} ${at + 1}`;
   const note = c.note?.(item);
-  const wrong = c.item.type === "number" ? outOfRange(c.item, item) : undefined;
+  const wrong =
+    c.item.type === "number" || c.item.type === "time" ? outOfRange(c.item, item) : undefined;
+  const own = useId();
   const tools = (
     <span className="row-tools">
       <button
@@ -474,20 +618,22 @@ function Row(props: {
     </span>
   );
   const control = (
-    <Control
-      id={props.id}
-      label={upper(name)}
-      control={c.item}
-      value={item}
-      written={props.written}
-      required
-      onChange={props.onChange}
-    />
+    <OwnNotes ids={wrong ? own : undefined} invalid={wrong !== undefined}>
+      <Control
+        id={props.id}
+        label={upper(name)}
+        control={c.item}
+        value={item}
+        written={props.written}
+        required
+        onChange={props.onChange}
+      />
+    </OwnNotes>
   );
   const under = (
     <>
       {canShow(c.item, item) ? null : <div className="field-hint">{WORDS.raw}</div>}
-      {wrong ? <Problem text={wrong} /> : null}
+      {wrong ? <Problem id={own} text={wrong} /> : null}
       {note ? <div className="field-hint">{note}</div> : null}
     </>
   );
@@ -514,6 +660,7 @@ function Entries(props: Props & { control: Of<"entries"> }) {
   const [draft, setDraft] = useState("");
   const [wrong, setWrong] = useState("");
   const list = useId();
+  const own = useId();
   const holder = obj(props.value) ?? {};
   const all = Object.entries(holder);
   const has = (name: string) => all.some(([k]) => k === name);
@@ -568,31 +715,21 @@ function Entries(props: Props & { control: Of<"entries"> }) {
           >
             ×
           </button>
-          <div className="entry-value">
-            <Control
-              id={`${id}-${name}`}
-              label={name}
-              control={c.value}
-              value={value}
-              written={writtenNumber(holder, name)}
-              required
-              onChange={(v, part) =>
-                onChange(
-                  Object.fromEntries(
-                    all.map(([k, x]) => [
-                      k,
-                      k === name ? (v === undefined ? startOf(c.value) : v) : x,
-                    ]),
-                  ),
-                  part ? `${name}.${part}` : name,
-                )
-              }
-            />
-            {canShow(c.value, value) ? null : <div className="field-hint">{WORDS.raw}</div>}
-            {c.value.type === "number" && outOfRange(c.value, value) ? (
-              <Problem text={outOfRange(c.value, value) as string} />
-            ) : null}
-          </div>
+          <EntryValue
+            id={`${id}-${name}`}
+            name={name}
+            control={c.value}
+            value={value}
+            written={writtenNumber(holder, name)}
+            onChange={(v, part) => {
+              const next = Object.fromEntries(
+                all.map(([k, x]) => [k, k === name ? (v === undefined ? startOf(c.value) : v) : x]),
+              );
+              const now = next[name];
+              if (!part && (now === null || typeof now !== "object")) typedAnew(next, name);
+              onChange(next, part ? `${name}.${part}` : name);
+            }}
+          />
         </div>
       ))}
       {c.key.options ? (
@@ -640,7 +777,38 @@ function Entries(props: Props & { control: Of<"entries"> }) {
             ))}
         </datalist>
       ) : null}
-      {wrong ? <Problem text={wrong} /> : null}
+      {wrong ? <Problem id={own} text={wrong} /> : null}
+    </div>
+  );
+}
+
+/** The value of one entry, with what is wrong with it under it. */
+function EntryValue(props: {
+  id: string;
+  name: string;
+  control: ValueControl;
+  value: unknown;
+  written: string | undefined;
+  onChange: Change;
+}) {
+  const { control: c, value } = props;
+  const own = useId();
+  const wrong = c.type === "number" || c.type === "time" ? outOfRange(c, value) : undefined;
+  return (
+    <div className="entry-value">
+      <OwnNotes ids={wrong ? own : undefined} invalid={wrong !== undefined}>
+        <Control
+          id={props.id}
+          label={props.name}
+          control={c}
+          value={value}
+          written={props.written}
+          required
+          onChange={props.onChange}
+        />
+      </OwnNotes>
+      {canShow(c, value) ? null : <div className="field-hint">{WORDS.raw}</div>}
+      {wrong ? <Problem id={own} text={wrong} /> : null}
     </div>
   );
 }
@@ -691,13 +859,17 @@ function VariantFields(props: Props & { control: Of<"variant"> }) {
 const ANY: ValueControl = { type: "any" };
 /** What a value can be, each with the control for it. */
 const KINDS: { id: string; label: string; control: ValueControl }[] = [
-  { id: "text", label: "Text", control: { type: "text" } },
-  { id: "number", label: "Number", control: { type: "number" } },
-  { id: "flag", label: "Yes or no", control: { type: "flag" } },
-  { id: "list", label: "List", control: { type: "rows", item: ANY, noun: "item", start: "" } },
+  { id: "text", label: TYPE_WORDS.string as string, control: { type: "text" } },
+  { id: "number", label: TYPE_WORDS.number as string, control: { type: "number" } },
+  { id: "flag", label: TYPE_WORDS.boolean as string, control: { type: "flag" } },
+  {
+    id: "list",
+    label: TYPE_WORDS.array as string,
+    control: { type: "rows", item: ANY, noun: "item", start: "" },
+  },
   {
     id: "group",
-    label: "Values by name",
+    label: TYPE_WORDS.object as string,
     control: { type: "entries", key: { label: "name" }, value: ANY, noun: "value", start: "" },
   },
 ];
@@ -737,6 +909,7 @@ function AnyValue(props: Props) {
 /** A text that holds JSON: its rows when they can show it, else the text, checked as it is typed. */
 function JsonText(props: Props & { control: Of<"jsonText"> }) {
   const { control: c, value } = props;
+  const report = useContext(ReportProblem);
   const text = str(value);
   const read = readable(c, value);
   if (c.of && read) {
@@ -745,9 +918,16 @@ function JsonText(props: Props & { control: Of<"jsonText"> }) {
         {...props}
         control={c.of}
         value={read.inner}
-        onChange={(v, part) =>
-          props.onChange(v === undefined ? undefined : rewritten(text, read.inner, v), part)
-        }
+        onChange={(v, part) => {
+          let next: string | undefined;
+          try {
+            next = v === undefined ? undefined : rewritten(text, read.inner, v, part);
+          } catch (e) {
+            report(e instanceof Error ? e.message : String(e));
+            return;
+          }
+          props.onChange(next, part);
+        }}
       />
     );
   }

@@ -776,8 +776,10 @@ describe("a time", () => {
       "No field can show this value",
     );
     expect(text()).toBe(was);
+    // Without a value it starts in the unit of its lower bound: 1 second.
+    expect(picked("Wait time limit unit", at)).toBe("seconds");
     set("Wait time limit", "5", at);
-    expect(limit(now()).wait_ttl_ms).toBe(300_000);
+    expect(limit(now()).wait_ttl_ms).toBe(5_000);
   });
 
   it("of a Desktop step and its retry has its unit too", () => {
@@ -816,7 +818,8 @@ describe("a time", () => {
     pick("Timeout unit", "minutes");
     expect(field("Timeout").value).toBe("60");
     expect(text()).toBe(was);
-    set("Timeout", "0.5");
+    // In minutes now: a thousandth of one is not a whole number of seconds.
+    set("Timeout", "0.001");
     expect(said(field("Timeout"))).toContain("whole number of seconds");
     set("Timeout", "90");
     expect(activity(now(), "AskPerson").timeoutSeconds.expression.value).toBe(5400);
@@ -844,7 +847,12 @@ describe("what is wrong with a field", () => {
   });
 
   it("of an input of a step is said under it too", () => {
-    show(desktop, "scan");
+    // Given in the step, not taken from a parameter of the flow.
+    show(
+      desktop,
+      "scan",
+      edited((d) => (d.stages[0].params.max_depth = 2)),
+    );
     set("max_depth", "9");
     const box = field("max_depth");
     const wrong = screen.getByTestId("loosened-max_depth");
@@ -930,7 +938,7 @@ describe("a number being typed", () => {
     const { now, text } = show(paper, "fold");
     set("Max turns", "-0", group("Call 1"));
     expect(Object.is(turns(now()).max_turns, 0)).toBe(true);
-    expect(text()).toContain('"max_turns": 0,');
+    expect(text()).toMatch(/"max_turns": 0\n/);
     set("Max turns", "1e3", group("Call 1"));
     expect(turns(now()).max_turns).toBe(1000);
     expect(said(box())).toContain("This must be 1 to 500.");

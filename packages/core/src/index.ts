@@ -14,11 +14,14 @@ export {
   canonicalSource,
   cloneTracked,
   numberText,
+  rearranged,
   trackSource,
+  typedAnew,
   writeTracked,
   writtenNumber,
 } from "./source-text.ts";
 export * from "./style.ts";
+export * from "./times.ts";
 export * from "./validate.ts";
 export * from "./versioning.ts";
 export * from "./versions/index.ts";

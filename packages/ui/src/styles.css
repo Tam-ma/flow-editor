@@ -1996,9 +1996,8 @@ textarea.bad {
   white-space: nowrap;
 }
 
+/* What is wrong with a value: under it, so that fields side by side stay level. */
 .loosened {
-  order: 3;
-  flex-basis: 100%;
   font-size: 11.5px;
   line-height: 1.35;
   color: var(--danger);
@@ -2062,7 +2061,7 @@ textarea.bad {
 }
 
 /* What it is beside the value, where that is one control. */
-.any-value:has(> input, > .check) {
+.any-value:has(> input, > .check, > .typed > input) {
   grid-template-columns: 108px minmax(0, 1fr);
 }
 
@@ -2075,8 +2074,14 @@ textarea.bad {
 }
 
 .row-line > .field-hint,
-.row-line > .loosened {
+.row-line .loosened {
   grid-column: 1 / -1;
+}
+
+/* Beside the value, also when what is said about it comes before them. */
+.row-line > .row-tools {
+  grid-row: 1;
+  grid-column: 2;
 }
 
 .row-group {
@@ -2155,7 +2160,24 @@ textarea.bad {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
-  align-items: end;
+  align-items: start;
+}
+
+/* A box and what is said about it, as parts of the field they are in. */
+.typed {
+  display: contents;
+}
+
+/* A time: its number, and beside it the unit. */
+.time {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px;
+  min-width: 0;
+}
+
+.time > input {
+  min-width: 0;
 }
 
 .case-row {
