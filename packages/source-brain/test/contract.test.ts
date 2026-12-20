@@ -57,6 +57,25 @@ describe("the Brain contract", () => {
     expect("error" in r ? r.error : "").toMatch(why);
   });
 
+  it.each(["inputs", "outputs", "outcomes"] as const)(
+    "refuses a catalog that lists one of an activity's %s twice: which one holds is unknown",
+    (what) => {
+      const twice = JSON.parse(sampleCatalog);
+      const start = twice.activities.find(
+        (a: { type: string }) => a.type === "Sample.StartActivity",
+      );
+      const first = start[what][0];
+      start[what].push(
+        typeof first === "string" ? first : { ...first, safety_bounds: { min: 1, max: 5 } },
+      );
+      const r = readBrainContract(schemaText, JSON.stringify(twice));
+      const name = typeof first === "string" ? first : first.name;
+      expect("error" in r ? r.error : "").toMatch(
+        new RegExp(`Sample.StartActivity.*${name}.*twice`),
+      );
+    },
+  );
+
   it("refuses a schema that would check less than it says", () => {
     const r = readBrainContract(schemaText.replace('"minItems"', '"minitems"'), sampleCatalog);
     expect("error" in r ? r.error : "").toMatch(/schema.*minitems/);

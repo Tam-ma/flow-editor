@@ -210,6 +210,8 @@ export interface ActionCatalog {
     /** The newest engine. */
     current: number;
     features: Record<string, number>;
+    /** Whether `requires.engine` may have more parts, `>=N.M` (see `parseEngineRequirement`). */
+    parts?: true;
   };
 }
 
