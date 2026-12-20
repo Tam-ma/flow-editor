@@ -302,6 +302,30 @@
         "message": "pack error: workflow 'issue-to-pr': stage 'plan': unclosed '{{' in template"
       }
     ],
+    "a template file, which a source pack has none of": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'issue-to-pr': stage 'plan': template file not in manifest"
+      }
+    ],
+    "goto the editor's own name for the end": [
+      {
+        "code": "compile",
+        "message": "pack error: workflow 'issue-to-pr': unknown stage '$end'"
+      }
+    ],
+    "a workflow that is null": [
+      {
+        "code": "schema",
+        "message": "null is not of type \"object\"",
+        "pointer": "/workflows/2"
+      },
+      {
+        "code": "compile",
+        "message": "pack error: invalid pack json: invalid type: null, expected struct WorkflowDef at line 532 column 8"
+      }
+    ],
+    "a workflow version with a number above u32": [],
     "template and template_file both": [
       {
         "code": "compile",

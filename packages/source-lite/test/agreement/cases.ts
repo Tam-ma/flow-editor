@@ -536,6 +536,40 @@ export const cases: AgreementCase[] = [
     editor: ["bad-params"],
   },
   {
+    name: "a template file, which a source pack has none of",
+    base: "1.1.1",
+    change: (p) => {
+      const s = itp(p, "plan");
+      delete s.template;
+      s.template_file = "plan.md";
+    },
+    editor: ["bad-params"],
+  },
+  {
+    name: "goto the editor's own name for the end",
+    base: "1.1.1",
+    change: (p) => {
+      itp(p, "plan").on_exhausted = { goto: "$end" };
+    },
+    editor: ["unknown-target"],
+  },
+  {
+    name: "a workflow that is null",
+    base: "1.1.1",
+    change: (p) => {
+      (p.workflows as unknown[]).push(null);
+    },
+    editor: ["schema"],
+  },
+  {
+    name: "a workflow version with a number above u32",
+    base: "1.1.1",
+    change: (p) => {
+      p.workflows[0]!.version = "1.4294967296.0";
+    },
+    editor: [],
+  },
+  {
     name: "template and template_file both",
     base: "1.1.1",
     change: (p) => {

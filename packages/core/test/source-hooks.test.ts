@@ -169,3 +169,16 @@ describe("a source's own version rules", () => {
     expect(r.issues.map((i) => i.message)).toEqual(["own rule"]);
   });
 });
+
+describe("a schema that cannot be used", () => {
+  const broken = { title: "broken in a test", $ref: "#/definitions/Nope" };
+
+  it("fails the check instead of passing it with a warning", () => {
+    for (const $schema of [undefined, "http://json-schema.org/draft-07/schema#"]) {
+      const schema = { ...broken, ...($schema ? { $schema } : {}) };
+      expect(checkSchema(schema, {}, "/at")).toMatchObject([
+        { code: "schema", severity: "error", pointer: "/at" },
+      ]);
+    }
+  });
+});
