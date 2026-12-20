@@ -1351,11 +1351,11 @@
     "focus": 3
   },
   "publish-refused": {
-    "text": 7,
-    "edge of a control": 1,
-    "pointer": 88,
+    "text": 8,
+    "edge of a control": 2,
+    "pointer": 89,
     "picked under the pointer": 3,
-    "focus": 2
+    "focus": 3
   },
   "publish-clean": {
     "text": 12,

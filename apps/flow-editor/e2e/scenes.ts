@@ -72,6 +72,16 @@ async function listing(page: Page) {
   await openFlow(page, "sample.repos.list");
 }
 
+/**
+ * Clicks a file command (Import…, Export…, Duplicate…): in a window of 1560 px or less it is in the
+ * File menu, which is opened first, as a person would.
+ */
+async function fileCommand(page: Page, name: string) {
+  const menu = page.getByRole("button", { name: "File", exact: true });
+  if (await menu.isVisible()) await menu.click();
+  await page.getByRole("button", { name, exact: true }).click();
+}
+
 const title = (page: Page, text: string) => page.getByLabel("Title").fill(text);
 
 async function dialog(page: Page, says?: string) {
@@ -355,7 +365,7 @@ export const SCENES: Scene[] = [
     says: "The dialog for a copy of a flow.",
     go: async (page) => {
       await listing(page);
-      await page.getByRole("button", { name: "Duplicate…" }).click();
+      await fileCommand(page, "Duplicate…");
       await dialog(page);
     },
     still: true,
@@ -464,7 +474,7 @@ export const SCENES: Scene[] = [
     says: "The dialog for a copy says that its id is used already.",
     go: async (page) => {
       await listing(page);
-      await page.getByRole("button", { name: "Duplicate…" }).click();
+      await fileCommand(page, "Duplicate…");
       await page.getByLabel("New flow id").fill("sample.review");
       await page.getByRole("button", { name: "Duplicate", exact: true }).click();
       await expect(page.getByRole("alert")).toBeVisible();
@@ -476,7 +486,7 @@ export const SCENES: Scene[] = [
     says: "The dialog for a copy where it can go in one of two folders.",
     go: async (page) => {
       await openTidy(page);
-      await page.getByRole("button", { name: "Duplicate…" }).click();
+      await fileCommand(page, "Duplicate…");
       await dialog(page);
     },
     still: true,
@@ -493,7 +503,7 @@ export const SCENES: Scene[] = [
           text: JSON.stringify({ id: "sample.new", version: "1.0.0", stages: [] }),
         };
       });
-      await page.getByRole("button", { name: "Import…" }).click();
+      await fileCommand(page, "Import…");
       await dialog(page, "Where does sample.new go?");
     },
     still: true,
@@ -503,7 +513,7 @@ export const SCENES: Scene[] = [
     says: "After the system's own file window: a flow is exported.",
     go: async (page) => {
       await listing(page);
-      await page.getByRole("button", { name: "Export…" }).click();
+      await fileCommand(page, "Export…");
       await expect(page.getByTestId("note")).toContainText("Exported to");
     },
   },

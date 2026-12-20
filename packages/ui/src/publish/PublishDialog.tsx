@@ -436,9 +436,15 @@ function Failed(props: { failure: PublishFailure; onBack: () => void; onClose: (
       </Details>
       <div className="dialog-actions">
         {problems ? (
-          <button type="button" className="primary" onClick={props.onClose}>
-            Back to the flow
-          </button>
+          <>
+            {/* A draft that came along with problems can be left out there. */}
+            <button type="button" onClick={props.onBack}>
+              Change what goes out
+            </button>
+            <button type="button" className="primary" onClick={props.onClose}>
+              Back to the flow
+            </button>
+          </>
         ) : (
           <>
             <button type="button" onClick={props.onClose}>
