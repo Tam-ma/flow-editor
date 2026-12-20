@@ -69,7 +69,7 @@ const more: Record<string, [change: (d: BrainFlow) => void, says: string]> = {
     (d) => {
       input(d, "Begin", "maxSteps").expression = { type: "Literal", value: 100_000 };
     },
-    "Max steps of step Begin",
+    "Steps before the run halts of step Begin, 100,000, is above what the app allows, 100",
   ],
   "an option Elsa cannot read": [
     (d) => {

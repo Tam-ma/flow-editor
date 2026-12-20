@@ -447,7 +447,11 @@ describe("safety bounds", () => {
   });
 
   it.each([
-    ["maxSteps", 101, /^Max steps of step Begin, 101, is above what the app allows, 100/],
+    [
+      "maxSteps",
+      101,
+      /^Steps before the run halts of step Begin, 101, is above what the app allows, 100/,
+    ],
     ["maxSteps", 0, /0, is below what the app needs, 1/],
     ["maxSteps", "500", /allows, 100/],
     ["maxRounds", 11, /^Max rounds .*allows, 10/],
@@ -559,7 +563,9 @@ describe("safety bounds", () => {
     };
     const found = after(from);
     expect(brief(found)).toEqual(["error loosened-floor /root/activities/0/maxSteps/expression"]);
-    expect(found[0]?.message).toMatch(/^Max steps of step Begin.*1 to 100.*variable/);
+    expect(found[0]?.message).toMatch(
+      /^Steps before the run halts of step Begin.*1 to 100.*variable/,
+    );
     const text = after((d) => {
       step(d, "Begin").retriesJson = {
         typeName: "String",

@@ -10,6 +10,8 @@ import {
   joinPointer,
   parseJson,
   pointerSegments,
+  timeIn,
+  timeTitle,
   trackSource,
   unboundedCycles,
   type ValidationContext,
@@ -23,6 +25,7 @@ import {
   COMPLETE,
   isNumeric,
   plainType,
+  titleFor,
 } from "./contract.ts";
 import {
   calleeOf,
@@ -55,6 +58,10 @@ type Step = Record<string, unknown>;
 type Severity = Issue["severity"];
 
 const VERSION_AT = joinPointer("/customProperties", FLOW_VERSION);
+
+/** An input as its field shows it: by the catalog's title, or a time by its own. */
+const titled = (i: { name: string; display_name?: string; description?: string }) =>
+  timeIn(i.name) ? timeTitle(titleFor(i)) : titleFor(i);
 
 const issue = (
   code: Issue["code"],
@@ -484,7 +491,7 @@ function checkBounded(
   at: string,
   id: string,
 ): Issue[] {
-  const what = `${fieldTitle(input.name)} of step ${id}`;
+  const what = `${titled(input)} of step ${id}`;
   const end = (n: number | undefined) => (n === undefined ? "?" : fieldValue(input.name, n));
   const range = `${end(floor.min)} to ${end(floor.max)}${floor.note ? ` (${floor.note})` : ""}`;
   const there = `${at}/expression/value`;
@@ -558,7 +565,7 @@ function checkVariable(
   at: string,
   id: string,
 ): Issue[] {
-  const what = `${fieldTitle(input.name)} of step ${id}`;
+  const what = `${titled(input)} of step ${id}`;
   const there = `${at}/expression/value`;
   if (variable === undefined) {
     const message = `${what} takes a variable and does not say which`;
@@ -609,7 +616,7 @@ function checkValues(
         issue(
           "bad-params",
           other
-            ? `${fieldTitle(name)} of ${entry.type} is ${other}, so it ${input ? "takes an expression" : "goes to a variable"}`
+            ? `${titled(input ?? output ?? { name })} of ${entry.type} is ${other}, so it ${input ? "takes an expression" : "goes to a variable"}`
             : `${entry.type} has no input or output ${fieldTitle(name)}`,
           at,
           id,
@@ -650,7 +657,7 @@ function checkValues(
     const need =
       held.kind === "literal" && !blank(held.value) ? wrongType(input.type, held.value) : undefined;
     if (need) {
-      const message = `${fieldTitle(name)} of step ${id} must be ${need}`;
+      const message = `${titled(input)} of step ${id} must be ${need}`;
       issues.push(issue("bad-params", message, `${at}/expression/value`, id));
     }
   }
