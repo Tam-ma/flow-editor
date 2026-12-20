@@ -16,6 +16,14 @@ describe("the words for problems", () => {
     expect(Object.keys(ISSUE_WORDS).sort()).toEqual([...ISSUE_CODES].sort());
   });
 
+  it("claim no more than every check with the code establishes", () => {
+    // A flow chosen by a variable is only unknown; a nested Brain activity may run elsewhere;
+    // Lite's playbooks have names too.
+    expect(ISSUE_WORDS["unknown-flow"]).not.toMatch(/does not exist/);
+    expect(ISSUE_WORDS["unsupported-kind"]).not.toMatch(/no engine/i);
+    expect(ISSUE_WORDS["duplicate-step"]).not.toMatch(/step/i);
+  });
+
   it("are plain for the rules of a source too", () => {
     for (const [rule, words] of Object.entries(RULE_WORDS)) {
       expect(words, rule).toMatch(/^[A-Z].{5,}[a-z]$/);
