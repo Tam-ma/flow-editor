@@ -1,0 +1,102 @@
+name: installers
+
+# Unsigned installers for macOS and Windows, kept as downloadable artifacts of the run.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - .github/workflows/installers.yml
+      - apps/flow-editor/src-tauri/**
+      - apps/flow-editor/package.json
+      - pnpm-lock.yaml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installers-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: installer (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macos
+            os: macos-latest
+            targets: aarch64-apple-darwin,x86_64-apple-darwin
+            args: --target universal-apple-darwin --bundles dmg
+            files: apps/flow-editor/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          - name: windows
+            os: windows-latest
+            targets: x86_64-pc-windows-msvc
+            args: --target x86_64-pc-windows-msvc --bundles nsis
+            files: apps/flow-editor/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.targets }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/flow-editor/src-tauri
+      - run: pnpm install --frozen-lockfile
+      - name: build the installer
+        run: pnpm --filter @flow-editor/app tauri build ${{ matrix.args }} -- --locked
+
+      - name: install it and check the app starts (macOS)
+        if: runner.os == 'macOS'
+        env:
+          FILES: ${{ matrix.files }}
+        run: |
+          set -euo pipefail
+          dmgs=($FILES)
+          test "${#dmgs[@]}" -eq 1
+          mkdir "$RUNNER_TEMP/dmg"
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" "${dmgs[0]}"
+          app="$RUNNER_TEMP/Tamma Flow Editor.app"
+          cp -R "$RUNNER_TEMP/dmg/Tamma Flow Editor.app" "$app"
+          hdiutil detach "$RUNNER_TEMP/dmg"
+          codesign --verify --deep --strict "$app"
+          lipo "$app/Contents/MacOS/tamma-flow-editor" -verify_arch arm64 x86_64
+          "$app/Contents/MacOS/tamma-flow-editor" &
+          pid=$!
+          sleep 10
+          kill -0 "$pid"
+          kill "$pid"
+
+      - name: install it and check the app starts (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          FILES: ${{ matrix.files }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = @(Get-ChildItem $env:FILES)
+          if ($setup.Count -ne 1) { throw "expected one installer, found $($setup.Count)" }
+          $install = Start-Process $setup[0].FullName -ArgumentList '/S' -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "the installer exited with $($install.ExitCode)" }
+          $exe = Join-Path $env:LOCALAPPDATA 'Tamma Flow Editor\tamma-flow-editor.exe'
+          $app = Start-Process $exe -PassThru
+          Start-Sleep -Seconds 10
+          $app.Refresh()
+          if ($app.HasExited) { throw "the app exited with $($app.ExitCode)" }
+          if ($app.MainWindowTitle -ne 'Tamma Flow Editor') { throw "no app window, title was '$($app.MainWindowTitle)'" }
+          Stop-Process -Id $app.Id -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tamma-flow-editor-${{ matrix.name }}
+          path: ${{ matrix.files }}
+          if-no-files-found: error
+          retention-days: 90

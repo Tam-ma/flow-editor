@@ -18,6 +18,21 @@ where-used.
 
 Design and plan: [docs/DESIGN.md](docs/DESIGN.md).
 
+## Install it
+
+Every push to `main` builds an installer for each system. Sign in to GitHub, open the newest green
+run of [installers](https://github.com/Tam-ma/flow-editor/actions/workflows/installers.yml?query=branch%3Amain),
+and download it from **Artifacts** at the bottom of the page. It arrives as a zip, and GitHub
+deletes it after 90 days.
+
+The installers are not signed by a known publisher, so each system warns the first time:
+
+- **Windows** (`tamma-flow-editor-windows`, x64): unzip, run the `-setup.exe`, then choose **More
+  info** and **Run anyway**. It installs for the current user and needs no administrator.
+- **macOS** (`tamma-flow-editor-macos`, Apple silicon and Intel): unzip, open the `.dmg`, and drag
+  the app to Applications. Open it once, then allow it in **System Settings > Privacy & Security**
+  with **Open Anyway**.
+
 ## Work on it
 
 Node 22 or later and pnpm 10.
