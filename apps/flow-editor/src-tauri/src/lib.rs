@@ -10,6 +10,7 @@ pub mod flows;
 pub mod layout;
 pub mod legacy;
 pub mod place;
+pub mod publish;
 pub mod published;
 pub mod runner;
 pub mod settings;
@@ -58,6 +59,25 @@ impl Checkouts {
             (roots.flows.clone(), roots.products.get(source).cloned())
         };
         place::of(source, flows.as_deref(), product.as_deref())
+    }
+
+    /// The flows checkout, when it is still the one the page means, and the product checkouts.
+    fn for_publishing(
+        &self,
+        checkout: &str,
+    ) -> Result<(PathBuf, HashMap<String, PathBuf>), HostError> {
+        let roots = self.0.lock().unwrap();
+        let flows = roots.flows.as_deref().ok_or_else(|| {
+            HostError::new(ErrorKind::NotACheckout, "choose the flows checkout first")
+        })?;
+        let root = Layout::open(flows)?.root;
+        if text(&root) != checkout {
+            return Err(HostError::new(
+                ErrorKind::CheckoutChanged,
+                format!("the flows checkout is now {}", root.display()),
+            ));
+        }
+        Ok((root, roots.products.clone()))
     }
 
     /// The source's place, when it still has the file the page `opened`: the same checkout, and

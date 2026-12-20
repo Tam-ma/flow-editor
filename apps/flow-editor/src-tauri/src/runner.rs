@@ -6,7 +6,7 @@
 //! never a path. A sandbox run gets a new, empty folder the host makes: the page cannot name one.
 
 #[cfg(unix)]
-mod leftover;
+pub(crate) mod leftover;
 pub mod process;
 mod tree;
 
@@ -342,13 +342,13 @@ fn is_run_folder(dir: &Path) -> bool {
 }
 
 /// The files of one run, removed with it.
-struct Files {
-    dir: PathBuf,
+pub(crate) struct Files {
+    pub(crate) dir: PathBuf,
 }
 
 impl Files {
     /// A new folder only this user can open. It fails when the folder exists.
-    fn new() -> std::io::Result<Files> {
+    pub(crate) fn new() -> std::io::Result<Files> {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

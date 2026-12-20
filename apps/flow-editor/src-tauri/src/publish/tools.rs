@@ -81,7 +81,10 @@ impl Need {
             )),
             Need::Dotnet => Some((&["--list-sdks"], |said| {
                 said.lines().any(|l| {
-                    let major = l.split('.').next().and_then(|n| n.trim().parse::<u32>().ok());
+                    let major = l
+                        .split('.')
+                        .next()
+                        .and_then(|n| n.trim().parse::<u32>().ok());
                     major.is_some_and(|n| n >= 8)
                 })
             })),
@@ -106,6 +109,14 @@ pub struct Tools {
 }
 
 impl Tools {
+    /// None found yet, and where they are looked for.
+    pub fn none(finder: &Finder) -> Tools {
+        Tools {
+            found: HashMap::new(),
+            path: std::env::join_paths(&finder.dirs).unwrap_or_default(),
+        }
+    }
+
     /// One that was asked for, and found.
     pub fn get(&self, need: Need) -> &Tool {
         &self.found[&need]
@@ -262,17 +273,20 @@ fn usual() -> Vec<PathBuf> {
     {
         dirs.extend(["Git\\cmd", "GitHub CLI", "nodejs", "dotnet"].map(|d| root.join(d)));
         // Such as `Python313`.
-        dirs.extend(
-            newest_in(&root)
-                .into_iter()
-                .filter(|d| d.file_name().is_some_and(|n| n.to_string_lossy().starts_with("Python3"))),
-        );
+        dirs.extend(newest_in(&root).into_iter().filter(|d| {
+            d.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("Python3"))
+        }));
     }
     if let Some(local) = var("LOCALAPPDATA") {
         dirs.extend(newest_in(&local.join("Programs").join("Python")));
         dirs.extend(
-            ["Programs\\Git\\cmd", "Programs\\GitHub CLI", "Microsoft\\WindowsApps"]
-                .map(|d| local.join(d)),
+            [
+                "Programs\\Git\\cmd",
+                "Programs\\GitHub CLI",
+                "Microsoft\\WindowsApps",
+            ]
+            .map(|d| local.join(d)),
         );
     }
     if let Some(home) = var("USERPROFILE") {
@@ -291,18 +305,56 @@ fn usual() -> Vec<PathBuf> {
 /// sign-in it keeps itself.
 #[cfg(not(windows))]
 pub const ENVIRONMENT: &[&str] = &[
-    "USER", "LOGNAME", "LANG", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR",
-    "DBUS_SESSION_BUS_ADDRESS", "GH_CONFIG_DIR", "SSL_CERT_FILE", "SSL_CERT_DIR", "HTTPS_PROXY",
-    "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy", "CARGO_HOME", "RUSTUP_HOME",
-    "DOTNET_ROOT", "NUGET_PACKAGES", "DEVELOPER_DIR",
+    "USER",
+    "LOGNAME",
+    "LANG",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_RUNTIME_DIR",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "GH_CONFIG_DIR",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "HTTPS_PROXY",
+    "https_proxy",
+    "HTTP_PROXY",
+    "http_proxy",
+    "NO_PROXY",
+    "no_proxy",
+    "CARGO_HOME",
+    "RUSTUP_HOME",
+    "DOTNET_ROOT",
+    "NUGET_PACKAGES",
+    "DEVELOPER_DIR",
 ];
 #[cfg(windows)]
 pub const ENVIRONMENT: &[&str] = &[
-    "USERNAME", "USERDOMAIN", "HOMEDRIVE", "HOMEPATH", "APPDATA", "PROGRAMDATA", "ALLUSERSPROFILE",
-    "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "COMMONPROGRAMFILES", "SYSTEMDRIVE",
-    "WINDIR", "COMSPEC", "PATHEXT", "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS",
-    "GH_CONFIG_DIR", "SSL_CERT_FILE", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "CARGO_HOME",
-    "RUSTUP_HOME", "DOTNET_ROOT", "NUGET_PACKAGES",
+    "USERNAME",
+    "USERDOMAIN",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "APPDATA",
+    "PROGRAMDATA",
+    "ALLUSERSPROFILE",
+    "PROGRAMFILES",
+    "PROGRAMFILES(X86)",
+    "PROGRAMW6432",
+    "COMMONPROGRAMFILES",
+    "SYSTEMDRIVE",
+    "WINDIR",
+    "COMSPEC",
+    "PATHEXT",
+    "PROCESSOR_ARCHITECTURE",
+    "NUMBER_OF_PROCESSORS",
+    "GH_CONFIG_DIR",
+    "SSL_CERT_FILE",
+    "HTTPS_PROXY",
+    "HTTP_PROXY",
+    "NO_PROXY",
+    "CARGO_HOME",
+    "RUSTUP_HOME",
+    "DOTNET_ROOT",
+    "NUGET_PACKAGES",
 ];
 
 #[cfg(test)]
