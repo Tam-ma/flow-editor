@@ -121,10 +121,21 @@ export const deployFailed = {
 
 /** The made-up flows with a history, for a Desktop that runs their engine. */
 export async function openTidyWithEngine(page: Page) {
-  const path = "../../../packages/source-desktop/contract/action-catalog.stub.json";
-  const stub = JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
+  const contract = (name: string) =>
+    readFileSync(
+      new URL(`../../../packages/source-desktop/contract/${name}`, import.meta.url),
+      "utf8",
+    );
+  // A checkout that runs format 2, with its own schema of it, as Desktop's checks ask.
+  const stub = JSON.parse(contract("action-catalog.stub.json"));
+  stub.definitionFormat = 2;
   stub.engine.current = 2;
-  await page.addInitScript((catalog) => {
+  const files = {
+    "flow-catalog.v1.json": JSON.stringify(stub),
+    "shared-flow.schema.json": contract("shared-flow.schema.v1.json"),
+    "flow-definition.v2.schema.json": contract("flow-definition.v2.stub.schema.json"),
+  };
+  await page.addInitScript((put) => {
     type Made = {
       files: Map<string, string>;
       settings: { checkouts: object };
@@ -135,11 +146,11 @@ export async function openTidyWithEngine(page: Page) {
       set(made: Made) {
         host = made;
         const folder = "/memory/desktop/crates/tamma-workflows/flows";
-        host.files.set(`${folder}/flow-catalog.v1.json`, catalog);
+        for (const [name, text] of Object.entries(put)) host.files.set(`${folder}/${name}`, text);
         host.settings = { ...host.settings, checkouts: { desktop: "/memory/desktop" } };
       },
     });
-  }, JSON.stringify(stub));
+  }, files);
   await openTidy(page);
 }
 
