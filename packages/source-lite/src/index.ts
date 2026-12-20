@@ -88,7 +88,7 @@ const SAYS: Record<VersionFinding["code"], (f: VersionFinding, of: string) => st
     const [, was = "", now, bump, reasons] = m ?? [];
     const least = nextLiteVersion(was, bump as Bump, []);
     if (!least) return `${of} needs a higher version for this change`;
-    return `${of} needs version ${least} or higher for this change (now ${now}, published ${was}): ${inWords(reasons)}`;
+    return `${of} needs version ${least} or higher for this change (now ${now}, previous ${was}): ${inWords(reasons)}`;
   },
   "changelog-missing": (_, of) => `${of} needs a changelog note that says what changed`,
   duplicate: () => "another file of this pack has the same version",
