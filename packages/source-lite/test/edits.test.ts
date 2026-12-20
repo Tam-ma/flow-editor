@@ -49,6 +49,18 @@ describe("Lite edits", () => {
     expect(JSON.stringify(doc)).toBe(before);
   });
 
+  it("refuse a field path that would reach an object's prototype", () => {
+    const doc = pack("1.1.1");
+    for (const path of [
+      ["__proto__", "polluted"],
+      ["constructor", "prototype", "polluted"],
+    ]) {
+      expect(() => setStageField(doc, WF, "fix", path, true)).toThrow(/not a field/);
+      expect(() => setWorkflowField(doc, WF, path, true)).toThrow(/not a field/);
+    }
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+  });
+
   it("add a stage after another, or first, and refuse an id in use", () => {
     const doc = pack("1.1.1");
     expect(ids(addStage(doc, WF, triage, "reproduce")).slice(0, 3)).toEqual([

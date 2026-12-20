@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  floorOf,
   LITE_CATALOG_PATH,
   LITE_SCHEMA_PATH,
   type LiteCatalogFile,
@@ -34,6 +35,18 @@ function engine1(): LiteCatalogFile {
 }
 
 describe("the Lite contract", () => {
+  it("names a floor by the last part of its path, without its selector", () => {
+    expect(floorOf({ path: "workflows[].stages[].max_retries", max: 10 }).param).toBe(
+      "max_retries",
+    );
+    expect(floorOf({ path: "stages[kind=fanout].spawn", max_items: 8 }).param).toBe("spawn");
+    expect(floorOf({ path: "x" }).param).toBe("x");
+    // A long run of brackets is read in linear time.
+    const t = Date.now();
+    expect(floorOf({ path: "[".repeat(100_000) }).param).toBe("[".repeat(100_000));
+    expect(Date.now() - t).toBeLessThan(500);
+  });
+
   it("is pinned to a tamma-brain commit, as a test fixture", () => {
     expect(pinnedContract.origin).toBe("stub");
     expect(pinnedContract.commit).toMatch(/^[0-9a-f]{40}$/);
