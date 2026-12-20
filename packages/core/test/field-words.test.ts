@@ -21,6 +21,24 @@ describe("the words for a field in a problem", () => {
     expect(fieldValue("max_depth", 7)).toBe("7");
   });
 
+  it("give a time with its unit, whatever it is: below 0, or not a whole second", () => {
+    expect(fieldValue("step_ttl_ms", -1500)).toBe("-1.5 seconds");
+    expect(fieldValue("step_ttl_ms", 1500)).toBe("1.5 seconds");
+    expect(fieldValue("deadline_ms", 750)).toBe("0.75 seconds");
+    expect(fieldValue("waitSeconds", -1)).toBe("-1 second");
+    expect(fieldTitle("step_ttl_ms")).toBe("Step time limit");
+  });
+
+  it("are the same under a field as in the problem", () => {
+    const f = { param: "step_ttl_ms", min: 10_000 };
+    expect(boundText(f, -1500, "ms")).toBe("is below what the app needs, 10 seconds");
+    expect(checkBound(f, -1500, "/x", "Step time limit")?.message).toBe(
+      `Step time limit, -1.5 seconds, ${boundText(f, -1500, "ms")}`,
+    );
+    expect(boundText({ param: "n", max: 6 }, 6)).toBeNull();
+    expect(boundText({ param: "n", min: 1, zero: "unbounded" }, 0)).toBeNull();
+  });
+
   it("say what the app allows, in the field's words and units", () => {
     const f = { param: "wait_ttl_ms", max: 172_800_000 };
     const issue = checkBound(f, 259_200_000, "/limits/wait_ttl_ms", fieldTitle(f.param));

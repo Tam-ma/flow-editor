@@ -750,9 +750,9 @@ describe("a time", () => {
     expect(limit(now()).run_ttl_ms).toBe(259_200_000);
     const box = field("Run time limit", at);
     expect(screen.getByTestId("loosened-run_ttl_ms").textContent).toBe(
-      "3 days loosens the code floor: the ceiling is 2 days",
+      "3 days is above what the app allows, 2 days",
     );
-    expect(said(box)).toContain("the ceiling is 2 days");
+    expect(said(box)).toContain("is above what the app allows, 2 days");
     set("Run time limit", "0", at);
     expect(limit(now()).run_ttl_ms).toBe(0);
     expect(screen.queryByTestId("loosened-run_ttl_ms")).toBeNull();
@@ -857,7 +857,7 @@ describe("what is wrong with a field", () => {
     const box = field("Max depth");
     const wrong = screen.getByTestId("loosened-max_depth");
     expect(after(box, wrong)).toBe(true);
-    expect(said(box)).toContain("ceiling is 6");
+    expect(said(box)).toContain("is above what the app allows, 6");
   });
 });
 

@@ -129,7 +129,7 @@ describe("the step inspector", () => {
     setup(listing, "scan");
     expect(screen.queryByTestId("loosened-max_depth")).toBeNull();
     fireEvent.change(screen.getByLabelText("Max depth"), { target: { value: "9" } });
-    expect(screen.getByTestId("loosened-max_depth").textContent).toMatch(/ceiling.*6/);
+    expect(screen.getByTestId("loosened-max_depth").textContent).toMatch(/is above what the app allows, 6$/);
   });
 
   it("shows a value taken from a flow parameter, with its default", () => {
