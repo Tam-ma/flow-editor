@@ -13,6 +13,7 @@ import {
   LOCAL,
   lite,
   open,
+  openPart,
   PACK,
   packText,
   ROOT,
@@ -104,7 +105,7 @@ describe("publishing a draft", () => {
     }
     // Plain words first: which account it goes as, and that it goes on by itself.
     const sends = screen.getByTestId("sends").textContent;
-    expect(sends).toContain("as someone");
+    expect(sends).toContain("as sample-publisher");
     expect(sends).toContain("published by itself");
     expect(screen.getByTestId("plan").closest("details")?.open).toBe(false);
     expect(host.publisher.calls.some((c) => c.startsWith("confirm"))).toBe(false);
@@ -289,7 +290,7 @@ describe("publishing a draft", () => {
     expect(screen.getByTestId("plan").textContent).toContain("eeeeeeeeee");
     click("publish-yes");
     const said = await screen.findByTestId("switched", {}, { timeout: 5000 });
-    expect(said.textContent).toContain("someone");
+    expect(said.textContent).toContain("sample-publisher");
     expect(said.textContent).toContain("another");
     click("publish-yes");
     await until("opened");
@@ -303,12 +304,14 @@ describe("publishing a draft", () => {
     await until("failed");
     const left = await screen.findByTestId("unfinished");
     expect(left.textContent).toContain("flow/local-sample.one-1.0.1");
+    // The button says what it leads to.
+    expect(label()).toBe("Finish publishing…");
     cleanup();
     // Another editor, with the same notes.
     const next = withDraft();
     next.publisher.left = host.publisher.left;
     await start(next);
-    await waitFor(() => expect(label()).toBe("Unfinished…"));
+    await waitFor(() => expect(label()).toBe("Finish publishing…"));
     click("publish-open");
     await screen.findByTestId("unfinished");
     fireEvent.click(button("Finish it"));
@@ -318,7 +321,7 @@ describe("publishing a draft", () => {
     await until("opened");
     expect(next.publisher.calls).toContain("finish open");
     fireEvent.click(button("Close"));
-    await waitFor(() => expect(label()).not.toBe("Unfinished…"));
+    await waitFor(() => expect(label()).not.toBe("Finish publishing…"));
   });
 
   it("removes the branch that was left", async () => {
@@ -431,9 +434,17 @@ describe("the review", () => {
     const host = withDraft();
     host.publisher.found = { ...cleanReview("codex"), personal: true };
     await checked(host);
-    expect(screen.getByTestId("personal").textContent).toContain(
-      "Codex 1.2.3 also follows instructions of your own",
+    expect(screen.getByTestId("personal").textContent).toBe(
+      "Codex also uses your own settings on this computer, which may change what it finds.",
     );
+  });
+
+  it("says the GitHub account it goes out as, and only that it is the person's when nobody knows", async () => {
+    const host = withDraft();
+    host.publisher.account = "";
+    await checked(host);
+    const sends = screen.getByTestId("sends").textContent;
+    expect(sends).toContain("sends it to GitHub as your GitHub account.");
   });
 
   it("says there is nobody to review it, and why each one cannot", async () => {
@@ -531,6 +542,53 @@ describe("callers that a version leaves behind", () => {
     fireEvent.click(within(caller("sample.digest")).getByRole("button"));
     expect((await behind().findByRole("alert")).textContent).toContain("the disk is full");
     expect(screen.queryByTestId("publish-also-sample.digest")).toBe(null);
+  });
+});
+
+describe("the note of what changed", () => {
+  const changelog = () => screen.getByLabelText("Changelog") as HTMLTextAreaElement;
+  const box = () => screen.getByTestId("publish-note-sample-pack") as HTMLTextAreaElement;
+  const opened = async () => {
+    const host = await lite();
+    await openPart("paper-plane");
+    await waitFor(() =>
+      expect(screen.getByTestId("publish-open")).toHaveProperty("disabled", false),
+    );
+    click("publish-open");
+    await screen.findByTestId("publish-note-sample-pack");
+    return host;
+  };
+
+  it("is the playbook's own changelog, and a change to either is a change to both, undone at once", async () => {
+    const host = await opened();
+    expect(box().value).toBe("Fold slowly");
+    fireEvent.change(box(), { target: { value: "Fold slowly, then" } });
+    fireEvent.change(box(), { target: { value: "Fold slowly, then fly" } });
+    expect(box().value).toBe("Fold slowly, then fly");
+    // It is in the flow, and saved, as the publish takes what is saved.
+    await waitFor(() => {
+      const saved = JSON.parse(host.files.get(`${PACK}/1.1.1.json`)!);
+      expect(saved.workflows[0].changelog).toBe("Fold slowly, then fly");
+    });
+    await waitFor(() => expect(screen.queryByText(/not saved/)).toBe(null));
+    fireEvent.click(button("Cancel"));
+    expect(changelog().value).toBe("Fold slowly, then fly");
+    // One undo takes back the whole edit of the note.
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(changelog().value).toBe("Fold slowly");
+    // And the box follows the flow.
+    click("publish-open");
+    await waitFor(() => expect(box().value).toBe("Fold slowly"));
+  });
+
+  it("stays a box of its own where the flow has no changelog", async () => {
+    const host = withDraft();
+    await dialog(host);
+    await write("Only here.");
+    expect((screen.getByTestId("publish-note-sample.one") as HTMLTextAreaElement).value).toBe(
+      "Only here.",
+    );
+    expect(host.files.get(`${LOCAL}/1.0.1.json`)).toBe(draft());
   });
 });
 

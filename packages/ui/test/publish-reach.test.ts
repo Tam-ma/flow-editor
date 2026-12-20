@@ -68,18 +68,21 @@ describe("whether a product reads what is deployed to it", () => {
 
 const IN_USE: Where = { at: "active" };
 
-const progress = (...versions: [product: string, where: Where, use: Use][]): PublishProgress => ({
+const progress = (
+  ...versions: [product: string, where: Where, use: Use, merged?: boolean][]
+): PublishProgress => ({
   pull: null,
   others: [],
   settled: true,
   versions: versions.map(
-    ([product, where, use], i): VersionProgress => ({
+    ([product, where, use, merged = true], i): VersionProgress => ({
       folder: product === "desktop" ? "local" : product,
       id: `flow-${i}`,
       version: "1.2.0",
       file: `${product}/flow-${i}/1.2.0.json`,
       product,
       use,
+      merged,
       channels: [
         { channel: "staging", where, active: "1.2.0", last: null },
         { channel: "production", where, active: "1.2.0", last: null },
@@ -127,6 +130,18 @@ describe("what is said once it is deployed", () => {
       ["lite", IN_USE, { reads: true, note: null }],
     );
     expect(reachOf(lite, true).is).toBe("live");
+  });
+
+  it("says published once it is on main, for a product that has no deploy to read it", () => {
+    // Desktop and Brain have no deploy of their own: nothing says it is deployed.
+    const none: Where = { at: "unknown", why: "there is no deploy run of it" };
+    const reach = reachOf(progress(["desktop", none, { reads: false, note: NOTE }]), true);
+    expect(reach).toMatchObject({ is: "published", says: "Published." });
+    expect(reach.why).toBe("The Desktop app doesn't use it yet.");
+    // Not merged yet, it is not published.
+    const open: Where = { at: "not-there", why: "it is not merged yet" };
+    const before = reachOf(progress(["brain", open, { reads: false, note: NOTE }, false]), false);
+    expect(before.is).toBe("waiting");
   });
 
   it("goes on saying what holds it before it is deployed", () => {
