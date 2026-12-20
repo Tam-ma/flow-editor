@@ -6,7 +6,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { ActionCatalog, SourceAdapter } from "@flow-editor/core";
+import { type ActionCatalog, MAX_DEPTH, type SourceAdapter } from "@flow-editor/core";
 import { brainCheckoutContract, createBrainAdapter } from "@flow-editor/source-brain";
 import { desktopAdapter, desktopCatalog } from "@flow-editor/source-desktop";
 import { liteAdapter, pinnedCatalog } from "@flow-editor/source-lite";
@@ -64,13 +64,21 @@ const brainFlow = made(
   read("source-brain/fixtures/flows/sample-build/1.1.0.json"),
 );
 
-/** Opens a flow after `change` to its JSON, with a step of it, or the flow itself, in view. */
+/** Where {@link nested} lists go in the text of a flow: some stacks are too small to write them. */
+const NESTED = "@nested";
+const nested = (n: number) => `${"[".repeat(n)}${"]".repeat(n)}`;
+
+/**
+ * Opens a flow after `change` to its JSON, with a step of it, or the flow itself, in view. `levels`
+ * is how many lists are in each other where the change put {@link NESTED}.
+ */
 // biome-ignore lint/suspicious/noExplicitAny: the JSON of any source
-function show(of: Made, step: string | null, change: (doc: any) => void) {
+function show(of: Made, step: string | null, change: (doc: any) => void, levels = 0) {
   const doc = JSON.parse(of.text);
   change(doc);
   const store = new EditorStore({ adapter: of.adapter, catalog: of.catalog });
-  store.open({ path: "/c/x.json", text: `${JSON.stringify(doc, null, 2)}\n` });
+  const text = `${JSON.stringify(doc, null, 2)}\n`.replace(`"${NESTED}"`, nested(levels));
+  store.open({ path: "/c/x.json", text });
   if (step) store.select(step);
   render(<Inspector store={store} catalog={of.catalog} flowIds={[]} />);
   // biome-ignore lint/suspicious/noExplicitAny: the JSON of any source
@@ -355,24 +363,34 @@ describe("an outcome that leads to several steps", () => {
 });
 
 describe("a value nested deeper than anyone can read", () => {
-  const deep = (n: number) => JSON.parse(`${"[".repeat(n)}${"]".repeat(n)}`);
-  it.each([
+  const flows: [string, Made, (doc: never) => void][] = [
     [
       "Desktop",
       desktop,
-      (d: { params: object }) => void Object.assign(d.params, { x: deep(3000) }),
+      (d: { params: object }) => void Object.assign(d.params, { x: { default: NESTED } }),
     ],
-    ["Lite", lite, (d: object) => void Object.assign(liteStage(d), { x: deep(3000) })],
+    ["Lite", lite, (d: object) => void Object.assign(liteStage(d), { x: NESTED })],
     [
       "Brain",
       brainFlow,
-      (d: { variables: object[] }) => void Object.assign(d.variables[0]!, { value: deep(3000) }),
+      (d: { variables: object[] }) => void Object.assign(d.variables[0]!, { value: NESTED }),
     ],
-  ])("is said to be that in a %s flow, and crashes nothing", (_, of, change) => {
-    const { store } = show(of as Made, null, change as (d: unknown) => void);
+  ];
+
+  it.each(flows)("is said to be that in a %s flow, and crashes nothing", (_, of, change) => {
+    const { store } = show(of, null, change as (d: unknown) => void, 3000);
     expect(store.getState().issues).toMatchObject([
       { code: "parse", message: expect.stringContaining("nested") },
     ]);
     expect(screen.getByTestId("inspector")).toBeTruthy();
+  });
+
+  it.each(flows)("is read, shown and written in a %s flow up to the limit", (_, of, change) => {
+    const { store, was } = show(of, null, change as (d: unknown) => void, MAX_DEPTH - 10);
+    expect(store.getState().issues.map((i) => i.code)).not.toContain("parse");
+    expect(store.getState().doc).not.toBeNull();
+    store.setField(["title"], "Another");
+    expect(store.getState().text).not.toBe(was);
+    expect(store.getState().text).toContain(nested(MAX_DEPTH - 10));
   });
 });

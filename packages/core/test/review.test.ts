@@ -263,7 +263,8 @@ describe("text positions", () => {
     // Brackets in a text are no nesting, nor are those that closed.
     expect(parseJson(JSON.stringify(["[".repeat(3000), '\\"{'])).issues).toEqual([]);
     expect(parseJson(`[${Array(3000).fill("[]").join(",")}]`).issues).toEqual([]);
-    expect(() => readValue(nested(3000))).toThrow(/nested/);
+    // Found without a call for each level, which no stack would have room for.
+    expect(() => readValue(nested(1_000_000))).toThrow(/nested/);
     expect(readValue('\uFEFF{"a": 1}')).toEqual({ a: 1 });
   });
 });
