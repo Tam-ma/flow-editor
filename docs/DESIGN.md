@@ -3,8 +3,9 @@
 ## What it is
 
 One owner-only desktop app, native on macOS and Windows with one installer for each, that edits
-and tests every Tamma flow. It has three sources, and each is a section of the same window,
-pointed at its own checkout:
+and tests every Tamma flow. It has three sources, and each is a section of the same window. Their
+definitions are moving to one repository ([the flows checkout](#the-flows-checkout)); before that
+they were, and some still are, in the products' own:
 
 - **Desktop:** Tamma Desktop's local flows, as definition files in a `tamma-desktop` checkout
   (the first came with #947; the rest move from Rust into files in waves, #962).
@@ -58,19 +59,29 @@ apps/flow-editor         (PR 2) the Tauri app: one window, three source sections
   they cannot drift. Undo and redo keep document states. Typing in the JSON view re-parses; while
   the text does not parse, the graph keeps the last good state and the error shows at its line.
 - **The graph opens fitted to its pane**, the whole flow visible, and fits again when the pane's size
-  changes, unless the person has panned or zoomed since. Fit gives it back. The zoom controls are in
+  changes, unless the person has panned or zoomed since. Fit gives it back. It never goes below the
+  zoom where the steps show their names: a flow too large for that opens at its first step, or at the
+  selected one, and stays where it is while it is edited. Zooming out further is the person's to do,
+  and gives the overview. The zoom controls are in
   the tab bar, so no step is ever under them. Text is drawn no smaller than a readable size on
   screen: labels are scaled against the zoom, and one that would meet another, or a step's own
   words, is left out. Widths are measured in the font the window draws. Every port and route names
   itself in full on hover and on keyboard focus, and the inspector shows a branch's whole
   conditions.
+- **The main path goes straight down** (`layout.ts`, with no layout library): each step's main next
+  step is right below it, the good outcome first, and the steps off that path stand in columns
+  beside it. Routes run between the rows and the columns, never over a step. The routes a step takes
+  back to itself are a ↻ on it, with their outcomes on hover and focus. The routes to the end share
+  one lane with one label per outcome; only the main path goes to the end by itself.
+- **A route's colour is what it means**, the same for every source (`tones.ts`): the good path
+  (pass, approved, next) green, a failure or a refusal red, doing it again purple, a limit that was
+  reached (exhausted, timeout) amber, and one way of several, such as a case, blue. The words stay:
+  no meaning is in the colour alone.
 - **A step shows less as it gets smaller:** everything; its name with what fits beside it; its name
-  only; then a plain shape in the colour of its kind, with its name on hover and focus. A flow too
-  long to read in one window is an overview, and zooming in gives the words back.
+  only; then, once the person has zoomed out that far, a plain shape in the colour of its kind, with
+  its name on hover and focus. The end does the same.
 - **Every port has its own area to press**, never wider than halfway to the next one. Where that is
   too small to hit, the port takes no drag and says so: the person zooms in, or uses the inspector.
-- **A route that passes other steps goes down a lane beside them**, the way the layout engine (dagre)
-  makes room for it, so no route runs behind a step it has nothing to do with.
 - **A view the person set stays** when the pane changes size, moved only as far as it takes to keep
   a selected step in sight that was in sight before.
 - **The sidebar and the inspector collapse**, by a button or ⌘B and ⇧⌘B (Ctrl+B and Ctrl+Shift+B on
@@ -109,6 +120,64 @@ Shared checks (`packages/core`), run on every edit:
 
 Source checks (Desktop): format 1 or format 2 schema, duplicate step ids, format-2 features
 used without `"format": 2`.
+
+## The flows checkout
+
+One checkout holds the definitions of every source. `flows.json` at its root makes it one:
+
+```json
+{
+  "layout_version": 1,
+  "sources": {
+    "shared": { "path": "shared", "tooling": null },
+    "local": { "path": "local", "tooling": null },
+    "brain": { "path": "brain", "tooling": { "repo": "<owner>/<repo>", "released": "<commit>" } },
+    "lite": { "path": "lite", "tooling": { "repo": "<owner>/<repo>", "released": "<commit>" } }
+  }
+}
+```
+
+- A version is the file `<folder>/<id>/<major.minor.patch>.json`. A Lite pack stays whole, and the
+  id is the pack's.
+- Desktop shows `local` and `shared`, under those headings. A shared flow is listed once, and its id
+  is used in no other folder. Lite shows `lite`, with each pack's playbooks under it.
+- A `layout_version` the editor does not know is refused, with a message. So is a folder that is
+  absolute, has `..`, overlaps another, or is or passes through a link.
+- An empty or missing source folder means no flows yet. It is not an error.
+
+**Checkouts.** The person chooses the flows checkout once. Each source also has a product checkout,
+used only for its schema, catalog and runner; without one the bundled copies are used and the stub
+banner says so. The host confines both the same way. A write names the checkout and the file the
+flow was opened from, and the host refuses it when either is no longer what that id and version
+stand for, as after a change of `flows.json`. So it can never land in another checkout or file.
+
+**Open drafts** are kept per version, also several of one flow: each is listed under its flow until
+it is saved, and a save never takes the version of another open one.
+
+**What is published** is what `origin/main` has; there is no lock file. The host asks git, with
+fixed arguments, no shell and a time limit (`published.rs`), and reads the last fetched state: it
+does not fetch.
+
+- A published version is read-only in the app, and the host refuses to write it. It looks again at
+  the revision just before it replaces a file, so a fetch in between is noticed. When a draft's
+  version has been published meanwhile, the app offers to save the draft as a new version.
+- What a version is compared with is its text in git at that revision, not the file in the checkout,
+  which may be changed or missing. It is read as stored: no filter, textconv or hook of the checkout
+  runs, and nothing is fetched.
+- **New version** copies the text into a new file, at the smallest version that the changes since
+  the newest published one allow, above every version there is. As the changes grow, a note says
+  when a larger bump is needed, and raises it on a click. In a pack this covers the pack's version
+  and each changed playbook's.
+- Without git, a repository or `origin/main`, the state is **unknown**, never "new". The app says
+  why, and saving over an existing file then asks every time. **Save as a new version** is the
+  default answer.
+- A version that is on `origin/main` but not in the checkout is named, and new versions go above it.
+
+**The old folders.** `legacy.rs` still knows where Desktop and Lite kept their definitions in the
+product checkouts. A source uses its old folder only when no flows checkout is chosen or that has no
+flows for it, and the sidebar says which one is in use. Lite's old pre-releases (`1.2.0-rc.1`) open
+there, by Lite's own version rules; the flows checkout has none. Delete that module when every source has
+moved.
 
 ## Versions
 
@@ -161,7 +230,7 @@ confirmed on 2026-12-20 (facts from #947, and rulings for #962 and #963):
   local flow needs them.
 
 **The checkout's contract.** The app reads these files from `crates/tamma-workflows/flows/` in the
-configured checkout, by fixed name, confined to it like a definition:
+Desktop checkout, by fixed name, confined to it like a definition:
 
 | File | What |
 | --- | --- |
@@ -200,8 +269,8 @@ has `id`, `title`, `level`, `mutating`, `inputs`, `outcomes`, `roles` and
   2020-12 says. Formats are checked, which Ajv does only with a plugin.
 - A parameter without a default gets its value when the flow starts. The step's other parameters are
   still checked; only what could depend on the unknown value is left out.
-- The host writes a flow only to the checkout it was opened from. The page names that checkout with
-  each write, and the host refuses when it has another one by then. While the checkout is being
+- The host writes a flow only to the checkout and the file it was opened from. The page names both
+  with each write, and the host refuses when it has another one by then. While the checkout is being
   changed nothing can be edited or saved.
 - The command line still uses the bundled copies.
 
@@ -277,7 +346,14 @@ workflow:
 - A route slot is `on:<outcome>`, one for each outcome the stage kind routes. Connecting a slot to
   the end writes `complete`.
 - Duplicating a workflow copies it within the same pack, under a new id, at `1.0.0`.
-- Turning Lite on in the app is a later PR.
+- `SourceEditor.flow` gives the workflow's own object and `flowFields` the fields the inspector shows
+  for it, because a playbook is not shaped like a Desktop flow.
+
+**Lite in the app.** The sidebar lists the packs, and under each its playbooks. The graph and the
+inspector show one playbook; the JSON view, the issues, saving, versions, import and export are the
+pack's. The issues name the playbook they are in, because saving writes them all. Its contract comes from the `tamma-brain` checkout when one is chosen
+(`liteCheckoutContract`): the schema, the catalog, the two `Cargo.toml` that give the gateway's
+version, and the release manifests as they are in the working tree.
 
 **Brain contract:** see [contracts/brain.md](contracts/brain.md). A flow is an Elsa workflow definition,
 one file per version. The schema and the activity catalog come from the product checkout, and the
@@ -388,11 +464,17 @@ orders. `packages/runner` (no DOM) holds what differs:
   stays, and a code that does not fit the flow's end is a failure.
 - **A run can be given up from the first moment.** The page takes a place at the host before
   anything else, and the host looks at it once more, under its lock, when it starts the program.
-  Changing the checkout stops the run and waits for it; so does a run that can no longer be read.
+  A run that can no longer be read is stopped and waited for.
+- **Changing a checkout stops the run first**, and does not happen when the run does not end. That
+  holds for the product checkout of the run's source, whose program it is, and for the flows
+  checkout: a run under way has its own copy of the definition, but one about to start may still be
+  reading it there, and the flow it is followed on closes. Another source's product checkout has no
+  part in it, and leaves it alone.
 - **An order counts once it is written.** The host answers after the write. One that fails leaves
   the state, and the breakpoints, as they last were. Resume and Step are off until the runner
   confirms a pause, and for 0.4 s more, since the second click of a double click may come after it.
-- **Results belong to the text that ran.** The graph shows them only on the same checkout, flow and
+- **Results belong to the text that ran.** The graph shows them only with the same two checkouts (the
+  flow's, and the product's whose runner it was), on the same flow and
   text (however it is written) as the version chosen in the panel; otherwise the panel says why not.
 - **A comparison says what it does not know.** A step that a cut-off, partly unreadable or
   too long run does not settle is `unknown`, and then it reads "Comparison incomplete", never "No

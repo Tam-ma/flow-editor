@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { type DesktopDoc, desktopAdapter, desktopCatalog } from "@flow-editor/source-desktop";
 import { describe, expect, it } from "vitest";
 import {
+  fitReadable,
   fitWhole,
   isInside,
   keepInside,
@@ -223,5 +224,47 @@ describe("route labels", () => {
     ).get("r");
     expect(short?.text).toMatch(/…$/);
     expect(short?.width).toBeLessThan(110);
+  });
+});
+
+describe("a fitted flow can be read", () => {
+  const step = (x: number, y: number) => ({ x, y, width: 220, height: 66 });
+  const column = (n: number, x = 0) => Array.from({ length: n }, (_, i) => step(x, i * 112));
+  const named = (zoom: number) => expect(stepView([], zoom).detail).not.toBe("shape");
+
+  it("as the whole flow, where its names fit", () => {
+    const boxes = column(6);
+    const at = fitReadable(boxes, boxes[0]!, 480, 600, 22);
+    expect(at).toEqual({ view: fitWhole(boxes, 480, 600, 22), whole: true });
+  });
+
+  it("gives up some of the room around it before it is cut off", () => {
+    const boxes = column(9);
+    expect(stepView([], fitWhole(boxes, 480, 310, 22).zoom).detail).toBe("shape");
+    const { view, whole } = fitReadable(boxes, boxes[0]!, 480, 310, 22);
+    expect(whole).toBe(true);
+    named(view.zoom);
+    for (const b of boxes) expect(isInside(view, b, 480, 310)).toBe(true);
+  });
+
+  it("never goes below the zoom of the names: it then shows where the flow starts", () => {
+    const boxes = column(28);
+    const { view, whole } = fitReadable(boxes, boxes[0]!, 480, 420, 22);
+    expect(whole).toBe(false);
+    named(view.zoom);
+    expect(boxes[0]!.y * view.zoom + view.y).toBeCloseTo(22);
+    // A flow that is not too wide stays in the middle.
+    expect(110 * view.zoom + view.x).toBeCloseTo(240);
+  });
+
+  it("shows the first step of a flow that is too wide, with no empty space beside it", () => {
+    const row = Array.from({ length: 20 }, (_, i) => step(i * 260, 112));
+    for (const x of [0, 2600, 19 * 260]) {
+      const first = step(x, 0);
+      const { view } = fitReadable([first, ...row], first, 480, 420, 22);
+      expect(isInside(view, first, 480, 420)).toBe(true);
+      expect(view.x).toBeLessThanOrEqual(22);
+      expect((19 * 260 + 220) * view.zoom + view.x).toBeGreaterThanOrEqual(480 - 22 - 0.001);
+    }
   });
 });

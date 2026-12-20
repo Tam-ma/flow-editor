@@ -52,6 +52,17 @@ const minus = (a: Iterable<string>, b: Iterable<string>) => {
 const content = (w: Json | undefined): string =>
   w ? canonicalSource(w, ["version", "changelog"]) : "null";
 
+const contents = new WeakMap<object, string>();
+
+/** {@link content}, worked out once for each workflow object: edits make new ones. */
+export function workflowContent(w: Json): string {
+  const known = contents.get(w);
+  if (known !== undefined) return known;
+  const text = content(w);
+  contents.set(w, text);
+  return text;
+}
+
 const contentPack = (p: unknown): string =>
   [
     canonicalSource(p, ["version", "workflows"]),

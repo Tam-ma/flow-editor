@@ -1,6 +1,7 @@
 import {
   type ActionCatalog,
   actionOf,
+  type CatalogAction,
   defaultParams,
   type FlowGraph,
   inputFields,
@@ -37,6 +38,16 @@ export interface InspectorProps {
   flowIds?: string[];
 }
 
+/** What the catalog says of an action; not every source gives it a level or says what it changes. */
+const aboutAction = (a: CatalogAction) =>
+  [
+    a.level === undefined ? "" : `level ${a.level}`,
+    a.mutating === undefined ? "" : a.mutating ? "changes things" : "read-only",
+    a.outcomes?.length ? `outcomes: ${a.outcomes.join(", ")}` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
 /** The right-hand panel: the selected step, or the flow itself when nothing is selected. */
 export function Inspector(props: InspectorProps) {
   const state = useEditorState(props.store);
@@ -58,7 +69,7 @@ export function Inspector(props: InspectorProps) {
           </button>
         </div>
       ) : null}
-      <fieldset className="inspector-body" disabled={state.stale}>
+      <fieldset className="inspector-body" disabled={state.stale || state.readOnly !== null}>
         {state.doc === null ? (
           <div className="empty">Open a flow to inspect it.</div>
         ) : !editor ? (
@@ -72,6 +83,14 @@ export function Inspector(props: InspectorProps) {
             doc={state.doc}
             graph={state.graph}
             issues={state.issues}
+          />
+        ) : editor.flowFields ? (
+          <FieldsPanel
+            {...props}
+            editor={editor}
+            fields={editor.flowFields}
+            doc={state.doc}
+            graph={state.graph}
           />
         ) : (
           <FlowPanel {...props} doc={state.doc} graph={state.graph} />
@@ -216,14 +235,16 @@ function StepFieldEditor(
     field: StepField;
     ids: string[];
     base: string;
+    /** Sets the field, when it is not a step's. */
+    put?: (path: string[], value: unknown, merge: string) => boolean;
   },
 ) {
   const { store, id, step, field, catalog } = props;
+  const put = props.put ?? ((path, v, merge) => store.setStepField(id, path, v, merge));
   const fid = `${props.base}-${field.path.join("-")}`;
   const value = field.path.reduce<unknown>((v, k) => obj(v)?.[k], step);
   const merge = `${id}:${field.path.join(".")}`;
-  const set = (v: unknown, path = field.path) =>
-    store.setStepField(id, path, v, `${id}:${path.join(".")}`);
+  const set = (v: unknown, path = field.path) => put([...path], v, `${id}:${path.join(".")}`);
   const c = field.control;
   switch (c.type) {
     case "text":
@@ -277,23 +298,46 @@ function StepFieldEditor(
           />
         </Field>
       );
-    case "enum":
+    case "boolean":
       return (
         <Field id={fid} label={field.label} hint={field.hint}>
           <select
             id={fid}
-            value={str(value) ?? ""}
+            value={typeof value === "boolean" ? String(value) : ""}
+            onChange={(e) => set(e.target.value === "" ? undefined : e.target.value === "true")}
+          >
+            {field.required && typeof value === "boolean" ? null : (
+              <option value="">{field.required ? "(missing)" : "(not set)"}</option>
+            )}
+            <option value="true">yes</option>
+            <option value="false">no</option>
+          </select>
+        </Field>
+      );
+    case "enum": {
+      const now = str(value) ?? "";
+      return (
+        <Field id={fid} label={field.label} hint={field.hint}>
+          <select
+            id={fid}
+            value={now}
             onChange={(e) => set(e.target.value === "" ? undefined : e.target.value)}
           >
-            {field.required ? null : <option value="">(not set)</option>}
+            {field.required && now !== "" ? null : (
+              <option value="">{field.required ? "(missing)" : "(not set)"}</option>
+            )}
             {c.options.map((o) => (
               <option key={o} value={o}>
                 {o}
               </option>
             ))}
+            {now === "" || c.options.includes(now) ? null : (
+              <option value={now}>{now} (not one of these)</option>
+            )}
           </select>
         </Field>
       );
+    }
     case "target":
       return (
         <Field id={fid} label={field.label} hint={field.hint}>
@@ -469,10 +513,7 @@ function StepFieldEditor(
           label={field.label}
           hint={
             current ? (
-              <span>
-                level {current.level} · {current.mutating ? "changes things" : "read-only"} ·
-                outcomes: {current.outcomes.join(", ")}
-              </span>
+              <span>{aboutAction(current)}</span>
             ) : (
               <span className="warn-text">not in the catalog</span>
             )
@@ -484,6 +525,12 @@ function StepFieldEditor(
             onChange={(e) => {
               const next = actionOf(catalog, e.target.value);
               if (!next) return;
+              // A source whose steps have no parameters by the catalog keeps the id alone.
+              const kind = props.graph?.nodes.find((n) => n.id === id)?.kind ?? "action";
+              if (!props.editor.stepFields(kind).some((f) => f.control.type === "params")) {
+                set(next.id);
+                return;
+              }
               const old = obj(step.params) ?? {};
               const takes = inputFields(next.inputs).properties;
               const params = { ...defaultParams(next) };
@@ -492,7 +539,7 @@ function StepFieldEditor(
               }
               store.edit((d, ed) =>
                 ed.setStepField(
-                  ed.setStepField(d, id, ["action"], next.id),
+                  ed.setStepField(d, id, field.path, next.id),
                   id,
                   ["params"],
                   params,
@@ -580,6 +627,109 @@ function StepFieldEditor(
   }
 }
 
+/** A flow's limits: those the catalog has a floor for, and the others it sets. */
+function Limits(props: {
+  base: string;
+  catalog: ActionCatalog;
+  limits: Record<string, unknown>;
+  set: (path: string[], v: unknown) => void;
+}) {
+  const { base, catalog, limits, set } = props;
+  const limitNames = [
+    ...catalog.flowFloors.map((f) => f.param),
+    ...Object.keys(limits).filter((k) => !catalog.flowFloors.some((f) => f.param === k)),
+  ];
+  if (limitNames.length === 0) return null;
+  return (
+    <fieldset className="group">
+      <legend>Limits</legend>
+      {limitNames.map((name) => {
+        const floor = catalog.flowFloors.find((f) => f.param === name);
+        const value = typeof limits[name] === "number" ? (limits[name] as number) : undefined;
+        return (
+          <Field
+            key={name}
+            id={`${base}-l-${name}`}
+            label={name}
+            aside={<FloorNote name={name} floor={floor} value={value} />}
+          >
+            <NumberInput
+              id={`${base}-l-${name}`}
+              value={value}
+              min={0}
+              optional
+              placeholder="not set"
+              onChange={(v) => set(["limits", name], v)}
+            />
+          </Field>
+        );
+      })}
+    </fieldset>
+  );
+}
+
+/** A flow whose source says which fields it has: a playbook of a Lite pack. */
+function FieldsPanel(
+  props: InspectorProps & {
+    // biome-ignore lint/suspicious/noExplicitAny: any source's document
+    editor: SourceEditor<any>;
+    fields: readonly StepField[];
+    // biome-ignore lint/suspicious/noExplicitAny: any source's document
+    doc: any;
+    graph: FlowGraph | null;
+  },
+) {
+  const { store, catalog, editor, doc } = props;
+  const base = useId();
+  const flow = editor.flow?.(doc);
+  if (!flow) return <div className="empty">This file has no such flow.</div>;
+  const needs = editor.requirements?.(doc, catalog) ?? [];
+  return (
+    <div className="panel-body">
+      <div className="inspector-head">
+        <span className="kind-badge flow">flow</span>
+        <h2 className="mono">{props.graph?.id ?? "(no id)"}</h2>
+      </div>
+      <p className="muted small">Select a step in the graph to edit it.</p>
+      {props.fields.map((field) => (
+        <StepFieldEditor
+          key={field.path.join(".")}
+          {...props}
+          id="flow"
+          step={flow}
+          field={field}
+          ids={editor.stepIds(doc)}
+          base={base}
+          put={(path, v, merge) => store.setField(path, v, merge)}
+        />
+      ))}
+      <Limits
+        base={base}
+        catalog={catalog}
+        limits={obj(flow.limits) ?? {}}
+        set={(path, v) => store.setField(path, v, `flow:${path.join(".")}`)}
+      />
+      {needs.length ? (
+        <div className="field" data-testid="needs">
+          <div className="field-head">
+            <span className="label">Needs</span>
+          </div>
+          <ul className="needs">
+            {needs.map((n) => (
+              <li key={n.path.join(".")} className={n.met ? undefined : "warn-text"}>
+                <span className="mono">{n.label}</span>:{" "}
+                {n.declared ? `has ${n.declared}` : "not set"}
+                {n.minimum ? `, needs ${n.minimum}` : ""}
+                {n.why ? ` (${n.why})` : ""}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 /** The flow itself: title, description, triggers, parameters, limits, engine, changelog. */
 function FlowPanel(
   props: InspectorProps & {
@@ -597,10 +747,6 @@ function FlowPanel(
   const need = graph ? requiredEngine(graph, catalog) : null;
   const [newTrigger, setNewTrigger] = useState("");
   const [newParam, setNewParam] = useState("");
-  const limitNames = [
-    ...catalog.flowFloors.map((f) => f.param),
-    ...Object.keys(limits).filter((k) => !catalog.flowFloors.some((f) => f.param === k)),
-  ];
   return (
     <div className="panel-body">
       <div className="inspector-head">
@@ -784,30 +930,7 @@ function FlowPanel(
         </form>
       </fieldset>
 
-      <fieldset className="group">
-        <legend>Limits</legend>
-        {limitNames.map((name) => {
-          const floor = catalog.flowFloors.find((f) => f.param === name);
-          const value = typeof limits[name] === "number" ? (limits[name] as number) : undefined;
-          return (
-            <Field
-              key={name}
-              id={`${base}-l-${name}`}
-              label={name}
-              aside={<FloorNote name={name} floor={floor} value={value} />}
-            >
-              <NumberInput
-                id={`${base}-l-${name}`}
-                value={value}
-                min={0}
-                optional
-                placeholder="not set"
-                onChange={(v) => set(["limits", name], v)}
-              />
-            </Field>
-          );
-        })}
-      </fieldset>
+      <Limits base={base} catalog={catalog} limits={limits} set={set} />
 
       <Field
         id={`${base}-engine`}

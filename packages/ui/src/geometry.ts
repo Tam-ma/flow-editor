@@ -1,5 +1,5 @@
 import type { EdgeKind } from "@flow-editor/core";
-import { type Box, NODE_HEIGHT, NODE_WIDTH, type Point } from "./layout.ts";
+import { type Box, LOOP_SIZE, NODE_HEIGHT, NODE_WIDTH, PORT_Y, type Point } from "./layout.ts";
 import { cutTo, textWidth } from "./measure.ts";
 
 // The graph's geometry, in the flow's own units unless it says "on screen". It is worked out
@@ -16,8 +16,6 @@ const TITLE_FONT = 13;
 const TITLE_FONT_MIN = 11.5;
 const SUB_FONT = 11.5;
 const SUB_FONT_MIN = 10.5;
-/** A port's dot, centred this far down from the step's top. */
-export const PORT_Y = NODE_HEIGHT + 8;
 const PORT_SIZE = 8;
 const PORT_GAP = 4;
 /** How far a step's port labels may reach past its sides, half the space between steps. */
@@ -45,6 +43,49 @@ export function fitWhole(boxes: Rect[], width: number, height: number, pad: numb
     y: (height - h * zoom) / 2 - top * zoom,
     zoom,
   };
+}
+
+/** The least room around a flow that only just fits. */
+const PAD_MIN = 6;
+
+/**
+ * The view a flow opens with: the whole of it, as {@link fitWhole} has it, as long as its steps
+ * show their names. A flow too large for that shows its `start`, at the least zoom that does.
+ */
+export function fitReadable(
+  boxes: Rect[],
+  start: Rect,
+  width: number,
+  height: number,
+  pad: number,
+): { view: View; whole: boolean } {
+  const whole = fitWhole(boxes, width, height, pad);
+  if (whole.zoom >= NAME_ZOOM) return { view: whole, whole: true };
+  const zoom = NAME_ZOOM;
+  const along = (from: number, to: number, first: number, room: number) => {
+    const size = (to - from) * zoom;
+    const middle = (room - size) / 2 - from * zoom;
+    if (size + 2 * PAD_MIN <= room) return { at: middle, all: true };
+    // `first` in the middle, but no empty space beside the flow.
+    const at = Math.min(
+      pad - from * zoom,
+      Math.max(room - pad - to * zoom, room / 2 - first * zoom),
+    );
+    return { at, all: false };
+  };
+  const x = along(
+    Math.min(...boxes.map((b) => b.x)),
+    Math.max(...boxes.map((b) => b.x + b.width)),
+    start.x + start.width / 2,
+    width,
+  );
+  const y = along(
+    Math.min(...boxes.map((b) => b.y)),
+    Math.max(...boxes.map((b) => b.y + b.height)),
+    start.y + start.height / 2,
+    height,
+  );
+  return { view: { x: x.at, y: y.at, zoom }, whole: x.all && y.all };
 }
 
 /**
@@ -284,44 +325,59 @@ export function placeLabels(
   return placed;
 }
 
-/** How far from a step a lane turns, and how round. */
-const TURN = 14;
-const ROUND = 6;
-
-/** The height to cross over at between two points: clear of every step, near the middle. */
-function crossing(a: number, b: number, boxes: readonly Rect[]): number {
-  const middle = (a + b) / 2;
-  const free = (y: number) => boxes.every((r) => y < r.y - 4 || y > r.y + r.height + 12);
-  for (let d = 0; d <= Math.abs(b - a) / 2; d += 2) {
-    if (free(middle - d)) return middle - d;
-    if (free(middle + d)) return middle + d;
-  }
-  return middle;
+/** The mark of a step's routes back to itself: beside it, level with its middle. */
+export function loopRect(step: Rect, zoom: number): Rect {
+  const size = Math.min(LOOP_SIZE, 16 / zoom);
+  const x = step.x + step.width + 4;
+  return { x, y: step.y + (step.height - size) / 2, width: size, height: size };
 }
 
-/** The corners of a route that goes from a port down its lane, beside the steps, to a step. */
-export function laneCorners(
-  from: Point,
-  to: Point,
-  lane: readonly Point[],
-  boxes: readonly Rect[],
+/**
+ * Where a label may stand along a route, the best first: in the gaps between rows that the route
+ * crosses or runs along, nearest to where it starts, then on its long lines.
+ */
+export function labelPlaces(
+  corners: readonly Point[],
+  rows: readonly Rect[],
+  zoom: number,
 ): Point[] {
-  const out: Point[] = [from];
-  let x = from.x;
-  let y = from.y;
-  const turn = (nextX: number, at: number) => {
-    if (Math.abs(nextX - x) < 1) return;
-    out.push({ x, y: at }, { x: nextX, y: at });
-    x = nextX;
-  };
-  lane.forEach((p, i) => {
-    turn(p.x, i === 0 ? from.y + TURN : crossing(y, p.y, boxes));
-    y = p.y;
+  const gaps = [...new Map(rows.map((r) => [r.y, r.height]))].sort((a, b) => a[0] - b[0]);
+  const dot = 4 * Math.max(1, 1 / zoom);
+  // Between the ports above and the steps below.
+  const middles = gaps.flatMap(([y, height], i) => {
+    const next = gaps[i + 1];
+    return next ? [{ from: y + height, to: next[0], at: (y + PORT_Y + dot + next[0]) / 2 }] : [];
   });
-  turn(to.x, to.y - TURN - 4);
-  out.push(to);
+  const out: Point[] = [];
+  corners.slice(1).forEach((b, i) => {
+    const a = corners[i]!;
+    if (a.y === b.y) {
+      const gap = middles.find((m) => a.y >= m.from && a.y <= m.to);
+      const y = gap?.at ?? a.y;
+      const width = b.x - a.x;
+      for (const part of [0.5, 0.25, 0.75, 1]) out.push({ x: a.x + width * part, y });
+    } else {
+      const [top, bottom] = [Math.min(a.y, b.y), Math.max(a.y, b.y)];
+      const crossed = middles.filter((m) => m.to >= top && m.from <= bottom);
+      for (const m of b.y > a.y ? crossed : crossed.reverse()) out.push({ x: a.x, y: m.at });
+    }
+  });
   return out;
 }
+
+/** Places level with a box and beside it, the nearest first, between two sides. */
+export function placesBeside(box: Rect, left: number, right: number): Point[] {
+  const y = box.y + box.height / 2;
+  const out: Point[] = [];
+  for (let d = box.width / 2; d < right - left; d += 8) {
+    for (const x of [box.x + box.width / 2 + d, box.x + box.width / 2 - d])
+      if (x > left && x < right) out.push({ x, y });
+  }
+  return out;
+}
+
+/** How round a route's corners are. */
+const ROUND = 6;
 
 /** An SVG path along corners, rounded. */
 export function roundedPath(corners: readonly Point[]): string {

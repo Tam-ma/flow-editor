@@ -17,8 +17,10 @@ import {
   type HostErrorKind,
   type ImportedFile,
   type Listing,
+  type OpenedFile,
   type Panels,
   type Settings,
+  settingsOf,
   type WriteMode,
 } from "@flow-editor/ui";
 import { invoke } from "@tauri-apps/api/core";
@@ -33,16 +35,6 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
     throw new HostError("io", typeof err === "string" ? err : String(e));
   }
 }
-
-/** The settings file as the views read it; a person may have edited it. */
-const settingsOf = (s: Partial<Settings> | null): Settings => ({
-  ...(s?.flows ? { flows: s.flows } : {}),
-  checkouts: s?.checkouts ?? {},
-  panels: {
-    sidebar: s?.panels?.sidebar !== false,
-    inspector: s?.panels?.inspector !== false,
-  },
-});
 
 /** The sources' runners, which the host finds, starts and stops (src-tauri/src/runner.rs). */
 const runner: RunnerHost = {
@@ -72,7 +64,7 @@ export class TauriHost implements Host {
   }
 
   async loadSettings(): Promise<Settings> {
-    return settingsOf(await call<Partial<Settings> | null>("load_settings"));
+    return settingsOf(await call<unknown>("load_settings"));
   }
 
   checkCheckout(what: CheckoutOf, folder: string): Promise<string> {
@@ -80,7 +72,7 @@ export class TauriHost implements Host {
   }
 
   async setCheckout(what: CheckoutOf, folder: string): Promise<Settings> {
-    return settingsOf(await call<Partial<Settings> | null>("set_checkout", { what, folder }));
+    return settingsOf(await call<unknown>("set_checkout", { what, folder }));
   }
 
   savePanels(panels: Panels): Promise<void> {
@@ -104,20 +96,24 @@ export class TauriHost implements Host {
     return call("flow_path", { source, id, version, folder });
   }
 
-  readFlow(source: SourceId, id: string, version: string): Promise<string> {
-    return call("read_flow", { source, id, version });
+  readFlow(source: SourceId, id: string, version: string, file?: string): Promise<string> {
+    return call("read_flow", { source, id, version, file });
+  }
+
+  readPublished(source: SourceId, id: string, version: string, revision: string): Promise<string> {
+    return call("read_published", { source, id, version, revision });
   }
 
   writeFlow(
     source: SourceId,
-    checkout: string,
+    opened: OpenedFile,
     id: string,
     version: string,
     text: string,
     mode: WriteMode,
     folder?: string,
-  ): Promise<string> {
-    return call("write_flow", { source, checkout, id, version, text, mode, folder });
+  ): Promise<FlowVersionFile> {
+    return call("write_flow", { source, opened, id, version, text, mode, folder });
   }
 
   pickFolder(): Promise<string | null> {

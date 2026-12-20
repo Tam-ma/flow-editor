@@ -7,6 +7,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { App } from "../src/App.tsx";
 import { MemoryHost } from "../src/memoryHost.ts";
+import { LAYOUT } from "./flows-app.tsx";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const sample = readFileSync(
@@ -286,6 +287,108 @@ describe("the Run panel", () => {
     click("change-product");
     await waitFor(() => expect(alive).toBe(0));
     await waitFor(() => expect(status()).toBe("Aborted"));
+  });
+
+  describe("with the flows in a checkout of their own", () => {
+    /** A sandbox run of Desktop's that has paused, with a Lite checkout chosen too. */
+    async function pausedRun() {
+      const host = new MemoryHost({
+        settings: { flows: "/m/flows", checkouts: { desktop: "/m/desktop", lite: "/m/lite" } },
+        files: {
+          "/m/flows/flows.json": LAYOUT,
+          "/m/flows/local/sample.review/1.2.0.json": sample,
+          "/m/desktop/crates/tamma-workflows/Cargo.toml": "",
+          "/m/desktop2/crates/tamma-workflows/Cargo.toml": "",
+          "/m/lite/crates/tamma-brain-core/Cargo.toml": "",
+        },
+      });
+      render(<App host={host} initialTab="json" />);
+      fireEvent.click(await screen.findByTestId("flow-sample.review"));
+      await waitFor(() => expect(screen.getByTestId("flow-id").textContent).toBe("sample.review"));
+      fireEvent.change(screen.getByTestId("engine"), { target: { value: "2" } });
+      click("side-run");
+      await screen.findByTestId("mode-sandbox");
+      click("mode-sandbox");
+      click("run-steps");
+      await paused();
+      const alive: number[] = [];
+      const set = host.setCheckout.bind(host);
+      host.setCheckout = (...args) => {
+        alive.push(host.runner.alive);
+        return set(...args);
+      };
+      return { host, alive };
+    }
+
+    it.each([
+      ["flows", "change-flows", "/m/flows"],
+      ["product", "change-product", "/m/desktop2"],
+    ])("stops the run before it changes the %s checkout", async (_, button, folder) => {
+      const { host, alive } = await pausedRun();
+      host.next.folder = folder;
+      host.runner.failStop = new Error("it does not end");
+      click(button);
+      expect((await screen.findByTestId("note")).textContent).toContain("it does not end");
+      expect(host.runner.alive).toBe(1);
+      expect(alive).toEqual([]);
+      host.next.folder = folder;
+      click(button);
+      await waitFor(() => expect(alive).toEqual([0]));
+      await waitFor(() => expect(status()).toBe("Aborted"));
+    });
+
+    it("gives up a start that still reads its version when the flows checkout changes", async () => {
+      const { host } = await pausedRun();
+      click("order-abort");
+      await waitFor(() => expect(status()).toBe("Aborted"));
+      let go = () => {};
+      host.runner.startAfter = new Promise((r) => {
+        go = r;
+      });
+      click("run-back");
+      click("run");
+      await screen.findByTestId("cancel-start");
+      host.next.folder = "/m/flows";
+      click("change-flows");
+      await waitFor(() =>
+        expect(document.getElementById("main")?.hasAttribute("inert")).toBe(true),
+      );
+      await new Promise((r) => setTimeout(r, 20));
+      go();
+      await waitFor(() => expect(screen.getByTestId("note").textContent).toContain("Flows"));
+      expect(host.runner.alive).toBe(0);
+      // Nothing of it came to be: only the run before it is there.
+      expect(screen.queryByTestId("run-status")).toBeNull();
+      expect(screen.getAllByTestId("run-item")).toHaveLength(1);
+    });
+
+    it("lets it go on when another source's product checkout changes", async () => {
+      const { host, alive } = await pausedRun();
+      click("source-lite");
+      await waitFor(() => expect(screen.getByTestId("source-lite").className).toContain("active"));
+      host.next.folder = "/m/lite";
+      click("change-product");
+      await waitFor(() => expect(alive).toEqual([1]));
+      expect(host.runner.alive).toBe(1);
+      click("source-desktop");
+      fireEvent.click(await screen.findByTestId("flow-sample.review"));
+      await paused();
+      click("order-resume");
+      await waitFor(() => expect(status()).toBe("Finished"));
+    });
+
+    it("shows what another product checkout's runner did on no graph", async () => {
+      const { host } = await pausedRun();
+      click("order-resume");
+      await waitFor(() => expect(status()).toBe("Finished"));
+      host.next.folder = "/m/desktop2";
+      click("change-product");
+      await waitFor(() => expect(screen.getByTestId("note").textContent).toContain("desktop2"));
+      fireEvent.click(await screen.findByTestId("flow-sample.review"));
+      expect((await screen.findByTestId("run-misfit")).textContent).toContain(
+        "another product checkout",
+      );
+    });
   });
 
   it("gives up a run that has not started yet", async () => {

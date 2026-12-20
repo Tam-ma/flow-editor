@@ -101,22 +101,39 @@ export async function seed(page: Page, ...flows: { id: string; version: string }
   await page.getByTestId("engine").selectOption("2");
 }
 
+/** Makes what is published unknown, as when git cannot read origin/main, and lists again. */
+export async function nobodyKnows(page: Page) {
+  await page.evaluate((root) => {
+    const { __memoryHost: host } = window as unknown as {
+      __memoryHost: { published: Set<string> | null; next: { folder?: string } };
+    };
+    host.published = null;
+    host.next.folder = root;
+  }, "/memory/flows");
+  await page.getByTestId("change-flows").click();
+  await page.getByRole("button", { name: "Dismiss" }).click();
+}
+
 export async function openFlow(page: Page, id: string) {
   await page.getByTestId(`flow-${id}`).click();
   await expect(page.getByTestId("flow-id")).toHaveText(id);
 }
 
-/** The document as the app holds it, from the JSON it would save. */
-export async function stages(page: Page): Promise<Record<string, unknown>[]> {
-  await page.getByTestId("tab-json").click();
-  const text = await page.evaluate(() => {
+/** The document as the app holds it, from the JSON view, which must be open. */
+export async function documentText(page: Page): Promise<string> {
+  return page.evaluate(() => {
     const view = document.querySelector(".cm-content") as unknown as {
       cmTile?: { view?: { state: { doc: unknown } } };
       cmView?: { view?: { state: { doc: unknown } } };
     };
     return String((view.cmTile ?? view.cmView)?.view?.state.doc ?? "");
   });
-  return JSON.parse(text).stages;
+}
+
+/** The stages of the document, from the JSON it would save. */
+export async function stages(page: Page): Promise<Record<string, unknown>[]> {
+  await page.getByTestId("tab-json").click();
+  return JSON.parse(await documentText(page)).stages;
 }
 
 const review = readFileSync(

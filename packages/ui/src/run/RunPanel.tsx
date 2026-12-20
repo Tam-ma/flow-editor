@@ -60,6 +60,8 @@ export interface OpenFlow {
   store: EditorStore<any>;
   /** The checkout it was opened from. */
   checkout: string;
+  /** The product checkout of its source, whose runner runs it. */
+  product: string | undefined;
   flowId: string;
   /** Which flow of the file is open, where a file holds several. */
   part?: string;
@@ -247,6 +249,7 @@ function RunForm(
     void session.start({
       source,
       checkout: flow.checkout,
+      product: flow.product,
       mode,
       flowId,
       ...(flow.part === undefined ? {} : { workflow: flow.part }),
@@ -609,7 +612,13 @@ function RunView(props: {
   const [tabChosen, setTab] = useState<RunTab | null>(null);
   const tab = tabChosen ?? (comparison && over ? "compare" : "steps");
   const open = flow
-    ? { source, checkout: flow.checkout, flowId: runsAs(source, flow), text: text ?? "" }
+    ? {
+        source,
+        checkout: flow.checkout,
+        product: flow.product,
+        flowId: runsAs(source, flow),
+        text: text ?? "",
+      }
     : null;
   const why = open ? misfit(run, part, open) : null;
   // Its steps can be found in the open flow, also when that is another version.

@@ -47,6 +47,36 @@ function refuseStageKind(kind: NodeKind): never {
 
 const routeHint = `{"goto": "<stage>"}, or ${TARGET_WORDS.map((w) => `"${w}"`).join(", ")}`;
 
+const FLOW_FIELDS: readonly StepField[] = [
+  { path: ["title"], label: "Title", control: { type: "text" }, required: true },
+  {
+    path: ["version"],
+    label: "Playbook version",
+    control: { type: "text" },
+    required: true,
+    hint: "major.minor.patch; it changes only when the playbook does",
+  },
+  {
+    path: ["changelog"],
+    label: "Changelog",
+    control: { type: "text", multiline: true },
+    hint: "what changed in this version of the playbook",
+  },
+  {
+    path: ["entry"],
+    label: "Entry stage",
+    control: { type: "target", end: false },
+    required: true,
+  },
+  { path: ["child_only"], label: "Only started by another playbook", control: { type: "boolean" } },
+  {
+    path: ["min_protocol"],
+    label: "Lowest client protocol",
+    control: { type: "integer", min: 1 },
+  },
+  { path: ["gates"], label: "Gates", control: { type: "json" }, required: true },
+];
+
 /**
  * The editor for workflow `which` (its id or its index) of a pack. `catalog` gives the roles, tiers
  * and stage kinds; the app passes the one it read from the checkout.
@@ -216,6 +246,8 @@ export function liteEditor(
       return setWorkflowField(doc, which, ...withBoth(doc, path, value));
     },
     requirements: (doc, cat) => requirementsOf(selectWorkflow(doc, which)?.w, cat),
+    flow: (doc) => selectWorkflow(doc, which)?.w,
+    flowFields: FLOW_FIELDS,
     duplicate,
     stepIds: (doc) => stages(doc).map((s) => s.stage_id),
     step: (doc, id) => find(doc, id) as Record<string, unknown> | undefined,

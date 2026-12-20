@@ -13,7 +13,6 @@ import {
   type Connection,
   type Edge,
   type EdgeProps,
-  getSmoothStepPath,
   Handle,
   MarkerType,
   type Node,
@@ -27,14 +26,16 @@ import {
 } from "@xyflow/react";
 import { type CSSProperties, memo, type RefObject, useEffect, useMemo, useRef } from "react";
 import {
-  fitWhole,
+  fitReadable,
   isInside,
   keepInside,
-  laneCorners,
+  labelPlaces,
+  loopRect,
+  type PlacedLabel,
   PORT_FONT,
-  PORT_Y,
   type Port,
   placeLabels,
+  placesBeside,
   portArea,
   portLabelScale,
   portLabelWidth,
@@ -45,16 +46,28 @@ import {
   stepView,
   type View,
 } from "../geometry.ts";
-import { type Box, layoutFlow, type Point } from "../layout.ts";
+import {
+  type Box,
+  type Layout,
+  layoutFlow,
+  NODE_HEIGHT,
+  NODE_WIDTH,
+  type Point,
+} from "../layout.ts";
 import { StepRunMarks, useStepMark } from "../run/marks.tsx";
 import type { EditorStore } from "../store.ts";
+import { LANE_COLOR, TONES, type Tone, toneOf, toneOfEdge } from "../tones.ts";
 import { useEditorState } from "../useStore.ts";
-import { EDGE_COLORS, KIND_INFO } from "./kinds.tsx";
+import { KIND_INFO } from "./kinds.tsx";
 import { TipProvider, useTip, useTipProps } from "./Tip.tsx";
 
 interface StepData extends Record<string, unknown> {
   node: FlowNode;
   ports: Port[];
+  /** What each port's route means, by its handle. */
+  tones: Map<string, Tone>;
+  /** The outcomes after which the step runs again. */
+  again: string[];
   errors: number;
   warnings: number;
   subtitle: string;
@@ -105,7 +118,8 @@ function subtitleOf(n: FlowNode, step: Record<string, unknown> | undefined): str
 const useZoom = () => useStore((s) => s.transform[2]);
 
 const StepNode = memo(function StepNode({ data }: NodeProps<StepNodeType>) {
-  const { node, ports, errors, warnings, subtitle, selected, onSelect, onReach } = data;
+  const { node, ports, tones, again, errors, warnings, subtitle, selected, onSelect, onReach } =
+    data;
   const status = errors ? "has-errors" : warnings ? "has-warnings" : "";
   const zoom = useZoom();
   const view = stepView(ports, zoom);
@@ -174,7 +188,9 @@ const StepNode = memo(function StepNode({ data }: NodeProps<StepNodeType>) {
       </div>
       {view.subtitle ? <div className="step-sub">{sub}</div> : null}
       <StepRunMarks stage={node.id} />
+      {again.length ? <LoopMark id={node.id} again={again} zoom={zoom} tip={tip} /> : null}
       {ports.map((p) => {
+        const tone = tones.get(p.handle) ?? toneOf(p);
         const area = portArea(p, zoom);
         const whole = labels && p.text === p.label;
         const on = tip(
@@ -198,7 +214,7 @@ const StepNode = memo(function StepNode({ data }: NodeProps<StepNodeType>) {
           >
             <button
               type="button"
-              className={`port-button e-${p.kind} ${labels ? "port-label" : "port-dot"}`}
+              className={`port-button t-${tone} ${labels ? "port-label" : "port-dot"}`}
               style={labels ? { width: portLabelWidth(p, zoom) } : undefined}
               aria-label={`${node.id}: ${p.label}`}
               // Only what is not shown whole is a stop for the keyboard.
@@ -216,8 +232,8 @@ const StepNode = memo(function StepNode({ data }: NodeProps<StepNodeType>) {
               position={Position.Bottom}
               id={p.handle}
               isConnectable={area.usable && detail !== "shape"}
-              className={`out-handle e-${p.kind}`}
-              style={{ "--dot": EDGE_COLORS[p.kind] } as CSSProperties}
+              className="out-handle"
+              style={{ "--dot": TONES[tone] } as CSSProperties}
               onMouseEnter={on.onMouseEnter}
               onMouseLeave={on.onMouseLeave}
               onMouseDown={on.onMouseLeave}
@@ -229,46 +245,86 @@ const StepNode = memo(function StepNode({ data }: NodeProps<StepNodeType>) {
   );
 });
 
+/** The mark of the routes a step takes back to itself: no line, as it would only go round. */
+function LoopMark(props: {
+  id: string;
+  again: string[];
+  zoom: number;
+  tip: ReturnType<typeof useTipProps>;
+}) {
+  const { x, y, width } = loopRect(
+    { x: 0, y: 0, width: NODE_WIDTH, height: NODE_HEIGHT },
+    props.zoom,
+  );
+  const outcomes = props.again.join(", ");
+  return (
+    <button
+      type="button"
+      className="loop-mark"
+      data-testid={`loop-${props.id}`}
+      aria-label={`${props.id} runs again on ${outcomes}`}
+      style={{ left: x - 4, top: y - 1, width, height: width, fontSize: width * 0.72 }}
+      {...props.tip(`${outcomes}: runs this step again`)}
+    >
+      <span aria-hidden>↻</span>
+    </button>
+  );
+}
+
 function EndNode() {
   const zoom = useZoom();
+  const { detail } = stepView([], zoom);
   const font = Math.max(12, 11 / zoom);
   const tip = useTipProps()("The end of the flow");
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: hover only, and it does nothing
     <div
-      className="end-node"
+      className={detail === "shape" ? "end-node shape" : "end-node"}
       data-testid="node-end"
       style={{ fontSize: font }}
       onMouseEnter={tip.onMouseEnter}
       onMouseLeave={tip.onMouseLeave}
     >
       <Handle type="target" position={Position.Top} id="in" className="in-handle" />
-      {font <= 28 ? "End" : null}
+      {detail === "shape" ? null : "End"}
     </div>
   );
 }
 
 const nodeTypes = { step: StepNode, end: EndNode };
 
-/** A route that passes other steps: down its lane beside them. */
-function LaneEdge(props: EdgeProps) {
-  const { lane, boxes } = props.data as { lane: Point[]; boxes: Box[] };
-  const corners = laneCorners(
-    { x: props.sourceX, y: props.sourceY },
-    { x: props.targetX, y: props.targetY },
-    lane,
-    boxes,
-  );
-  return (
+/** A route along the corners the layout gave it. */
+function RouteEdge(props: EdgeProps) {
+  const { lines } = props.data as { lines: Point[][] };
+  return lines.map((corners, i) => (
     <BaseEdge
+      // biome-ignore lint/suspicious/noArrayIndexKey: lines have no identity
+      key={i}
       path={roundedPath(corners)}
       {...(props.style ? { style: props.style } : {})}
-      {...(props.markerEnd ? { markerEnd: props.markerEnd } : {})}
+      {...(props.markerEnd && i === lines.length - 1 ? { markerEnd: props.markerEnd } : {})}
     />
-  );
+  ));
 }
 
-const edgeTypes = { lane: LaneEdge };
+const edgeTypes = { route: RouteEdge };
+
+const ARROW = 16;
+/** Where the arrow into a step or the end is. */
+const arrowInto = (b: Box) => ({
+  x: b.x + (b.width - ARROW) / 2,
+  y: b.y - ARROW,
+  width: ARROW,
+  height: ARROW,
+});
+const arrow = (color: string) => ({
+  type: MarkerType.ArrowClosed,
+  color,
+  width: ARROW,
+  height: ARROW,
+});
+
+const NOWHERE = new Map<string, Box>();
 
 export interface GraphViewProps {
   // biome-ignore lint/suspicious/noExplicitAny: the graph works on any source's document
@@ -278,6 +334,8 @@ export interface GraphViewProps {
   held: RefObject<View | null>;
   /** Changes when the person asks for the whole flow again. */
   fit: number;
+  /** Another one for each flow shown. */
+  flow: object;
 }
 
 /** The words on a route; none for a plain "next". */
@@ -296,12 +354,13 @@ interface Route {
   id: string;
   edge: FlowEdge;
   handle: string;
-  /** The way beside the steps, when the route passes any. */
-  lane?: Point[] | undefined;
+  corners: Point[];
+  /** It goes on in the lane to the end, with others. */
+  merged: boolean;
 }
 
 function Graph(props: GraphViewProps) {
-  const { store, catalog, held, fit } = props;
+  const { store, catalog, held, fit, flow } = props;
   const state = useEditorState(store);
   const { graph, doc, selected, issues, stale } = state;
   const editor = store.editor;
@@ -321,12 +380,6 @@ function Graph(props: GraphViewProps) {
     return m;
   }, [issues, graph]);
 
-  const layout = useMemo(
-    () => (graph ? layoutFlow(graph) : { boxes: new Map<string, Box>(), lanes: new Map() }),
-    [graph],
-  );
-  const positions = layout.boxes;
-
   const ports = useMemo(
     () =>
       new Map(
@@ -338,6 +391,17 @@ function Graph(props: GraphViewProps) {
     [graph, editor, doc, catalog],
   );
 
+  const live = useMemo(() => new Set(graph ? liveEdges(graph, catalog) : []), [graph, catalog]);
+
+  const layout = useMemo<Layout | null>(() => {
+    if (!graph) return null;
+    const handles = edgeHandles(graph.edges);
+    const portX = (i: number) =>
+      ports.get(graph.edges[i]!.from)?.find((p) => p.handle === handles[i])?.x ?? NODE_WIDTH / 2;
+    return layoutFlow(graph, { portX, live });
+  }, [graph, ports, live]);
+  const positions = layout?.boxes ?? NOWHERE;
+
   // React Flow measures a port when its step changes size, which a new port does not do.
   const remeasure = useUpdateNodeInternals();
   const places = JSON.stringify([...ports].map(([id, p]) => [id, p.map((x) => [x.handle, x.x])]));
@@ -347,6 +411,11 @@ function Graph(props: GraphViewProps) {
   const reach = useRef((_id: string) => {});
   const nodes = useMemo<(StepNodeType | EndNodeType)[]>(() => {
     if (!graph) return [];
+    const handles = edgeHandles(graph.edges);
+    const tones = new Map<string, Map<string, Tone>>(graph.nodes.map((n) => [n.id, new Map()]));
+    graph.edges.forEach((e, i) => {
+      tones.get(e.from)?.set(handles[i]!, toneOfEdge(e));
+    });
     const out: (StepNodeType | EndNodeType)[] = graph.nodes.map((n) => {
       const box = positions.get(n.id) ?? { x: 0, y: 0 };
       const c = counts.get(n.id) ?? { errors: 0, warnings: 0 };
@@ -359,6 +428,10 @@ function Graph(props: GraphViewProps) {
         data: {
           node: n,
           ports: ports.get(n.id) ?? [],
+          tones: tones.get(n.id)!,
+          again: (layout?.loops.get(n.id) ?? []).map(
+            (i) => routeText(graph.edges[i]!) || graph.edges[i]!.kind,
+          ),
           errors: c.errors,
           warnings: c.warnings,
           subtitle: subtitleOf(n, step),
@@ -371,85 +444,107 @@ function Graph(props: GraphViewProps) {
     const end = positions.get(END);
     if (end) out.push({ id: END, type: "end", position: { x: end.x, y: end.y }, data: {} });
     return out;
-  }, [graph, positions, ports, counts, selected, editor, doc, store]);
+  }, [graph, layout, positions, ports, counts, selected, editor, doc, store]);
 
   const routes = useMemo<Route[]>(() => {
-    if (!graph) return [];
+    if (!graph || !layout) return [];
     const handles = edgeHandles(graph.edges);
-    return graph.edges.flatMap((edge, i) =>
-      positions.has(edge.from) && positions.has(edge.to)
-        ? [
-            {
-              id: `${edge.from}->${edge.to}#${i}`,
-              edge,
-              handle: handles[i]!,
-              lane: layout.lanes.get(i),
-            },
-          ]
-        : [],
-    );
-  }, [graph, positions, layout]);
+    return graph.edges.flatMap((edge, i) => {
+      const corners = layout.routes.get(i);
+      if (!corners) return [];
+      const id = `${edge.from}->${edge.to}#${i}`;
+      return [{ id, edge, handle: handles[i]!, corners, merged: layout.merged.has(i) }];
+    });
+  }, [graph, layout]);
 
-  const live = useMemo(() => new Set(graph ? liveEdges(graph, catalog) : []), [graph, catalog]);
-
-  const edges = useMemo<Edge[]>(
-    () =>
-      routes.map(({ id, edge: e, handle, lane }) => {
-        const color = EDGE_COLORS[e.kind];
-        const faded = !live.has(e);
-        return {
-          id,
-          source: e.from,
-          target: e.to,
-          sourceHandle: handle,
-          targetHandle: "in",
-          type: lane ? "lane" : "smoothstep",
-          className: faded ? "faded" : undefined,
-          data: { text: routeText(e), ...(lane ? { lane, boxes: [...positions.values()] } : {}) },
-          style: {
-            stroke: color,
-            strokeWidth: 1.6,
-            ...(faded ? { strokeDasharray: "4 4", opacity: 0.35 } : {}),
-          },
-          markerEnd: { type: MarkerType.ArrowClosed, color, width: 16, height: 16 },
-          ...(faded ? { ariaLabel: "impossible route: every outcome is routed" } : {}),
-        };
-      }),
-    [routes, live, positions],
-  );
+  const edges = useMemo<Edge[]>(() => {
+    const drawn: Edge[] = routes.map(({ id, edge: e, handle, corners, merged }) => {
+      const color = TONES[toneOfEdge(e)];
+      const faded = !live.has(e);
+      return {
+        id,
+        source: e.from,
+        target: e.to,
+        sourceHandle: handle,
+        targetHandle: "in",
+        type: "route",
+        className: faded ? "faded" : undefined,
+        data: { text: routeText(e), lines: [corners] },
+        style: {
+          stroke: color,
+          strokeWidth: 1.6,
+          ...(faded ? { strokeDasharray: "4 4", opacity: 0.35 } : {}),
+        },
+        ...(merged ? {} : { markerEnd: arrow(color) }),
+        ...(faded ? { ariaLabel: "impossible route: every outcome is routed" } : {}),
+      };
+    });
+    // The lane that the routes to the end share, under them.
+    const inLane = routes.filter((r) => r.merged);
+    if (inLane[0] && layout) {
+      const all = inLane.map((r) => `${r.edge.from}: ${routeText(r.edge) || r.edge.kind}`);
+      drawn.unshift({
+        id: "end-lane",
+        source: inLane[0].edge.from,
+        target: END,
+        sourceHandle: inLane[0].handle,
+        targetHandle: "in",
+        type: "route",
+        selectable: false,
+        data: { text: `To the end\n${all.join("\n")}`, lines: layout.endLane },
+        style: { stroke: LANE_COLOR, strokeWidth: 1.6 },
+        markerEnd: arrow(LANE_COLOR),
+      });
+    }
+    return drawn;
+  }, [routes, live, layout]);
 
   const width = useStore((s) => s.width);
   const height = useStore((s) => s.height);
 
+  /** The view asked for last, which the graph may still be moving to. */
+  const asked = useRef<View | null>(null);
   const go = (view: View, duration = 0) => {
+    asked.current = view;
     // A view that is the person's stays theirs after the app moved it.
     if (held.current) held.current = view;
     void rf.setViewport(view, { duration });
   };
   const pane = useRef({ width: 0, height: 0 });
 
+  /** The flow and the fit for which only a part was shown, as the whole could not be read. */
+  const partly = useRef<{ flow: object; fit: number } | null>(null);
+
   // Fit the whole flow when it opens or changes and when the pane changes size, unless the
   // person panned or zoomed: then the view is theirs until they ask for the whole flow. Of
-  // theirs, a selected step that was in sight stays in sight as the pane changes.
+  // theirs, a selected step that was in sight stays in sight as the pane changes. So it is with a
+  // flow too large to be read whole: it opens where it starts, and an edit does not move it.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `fit` asks for it again
   useEffect(() => {
     if (!width || !height || positions.size === 0) return;
     const was = pane.current;
     pane.current = { width, height };
-    const view = held.current;
-    if (view) {
-      const b = selected ? positions.get(selected) : undefined;
+    const b = selected ? positions.get(selected) : undefined;
+    const stay = (view: View) => {
       const seen = b && (!was.width || isInside(view, b, was.width, was.height));
       go(seen ? keepInside(view, b, width, height, PAD) : view);
+    };
+    if (held.current) {
+      stay(held.current);
       return;
     }
-    const around = [...positions].flatMap(([id, b]) => [
-      b,
-      ...portRects(b, ports.get(id) ?? [], 1),
-    ]);
-    for (const p of [...layout.lanes.values()].flat()) around.push({ ...p, width: 0, height: 0 });
-    go(fitWhole(around, width, height, PAD));
-  }, [positions, ports, width, height, rf, held, fit]);
+    const around = [
+      ...[...positions].flatMap(([id, b]) => [b, ...portRects(b, ports.get(id) ?? [], 1)]),
+      ...[...(layout?.loops.keys() ?? [])].map((id) => loopRect(positions.get(id)!, 0.1)),
+      ...[...(layout?.routes.values() ?? [])].flat().map((p) => ({ ...p, width: 0, height: 0 })),
+    ];
+    const first = [...positions.values()].reduce((a, b) => (b.y < a.y ? b : a));
+    const { view, whole } = fitReadable(around, b ?? first, width, height, PAD);
+    const shown = partly.current;
+    partly.current = whole ? null : { flow, fit };
+    if (!whole && shown?.flow === flow && shown.fit === fit) stay(asked.current ?? view);
+    else go(view);
+  }, [positions, ports, width, height, rf, held, fit, flow]);
 
   /** Brings a step that is not whole in the pane to its middle. */
   const bring = (id: string) => {
@@ -514,83 +609,92 @@ function Graph(props: GraphViewProps) {
       isValidConnection={(c) => c.source !== c.target || c.sourceHandle === "body"}
     >
       <Background gap={20} size={1} color="#d9dee7" />
-      <RouteLabels routes={routes} live={live} positions={positions} ports={ports} store={store} />
+      <RouteLabels routes={routes} live={live} layout={layout} ports={ports} store={store} />
     </ReactFlow>
   );
+}
+
+/** One label: of one route, or of every route that goes to the end with the same outcome. */
+interface Label {
+  id: string;
+  text: string;
+  routes: Route[];
 }
 
 /** The words on the routes, kept readable at every zoom and clear of steps and each other. */
 function RouteLabels(props: {
   routes: Route[];
   live: Set<FlowEdge>;
-  positions: Map<string, Box>;
+  layout: Layout | null;
   ports: Map<string, Port[]>;
   store: GraphViewProps["store"];
 }) {
-  const { routes, live, positions, ports, store } = props;
+  const { routes, live, layout, ports, store } = props;
   const zoom = useZoom();
   const tip = useTipProps();
+  const labels = useMemo(() => {
+    const all = new Map<string, Label>();
+    for (const r of routes) {
+      const text = routeText(r.edge);
+      if (!text) continue;
+      const id = r.merged ? `end: ${text}` : r.id;
+      const l = all.get(id);
+      if (l) l.routes.push(r);
+      else all.set(id, { id, text, routes: [r] });
+    }
+    return [...all.values()];
+  }, [routes]);
   const placed = useMemo(() => {
-    const obstacles = [...positions].flatMap(([id, b]) => [
+    if (!layout) return new Map<string, PlacedLabel>();
+    const rows = [...layout.boxes.values()];
+    const obstacles = [...layout.boxes].flatMap(([id, b]) => [
       b,
       ...portRects(b, ports.get(id) ?? [], zoom),
+      ...(layout.loops.has(id) ? [loopRect(b, zoom)] : []),
     ]);
-    const labels = routes.flatMap(({ id, edge, handle, lane }): RouteLabel[] => {
-      const text = routeText(edge);
-      const from = positions.get(edge.from)!;
-      const to = positions.get(edge.to)!;
+    // A port that shows the whole label says it already.
+    const said = ({ edge, handle }: Route) => {
       const own = ports.get(edge.from) ?? [];
       const port = own.find((p) => p.handle === handle);
-      // A port that shows the whole label says it already.
-      if (!text || !port || (port.text === port.label && stepView(own, zoom).labels)) return [];
-      const [sx, sy] = [from.x + port.x, from.y + PORT_Y];
-      const [tx, ty] = [to.x + to.width / 2, to.y];
-      const [, x, y] = getSmoothStepPath({
-        sourceX: sx,
-        sourceY: sy,
-        sourcePosition: Position.Bottom,
-        targetX: tx,
-        targetY: ty,
-        targetPosition: Position.Top,
-      });
-      const clear = 16 / zoom;
-      const down = ty > sy;
-      if (lane) {
-        // Near where it leaves: further down its lane, it would seem to be another step's.
-        return [{ id, text, at: [{ x: sx, y: sy + clear }, ...lane.slice(0, 2)] }];
-      }
-      return [
-        {
-          id,
-          text,
-          at: [
-            { x, y },
-            ...(down
-              ? [
-                  { x: tx, y: (y + ty) / 2 },
-                  { x: sx, y: (sy + y) / 2 },
-                ]
-              : []),
-            { x: tx, y: ty - clear },
-            { x: sx, y: sy + clear },
-          ],
-        },
-      ];
-    });
-    return placeLabels(labels, obstacles, zoom);
-  }, [routes, positions, ports, zoom]);
+      return !port || (port.text === port.label && stepView(own, zoom).labels);
+    };
+    // What several routes end with stands where they meet, or beside the end; never further up
+    // the lane, where it would read as the outcome of the step next to it.
+    const end = layout.boxes.get(END);
+    const right = Math.max(...rows.map((b) => b.x + b.width));
+    const atEnd = [
+      ...layout.endLane
+        .filter(([a, b]) => a!.y === b!.y)
+        .flatMap((l) => labelPlaces(l, rows, zoom)),
+      ...(end ? placesBeside(end, Math.min(...rows.map((b) => b.x)), right) : []),
+    ];
+    return placeLabels(
+      labels
+        .filter((l) => !l.routes.every(said))
+        .map((l): RouteLabel => {
+          const own = labelPlaces(l.routes[0]!.corners, rows, zoom);
+          const at = l.routes.length > 1 ? atEnd : l.routes[0]!.merged ? [...own, ...atEnd] : own;
+          return { id: l.id, text: l.text, at };
+        }),
+      [...obstacles, ...(end ? [arrowInto(end)] : [])],
+      zoom,
+    );
+  }, [labels, layout, ports, zoom]);
   return (
     <ViewportPortal>
-      {routes.map(({ id, edge }) => {
+      {labels.map(({ id, text, routes: of }) => {
         const l = placed.get(id);
         if (!l) return null;
-        const text = routeText(edge);
+        const { edge } = of[0]!;
+        const from = of.map((r) => r.edge.from).join(", ");
         return (
           <button
             key={id}
             type="button"
-            className={live.has(edge) ? "route-label nopan" : "route-label nopan faded"}
-            aria-label={`${edge.from} to ${edge.to === END ? "the end" : edge.to}: ${text}`}
+            className={
+              of.some((r) => live.has(r.edge)) ? "route-label nopan" : "route-label nopan faded"
+            }
+            aria-label={`${from} to ${edge.to === END ? "the end" : edge.to}: ${text}`}
             tabIndex={l.text === text ? -1 : 0}
             style={{
               left: l.x,
@@ -598,10 +702,10 @@ function RouteLabels(props: {
               width: l.width,
               height: l.height,
               fontSize: l.font,
-              color: EDGE_COLORS[edge.kind],
+              color: TONES[toneOfEdge(edge)],
             }}
             onClick={() => store.select(edge.from)}
-            {...tip(text)}
+            {...tip(of.length > 1 ? `${text}, from ${from}` : text)}
           >
             {l.text}
           </button>
@@ -643,7 +747,7 @@ export function ZoomControls(props: { held: RefObject<View | null>; onFit: () =>
       <button
         type="button"
         aria-label="Fit view"
-        title="Show the whole flow"
+        title="Show the whole flow, or as much of it as can be read"
         onClick={() => {
           props.held.current = null;
           props.onFit();

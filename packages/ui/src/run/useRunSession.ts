@@ -21,6 +21,7 @@ export function useRunSession(session: RunSession): RunSessionState {
 export interface OpenText {
   source: SourceId;
   checkout: string;
+  product: string | undefined;
   /** The runner's id of the flow. */
   flowId: string;
   text: string;
@@ -50,6 +51,7 @@ function meaningOf(text: string): string | null {
 export function misfit(run: RunRecord, part: RunPart, open: OpenText): string | null {
   if (run.source !== open.source || run.flowId !== open.flowId) return `it is of ${run.flowId}`;
   if (run.checkout !== open.checkout) return "it was made from another checkout";
+  if (run.product !== open.product) return "another product checkout's runner made it";
   const ran = meaningOf(part.definition);
   if (ran === null ? part.definition !== open.text : ran !== meaningOf(open.text)) {
     return `it ran ${part.label}, and the text that is open is another`;

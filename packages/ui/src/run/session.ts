@@ -49,6 +49,8 @@ export interface RunRecord {
   source: SourceId;
   /** The checkout the flow was opened from. */
   checkout: string;
+  /** The product checkout its program is the runner of. */
+  product: string | undefined;
   mode: RunMode;
   /** The runner's id of the flow. */
   flowId: string;
@@ -73,6 +75,7 @@ export interface RunRecord {
 export interface StartOptions {
   source: SourceId;
   checkout: string;
+  product: string | undefined;
   mode: RunMode;
   /** The runner's id of the flow. */
   flowId: string;
@@ -142,6 +145,7 @@ const NONE: ReadonlySet<string> = new Set();
 
 /** The run being started or followed. */
 interface Active {
+  source: SourceId;
   /** Its place at the host; null while there is none. */
   run: number | null;
   /** Nobody wants it any more: nothing more of it starts. */
@@ -442,11 +446,12 @@ export class RunSession {
 
   /**
    * Stops whatever is being started or is going, and resolves once its runner is gone. Rejects
-   * when it is not: the run then goes on, and may be stopped again.
+   * when it is not: the run then goes on, and may be stopped again. With `source`, only a run of
+   * that source.
    */
-  async stop(): Promise<void> {
+  async stop(source?: SourceId): Promise<void> {
     const a = this.active;
-    if (!a) return;
+    if (!a || (source !== undefined && a.source !== source)) return;
     a.cancelled = true;
     a.ending = true;
     const { going } = this.state;
@@ -503,6 +508,7 @@ export class RunSession {
     if (this.active) return;
     let finished = () => {};
     const a: Active = {
+      source: opts.source,
       run: null,
       cancelled: false,
       ending: false,
@@ -574,6 +580,7 @@ export class RunSession {
           id,
           source: opts.source,
           checkout: opts.checkout,
+          product: opts.product,
           mode: opts.mode,
           flowId: opts.flowId,
           simulated: started.simulated,

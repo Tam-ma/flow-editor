@@ -29,6 +29,7 @@ const setup = async () => {
 const sandbox = (more: Partial<StartOptions> = {}): StartOptions => ({
   source: "desktop",
   checkout: "/m/desktop",
+  product: "/m/desktop",
   mode: "sandbox",
   flowId: "sample.review",
   engine: 2,

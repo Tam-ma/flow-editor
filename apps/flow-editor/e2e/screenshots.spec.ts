@@ -4,6 +4,7 @@ import {
   changedReview,
   crowded,
   long,
+  nobodyKnows,
   openFlow,
   openRunPanel,
   recordRun,
@@ -190,6 +191,45 @@ for (const size of SIZES) {
       await page.getByTestId("side-run").click();
       await expect(page.getByTestId("no-runner")).toBeVisible();
       await shot(page, "no-runner", folder);
+    });
+  });
+}
+
+for (const size of [...SIZES, SMALLEST]) {
+  test.describe(`sources and versions at ${size.width}x${size.height}`, () => {
+    test.use({ viewport: size });
+    const FOLDER = "flows-checkout";
+
+    test("a Lite playbook, as a draft and as a published version", async ({ page }) => {
+      await page.goto("/");
+      await page.getByTestId("source-lite").click();
+      await page.getByTestId("part-paper-plane").click();
+      await page.getByTestId("tab-split").click();
+      await expect(page.getByTestId("flow-id")).toContainText("paper-plane");
+      await shot(page, "lite-split", FOLDER);
+      await page.getByTestId("step-list").locator("li").first().click();
+      await shot(page, "lite-step", FOLDER);
+      await page.getByTestId("version-select").selectOption("1.1.0");
+      await expect(page.getByTestId("published-note")).toBeVisible();
+      await page.getByTestId("tab-graph").click();
+      await shot(page, "lite-published", FOLDER);
+      await page.getByTestId("new-version").click();
+      await page.getByLabel("Title").fill("Sample: fold a better plane");
+      await expect(page.getByTestId("raise-note")).toBeVisible();
+      await shot(page, "lite-new-version", FOLDER);
+    });
+
+    test("Desktop's old folder, and the question when nobody knows what is published", async ({
+      page,
+    }) => {
+      await page.goto("/");
+      await nobodyKnows(page);
+      await openFlow(page, "sample.repos.list");
+      await page.getByLabel("Title").fill("List the sample repositories twice");
+      await shot(page, "desktop-unknown", FOLDER);
+      await page.getByTestId("save").click();
+      await expect(page.getByRole("dialog")).toBeVisible();
+      await shot(page, "desktop-unknown-save", FOLDER);
     });
   });
 }

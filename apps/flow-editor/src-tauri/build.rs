@@ -10,6 +10,7 @@ const COMMANDS: &[&str] = &[
     "list_flows",
     "flow_path",
     "read_flow",
+    "read_published",
     "write_flow",
     "pick_folder",
     "import_file",
