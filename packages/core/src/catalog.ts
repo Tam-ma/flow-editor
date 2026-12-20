@@ -1,4 +1,4 @@
-import { floorProblems } from "./floors.ts";
+import { floorProblems, LEAST, MOST } from "./floors.ts";
 import type { ActionCatalog, CatalogAction, OtherAction, SourceId } from "./model.ts";
 import { checkSchema, listed, schemaProblems } from "./schema.ts";
 import { parseJson } from "./validate.ts";
@@ -12,8 +12,10 @@ const FLOORS = {
     required: ["param"],
     properties: {
       param: { type: "string", minLength: 1 },
-      max: { type: "number" },
-      min: { type: "number" },
+      ...Object.fromEntries([...LEAST, ...MOST].map((bound) => [bound, { type: "number" }])),
+      chars: { type: "string" },
+      zero: { const: "unbounded" },
+      unset: { type: "object", required: ["below"], properties: { below: { type: "number" } } },
       note: { type: "string" },
     },
   },
@@ -21,6 +23,26 @@ const FLOORS = {
 
 const NAME = { type: "string", minLength: 1 };
 const TEXT = { type: "string" };
+const GROUP = { type: "object", required: ["id", "title"], properties: { id: NAME, title: TEXT } };
+const LEVELS = {
+  type: "array",
+  items: {
+    type: "object",
+    required: ["level", "title"],
+    properties: { level: { type: "integer", minimum: 0 }, title: TEXT, description: TEXT },
+  },
+};
+
+/** What is only shown, and when it can be. One that cannot is left out: no check rests on it. */
+const SHOWN = {
+  action: { description: TEXT, group: GROUP },
+  callable: {
+    matrix_action: NAME,
+    outcome_descriptions: { type: "object", additionalProperties: TEXT },
+  },
+  other: { not_callable_reason: TEXT },
+  catalog: { levels: LEVELS },
+};
 
 /** What a step needs of the action it runs. An action no flow can call has none of it. */
 const CALLABLE_SCHEMA = {
@@ -29,10 +51,8 @@ const CALLABLE_SCHEMA = {
   properties: {
     inputs: { type: "object" },
     outcomes: NAMES,
-    outcome_descriptions: { type: "object", additionalProperties: TEXT },
     floors: FLOORS,
     roles: NAMES,
-    matrix_action: NAME,
   },
 };
 
@@ -54,23 +74,8 @@ const CATALOG_SCHEMA = {
           title: TEXT,
           level: { type: "integer", minimum: 0 },
           mutating: { type: "boolean" },
-          description: TEXT,
-          group: {
-            type: "object",
-            required: ["id", "title"],
-            properties: { id: NAME, title: TEXT },
-          },
           callable: { type: "boolean" },
-          not_callable_reason: TEXT,
         },
-      },
-    },
-    levels: {
-      type: "array",
-      items: {
-        type: "object",
-        required: ["level", "title"],
-        properties: { level: { type: "integer", minimum: 0 }, title: TEXT, description: TEXT },
       },
     },
     engine: {
@@ -100,6 +105,23 @@ export function readSchema(text: string): { schema: object } | { error: string }
   return problems.length ? { error: listed(problems) } : { schema: read.value };
 }
 
+/** The value without the fields that are only shown and cannot be read. */
+function readable<T extends object>(value: T, shown: Record<string, object>): T {
+  const bad = Object.keys(shown).filter(
+    (k) => Object.hasOwn(value, k) && checkSchema(shown[k]!, value[k as keyof T]).length,
+  );
+  if (!bad.length) return value;
+  return Object.fromEntries(Object.entries(value).filter(([k]) => !bad.includes(k))) as T;
+}
+
+/** The fields an action no flow can call is known by, and nothing a step would need. */
+function otherAction(a: OtherAction): OtherAction {
+  const known = ["id", "title", "level", "mutating", "callable", "description", "group"];
+  const keys = [...known, "not_callable_reason"];
+  const own = Object.fromEntries(Object.entries(a).filter(([k]) => keys.includes(k)));
+  return readable(own as unknown as OtherAction, { ...SHOWN.action, ...SHOWN.other });
+}
+
 /**
  * An action catalog a source's repository publishes, or why it cannot be used. The file lists all
  * the actions together; here those with `callable: false` are apart, so no step is offered one.
@@ -120,14 +142,19 @@ export function readCatalog(
   const actions: CatalogAction[] = [];
   const notCallable: OtherAction[] = [];
   for (const [i, a] of file.actions.entries()) {
-    if ("callable" in a && a.callable === false) notCallable.push(a);
+    if ("callable" in a && a.callable === false) notCallable.push(otherAction(a));
     else {
       wrong.push(...problems(CALLABLE_SCHEMA, a, `/actions/${i}`));
-      actions.push(a as CatalogAction);
+      actions.push(readable(a as CatalogAction, { ...SHOWN.action, ...SHOWN.callable }));
     }
   }
   if (wrong.length) return { error: listed(wrong) };
-  const catalog: ActionCatalog = { ...file, actions, notCallable, origin: "exported" };
+  const catalog: ActionCatalog = {
+    ...readable(file, SHOWN.catalog),
+    actions,
+    notCallable,
+    origin: "exported",
+  };
   if (catalog.source !== source) wrong.push(`/source: must be "${source}"`);
   const { baseline, current } = catalog.engine!;
   if (current < baseline) wrong.push("/engine: current is below baseline");

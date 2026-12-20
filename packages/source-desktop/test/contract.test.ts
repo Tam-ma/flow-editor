@@ -133,6 +133,18 @@ describe("Desktop's own ceilings", () => {
     expect(issues(c, depth(6)).map((i) => i.code)).toEqual(["loosened-floor"]);
   });
 
+  it("have no value that is free of them", () => {
+    for (const free of [{ unset: { below: 10 } }, { zero: "unbounded" }]) {
+      const c = JSON.parse(catalog);
+      Object.assign(c.actions[0].floors[0], free);
+      const read = desktopContract(files({ [CATALOG]: JSON.stringify(c) }));
+      expect(read.errors.map((e) => e.message)).toEqual([
+        "max_depth of action repos.find has values its ceiling does not hold for, looser than the 6 Desktop's code keeps",
+      ]);
+      expect(issues(read, depth(9)).map((i) => i.code)).toEqual(["contract", "loosened-floor"]);
+    }
+  });
+
   it("hold when the catalog is refused", () => {
     expect(issues(withMax(12), depth(9)).map((i) => i.code)).toEqual([
       "contract",

@@ -312,7 +312,9 @@ The catalog may list every action Desktop has. One with `callable: false` has no
 that names it is refused (`unknown-action`). No `callable` means true. The editor also reads, when
 they are there, each action's `description`, `group: {id, title}`, `matrix_action` (the action whose
 approval level it uses) and `outcome_descriptions`, and the file's
-`levels: [{level, title, description}]`.
+`levels: [{level, title, description}]`. These are only shown: one that cannot be read is left out,
+and the catalog still counts. `inputs`, `outcomes` or `floors` on an action with `callable: false`
+are ignored.
 
 - A file the checkout does not have is replaced by the bundled copy, and the stub banner names
   exactly those.

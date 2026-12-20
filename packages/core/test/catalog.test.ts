@@ -119,11 +119,13 @@ describe("a catalog from a checkout", () => {
   });
 
   it("needs inputs, outcomes and floors of an action a step can run, and says which one", () => {
-    const { inputs: _, ...bare } = action({ id: "b" });
     for (const callable of [undefined, true]) {
-      const said = error(catalog({ actions: [action(), { ...bare, callable }] }));
-      expect(said).toContain("/actions/1");
-      expect(said).toContain('"inputs"');
+      for (const field of ["inputs", "outcomes", "floors", "level", "mutating"]) {
+        const bare = { ...action({ id: "b" }), callable, [field]: undefined };
+        expect(error(catalog({ actions: [action(), bare] }))).toBe(
+          `/actions/1: missing field "${field}"`,
+        );
+      }
     }
   });
 
@@ -133,13 +135,46 @@ describe("a catalog from a checkout", () => {
     expect(error(catalog({ actions: both }))).toContain("action a is listed twice");
   });
 
-  it("checks what the list of actions shows of each, when it is there", () => {
-    const shown = (over: object) => error(catalog({ actions: [{ ...action(), ...over }] }));
-    expect(shown({ group: "g" })).toContain("group");
-    expect(shown({ description: 1 })).toContain("description");
-    expect(shown({ outcome_descriptions: { done: "It is done." } })).toBeNull();
-    expect(error(catalog({ levels: [{ level: 101, title: "Always asks" }] }))).toBeNull();
-    expect(error(catalog({ levels: [{ title: "Always asks" }] }))).toContain("level");
+  const read = (c: unknown) => {
+    const r = readCatalog(JSON.stringify(c), "desktop");
+    if ("error" in r) throw new Error(r.error);
+    return r.catalog;
+  };
+
+  it("keeps what is only shown when it can be read, and never refuses a catalog for it", () => {
+    const good = {
+      description: "Does a.",
+      group: { id: "g", title: "G" },
+      matrix_action: "m",
+      outcome_descriptions: { done: "It is done." },
+    };
+    expect(read(catalog({ actions: [{ ...action(), ...good }] })).actions[0]).toMatchObject(good);
+    const bad = {
+      description: 1,
+      group: "repositories",
+      matrix_action: {},
+      outcome_descriptions: [],
+    };
+    expect(read(catalog({ actions: [{ ...action(), ...bad }] })).actions).toEqual([action()]);
+    const always = { level: 101, title: "Always asks" };
+    expect(read(catalog({ levels: [always] })).levels).toEqual([always]);
+    expect(read(catalog({ levels: [always, { title: "No level" }] })).levels).toBeUndefined();
+  });
+
+  it("takes nothing a step would need from an action no flow can call", () => {
+    const other = { ...action({ inputs: { type: "bad" } }), callable: false };
+    expect(read(catalog({ actions: [other] })).notCallable).toEqual([
+      { id: "a", title: "A", level: 0, mutating: false, callable: false },
+    ]);
+  });
+
+  it("refuses a floor whose parts are of the wrong kind", () => {
+    const said = (f: object) => error(catalog({ actions: [action({ floors: [f] as never })] }));
+    expect(said({ param: "d", max: 6, unset: null })).toContain("unset");
+    expect(said({ param: "d", max: 6, unset: {} })).toContain("below");
+    expect(said({ param: "d", maxItems: "6" })).toContain("maxItems");
+    expect(said({ param: "d", chars: 7 })).toContain("chars");
+    expect(said({ param: "d", max: 6, unset: { below: 0 }, zero: "unbounded" })).toBeNull();
   });
 
   it("never throws", () => {
