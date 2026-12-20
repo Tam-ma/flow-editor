@@ -27,6 +27,28 @@ async function open(status: RunnerStatus, play = { text: "", code: 0 }) {
 }
 const text = (id: string) => screen.getByTestId(id).textContent ?? "";
 const status = () => text("run-status");
+const pick = (id: string, value: string) =>
+  fireEvent.change(screen.getByTestId(id), { target: { value } });
+const choose = (label: string, value: string) =>
+  fireEvent.change(screen.getByLabelText(label), { target: { value } });
+
+/** Sets the results and the answers that the recorded sandbox run was made with. */
+async function asSandbox() {
+  await screen.findByTestId("mode-sandbox");
+  click("mode-sandbox");
+  pick("add-stand-in", "fly");
+  choose("Outcome for fly, visit 1", "fail");
+  pick("add-stand-in", "show");
+  choose("Outcome for show, visit 1", "needs_approval");
+  click("add-answer-show");
+  choose("Answer for show, visit 1", "deny");
+  choose("Words with the answer for show, visit 1", "not yet");
+  pick("add-stand-in", "judge");
+  click("add-answer-judge");
+  // An answer alone needs no result.
+  fireEvent.click(screen.getByLabelText("Remove the result of judge, visit 1"));
+  choose("Answer for judge, visit 1", "resume");
+}
 
 describe("running a Lite flow", () => {
   it("says all that its runner lacks, with the commands that build it", async () => {
@@ -81,9 +103,15 @@ describe("running a Lite flow", () => {
   it("runs the playbook, pauses, steps and aborts, as its runner wrote it", async () => {
     const host = await open(liteReady(), { text: recorded("paused-aborted"), code: 3 });
     await screen.findByTestId("run");
+    pick("add-breakpoint", "fold");
+    pick("add-breakpoint", "judge");
     click("run");
     await waitFor(() => expect(status()).toBe("Paused"));
-    expect(host.runner.requests[0]).toMatchObject({ source: "lite", workflow: "paper-plane" });
+    expect(host.runner.requests[0]).toMatchObject({
+      source: "lite",
+      workflow: "paper-plane",
+      breakpoints: ["fold", "judge"],
+    });
     expect(screen.queryByTestId("simulated")).toBeNull();
     // It is the flow that is open, so its steps are shown on it.
     expect(screen.queryByTestId("run-misfit")).toBeNull();
@@ -120,42 +148,85 @@ describe("running a Lite flow", () => {
 
   it("gives a sandbox results and answers in the runner's own file", async () => {
     const host = await open(liteReady(), { text: recorded("sandbox"), code: 0 });
-    await screen.findByTestId("mode-sandbox");
-    click("mode-sandbox");
-    fireEvent.change(screen.getByTestId("add-stand-in"), { target: { value: "show" } });
-    const choose = (label: string, value: string) =>
-      fireEvent.change(screen.getByLabelText(label), { target: { value } });
-    choose("Outcome for show, visit 1", "needs_approval");
-    click("add-answer-show");
-    const answers = screen.getByLabelText("Answer for show, visit 1") as HTMLSelectElement;
-    expect([...answers.options].map((o) => o.value)).toContain("deny");
-    choose("Answer for show, visit 1", "deny");
+    await asSandbox();
     click("run");
     await waitFor(() => expect(status()).toBe("Finished"));
     expect(JSON.parse(host.runner.requests[0]?.standIns ?? "")).toEqual({
       schema: "tamma.flow-receipts.v1",
-      stages: { show: [{ outcome: "needs_approval" }] },
-      waits: { show: [{ choice: "deny" }] },
+      stages: { fly: [{ outcome: "fail" }], show: [{ outcome: "needs_approval" }] },
+      waits: { show: [{ choice: "deny", answer: "not yet" }], judge: [{ choice: "resume" }] },
     });
     expect(text("run-unused")).toContain("the answer for judge");
   });
 
-  it("an answer alone needs no result", async () => {
-    const host = await open(liteReady(), { text: recorded("sandbox"), code: 0 });
-    await screen.findByTestId("mode-sandbox");
-    click("mode-sandbox");
-    fireEvent.change(screen.getByTestId("add-stand-in"), { target: { value: "judge" } });
-    click("add-answer-judge");
-    fireEvent.click(screen.getByLabelText("Remove the result of judge, visit 1"));
-    fireEvent.change(screen.getByLabelText("Answer for judge, visit 1"), {
-      target: { value: "resume" },
-    });
+  it("marks a step by how it ended, and not by colour alone", async () => {
+    await open(liteReady(), { text: recorded("sandbox"), code: 0 });
+    await asSandbox();
     click("run");
     await waitFor(() => expect(status()).toBe("Finished"));
-    expect(JSON.parse(host.runner.requests[0]?.standIns ?? "")).toMatchObject({
-      stages: {},
-      waits: { judge: [{ choice: "resume" }] },
+    const sign = (id: string) => screen.getByTestId(id).querySelector(".run-sign") as HTMLElement;
+    expect([sign("ran-fly-1").textContent, sign("ran-fly-1").title]).toEqual(["✕", "ended fail"]);
+    expect(sign("ran-show-1").textContent).toBe("!");
+    expect(sign("ran-fly-2").textContent).toBe("✓");
+    expect(sign("ran-fly-1").className).toContain("bad");
+  });
+
+  it("shows nothing of another source's runner while it still looks for this one's", async () => {
+    const host = await open(liteReady());
+    await asSandbox();
+    click("source-desktop");
+    await screen.findByTestId("simulated");
+    const ask = host.runner.runnerStatus.bind(host.runner);
+    let answer = () => {};
+    const late = new Promise<void>((r) => {
+      answer = r;
     });
+    host.runner.runnerStatus = async (source) => {
+      await late;
+      return ask(source);
+    };
+    click("source-lite");
+    await openPart("paper-plane");
+    await waitFor(() => expect(text("run-panel")).toContain("Looking for the runner"));
+    expect(screen.queryByTestId("simulated")).toBeNull();
+    expect(screen.queryByTestId("run")).toBeNull();
+    answer();
+    await screen.findByTestId("run");
+    expect(screen.queryByTestId("simulated")).toBeNull();
+    // What was set for it is still there.
+    expect(screen.getByTestId("stand-in-fly")).toBeTruthy();
+  });
+
+  it("says that a replay that did not run cannot be compared", async () => {
+    const line = JSON.stringify({
+      schema: "tamma.flow-runner.v1",
+      type: "error",
+      code: "RUNNER.USAGE",
+      message: "the arguments make no sense",
+    });
+    const host = await open(liteReady(), { text: line, code: 2 });
+    await screen.findByTestId("mode-replay");
+    click("mode-replay");
+    host.runner.next.recording = { path: "/r/sandbox.jsonl", text: recorded("sandbox") };
+    click("pick-recording");
+    await screen.findByTestId("recording-about");
+    pick("replay-against", "1.1.0");
+    click("run");
+    await waitFor(() => expect(text("diff-summary")).toContain("Cannot be compared"));
+    expect(text("diff-summary")).toContain("1.1.1: it was not run");
+    expect(text("diff-summary")).toContain("1.1.0: it was not run");
+    expect(text("run-body")).not.toContain("No difference");
+    expect(screen.queryByTestId("diff-run")).toBeNull();
+    click("run-back");
+    expect(text("run-item")).toContain("Not run");
+  });
+
+  it("a runner that was stopped before the run started is no failure, and no result", async () => {
+    await open(liteReady(), { text: "", code: 3 });
+    await screen.findByTestId("run");
+    click("run");
+    await waitFor(() => expect(status()).toBe("Stopped"));
+    expect(text("run-why-ended")).toContain("stopped before the run started");
   });
 
   it("replays a recording with the pack's version, and puts the differences in their place", async () => {
@@ -178,9 +249,14 @@ describe("running a Lite flow", () => {
   it("a runner that is gone by the time of the run is said to be, and nothing is made up", async () => {
     const host = await open(liteReady());
     await screen.findByTestId("run");
-    host.runner.lite = { status: { state: "missing", why: "It is gone." }, play: null };
+    const needs = [{ what: "The Lite Worker is not built.", commands: ["worker-build --release"] }];
+    const gone = { state: "missing", why: "Lite's runner cannot start yet:", needs } as const;
+    host.runner.lite = { status: gone, play: null };
     click("run");
-    await waitFor(() => expect(text("run-error")).toContain("It is gone."));
+    await waitFor(() => expect(text("run-error")).toContain("The Lite Worker is not built."));
+    // What it lacks now is listed, with the commands, as before any run.
+    await waitFor(() => expect(text("no-runner")).toContain("worker-build --release"));
+    expect(screen.queryByTestId("run")).toBeNull();
     expect(screen.queryByTestId("simulated")).toBeNull();
     expect(screen.queryByTestId("run-item")).toBeNull();
   });
