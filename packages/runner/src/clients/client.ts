@@ -1,4 +1,5 @@
 import type { Order } from "../control.ts";
+import type { RunMode } from "../runner.ts";
 import type { StandIns } from "../standins.ts";
 
 /** What a source calls each thing in its envelope; the first name that is there counts. */
@@ -23,8 +24,14 @@ export interface RunnerClient {
   names: Names;
   /** Whether this source's runner wrote the line: how a recording is known for its own. */
   wrote(line: Record<string, unknown>): boolean;
-  /** The runner's id of a flow: of a file, and of the one in it when a file holds several. */
+  /** The editor's id of a flow: of a file, and of the one in it when a file holds several. */
   flowId(file: string, part?: string): string;
+  /** The file and version in the runner's label of them (`packVersion`), where lines name the part alone. */
+  fileOf?(label: string): { file: string; version: string } | null;
+  /** What each kind of run does, where it is not what most runners do. */
+  says?: Readonly<Partial<Record<RunMode, string>>>;
+  /** What a person may be asked to choose from, when any step may ask. */
+  choices?: readonly string[];
   /** The line that gives an order. */
   orderLine(order: Order): string;
   /** What its exit codes say. */

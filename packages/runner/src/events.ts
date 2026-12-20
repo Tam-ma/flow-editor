@@ -79,6 +79,14 @@ export function stageOf(source: SourceId, o: Record<string, unknown>): string | 
   return undefined;
 }
 
+/** The event with the flow and version as the editor names them, for a run of the file `label`. */
+export function inFile(source: SourceId, e: RunEvent, label: string | undefined): RunEvent {
+  const client = clientOf(source);
+  const of = label === undefined ? null : client.fileOf?.(label);
+  if (!of || e.flowId === undefined) return e;
+  return { ...e, flowId: client.flowId(of.file, e.flowId), flowVersion: of.version };
+}
+
 /** A pass count, when it is one. */
 export function occurrenceOf(source: SourceId, o: Record<string, unknown>): number | undefined {
   const n = o[clientOf(source).names.occurrence];

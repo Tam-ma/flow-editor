@@ -1,6 +1,6 @@
 import type { SourceId } from "@flow-editor/core";
 import { exitMeaning, isAbortedExit, isCleanExit, type OrderName } from "./control.ts";
-import { occurrenceOf, type ReadLine, type RunEvent, stageOf } from "./events.ts";
+import { inFile, occurrenceOf, type ReadLine, type RunEvent, stageOf } from "./events.ts";
 import type { RunMode } from "./runner.ts";
 import { asLabel, asObject, asText } from "./values.ts";
 
@@ -72,6 +72,8 @@ export interface Reported {
   /** Null when the runner does not say which pass. */
   occurrence: number | null;
   what: string;
+  /** The only run that has it, when the runner says. */
+  only?: "a" | "b";
 }
 
 export interface RunState {
@@ -89,6 +91,8 @@ export interface RunState {
   runId?: string;
   flowId?: string;
   flowVersion?: string;
+  /** The runner's label of the file the flow is in, when its lines name the flow alone. */
+  file?: string;
   engine?: string;
   stages: StageRun[];
   /** How many older stages are no longer kept. */
@@ -102,6 +106,8 @@ export interface RunState {
   /** A pause was asked for and has not come yet. */
   pausing: boolean;
   aborting: boolean;
+  /** The runner said that an order stopped it, at a stage that then did not run. */
+  cut: boolean;
   outcome?: string;
   /** Why it was refused, failed or ended early. */
   why?: string;
@@ -146,6 +152,7 @@ export const startRun = (source: SourceId, mode?: RunMode): RunState => ({
   ordering: null,
   pausing: false,
   aborting: false,
+  cut: false,
   reported: [],
   undeclared: [],
   unused: [],
@@ -240,7 +247,8 @@ function apply(s: Draft, entry: RunEntry): void {
       s.malformed++;
       return;
     case "event":
-      applyEvent(s, entry.event);
+      s.file ??= entry.event.packVersion;
+      applyEvent(s, inFile(s.source, entry.event, s.file));
       return;
     case "order":
       if (entry.order === "abort") s.aborting = true;
@@ -295,6 +303,10 @@ function applyExit(s: Draft, code: number | null): void {
     return;
   }
   if (s.status !== "finished" || isCleanExit(code, s.mode)) return;
+  if (isAbortedExit(s.source, code)) {
+    s.status = "aborted";
+    return;
+  }
   if (code === null && s.aborting) {
     s.why = "the runner did not end by itself after the run, and was stopped";
     return;
@@ -386,7 +398,9 @@ function applyEvent(s: Draft, e: RunEvent): void {
   }
   // Whether it is about the run itself, not one of a flow it calls.
   const root = e.parentRunId === undefined && (!s.runId || !runId || runId === s.runId);
-  if (isOver(s) && !e.type.startsWith("replay.")) return;
+  // A runner may end the flow first and then say what went wrong.
+  const late = e.type.startsWith("replay.") || (e.type === "error" && s.status === "finished");
+  if (isOver(s) && !late) return;
   switch (e.type) {
     case "run.started":
       if (s.status === "starting") s.status = "running";
@@ -432,11 +446,12 @@ function applyEvent(s: Draft, e: RunEvent): void {
       const at = passOf(s, e);
       const paused = at !== undefined && s.stages[at - s.droppedStages]?.status === "paused";
       put(s, e, at, {
-        status: e.outcome === "abort" ? (paused ? "not-run" : "stopped") : "finished",
+        status: e.outcome === "abort" ? "not-run" : "finished",
         ...("outputs" in e ? { outputs: e.outputs } : {}),
         ...(e.outcome !== undefined ? { outcome: e.outcome } : {}),
         ...(e.from !== undefined ? { from: e.from } : {}),
       });
+      if (e.outcome === "abort" && e.from === "control") s.cut = true;
       if (paused) {
         s.status = "running";
         s.paused = null;
@@ -478,12 +493,19 @@ function applyEvent(s: Draft, e: RunEvent): void {
       const event = asObject(e.raw.event) ?? {};
       const name = asText(event.kind) ?? asText(event.type) ?? "an event";
       const stage = name === "stage.outcome" ? stageOf(s.source, event) : undefined;
+      const [from, to] = [asText(event.from_stage), asText(event.to_stage)];
+      const only = asLabel(e.raw.only_in);
       s.reported.push({
         stage: stage ?? null,
         occurrence: occurrenceOf(s.source, event) ?? null,
-        what: `only in the ${asLabel(e.raw.only_in) ?? "other"} run: ${
-          stage === undefined ? name : (asText(event.outcome) ?? name)
+        what: `only in the ${only ?? "other"} run: ${
+          stage !== undefined
+            ? (asText(event.outcome) ?? name)
+            : from !== undefined && to !== undefined
+              ? `${from} → ${to}`
+              : name
         }`,
+        ...(only === "recorded" ? { only: "a" } : only === "replayed" ? { only: "b" } : {}),
       });
       return;
     }
@@ -503,6 +525,14 @@ function applyEvent(s: Draft, e: RunEvent): void {
 const latestOf = (s: Draft, e: RunEvent): number | undefined =>
   e.occurrence === undefined ? s.places.latest.get(placeOf(s, e))?.at : undefined;
 
+/** A stand-in nothing asked for, as a person knows it. */
+function unusedName(u: unknown): string {
+  if (typeof u === "string") return u;
+  const key = asText(asObject(u)?.key);
+  if (key === undefined) return JSON.stringify(u);
+  return asObject(u)?.kind === "wait" ? `the answer for ${key}` : key;
+}
+
 /** An event's message and code. */
 function describe(e: RunEvent): string {
   const message = asText(e.raw.message) ?? asText(e.raw.error);
@@ -515,11 +545,14 @@ function finish(s: Draft, e: RunEvent): void {
   if (e.outcome !== undefined) s.outcome = e.outcome;
   const unused = e.raw.unused_receipts ?? e.raw.unusedStandIns;
   if (Array.isArray(unused)) {
-    s.unused = unused.map((u) => (typeof u === "string" ? u : JSON.stringify(u)));
+    s.unused = unused.map(unusedName);
   }
-  const said = e.status ?? (e.outcome === "cancelled" ? "cancelled" : "finished");
+  const said = s.cut
+    ? "aborted"
+    : (e.status ?? (e.outcome === "cancelled" ? "cancelled" : "finished"));
   const status = ENDS[said] ?? "failed";
-  const why = describe(e);
-  if (status === "finished") end(s, status);
-  else end(s, status, [said === "aborted" ? "" : said, why].filter(Boolean).join(": "));
+  const why = s.cut ? "" : describe(e);
+  if (status === "finished") end(s, status, asText(e.raw.reason_code));
+  else
+    end(s, status, [said === "aborted" ? "" : said, why].filter(Boolean).join(": ") || undefined);
 }

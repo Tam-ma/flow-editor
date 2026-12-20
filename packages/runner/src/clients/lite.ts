@@ -11,7 +11,7 @@ function visitsOf<T>(step: string, of: PerVisit<T> | undefined): readonly T[] | 
   return of.visits;
 }
 
-/** Lite's runner (tamma-brain's docs/FLOW-RUNNER.md). The app does not start it yet. */
+/** Lite's runner, `tamma-brain-flows run` (tamma-brain's docs/FLOW-RUNNER.md). */
 export const lite: RunnerClient = {
   name: "Lite",
   names: {
@@ -34,8 +34,19 @@ export const lite: RunnerClient = {
     ],
   },
   wrote: (line) => /^tamma\.flow-runner\.v\d+$/.test(asText(line.schema) ?? ""),
-  // A flow is a playbook of a pack, and its id is both.
+  // A flow is a playbook of a pack, and its id is both. The runner's lines name the playbook.
   flowId: (file, part) => (part === undefined ? file : `${file}/${part}`),
+  fileOf(label) {
+    const at = label.indexOf("@");
+    return at > 0 ? { file: label.slice(0, at), version: label.slice(at + 1) } : null;
+  },
+  says: {
+    "dry-run":
+      "On a gateway of its own on this computer, where every step passes: no step's work is done.",
+    sandbox:
+      "On a gateway of its own on this computer, with the stand-in results below. Every other step passes.",
+  },
+  choices: ["approve", "deny", "retry", "resume", "repair", "abort"],
   orderLine: (order) => inWords(order, ","),
   exits: {
     0: "finished",

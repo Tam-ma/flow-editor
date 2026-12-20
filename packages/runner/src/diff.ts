@@ -1,5 +1,5 @@
 import { stableStringify } from "@flow-editor/core";
-import { isOver, type RunState, type StageRun } from "./state.ts";
+import { isOver, type Reported, type RunState, type StageRun } from "./state.ts";
 
 export type DiffKind =
   | "same"
@@ -50,6 +50,16 @@ export const isAbsent = (d: { kind: DiffKind }): boolean =>
 /** Whether a stage, or the whole run, is known to differ: seen here, or the runner says so. */
 export const differs = (d: { kind: DiffKind; reported?: string[] }): boolean =>
   !!d.reported?.length || (d.kind !== "same" && d.kind !== "unknown");
+
+/** The pass a reported difference is about: when the runner does not say which, one that differs. */
+function placeOf(passes: readonly StageDiff[], r: Reported): StageDiff | undefined {
+  if (r.occurrence !== null) return passes.find((s) => s.occurrence === r.occurrence);
+  const fits = (s: StageDiff) =>
+    !s.reported && (s.kind === "outcome" || (isAbsent(s) && s.kind !== otherSide[r.only ?? ""]));
+  return passes.find(fits) ?? passes[0];
+}
+/** The kind of a stage the other run does not have. */
+const otherSide: Record<string, DiffKind> = { a: "only-b", b: "only-a" };
 
 /** How a stage ended. */
 const ending = (s: StageRun): string => s.outcome ?? s.status;
@@ -176,9 +186,7 @@ export function compareRuns(a: RunState, b: RunState, opts: { recording?: boolea
         else run.reported = [...(run.reported ?? []), r.what];
         continue;
       }
-      const at = byStage
-        .get(r.stage)
-        ?.find((s) => r.occurrence === null || s.occurrence === r.occurrence);
+      const at = placeOf(byStage.get(r.stage) ?? [], r);
       if (at) at.reported = [...(at.reported ?? []), r.what];
       else others.push(`${r.stage}: ${r.what}`);
     }
