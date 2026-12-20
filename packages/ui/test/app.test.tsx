@@ -355,3 +355,53 @@ describe("the checkout's contract", () => {
     expect(banner()).toContain("flow-catalog.v1.json");
   });
 });
+
+describe("the side panels", () => {
+  const sidebar = () => screen.getByTestId("sidebar");
+  const inspector = () => screen.getByTestId("inspector-panel");
+  const button = (name: string) => screen.getByRole("button", { name });
+
+  it("collapse and open by button, and are remembered", async () => {
+    const host = await start();
+    expect(sidebar().hidden).toBe(false);
+    fireEvent.click(button("Hide the sidebar"));
+    expect(sidebar().hidden).toBe(true);
+    expect(button("Show the sidebar").getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(button("Hide the inspector"));
+    expect(inspector().hidden).toBe(true);
+    await waitFor(async () =>
+      expect((await host.loadSettings()).panels).toEqual({ sidebar: false, inspector: false }),
+    );
+    cleanup();
+    render(<App host={host} initialTab="json" />);
+    await waitFor(() => expect(sidebar().hidden).toBe(true));
+    expect(inspector().hidden).toBe(true);
+    fireEvent.click(button("Show the sidebar"));
+    expect(sidebar().hidden).toBe(false);
+  });
+
+  it("collapse and open by keyboard, with no flow open too", async () => {
+    await start();
+    fireEvent.keyDown(window, { key: "b", code: "KeyB", ctrlKey: true });
+    expect(sidebar().hidden).toBe(true);
+    fireEvent.keyDown(window, { key: "B", code: "KeyB", metaKey: true, shiftKey: true });
+    expect(inspector().hidden).toBe(true);
+    fireEvent.keyDown(window, { key: "b", code: "KeyB", metaKey: true });
+    expect(sidebar().hidden).toBe(false);
+  });
+
+  it("hand the focus to their button when they close around it", async () => {
+    await start();
+    screen.getByLabelText("Filter flows").focus();
+    fireEvent.keyDown(window, { key: "b", code: "KeyB", metaKey: true });
+    expect(document.activeElement).toBe(button("Show the sidebar"));
+  });
+
+  it("say so when the choice cannot be kept", async () => {
+    const host = await start();
+    host.failNext.savePanels = new HostError("io", "disk full");
+    fireEvent.click(button("Hide the sidebar"));
+    await waitFor(() => expect(note()).toContain("disk full"));
+    expect(sidebar().hidden).toBe(true);
+  });
+});

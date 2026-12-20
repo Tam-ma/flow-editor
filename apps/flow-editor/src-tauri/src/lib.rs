@@ -98,6 +98,12 @@ fn set_checkout<R: Runtime>(
     Ok(s)
 }
 
+/// Keeps which side panels are open in the settings.
+#[tauri::command]
+fn save_panels<R: Runtime>(app: AppHandle<R>, panels: settings::Panels) -> Result<(), HostError> {
+    settings::save_panels(&config_dir(&app)?, panels).map_err(io)
+}
+
 /// The source's contract files (schemas and catalog) by their fixed names. Reads only.
 #[tauri::command]
 fn read_contract(
@@ -233,6 +239,7 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             load_settings,
             check_checkout,
             set_checkout,
+            save_panels,
             read_contract,
             list_flows,
             flow_path,

@@ -32,6 +32,7 @@ export function Sidebar(props: {
   onOpen: (id: string) => void;
   // biome-ignore lint/suspicious/noExplicitAny: any source's document
   store: EditorStore<any> | null;
+  hidden?: boolean;
 }) {
   const [filter, setFilter] = useState("");
   const f = filter.trim().toLowerCase();
@@ -40,7 +41,13 @@ export function Sidebar(props: {
   );
   const active = props.sources.find((s) => s.id === props.active);
   return (
-    <nav className="sidebar" aria-label="Sources and flows">
+    <nav
+      className="sidebar"
+      id="sidebar"
+      data-testid="sidebar"
+      aria-label="Sources and flows"
+      hidden={props.hidden}
+    >
       <div className="brand">
         <span className="brand-mark" aria-hidden>
           ⟡

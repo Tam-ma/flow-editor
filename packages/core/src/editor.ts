@@ -24,6 +24,8 @@ export interface RouteSlot {
 /** How the inspector edits one field of a step. */
 export type FieldControl =
   | { type: "text"; multiline?: boolean; placeholder?: string }
+  /** An expression on one line, shown whole. */
+  | { type: "condition" }
   | { type: "integer"; min?: number }
   | { type: "enum"; options: string[] }
   /** One step id, or the end of the flow when `end` is set. */

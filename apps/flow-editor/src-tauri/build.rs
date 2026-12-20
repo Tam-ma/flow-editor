@@ -5,6 +5,7 @@ const COMMANDS: &[&str] = &[
     "load_settings",
     "check_checkout",
     "set_checkout",
+    "save_panels",
     "read_contract",
     "list_flows",
     "flow_path",

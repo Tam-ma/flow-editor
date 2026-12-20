@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { type DesktopDoc, desktopAdapter, desktopCatalog } from "@flow-editor/source-desktop";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { Inspector } from "../src/components/Inspector.tsx";
 import { EditorStore } from "../src/store.ts";
 
@@ -33,6 +33,15 @@ function setup(text = discover, select: string | null = null, engine?: number) {
     };
   return { store, doc, stage };
 }
+
+beforeAll(() => {
+  // What jsdom lacks and the condition box uses.
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+});
 
 afterEach(cleanup);
 

@@ -1,5 +1,5 @@
 import { stableStringify } from "@flow-editor/core";
-import { type ReactNode, useEffect, useId, useState } from "react";
+import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 /**
  * Text the owner is typing, kept apart from the document until it means something: a value
@@ -108,6 +108,57 @@ export function TextInput(props: {
     <textarea {...common} rows={4} onChange={(e) => props.onChange(e.target.value)} />
   ) : (
     <input {...common} type="text" onChange={(e) => props.onChange(e.target.value)} />
+  );
+}
+
+/** A condition: one line of text, wrapped in a box that grows to show all of it. */
+export function ConditionInput(props: {
+  id: string;
+  value: string | undefined;
+  onChange: (v: string | undefined) => void;
+  optional?: boolean;
+  label?: string;
+  placeholder?: string;
+}) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const value = props.value ?? "";
+  // biome-ignore lint/correctness/useExhaustiveDependencies: grows with the text
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const grow = () => {
+      el.style.height = "auto";
+      el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`;
+    };
+    grow();
+    // It has no size while the inspector is closed, and wraps anew when its width changes.
+    let width = el.clientWidth;
+    const seen = new ResizeObserver(() => {
+      if (el.clientWidth === width) return;
+      width = el.clientWidth;
+      grow();
+    });
+    seen.observe(el);
+    return () => seen.disconnect();
+  }, [value]);
+  return (
+    <textarea
+      ref={ref}
+      id={props.id}
+      aria-label={props.label}
+      className="mono condition"
+      rows={1}
+      spellCheck={false}
+      placeholder={props.placeholder}
+      value={value}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.preventDefault();
+      }}
+      onChange={(e) => props.onChange(e.target.value.replace(/\s*[\r\n]+\s*/g, " "))}
+      onBlur={() => {
+        if (props.optional && props.value === "") props.onChange(undefined);
+      }}
+    />
   );
 }
 

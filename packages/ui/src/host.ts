@@ -12,9 +12,17 @@ export interface FlowEntry {
   versions: FlowVersionFile[];
 }
 
+/** Which side panels are open. */
+export interface Panels {
+  sidebar: boolean;
+  inspector: boolean;
+}
+
 export interface Settings {
   /** Each source's checkout folder. */
   checkouts: Partial<Record<SourceId, string>>;
+  /** Both are open until one is closed. */
+  panels?: Panels;
 }
 
 export interface ImportedFile {
@@ -52,6 +60,8 @@ export interface Host {
   checkCheckout(source: SourceId, folder: string): Promise<string>;
   /** Makes the folder the source's checkout, if it is one; the settings as kept. */
   setCheckout(source: SourceId, folder: string): Promise<Settings>;
+  /** Keeps which side panels are open in the settings. */
+  savePanels(panels: Panels): Promise<void>;
   /** The source's contract files (its schemas and catalog, by fixed names), read-only. */
   readContract(source: SourceId): Promise<ContractFile[]>;
   /** The flows of the source's checkout. */

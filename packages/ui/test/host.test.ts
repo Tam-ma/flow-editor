@@ -62,6 +62,16 @@ describe("the in-memory host", () => {
     expect((await failure(h.readContract("lite"))).kind).toBe("not-a-checkout");
   });
 
+  it("remembers which panels are open, next to the checkout", async () => {
+    const h = host();
+    await h.savePanels({ sidebar: false, inspector: true });
+    await h.setCheckout("desktop", "/other");
+    expect(await h.loadSettings()).toEqual({
+      checkouts: { desktop: "/other" },
+      panels: { sidebar: false, inspector: true },
+    });
+  });
+
   it("switches only to a folder that is a checkout", async () => {
     const h = host();
     await h.loadSettings();

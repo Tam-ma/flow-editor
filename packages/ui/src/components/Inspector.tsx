@@ -12,7 +12,15 @@ import {
 import { useId, useState } from "react";
 import type { EditorStore } from "../store.ts";
 import { useEditorState } from "../useStore.ts";
-import { Field, IdInput, JsonInput, ListInput, NumberInput, TextInput } from "./controls.tsx";
+import {
+  ConditionInput,
+  Field,
+  IdInput,
+  JsonInput,
+  ListInput,
+  NumberInput,
+  TextInput,
+} from "./controls.tsx";
 import { KindBadge } from "./kinds.tsx";
 import { FloorNote, ParamsForm } from "./ParamsForm.tsx";
 
@@ -237,6 +245,18 @@ function StepFieldEditor(
           />
         </Field>
       );
+    case "condition":
+      return (
+        <Field id={fid} label={field.label} hint={field.hint}>
+          <ConditionInput
+            id={fid}
+            value={str(value)}
+            placeholder="condition"
+            optional={!field.required}
+            onChange={(v) => set(v)}
+          />
+        </Field>
+      );
     case "integer":
       return (
         <Field
@@ -349,11 +369,10 @@ function StepFieldEditor(
             return (
               // biome-ignore lint/suspicious/noArrayIndexKey: cases are positional
               <div key={i} className="case-row">
-                <TextInput
+                <ConditionInput
                   id={`${fid}-${i}-when`}
                   label={`case ${i + 1} when`}
                   value={str(cs.when)}
-                  mono
                   placeholder="condition"
                   onChange={(v) => edit(i, { when: v ?? "" })}
                 />

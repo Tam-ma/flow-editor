@@ -46,6 +46,27 @@ for (const size of SIZES) {
       await shot(page, "split-sample-selected");
     });
 
+    test("split view, whole flow, panels open and collapsed", async ({ page }) => {
+      await open(page, "project.review.sample", 2);
+      await page.getByTestId("tab-split").click();
+      await expect(page.getByTestId("node-find")).toBeVisible();
+      await shot(page, "split-panels-open", "layout-polish");
+      await page.getByRole("button", { name: "Hide the sidebar" }).click();
+      await page.getByRole("button", { name: "Hide the inspector" }).click();
+      await shot(page, "split-panels-collapsed", "layout-polish");
+    });
+
+    test("a long condition, whole in the tip and in the inspector", async ({ page }) => {
+      await open(page, "project.review.sample", 2);
+      await page.getByTestId("tab-split").click();
+      await page.getByTestId("step-item-any").click();
+      await expect(page.getByLabel("case 1 when")).toBeVisible();
+      await page.getByTestId("inspector").evaluate((el) => el.scrollTo(0, 0));
+      await page.getByRole("button", { name: "any: steps.find.output.count > 0" }).focus();
+      await expect(page.getByRole("tooltip")).toBeVisible();
+      await shot(page, "split-condition", "layout-polish");
+    });
+
     test("issues panel with a loosened floor", async ({ page }) => {
       await open(page, "project.repos.discover");
       await page.getByTestId("node-find").click();

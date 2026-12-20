@@ -1,5 +1,6 @@
 import type { NodeKind } from "@flow-editor/core";
 import { useEffect, useRef, useState } from "react";
+import type { Panels } from "../host.ts";
 import type { EditorStore } from "../store.ts";
 import { useEditorState } from "../useStore.ts";
 import { KIND_INFO } from "./kinds.tsx";
@@ -20,10 +21,13 @@ export function TopBar(props: {
   engines: { version: number; note: string }[];
   engine: number;
   onEngine: (v: number) => void;
+  panels: Panels;
+  onPanel: (panel: keyof Panels) => void;
 }) {
   const state = props.store ? props.store.getState() : null;
   return (
     <header className="topbar">
+      <PanelButton panel="sidebar" open={props.panels.sidebar} onPanel={props.onPanel} />
       {props.store && state ? (
         <FlowTitle
           store={props.store}
@@ -75,7 +79,37 @@ export function TopBar(props: {
           </button>
         )}
       </div>
+      <PanelButton panel="inspector" open={props.panels.inspector} onPanel={props.onPanel} />
     </header>
+  );
+}
+
+/** Opens or closes a side panel. It keeps its place, so the same spot brings the panel back. */
+function PanelButton(props: {
+  panel: keyof Panels;
+  open: boolean;
+  onPanel: (panel: keyof Panels) => void;
+}) {
+  const { panel, open } = props;
+  const what = `${open ? "Hide" : "Show"} the ${panel}`;
+  const keys = panel === "sidebar" ? "Ctrl/⌘ B" : "Ctrl/⌘ Shift B";
+  const x = panel === "sidebar" ? 2 : 10;
+  return (
+    <button
+      type="button"
+      id={`${panel}-toggle`}
+      className="panel-button"
+      aria-label={what}
+      aria-expanded={open}
+      aria-controls={panel}
+      title={`${what} (${keys})`}
+      onClick={() => props.onPanel(panel)}
+    >
+      <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+        <rect x="1.5" y="2.5" width="13" height="11" rx="2" fill="none" stroke="currentColor" />
+        <rect x={x} y="3" width="4" height="10" fill="currentColor" opacity={open ? 0.85 : 0.2} />
+      </svg>
+    </button>
   );
 }
 

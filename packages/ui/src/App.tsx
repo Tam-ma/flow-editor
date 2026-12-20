@@ -5,14 +5,23 @@ import {
   type SourceId,
   supportedKinds,
 } from "@flow-editor/core";
+import { ReactFlowProvider } from "@xyflow/react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { GraphView } from "./components/GraphView.tsx";
+import { GraphView, ZoomControls } from "./components/GraphView.tsx";
 import { Inspector } from "./components/Inspector.tsx";
 import { IssuesPanel } from "./components/IssuesPanel.tsx";
 import { JsonView } from "./components/JsonView.tsx";
 import { type FlowListItem, Sidebar } from "./components/Sidebar.tsx";
 import { AddStepMenu, TopBar } from "./components/TopBar.tsx";
-import { type FlowEntry, failure, type Host, HostError, type Settings } from "./host.ts";
+import type { View } from "./geometry.ts";
+import {
+  type FlowEntry,
+  failure,
+  type Host,
+  HostError,
+  type Panels,
+  type Settings,
+} from "./host.ts";
 import { SOURCES, type SourceContract, type SourceDef } from "./sources.ts";
 import { EditorStore } from "./store.ts";
 import { useEditorState } from "./useStore.ts";
@@ -109,6 +118,8 @@ const isEditable = (t: EventTarget | null) => {
   );
 };
 
+const BOTH_OPEN: Panels = { sidebar: true, inspector: true };
+
 /** Where saving the session's current text writes: its own file, or a new one. */
 function saveTarget(s: Session): { id: string; version: string; moved: boolean } {
   const { id, version } = peek(s.store.getState().text);
@@ -147,6 +158,9 @@ export function App(props: {
   const [note, setNote] = useState<Note | null>(null);
   const [dupOpen, setDupOpen] = useState(false);
   const [question, setQuestion] = useState<Question | null>(null);
+  /** The panels as chosen here; as the settings have them until then. */
+  const [chosenPanels, setChosenPanels] = useState<Panels | null>(null);
+  const panels = chosenPanels ?? settings?.panels ?? BOTH_OPEN;
   const checkout = settings?.checkouts[sourceId];
   const open = openPath ? (sessions.current.get(openPath) ?? null) : null;
   const store = open?.store ?? null;
@@ -490,6 +504,32 @@ export function App(props: {
     setNote({ kind: "ok", text: `Checkout: ${root}` });
   }, [host, sourceId, ask, error]);
 
+  const togglePanel = useCallback(
+    (panel: keyof Panels) => {
+      const next = { ...panels, [panel]: !panels[panel] };
+      // The focus does not stay behind in a panel that closes.
+      if (document.getElementById(panel)?.contains(document.activeElement)) {
+        document.getElementById(`${panel}-toggle`)?.focus();
+      }
+      setChosenPanels(next);
+      host.savePanels(next).catch((e) => error(`The panels are not remembered: ${failure(e)}`));
+    },
+    [host, panels, error],
+  );
+
+  // Keyboard: the side panels, with or without a flow open.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.key.toLowerCase() !== "b") return;
+      // Ctrl+B moves the cursor back in a text field on a Mac; ⌘B is the shortcut there.
+      if (!e.metaKey && /Mac/.test(navigator.platform) && isEditable(e.target)) return;
+      e.preventDefault();
+      togglePanel(e.shiftKey ? "inspector" : "sidebar");
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [togglePanel]);
+
   // Keyboard: undo, redo, save, delete the selected step.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -565,7 +605,7 @@ export function App(props: {
   ]);
 
   return (
-    <div className="app" data-host={host.kind}>
+    <div className={panels.sidebar ? "app" : "app no-sidebar"} data-host={host.kind}>
       <Sidebar
         sources={SOURCES}
         active={sourceId}
@@ -576,6 +616,7 @@ export function App(props: {
         onChangeCheckout={() => void changeCheckout()}
         onOpen={openFlow}
         store={store}
+        hidden={!panels.sidebar}
       />
       <div className="main">
         <TopBar
@@ -595,6 +636,8 @@ export function App(props: {
           engines={engines}
           engine={engine}
           onEngine={setChosen}
+          panels={panels}
+          onPanel={togglePanel}
         />
         {contract?.errors.length ? (
           <div className="banner contract-error" role="alert" data-testid="contract-error">
@@ -639,7 +682,7 @@ export function App(props: {
             </button>
           </div>
         ) : null}
-        <div className="workspace">
+        <div className={panels.inspector ? "workspace" : "workspace no-inspector"}>
           <div className="center">
             {store ? (
               <Center store={store} tab={tab} setTab={setTab} kinds={kinds} catalog={catalog} />
@@ -656,13 +699,20 @@ export function App(props: {
               </div>
             )}
           </div>
-          {store ? (
-            <Inspector store={store} catalog={catalog} flowIds={entries.map((e) => e.id)} />
-          ) : (
-            <aside className="inspector">
-              <div className="empty">Nothing selected.</div>
-            </aside>
-          )}
+          <div
+            className="inspector-slot"
+            id="inspector"
+            data-testid="inspector-panel"
+            hidden={!panels.inspector}
+          >
+            {store ? (
+              <Inspector store={store} catalog={catalog} flowIds={entries.map((e) => e.id)} />
+            ) : (
+              <aside className="inspector">
+                <div className="empty">Nothing selected.</div>
+              </aside>
+            )}
+          </div>
         </div>
       </div>
       {dupOpen && store ? (
@@ -719,8 +769,16 @@ function Center(props: {
 }) {
   const { store, tab, setTab } = props;
   const state = useEditorState(store);
+  /** The view the person panned or zoomed to, until another flow opens or they ask for a fit. */
+  const held = useRef<View | null>(null);
+  const [fit, setFit] = useState(0);
+  const shown = useRef(store);
+  if (shown.current !== store) {
+    shown.current = store;
+    held.current = null;
+  }
   return (
-    <>
+    <ReactFlowProvider>
       <div className="tabbar">
         <div className="tabs" role="tablist" aria-label="View">
           {(["graph", "json", "split"] as const).map((t) => (
@@ -743,6 +801,7 @@ function Center(props: {
           </span>
         ) : null}
         <span className="spacer" />
+        {tab !== "json" ? <ZoomControls held={held} onFit={() => setFit((n) => n + 1)} /> : null}
         <AddStepMenu
           kinds={props.kinds}
           onAdd={(k) => store.addStep(k)}
@@ -763,7 +822,9 @@ function Center(props: {
         </div>
       ) : null}
       <div className={`views ${tab}`}>
-        {tab !== "json" ? <GraphView store={store} catalog={props.catalog} /> : null}
+        {tab !== "json" ? (
+          <GraphView store={store} catalog={props.catalog} held={held} fit={fit} />
+        ) : null}
         {tab !== "graph" ? <JsonView store={store} /> : null}
       </div>
       <IssuesPanel
@@ -775,7 +836,7 @@ function Center(props: {
           if (tab === "graph") setTab("split");
         }}
       />
-    </>
+    </ReactFlowProvider>
   );
 }
 
