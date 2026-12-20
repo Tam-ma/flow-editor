@@ -1,5 +1,11 @@
-import { type CatalogAction, type Floor, type FlowGraph, floorOf } from "@flow-editor/core";
-import { useId } from "react";
+import {
+  type CatalogAction,
+  type Floor,
+  type FlowGraph,
+  floorOf,
+  inputFields,
+} from "@flow-editor/core";
+import { useId, useMemo } from "react";
 import { Field, JsonInput, LinesInput, NumberInput, TextInput } from "./controls.tsx";
 
 type Schema = Record<string, unknown>;
@@ -151,11 +157,11 @@ export function ParamsForm(props: {
   onChange: (name: string, value: unknown) => void;
 }) {
   const base = useId();
-  const inputs = obj(props.action.inputs) ?? {};
-  const properties = (obj(inputs.properties) ?? {}) as Record<string, Schema>;
-  const required = new Set(Array.isArray(inputs.required) ? (inputs.required as string[]) : []);
+  const fields = useMemo(() => inputFields(props.action.inputs), [props.action.inputs]);
+  const { properties } = fields;
+  const required = new Set(fields.required);
   const names = Object.keys(properties);
-  const extra = Object.keys(props.params).filter((n) => !(n in properties));
+  const extra = Object.keys(props.params).filter((n) => !Object.hasOwn(properties, n));
   if (names.length === 0 && extra.length === 0) {
     return <p className="muted small">This action takes no parameters.</p>;
   }

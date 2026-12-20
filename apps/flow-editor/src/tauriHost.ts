@@ -62,12 +62,13 @@ export class TauriHost implements Host {
 
   writeFlow(
     source: SourceId,
+    checkout: string,
     id: string,
     version: string,
     text: string,
     mode: WriteMode,
   ): Promise<string> {
-    return call("write_flow", { source, id, version, text, mode });
+    return call("write_flow", { source, checkout, id, version, text, mode });
   }
 
   pickFolder(): Promise<string | null> {

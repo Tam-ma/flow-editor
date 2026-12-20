@@ -637,6 +637,11 @@ textarea.bad {
   color: #1e6b30;
 }
 
+.banner.note.warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
 .banner.note.error {
   background: var(--danger-soft);
   color: var(--danger);
@@ -1193,8 +1198,8 @@ textarea.bad {
 }
 
 .issue .msg {
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .issue .where {

@@ -183,8 +183,10 @@ describe("changing the checkout", () => {
     expect(screen.getByLabelText("Title")).toHaveProperty("value", "Unsaved");
     expect((await host.loadSettings()).checkouts.desktop).toBe(ROOT);
 
+    const change = screen.getByRole("button", { name: /Change/ });
+    await waitFor(() => expect(change.closest("[inert]")).toBeNull());
     host.next.folder = OTHER;
-    fireEvent.click(screen.getByRole("button", { name: /Change/ }));
+    fireEvent.click(change);
     fireEvent.click(
       within(await screen.findByRole("dialog")).getByRole("button", { name: "Drop them" }),
     );

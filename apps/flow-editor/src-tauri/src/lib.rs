@@ -29,6 +29,46 @@ impl Checkouts {
             )
         })
     }
+
+    /// The source's root, when it still is the `checkout` the page opened the flow from. The page
+    /// only names what it means: the path written to is always made from the root kept here.
+    fn bound(&self, source: &str, checkout: &str) -> Result<PathBuf, HostError> {
+        let root = self.root(source)?;
+        if text(&root) == checkout {
+            return Ok(root);
+        }
+        Err(HostError::new(
+            ErrorKind::CheckoutChanged,
+            format!(
+                "the checkout is now {}, and this was opened from {checkout}",
+                root.display()
+            ),
+        ))
+    }
+}
+
+/// A root as the page knows it.
+fn text(root: &Path) -> String {
+    root.to_string_lossy().into_owned()
+}
+
+/// Each checkout kept in the settings that still is one becomes its source's root, and is named
+/// in `settings` as that root, which is how the page names it when it writes.
+fn adopt(checkouts: &Checkouts, settings: &mut serde_json::Value) {
+    let mut roots = checkouts.0.lock().unwrap();
+    roots.clear();
+    let kept = settings
+        .get_mut("checkouts")
+        .and_then(|c| c.as_object_mut());
+    for (source, folder) in kept.into_iter().flatten() {
+        let root = folder
+            .as_str()
+            .and_then(|f| flows::open_checkout(source, Path::new(f)).ok());
+        if let Some(root) = root {
+            *folder = serde_json::Value::String(text(&root));
+            roots.insert(source.clone(), root);
+        }
+    }
 }
 
 fn io(e: impl std::fmt::Display) -> HostError {
@@ -55,19 +95,8 @@ fn load_settings<R: Runtime>(
     app: AppHandle<R>,
     checkouts: State<Checkouts>,
 ) -> Result<serde_json::Value, HostError> {
-    let s = settings::load(&config_dir(&app)?).map_err(io)?;
-    let mut roots = checkouts.0.lock().unwrap();
-    roots.clear();
-    if let Some(map) = s.get("checkouts").and_then(|c| c.as_object()) {
-        for (source, folder) in map {
-            if let Some(Ok(root)) = folder
-                .as_str()
-                .map(|f| flows::open_checkout(source, Path::new(f)))
-            {
-                roots.insert(source.clone(), root);
-            }
-        }
-    }
+    let mut s = settings::load(&config_dir(&app)?).map_err(io)?;
+    adopt(&checkouts, &mut s);
     Ok(s)
 }
 
@@ -75,7 +104,7 @@ fn load_settings<R: Runtime>(
 #[tauri::command]
 fn check_checkout(source: String, folder: String) -> Result<String, HostError> {
     let root = flows::open_checkout(&source, Path::new(&folder))?;
-    Ok(root.to_string_lossy().into_owned())
+    Ok(text(&root))
 }
 
 /// Makes `folder` the source's checkout, if it is one, and keeps it in the settings.
@@ -92,7 +121,7 @@ fn set_checkout<R: Runtime>(
     if !s["checkouts"].is_object() {
         s["checkouts"] = serde_json::json!({});
     }
-    s["checkouts"][&source] = serde_json::Value::String(root.to_string_lossy().into_owned());
+    s["checkouts"][&source] = serde_json::Value::String(text(&root));
     settings::save(&dir, &s).map_err(io)?;
     checkouts.0.lock().unwrap().insert(source, root);
     Ok(s)
@@ -136,10 +165,13 @@ fn read_flow(
     flows::read_flow(&source, &checkouts.root(&source)?, &id, &version)
 }
 
+/// Writes a flow version in `checkout`, the root it was opened from; refused when the source's
+/// checkout is another one now.
 #[tauri::command]
 fn write_flow(
     checkouts: State<Checkouts>,
     source: String,
+    checkout: String,
     id: String,
     version: String,
     text: String,
@@ -147,7 +179,7 @@ fn write_flow(
 ) -> Result<String, HostError> {
     let p = flows::write_flow(
         &source,
-        &checkouts.root(&source)?,
+        &checkouts.bound(&source, &checkout)?,
         &id,
         &version,
         &text,
