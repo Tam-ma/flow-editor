@@ -589,3 +589,59 @@ describe("the side panels", () => {
     expect(sidebar().hidden).toBe(true);
   });
 });
+
+describe("the colours", () => {
+  const theme = () => document.documentElement.dataset.theme;
+  const pick = (mode: string) =>
+    fireEvent.change(screen.getByTestId("mode"), { target: { value: mode } });
+
+  it("are the ones chosen before", async () => {
+    const host = seeded();
+    await host.saveMode("dark");
+    await start(host);
+    await waitFor(() => expect(theme()).toBe("dark"));
+    expect((screen.getByTestId("mode") as HTMLSelectElement).value).toBe("dark");
+  });
+
+  it("change when picked, and are remembered", async () => {
+    const host = await start();
+    pick("dark");
+    expect(theme()).toBe("dark");
+    await waitFor(async () => expect((await host.loadSettings()).mode).toBe("dark"));
+    pick("light");
+    expect(theme()).toBe("light");
+  });
+
+  it("say when they cannot be remembered", async () => {
+    const host = await start();
+    host.failNext.saveMode = new Error("the disk is full");
+    pick("dark");
+    expect(theme()).toBe("dark");
+    await waitFor(() => expect(note()).toMatch(/colours are not remembered: the disk is full/));
+  });
+
+  it("follow the system when the settings cannot be read, as the list says", async () => {
+    let tell: (() => void) | undefined;
+    const system = {
+      matches: false,
+      addEventListener: (_: string, f: () => void) => {
+        tell = f;
+      },
+      removeEventListener() {},
+    };
+    vi.stubGlobal("matchMedia", () => system);
+    try {
+      document.documentElement.dataset.theme = "light";
+      const host = seeded();
+      host.failNext.loadSettings = new Error("no access");
+      render(<App host={host} initialTab="json" />);
+      await waitFor(() => expect(note()).toMatch(/no access/));
+      expect((screen.getByTestId("mode") as HTMLSelectElement).value).toBe("system");
+      system.matches = true;
+      act(() => tell?.());
+      expect(theme()).toBe("dark");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});

@@ -5,10 +5,12 @@ import {
   compareSemver,
   type FlowEntry,
   type FlowVersionFile,
+  type FolderSeen,
   type Host,
   HostError,
   type ImportedFile,
   type Listing,
+  type Mode,
   type OpenedFile,
   type Panels,
   type Settings,
@@ -78,6 +80,7 @@ export type MemoryOp =
   | "checkCheckout"
   | "setCheckout"
   | "savePanels"
+  | "saveMode"
   | "readContract"
   | "listFlows"
   | "flowPath"
@@ -321,6 +324,19 @@ export class MemoryHost implements Host {
     return null;
   }
 
+  /** Refuses when the flow's folder, or what is published, is not as it was read. */
+  private asSeen(place: Place, id: string, dir: string, seen: FolderSeen): void {
+    const now = [...this.files].filter(([p]) => p.startsWith(dir) && this.inPlace(place, p));
+    const was = new Map(seen.files.map((f) => [`${place.root}/${f.file}`, f.text]));
+    const same =
+      now.length === was.size &&
+      now.every(([path, text]) => was.has(path) && [null, text].includes(was.get(path) ?? null));
+    const revision = this.published === null ? null : this.revision;
+    if (!same || revision !== seen.revision) {
+      throw new HostError("folder-changed", `the files of ${id} changed while it was saved`);
+    }
+  }
+
   /** Refuses when `opened` is in another checkout now, or another file of it. */
   private stillHas(place: Place, opened: OpenedFile, folder?: string): void {
     if (place.root !== opened.checkout) {
@@ -420,6 +436,12 @@ export class MemoryHost implements Host {
   savePanels(panels: Panels): Promise<void> {
     return this.run("savePanels", () => {
       this.settings = { ...this.settings, panels: { ...panels } };
+    });
+  }
+
+  saveMode(mode: Mode): Promise<void> {
+    return this.run("saveMode", () => {
+      this.settings = { ...this.settings, mode };
     });
   }
 
@@ -535,6 +557,7 @@ export class MemoryHost implements Host {
     text: string,
     mode: WriteMode,
     folder?: string,
+    seen?: FolderSeen,
   ): Promise<FlowVersionFile> {
     return this.run("writeFlow", () => {
       const place = this.place(source);
@@ -556,6 +579,7 @@ export class MemoryHost implements Host {
       if (mode === "create" && this.files.has(path)) {
         throw new HostError("exists", `${path} already exists`);
       }
+      if (seen) this.asSeen(place, id, path.slice(0, path.lastIndexOf("/") + 1), seen);
       this.files.set(path, text);
       return file;
     });

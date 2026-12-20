@@ -1,4 +1,5 @@
 export * from "./catalog.ts";
+export * from "./depth.ts";
 export * from "./editor.ts";
 export * from "./floors.ts";
 export * from "./flows-layout.ts";

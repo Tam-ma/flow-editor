@@ -62,6 +62,17 @@ beforeAll(() => {
 afterEach(cleanup);
 
 describe("the step inspector", () => {
+  it("shows a whole number as the file writes it, and writes it plainly when set", () => {
+    const { store, stage } = setup(listing.replace('"max_depth": 1', '"max_depth": 1.0'), "scan");
+    const box = screen.getByLabelText("max_depth");
+    expect(box).toHaveProperty("value", "1.0");
+    expect(store.getState().issues.map((i) => i.code)).toEqual(["bad-params"]);
+    fireEvent.change(box, { target: { value: "1" } });
+    expect(store.getState().text).toContain('"max_depth": 1,');
+    expect(stage("scan").params.max_depth).toBe(1);
+    expect(store.getState().issues).toEqual([]);
+  });
+
   it("shows the step's id, kind and action", () => {
     setup(listing, "scan");
     expect(screen.getByLabelText("Id")).toHaveProperty("value", "scan");

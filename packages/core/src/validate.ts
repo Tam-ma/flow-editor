@@ -5,6 +5,7 @@ import {
   parseTree,
   printParseErrorCode,
 } from "jsonc-parser";
+import { TOO_DEEP, tooDeepAt } from "./depth.ts";
 import { checkFloors, checkParams } from "./floors.ts";
 import { checkGraph } from "./graph.ts";
 import { locate, type Position, positionAt } from "./locate.ts";
@@ -93,6 +94,11 @@ export function validateText<Doc>(
 export function parseJson(text: string): { value: unknown; issues: Issue[] } {
   const bom = text.charCodeAt(0) === 0xfeff ? 1 : 0;
   const body = bom ? text.slice(1) : text;
+  const deep = tooDeepAt(body);
+  if (deep !== undefined) {
+    const issue = { message: `not readable: ${TOO_DEEP}`, offset: deep + bom };
+    return { value: undefined, issues: [{ code: "parse", severity: "error", ...issue }] };
+  }
   let value: unknown;
   try {
     value = JSON.parse(body);

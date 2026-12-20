@@ -1,0 +1,353 @@
+/*
+ * Every colour of the app, for the light and the dark mode, and no colour anywhere else: not in the
+ * other stylesheets, nor in code (test/colors.test.ts). `data-theme` on the page says which mode it
+ * is; mode.ts sets it.
+ */
+
+:root {
+  color-scheme: light;
+
+  /* Surfaces. */
+  --bg: #f3f5f8;
+  --panel: #ffffff;
+  --raised: #ffffff;
+  --field: #ffffff;
+  --sunken: #eef1f6;
+  --tab: #ffffff;
+  --hover: #f1f4fa;
+  --open: #f6f8ff;
+  --graph: #f7f8fb;
+  --grid: #d9dee7;
+  --node: #ffffff;
+  --code: #ffffff;
+  --gutter: #f7f8fa;
+  --code-line: rgb(59 91 219 / 0.07);
+  --code-line-gutter: #e9eef8;
+  --backdrop: rgb(15 20 30 / 0.4);
+
+  /* Lines: the first two only part things, the third is the edge of a control. */
+  --line: #e1e6ee;
+  --line-strong: #cfd6e2;
+  --control: #7d889b;
+  --control-hover: #36425a;
+
+  /* Text. */
+  --text: #182030;
+  --text-2: #36425a;
+  --muted: #5a6577;
+  --faint: #667083;
+  --on-fill: #ffffff;
+  --off: #5f6a7c;
+
+  /* What can be picked, is picked, or has the focus. */
+  --accent: #3b5bdb;
+  --accent-fill: #3b5bdb;
+  --accent-fill-hover: #3049b8;
+  --accent-text: #2a44b0;
+  --accent-soft: #e8edff;
+  --accent-line: #cfd8fb;
+  --accent-control: #6d84e0;
+  --focus: #4c6ef5;
+
+  /* Wrong, or cannot be undone. */
+  --danger: #c92a2a;
+  --danger-fill: #c92a2a;
+  --danger-text: #a11a1a;
+  --danger-soft: #fff0f0;
+  --danger-strong: #ffd9d6;
+  --danger-line: #f3c7c7;
+  --danger-control: #c96a6a;
+
+  /* Look here. */
+  --warn: #995900;
+  --warn-fill: #c97b00;
+  --on-warn: #231700;
+  --warn-text: #6b4a00;
+  --warn-soft: #fff6e0;
+  --warn-strong: #f8d775;
+  --warn-line: #f5e2b0;
+
+  /* As it should be. */
+  --ok: #24783a;
+  --ok-fill: #24783a;
+  --ok-text: #1e6b30;
+  --ok-soft: #ebfbee;
+  --ok-strong: #d9f2df;
+  --ok-line: #b9e6c3;
+  --info: #1c7ed6;
+
+  /* Only acted out. */
+  --sim-text: #5b2c00;
+  --sim-a: #fff1dc;
+  --sim-b: #ffe8c7;
+  --sim-line: #f0c48a;
+  --sim-fill: #b45309;
+
+  /* References, and what is done again. */
+  --ref: #6741d9;
+  --ref-soft: #f3f0ff;
+  --ref-line: #ddd3ff;
+
+  /* The sidebar, dark in both. */
+  --side: #151b26;
+  --side-2: #1d2533;
+  --side-edge: #0c1018;
+  --side-line: #2a3446;
+  --side-control: #6b7a94;
+  --side-text: #e5e9f0;
+  --side-muted: #9aa5b8;
+  --side-open: #26314a;
+  --side-open-line: #7b93dd;
+  --side-focus: #93a7ff;
+  --side-drop: #748ffc;
+  --side-warn: #ffd591;
+  --side-warn-soft: #3a2a14;
+  --unsaved: #fab005;
+  --brand-a: #4567ee;
+  --brand-b: #7c4dff;
+
+  /* What lies over everything: tips, the end of a flow. */
+  --ink: #1d2533;
+  --on-ink: #ffffff;
+  --ink-line: #1d2533;
+
+  /* Routes: what taking one means. */
+  --route-go: #15803d;
+  --route-stop: #ce3139;
+  --route-again: #7c3aed;
+  --route-limit: #a86100;
+  --route-way: #1c64b5;
+  --route-lane: #475569;
+  --route-same: #7d889b;
+
+  /* Kinds of step: on a node and its badge, and on a dark glyph. */
+  --k-action: #4263eb;
+  --k-branch: #0a72b5;
+  --k-parallel: #0b7d6e;
+  --k-join: #125e57;
+  --k-call: #7c4dff;
+  --k-loop: #c2450c;
+  --k-wait: #8f6500;
+  --k-gate: #d02f67;
+  --k-outcome: #25803a;
+  --on-kind: #ffffff;
+  --glyph: #1d2533;
+  --g-action: #91a7ff;
+  --g-branch: #4dabf7;
+  --g-parallel: #38d9a9;
+  --g-call: #b197fc;
+  --g-loop: #ff922b;
+  --g-wait: #fcc419;
+  --g-gate: #f783ac;
+  --g-outcome: #69db7c;
+
+  /* Pausing and running. */
+  --break: #e03131;
+  --break-edge: #a51111;
+  --break-off: #c46a6a;
+  --break-soft: #ffe3e3;
+  --mark: #5a6577;
+  --paused-soft: #fff9e8;
+
+  /* Two texts. */
+  --del: #fdecec;
+  --del-word: #f9bcbc;
+  --add: #e6f7ea;
+  --add-word: #a5e3b4;
+  --diff-fill-add: #15803d;
+  --diff-fill-change: #995900;
+
+  /* JSON. */
+  --json-name: #182030;
+  --json-string: #9e1010;
+  --json-number: #0d5c3c;
+  --json-atom: #221199;
+  --json-null: #770088;
+  --selection: #c3cbf5;
+  --bracket: #a8d5cb;
+
+  /* Scrollbars. */
+  --thumb: #7d889b;
+  --side-thumb: #6b7a94;
+
+  /* Shadows. */
+  --shade-1: rgb(16 24 40 / 0.08);
+  --shade-2: rgb(16 24 40 / 0.18);
+  --shade-3: rgb(16 24 40 / 0.3);
+  --glow: rgb(59 91 219 / 0.25);
+  --glow-warn: rgb(180 110 0 / 0.25);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Surfaces. */
+  --bg: #10151d;
+  --panel: #181e28;
+  --raised: #202836;
+  --field: #11161e;
+  --sunken: #252d3a;
+  --tab: #3a4558;
+  --hover: #232b38;
+  --open: #1f2940;
+  --graph: #12171f;
+  --grid: #2c3543;
+  --node: #1d2430;
+  --code: #141a23;
+  --gutter: #181e28;
+  --code-line: rgb(147 167 255 / 0.09);
+  --code-line-gutter: #263044;
+  --backdrop: rgb(3 6 10 / 0.62);
+
+  /* Lines: the first two only part things, the third is the edge of a control. */
+  --line: #2e3746;
+  --line-strong: #3d485a;
+  --control: #78869d;
+  --control-hover: #c5cedb;
+
+  /* Text. */
+  --text: #e6eaf1;
+  --text-2: #c5cedb;
+  --muted: #a6b1c2;
+  --faint: #9aa6b8;
+  --on-fill: #ffffff;
+  --off: #9ba7b8;
+
+  /* What can be picked, is picked, or has the focus. */
+  --accent: #93a7ff;
+  --accent-fill: #4a67e0;
+  --accent-fill-hover: #3a54c8;
+  --accent-text: #b4c2ff;
+  --accent-soft: #232f55;
+  --accent-line: #3f5296;
+  --accent-control: #6f86e6;
+  --focus: #93a7ff;
+
+  /* Wrong, or cannot be undone. */
+  --danger: #ff8f8f;
+  --danger-fill: #d03c3c;
+  --danger-text: #ffb3b3;
+  --danger-soft: #3a1f25;
+  --danger-strong: #5a2a30;
+  --danger-line: #7a3b42;
+  --danger-control: #c46a6a;
+
+  /* Look here. */
+  --warn: #f0b35a;
+  --warn-fill: #e39a1f;
+  --on-warn: #231700;
+  --warn-text: #f5d08f;
+  --warn-soft: #352a12;
+  --warn-strong: #5c4718;
+  --warn-line: #6a5426;
+
+  /* As it should be. */
+  --ok: #5fcf80;
+  --ok-fill: #29803f;
+  --ok-text: #97e3ad;
+  --ok-soft: #17301f;
+  --ok-strong: #23482f;
+  --ok-line: #35613f;
+  --info: #4dabf7;
+
+  /* Only acted out. */
+  --sim-text: #ffd9a8;
+  --sim-a: #3a2a14;
+  --sim-b: #4a3518;
+  --sim-line: #7a5626;
+  --sim-fill: #b45309;
+
+  /* References, and what is done again. */
+  --ref: #c3abff;
+  --ref-soft: #2b2450;
+  --ref-line: #54469a;
+
+  /* The sidebar, dark in both. */
+  --side: #0b0f15;
+  --side-2: #18202c;
+  --side-edge: #262f3d;
+  --side-line: #232c3a;
+  --side-control: #6b7a94;
+  --side-text: #e6eaf1;
+  --side-muted: #a0acbf;
+  --side-open: #223052;
+  --side-open-line: #7b93dd;
+  --side-focus: #93a7ff;
+  --side-drop: #748ffc;
+  --side-warn: #ffd591;
+  --side-warn-soft: #3a2a14;
+  --unsaved: #fab005;
+  --brand-a: #4567ee;
+  --brand-b: #7c4dff;
+
+  /* What lies over everything: tips, the end of a flow. */
+  --ink: #3a465a;
+  --on-ink: #ffffff;
+  --ink-line: #78869d;
+
+  /* Routes: what taking one means. */
+  --route-go: #3db470;
+  --route-stop: #ff6c67;
+  --route-again: #cdaaff;
+  --route-limit: #f2c14e;
+  --route-way: #3d9bfa;
+  --route-lane: #a3adbd;
+  --route-same: #78869d;
+
+  /* Kinds of step: on a node and its badge, and on a dark glyph. */
+  --k-action: #8fa5ff;
+  --k-branch: #56b3f7;
+  --k-parallel: #3fcfb0;
+  --k-join: #6fd8c8;
+  --k-call: #b197fc;
+  --k-loop: #ff9a45;
+  --k-wait: #f2c14e;
+  --k-gate: #f783ac;
+  --k-outcome: #69db7c;
+  --on-kind: #10151d;
+  --glyph: #10151d;
+  --g-action: #91a7ff;
+  --g-branch: #4dabf7;
+  --g-parallel: #38d9a9;
+  --g-call: #b197fc;
+  --g-loop: #ff922b;
+  --g-wait: #fcc419;
+  --g-gate: #f783ac;
+  --g-outcome: #69db7c;
+
+  /* Pausing and running. */
+  --break: #f05252;
+  --break-edge: #ffb3b3;
+  --break-off: #c46a6a;
+  --break-soft: #5a2a30;
+  --mark: #66738a;
+  --paused-soft: #352a12;
+
+  /* Two texts. */
+  --del: #35191f;
+  --del-word: #7a2f38;
+  --add: #142c1d;
+  --add-word: #2a6a3f;
+  --diff-fill-add: #29803f;
+  --diff-fill-change: #9a6412;
+
+  /* JSON. */
+  --json-name: #e6eaf1;
+  --json-string: #ffa28f;
+  --json-number: #7fdcab;
+  --json-atom: #b4c2ff;
+  --json-null: #e3a1f0;
+  --selection: #2b3c74;
+  --bracket: #2f6a60;
+
+  /* Scrollbars. */
+  --thumb: #717f96;
+  --side-thumb: #6b7a94;
+
+  /* Shadows. */
+  --shade-1: rgb(0 0 0 / 0.35);
+  --shade-2: rgb(0 0 0 / 0.55);
+  --shade-3: rgb(0 0 0 / 0.7);
+  --glow: rgb(120 145 255 / 0.3);
+  --glow-warn: rgb(240 170 40 / 0.25);
+}

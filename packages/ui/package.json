@@ -19,6 +19,7 @@
     "@flow-editor/source-brain": "workspace:*",
     "@flow-editor/source-desktop": "workspace:*",
     "@flow-editor/source-lite": "workspace:*",
+    "@lezer/highlight": "1.2.5",
     "@xyflow/react": "12.12.1",
     "react": "19.3.1",
     "react-dom": "19.3.1"

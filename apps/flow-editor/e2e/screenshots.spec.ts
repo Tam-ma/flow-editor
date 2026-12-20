@@ -298,6 +298,9 @@ for (const size of [...SIZES, SMALLEST]) {
       await page.getByTestId("mode-sandbox").click();
       await page.getByTestId("run-steps").click();
       await expect(page.getByTestId("run-status")).toHaveText("Paused");
+      // They rest for a moment after a start, so that a double click on Run is no order.
+      await expect(page.getByTestId("order-resume")).toBeEnabled();
+      await expect(page.getByTestId("order-step")).toBeEnabled();
       await still(page, "run-panels");
       await versionsPage(page, "compare");
       await expect(page.getByTestId("run-going")).toBeVisible();

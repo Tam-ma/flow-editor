@@ -29,22 +29,25 @@ import { JsonView } from "./components/JsonView.tsx";
 import { type FlowListItem, type PartAt, Sidebar } from "./components/Sidebar.tsx";
 import { AddStepMenu, TopBar, type VersionChoice } from "./components/TopBar.tsx";
 import { VersionNotes } from "./components/VersionNotes.tsx";
-import { leaveField, useFocusBack, writeField } from "./focus.ts";
+import { leaveField, useFocusBack, useFocusInView, writeField } from "./focus.ts";
 import type { View } from "./geometry.ts";
 import {
   type CheckoutOf,
   compareSemver,
   type FlowEntry,
   type FlowVersionFile,
+  type FolderSeen,
   failure,
   type Host,
   HostError,
   type Listing,
+  type Mode,
   type Panels,
   type Settings,
   type WriteMode,
 } from "./host.ts";
 import { isShortcut } from "./keys.ts";
+import { useMode } from "./mode.ts";
 import { RunMarksContext, SimulatedBadge } from "./run/marks.tsx";
 import { RunGoing } from "./run/RunGoing.tsx";
 import { RunPanel, runsAs } from "./run/RunPanel.tsx";
@@ -314,6 +317,12 @@ export function App(props: {
   /** The panels as chosen here; as the settings have them until then. */
   const [chosenPanels, setChosenPanels] = useState<Panels | null>(null);
   const panels = chosenPanels ?? settings?.panels ?? BOTH_OPEN;
+  /** The colours as chosen here; as the settings have them until then. */
+  const [chosenMode, setChosenMode] = useState<Mode | null>(null);
+  /** The settings could not be read. */
+  const [unread, setUnread] = useState(false);
+  const mode = chosenMode ?? settings?.mode ?? (settings || unread ? "system" : undefined);
+  useMode(mode);
   /** The checkout the source's flows are in. */
   const checkout = listing?.place.checkout;
   /** Whether any checkout is chosen that may hold the source's flows. */
@@ -378,6 +387,7 @@ export function App(props: {
   const [dialog, setDialog] = useState<ReactNode>(null);
   const asking = question !== null || dupOpen || dialog !== null;
   useFocusBack(asking, "main");
+  useFocusInView();
   const askSeq = useRef(0);
   const ask = useCallback(
     (title: string, body: string, choices: Choice[]) =>
@@ -430,14 +440,17 @@ export function App(props: {
       if (!known || !adapter?.versions) {
         throw new Error("the schema and catalog have not been read yet");
       }
-      const { listing, contract } = known;
-      const entry = listing.flows.find((e) => e.id === id);
-      const files =
-        id === s.flowId && s.versions?.of === listing
-          ? s.versions.files
-          : entry
-            ? await readVersions(reader, adapter, entry, listing.published)
-            : [];
+      const { contract } = known;
+      // Read now: the list shown may be from before another save, or before a file came in.
+      const { flows, published } = await host.listFlows(s.source);
+      const entry = flows.find((e) => e.id === id);
+      const files = entry ? await readVersions(reader, adapter, entry, published) : [];
+      const textOf = (v: FlowVersionFile) =>
+        v.published ? null : (files.find((f) => f.path === v.path)?.text ?? null);
+      const seen: FolderSeen = {
+        revision: published.revision,
+        files: (entry?.versions ?? []).map((v) => ({ file: v.file, text: textOf(v) })),
+      };
       const drafts = [...sessions.current.values()]
         .filter((x) => x.source === s.source && x.store.getState().dirty)
         .map(draftOf)
@@ -446,9 +459,10 @@ export function App(props: {
         versions: adapter.versions,
         files: amongDrafts(files, drafts, s.path),
         catalog: contract.catalog,
+        seen,
       };
     },
-    [knownOf, reader],
+    [knownOf, reader, host],
   );
 
   /** Tells a session what its version is measured from, and whether it can change at all. */
@@ -531,7 +545,10 @@ export function App(props: {
   }, [host, source, sourceId, chosenAny, error]);
 
   useEffect(() => {
-    host.loadSettings().then(setSettings, (e) => error(`Could not load settings: ${failure(e)}`));
+    host.loadSettings().then(setSettings, (e) => {
+      setUnread(true);
+      error(`Could not load settings: ${failure(e)}`);
+    });
   }, [host, error]);
 
   const ready = settings !== null;
@@ -743,20 +760,29 @@ export function App(props: {
   /**
    * Whether the version a session is to be saved as is enough for what changed. When it is not,
    * the person is asked, and the right one is given. A place in the history that a file says is
-   * the one it has among the files there are now. Answers with what could not be compared.
+   * the one it has among the files there are now. Answers with what could not be compared, and
+   * with the folder it was compared with.
    */
   const checkVersion = useCallback(
-    async (s: Session, to: { id: string; version: string }) => {
+    async (
+      s: Session,
+      to: { id: string; version: string },
+    ): Promise<"refused" | "raised" | "settled" | { unread: string[]; seen?: FolderSeen }> => {
       const at = epoch.current;
       const { doc } = s.store.getState();
       let raised: Stamped<unknown> | null;
       let unread: string[];
       let settle: ((now: unknown) => unknown) | null = null;
+      let seen: FolderSeen;
       try {
         const among = await amongFor(s, to.id);
+        seen = among.seen;
         // A version that is there already is refused when it is written, for that reason.
         const there = among.files.some(
-          (f) => "path" in f && f.path !== s.path && f.version === to.version,
+          (f) =>
+            !("unsaved" in f && f.unsaved) &&
+            ("path" in f ? f.path : undefined) !== s.path &&
+            f.version === to.version,
         );
         raised = there ? null : raiseOf(among.versions, doc, s, among);
         const { versions, files } = among;
@@ -769,7 +795,8 @@ export function App(props: {
         return { unread: [failure(e)] };
       }
       if (at !== epoch.current) return { unread };
-      if (!raised) return settle && s.store.edit(settle, { always: true }) ? "settled" : { unread };
+      if (!raised)
+        return settle && s.store.edit(settle, { always: true }) ? "settled" : { unread, seen };
       const { version, reasons } = raised;
       const why = reasons.length
         ? `${listed(reasons.slice(0, 3))}${reasons.length > 3 ? `, and ${reasons.length - 3} more` : ""}`
@@ -802,10 +829,11 @@ export function App(props: {
   /**
    * Writes what the session holds now. A changed id or version goes to a new file. A file is
    * replaced only when it is known not to be published, or when the person, told why that is
-   * unknown, says so: each time.
+   * unknown, says so: each time. When the flow's folder changed since the version was compared
+   * with it, all of that is done again, some `times`.
    */
   const saveNow = useCallback(
-    async (s: Session): Promise<void> => {
+    async (s: Session, times = 5): Promise<void> => {
       const at = epoch.current;
       const state = s.store.getState();
       if (!state.dirty || sessions.current.get(s.path) !== s) return;
@@ -829,7 +857,11 @@ export function App(props: {
       }
       const checked = await checkVersion(s, to);
       if (at !== epoch.current || checked === "refused") return;
-      if (checked === "raised" || checked === "settled") return saveNow(s);
+      if (checked === "raised" || checked === "settled") return saveNow(s, times);
+      const again = async () => {
+        if (times > 0) return saveNow(s, times - 1);
+        error(`Not saved: the folder of ${to.id} keeps changing. Try again when it is still`);
+      };
       const opened = { checkout: s.checkout, id: s.flowId, version: s.version, file: s.file };
       const write = async (mode: WriteMode) => {
         s.writing = to;
@@ -842,6 +874,7 @@ export function App(props: {
             point.bytes,
             mode,
             s.folder,
+            checked.seen,
           );
         } finally {
           delete s.writing;
@@ -853,6 +886,7 @@ export function App(props: {
       } catch (e) {
         if (at !== epoch.current) return;
         const kind = e instanceof HostError ? e.kind : "io";
+        if (kind === "folder-changed") return again();
         // The list is from before this: before it was published, or git stopped answering.
         if (kind !== "io") setListTick((n) => n + 1);
         if (!(e instanceof HostError) || kind !== "published-unknown") {
@@ -891,7 +925,9 @@ export function App(props: {
         try {
           written = await write("replace-unchecked");
         } catch (why) {
-          if (at === epoch.current) error(`Not saved: ${failure(why)}`);
+          if (at !== epoch.current) return;
+          if (why instanceof HostError && why.kind === "folder-changed") return again();
+          error(`Not saved: ${failure(why)}`);
           return;
         }
       }
@@ -940,10 +976,16 @@ export function App(props: {
     [host, ask, error, nextVersionOf, checkVersion, knownOf],
   );
 
+  /** The last save of each flow, of any of its versions. */
+  const savesOf = useRef(new Map<string, Promise<void>>());
   const save = useCallback(() => {
     const s = open;
     if (!s || locked.current) return Promise.resolve();
-    s.saving = s.saving.then(() => saveNow(s));
+    // One at a time for each flow: a version's place is counted from the files there are.
+    const key = `${s.source} ${saveTarget(s)?.id ?? s.flowId}`;
+    const before = [s.saving, savesOf.current.get(key)];
+    s.saving = Promise.all(before).then(() => saveNow(s));
+    savesOf.current.set(key, s.saving);
     return s.saving;
   }, [open, saveNow]);
 
@@ -1241,6 +1283,14 @@ export function App(props: {
     [host, panels, error],
   );
 
+  const pickMode = useCallback(
+    (next: Mode) => {
+      setChosenMode(next);
+      host.saveMode(next).catch((e) => error(`The colours are not remembered: ${failure(e)}`));
+    },
+    [host, error],
+  );
+
   // Keyboard: the side panels, with or without a flow open.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -1445,6 +1495,8 @@ export function App(props: {
         loading={loading}
         onChangeCheckout={(what) => void changeCheckout(what)}
         onOpen={openFlow}
+        mode={mode ?? "system"}
+        onMode={pickMode}
         store={store}
         hidden={!panels.sidebar}
       />

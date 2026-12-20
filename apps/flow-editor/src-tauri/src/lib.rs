@@ -14,6 +14,7 @@ pub mod publish;
 pub mod published;
 pub mod runner;
 pub mod settings;
+pub mod window;
 
 use flows::{ErrorKind, HostError, WriteMode};
 use layout::Layout;
@@ -165,10 +166,7 @@ fn set_checkout<R: Runtime>(
     folder: String,
 ) -> Result<serde_json::Value, HostError> {
     let root = open_as(&what, &folder)?;
-    let dir = config_dir(&app)?;
-    let mut s = settings::load(&dir).map_err(io)?;
-    settings::set_checkout(&mut s, &what, &text(&root));
-    settings::save(&dir, &s).map_err(io)?;
+    let s = settings::save_checkout(&config_dir(&app)?, &what, &text(&root)).map_err(io)?;
     let mut roots = checkouts.0.lock().unwrap();
     if what == FLOWS {
         roots.flows = Some(root);
@@ -182,6 +180,14 @@ fn set_checkout<R: Runtime>(
 #[tauri::command]
 fn save_panels<R: Runtime>(app: AppHandle<R>, panels: settings::Panels) -> Result<(), HostError> {
     settings::save_panels(&config_dir(&app)?, panels).map_err(io)
+}
+
+/// Keeps the colours chosen in the settings, and gives them to the window and its dialogs.
+#[tauri::command]
+fn save_mode<R: Runtime>(app: AppHandle<R>, mode: settings::Mode) -> Result<(), HostError> {
+    // The window has them also when they cannot be kept, as the page does.
+    window::follow(&app, mode).map_err(io)?;
+    settings::save_mode(&config_dir(&app)?, mode).map_err(io)
 }
 
 /// The source's contract files (schemas and catalog) by their fixed names, from its product
@@ -265,9 +271,14 @@ fn write_flow(
     text: String,
     mode: WriteMode,
     folder: Option<String>,
+    seen: Option<place::Seen>,
 ) -> Result<FlowVersionFile, HostError> {
     let place = checkouts.bound(&source, &opened, folder.as_deref())?;
-    place.write(&id, &version, &text, mode, folder.as_deref())
+    let folder = folder.as_deref();
+    match seen {
+        Some(seen) => place.write_as_seen(&id, &version, &text, mode, folder, &seen),
+        None => place.write(&id, &version, &text, mode, folder),
+    }
 }
 
 // The dialogs block until the owner answers, so these run off the main thread (async).
@@ -347,11 +358,20 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
         .on_page_load(|webview, load| {
             if load.event() == PageLoadEvent::Started {
                 webview.state::<runner::Runner>().stop();
+            } else if let Some(w) = webview.get_webview_window(webview.label()) {
+                window::show(&w);
             }
         })
         .on_window_event(|window, event| {
-            if let WindowEvent::Destroyed = event {
-                window.state::<runner::Runner>().stop();
+            match event {
+                WindowEvent::Destroyed => window.state::<runner::Runner>().stop(),
+                // The system's, while the window goes by it.
+                WindowEvent::ThemeChanged(_) => {
+                    if let Some(w) = window.get_webview_window(window.label()) {
+                        window::paint(&w);
+                    }
+                }
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -360,6 +380,7 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             check_checkout,
             set_checkout,
             save_panels,
+            save_mode,
             read_contract,
             list_flows,
             flow_path,
@@ -392,6 +413,7 @@ fn context<R: Runtime>() -> tauri::Context<R> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = app(tauri::Builder::default())
+        .setup(|app| Ok(window::open(app)?))
         .build(context())
         .expect("error while starting the flow editor");
     if let Ok(dir) = app.path().app_local_data_dir() {
@@ -490,6 +512,9 @@ mod ipc_tests {
             invoke(&w, "runner_status", json!({ "source": "desktop" })).unwrap()["state"],
             "missing"
         );
+        // Allowed, and refused for what it is asked: no test writes the owner's settings.
+        let e = invoke(&w, "save_mode", json!({ "mode": "blue" })).unwrap_err();
+        assert!(e.to_string().contains("unknown variant"), "{e}");
         let run = json!({ "source": "desktop", "mode": "sandbox", "definition": "{}" });
         let order = json!({ "run": 1, "order": { "type": "resume" } });
         let reserved = invoke(&w, "run_reserve", json!({})).unwrap();

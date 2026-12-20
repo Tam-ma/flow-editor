@@ -4,6 +4,7 @@ import {
   defaultParams,
   END,
   type NodeKind,
+  perDocument,
   type RouteSlot,
   type SourceEditor,
   type StepField,
@@ -40,6 +41,15 @@ const obj = (v: unknown): Record<string, unknown> | undefined =>
 function findStage(doc: DesktopDoc, id: string): Stage | undefined {
   return Array.isArray(doc.stages) ? doc.stages.find((s) => s?.stage_id === id) : undefined;
 }
+
+/** The steps of a document by id, for what is asked of each of them. */
+const stagesById = perDocument((doc: DesktopDoc) => {
+  const out = new Map<string, Stage>();
+  for (const s of Array.isArray(doc.stages) ? doc.stages : []) {
+    if (typeof s?.stage_id === "string" && !out.has(s.stage_id)) out.set(s.stage_id, s);
+  }
+  return out;
+});
 
 function newStep(kind: NodeKind, id: string, catalog: ActionCatalog): Stage {
   const base = { kind, stage_id: id };
@@ -197,7 +207,7 @@ const slot = (handle: string, kind: RouteSlot["kind"], label = handle): RouteSlo
 });
 
 function routeSlots(doc: DesktopDoc, id: string, catalog: ActionCatalog): RouteSlot[] {
-  const s = findStage(doc, id);
+  const s = stagesById(doc).get(id);
   if (!s) return [];
   const onKeys = Object.keys(obj(s.on) ?? {});
   const outcomeSlots = (outcomes: string[]) => {
@@ -358,7 +368,7 @@ export const desktopEditor: SourceEditor<DesktopDoc> = {
   setField: (doc, path, value) => setField(doc, path, value),
   duplicate: (doc, id) => duplicate(doc, id),
   stepIds: (doc) => (Array.isArray(doc.stages) ? doc.stages.map((s) => String(s?.stage_id)) : []),
-  step: (doc, id) => findStage(doc, id) as Record<string, unknown> | undefined,
+  step: (doc, id) => stagesById(doc).get(id) as Record<string, unknown> | undefined,
   stepFields,
   routeSlots,
 };

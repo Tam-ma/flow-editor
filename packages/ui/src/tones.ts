@@ -6,17 +6,20 @@ import type { EdgeKind } from "@flow-editor/core";
  */
 export type Tone = "go" | "stop" | "again" | "limit" | "way";
 
-/** Each reads on white as text (4.5:1 or more), and they differ in lightness as well as hue. */
+/** Each can be read as text in both modes, and told from the others by who sees fewer colours. */
 export const TONES: Record<Tone, string> = {
-  go: "#15803d",
-  stop: "#c92a2a",
-  again: "#7c3aed",
-  limit: "#a35f00",
-  way: "#1c64b5",
+  go: "var(--route-go)",
+  stop: "var(--route-stop)",
+  again: "var(--route-again)",
+  limit: "var(--route-limit)",
+  way: "var(--route-way)",
 };
 
+/** A route that is never taken, as every outcome has another one: grey, and its line broken. */
+export const NEVER_COLOR = "var(--route-same)";
+
 /** The colour of the one lane that several routes to the end share. */
-export const LANE_COLOR = "#475569";
+export const LANE_COLOR = "var(--route-lane)";
 
 const OF_KIND: Partial<Record<EdgeKind, Tone>> = {
   next: "go",
