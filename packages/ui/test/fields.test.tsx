@@ -1125,10 +1125,10 @@ describe("numbers in a text of JSON", () => {
   });
 
   it("say why one too large to write exactly is not written", () => {
-    const { text, was, store } = show(brainFlow, "Begin");
+    const { text, was } = show(brainFlow, "Begin");
     expect(() => set("compile", "9007199254740993", group("Retries"))).not.toThrow();
     expect(text()).toBe(was);
-    expect(store.getState().error).toMatch(/too large/);
+    expect(said(field("compile", group("Retries")))).toMatch(/too large/);
   });
 });
 
@@ -1141,5 +1141,116 @@ describe("a join of a Brain flow", () => {
     fireEvent.focus(field("Mode"));
     fireEvent.blur(field("Mode"));
     expect(text()).toBe(was);
+  });
+});
+
+describe("what the review found again", () => {
+  const retries = (json: string) => (t: string) =>
+    t.replace('"{\\"compile\\":2,\\"test\\":1}"', JSON.stringify(json));
+  const held = (d: Json) => activity(d, "Begin").retriesJson.expression.value;
+
+  it.each([
+    ['{"order":9007199254740993,"test":1}', '{"order":9007199254740993}'],
+    ['{"order":2.0,"test":1}', '{"order":2.0}'],
+  ])("takes an entry out of %s and leaves the others as they were", (was, left) => {
+    const { now, text } = show(brainFlow, "Begin", retries(was));
+    expect(held(JSON.parse(text()))).toBe(was);
+    press("remove test", group("Retries"));
+    expect(held(now())).toBe(left);
+  });
+
+  it("refuses a whole number typed anew that cannot be written exactly, even if it reads the same", () => {
+    const { text, was } = show(brainFlow, "Begin", retries('{"compile":9007199254740995}'));
+    set("compile", "9007199254740997", group("Retries"));
+    expect(text()).toBe(was);
+    expect(said(field("compile", group("Retries")))).toMatch(/too large/);
+  });
+
+  it("takes out the output it is asked to, whatever its name has in it", () => {
+    const dotted = (t: string) =>
+      t.replace(
+        '"resultJson": {',
+        '"question.extra": {\n          "typeName": "Object",\n          "memoryReference": {\n            "id": "stateVariable"\n          }\n        },\n        "resultJson": {',
+      );
+    const { now, was } = show(brainFlow, "RunTask", dotted);
+    expect(was).not.toBe(brainFlow.text);
+    const before = activity(JSON.parse(was), "RunTask");
+    press("remove question.extra", group("Outputs"));
+    const after = activity(now(), "RunTask");
+    expect(after).not.toHaveProperty(["question.extra"]);
+    expect(after.resultJson).toEqual(before.resultJson);
+    expect(Object.keys(after)).toEqual(Object.keys(before).filter((k) => k !== "question.extra"));
+  });
+
+  it("keeps a draft in one row when undo changes another", () => {
+    const { store } = show(brainFlow, null);
+    set("Variable name", "First", group("Variable 1"));
+    set("Variable id", "reply", group("Variable 5"));
+    act(() => store.undo());
+    expect(field("Variable id", group("Variable 5")).value).toBe("reply");
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it("drops a draft whose row cannot be told after the list is changed elsewhere", () => {
+    const odd = [{ b: 0 }, { a: 1 }, { a: 1 }];
+    const { store, now } = show(
+      lite,
+      "draw",
+      edited((d) => (card(d).acceptance_checks = odd)),
+    );
+    set("Check 2", '{"a": 2}', group("Acceptance checks"));
+    act(() => store.setText(store.getState().text.replace(/\{\s*"b": 0\s*\},\s*/, "")));
+    expect(card(now()).acceptance_checks).toEqual([{ a: 1 }, { a: 1 }]);
+    fireEvent.blur(field("Check 2", group("Acceptance checks")));
+    expect(card(now()).acceptance_checks).toEqual([{ a: 1 }, { a: 1 }]);
+  });
+
+  it("shows the default only when the setting is not there", async () => {
+    const takes = {
+      folder: { type: "string", default: "backup" },
+      wait_ms: { type: "integer", default: 60000 },
+    };
+    const given = edited((d) => {
+      d.stages.find((s: Json) => s.stage_id === "listing").params = { folder: "" };
+    });
+    show(desktop, "listing", given, async () => takes);
+    const at = group("Parameters");
+    await within(at).findByLabelText("folder");
+    expect(field("folder", at).placeholder).not.toContain("backup");
+    expect(field("folder", at).closest(".field")!.textContent).not.toContain("backup");
+    expect(field("wait_ms", at).placeholder).toBe("not set (uses default: 1 minute)");
+  });
+
+  it("shows a time too large to be exact as the file writes it, in ms", () => {
+    const huge = (t: string) => t.replace('"timeout_ms": 1000', '"timeout_ms": 9007199254740993');
+    const { text, was } = show(desktop, "settle", huge);
+    expect(was).not.toBe(desktop.text);
+    expect([field("Timeout").value, picked("Timeout unit")]).toEqual(["9007199254740993", "ms"]);
+    expect(field("Timeout").closest(".field")!.textContent).not.toContain("992");
+    fireEvent.focus(field("Timeout"));
+    fireEvent.blur(field("Timeout"));
+    expect(text()).toBe(was);
+  });
+
+  it("says at a limit that it is longer than the run's, in words", () => {
+    show(lite, null);
+    const at = group("Limits");
+    pick("Step time limit unit", "hours", at);
+    set("Step time limit", "3", at);
+    const step = field("Step time limit", at);
+    expect(step.getAttribute("aria-invalid")).toBe("true");
+    expect(said(step)).toContain("longer than the run time limit (2 hours)");
+  });
+
+  it("sends the focus to Add after Remove all, which is a step of its own to undo", () => {
+    const { store, now } = show(lite, "draw");
+    const at = () => group("Exact calls");
+    press("+ Add call", at());
+    press("remove call 1", at());
+    within(at()).getByRole("button", { name: "Remove all" }).focus();
+    press("Remove all", at());
+    expect(document.activeElement).toBe(within(at()).getByRole("button", { name: "+ Add call" }));
+    act(() => store.undo());
+    expect(card(now()).exact_calls).toEqual([]);
   });
 });

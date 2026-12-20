@@ -173,6 +173,22 @@ describe("a change of the variables", () => {
     ).toThrow(/rootOnly/);
   });
 
+  it("refuses an id another has for a variable that had none, and changes nothing", () => {
+    const blank = { id: "", name: "", typeName: "String", isArray: false, value: "" };
+    const two = changed(open(rooted("rootOnly")), (all) => [...all, { ...blank }, { ...blank }]);
+    expect(() =>
+      changed(two, (all) => {
+        all.at(-2).id = "rootOnly";
+        all.at(-1).id = "other";
+      }),
+    ).toThrow(/rootOnly/);
+    expect(() =>
+      changed(two, (all) => {
+        all.at(-2).id = "taskVariable";
+      }),
+    ).toThrow(/taskVariable/);
+  });
+
   it("refuses to take a new id to the steps when the old one is declared twice", () => {
     expect(() =>
       changed(open(rooted("questionVariable")), (all) => {
