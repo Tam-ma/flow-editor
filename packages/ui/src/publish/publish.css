@@ -257,7 +257,7 @@
   overflow-wrap: anywhere;
 }
 
-.publish-where td[data-at="active"] strong {
+.publish-where td[data-at="active"][data-used="yes"] strong {
   color: var(--ok);
 }
 

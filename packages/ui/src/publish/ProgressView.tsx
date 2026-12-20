@@ -101,7 +101,11 @@ function ChannelCell(props: {
   const { where, active, last } = s;
   const run = "run" in where ? where.run : undefined;
   return (
-    <td data-testid={`where-${v.id}-${s.channel}`} data-at={where.at}>
+    <td
+      data-testid={`where-${v.id}-${s.channel}`}
+      data-at={where.at}
+      data-used={v.use.reads === true ? "yes" : "not-known"}
+    >
       <strong>
         {where.at !== "active"
           ? WHERE[where.at]
