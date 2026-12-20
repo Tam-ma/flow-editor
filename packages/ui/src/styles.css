@@ -1,3 +1,4 @@
+@import "./publish/publish.css";
 @import "./versions/versions.css";
 
 :root {
@@ -685,6 +686,14 @@ textarea.bad {
   flex: none;
 }
 
+/* It names the flow too when the id was changed. */
+.toolbar [data-testid="save"] {
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .engine-pick {
   display: flex;
   align-items: center;
@@ -693,8 +702,17 @@ textarea.bad {
   color: var(--muted);
 }
 
-/* The smallest windows: the room goes to the flow's title. */
-@media (max-width: 1300px) {
+.file-menu,
+.file-commands {
+  display: contents;
+}
+
+.file-toggle {
+  display: none;
+}
+
+/* The smaller windows: the room goes to the flow's title. */
+@media (max-width: 1560px) {
   .wide-only,
   .engine-pick span,
   .toolbar .sep {
@@ -703,6 +721,44 @@ textarea.bad {
 
   .topbar {
     gap: 10px;
+  }
+
+  .file-menu {
+    display: block;
+    position: relative;
+  }
+
+  .file-toggle {
+    display: block;
+  }
+
+  .file-toggle::after {
+    content: " ▾";
+  }
+
+  .file-commands {
+    display: none;
+  }
+
+  .file-commands.open {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 6px);
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 140px;
+    padding: 6px;
+    background: #fff;
+    border: 1px solid var(--line-strong);
+    border-radius: 10px;
+    box-shadow: 0 12px 32px rgb(16 24 40 / 0.18);
+  }
+
+  .file-commands button {
+    border: none;
+    text-align: left;
   }
 }
 

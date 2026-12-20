@@ -1,5 +1,5 @@
 import type { NodeKind } from "@flow-editor/core";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { Panels } from "../host.ts";
 import { keysOf } from "../keys.ts";
 import type { EditorStore } from "../store.ts";
@@ -34,6 +34,9 @@ export function TopBar(props: {
   onImport: () => void;
   onExport: () => void;
   onDuplicate: () => void;
+  /** Opens the publish dialog; none for a file that is not in the flows checkout. */
+  onPublish?: () => void;
+  publishLabel: string;
   canImport: boolean;
   engines: { version: number; note: string }[];
   engine: number;
@@ -82,20 +85,31 @@ export function TopBar(props: {
         <span className="sep" />
         {props.store ? <UndoRedo store={props.store} /> : null}
         <span className="sep" />
-        <button type="button" onClick={props.onImport} disabled={!props.canImport}>
-          Import…
-        </button>
-        <button type="button" onClick={props.onExport} disabled={!props.store}>
-          Export…
-        </button>
+        <FileMenu>
+          <button type="button" onClick={props.onImport} disabled={!props.canImport}>
+            Import…
+          </button>
+          <button type="button" onClick={props.onExport} disabled={!props.store}>
+            Export…
+          </button>
+          <button
+            type="button"
+            onClick={props.onDuplicate}
+            // A copy inside the same file is a change of it.
+            disabled={!props.store || (!!props.file && state?.readOnly !== null)}
+            title={`Duplicate this ${props.duplicates}`}
+          >
+            Duplicate…
+          </button>
+        </FileMenu>
         <button
           type="button"
-          onClick={props.onDuplicate}
-          // A copy inside the same file is a change of it.
-          disabled={!props.store || (!!props.file && state?.readOnly !== null)}
-          title={`Duplicate this ${props.duplicates}`}
+          onClick={props.onPublish}
+          disabled={!props.onPublish}
+          title="Publish this version, or see where it is"
+          data-testid="publish-open"
         >
-          Duplicate…
+          {props.publishLabel}
         </button>
         <span className="sep" />
         {props.store ? (
@@ -113,6 +127,63 @@ export function TopBar(props: {
         onPanel={props.onPanel}
       />
     </header>
+  );
+}
+
+/** The file commands: side by side in the bar, and folded behind one button in a small window. */
+function FileMenu(props: { children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const toggle = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: Event) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    window.addEventListener("mousedown", close);
+    window.addEventListener("focusin", close);
+    return () => {
+      window.removeEventListener("mousedown", close);
+      window.removeEventListener("focusin", close);
+    };
+  }, [open]);
+  const fold = () => {
+    if (!open) return;
+    // What was used is hidden now, and a dialog gives the focus back to what had it.
+    toggle.current?.focus();
+    setOpen(false);
+  };
+  return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: Escape from any of its buttons
+    <div
+      className="file-menu"
+      ref={ref}
+      onKeyDown={(e) => {
+        if (open && e.key === "Escape") {
+          e.stopPropagation();
+          fold();
+        }
+      }}
+    >
+      <button
+        type="button"
+        className="file-toggle"
+        aria-label="File"
+        ref={toggle}
+        aria-expanded={open}
+        aria-controls="file-commands"
+        onClick={() => setOpen(!open)}
+      >
+        File
+      </button>
+      <div
+        id="file-commands"
+        className={open ? "file-commands open" : "file-commands"}
+        onClickCapture={fold}
+      >
+        {props.children}
+      </div>
+    </div>
   );
 }
 

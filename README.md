@@ -4,7 +4,7 @@ An owner-only desktop app (macOS and Windows) for editing and testing every Tamm
 
 | Source      | What it edits                                       | Lives in                         | Runs against                                                                 | Publishes to            |
 | ----------- | --------------------------------------------------- | -------------------------------- | ---------------------------------------------------------------------------- | ----------------------- |
-| **Desktop** | Tamma Desktop's local flows (shared and not shared) | `Tam-ma/tamma-desktop`           | Desktop's headless runner (#963): dry run, sandbox, replay                   | a PR in `tamma-desktop` |
+| **Desktop** | Tamma Desktop's local flows (shared and not shared) | `Tam-ma/tamma-desktop`           | Desktop's headless runner (#963): dry run, sandbox, replay                   | a PR in the flows repo  |
 | **Lite**    | Lite tier playbooks (pack JSON)                     | `Tam-ma/tamma-brain`             | tamma-brain's offline workerd test path (never Cloudflare)                   | a PR in the flows repo  |
 | **Brain**   | Full-mode Elsa workflows (Desktop pool)             | `Tam-ma/tamma` `apps/tamma-elsa` | Tamma's headless runner, in memory, no Docker (never live cells)             | a PR in the flows repo  |
 
@@ -98,6 +98,13 @@ The **Versions** tab has the history of the open flow, a comparison of any two v
 as text, going back to an old one as a new version, who calls the flow, and which product releases
 can run each version. `pnpm dev` with `?seed=versions` opens made-up flows that have a history.
 See [docs/DESIGN.md](docs/DESIGN.md#versions).
+
+**Publish** opens a pull request in the flows repository with the open version, and later shows where
+it is in use. It runs that repository's checks first, then shows all that it would send and asks.
+It needs git, the GitHub CLI (`gh`, signed in), Python 3.10 or newer and Node; also Rust for Lite
+and the .NET SDK for Brain. It asks GitHub for the products itself, so it needs no checkout of them.
+Brain flows are on hold for now. See
+[docs/DESIGN.md](docs/DESIGN.md#publish).
 
 Definitions are checked against the schemas and the action catalog of the product checkout, read by
 fixed name. A file the checkout does not have is replaced by the bundled copy, and

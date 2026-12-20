@@ -492,8 +492,6 @@ own .NET tests, and a run that did not check everything is an error, never a pas
 Publishing opens a pull request in the flows repository, for every source. Nothing is opened in a
 product's repository. Review, merge and deploy happen there; the editor never merges.
 
-The window has no way to it yet: what follows is built and tested, and the page can call none of it.
-
 **The page's part** (`packages/ui/src/publish`) says what is wrong before anything runs. `rules.ts`
 has no rules of its own: it asks the source's adapter, with every published version as `origin/main`
 has it, so the bump, the notes and what a Lite playbook must say are the ones that the editor and
@@ -559,6 +557,17 @@ minute, or every 20 seconds during a deploy, and no more when nothing will chang
 The tests publish to bare repositories in a folder, with a made-up `gh` and a made-up check
 (`src-tauri/tests/publish`). They never reach GitHub. Two more, which only run when named, read from
 the real one with the app's own code, as far as the question.
+
+### In the window
+
+**Publish…** in the top bar opens the dialog, and says what a publish is doing while that is closed.
+It shows the note and the title to change, the other drafts that may come along, the plan to say yes
+to, and afterwards where the version is in use. Below the drafts are the callers that the version
+leaves behind. Each can come along in the new version that the Callers page makes for it, which is
+saved in the checkout first, like any other draft.
+
+In a window of 1560 px or less the file commands fold into one menu, so that the title and the
+version picker keep their room.
 
 ## Across sources
 

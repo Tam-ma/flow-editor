@@ -11,6 +11,7 @@ import {
   seed,
   setNext,
 } from "./flows.ts";
+import { act, deploying, openDraftPack, refused } from "./publishing.ts";
 import { onlyThere, openSheet, openTidy, versionsPage } from "./versions.ts";
 
 /**
@@ -235,6 +236,53 @@ for (const size of [...SIZES, SMALLEST]) {
       await page.getByTestId("save").click();
       await expect(page.getByRole("dialog")).toBeVisible();
       await shot(page, "desktop-unknown-save", FOLDER);
+    });
+  });
+}
+
+for (const size of [...SIZES, SMALLEST]) {
+  test.describe(`publishing at ${size.width}x${size.height}`, () => {
+    test.use({ viewport: size });
+    const FOLDER = "publish";
+    const check = async (page: Page) => {
+      await page.getByTestId("publish-open").click();
+      await expect(page.getByTestId("publish-check")).toBeEnabled();
+    };
+
+    test("the draft, the question before anything is sent, and the deploys", async ({ page }) => {
+      await openDraftPack(page);
+      await check(page);
+      await shot(page, "draft", FOLDER);
+      await page.getByTestId("publish-check").click();
+      await expect(page.getByTestId("publish-yes")).toBeVisible();
+      await shot(page, "confirm", FOLDER);
+      await page.getByTestId("publish-yes").click();
+      await expect(page.getByTestId("opened")).toBeVisible();
+      await act(page, deploying);
+      await page.getByRole("button", { name: "Look again" }).click();
+      await expect(page.getByTestId("where-sample-pack-staging")).toContainText("Still deploying");
+      await shot(page, "deploys", FOLDER);
+    });
+
+    test("the checks at work, and a problem they found", async ({ page }) => {
+      await openDraftPack(page);
+      await act(page, { pauseMs: 1500, ...refused });
+      await page.evaluate(() => {
+        const { __memoryHost: host } = window as unknown as {
+          __memoryHost: { publisher: { before: object[] } };
+        };
+        host.publisher.before.unshift({
+          state: "working",
+          step: "check",
+          said: "+ cargo run -p tamma-brain-flows -- versions --base origin/main",
+        });
+      });
+      await check(page);
+      await page.getByTestId("publish-check").click();
+      await expect(page.getByTestId("publish-said")).toContainText("cargo");
+      await shot(page, "checking", FOLDER);
+      await expect(page.getByTestId("publish-failed")).toBeVisible();
+      await shot(page, "refused", FOLDER);
     });
   });
 }

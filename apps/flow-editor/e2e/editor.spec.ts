@@ -224,6 +224,7 @@ test("saves to the checkout, keeping a CRLF file CRLF", async ({ page }) => {
 
 test("duplicates a flow under a new id at version 1.0.0", async ({ page }) => {
   await openFlow(page, "sample.review");
+  await page.getByRole("button", { name: "File", exact: true }).click();
   await page.getByRole("button", { name: "Duplicate…" }).click();
   await page.getByLabel("New flow id").fill("sample.copy");
   await page.getByRole("button", { name: "Duplicate", exact: true }).click();
@@ -258,9 +259,11 @@ test("imports and exports a definition", async ({ page }) => {
       ),
     };
   });
+  await page.getByRole("button", { name: "File", exact: true }).click();
   await page.getByRole("button", { name: "Import…" }).click();
   await expect(page.getByTestId("flow-id")).toHaveText("project.imported");
   await expect(page.getByTestId("node-share")).toBeVisible();
+  await page.getByRole("button", { name: "File", exact: true }).click();
   await page.getByRole("button", { name: "Export…" }).click();
   await expect(page.getByTestId("note")).toContainText("/exports/project.imported-1.0.0.json");
 });
