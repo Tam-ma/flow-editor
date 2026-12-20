@@ -107,7 +107,7 @@ test("checks flows against the schema and catalog of the folder", async ({ page 
     "shared-flow.schema.json": JSON.stringify(schema),
     "flow-catalog.v1.json": JSON.stringify(catalog),
   });
-  await expect(page.getByText('missing field "owner"')).toBeVisible();
+  await expect(page.getByText("Owner is missing")).toBeVisible();
   await expect((await openSettings(page)).getByTestId("engine")).toHaveValue("2");
   await closeSettings(page);
   // The flow open is of format 1: no copy of the editor's own is used for it.

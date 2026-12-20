@@ -70,7 +70,7 @@ afterEach(cleanup);
 describe("the step inspector", () => {
   it("shows a whole number as the file writes it, and writes it plainly when set", () => {
     const { store, stage } = setup(listing.replace('"max_depth": 1', '"max_depth": 1.0'), "scan");
-    const box = screen.getByLabelText("max_depth");
+    const box = screen.getByLabelText("Max depth");
     expect(box).toHaveProperty("value", "1.0");
     expect(store.getState().issues.map((i) => i.code)).toEqual(["bad-params"]);
     fireEvent.change(box, { target: { value: "1" } });
@@ -410,7 +410,7 @@ describe("a Desktop checkout that reads format 1 only", () => {
     for (const name of ["Title", "Role", "Retry max", "on failed", "Next"]) {
       expect(isOff(screen.getByLabelText(name)), name).toBe(true);
     }
-    for (const name of ["Action", "depth", "Id"]) {
+    for (const name of ["Action", "Depth", "Id"]) {
       expect(isOff(screen.getByLabelText(name)), name).toBe(false);
     }
     cleanup();

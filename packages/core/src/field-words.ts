@@ -144,25 +144,34 @@ export function inFieldWords(issue: Issue): Issue {
   const field = (issue.pointer ?? "").split("/").at(-1) ?? "";
   const unit = timeIn(field);
   const said = (n: string) => (Number.isFinite(Number(n)) ? amountText(Number(n), unit) : n);
-  let message: string | undefined;
-  let found: RegExpMatchArray | null;
-  if ((found = m.match(/^(.*)missing field "([^"]+)"$/s)))
-    message = `${found[1]}${fieldTitle(found[2] ?? "")} is missing`;
-  else if ((found = m.match(/^(.*)unknown field "([^"]+)"$/s)))
-    message = `${found[1]}${fieldTitle(found[2] ?? "")} is not a field here`;
-  else if (
-    (found = m.match(/^(.*)must have propert(?:y|ies) (.+) when property (.+) is present$/s))
-  )
-    message = `${found[1]}${listed((found[2] ?? "").split(", ").map(fieldTitle))} must be given with ${fieldTitle(found[3] ?? "")}`;
-  else if ((found = m.match(/^(.*)must be (>=|<=|>|<) (\S+)$/s))) {
-    const how = { ">=": "at least", "<=": "at most", ">": "more than", "<": "less than" }[
-      found[2] as ">=" | "<=" | ">" | "<"
-    ];
-    message = `${found[1]}must be ${how} ${said(found[3] ?? "")}`;
-  } else if ((found = m.match(/^(.*)must be ([a-z]+(?:,[a-z]+)*)$/s))) {
-    const kinds = (found[2] ?? "").split(",");
-    if (kinds.every((k) => KINDS[k]))
-      message = `${found[1]}must be ${kinds.map((k) => KINDS[k]).join(" or ")}`;
-  }
+  const HOW = { ">=": "at least", "<=": "at most", ">": "more than", "<": "less than" };
+  // Each rule: the schema's message (after what a caller put before it), and the same in words.
+  const rules: [RegExp, (g: string[]) => string | undefined][] = [
+    [/^(.*)missing field "([^"]+)"$/s, ([, b = "", f = ""]) => `${b}${fieldTitle(f)} is missing`],
+    [
+      /^(.*)unknown field "([^"]+)"$/s,
+      ([, b = "", f = ""]) => `${b}${fieldTitle(f)} is not a field here`,
+    ],
+    [
+      /^(.*)must have propert(?:y|ies) (.+) when property (.+) is present$/s,
+      ([, b = "", needs = "", f = ""]) =>
+        `${b}${listed(needs.split(", ").map(fieldTitle))} must be given with ${fieldTitle(f)}`,
+    ],
+    [
+      /^(.*)must be (>=|<=|>|<) (\S+)$/s,
+      ([, b = "", op = "", n = ""]) => `${b}must be ${HOW[op as keyof typeof HOW]} ${said(n)}`,
+    ],
+    [
+      /^(.*)must be ([a-z]+(?:,[a-z]+)*)$/s,
+      ([, b = "", kinds = ""]) => {
+        const each = kinds.split(",");
+        return each.every((k) => KINDS[k])
+          ? `${b}must be ${each.map((k) => KINDS[k]).join(" or ")}`
+          : undefined;
+      },
+    ],
+  ];
+  const rule = rules.find(([re]) => re.test(m));
+  const message = rule ? rule[1]([...(m.match(rule[0]) ?? [])]) : undefined;
   return message === undefined || message === m ? issue : { ...issue, message };
 }

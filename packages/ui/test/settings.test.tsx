@@ -109,7 +109,9 @@ describe("the settings", () => {
 
   it("say which of the editor's own copies the open flow is checked by, only when it matters", async () => {
     const host = seeded();
-    host.files.set(`${FLOWS}/flow-catalog.v1.json`, contract("action-catalog.stub.json"));
+    // A catalog that offers format 2, whose rules the folder does not have.
+    const offers2 = { ...JSON.parse(contract("action-catalog.stub.json")), definitionFormat: 2 };
+    host.files.set(`${FLOWS}/flow-catalog.v1.json`, JSON.stringify(offers2));
     host.files.set(`${FLOWS}/shared-flow.schema.json`, contract("shared-flow.schema.v1.json"));
     await start(host);
     const own = () => {

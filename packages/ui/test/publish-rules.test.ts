@@ -43,7 +43,7 @@ describe("a Lite pack", () => {
       });
       return packRules.problems(c).join("\n");
     };
-    expect(without("requires")).toContain('{"engine": ">=3", "gateway": ">=0.2.0"}');
+    expect(without("requires")).toContain('Engine ">=3" and Gateway ">=0.2.0"');
     expect(without("changelog")).toContain("changelog note");
   });
 

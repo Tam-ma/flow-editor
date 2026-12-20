@@ -441,7 +441,7 @@ describe("the rules in the folder", () => {
     await start(host);
     expect(settingValue("engine")).toBe("2");
     await openFlow("sample.repos.list");
-    expect(screen.getByText('missing field "owner"')).toBeTruthy();
+    expect(screen.getByText("Owner is missing")).toBeTruthy();
     expect(own()).toBe("");
   });
 

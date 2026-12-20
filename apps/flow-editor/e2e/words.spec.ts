@@ -46,7 +46,7 @@ test.describe("every screen speaks plainly", () => {
           }
           return shown.join("\n");
         },
-        [CODE, DETAILS],
+        [CODE, DETAILS] as const,
       );
       const lines = words.split("\n").filter((line) => JARGON.test(line) || CODES.test(line));
       expect(lines).toEqual([]);
