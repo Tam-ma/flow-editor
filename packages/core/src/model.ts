@@ -8,6 +8,8 @@
  * document after every edit.
  */
 
+import type { SourceEditor } from "./editor.ts";
+
 /** Which repository a flow comes from. */
 export type SourceId = "desktop" | "lite" | "brain";
 
@@ -213,4 +215,6 @@ export interface SourceAdapter<Doc = unknown> {
   validateSource(doc: Doc, ctx: ValidationContext): Issue[];
   /** The document without the parts that do not change behaviour, for the version rules. */
   canonical(doc: Doc): unknown;
+  /** Structured edits, for the graph view and the inspector; a source without it is read-only. */
+  editor?: SourceEditor<Doc>;
 }

@@ -11,7 +11,10 @@ const load = (name: string) =>
 const ed = desktopEditor;
 const stage = (d: DesktopDoc, id: string) =>
   d.stages.find((s) => s.stage_id === id) as Record<string, unknown>;
-const ctx = { catalog: desktopCatalog, knownFlows: new Map([["project.repos.discover", ["1.0.0"]]]) };
+const ctx = {
+  catalog: desktopCatalog,
+  knownFlows: new Map([["project.repos.discover", ["1.0.0"]]]),
+};
 const issues = (d: DesktopDoc) =>
   validateText(desktopAdapter, desktopAdapter.serialize(d), ctx).issues.map((i) => i.code);
 
@@ -34,7 +37,7 @@ describe("the Desktop editor capability", () => {
   it("makes a new action step that validates, with the catalog's first action", () => {
     const step = ed.newStep("action", "look", desktopCatalog) as Record<string, unknown>;
     expect(step).toMatchObject({ kind: "action", stage_id: "look", action: "repos.find" });
-    const doc = ed.addStep(load("project.repos.discover.json"), step, "report");
+    const doc = ed.addStep(load("project.repos.discover.json"), step, "find");
     expect(doc.format).toBeUndefined();
     expect(issues(doc)).toEqual([]);
   });
@@ -50,7 +53,10 @@ describe("the Desktop editor capability", () => {
   it("reads steps and their ids", () => {
     const doc = load("review.gate.v2.json");
     expect(ed.stepIds(doc).slice(0, 3)).toEqual(["find", "any", "fan"]);
-    expect(ed.step(doc, "ask")).toMatchObject({ kind: "gate", question: "Keep these repositories?" });
+    expect(ed.step(doc, "ask")).toMatchObject({
+      kind: "gate",
+      question: "Keep these repositories?",
+    });
     expect(ed.step(doc, "nope")).toBeUndefined();
   });
 
@@ -98,9 +104,7 @@ describe("the Desktop editor capability", () => {
     });
     it("cases, a new case and else", () => {
       const a = ed.connect(doc, "any", "case:0", "ask");
-      expect(stage(a, "any").cases).toEqual([
-        { when: "steps.find.output.count > 0", goto: "ask" },
-      ]);
+      expect(stage(a, "any").cases).toEqual([{ when: "steps.find.output.count > 0", goto: "ask" }]);
       const b = ed.connect(doc, "any", "case:new", "approved");
       expect((stage(b, "any").cases as unknown[]).length).toBe(2);
       expect(stage(ed.connect(doc, "any", "else", "approved"), "any").else).toBe("approved");
@@ -162,9 +166,9 @@ describe("the Desktop editor capability", () => {
         ed.setField(doc, ["triggers", "project-opened", "skip_if_completed_within_secs"], 60)
           .triggers["project-opened"],
       ).toEqual({ skip_if_completed_within_secs: 60, outcomes: ["changed", "unchanged"] });
-      expect("chat-request" in ed.setField(doc, ["triggers", "chat-request"], undefined).triggers).toBe(
-        false,
-      );
+      expect(
+        "chat-request" in ed.setField(doc, ["triggers", "chat-request"], undefined).triggers,
+      ).toBe(false);
     });
     it("move a format-1 flow to format 2 for a field only format 2 has", () => {
       const doc = load("project.repos.discover.json");

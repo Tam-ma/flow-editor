@@ -15,7 +15,10 @@ import catalogJson from "../contract/action-catalog.stub.json" with { type: "jso
 import schemaV2 from "../contract/flow-definition.v2.stub.schema.json" with { type: "json" };
 import schemaV1 from "../contract/shared-flow.schema.v1.json" with { type: "json" };
 
+export { desktopEditor } from "./editor.ts";
 export * from "./edits.ts";
+
+import { desktopEditor } from "./editor.ts";
 
 export interface TriggerRule {
   skip_if_completed_within_secs?: number;
@@ -270,4 +273,5 @@ export const desktopAdapter: SourceAdapter<DesktopDoc> = {
     const { version: _v, changelog: _c, ...rest } = doc;
     return rest;
   },
+  editor: desktopEditor,
 };
