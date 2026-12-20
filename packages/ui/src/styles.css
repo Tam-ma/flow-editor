@@ -504,7 +504,13 @@ textarea.bad {
   display: flex;
   flex-direction: column;
   max-height: 38%;
-  min-height: 140px;
+  /* Never less than its heading and three rows of flows: in a low window the sidebar scrolls. */
+  min-height: auto;
+}
+
+/* Three rows: a title, a line under it with its tags, and the padding; as tall as the letters are drawn. */
+.flows-section .flow-list {
+  min-height: calc(3 * (1.3em + 1lh + 22px));
 }
 
 .sidebar input.filter {

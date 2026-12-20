@@ -620,7 +620,10 @@ test("the flows and the steps both keep room for a few rows in a low window", as
     await page.setViewportSize({ width: 1100, height });
     for (const list of [".flow-list", ".step-list"]) {
       const box = (await page.locator(list).boundingBox())!;
-      expect(box.height, `${list} at ${height}`).toBeGreaterThan(60);
+      // Three rows whole, as tall as the system draws them: Windows draws them taller.
+      const row = (await page.locator(`${list} > li`).first().boundingBox())!;
+      const rows = `${list} at ${height}: ${box.height} for rows of ${row.height}`;
+      expect(box.height, rows).toBeGreaterThanOrEqual(Math.max(60, 3 * row.height));
     }
     // Both ends of the steps can be reached and clicked.
     for (const id of ["finish", "step_01"]) {

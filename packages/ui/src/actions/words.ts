@@ -2,33 +2,30 @@ import type { ActionCatalog, Floor } from "@flow-editor/core";
 
 const fmt = (n: number) => n.toLocaleString("en-US");
 
-/** What holds for a level that has no name of its own: the one it falls under tells of another. */
+/** True of every level between two names, and said in place of one. */
+export const SOMEWHERE = "Runs on its own if your automation level is high enough";
+
+/** The rule behind it, for where there is room. */
 export const BETWEEN =
   "Tamma does it on its own if your automation level is at least the action's; otherwise it asks you first.";
 
+/** The highest automation level there is: an action above it never runs on its own. */
+const HIGHEST = 100;
+
 /**
- * An approval level in words: the named level it falls under. An entry covers every level from
- * just after the one before it up to its own, so it is the first at or above. Never the one below,
- * which would say that less is asked than is. Undefined when no entry covers it.
- * What an entry says besides its name holds for its own level alone.
+ * An approval level in words: its name, when that very level has one. A level between two names
+ * borrows neither, for each says something of another level. Undefined when no name is at or above
+ * it, or when it is above the highest and has none itself.
  */
 export function levelWords(
   level: number,
   levels: ActionCatalog["levels"],
 ): { name: string; about?: string } | undefined {
-  const named = (levels ?? [])
-    .filter((l) => l.level >= level && l.title?.trim())
-    .reduce<NonNullable<typeof levels>[number] | undefined>(
-      (low, l) => (low && low.level <= l.level ? low : l),
-      undefined,
-    );
-  if (!named) return undefined;
-  const about = named.level === level ? named.description : BETWEEN;
-  return { name: named.title, ...(about ? { about } : {}) };
+  const named = (levels ?? []).filter((l) => l.level >= level && l.title?.trim());
+  const own = named.find((l) => l.level === level);
+  if (own) return { name: own.title, ...(own.description ? { about: own.description } : {}) };
+  return named.length && level <= HIGHEST ? { name: SOMEWHERE, about: BETWEEN } : undefined;
 }
-
-/** The highest automation level there is. */
-const HIGHEST = 100;
 
 /** An approval level as its number, for the details. */
 export const levelNumber = (level: number): string =>

@@ -3,7 +3,7 @@ import { desktopContract } from "@flow-editor/source-desktop";
 import { pinnedCatalog } from "@flow-editor/source-lite";
 import { describe, expect, it } from "vitest";
 import { entriesOf, NO_STEP, searched, unreadable } from "../src/actions/entries.ts";
-import { BETWEEN, levelWords } from "../src/actions/words.ts";
+import { BETWEEN, levelWords, SOMEWHERE } from "../src/actions/words.ts";
 import { ACTIONS, catalogText, LEVELS } from "./actions-app.tsx";
 
 const catalogOf = (...args: Parameters<typeof catalogText>) =>
@@ -16,28 +16,37 @@ const entry = (id: string) => entries.find((e) => e.id === id)!;
 describe("an approval level in words", () => {
   it.each([
     [0, "Never asks"],
-    [1, "Runs on its own when trusted"],
-    [74, "Runs on its own when trusted"],
+    [1, SOMEWHERE],
+    [60, SOMEWHERE],
     [75, "Runs on its own when trusted"],
-    [76, "Asks first, unless raised"],
+    [80, SOMEWHERE],
     [100, "Asks first, unless raised"],
     [101, "Always asks"],
-  ])("goes by the first name at or above it: %i", (level, name) => {
+  ])("is the name of that very level, or else what is true between two: %i", (level, name) => {
     expect(levelWords(level, LEVELS)?.name).toBe(name);
     expect(levelWords(level, [...LEVELS].reverse())?.name).toBe(name);
   });
 
-  it("has what that name means with it only at that level; between two, the rule", () => {
+  it("never says that an action below 101 always asks, though no name is at 100", () => {
+    const levels = LEVELS.filter((l) => l.level !== 100);
+    for (const level of [80, 100]) {
+      expect(levelWords(level, levels)).toEqual({ name: SOMEWHERE, about: BETWEEN });
+    }
+    expect(levelWords(101, levels)?.name).toBe("Always asks");
+  });
+
+  it("has what a name means with it only at that level; between two, the rule", () => {
     expect(levelWords(75, LEVELS)?.about).toBe("Below that it asks first.");
-    for (const level of [60, 74, 80]) expect(levelWords(level, LEVELS)?.about).toBe(BETWEEN);
+    for (const level of [60, 80]) expect(levelWords(level, LEVELS)?.about).toBe(BETWEEN);
+    expect(SOMEWHERE).toBe("Runs on its own if your automation level is high enough");
     expect(BETWEEN).toBe(
       "Tamma does it on its own if your automation level is at least the action's; otherwise it asks you first.",
     );
   });
 
-  it("goes past a level whose name is empty", () => {
-    const levels = [{ level: 75, title: " " }, { level: 80, title: "" }, ...LEVELS.slice(2)];
-    expect(levelWords(60, levels)?.name).toBe("Asks first, unless raised");
+  it("takes a level whose name is empty for one without a name", () => {
+    const levels = [{ level: 75, title: " " }, ...LEVELS.slice(2)];
+    expect(levelWords(75, levels)?.name).toBe(SOMEWHERE);
     expect(levelWords(101, [{ level: 101, title: "" }])).toBeUndefined();
   });
 
@@ -45,6 +54,8 @@ describe("an approval level in words", () => {
     for (const levels of [undefined, []]) expect(levelWords(0, levels)).toBeUndefined();
     expect(levelWords(76, LEVELS.slice(0, 2))).toBeUndefined();
     expect(levelWords(101, LEVELS.slice(0, 3))).toBeUndefined();
+    // Above 100 nothing runs on its own, so what is true between two names is not true there.
+    expect(levelWords(101, [{ level: 102, title: "Later" }])).toBeUndefined();
   });
 
   it("keeps the number for the details, and says when there are no words", () => {

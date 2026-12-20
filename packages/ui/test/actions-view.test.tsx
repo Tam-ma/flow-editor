@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { userEvent } from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { App } from "../src/App.tsx";
-import { BETWEEN } from "../src/actions/words.ts";
+import { BETWEEN, SOMEWHERE } from "../src/actions/words.ts";
 import {
   ACTIONS,
   begin,
@@ -199,13 +199,11 @@ describe("the words for an approval level", () => {
     await begin();
     click("actions");
     pick("sample.paper.count");
-    expect(screen.getByTestId("action-step:sample.paper.count").textContent).toContain(
-      "Runs on its own when trusted",
-    );
+    expect(screen.getByTestId("action-step:sample.paper.count").textContent).toContain(SOMEWHERE);
     const details = document.querySelector(".ap-details")!;
     expect(details.textContent).toContain("Runs on its own from automation level 60");
     expect(document.querySelector(".ap-facts")?.textContent).toBe(
-      `ApprovalRuns on its own when trusted${BETWEEN}EffectChanges things`,
+      `Approval${SOMEWHERE}${BETWEEN}EffectChanges things`,
     );
   });
 

@@ -596,11 +596,11 @@ action in the inspector, and opens with **Add step**, under the other kinds of s
 - **The sources differ.** Lite has Steps (its stage kinds) and Actions (what a stage runs, which
   cannot be added as a step). Brain has its categories.
 - **An approval level is in words.** Tamma does an action on its own when the person's automation
-  level is at least the action's, and asks first otherwise. An action goes by the first named level at
-  or above its own, never by the one below, which would say that less is asked than is. When none
-  covers it, the window says that there are no words for it. What the level says besides its name
-  holds for that level alone; for an action between two, the rule stands in its place. A level
-  without a name is passed over. The number is under Details.
+  level is at least the action's, and asks first otherwise. A level that the catalog
+  names goes by that name. One between two names borrows neither, for each is true of its own level
+  alone: it says "Runs on its own if your automation level is high enough". When no name is at or
+  above it, the window says that there are no words for it. A level without a name is passed over.
+  The number is under Details.
 - **A new step comes into the way forward** of the one it is added after, in every source and by
   either list, as one undo: what that led to, the new one leads to now. Only the plain way moves:
   Desktop's `next` or the order of the list, Lite's `on_pass`, Brain's `Done` or only outcome. A new
