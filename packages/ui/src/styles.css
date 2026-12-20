@@ -1295,27 +1295,41 @@ textarea.bad {
   background: none;
 }
 
-.port-button.e-on {
-  color: #6741d9;
-  border-color: #d9ccff;
+/* What a route means, the same for every source: the colours of tones.ts. */
+.port-button.t-go {
+  color: #15803d;
+  border-color: #bfe3ca;
 }
-.port-button.e-case,
-.port-button.e-else {
-  color: #1c6fc4;
-  border-color: #c5dcf5;
-}
-.port-button.e-approved {
-  color: #2b8a3e;
-  border-color: #c3e6cb;
-}
-.port-button.e-rejected {
+.port-button.t-stop {
   color: #c92a2a;
   border-color: #f3c7c7;
 }
-.port-button.e-body,
-.port-button.e-timeout {
-  color: #b3500d;
-  border-color: #f6d3b8;
+.port-button.t-again {
+  color: #7c3aed;
+  border-color: #d9ccff;
+}
+.port-button.t-limit {
+  color: #a35f00;
+  border-color: #f0d9b0;
+}
+.port-button.t-way {
+  color: #1c64b5;
+  border-color: #c5dcf5;
+}
+
+.loop-mark {
+  position: absolute;
+  left: 100%;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: 50%;
+  background: #efe8ff;
+  color: #7c3aed;
+  font-weight: 700;
+  line-height: 1;
+  cursor: help;
 }
 
 .port .out-handle {
@@ -1381,6 +1395,7 @@ textarea.bad {
 }
 
 .step-id:focus-visible,
+.loop-mark:focus-visible,
 .port-button:focus-visible,
 .route-label:focus-visible {
   outline: calc(2px * var(--grow, 1)) solid var(--accent);
@@ -1420,6 +1435,13 @@ textarea.bad {
   font-weight: 650;
   font-size: 12px;
   letter-spacing: 0.04em;
+  line-height: 1;
+}
+
+/* Too small for its word: a plain shape, like the steps. */
+.end-node.shape {
+  border: 1px solid #1d2533;
+  background: color-mix(in srgb, #1d2533 30%, #fff);
 }
 
 /* ---------- issues ---------- */
@@ -1474,6 +1496,7 @@ textarea.bad {
 }
 
 .issue-list {
+  container: issues / inline-size;
   list-style: none;
   margin: 0;
   padding: 0;
@@ -1484,7 +1507,7 @@ textarea.bad {
 .issue {
   width: 100%;
   display: grid;
-  grid-template-columns: 10px 128px minmax(0, 1fr) 96px 56px;
+  grid-template-columns: 10px 128px minmax(0, 1fr) fit-content(96px) auto;
   gap: 10px;
   align-items: center;
   text-align: left;
@@ -1540,6 +1563,19 @@ textarea.bad {
 .issue .place {
   color: var(--faint);
   text-align: right;
+}
+
+/* A narrow pane: the message has a line of its own, as wide as the pane. */
+@container issues (max-width: 620px) {
+  .issue {
+    grid-template-columns: 10px minmax(0, 1fr) fit-content(40%) auto;
+    grid-template-areas: "sev code where place" ". msg msg msg";
+    row-gap: 2px;
+  }
+
+  .issue .msg {
+    grid-area: msg;
+  }
 }
 
 /* ---------- inspector ---------- */
