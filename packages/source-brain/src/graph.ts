@@ -1,5 +1,6 @@
 import {
   type ActionCatalog,
+  END,
   type FlowEdge,
   type FlowGraph,
   type FlowNode,
@@ -19,11 +20,11 @@ import {
 } from "./contract.ts";
 import {
   activitiesOf,
+  activitiesUnder,
   flowTag,
   heldBy,
   type Link,
   linksOf,
-  OWN_FIELDS,
   obj,
   str,
 } from "./types.ts";
@@ -116,12 +117,12 @@ function entryOf(steps: readonly { a: Step }[], links: readonly Link[]): string 
   return first ? (str(first.a.id) ?? null) : null;
 }
 
-/** The inputs a step sets, as the engine table names them. */
-function inputFeatures(a: Step): string[] {
-  return Object.entries(a)
-    .filter(([name, v]) => !OWN_FIELDS.has(name) && obj(obj(v)?.expression))
-    .map(([name]) => `input:${str(a.type) ?? ""}.${name}`);
-}
+/** Every activity and input in a flow, wherever it is, as the engine table names them. */
+const featuresIn = (root: unknown): string[] =>
+  activitiesUnder(root).flatMap((a) => [
+    `action:${a.type}`,
+    ...a.inputs.map((name) => `input:${a.type}.${name}`),
+  ]);
 
 /** The graph of a Brain flow. Takes a document of any shape: what cannot be read is left out. */
 export function toGraph(doc: unknown, catalog: ActionCatalog): FlowGraph {
@@ -134,9 +135,17 @@ export function toGraph(doc: unknown, catalog: ActionCatalog): FlowGraph {
   const byId = new Map(steps.map((s) => [str(s.a.id), s.a]));
   const links = linksOf(doc).filter((l) => byId.has(l.from));
   const nodes = steps.map((s) => nodeOf(s.a, s.index, info));
+  // A connection names a step by its id. One that names none must not land on the graph's own
+  // names: the end of a flow, or the stand-in of a step without an id.
+  const own = new Set([END, ...nodes.map((n) => n.id)]);
+  const target = (to: string) => (!byId.has(to) && own.has(to) ? `"${to}"` : to);
   const ports = new Map(steps.map((s) => [str(s.a.id), portsOf(s.a, info)]));
   const edges = links.map(
-    (l): FlowEdge => ({ from: l.from, to: l.to, ...slotOf(ports.get(l.from) ?? null, l.port) }),
+    (l): FlowEdge => ({
+      from: l.from,
+      to: target(l.to),
+      ...slotOf(ports.get(l.from) ?? null, l.port),
+    }),
   );
   const description = str(d.description);
   return {
@@ -155,7 +164,7 @@ export function toGraph(doc: unknown, catalog: ActionCatalog): FlowGraph {
     params: {},
     triggers: [],
     stepsPointer: "/root/activities",
-    features: [...new Set(steps.flatMap((s) => inputFeatures(s.a)))],
+    features: [...new Set(featuresIn(d.root))],
     expectedOutcomes: [],
     ...(requires
       ? {

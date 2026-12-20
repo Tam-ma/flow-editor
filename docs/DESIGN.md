@@ -281,7 +281,7 @@ real flow uses left out.
 - **Editing:** like a Lite document, a Brain document remembers its text, and a write changes only what
   was edited.
 - **Version rules** are Tamma's own, through `checkVersion`, `readsVersion` and `requiredBump`. What is
-  published is an input: the files at a git revision, Tamma's lock, or both.
+  published is an input: the files at a git revision, Tamma's lock, or both, each checked on its own.
 - **Brain is off in the sidebar** until the app part is built. The inspector prints an action's level
   and whether it changes things; Brain has neither, so it must learn to leave them out first.
 

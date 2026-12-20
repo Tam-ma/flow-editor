@@ -522,7 +522,9 @@ function numberCases(): NumberCase[] {
     ...starts("System.Int32", "101"),
     ...starts("Int64", "101"),
     ...starts("Double", "7", "1.5"),
-    ...starts("Decimal", "7"),
+    ...["Decimal", "Byte", "Int16", "Single", "Float", "Long", "Int"].flatMap((t) =>
+      starts(t, "7"),
+    ),
     ...starts("String", "7", "abc"),
     ...starts("Boolean", "true"),
     ...starts("Object", "5", "abc"),

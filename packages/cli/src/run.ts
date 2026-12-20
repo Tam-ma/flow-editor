@@ -79,7 +79,9 @@ folder and the product checkout are separate, and may be in different repositori
   --base <rev>       what git revision <rev> holds in the flows folder is published (origin/main,
                      once flows have a repository of their own): still there, unchanged, and older
                      than every new version. A published.lock.json in the flows folder, or beside
-                     it, says the same by hash, and is used when it is there.
+                     it, is checked too, on its own: each file must be in it, with the same hash.
+  --shipped <file>   gives the one published version to compare one file with. Not with --base; a
+                     lock beside the flows still counts.
   --tamma-check      also run Tamma's own tests of its flow files, in the checkout (it builds there,
                      with the .NET 8 SDK; --dotnet <path> names another dotnet). They only look at
                      the checkout's own flows. A run that did not check everything is an error.

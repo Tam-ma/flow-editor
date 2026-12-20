@@ -27,14 +27,15 @@ const ROLLBACK_AT = joinPointer(`/${CUSTOM}`, ROLLBACK_OF);
 
 /**
  * A flow without what only marks its version: two versions with the same content are equal here,
- * whatever the key order and spacing.
+ * whatever the key order and spacing. Numbers are compared as written, as Tamma does: 0.70 is not
+ * 0.7.
  */
 export function contentOf(doc: unknown): string {
   const d = obj(doc);
-  if (!d) return canonicalSource(doc);
+  if (!d) return canonicalSource(doc, [], "written");
   const props = obj(d[CUSTOM]);
-  const rest = canonicalSource(d, ["$schema", "version", ...(props ? [CUSTOM] : [])]);
-  return props ? `${rest}${canonicalSource(props, [FLOW_VERSION, ROLLBACK_OF])}` : rest;
+  const rest = canonicalSource(d, ["$schema", "version", ...(props ? [CUSTOM] : [])], "written");
+  return props ? `${rest}${canonicalSource(props, [FLOW_VERSION, ROLLBACK_OF], "written")}` : rest;
 }
 
 type Named = Map<string, string>;
@@ -45,7 +46,9 @@ function fields(values: unknown): Named {
       const o = obj(x);
       const name = str(o?.name);
       const type = o?.type ?? o?.typeName;
-      return name === undefined ? [] : [[name, type === undefined ? "" : canonicalSource(type)]];
+      return name === undefined
+        ? []
+        : [[name, type === undefined ? "" : canonicalSource(type, [], "written")]];
     }),
   );
 }
@@ -172,13 +175,14 @@ export interface FlowSetOptions {
   others?: readonly FlowEntry[];
   /**
    * The published versions themselves: what the flows repository has on `origin/main`. They must
-   * still be there unchanged, and are not held to the version rules again. An empty list says that
-   * nothing is published; leaving it out, that it is not known.
+   * still be there unchanged, and are not held to the version rules again unless there is a lock.
+   * An empty list says that nothing is published; leaving it out, that it is not known.
    */
   published?: readonly FlowEntry[];
   /**
-   * Another way to know what is published: Tamma's lock file, `<id>@<version>` to a hash of the
-   * text, with {@link publishedHash} to make one.
+   * Tamma's lock file, for a layout that has one: `<id>@<version>` to a hash of the text, with
+   * {@link publishedHash} to make one. As Tamma's tests do, it wants every file in the lock and
+   * holds every one to the version rules. With {@link published} too, files are held to both.
    */
   lock?: { entries: Readonly<Record<string, string>>; hash: (text: string) => string };
   /**
@@ -193,7 +197,28 @@ interface Member extends FlowEntry {
   name: string;
   elsa: number | undefined;
   file?: number;
+  /** The revision has it. */
   published?: true;
+  /** Only the revision has it: its file is not there. */
+  gone?: true;
+}
+
+/** What one source says is published. */
+class Publications {
+  readonly #keys = new Set<string>();
+  readonly #newest = new Map<string, BrainVersion>();
+
+  add(id: string, name: string, version: BrainVersion): void {
+    this.#keys.add(`${id}@${name}`);
+    const top = this.#newest.get(id);
+    if (!top || compareBrainVersions(version, top) > 0) this.#newest.set(id, version);
+  }
+  has(id: string, name: string): boolean {
+    return this.#keys.has(`${id}@${name}`);
+  }
+  newest(id: string): BrainVersion | undefined {
+    return this.#newest.get(id);
+  }
 }
 
 function member(e: FlowEntry, extra: Partial<Member> = {}): (Member & { id: string }) | null {
@@ -246,78 +271,75 @@ export function checkFlowSet(
     return [m];
   });
 
-  /** The published versions of each flow, newest last. */
-  const newest = new Map<string, BrainVersion>();
-  const publish = (id: string, version: BrainVersion) => {
-    const top = newest.get(id);
-    if (!top || compareBrainVersions(version, top) > 0) newest.set(id, version);
+  // The revision and the lock each say what is published, and a file is held to both on its own:
+  // what one of them already has must not excuse it from the other.
+  const revision = new Publications();
+  const locked = new Publications();
+  const gone = new Set<string>();
+  const remove = (key: string) => {
+    if (!complete || gone.has(key)) return;
+    gone.add(key);
+    report(undefined, "removed", `${key} is published, and its file is gone`, "");
   };
-  const changed = (m: { file?: number; name: string }, id: string) =>
-    report(
-      m.file,
-      "mutated",
-      `${id} ${m.name} is published and must not change: undo the change, or make it a new version`,
-    );
-  const known = new Set<string>();
   for (const e of published ?? []) {
-    const p = member(e, { published: true });
+    const p = member(e, { published: true, gone: true });
     if (!p) continue;
-    known.add(`${p.id}@${p.name}`);
-    publish(p.id, p.version);
+    revision.add(p.id, p.name, p.version);
     const here = flowOf(p.id).get(p.name);
     if (!here) {
-      if (complete) {
-        report(undefined, "removed", `${p.id}@${p.name} is published, and its file is gone`, "");
-      }
+      remove(`${p.id}@${p.name}`);
       flowOf(p.id).set(p.name, p);
-    } else if (publishedText(here.text) === publishedText(p.text)) here.published = true;
-    else if (here.file !== undefined) {
-      changed(here, p.id);
-      here.published = true; // reported once, and not for its bump as well
-    }
-  }
-  if (lock) {
-    for (const [key, hash] of Object.entries(lock.entries)) {
-      const at = key.lastIndexOf("@");
-      const [id, name] = [key.slice(0, at), key.slice(at + 1)];
-      const version = parseBrainVersion(name);
-      if (version) publish(id, version);
-      const here = flows.get(id)?.get(name);
-      if (!here || here.file === undefined) {
-        if (!here && complete) {
-          report(undefined, "removed", `${key} is published, and its file is gone`, "");
-        }
-      } else if (!known.has(key) && lock.hash(here.text) !== hash) changed(here, id);
-      known.add(key);
-    }
-    for (const m of mine) {
-      if (!known.has(`${m.id}@${m.name}`)) {
-        report(
-          m.file,
-          "not-locked",
-          `${m.id} ${m.name} is not in published.lock.json yet`,
-          VERSION_AT,
-          "warning",
-        );
-      }
-    }
-  }
-
-  for (const m of mine) {
-    const top = newest.get(m.id);
-    if (known.has(`${m.id}@${m.name}`) || !top || compareBrainVersions(m.version, top) > 0)
       continue;
-    report(
-      m.file,
-      "older-than-published",
-      `version ${m.name} is not newer than the published ${top.join(".")}`,
-    );
+    }
+    if (here.file !== undefined && publishedText(here.text) !== publishedText(p.text)) {
+      report(
+        here.file,
+        "mutated",
+        `${p.id} ${p.name} is published and must not change: undo the change, or make it a new version`,
+      );
+    }
+    here.published = true;
+  }
+  for (const [key, hash] of Object.entries(lock?.entries ?? {})) {
+    const at = key.lastIndexOf("@");
+    const [id, name] = [key.slice(0, at), key.slice(at + 1)];
+    const version = parseBrainVersion(name);
+    if (version) locked.add(id, name, version);
+    const here = flows.get(id)?.get(name);
+    if (!here || here.gone) remove(key);
+    else if (here.file !== undefined && lock?.hash(here.text) !== hash) {
+      report(
+        here.file,
+        "mutated",
+        `${id} ${name} is not the text published.lock.json has the hash of: a published version must not change`,
+      );
+    }
+  }
+  for (const m of mine) {
+    const above = (top: BrainVersion | undefined) =>
+      !top || compareBrainVersions(m.version, top) > 0;
+    const top = revision.newest(m.id);
+    if (!revision.has(m.id, m.name) && !above(top)) {
+      report(
+        m.file,
+        "older-than-published",
+        `version ${m.name} is not newer than the published ${top?.join(".")}`,
+      );
+    }
+    if (lock && !locked.has(m.id, m.name)) {
+      const last = locked.newest(m.id);
+      const how = above(last)
+        ? "Tamma's tests add it when they run with TAMMA_UPDATE_BRAIN_FLOWS=1"
+        : `and it is not newer than the published ${last?.join(".")}`;
+      report(m.file, "not-locked", `${m.id} ${m.name} is not in published.lock.json: ${how}`);
+    }
   }
 
   for (const members of flows.values()) {
     const history = [...members.values()].sort(byVersion);
     history.forEach((m, i) => {
-      if (m.file === undefined || m.published) return;
+      // Tamma's own test, where there is a lock, holds every file to the rules.
+      if (m.file === undefined || (m.published && !lock)) return;
       const before = history[i - 1];
       checkStep(m, before, history.slice(0, Math.max(0, i - 1)), report);
       if (m.elsa === undefined) return;

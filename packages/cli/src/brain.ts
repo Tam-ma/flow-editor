@@ -123,6 +123,9 @@ export function validateBrain(o: BrainOptions, io: Io, usage: string): number {
   if (o.tammaCheck && o.checkout === undefined) {
     throw new UsageError("--tamma-check runs in a Tamma checkout: give it with --checkout");
   }
+  if (o.shipped !== undefined && o.base !== undefined) {
+    throw new UsageError("--shipped and --base both say what is published: give one of them");
+  }
   if (o.paths.length === 0 && o.flows === undefined) throw new UsageError(usage);
 
   let contract: BrainContract = pinnedContract;
@@ -158,7 +161,7 @@ export function validateBrain(o: BrainOptions, io: Io, usage: string): number {
   };
   const result =
     o.shipped !== undefined
-      ? againstShipped(at(o.shipped), o.shipped, head, others, ctx)
+      ? againstShipped(at(o.shipped), o.shipped, head, others, ctx, lockIn(folders))
       : validateFlows(head, ctx, {
           others,
           ...publishedIn(folders, o.base, io.exec),
@@ -238,29 +241,35 @@ function tammaLine(t: TammaReport | undefined): string {
     : `Tamma's own check: ${t.tests} test(s) passed`;
 }
 
+/** The lock of the folders, when one has it. */
+function lockIn(folders: readonly string[]) {
+  const locks = folders.map(lockOf).filter((l) => l !== undefined);
+  return locks.length
+    ? { lock: { entries: Object.assign({}, ...locks), hash: publishedHash(sha256) } }
+    : {};
+}
+
 /** What is published: at the revision named, and by the lock of the folder. */
 function publishedIn(folders: readonly string[], base: string | undefined, exec: Exec) {
   if (base !== undefined && folders.length === 0) {
     throw new UsageError("--base needs the flows folder: give it with --flows");
   }
-  const locks = folders.map(lockOf).filter((l) => l !== undefined);
   return {
     ...(base !== undefined
       ? { published: folders.flatMap((f) => publishedAt(exec, base, f)) }
       : {}),
-    ...(locks.length
-      ? { lock: { entries: Object.assign({}, ...locks), hash: publishedHash(sha256) } }
-      : {}),
+    ...lockIn(folders),
   };
 }
 
-/** One file against the one published version named, whatever else is in its folder. */
+/** One file against the one published version named, and the lock of its folder if it has one. */
 function againstShipped(
   path: string,
   named: string,
   head: readonly FlowFile[],
   others: readonly FlowFile[],
   ctx: Parameters<typeof validateFlows>[1],
+  lock: ReturnType<typeof lockIn>,
 ): ReturnType<typeof validateFlows> {
   if (head.length !== 1) {
     throw new UsageError("--shipped compares one definition: give exactly one file");
@@ -280,5 +289,5 @@ function againstShipped(
     if (t.id === undefined || t.version === undefined) continue;
     knownFlows.set(t.id, [...(knownFlows.get(t.id) ?? []), t.version]);
   }
-  return validateFlows(head, { ...ctx, knownFlows }, { published: [shipped] });
+  return validateFlows(head, { ...ctx, knownFlows }, { published: [shipped], ...lock });
 }

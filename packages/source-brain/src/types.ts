@@ -1,3 +1,5 @@
+import { joinPointer } from "@flow-editor/core";
+
 /**
  * A Brain flow file: an Elsa 3 workflow definition, as Elsa Studio exports it, whose root is a
  * flowchart. Tamma adds its version and pools in `customProperties`, and what the flow needs in
@@ -98,6 +100,43 @@ export function activitiesOf(doc: unknown): { a: Record<string, unknown>; index:
   });
 }
 
+export interface Nested {
+  type: string;
+  /** The names of the inputs it sets. */
+  inputs: string[];
+  /** Where it is in the document. */
+  pointer: string;
+}
+
+/**
+ * Every activity under a flowchart as Tamma's tests find them: the flowchart itself, its steps,
+ * and any other object with a type and an id, wherever it is.
+ */
+export function activitiesUnder(root: unknown): Nested[] {
+  const out: Nested[] = [];
+  const stack: [v: unknown, pointer: string][] = [[root, "/root"]];
+  while (stack.length) {
+    const [v, pointer] = stack.pop() as [unknown, string];
+    if (v === null || typeof v !== "object") continue;
+    const { type } = v as Record<string, unknown>;
+    if (typeof type === "string" && Object.hasOwn(v, "id")) {
+      const inputs = Object.entries(v).flatMap(([name, x]) =>
+        Object.hasOwn(obj(x) ?? {}, "expression") ? [name] : [],
+      );
+      out.push({ type, inputs, pointer });
+    }
+    for (const [k, x] of Object.entries(v).reverse()) stack.push([x, joinPointer(pointer, k)]);
+  }
+  return out;
+}
+
+/** The place of a step of the flowchart, as {@link activitiesUnder} gives it. */
+const STEP_AT = /^\/root\/activities\/\d+$/;
+
+/** The activities that are in no list of steps: nothing draws or checks them. */
+export const strayActivities = (doc: unknown): Nested[] =>
+  activitiesUnder(obj(doc)?.root).filter((a) => a.pointer !== "/root" && !STEP_AT.test(a.pointer));
+
 export interface Link {
   index: number;
   from: string;
@@ -129,17 +168,30 @@ export function flowTag(doc: unknown): { id?: string; version?: string } {
   };
 }
 
-/** The variables a flow declares: its own, and its flowchart's. */
-export function variablesOf(doc: unknown): Map<string, Record<string, unknown>> {
+export interface Declaration {
+  v: Record<string, unknown>;
+  pointer: string;
+}
+
+/** The variables a flow declares, its own and its flowchart's: every declaration of each id. */
+export function declarationsOf(doc: unknown): Map<string, Declaration[]> {
   const d = obj(doc);
-  const out = new Map<string, Record<string, unknown>>();
-  for (const x of [...list(d?.variables), ...list(obj(d?.root)?.variables)]) {
-    const v = obj(x);
-    const id = str(v?.id);
-    if (v && id !== undefined && !out.has(id)) out.set(id, v);
-  }
+  const out = new Map<string, Declaration[]>();
+  const add = (values: unknown, at: string) =>
+    list(values).forEach((x, i) => {
+      const v = obj(x);
+      const id = str(v?.id);
+      if (!v || id === undefined) return;
+      out.set(id, [...(out.get(id) ?? []), { v, pointer: `${at}/${i}` }]);
+    });
+  add(d?.variables, "/variables");
+  add(obj(d?.root)?.variables, "/root/variables");
   return out;
 }
+
+/** The variables a flow declares, by id; the first of one declared twice. */
+export const variablesOf = (doc: unknown): Map<string, Record<string, unknown>> =>
+  new Map([...declarationsOf(doc)].map(([id, all]) => [id, (all[0] as Declaration).v]));
 
 /** What an input of a step holds. */
 export type Held =

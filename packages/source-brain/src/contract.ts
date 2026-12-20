@@ -284,6 +284,8 @@ export function brainCatalog(contract: BrainContract = pinnedContract): BrainAct
   for (const a of entries) {
     const kind = `kind:${kindOf(a)}`;
     features[kind] = Math.min(features[kind] ?? a.since_engine, a.since_engine);
+  }
+  for (const a of c.activities) {
     features[`action:${a.type}`] = a.since_engine;
     for (const i of a.inputs) {
       features[`input:${a.type}.${i.name}`] = Math.max(i.since_engine, a.since_engine);

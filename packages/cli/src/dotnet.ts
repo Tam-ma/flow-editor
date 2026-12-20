@@ -15,10 +15,32 @@ const PER_FILE = [
   "Declares_at_least_the_engine_its_activities_and_inputs_need",
   "Every_sub_flow_range_resolves_to_a_shipped_version",
 ];
-/** Its tests of all the files together. */
+/**
+ * Its tests of all the files together, of what is generated from them, and of the cell that loads
+ * them. Each must run: a name that is gone is a check that was lost, or one to rename here.
+ */
 const TOGETHER = [
+  // BrainFlowDefinitionFileTests
   "Each_flow_history_is_linear_and_every_change_has_the_bump_it_needs",
   "Published_versions_are_immutable",
+  "Every_flow_the_bridge_starts_has_a_definition_file",
+  "The_cell_embeds_exactly_the_files_in_the_source_tree",
+  "The_activity_catalog_is_current",
+  "The_release_manifest_is_current",
+  "The_catalog_lists_every_activity_the_files_use_with_typed_inputs_and_outcomes",
+  "Every_safety_bound_names_a_real_input",
+  // BrainFlowVersioningBridgeTests
+  "The_seeder_stamps_every_row_with_its_file_version_and_engine",
+  "The_seeder_loads_every_version_never_republishes_an_older_one_and_skips_versions_for_a_newer_engine",
+  "A_forced_seed_from_an_older_cell_never_publishes_below_a_newer_version",
+  "A_start_never_runs_an_unpublished_studio_draft",
+  "Only_the_versions_that_list_a_pool_are_seeded_in_it",
+  "The_parked_run_sweep_leaves_a_run_whose_child_needs_a_newer_cell",
+  "A_run_reports_its_flow_id_and_version_on_directives_and_events",
+  "A_run_keeps_its_version_and_its_sub_flow_pins_after_a_newer_version_is_published",
+  "A_run_pinned_to_a_version_that_needs_a_newer_cell_is_refused_untouched_and_resumes_on_one",
+  "A_start_skips_a_published_version_this_cell_cannot_run",
+  "The_release_manifest_lists_every_shipped_flow_version",
 ];
 
 export interface TammaFinding {
@@ -239,16 +261,25 @@ function readResults(
       report.other.push({ ...finding, message: `${of}${finding.message}` });
     }
   }
-  const names = new Set(ran.map((t) => (t.of === undefined ? t.test : `${t.test}(${t.of})`)));
+  const nameOf = (t: TestResult) => (t.of === undefined ? t.test : `${t.test}(${t.of})`);
+  const names = new Set(ran.map(nameOf));
   const needed = [
     ...[...own.keys()].flatMap((tag) => PER_FILE.map((test) => `${test}(${tag})`)),
     ...TOGETHER,
   ];
   const missing = needed.filter((n) => !names.has(n));
-  if (missing.length) {
-    const more = missing.length > 3 ? ` and ${missing.length - 3} more` : "";
-    report.incomplete.push(`it did not run ${missing.slice(0, 3).join(", ")}${more}`);
-  }
+  const some = (what: string, all: string[]) => {
+    if (!all.length) return;
+    const more = all.length > 3 ? ` and ${all.length - 3} more` : "";
+    report.incomplete.push(`${what} ${all.slice(0, 3).join(", ")}${more}`);
+  };
+  some("it did not run", missing);
+  // Whatever else the filter found counts too, such as a test that is newer than this list.
+  const skipped = read.results.filter((t) => !ran.includes(t)).map(nameOf);
+  some(
+    "it skipped",
+    skipped.filter((n) => !missing.includes(n)),
+  );
   if ((status === 0) !== (failed.length === 0)) {
     report.incomplete.push(
       failed.length

@@ -3,10 +3,11 @@
 Facts from tamma `main`, 2026-12-20. Its PRs:
 
 - **Definition files:** https://github.com/Tam-ma/tamma/pull/772, merged as `569ace21`.
-- **Runner:** https://github.com/Tam-ma/tamma/pull/773, merged as `8f490ccf`.
+- **Runner:** https://github.com/Tam-ma/tamma/pull/773, merged as `8f490ccf`, and
+  https://github.com/Tam-ma/tamma/pull/774, merged as `65fa001f`.
 
-The editor's copies of the schema and the catalog come from `569ace21` (see
-`packages/source-brain/contract/README.md`). This document names no real flow, and neither may
+The editor's copies of the schema and the catalog come from `569ace21`, and `65fa001f` has the same
+ones (see `packages/source-brain/contract/README.md`). This document names no real flow, and neither may
 anything else in this repository.
 
 ## Two inputs
@@ -76,14 +77,23 @@ Brain steps do not start Desktop's shared flows by id. They ask Desktop for exac
 
 - the schema, with one clear message for an input or output of the wrong form;
 - the file's path, and versions that the cell or Elsa could not hold;
-- an id two steps share, and an option of another type than Elsa's: it cannot load the file;
+- what Elsa cannot load: an id two steps share, an option of another type, a `version` written as
+  `1.0`, and a variable of the flow whose first `value` is not text (`"5"`, not `5`);
+- a connection to or from anything that is not a step, whatever its name;
+- **activities in other places** than the flowchart's own list, such as its metadata. Tamma's tests
+  take any object with a `type` and an `id` for one: an unknown type is refused, and so is a known one,
+  since nothing draws or checks it. Both count for the engine needed;
+- two workflow inputs, or two outputs, of one name: Tamma cannot compare such versions;
 - a port the activity does not have, and an outcome with no connection;
 - a connection without a port from a step with named outcomes, which Elsa never follows;
 - **`invalid-loop`**: a connection back to a step that a run can get around. Elsa stops the run there;
 - inputs and outputs against the catalog: names, types, values and safety bounds;
-- variables the flow does not declare;
+- inputs from variables: the variable is named and declared, its type fits, and its first value is one
+  the input takes. Elsa reads text that is no number as 0;
+- **bounds on a variable:** the first value is held to them like a literal;
 - the engine needed, from the activities and inputs used;
-- a sub-flow that is not pinned, not known, or has no version in the range.
+- a sub-flow that is not pinned, not known, or has no version in the range, and a range the cell cannot
+  read.
 
 It warns about:
 
@@ -91,6 +101,8 @@ It warns about:
 - a loop in which no step waits;
 - side-by-side steps of which one can end the flow under the others;
 - a bounded number with no value;
+- a bounded input from a variable that a step sets: the value is only known in a run. Tamma's tests do
+  not look at it, and the cell keeps it in the bound;
 - a sub-flow named by a variable, whose version cannot be checked;
 - an outcome the flow declares and no step ends it with.
 
@@ -101,7 +113,11 @@ It warns about:
 - `published`: the published files themselves. That is what the flows repository has on
   `origin/main`, the rule for every source.
 - `lock`: Tamma's `published.lock.json`, `<id>@<version>` to the SHA-256 of the text with LF line
-  endings. It is one way to say the same, and stays for as long as Tamma has the file.
+  endings, for as long as Tamma has the file. Where there is a lock, the checks do what Tamma's own
+  tests do: a file that is not in it is an error, and every file is held to the rules below. The flows
+  repository has none, so none of this applies there.
+
+With both, each is checked on its own. What one has never excuses a file from the other.
 
 **The rules**, which are Tamma's own:
 
@@ -109,7 +125,7 @@ It warns about:
 - **Major:** an input, output, outcome or step is removed, or has another type.
 - **Minor:** one is added; the engine rises; or the pools or sub-flow ranges differ.
 - **Patch:** anything else, a lower engine included.
-- A version that changes nothing is refused.
+- A version that changes nothing is refused. Numbers are compared as written: `0.70` is not `0.7`.
 - A rollback needs only a patch. It must name an earlier version and have its exact content. The
   version just before does not count.
 - Elsa's `version` is the place in the history: 1, 2, 3.
@@ -137,17 +153,25 @@ version, its engine and protocol versions, and for each flow version its engine,
 ## How it agrees with Tamma
 
 `packages/source-brain/fixtures/agreement/tamma.json` holds what Tamma's own code, and the Elsa it uses,
-said about made-up cases; the tests hold the editor to it. At `569ace21` they
-agree on 82 files (Tamma refuses 62), 85 version bumps, 144 ranges, 400 random graphs (58 with a loop
-Elsa stops at) and 15 sets of files. One case is kept as a difference: the schema limits sub-flow ids
-in `requires.flows`, and the validator in Tamma's tests does not look at that keyword.
+said about made-up cases; the tests hold the editor to it. At `65fa001f` they
+agree on:
+
+- 105 of 106 files, of which Tamma refuses 79;
+- 121 version changes, of which Tamma cannot compare 9;
+- 144 ranges, 400 random graphs (58 with a loop Elsa stops at) and 17 sets of files, each for its
+  history, its lock and its sub-flows;
+- 13 walks over the activities in a file;
+- 43 values given to a number input. What the editor accepts, Elsa reads as that number; the 9 that
+  Elsa cannot read are refused.
+
+One file is kept as a difference: the schema limits sub-flow ids in `requires.flows`, and the validator
+in Tamma's tests does not look at that keyword.
 
 Differences kept on purpose:
 
 - **Stricter:** the editor refuses what Tamma's tests do not look at, such as unknown ports, outcomes
-  without a connection, unreachable steps, loops Elsa stops at, wrong values, and loosened bounds.
-- **A number written another way** (`0.70` for `0.7`) is no change here, and a patch for Tamma. `1.0`
-  and `1` differ for both.
+  without a connection, unreachable steps, loops Elsa stops at, wrong values, loosened bounds, and
+  activities outside the list of steps.
 - Tamma also checks that its catalog and manifest are current, and that every flow its bridge starts
   has a file. Only its own tests can: use `--tamma-check`.
 
@@ -160,6 +184,9 @@ flow-editor validate --source brain --checkout <tamma> --flows <folder> [--base 
 - `--flows` is the flows folder. Left out, it is the folder the named files are in.
 - `--base <rev>`: what git has at `<rev>` in the flows folder is published. Without it, and without a
   lock, the version rules run only between the files that are there.
+- A `published.lock.json` in the flows folder, or beside it, always counts.
+- `--shipped <file>` gives the one published version to compare one file with. It does not go with
+  `--base`.
 - Without `--checkout` the bundled contract is used, and the report says so.
 - `--tamma-check` runs Tamma's own tests in the checkout, with the .NET 8 SDK (`--dotnet <path>` names
   one). It builds in that checkout.
@@ -169,9 +196,12 @@ flow-editor validate --source brain --checkout <tamma> --flows <folder> [--base 
     --filter "FullyQualifiedName~Tamma.Activities.Tests.BrainCell.BrainFlows"
   ```
 
-  It counts as passed only when the results can be read, the exit code agrees with them, and each
-  test that matters for each file named did run. A missing SDK, a failed build, no matching test, or
-  a file outside the checkout's own `definitions/` is an error. Without the flag the report says the
+  It counts as passed only when the results can be read, the exit code agrees with them, nothing was
+  skipped, and these tests ran: the four of each file named, and by name those of the history, the
+  lock, the catalog, the manifest, the files built into the cell, and the bridge. The names are in
+  `packages/cli/src/dotnet.ts`; when Tamma renames one, the run counts as incomplete until the list
+  follows. A missing SDK, a failed build, no matching test, or a file outside the checkout's own
+  `definitions/` is an error. Without the flag the report says the
   check was not run.
 
 ## Runner (merged; the editor's client comes later)
@@ -184,15 +214,32 @@ dotnet run --project apps/tamma-elsa/tools/Tamma.FlowRunner -- <command> [option
 
   dry-run   --definition <file> [--engine N] [--break <activity>]... [--step]
             [--title <text>] [--label <label>]... [--protocol v1|v2|v3] [--flows <dir>]
+            [--stubs <stubs.json>]
   sandbox   --definition <file> --script <replies.json> [--engine N] [--break <activity>]... [--step]
             [--store memory] [--flows <dir>]
   replay    --definition <file> --recording <run.jsonl> [--against <file>] [--engine N] [--flows <dir>]
   manifest
 ```
 
-- **dry-run:** AI turns and Desktop actions are stubbed. A question gets its first option; an
-  escalation ends the run. The stubs carry nothing that only one stage knows, so some flows stop
-  early. **Coming:** a file that overrides any step's stub in a dry run.
+- **dry-run:** AI turns and Desktop actions are stubbed. Each step gets a succeeded receipt with the
+  outputs its policy declares, so a flow runs to its normal finish. A question gets its first option; an
+  escalation ends the run.
+- **`--stubs <file>`**, for a dry run only, makes chosen steps answer differently:
+
+  ```json
+  { "steps": {
+      "test": { "receipt": { "tests_passed": false } },
+      "sample-build/review": [{ "receipt": { "tests_passed": false } }, {}],
+      "ask": { "choice": "no" } } }
+  ```
+
+  - A key is a stage, or `<flow>/<stage>`, which wins.
+  - `receipt` is merged into the normal stub: objects merge, other values replace, `null` removes.
+  - `choice` and `answer` answer a question. A stage that has both a step and a question counts the
+    entries for each apart.
+  - An object applies on every visit. A list goes visit by visit, then the normal stub returns.
+  - An unknown field, a wrong type, a key given twice, a `null` in a list or an incomplete receipt exits
+    2. A step the run never reached is named on stderr.
 - **sandbox:** replies come from a script file, in order. One for another stage stops the run.
 - **replay:** feeds a recorded run to a definition, and says where the outcomes differ. `--against`
   runs two versions on one recording.
@@ -203,6 +250,8 @@ dotnet run --project apps/tamma-elsa/tools/Tamma.FlowRunner -- <command> [option
   - `run.started`, `stage.started`, `stage.paused`, `stage.finished`, `run.finished`;
   - `bridge.directive`, `client.reply`, `bridge.fan_in`;
   - `control.accepted`, `control.rejected`, `control.aborting`, `script.mismatch`;
+  - `stub.undeclared` (`workflow_id`, `stage_id`): a dry run met a step whose policy declares no
+    outputs, so its receipt says only `succeeded`;
   - `replay.diff`, `replay.summary`.
 - `run.finished` has a `status`: `finished`, `aborted`, `client_stopped`, `needs_newer_cell`,
   `bridge_error`, `max_interactions` or `not_a_root`.
