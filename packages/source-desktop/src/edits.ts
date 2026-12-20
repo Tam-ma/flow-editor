@@ -1,0 +1,127 @@
+import type { DesktopDoc, Stage } from "./index.ts";
+import { needsFormat2 } from "./index.ts";
+
+/**
+ * Edits are pure: each returns a new document and leaves the one it was given alone, so the
+ * editor can keep every state for undo and redo and re-derive the graph after each edit.
+ */
+
+const clone = <T>(v: T): T => structuredClone(v);
+
+/** Fields that name another step (or "end"). */
+const SINGLE = ["next", "else", "join", "body", "on_timeout", "approved", "rejected"] as const;
+
+function rewriteTargets(stage: Stage, map: (target: string) => string | null): void {
+  const s = stage as Record<string, unknown>;
+  for (const f of SINGLE) {
+    if (typeof s[f] === "string") {
+      const t = map(s[f] as string);
+      if (t === null) delete s[f];
+      else s[f] = t;
+    }
+  }
+  if (s.on && typeof s.on === "object") {
+    const on = s.on as Record<string, unknown>;
+    for (const [k, v] of Object.entries(on)) {
+      if (typeof v !== "string") continue;
+      const t = map(v);
+      if (t === null) delete on[k];
+      else on[k] = t;
+    }
+  }
+  if (Array.isArray(s.cases)) {
+    for (const c of s.cases as Record<string, unknown>[]) {
+      if (typeof c?.goto === "string") c.goto = map(c.goto) ?? "end";
+    }
+  }
+  if (Array.isArray(s.branches)) {
+    s.branches = (s.branches as unknown[])
+      .map((b) => (typeof b === "string" ? map(b) : b))
+      .filter((b) => b !== null && b !== "end");
+  }
+}
+
+function index(doc: DesktopDoc, id: string): number {
+  const i = doc.stages.findIndex((s) => s.stage_id === id);
+  if (i < 0) throw new Error(`no step ${id}`);
+  return i;
+}
+
+/** Turns a format-1 document into format 2 (semver version, `"format": 2` first). */
+export function toFormat2(doc: DesktopDoc): DesktopDoc {
+  if (doc.format === 2) return clone(doc);
+  const { format: _f, ...rest } = clone(doc);
+  return {
+    format: 2,
+    ...rest,
+    version: typeof doc.version === "number" ? `${doc.version}.0.0` : doc.version,
+  };
+}
+
+/** Adds `stage` after step `after`, or first when `after` is null. */
+export function addStep(doc: DesktopDoc, stage: Stage, after: string | null): DesktopDoc {
+  if (doc.stages.some((s) => s.stage_id === stage.stage_id)) {
+    throw new Error(`step id ${stage.stage_id} is already used`);
+  }
+  const next = needsFormat2(stage) ? toFormat2(doc) : clone(doc);
+  const at = after === null ? 0 : index(next, after) + 1;
+  next.stages.splice(at, 0, clone(stage));
+  return next;
+}
+
+/** Removes a step; every route to it goes where it would have gone instead. */
+export function removeStep(doc: DesktopDoc, id: string): DesktopDoc {
+  const next = clone(doc);
+  const i = index(next, id);
+  const gone = next.stages[i] as Stage;
+  const following = next.stages[i + 1]?.stage_id ?? "end";
+  const successor =
+    gone.kind === "outcome" || gone.kind === "gate" || gone.kind === "branch"
+      ? "end"
+      : typeof gone.next === "string"
+        ? gone.next
+        : following;
+  next.stages.splice(i, 1);
+  for (const s of next.stages) rewriteTargets(s, (t) => (t === id ? successor : t));
+  return next;
+}
+
+/** Moves a step to position `to` in the list. */
+export function moveStep(doc: DesktopDoc, id: string, to: number): DesktopDoc {
+  const next = clone(doc);
+  const [stage] = next.stages.splice(index(next, id), 1);
+  next.stages.splice(Math.max(0, Math.min(to, next.stages.length)), 0, stage as Stage);
+  return next;
+}
+
+/** Renames a step and every route that names it. */
+export function renameStep(doc: DesktopDoc, id: string, to: string): DesktopDoc {
+  if (id === to) return clone(doc);
+  if (doc.stages.some((s) => s.stage_id === to)) throw new Error(`step id ${to} is already used`);
+  const next = clone(doc);
+  (next.stages[index(next, id)] as Stage).stage_id = to;
+  for (const s of next.stages) rewriteTargets(s, (t) => (t === id ? to : t));
+  return next;
+}
+
+/** Sets (or, with undefined, removes) a field of a step at `path`. */
+export function setStepField(
+  doc: DesktopDoc,
+  id: string,
+  path: string[],
+  value: unknown,
+): DesktopDoc {
+  if (path.length === 0) throw new Error("no field named");
+  let next = clone(doc);
+  const stage = next.stages[index(next, id)] as Record<string, unknown>;
+  let holder = stage;
+  for (const key of path.slice(0, -1)) {
+    if (!holder[key] || typeof holder[key] !== "object") holder[key] = {};
+    holder = holder[key] as Record<string, unknown>;
+  }
+  const last = path[path.length - 1] as string;
+  if (value === undefined) delete holder[last];
+  else holder[last] = clone(value);
+  if (next.format !== 2 && needsFormat2(stage as Stage)) next = toFormat2(next);
+  return next;
+}
