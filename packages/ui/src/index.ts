@@ -4,6 +4,7 @@ export { GraphView, ZoomControls } from "./components/GraphView.tsx";
 export { Inspector } from "./components/Inspector.tsx";
 export { IssuesPanel } from "./components/IssuesPanel.tsx";
 export { JsonView } from "./components/JsonView.tsx";
+export * from "./github.ts";
 export * from "./host.ts";
 export { layoutGraph } from "./layout.ts";
 export { MemoryHost, type MemoryHostSeed, type MemoryOp } from "./memoryHost.ts";

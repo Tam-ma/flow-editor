@@ -1,5 +1,6 @@
 import type { ContractFile, SourceId } from "@flow-editor/core";
 import { parseLiteVersion } from "@flow-editor/source-lite";
+import { type GitHubSeed, MemoryGitHub } from "./github.ts";
 import {
   type CheckoutOf,
   compareSemver,
@@ -98,6 +99,8 @@ export interface MemoryHostSeed {
   published?: readonly string[] | null;
   /** Their text there, by path: the file's own when not given. */
   publishedTexts?: Record<string, string>;
+  /** The state of the copy from GitHub it starts in; none for folders alone. */
+  github?: GitHubSeed;
 }
 
 /**
@@ -109,6 +112,7 @@ export interface MemoryHostSeed {
 export class MemoryHost implements Host {
   readonly kind = "memory" as const;
   readonly runner: MemoryRunner;
+  readonly github?: MemoryGitHub;
   readonly files = new Map<string, string>();
   /** The files on origin/main, by path; null when nobody can say what is published. */
   published: Set<string> | null;
@@ -132,6 +136,7 @@ export class MemoryHost implements Host {
 
   constructor(seed: MemoryHostSeed = {}) {
     this.runner = new MemoryRunner(seed.stepMs);
+    if (seed.github) this.github = new MemoryGitHub(seed.github);
     this.settings = settingsOf(structuredClone(seed.settings));
     for (const [p, t] of Object.entries(seed.files ?? {})) this.files.set(p, t);
     this.published = seed.published === null ? null : new Set(seed.published ?? []);

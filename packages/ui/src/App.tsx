@@ -22,6 +22,13 @@ import {
   type Question,
   QuestionDialog,
 } from "./components/Dialogs.tsx";
+import {
+  CopyStatus,
+  copyNote,
+  DetailsDialog,
+  GateScreen,
+  SettingsDialog,
+} from "./components/GitHub.tsx";
 import { GraphView, ZoomControls } from "./components/GraphView.tsx";
 import { Inspector } from "./components/Inspector.tsx";
 import { IssuesPanel, partOf } from "./components/IssuesPanel.tsx";
@@ -31,6 +38,7 @@ import { AddStepMenu, TopBar, type VersionChoice } from "./components/TopBar.tsx
 import { VersionNotes } from "./components/VersionNotes.tsx";
 import { leaveField, useFocusBack, useFocusInView, writeField } from "./focus.ts";
 import type { View } from "./geometry.ts";
+import type { GitHubStatus } from "./github.ts";
 import {
   type CheckoutOf,
   compareSemver,
@@ -384,7 +392,17 @@ export function App(props: {
 
   /** A dialog of the Versions view. */
   const [dialog, setDialog] = useState<ReactNode>(null);
-  const asking = question !== null || dupOpen || dialog !== null;
+  /** The copy from GitHub and the sign-in; null until known, or where folders are used. */
+  const [github, setGitHub] = useState<GitHubStatus | null>(null);
+  useEffect(() => {
+    const gh = host.github;
+    if (!gh) return;
+    void gh.status().then(setGitHub, (e) => error(`Could not ask about GitHub: ${failure(e)}`));
+    return gh.watch(setGitHub);
+  }, [host, error]);
+  /** Settings, or the details of the copy and what was fetched. */
+  const [panel, setPanel] = useState<"settings" | "details" | null>(null);
+  const asking = question !== null || dupOpen || dialog !== null || panel !== null;
   useFocusBack(asking, "main");
   useFocusInView();
   const askSeq = useRef(0);
@@ -1458,6 +1476,33 @@ export function App(props: {
     if (gone) showPart(gone, last);
   }, [gone, last, showPart]);
 
+  const gh = host.github;
+  const folders = { ...(settings?.flows ? { flows: settings.flows } : {}), ...settings?.checkouts };
+  const panelShown =
+    gh && github && panel === "settings" ? (
+      <SettingsDialog
+        status={github}
+        github={gh}
+        // The in-memory host's folders stand for the copy and what is fetched: none is chosen.
+        folders={host.kind === "memory" ? {} : folders}
+        onFolder={(what) => void changeCheckout(what)}
+        onClose={() => setPanel(null)}
+      />
+    ) : gh && github && panel === "details" ? (
+      <DetailsDialog status={github} onClose={() => setPanel(null)} />
+    ) : null;
+  // Nothing of the flows can be shown before the person is signed in and the copy is made.
+  if (gh && github && github.copy.state !== "ready") {
+    return (
+      <div className="app gate-app" data-host={host.kind}>
+        <GateScreen status={github} github={gh} onSettings={() => setPanel("settings")} />
+        {panelShown}
+      </div>
+    );
+  }
+  const failedFetch = github?.fetched.find((f) => f.state === "failed");
+  const githubNote = github && !note ? copyNote(github, failedFetch) : null;
+
   return (
     <div className={panels.sidebar ? "app" : "app no-sidebar"} data-host={host.kind}>
       <Sidebar
@@ -1479,6 +1524,29 @@ export function App(props: {
         onMode={pickMode}
         store={store}
         hidden={!panels.sidebar}
+        copy={
+          gh && github ? (
+            <CopyStatus
+              status={github}
+              github={gh}
+              onDetails={() => setPanel("details")}
+              onSignIn={async () => {
+                const login = github.ghLogin;
+                if (!login) return setPanel("settings");
+                const yes = await ask(
+                  "Sign in to GitHub",
+                  `You are signed in to GitHub on this computer as ${login}. Use that?`,
+                  [
+                    { label: "Not now", value: "no" },
+                    { label: `Yes, use ${login}`, value: "yes", first: true },
+                  ],
+                );
+                if (yes === "yes") await gh.signInWithGh().catch((e) => error(failure(e)));
+              }}
+            />
+          ) : undefined
+        }
+        onSettings={gh ? () => setPanel("settings") : undefined}
       />
       <div className="main" id="main" tabIndex={-1} inert={!!switching || asking}>
         <TopBar
@@ -1557,6 +1625,16 @@ export function App(props: {
                 ? `The version is now ${target.version}: saving writes a new file, ${target.version}.json, and leaves ${open?.version}.json as it is.`
                 : `The id is now ${target.id}: saving writes a new file for ${target.id} ${target.version} and leaves ${open?.flowId} as it is.`}
             </span>
+          </div>
+        ) : null}
+        {githubNote ? (
+          <div className="banner note warn" role="status" data-testid="github-note">
+            <span>{githubNote}</span>
+            {failedFetch ? (
+              <button type="button" className="link" onClick={() => setPanel("details")}>
+                Details
+              </button>
+            ) : null}
           </div>
         ) : null}
         {note ? (
@@ -1736,6 +1814,7 @@ export function App(props: {
         />
       ) : null}
       {dialog}
+      {panelShown}
       {question ? <QuestionDialog key={question.id} question={question} /> : null}
     </div>
   );

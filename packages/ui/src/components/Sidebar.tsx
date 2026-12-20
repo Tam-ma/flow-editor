@@ -1,5 +1,5 @@
 import type { SourceId } from "@flow-editor/core";
-import { Fragment, useState } from "react";
+import { Fragment, type ReactNode, useState } from "react";
 import type { CheckoutOf, Listing, Mode, Settings } from "../host.ts";
 import type { FilePart, SourceDef } from "../sources.ts";
 import type { EditorStore } from "../store.ts";
@@ -28,6 +28,10 @@ export interface PartAt {
   id: string;
   at: number;
 }
+
+/** A wheel with teeth, in the colour of the text. */
+const GEAR =
+  "M6.9 1h2.2l.3 1.8c.4.1.8.3 1.2.5l1.5-1 1.5 1.5-1 1.5c.2.4.4.8.5 1.2L15 6.9v2.2l-1.8.3c-.1.4-.3.8-.5 1.2l1 1.5-1.5 1.5-1.5-1c-.4.2-.8.4-1.2.5L9.1 15H6.9l-.3-1.8c-.4-.1-.8-.3-1.2-.5l-1.5 1-1.5-1.5 1-1.5c-.2-.4-.4-.8-.5-1.2L1 9.1V6.9l1.8-.3c.1-.4.3-.8.5-1.2l-1-1.5 1.5-1.5 1.5 1c.4-.2.8-.4 1.2-.5ZM8 5.6a2.4 2.4 0 1 0 0 4.8 2.4 2.4 0 0 0 0-4.8Z";
 
 const cap = (word: string) => `${word.charAt(0).toUpperCase()}${word.slice(1)}`;
 
@@ -115,6 +119,9 @@ export function Sidebar(props: {
   // biome-ignore lint/suspicious/noExplicitAny: any source's document
   store: EditorStore<any> | null;
   hidden?: boolean;
+  /** The copy from GitHub, in place of the folders. */
+  copy?: ReactNode;
+  onSettings?: () => void;
 }) {
   const [filter, setFilter] = useState("");
   const f = filter.trim().toLowerCase();
@@ -141,8 +148,23 @@ export function Sidebar(props: {
           ⟡
         </span>
         <span className="brand-name">Tamma Flow Editor</span>
+        {props.onSettings ? (
+          <button
+            type="button"
+            className="settings-button"
+            onClick={props.onSettings}
+            aria-label="Settings"
+            title="Settings"
+            data-testid="settings"
+          >
+            <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+              <path d={GEAR} fill="currentColor" fillRule="evenodd" />
+            </svg>
+          </button>
+        ) : null}
         <ModePick mode={props.mode} onMode={props.onMode} />
       </div>
+      {props.copy}
       <div className="side-section">
         <h4>Sources</h4>
         <ul className="sources">
@@ -165,7 +187,7 @@ export function Sidebar(props: {
           ))}
         </ul>
       </div>
-      {active ? (
+      {active && !props.copy ? (
         <Checkouts
           source={active}
           settings={props.settings}

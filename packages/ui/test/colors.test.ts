@@ -102,6 +102,8 @@ const SIGNS: [string[], string[]][] = [
   ],
   [["info"], ["panel"]],
   [["unsaved"], ["side", "side-2", "side-open"]],
+  // The dot of the copy's state: the same words say it.
+  [["side-ok", "side-warn", "side-muted"], ["side"]],
   [["side-control"], ["side", "side-2"]],
   [
     ["side-open-line", "side-focus", "side-drop"],

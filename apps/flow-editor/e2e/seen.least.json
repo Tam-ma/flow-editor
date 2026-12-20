@@ -1307,5 +1307,114 @@
     "pointer": 12,
     "picked under the pointer": 3,
     "focus": 17
+  },
+  "github-sign-in": {
+    "text": 8,
+    "edge of a control": 1,
+    "pointer": 2,
+    "picked under the pointer": 0,
+    "focus": 2
+  },
+  "github-sign-in-code": {
+    "text": 12,
+    "edge of a control": 3,
+    "pointer": 3,
+    "picked under the pointer": 0,
+    "focus": 3
+  },
+  "github-copying": {
+    "text": 7,
+    "pointer": 1,
+    "picked under the pointer": 0,
+    "focus": 1
+  },
+  "github-up-to-date": {
+    "text": 109,
+    "edge of a control": 20,
+    "placeholder": 3,
+    "value": 5,
+    "picture": 4,
+    "route": 9,
+    "end of a route": 3,
+    "edge of a step": 7,
+    "kind of a step": 7,
+    "port": 23,
+    "edge of a port": 16,
+    "picked": 3,
+    "pointer": 53,
+    "picked under the pointer": 3,
+    "focus": 33
+  },
+  "github-behind": {
+    "text": 24,
+    "edge of a control": 8,
+    "placeholder": 1,
+    "value": 1,
+    "picture": 4,
+    "picked": 2,
+    "pointer": 9,
+    "picked under the pointer": 2,
+    "focus": 12
+  },
+  "github-offline": {
+    "text": 24,
+    "edge of a control": 7,
+    "placeholder": 1,
+    "value": 1,
+    "picture": 4,
+    "picked": 2,
+    "pointer": 8,
+    "picked under the pointer": 2,
+    "focus": 11
+  },
+  "github-no-access": {
+    "text": 7,
+    "edge of a control": 2,
+    "pointer": 3,
+    "picked under the pointer": 0,
+    "focus": 3
+  },
+  "github-signed-out": {
+    "text": 24,
+    "edge of a control": 8,
+    "placeholder": 1,
+    "value": 1,
+    "picture": 4,
+    "picked": 2,
+    "pointer": 9,
+    "picked under the pointer": 2,
+    "focus": 12
+  },
+  "github-settings": {
+    "text": 17,
+    "edge of a control": 5,
+    "pointer": 13,
+    "picked under the pointer": 2,
+    "focus": 5
+  },
+  "github-details": {
+    "text": 36,
+    "edge of a control": 1,
+    "pointer": 9,
+    "picked under the pointer": 2,
+    "focus": 1
+  },
+  "github-fetch-failed": {
+    "text": 24,
+    "edge of a control": 7,
+    "placeholder": 1,
+    "value": 1,
+    "picture": 4,
+    "picked": 2,
+    "pointer": 9,
+    "picked under the pointer": 2,
+    "focus": 12
+  },
+  "github-fetch-failed-details": {
+    "text": 37,
+    "edge of a control": 1,
+    "pointer": 10,
+    "picked under the pointer": 2,
+    "focus": 1
   }
 }
