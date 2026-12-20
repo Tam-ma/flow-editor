@@ -5,7 +5,9 @@
 //!   was the one its flows were in; it is kept as it is;
 //! - `runners`: the program that runs a source's flows, when the owner picked one;
 //! - `panels`: which side panels are open;
-//! - `mode`: light, dark, or as the system.
+//! - `mode`: light, dark, or as the system;
+//! - `github` and `github_login`: how the person signed in to GitHub, `gh` or `app`, once they
+//!   agreed, and the account's name; neither when signed out. The token is never here: `gh` keeps its own, the app's is in the keychain.
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -134,6 +136,41 @@ pub fn set_runner(dir: &Path, source: &str, program: Option<&str>) -> io::Result
     .map(drop)
 }
 
+/// How the person signed in to GitHub: through `gh`, or with the app's own sign-in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SignedIn {
+    Gh,
+    App,
+}
+
+/// The sign-in in the settings, with the account's name; none when signed out, or either is not
+/// what it should be.
+pub fn sign_in(settings: &Value) -> Option<(SignedIn, String)> {
+    let via = SignedIn::deserialize(&settings["github"]).ok()?;
+    let login = settings["github_login"]
+        .as_str()
+        .filter(|l| !l.is_empty())?;
+    Some((via, login.to_owned()))
+}
+
+/// Keeps the sign-in and its account's name together, in one write; or forgets both.
+pub fn save_sign_in(dir: &Path, sign_in: Option<(SignedIn, &str)>) -> io::Result<()> {
+    update(dir, |s| match sign_in {
+        Some((via, login)) => {
+            s["github"] = json!(via);
+            s["github_login"] = json!(login);
+        }
+        None => {
+            if let Some(o) = s.as_object_mut() {
+                o.remove("github");
+                o.remove("github_login");
+            }
+        }
+    })
+    .map(drop)
+}
+
 fn empty() -> Value {
     json!({ "checkouts": {} })
 }
@@ -158,6 +195,32 @@ mod tests {
         let s = json!({ "checkouts": { "desktop": "C:\\src\\tamma-desktop" } });
         save(&d, &s).unwrap();
         assert_eq!(load(&d).unwrap(), s);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn keeps_the_sign_in_and_forgets_it_on_sign_out() {
+        let d = dir("github");
+        assert_eq!(sign_in(&load(&d).unwrap()), None);
+        save(&d, &json!({ "checkouts": {}, "mode": "dark" })).unwrap();
+        save_sign_in(&d, Some((SignedIn::Gh, "sample-owner"))).unwrap();
+        let s = load(&d).unwrap();
+        assert_eq!(
+            s,
+            json!({ "checkouts": {}, "mode": "dark", "github": "gh", "github_login": "sample-owner" })
+        );
+        assert_eq!(sign_in(&s), Some((SignedIn::Gh, "sample-owner".into())));
+        save_sign_in(&d, None).unwrap();
+        assert_eq!(
+            load(&d).unwrap(),
+            json!({ "checkouts": {}, "mode": "dark" })
+        );
+        // One a person wrote that is not a sign-in, or has no name, is none.
+        assert_eq!(
+            sign_in(&json!({ "github": "token", "github_login": "x" })),
+            None
+        );
+        assert_eq!(sign_in(&json!({ "github": "gh" })), None);
         let _ = fs::remove_dir_all(&d);
     }
 
