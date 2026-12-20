@@ -1062,3 +1062,63 @@ fn asks_what_became_of_a_version() {
     fs::remove_file(w.gh("report")).unwrap();
     assert_eq!(deploy(&finder, &commit, None).unwrap().report, None);
 }
+
+/// The real GitHub, as the person signed in, up to the question and no further: that is all
+/// reading. `FLOWS` is a checkout of the flows repository with a made-up draft at `FILE`, and
+/// `OUT` gets the plan. With `STANDIN`, the made-up check runs in place of the repository's own.
+#[test]
+#[ignore = "reads from GitHub as the person signed in"]
+fn asks_the_real_repository_and_sends_nothing() {
+    let var = |name: &str| std::env::var(name).unwrap();
+    let w = World::new("real");
+    // The settings the other tests put in the way: `gh` would look for its sign-in there.
+    std::env::remove_var("XDG_CONFIG_HOME");
+    let mut finder = Finder::system();
+    if std::env::var("STANDIN").is_ok() {
+        let mut python = w.python.clone();
+        let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/publish/instead.py");
+        python.first.push(here.into());
+        finder.given = HashMap::from([(Need::Python, python), (Need::Cargo, w.python.clone())]);
+    }
+    let flows = PathBuf::from(var("FLOWS"));
+    let file = var("FILE");
+    let parts: Vec<&str> = file.split('/').collect();
+    let chosen = Chosen {
+        file: file.clone(),
+        id: parts[1].into(),
+        version: parts[2].trim_end_matches(".json").into(),
+        text: fs::read_to_string(flows.join(&file)).unwrap(),
+        note: "A made-up note.".into(),
+    };
+    let setup = Setup {
+        target: Target::github(),
+        finder,
+        flows,
+        network: Duration::from_secs(120),
+    };
+    let request = Request {
+        summary: "a made-up change".into(),
+        flows: vec![chosen],
+    };
+    let begun = Instant::now();
+    let job = w.publisher.start(setup, request).unwrap();
+    let mut last = String::new();
+    let state = loop {
+        let now = w.publisher.read(job).unwrap();
+        let State::Working { step, .. } = &now else {
+            break now;
+        };
+        let step = format!("{step:?}");
+        if step != last {
+            println!("{:>6.1}s {step}", begun.elapsed().as_secs_f32());
+            last = step;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    println!("{:>6.1}s rests", begun.elapsed().as_secs_f32());
+    let out = Path::new(&var("OUT")).join("plan.json");
+    fs::write(out, serde_json::to_string_pretty(&state).unwrap()).unwrap();
+    w.publisher.cancel(job).unwrap();
+    assert!(matches!(state, State::Confirm { .. }), "see the plan");
+    w.until(job, |s| matches!(s, State::Cancelled));
+}
