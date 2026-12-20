@@ -218,6 +218,43 @@ describe("Escape that only ends the composing of a character", () => {
   });
 });
 
+describe("the names on an action's page", () => {
+  it("are in words, with the name a flow uses beside them, and the details say no catalog", async () => {
+    const tidy = {
+      id: "sample.paper.tidy",
+      title: "Tidy the shelf",
+      level: 60,
+      mutating: true,
+      group: { id: "paper", title: "Paper shop" },
+      callable: true,
+      inputs: {
+        type: "object",
+        additionalProperties: false,
+        required: ["shelf_id"],
+        properties: {
+          shelf_id: { type: "string" },
+          maxSheets: { type: "integer", title: "At most" },
+        },
+      },
+      outcomes: ["done"],
+      floors: [],
+    };
+    await begin(workshop({ files: { [CATALOG]: catalogText([...ACTIONS, tidy]) } }));
+    click("actions");
+    pick("sample.paper.tidy");
+    const names = [...document.querySelectorAll(".ap-list .ap-line")].map((l) => [
+      l.querySelector(".ap-name")?.textContent,
+      l.querySelector(".raw-name")?.textContent,
+    ]);
+    expect(names).toEqual([
+      ["Shelf ID", "shelf_id"],
+      ["At most", "maxSheets"],
+      ["Done", "done"],
+    ]);
+    expect(page()).not.toMatch(/catalog/i);
+  });
+});
+
 describe("the words for an approval level", () => {
   it("have no number, in the list and on the page; that is under Details", async () => {
     await begin();
