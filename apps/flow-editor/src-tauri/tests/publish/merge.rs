@@ -358,8 +358,10 @@ fn says_what_holds_it_and_gets_round_nothing() {
     // Another account than the one that said yes.
     fs::write(w.gh("login"), "\"other\"").unwrap();
     held(json!({}), "other");
+    // What main asks for cannot be read, or is nothing, or a queue merges. At no moment is nothing
+    // in its way, or it would be merged, and rightly.
+    fs::write(w.gh("rules"), "no").unwrap();
     fs::remove_file(w.gh("login")).unwrap();
-    // What main asks for cannot be read, or is nothing, or a queue merges.
     for (rules, why) in [
         ("no", "cannot be read"),
         ("[]", "asks for no check"),
@@ -368,16 +370,18 @@ fn says_what_holds_it_and_gets_round_nothing() {
             "queue",
         ),
     ] {
-        fs::write(w.gh("rules"), rules).unwrap();
+        fs::write(w.gh("rules.next"), rules).unwrap();
+        fs::rename(w.gh("rules.next"), w.gh("rules")).unwrap();
         waits(&w.publisher, why);
     }
     looks(&w);
     assert_eq!(calls(&w, "/merge"), 0);
     // A check of the right name that another app made is not the one main asks for.
-    fs::remove_file(w.gh("rules")).unwrap();
     let mut other = check("ok", PASSED);
     other["checkSuite"]["app"]["databaseId"] = json!(1);
     checks(&w, "*", json!([other]));
+    looks(&w);
+    fs::remove_file(w.gh("rules")).unwrap();
     waits(&w.publisher, "has not started");
     // Closed is the end of it.
     pull(&w, json!({ "state": "CLOSED" }));
