@@ -165,6 +165,9 @@ tamma-brain-flows rollback --packs <flows>/lite --pack <id> --to <version> --not
   `.json` file be beside the packs' folders, or the folder itself be a link. Each of these stops the
   command at once: exit code 1, a message, and no JSON. Other files and hidden folders beside the
   packs' folders are ignored.
+  - A later tamma-brain skips the files that Finder and Explorer make by themselves: `.DS_Store`,
+    `._*`, `Thumbs.db` and `desktop.ini`, in any case. The editor does not report those. A folder of
+    such a name is still out of place.
 - **`--base`** is a revision of the repository the folder is in. When it has no packs in that folder,
   `versions` fails, because a renamed folder would lose its history. `--first` is for the first
   packs, and fails when the base has some.

@@ -1,6 +1,6 @@
 // Lite packs in a flows checkout: tamma-brain's own checks run on that folder, and its checkout
 // gives only the tool and the contract.
-import { mkdtempSync, renameSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -126,6 +126,7 @@ describe("packs in a flows checkout", () => {
     const { root, lite } = flows();
     put(lite, {
       "sample-pack/1.2.0.json": TEXTS[1]!,
+      "sample-pack/.hidden": "x",
       "sample-pack/.DS_Store": "x",
       "stray.json": "{}",
     });
@@ -134,13 +135,11 @@ describe("packs in a flows checkout", () => {
     expect(r.out).toMatch(
       /1\.2\.0\.json:\d+:\d+: error \[path-mismatch\] path: .*sample-pack\/1\.1\.0/,
     );
-    expect(r.out).toContain(
-      "sample-pack/.DS_Store: error [path-mismatch] not a <version>.json file",
-    );
+    expect(r.out).toContain("sample-pack/.hidden: error [path-mismatch] not a <version>.json file");
     expect(r.out).toContain("stray.json: error [path-mismatch] a pack belongs in");
     const report = JSON.parse(cli([...LITE, "--flows", lite, "--json"], root).out);
     expect(report.folder.map((p: { file: string }) => p.file)).toEqual([
-      "sample-pack/.DS_Store",
+      "sample-pack/.hidden",
       "stray.json",
     ]);
     expect(report.errors).toBeGreaterThanOrEqual(3);
@@ -152,6 +151,32 @@ describe("packs in a flows checkout", () => {
     symlinkSync(lite, link);
     const r = cli([...LITE, "--flows", link], root);
     expect([r.code, r.err]).toEqual([2, expect.stringContaining("is a link")]);
+  });
+
+  it("are all in tamma-brain's report, also those not asked about", () => {
+    const { root: brain } = checkout();
+    const { root, lite } = flows();
+    const one = join(lite, ...PLACES[2]!.split("/"));
+    const r = cli(
+      [...LITE, "--checkout", brain, one],
+      root,
+      tool({ validate: { stdout: clean([PLACES[2]!]) } }),
+    );
+    expect(r.code).toBe(1);
+    expect(r.out).toMatch(/validate did not run: its report leaves out .*1\.0\.0\.json, .*1\.1\.0/);
+  });
+
+  it("must each be there when they are named", () => {
+    const { root, lite } = flows();
+    const there = join(lite, ...PLACES[2]!.split("/"));
+    mkdirSync(join(lite, "empty-pack"));
+    put(lite, { "sample-pack/notes.txt": "x" });
+    for (const named of ["sample-pack/2.0.0.json", "empty-pack", "sample-pack/notes.txt"]) {
+      const r = cli([...LITE, there, join(lite, ...named.split("/"))], root);
+      expect([r.code, r.err], named).toEqual([2, expect.stringMatching(/no Lite packs? (in|at) /)]);
+      expect(r.err).toContain(named.split("/").at(-1));
+      expect(r.err).not.toContain("1.1.1.json");
+    }
   });
 
   it("say what did not run, and why", () => {
@@ -206,12 +231,86 @@ describe("the first packs of a flows checkout", () => {
     }
   });
 
+  it("are not the packs of another folder under new ids either", () => {
+    const { root: brain } = checkout();
+    const { root, lite } = flows();
+    rmSync(lite, { recursive: true });
+    const now = join(root, "packs");
+    put(root, {
+      "flows.json": LAYOUT.replace("tiers/lite", "packs"),
+      "packs/new-pack/1.0.0.json": TEXTS[0]!.replaceAll('"sample-pack"', '"new-pack"'),
+    });
+    const refused = (folder: string, base = "origin/main") => {
+      const r = cli([...LITE, "--checkout", brain, "--base", base, folder], root, tool());
+      expect([r.code, toolCalls(r.calls)]).toEqual([2, []]);
+      expect(r.err).toContain("tiers/lite");
+      expect(r.err).toContain("history");
+    };
+    refused(now);
+    // Nor when the new folder has something at the base too.
+    const other = flows({
+      "packs/new-pack/1.0.0.json": TEXTS[0]!.replaceAll('"sample-pack"', '"new-pack"'),
+    });
+    put(other.root, { "flows.json": LAYOUT.replace("tiers/lite", "packs") });
+    const r = cli([...LITE, "--base", "origin/main", join(other.root, "packs")], other.root);
+    expect([r.code, r.err]).toEqual([2, expect.stringContaining("history")]);
+  });
+
+  it("are looked for everywhere when the base has no flows.json", () => {
+    const { root: brain } = checkout();
+    const root = repo({ "old/any-name.json": TEXTS[0]!, "README.md": '"pack_id"' });
+    put(root, {
+      "flows.json": LAYOUT,
+      "tiers/lite/new-pack/1.0.0.json": TEXTS[0]!.replaceAll('"sample-pack"', '"new-pack"'),
+    });
+    const r = cli([...LITE, "--checkout", brain, join(root, "tiers", "lite")], root, tool());
+    expect([r.code, r.err]).toEqual([2, expect.stringContaining("old/any-name.json")]);
+  });
+
+  it("are the first when the base's folder for them is empty", () => {
+    const { root: brain } = checkout();
+    // Made-up examples elsewhere are not what was published.
+    const { root } = flows({ "examples/lite/sample-pack/1.0.0.json": TEXTS[0]! }, false);
+    rmSync(join(root, "tiers"), { recursive: true, force: true });
+    put(root, {
+      "flows.json": LAYOUT.replace("tiers/lite", "packs"),
+      [`packs/${PLACES[0]}`]: TEXTS[0]!,
+    });
+    const answer = tool({ validate: { stdout: clean([PLACES[0]!]) } });
+    const r = cli([...LITE, "--checkout", brain, join(root, "packs")], root, answer);
+    expect(toolCalls(r.calls)[1]).toContain("--first");
+  });
+
+  it("are not taken for the first when the base's flows.json cannot be read", () => {
+    const { root: brain } = checkout();
+    const { root, lite } = flows({ "flows.json": '{"layout_version": 99, "sources": {}}' }, false);
+    put(root, { "flows.json": LAYOUT, [`tiers/lite/${PLACES[0]}`]: TEXTS[0]! });
+    const r = cli([...LITE, "--checkout", brain, lite], root, tool());
+    expect([r.code, toolCalls(r.calls)]).toEqual([2, []]);
+    expect(r.err).toContain("layout_version is 99");
+  });
+
   it("are not guessed from a revision that git cannot read", () => {
     const { root: brain } = checkout();
     const { root, lite } = flows();
     const argv = [...LITE, "--checkout", brain, "--base", "nope", "--flows", lite];
     const r = cli(argv, root, tool());
     expect([r.code, toolCalls(r.calls)]).toEqual([2, []]);
+  });
+});
+
+describe("a tamma-brain that checks packs only with --packs", () => {
+  it("is said to be one, and never passes, for packs in its own folder", () => {
+    const { root: brain, packs } = checkout();
+    const usage = {
+      status: 2,
+      stdout: "",
+      stderr: "usage: … versions --packs <dir> --base <rev>\n",
+    };
+    const r = cli([...LITE, "--checkout", brain, packs], brain, () => usage);
+    expect(r.code).toBe(1);
+    expect(r.out).toMatch(/validate did not run: .*flows checkout/);
+    expect(r.out).toMatch(/versions did not run: .*flows checkout/);
   });
 });
 
@@ -237,6 +336,38 @@ describe("--flows for Lite", () => {
       const r = cli([...LITE, "--flows", folder], root);
       expect(r.code, folder).toBe(2);
       expect(r.err).toContain(folder);
+    }
+  });
+
+  it("takes only a flows.json and a folder that the app takes too", () => {
+    for (const given of [[], ["--flows"]]) {
+      const newer = flows({ "flows.json": LAYOUT.replace(":1", ":99") });
+      const r = cli([...LITE, ...given, newer.lite], newer.root);
+      expect([r.code, r.err]).toEqual([2, expect.stringContaining("layout_version is 99")]);
+    }
+    const broken = flows({ "flows.json": '{"layout_version": PRIVATE' });
+    const r = cli([...LITE, broken.lite], broken.root);
+    expect([r.code, r.err]).toEqual([2, expect.stringContaining("flows.json")]);
+    expect(r.err).not.toContain("PRIV");
+  });
+
+  it.skipIf(process.platform === "win32")("takes no folder below a link", () => {
+    const { root, lite } = flows();
+    const real = join(root, "real");
+    renameSync(join(root, "tiers"), real);
+    symlinkSync(real, join(root, "tiers"));
+    for (const given of [[lite], ["--flows", lite]]) {
+      const r = cli([...LITE, ...given], root);
+      expect([r.code, r.err], given.join(" ")).toEqual([2, expect.stringContaining("link")]);
+    }
+  });
+
+  it("puts no text of a pack that is not JSON in the report", () => {
+    const { root, lite } = flows({ "tiers/lite/sample-pack/1.2.0.json": '{"pack_id": PRIVATE' });
+    for (const base of [[], ["--base", "HEAD"]]) {
+      const r = cli([...LITE, ...base, "--flows", lite], root);
+      expect(r.code).not.toBe(0);
+      expect(r.out + r.err).not.toContain("PRIV");
     }
   });
 

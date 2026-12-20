@@ -1,0 +1,26 @@
+{
+  "about": "What a flows.json may say. The app's host (tests/flows_checkout.rs) and the CLI (test/flows-layout.test.ts) must answer the same.",
+  "cases": [
+    { "name": "every source", "json": { "layout_version": 1, "sources": { "shared": { "path": "shared" }, "local": { "path": "local" }, "brain": { "path": "brain" }, "lite": { "path": "lite" } } }, "folders": { "shared": "shared", "local": "local", "brain": "brain", "lite": "lite" } },
+    { "name": "a folder below another", "json": { "layout_version": 1, "sources": { "lite": { "path": "tiers/lite" } } }, "folders": { "lite": "tiers/lite" } },
+    { "name": "more than the editor knows", "json": { "layout_version": 1, "channels": [], "sources": { "lite": { "path": "lite", "tooling": null }, "new": { "path": 1 } } }, "folders": { "lite": "lite" } },
+    { "name": "no source the editor knows", "json": { "layout_version": 1, "sources": {} }, "folders": {} },
+    { "name": "a newer layout", "json": { "layout_version": 2, "sources": { "lite": { "path": "lite" } } } },
+    { "name": "a much newer layout", "json": { "layout_version": 99, "sources": { "lite": { "path": "lite" } } } },
+    { "name": "a layout number as text", "json": { "layout_version": "1", "sources": { "lite": { "path": "lite" } } } },
+    { "name": "no layout number", "json": { "sources": { "lite": { "path": "lite" } } } },
+    { "name": "no sources", "json": { "layout_version": 1 } },
+    { "name": "sources as a list", "json": { "layout_version": 1, "sources": [] } },
+    { "name": "a list", "json": [] },
+    { "name": "nothing", "json": null },
+    { "name": "a source without a folder", "json": { "layout_version": 1, "sources": { "lite": {} } } },
+    { "name": "a source that is nothing", "json": { "layout_version": 1, "sources": { "lite": null } } },
+    { "name": "a folder that is a number", "json": { "layout_version": 1, "sources": { "lite": { "path": 7 } } } },
+    { "name": "another source's folder that is none", "json": { "layout_version": 1, "sources": { "lite": { "path": "lite" }, "brain": { "path": "../brain" } } } },
+    { "name": "two sources in one folder", "json": { "layout_version": 1, "sources": { "lite": { "path": "a" }, "brain": { "path": "a" } } } },
+    { "name": "one folder in another", "json": { "layout_version": 1, "sources": { "lite": { "path": "a/b" }, "brain": { "path": "a" } } } },
+    { "name": "one folder in another, in capitals", "json": { "layout_version": 1, "sources": { "lite": { "path": "A/b" }, "brain": { "path": "a" } } } },
+    { "name": "folders that start alike", "json": { "layout_version": 1, "sources": { "lite": { "path": "a" }, "brain": { "path": "ab" } } }, "folders": { "lite": "a", "brain": "ab" } }
+  ],
+  "refused_paths": ["", ".", "..", "../lite", "lite/../../x", "/lite", "/", "lite//x", "lite/", "C:\\lite", "C:lite", "c:/lite", "\\\\server\\share", "//server/share", "lite/..", "~/lite", "a\\b", ".git", ".flow-editor", "lite/.hidden", "-lite", "lite.", "nul", "NUL", "lite/con.txt", "com1", "lite/LPT9.x", ":(glob)*", "lite\u0000", "lité"]
+}

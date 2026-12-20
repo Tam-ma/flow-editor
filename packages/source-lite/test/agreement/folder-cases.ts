@@ -11,6 +11,8 @@ export interface FolderCase {
   folders?: string[];
   /** Links, each to something else of the folder. */
   links?: Record<string, string>;
+  /** A file that Finder or Explorer made: the editor says nothing of it. */
+  fileManager?: true;
 }
 
 const renamed = text(
@@ -31,7 +33,11 @@ export const folderCases: FolderCase[] = [
   },
   { name: "a pack that is not JSON", files: { "sample-pack/1.1.0.json": "{" } },
   { name: "a file that is no pack", files: { "sample-pack/notes.txt": "x" } },
-  { name: "a hidden file in a pack's folder", files: { "sample-pack/.DS_Store": "x" } },
+  {
+    name: "a hidden file in a pack's folder",
+    files: { "sample-pack/.DS_Store": "x" },
+    fileManager: true,
+  },
   { name: "a temporary file", files: { "sample-pack/.1.1.0.json.123.tmp": packText["1.1.0"] } },
   { name: "an ending in capitals", files: { "sample-pack/1.1.0.JSON": packText["1.1.0"] } },
   { name: "a folder in a pack's folder", files: {}, folders: ["sample-pack/more"] },

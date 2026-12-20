@@ -186,6 +186,15 @@ fn entries(dir: &Path) -> Result<Vec<(OsString, fs::FileType)>, HostError> {
         .map_err(|e| flows::io_error(e, dir))
 }
 
+/// A file that Finder or Explorer makes by itself, and tamma-brain skips among the packs. A folder
+/// of such a name is none, nor is a link.
+fn is_file_managers(name: &str, kind: fs::FileType) -> bool {
+    let name = name.to_ascii_lowercase();
+    kind.is_file()
+        && (name.starts_with("._")
+            || [".ds_store", "thumbs.db", "desktop.ini"].contains(&name.as_str()))
+}
+
 /// A flow found in a folder: its version files, as version and file name.
 struct Found {
     id: String,
@@ -269,12 +278,17 @@ impl Place {
                     }
                     for (inner, kind) in entries(&dir.join(path))? {
                         let name = inner.to_string_lossy();
+                        if is_file_managers(&name, kind) {
+                            continue;
+                        }
                         let version = name.strip_suffix(".json").filter(|_| kind.is_file());
                         if !version.is_some_and(|v| self.is_version(v)) {
                             stray(&path.join(&inner));
                         }
                     }
-                } else if kind.is_symlink() || shown.to_ascii_lowercase().ends_with(".json") {
+                } else if !is_file_managers(&shown, kind)
+                    && (kind.is_symlink() || shown.to_ascii_lowercase().ends_with(".json"))
+                {
                     stray(path);
                 }
             }
@@ -853,6 +867,81 @@ mod tests {
         assert_eq!(c.temporary(), 0);
         c.git(&["add", "-A"]);
         assert!(!c.status().contains(".flow-editor"), "{}", c.status());
+    }
+
+    /// Whatever `.flow-editor` says already, also when git was told to take everything in it.
+    #[test]
+    fn git_adds_nothing_of_a_save_whatever_was_in_the_folder_for_it() {
+        for (n, there) in ["", "# mine\n", "*\n!*\n", "!*.tmp\n"].iter().enumerate() {
+            let c = Checkout::new(&format!("ignore-{n}"));
+            let aside = c.0.join(".flow-editor");
+            fs::create_dir(&aside).unwrap();
+            fs::write(aside.join(".gitignore"), there).unwrap();
+            let add = || {
+                assert_eq!(c.temporary(), 1);
+                c.git(&["add", "-A"]);
+                let staged = c.git(&["diff", "--cached", "--name-only"]);
+                assert!(!staged.contains(".flow-editor"), "{there:?}: {staged}");
+            };
+            c.write("1.1.0", WriteMode::Create, &add).unwrap();
+            assert_eq!(c.temporary(), 0);
+        }
+        // Nor is anything written when it cannot be made sure of.
+        let c = Checkout::new("ignore-folder");
+        fs::create_dir_all(c.0.join(".flow-editor/.gitignore/x")).unwrap();
+        assert!(c.write("1.1.0", WriteMode::Create, &|| {}).is_err());
+        assert_eq!((c.names(), c.temporary()), (vec!["1.0.0.json".into()], 0));
+    }
+
+    #[test]
+    fn a_save_deletes_no_file_it_did_not_make() {
+        let c = Checkout::new("theirs");
+        let aside = c.0.join(".flow-editor");
+        fs::create_dir(&aside).unwrap();
+        // The names that earlier editors gave.
+        let pid = std::process::id();
+        let theirs: Vec<_> = (0..64)
+            .map(|n| aside.join(format!("{pid}-{n}.tmp")))
+            .collect();
+        for file in &theirs {
+            fs::write(file, "theirs").unwrap();
+        }
+        c.write("1.0.0", WriteMode::Replace, &|| {}).unwrap();
+        for file in &theirs {
+            assert_eq!(fs::read_to_string(file).unwrap(), "theirs");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_save_lets_nobody_else_read_more_than_before() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let c = Checkout::new("modes");
+        let (file, aside) = (c.pack("1.0.0"), c.0.join(".flow-editor"));
+        let set =
+            |p: &Path, mode| fs::set_permissions(p, fs::Permissions::from_mode(mode)).unwrap();
+        // One that was made with a wider mode before.
+        fs::create_dir(&aside).unwrap();
+        set(&aside, 0o755);
+        let private = || {
+            assert_eq!(mode(&aside), 0o700);
+            for e in fs::read_dir(&aside).unwrap() {
+                let path = e.unwrap().path();
+                if path.file_name().unwrap() != ".gitignore" {
+                    assert_eq!(mode(&path), 0o600, "{}", path.display());
+                }
+            }
+        };
+        for kept in [0o600, 0o640, 0o664] {
+            set(&file, kept);
+            c.write("1.0.0", WriteMode::Replace, &private).unwrap();
+            assert_eq!(mode(&file), kept);
+        }
+        // A new one is as any program makes it here.
+        fs::write(c.0.join("usual"), "").unwrap();
+        c.write("1.1.0", WriteMode::Create, &private).unwrap();
+        assert_eq!(mode(&c.pack("1.1.0")), mode(&c.0.join("usual")));
     }
 
     #[test]

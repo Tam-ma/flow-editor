@@ -84,7 +84,7 @@ function real(path: string): string {
  * when there is one to check: a checkout from before `requires` has neither.
  *
  * With `packs`, they are in a flows folder: both checks are of that folder, and `root` only gives
- * the tool. `first` says that the base has no packs there, which the tool refuses otherwise.
+ * the tool. Its report must have `all` the packs of the folder, for all were given to it. `first` says that the base has no packs there, which the tool refuses otherwise.
  *
  * Returns each file's findings, then those about no file given, with any check that did not run.
  */
@@ -95,7 +95,7 @@ export function runTammaBrain(
   flowsBin: string | undefined,
   files: readonly { file: string; tag: string }[],
   manifest: string | undefined,
-  packs?: { folder: string; first: boolean },
+  packs?: { folder: string; all: readonly string[]; first: boolean },
 ): { byFile: ToolFinding[][]; other: ToolFinding[] } {
   const byFile: ToolFinding[][] = files.map(() => []);
   const other: ToolFinding[] = [];
@@ -105,14 +105,25 @@ export function runTammaBrain(
       : exec("cargo", ["run", "-q", "-p", "tamma-brain-flows", "--", ...args], { cwd: root });
   const failed = (check: ToolFinding["check"], why: string) =>
     other.push({ check, code: "did-not-run", message: why });
+  /** Why a wrong call was one: tamma-brain no longer has packs of its own to check. */
+  const called = (r: ExecResult): ExecResult =>
+    !packs && r.status === 2 && r.stderr.includes("--packs")
+      ? {
+          ...r,
+          stderr:
+            "this tamma-brain checks only the packs of a flows checkout: name its folder with --flows",
+        }
+      : r;
 
   const paths = files.map((f) => real(f.file));
-  const left = new Set(files.keys());
+  const left = new Map((packs?.all ?? files.map((f) => f.file)).map((f) => [real(f), f]));
   const where = packs ? ["--packs", packs.folder] : [];
   /** Reads one validate run; `names` are the files it was asked about (none: all there are). */
   const validate = (names: readonly string[]): boolean => {
-    const r = reportOf(tool(["validate", ...where, "--json", ...names]), isPackReport, (es) =>
-      es.reduce((n, e) => n + e.issues.length, 0),
+    const r = reportOf(
+      called(tool(["validate", ...where, "--json", ...names])),
+      isPackReport,
+      (es) => es.reduce((n, e) => n + e.issues.length, 0),
     );
     if ("why" in r) {
       failed("validate", r.why);
@@ -127,7 +138,7 @@ export function runTammaBrain(
     for (const e of r.entries) {
       const path = real(resolve(packs?.folder ?? root, e.origin));
       const at = paths.flatMap((p, i) => (p === path ? [i] : []));
-      for (const i of at) left.delete(i);
+      left.delete(path);
       for (const issue of e.issues) {
         const f: ToolFinding = {
           check: "validate",
@@ -142,14 +153,15 @@ export function runTammaBrain(
     return true;
   };
   if (validate([]) && left.size) {
-    const rest = [...left].map((i) => (files[i] as { file: string }).file);
-    // All of them are in the folder it read.
+    const rest = [...left.values()];
     if (packs) failed("validate", `its report leaves out ${rest.join(", ")}`);
     else validate(rest);
   }
 
   const versions = reportOf(
-    tool(["versions", ...where, "--base", rev, ...(packs?.first ? ["--first"] : []), "--json"]),
+    called(
+      tool(["versions", ...where, "--base", rev, ...(packs?.first ? ["--first"] : []), "--json"]),
+    ),
     isVersionReport,
     (es) => es.length,
   );
