@@ -236,7 +236,7 @@ describe("the in-memory host's flows checkout", () => {
 
   it("has Desktop's local and shared flows, each once, and Lite's packs", async () => {
     const h = seeded({
-      "/f/shared/sample.greet/1.0.0.json": "{}",
+      "/f/shared/sample.common/1.0.0.json": "{}",
       "/f/local/sample.note/1.0.0.json": "{}",
       "/f/local/sample.note/notes.json": "{}",
       "/f/tiers/lite/sample-pack/1.0.0.json": "{}",
@@ -244,7 +244,7 @@ describe("the in-memory host's flows checkout", () => {
     const desktop = await h.listFlows("desktop");
     expect(desktop.place).toMatchObject({ kind: "flows", names: ["local", "shared"] });
     expect(desktop.flows.map((f) => [f.id, f.folder])).toEqual([
-      ["sample.greet", "shared"],
+      ["sample.common", "shared"],
       ["sample.note", "local"],
     ]);
     const lite = await h.listFlows("lite");
@@ -253,8 +253,8 @@ describe("the in-memory host's flows checkout", () => {
     ]);
     const e = h.writeFlow(
       "lite",
-      from("sample.greet", "1.0.0", "/f", "tiers/lite"),
-      "sample.greet",
+      from("sample.common", "1.0.0", "/f", "tiers/lite"),
+      "sample.common",
       "1.0.0",
       "{}",
       "create",
@@ -271,7 +271,7 @@ describe("the in-memory host's flows checkout", () => {
       kind: "old",
       checkout: "/m/desktop",
     });
-    h.files.set("/f/shared/sample.greet/1.0.0.json", "{}");
+    h.files.set("/f/shared/sample.common/1.0.0.json", "{}");
     expect((await h.listFlows("desktop")).place).toMatchObject({ kind: "flows", checkout: "/f" });
   });
 

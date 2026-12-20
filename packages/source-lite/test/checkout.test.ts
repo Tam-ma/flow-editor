@@ -37,6 +37,15 @@ describe("Lite's contract, from the files the app's host read", () => {
     expect(contract.releases?.map((r) => r.gateway)).toEqual(["0.1.0"]);
   });
 
+  it("takes a release manifest that lists no packs", () => {
+    const manifest = { schema: "tamma.lite-release.v1", gateway: "0.2.0", engine: 3, packs: [] };
+    const second = present("deploy/lite/releases/0.2.0.json", JSON.stringify(manifest));
+    const c = liteCheckoutContract(checkout({ second }));
+    expect(c.errors).toEqual([]);
+    const { contract } = liteInfo(c.catalog);
+    expect(contract.releases?.map((r) => r.gateway)).toEqual(["0.1.0", "0.2.0"]);
+  });
+
   it("uses the bundled pair when one is missing, and says so", () => {
     const none = liteCheckoutContract([]);
     expect(none.catalog.origin).toBe("stub");

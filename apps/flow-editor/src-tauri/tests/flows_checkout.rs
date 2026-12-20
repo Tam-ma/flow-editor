@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use tamma_flow_editor_lib::flows::{ErrorKind, HostError, WriteMode};
+use tamma_flow_editor_lib::flows::{self, ErrorKind, HostError, WriteMode};
 use tamma_flow_editor_lib::layout::Layout;
 use tamma_flow_editor_lib::place::{self, Kind, Opened, Place};
 
@@ -267,7 +267,7 @@ fn lists_only_files_of_the_layout() {
 fn desktop_has_its_local_and_the_shared_flows_each_once() {
     let t = TempDir::new();
     let root = flows_checkout(&t, &layout());
-    put(&root.join("shared/sample.greet/1.0.0.json"), "shared");
+    put(&root.join("shared/sample.common/1.0.0.json"), "shared");
     put(&root.join("local/sample.note/1.0.0.json"), "local");
     put(&root.join("lite/sample-pack/1.0.0.json"), "lite");
     let p = place::of("desktop", Some(&root), None).unwrap();
@@ -277,14 +277,14 @@ fn desktop_has_its_local_and_the_shared_flows_each_once() {
         .iter()
         .map(|f| (f.id.as_str(), f.folder.as_deref().unwrap()))
         .collect();
-    assert_eq!(got, [("sample.greet", "shared"), ("sample.note", "local")]);
+    assert_eq!(got, [("sample.common", "shared"), ("sample.note", "local")]);
     assert!(listed.problems.is_empty());
-    assert_eq!(p.read("sample.greet", "1.0.0").unwrap(), "shared");
+    assert_eq!(p.read("sample.common", "1.0.0").unwrap(), "shared");
 
     // A new version goes next to the others of its flow; a new flow where the page says.
-    p.write("sample.greet", "1.1.0", "{}", WriteMode::Create, None)
+    p.write("sample.common", "1.1.0", "{}", WriteMode::Create, None)
         .unwrap();
-    assert!(root.join("shared/sample.greet/1.1.0.json").is_file());
+    assert!(root.join("shared/sample.common/1.1.0.json").is_file());
     p.write("sample.new", "1.0.0", "{}", WriteMode::Create, None)
         .unwrap();
     assert!(root.join("local/sample.new/1.0.0.json").is_file());
@@ -317,11 +317,11 @@ fn desktop_has_its_local_and_the_shared_flows_each_once() {
 fn a_shared_id_is_used_in_no_other_folder() {
     let t = TempDir::new();
     let root = flows_checkout(&t, &layout());
-    put(&root.join("shared/sample.greet/1.0.0.json"), "shared");
+    put(&root.join("shared/sample.common/1.0.0.json"), "shared");
     put(&root.join("lite/sample-pack/1.0.0.json"), "lite");
     let p = lite(&root);
     let e = p
-        .write("sample.greet", "1.0.0", "{}", WriteMode::Create, None)
+        .write("sample.common", "1.0.0", "{}", WriteMode::Create, None)
         .unwrap_err();
     assert_eq!(e.kind, ErrorKind::Invalid);
     assert!(e.message.contains("shared"), "{e}");
@@ -338,12 +338,12 @@ fn a_shared_id_is_used_in_no_other_folder() {
     assert_eq!(e.kind, ErrorKind::Invalid);
 
     // One that is in both anyway is listed once, with the problem named.
-    put(&root.join("local/sample.greet/2.0.0.json"), "local");
+    put(&root.join("local/sample.common/2.0.0.json"), "local");
     let listed = desktop.list().unwrap();
     assert_eq!(listed.flows.len(), 1);
     assert_eq!(listed.flows[0].folder.as_deref(), Some("local"));
     assert_eq!(listed.problems.len(), 1);
-    assert!(listed.problems[0].contains("sample.greet"));
+    assert!(listed.problems[0].contains("sample.common"));
 }
 
 #[test]
@@ -443,7 +443,7 @@ fn uses_the_old_folder_only_while_the_flows_checkout_has_none() {
     assert_eq!(listed.flows[0].folder, None);
 
     // One flow of either Desktop folder, and the old one is left alone.
-    put(&flows.join("shared/sample.greet/1.0.0.json"), "{}");
+    put(&flows.join("shared/sample.common/1.0.0.json"), "{}");
     let p = of(Some(&flows), Some(&product)).unwrap();
     assert_eq!(p.kind, Kind::Flows);
     assert_eq!(p.list().unwrap().flows.len(), 1);
@@ -495,6 +495,26 @@ fn keeps_lites_old_packs_working() {
         .write("sample-pack", "1.0.0", "{}", WriteMode::Create, None)
         .unwrap_err();
     assert_eq!(e.kind, ErrorKind::Exists);
+}
+
+#[test]
+fn a_tamma_brain_without_packs_is_normal() {
+    let t = TempDir::new();
+    let product = t.0.join("tamma-brain");
+    let core = product.join("crates").join("tamma-brain-core");
+    put(&core.join("Cargo.toml"), "[package]");
+    flows::open_checkout("lite", &product).unwrap();
+    let empty = flows_checkout(&t, &layout());
+    for root in [None, Some(empty.as_path())] {
+        let listed = place::of("lite", root, Some(&product))
+            .and_then(|p| p.list())
+            .unwrap();
+        assert!(listed.flows.is_empty() && listed.problems.is_empty());
+    }
+    put(&empty.join("lite/sample-pack/1.0.0.json"), "{}");
+    let p = place::of("lite", Some(&empty), Some(&product)).unwrap();
+    assert_eq!(p.kind, Kind::Flows);
+    assert_eq!(p.read("sample-pack", "1.0.0").unwrap(), "{}");
 }
 
 // --- published ---------------------------------------------------------------------------------
