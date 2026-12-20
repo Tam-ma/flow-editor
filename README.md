@@ -23,18 +23,44 @@ Design and plan: [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Install it
 
-Every push to `main` builds an installer for each system. Sign in to GitHub, open the newest green
-run of [installers](https://github.com/Tam-ma/flow-editor/actions/workflows/installers.yml?query=branch%3Amain+event%3Apush),
-and download it from **Artifacts** at the bottom of the page. It arrives as a zip, and GitHub
-deletes it after 90 days.
+Download the newest release from
+[github.com/Tam-ma/flow-editor/releases/latest](https://github.com/Tam-ma/flow-editor/releases/latest):
 
-The installers are not signed by a known publisher, so each system warns the first time:
+- **Windows** (x64): `TammaFlowEditor-windows-x64-setup.exe`. It installs for you only and needs no
+  administrator; it asks whether to make Start menu and desktop shortcuts.
+- **macOS** (Apple silicon and Intel): `TammaFlowEditor-macos-universal.dmg`. Open it and drag the
+  editor onto Applications.
 
-- **Windows** (`tamma-flow-editor-windows`, x64): unzip, run the `-setup.exe`, then choose **More
-  info** and **Run anyway**. It installs for the current user and needs no administrator.
-- **macOS** (`tamma-flow-editor-macos`, Apple silicon and Intel): unzip, open the `.dmg`, and drag
-  the app to Applications. Open it once, then allow it in **System Settings > Privacy & Security**
-  with **Open Anyway**.
+After that the editor updates itself: it looks for a new release when it starts and every 4 hours,
+and says **Version X is ready · Restart to update**. It never restarts over unsaved changes, a run
+or a publish: it waits, and says why. **Settings › About** (the cog at the top of the sidebar) has
+the version and **Check for updates**.
+
+### The warning the first time
+
+The installers are not signed by Apple or by a publisher Windows knows, so the first time, each
+system warns. That is expected. Updates install without the warning.
+
+- **Windows** shows a blue box, **Windows protected your PC**: "Microsoft Defender SmartScreen
+  prevented an unrecognized app from starting." Choose **More info**, then **Run anyway**. The
+  publisher shows as Unknown publisher.
+- **macOS** says **"Tamma Flow Editor" Not Opened**: "Apple could not verify "Tamma Flow Editor" is
+  free of malware that may harm your Mac or compromise your privacy." Choose **Done**. Then open
+  **System Settings › Privacy & Security**, scroll to the note that the editor was blocked, choose
+  **Open Anyway**, and confirm with your password or Touch ID.
+
+The first time the editor opens, it says the same, once.
+
+### Releases
+
+A release is made by the `release` workflow from a tag `v<major>.<minor>.<patch>` that is the version
+in `tauri.conf.json`, `Cargo.toml` and `apps/flow-editor/package.json`. It builds both installers,
+signs the updates with the flow editor's own updater key (repository secrets
+`TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`), writes `latest.json`, and
+publishes the release. On a pull request that changes it, it does all but publish.
+
+The `installers` workflow still builds both installers on every push, as artifacts of the run, to
+try a change before it is released.
 
 ## Work on it
 

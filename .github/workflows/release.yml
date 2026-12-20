@@ -1,0 +1,222 @@
+name: release
+
+# A versioned GitHub Release from a tag v<major>.<minor>.<patch>: the installers, the signed
+# updates and latest.json, which every installed editor reads (plugins.updater in tauri.conf.json).
+# After Tamma Desktop's release workflow.
+#
+# On a pull request that changes it, everything but the publish runs: the installers are built
+# and signed, latest.json is made from them, and all is kept as the run's artifacts. Nothing is
+# published.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The tag to release, made already (e.g. v0.2.0)"
+        required: true
+        type: string
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - apps/flow-editor/scripts/release-manifest.ts
+      - apps/flow-editor/src-tauri/tauri.release.conf.json
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.event.pull_request.number || inputs.tag || github.ref_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  version:
+    name: the tag is every version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - id: tag
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          case "$EVENT" in
+            pull_request) tag="v$(node -p 'require("./apps/flow-editor/src-tauri/tauri.conf.json").version')" ;;
+            workflow_dispatch) tag="$INPUT_TAG" ;;
+            *) tag="$REF_NAME" ;;
+          esac
+          node apps/flow-editor/scripts/release-manifest.ts check "$tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: build (${{ matrix.name }})
+    needs: version
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macos
+            os: macos-latest
+            targets: aarch64-apple-darwin,x86_64-apple-darwin
+            args: --target universal-apple-darwin --bundles app,dmg
+          - name: windows
+            os: windows-latest
+            targets: x86_64-pc-windows-msvc
+            args: --target x86_64-pc-windows-msvc --bundles nsis
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && needs.version.outputs.tag || '' }}
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.targets }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/flow-editor/src-tauri
+          key: release-${{ matrix.name }}
+      - run: pnpm install --frozen-lockfile
+
+      # The updater's files are signed with the flow editor's own key, a secret of this
+      # repository; the installers themselves are signed by no known publisher.
+      - name: build the installer and the signed update
+        working-directory: apps/flow-editor
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_BUNDLER_DMG_IGNORE_CI: "true"
+          ARGS: ${{ matrix.args }}
+        run: |
+          set -euo pipefail
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "::error::TAURI_SIGNING_PRIVATE_KEY is not set: the updates cannot be signed"
+            exit 1
+          fi
+          pnpm tauri build $ARGS --config src-tauri/tauri.release.conf.json -- --locked
+
+      - name: name the files as the release has them
+        env:
+          NAME: ${{ matrix.name }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          mkdir -p dist
+          one() { test "$#" -eq 1 || { echo "::error::expected one file, found $#: $*"; exit 1; }; echo "$1"; }
+          if [ "$NAME" = macos ]; then
+            b=apps/flow-editor/src-tauri/target/universal-apple-darwin/release/bundle
+            update=$(one "$b"/macos/*.app.tar.gz)
+            cp "$update" dist/TammaFlowEditor-macos-universal.app.tar.gz
+            cp "$update.sig" dist/TammaFlowEditor-macos-universal.app.tar.gz.sig
+            cp "$(one "$b"/dmg/*.dmg)" dist/TammaFlowEditor-macos-universal.dmg
+          else
+            b=apps/flow-editor/src-tauri/target/x86_64-pc-windows-msvc/release/bundle
+            setup=$(one "$b"/nsis/*-setup.exe)
+            cp "$setup" dist/TammaFlowEditor-windows-x64-setup.exe
+            cp "$setup.sig" dist/TammaFlowEditor-windows-x64-setup.exe.sig
+          fi
+          ls -l dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  feed:
+    name: latest.json
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          pattern: release-*
+          merge-multiple: true
+
+      - name: the notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = pull_request ]; then
+            echo "Made-up notes of a dry run: nothing is published." > notes.md
+          elif gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > notes.md 2>/dev/null && [ -s notes.md ]; then
+            :
+          else
+            gh api --method POST "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$TAG" --jq .body > notes.md \
+              || echo "Tamma Flow Editor $TAG." > notes.md
+          fi
+
+      - name: latest.json and SHA256SUMS
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          node apps/flow-editor/scripts/release-manifest.ts feed assets "$TAG" notes.md
+          (cd assets && sha256sum -- * > SHA256SUMS.txt)
+          ls -l assets
+          cat assets/latest.json
+
+      - name: keep what is to be published
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets
+          path: |
+            assets/*
+            notes.md
+          if-no-files-found: error
+          retention-days: 7
+
+  # Made as a draft with every file, then published at once: latest.json never points at a file
+  # that is not there yet. Never on a pull request.
+  publish:
+    name: publish the release
+    needs: [version, feed]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-assets
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" assets/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" assets/* --repo "$GITHUB_REPOSITORY" --draft \
+              --title "Tamma Flow Editor $TAG" --notes-file notes.md --verify-tag
+          fi
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
