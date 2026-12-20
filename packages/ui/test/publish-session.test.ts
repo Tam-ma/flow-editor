@@ -372,6 +372,25 @@ describe("the versions to choose from", () => {
     await expect(ask(bare, [pack])).rejects.toThrow(
       "The review needs Lite's schema and catalog, and neither this computer's checkout nor the editor has them",
     );
+    // Lite and Brain take both copies, or none: a checkout's own schema without its catalog is
+    // not what the checks used, so the review gets the bundled pair too.
+    host.readContract = async () => [
+      present(schema, { title: "own" }),
+      { state: "missing", name: catalog },
+    ];
+    expect((await ask("lite", [pack])).reference.map(([name]) => name)).toEqual([
+      `bundled/${schema}`,
+      `bundled/${catalog}`,
+    ]);
+    // Desktop takes each file where it is.
+    host.readContract = async () => [
+      present("shared-flow.schema.json", { title: "own" }),
+      { state: "missing", name: "flow-catalog.v1.json" },
+    ];
+    expect(await names("desktop", [one])).toEqual([
+      "shared-flow.schema.json",
+      "bundled/flow-catalog.v1.json",
+    ]);
     // Any other failure to read stops it.
     host.readContract = async () => {
       throw new HostError("io", "disk on fire");

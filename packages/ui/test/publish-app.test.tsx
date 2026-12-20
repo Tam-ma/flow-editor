@@ -42,6 +42,12 @@ const until = (s: string) => waitFor(() => expect(state()).toBe(s), { timeout: 8
 const button = (name: string | RegExp) =>
   within(screen.getByTestId("publish")).getByRole("button", { name }) as HTMLButtonElement;
 const label = () => screen.getByTestId("publish-open").textContent;
+/** What is said before Details, which hold the exact words of the host. */
+const plain = (el: HTMLElement) => {
+  const copy = el.cloneNode(true) as HTMLElement;
+  for (const d of copy.querySelectorAll("details")) d.remove();
+  return copy.textContent ?? "";
+};
 
 async function dialog(host: MemoryHost, id = "sample.one") {
   await start(host);
@@ -162,7 +168,7 @@ describe("publishing a draft", () => {
     expect(button("Check and review it").disabled).toBe(true);
   });
 
-  it("needs a note, and every change saved", async () => {
+  it("needs a note, and saves the flow that is open before it is checked", async () => {
     const host = withDraft();
     await start(host);
     await open("sample.one");
@@ -170,9 +176,15 @@ describe("publishing a draft", () => {
     setTitle("Another");
     await waitFor(() => expect(saveButton().disabled).toBe(false));
     click("publish-open");
-    expect((await screen.findByTestId("publish-problems-sample.one")).textContent).toContain(
-      "not saved",
-    );
+    await write();
+    // What is checked is what is saved: the one button saves it first, and says so.
+    expect(screen.queryByTestId("publish-problems-sample.one")).toBe(null);
+    await waitFor(() => expect(button("Save and check it").disabled).toBe(false));
+    click("publish-check");
+    await until("confirm");
+    const saved = host.files.get(`${LOCAL}/1.0.1.json`)!;
+    expect(JSON.parse(saved).title).toBe("Another");
+    expect(host.publisher.request?.flows[0]?.text).toBe(saved);
     cleanup();
     await dialog(withDraft());
     await write(" ");
@@ -212,6 +224,87 @@ describe("publishing a draft", () => {
     await dialog(other);
     const also = await screen.findByTestId("publish-also-sample.common");
     expect(also).toHaveProperty("disabled", true);
+  });
+
+  it("does not start when the save fails, and says why in plain words", async () => {
+    const host = withDraft();
+    await start(host);
+    await open("sample.one");
+    await waitFor(() => expect(screen.getByLabelText("Title")).toHaveProperty("disabled", false));
+    setTitle("Another");
+    click("publish-open");
+    await write();
+    host.failNext.writeFlow = new Error("the disk is full");
+    await waitFor(() => expect(button("Save and check it").disabled).toBe(false));
+    click("publish-check");
+    const said = await screen.findByTestId("publish-unsaved");
+    expect(said.textContent).toContain("It was not saved, so nothing was checked");
+    expect(state()).toBe("draft");
+    expect(host.publisher.calls.some((c) => c.startsWith("start"))).toBe(false);
+    expect(button("Save and check it").disabled).toBe(false);
+  });
+
+  it("says each kind of failure in plain words, and the host's own under Details", async () => {
+    const host = withDraft();
+    const raw = "git push origin flow/local-sample.one-1.0.1: ! [rejected] (fetch first)";
+    host.publisher.before = [
+      { state: "failed", step: "push", message: raw, missing: [], report: null, log: [] },
+    ];
+    await dialog(host);
+    await write();
+    click("publish-check");
+    await until("failed");
+    const dialogEl = screen.getByTestId("publish");
+    expect(plain(dialogEl)).toContain("It could not be sent to GitHub.");
+    expect(plain(dialogEl)).not.toContain("git push");
+    expect(dialogEl.textContent).toContain(raw);
+  });
+
+  it("names a merged pull request without telling to fetch before Details", async () => {
+    const host = withDraft();
+    host.publisher.answer = {
+      pullRequests: {
+        nodes: [
+          {
+            number: 5,
+            url: "u",
+            state: "MERGED",
+            mergeCommit: { oid: "a" },
+            files: { nodes: [{ path: "local/sample.one/1.0.1.json" }] },
+          },
+        ],
+      },
+    };
+    await dialog(host);
+    const has = await screen.findByTestId("has-pull");
+    expect(plain(has)).toContain("It is published already.");
+    expect(plain(has).toLowerCase()).not.toContain("fetch");
+    expect(has.textContent?.toLowerCase()).toContain("fetch");
+  });
+
+  it("offers only to forget a record of an unfinished publish that is damaged", async () => {
+    const host = withDraft();
+    host.publisher.leaves = true;
+    await checked(host);
+    click("publish-yes");
+    await until("failed");
+    await screen.findByTestId("unfinished");
+    cleanup();
+    const next = withDraft();
+    next.publisher.left = host.publisher.left.map((p) => ({
+      ...p,
+      broken:
+        "what was noted of it on this computer is damaged, or from another version of the app",
+    }));
+    await start(next);
+    await waitFor(() => expect(label()).toBe("Finish publishing…"));
+    click("publish-open");
+    const left = await screen.findByTestId("unfinished");
+    expect(plain(left)).toContain("The record of a publish on this computer is damaged");
+    expect(within(left).queryByText("Finish it")).toBe(null);
+    expect(within(left).queryByText("Take it back")).toBe(null);
+    fireEvent.click(within(left).getByRole("button", { name: "Forget this record" }));
+    await waitFor(() => expect(next.publisher.calls).toContain("finish remove"));
   });
 
   it("shows why it failed: what is missing, and each problem under its file", async () => {
@@ -430,6 +523,34 @@ describe("the review", () => {
     expect(host.publisher.calls).toContain("review 1 claude");
   });
 
+  it("sees a change made after the review, also from another source, and leads to it there", async () => {
+    const host = withDraft();
+    host.publisher.found = { ...cleanReview(), findings: [must] };
+    await checked(host);
+    fireEvent.keyDown(screen.getByTestId("publish"), { key: "Escape" });
+    setTitle("Changed after the review");
+    // In another source, the publish is the same one.
+    click("source-lite");
+    await screen.findByTestId("part-quick-card");
+    click("publish-open");
+    expect((await screen.findByTestId("changed")).textContent).toContain("changed it after");
+    fireEvent.keyDown(screen.getByTestId("publish"), { key: "Escape" });
+    click("source-desktop");
+    await screen.findByTestId("flow-sample.one");
+    cleanup();
+    // The thing to fix is shown where it is, from any source.
+    const again = withDraft();
+    again.publisher.found = { ...cleanReview(), findings: [must] };
+    await checked(again);
+    fireEvent.keyDown(screen.getByTestId("publish"), { key: "Escape" });
+    click("source-lite");
+    await screen.findByTestId("part-quick-card");
+    click("publish-open");
+    click("publish-fix");
+    await waitFor(() => expect(screen.getByTestId("flow-id").textContent).toBe("sample.one"));
+    expect(screen.getByTestId("flow-version").textContent).toBe("v1.0.1");
+  });
+
   it("says when the agent follows instructions of the person's own", async () => {
     const host = withDraft();
     host.publisher.found = { ...cleanReview("codex"), personal: true };
@@ -559,18 +680,21 @@ describe("the note of what changed", () => {
     return host;
   };
 
+  const wait = (ms: number) => act(() => new Promise((r) => setTimeout(r, ms)));
+
   it("is the playbook's own changelog, and a change to either is a change to both, undone at once", async () => {
     const host = await opened();
+    const was = host.files.get(`${PACK}/1.1.1.json`);
     expect(box().value).toBe("Fold slowly");
     fireEvent.change(box(), { target: { value: "Fold slowly, then" } });
+    // Longer than a save would wait for, and still one edit.
+    await wait(600);
     fireEvent.change(box(), { target: { value: "Fold slowly, then fly" } });
+    await wait(600);
     expect(box().value).toBe("Fold slowly, then fly");
-    // It is in the flow, and saved, as the publish takes what is saved.
-    await waitFor(() => {
-      const saved = JSON.parse(host.files.get(`${PACK}/1.1.1.json`)!);
-      expect(saved.workflows[0].changelog).toBe("Fold slowly, then fly");
-    });
-    await waitFor(() => expect(screen.queryByText(/not saved/)).toBe(null));
+    // Nothing is written by itself: a change made to the file meanwhile by another editor stays.
+    expect(host.files.get(`${PACK}/1.1.1.json`)).toBe(was);
+    expect(saveButton().disabled).toBe(false);
     fireEvent.click(button("Cancel"));
     expect(changelog().value).toBe("Fold slowly, then fly");
     // One undo takes back the whole edit of the note.
@@ -579,6 +703,67 @@ describe("the note of what changed", () => {
     // And the box follows the flow.
     click("publish-open");
     await waitFor(() => expect(box().value).toBe("Fold slowly"));
+  });
+
+  it("is saved with the flow when the check starts, and what is checked is what was saved", async () => {
+    const host = await opened();
+    fireEvent.change(box(), { target: { value: "Fold slowly, then fly" } });
+    await waitFor(() => expect(button("Save and check it").disabled).toBe(false));
+    click("publish-check");
+    await until("confirm");
+    const saved = host.files.get(`${PACK}/1.1.1.json`)!;
+    expect(JSON.parse(saved).workflows[0].changelog).toBe("Fold slowly, then fly");
+    const [sent] = host.publisher.request?.flows ?? [];
+    expect(sent?.note).toBe("Fold slowly, then fly");
+    expect(sent?.text).toBe(saved);
+  });
+
+  it("is the changelog of the playbook it was read from, by which one, not by its words", async () => {
+    // quick-card 1.1.1 is published already, with a changelog of the same words as the one of
+    // paper-plane, which is what changed in this version.
+    const pack = JSON.parse(packText("pack-1.1.1.json"));
+    pack.workflows[1].version = "1.1.1";
+    pack.workflows[1].changelog = "Fold slowly";
+    const before = JSON.parse(packText("pack-1.1.0.json"));
+    before.workflows[1] = pack.workflows[1];
+    const files = {
+      [`${PACK}/1.1.1.json`]: JSON.stringify(pack, null, 2),
+      [`${PACK}/1.1.0.json`]: JSON.stringify(before, null, 2),
+    };
+    const host = seeded({ files });
+    await lite(host);
+    await openPart("quick-card");
+    await waitFor(() =>
+      expect(screen.getByTestId("publish-open")).toHaveProperty("disabled", false),
+    );
+    click("publish-open");
+    await screen.findByTestId("publish-note-sample-pack");
+    fireEvent.change(box(), { target: { value: "Fold slowly, and fast" } });
+    // A box of its own: what is typed stays there.
+    expect(box().value).toBe("Fold slowly, and fast");
+    fireEvent.click(button("Cancel"));
+    // The note is paper-plane's, so quick-card's changelog stays as it was.
+    expect(changelog().value).toBe("Fold slowly");
+    expect(saveButton().disabled).toBe(true);
+  });
+
+  it("is a box of its own when several playbooks changed", async () => {
+    const pack = JSON.parse(packText("pack-1.1.1.json"));
+    pack.workflows[1].version = "1.1.1";
+    pack.workflows[1].changelog = "Lay it flat";
+    const host = seeded({ files: { [`${PACK}/1.1.1.json`]: JSON.stringify(pack, null, 2) } });
+    await lite(host);
+    await openPart("paper-plane");
+    await waitFor(() =>
+      expect(screen.getByTestId("publish-open")).toHaveProperty("disabled", false),
+    );
+    click("publish-open");
+    await screen.findByTestId("publish-note-sample-pack");
+    expect(box().value).toContain("paper-plane: Fold slowly");
+    expect(box().value).toContain("quick-card: Lay it flat");
+    fireEvent.change(box(), { target: { value: "Both fold" } });
+    fireEvent.click(button("Cancel"));
+    expect(changelog().value).toBe("Fold slowly");
   });
 
   it("stays a box of its own where the flow has no changelog", async () => {

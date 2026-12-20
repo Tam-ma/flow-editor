@@ -175,7 +175,12 @@ describe("where a version is", () => {
     expect(staging(b, bad, run("completed", "success", undefined, 2)).where.at).toBe("active");
     // Another run of that commit says nothing about the record.
     expect(staging(b, bad, run("completed", "success", undefined, 9)).where.at).toBe("unknown");
-    expect(runToAsk([VERSION], b, of(done))).toBe(null);
+    // The run of the merge ended well, and a later deploy is the one that puts it there: only that
+    // deploy's run says whether the gateway has read it.
+    expect(runToAsk([VERSION], b, of(done))).toBe(LATER);
+    expect(staging(b, done).where.at).not.toBe("active");
+    expect(staging(b, done, run("completed", "failure", undefined, 2)).where.at).toBe("unknown");
+    expect(staging(b, done, run("completed", "success", undefined, 2)).where.at).toBe("active");
   });
 
   it("is being deployed until the run has ended, also while it waits for the gateway", () => {
