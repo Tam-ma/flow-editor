@@ -1,8 +1,10 @@
 //! Working against GitHub: the person's sign-in, and the app's own copy of the flows repository.
 //!
-//! - **Sign-in.** Either the GitHub CLI's (`gh`), used only once the person said yes in the app,
-//!   and then always through `gh` itself; or the app's own (device flow, `device`), whose token is
-//!   kept in the system's keychain (`secret`). The settings say which one, never the token.
+//! - **Sign-in.** Either the GitHub CLI's (`gh`), used only once the person said yes in the app
+//!   to the account shown, and then always through `gh` itself; or the app's own (device flow,
+//!   `device`), whose token is kept in the system's keychain (`secret`) and nowhere else: git gets
+//!   it from this same program, started as its credential helper, which reads the keychain and
+//!   writes the token to git's pipe. The settings say which sign-in, and the account's name.
 //! - **The copy** (`copy`) is in the app-data folder: cloned on the first start, fetched when the
 //!   page asks, and brought up to date when the person asks.
 //!
@@ -69,6 +71,34 @@ pub struct Status {
     pub place: String,
     /// Why the last call to GitHub failed, in plain words.
     pub problem: Option<String>,
+    /// The app's own sign-in under way, or how the last one ended; none when there was none since
+    /// the app started, or it was replaced.
+    pub sign_in: Option<SignInState>,
+}
+
+/// The app's own sign-in, as the page follows it: by its number, so that what a replaced one
+/// says is never taken for the current one's.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct SignInState {
+    pub attempt: u64,
+    #[serde(flatten)]
+    pub state: SignInStep,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(tag = "state", rename_all = "kebab-case")]
+pub enum SignInStep {
+    Waiting,
+    Done,
+    Failed { why: String },
+}
+
+/// What the page shows when the app's own sign-in starts.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct SignInStarted {
+    pub attempt: u64,
+    pub code: String,
+    pub url: String,
 }
 
 /// What is known between calls.
@@ -80,6 +110,7 @@ struct Known {
     reach: Option<Reach>,
     problem: Option<String>,
     copying: bool,
+    sign_in: Option<SignInState>,
 }
 
 /// The sign-in and the copy, for the commands. Tests give it a keychain and a `gh` of their own.
@@ -94,6 +125,8 @@ pub struct GitHub {
     /// each move it on; a sign-in that is no longer the current one saves nothing. Held while a
     /// sign-in is saved, so that none of those can come in between.
     attempt: Mutex<u64>,
+    /// The settings and app-data folders, when they are not the app's: the tests'.
+    dirs: Option<(PathBuf, PathBuf)>,
 }
 
 impl Default for GitHub {
@@ -102,9 +135,15 @@ impl Default for GitHub {
     }
 }
 
+/// The most a program asked here may write: a name, or a line.
+const ASK_MOST: u64 = 64 * 1024;
+
 /// Runs a program with fixed arguments and no shell, for at most `at_most`; what it wrote, when it
-/// ended well.
+/// ended well. What it writes is read while it runs, and it is stopped once it wrote more than
+/// [`ASK_MOST`].
 fn ask(program: &Path, args: &[&str], at_most: Duration) -> Option<String> {
+    use std::io::Read;
+    use std::sync::mpsc;
     let mut child = Command::new(program)
         .args(args)
         .env("GH_PROMPT_DISABLED", "1")
@@ -115,19 +154,36 @@ fn ask(program: &Path, args: &[&str], at_most: Duration) -> Option<String> {
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
+    let mut out = child.stdout.take()?;
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut bytes = vec![];
+        let _ = (&mut out).take(ASK_MOST + 1).read_to_end(&mut bytes);
+        let _ = tx.send(bytes);
+    });
     let start = Instant::now();
+    let left = || at_most.saturating_sub(start.elapsed());
+    let stop = |child: &mut std::process::Child| {
+        let _ = child.kill();
+        let _ = child.wait();
+    };
+    let bytes = match rx.recv_timeout(left()) {
+        Ok(b) if b.len() as u64 <= ASK_MOST => b,
+        _ => {
+            stop(&mut child);
+            return None;
+        }
+    };
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
-                let out = child.wait_with_output().ok()?;
                 return status
                     .success()
-                    .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned());
+                    .then(|| String::from_utf8_lossy(&bytes).trim().to_owned())
             }
-            Ok(None) if start.elapsed() < at_most => std::thread::sleep(Duration::from_millis(50)),
+            Ok(None) if !left().is_zero() => std::thread::sleep(Duration::from_millis(20)),
             _ => {
-                let _ = child.kill();
-                let _ = child.wait();
+                stop(&mut child);
                 return None;
             }
         }
@@ -149,6 +205,29 @@ impl GitHub {
             finder,
             gh: Mutex::default(),
             attempt: Mutex::new(0),
+            dirs: None,
+        }
+    }
+
+    /// For the tests of the app's commands: a keychain in memory, no `gh`, and folders of its own.
+    pub fn for_tests() -> GitHub {
+        let root = std::env::temp_dir().join(format!(
+            "flow-editor-github-commands-{}",
+            std::process::id()
+        ));
+        let mut g = GitHub::new(Box::<secret::Memory>::default(), Finder::default());
+        g.dirs = Some((root.join("config"), root.join("data")));
+        g
+    }
+
+    /// The folders the commands use: the tests', or those `app` gives.
+    pub fn dirs(
+        &self,
+        app: impl FnOnce() -> Result<(PathBuf, PathBuf), String>,
+    ) -> Result<(PathBuf, PathBuf), String> {
+        match &self.dirs {
+            Some(d) => Ok(d.clone()),
+            None => app(),
         }
     }
 
@@ -219,6 +298,7 @@ impl GitHub {
             reach: known.reach.unwrap_or(Reach::Online),
             place: copy.dir.to_string_lossy().into_owned(),
             problem: known.problem.clone(),
+            sign_in: known.sign_in.clone(),
         }
     }
 
@@ -235,25 +315,75 @@ impl GitHub {
     fn begin_attempt(&self) -> u64 {
         let mut now = self.attempt.lock().unwrap();
         *now += 1;
+        self.known.lock().unwrap().sign_in = Some(SignInState {
+            attempt: *now,
+            state: SignInStep::Waiting,
+        });
         *now
+    }
+
+    /// Notes how a sign-in ended, unless another took its place meanwhile.
+    fn ended(&self, attempt: u64, result: &Result<(), String>) {
+        let now = self.attempt.lock().unwrap();
+        if *now != attempt {
+            return;
+        }
+        self.known.lock().unwrap().sign_in = Some(SignInState {
+            attempt,
+            state: match result {
+                Ok(()) => SignInStep::Done,
+                Err(why) => SignInStep::Failed { why: why.clone() },
+            },
+        });
+    }
+
+    /// Ends the sign-in under way: what it says from now on is not heard.
+    fn end_attempts(&self, now: &mut u64) {
+        *now += 1;
+        self.known.lock().unwrap().sign_in = None;
+    }
+
+    /// Puts back the token there was before a change, or says it could not.
+    fn put_back(&self, old: Option<&Token>, why: String) -> String {
+        let back = match old {
+            Some(t) => self.keychain.set(t),
+            None => self.keychain.delete(),
+        };
+        match back {
+            Ok(()) => why,
+            Err(e) => format!("{why}; and the sign-in from before could not be put back: {e}"),
+        }
     }
 
     fn live(&self, attempt: u64) -> bool {
         *self.attempt.lock().unwrap() == attempt
     }
 
-    /// The person said yes to the `gh` sign-in: only now is GitHub asked whose it is. A sign-in
-    /// of the app's own, under way or done, ends, and its token is deleted.
-    pub fn sign_in_with_gh(&self, config: &Path) -> Result<(), String> {
+    /// The person said yes to the `gh` sign-in of the account they were shown, `offered`: only now
+    /// is GitHub asked whose it is. When `gh` is signed in as another account by now, nothing is
+    /// changed, and the new one is shown to be asked about again. A sign-in of the app's own,
+    /// under way or done, ends, and its token is deleted; if the settings cannot be written, it is
+    /// put back.
+    pub fn sign_in_with_gh(&self, config: &Path, offered: &str) -> Result<(), String> {
         let mut now = self.attempt.lock().unwrap();
-        *now += 1;
+        self.end_attempts(&mut now);
         let login = self
             .gh()
             .and_then(|gh| ask(&gh, &["api", "user", "--jq", ".login"], GH_AT_MOST))
             .and_then(|s| login_of(&s))
             .ok_or("nobody is signed in to the GitHub command-line tool on this computer, or GitHub cannot be reached")?;
+        if login != offered {
+            self.known.lock().unwrap().gh_offer = Some(Some(login.clone()));
+            return Err(format!(
+                "the GitHub command-line tool is signed in as {login} now, not {offered}: say again whether to use it"
+            ));
+        }
+        let old = self.keychain.get()?;
         self.forget_token()?;
-        settings::save_sign_in(config, Some((SignedIn::Gh, &login))).map_err(|e| e.to_string())
+        if let Err(e) = settings::save_sign_in(config, Some((SignedIn::Gh, &login))) {
+            return Err(self.put_back(old.as_ref(), e.to_string()));
+        }
+        Ok(())
     }
 
     /// The app's own sign-in, approved: the token goes to the keychain, and never anywhere else.
@@ -270,10 +400,10 @@ impl GitHub {
         if *now != attempt {
             return Err("another sign-in, or a sign-out, took its place".into());
         }
+        let old = self.keychain.get()?;
         self.keychain.set(&token)?;
         if let Err(e) = settings::save_sign_in(config, Some((SignedIn::App, &login))) {
-            let _ = self.keychain.delete();
-            return Err(e.to_string());
+            return Err(self.put_back(old.as_ref(), e.to_string()));
         }
         drop(now);
         Ok(())
@@ -284,26 +414,29 @@ impl GitHub {
     /// for that sign-in is the person's.
     pub fn sign_out(&self, config: &Path) -> Result<(), String> {
         let mut now = self.attempt.lock().unwrap();
-        *now += 1;
+        self.end_attempts(&mut now);
+        let old = self.keychain.get()?;
         self.forget_token()?;
-        settings::save_sign_in(config, None).map_err(|e| e.to_string())
+        if let Err(e) = settings::save_sign_in(config, None) {
+            return Err(self.put_back(old.as_ref(), e.to_string()));
+        }
+        Ok(())
     }
 
     /// Makes the copy when there is none, or asks GitHub for its changes. The copy stays readable
     /// whatever happens; a failure is kept for the page to say.
     pub fn check(&self, config: &Path, data: &Path) -> Result<(), String> {
         let via = settings::sign_in(&settings::load(config).unwrap_or_default()).map(|(v, _)| v);
-        let token =
-            match via {
-                Some(SignedIn::Gh) => None,
-                Some(SignedIn::App) => Some(self.keychain.get()?.ok_or(
+        let auth = match via {
+            Some(SignedIn::Gh) => Auth::Gh,
+            Some(SignedIn::App) => {
+                // The helper reads it itself; here it is only looked for.
+                self.keychain.get()?.ok_or(
                     "the sign-in is not in the keychain any more: sign in again".to_owned(),
-                )?),
-                None => return Err("sign in to GitHub first".into()),
-            };
-        let auth = match &token {
-            Some(t) => Auth::Token(t),
-            None => Auth::Gh,
+                )?;
+                Auth::App
+            }
+            None => return Err("sign in to GitHub first".into()),
         };
         let copy = self.copy(data);
         let made = copy.exists();
@@ -342,6 +475,11 @@ impl GitHub {
     }
 }
 
+/// Runs as git's credential helper for the flows repository (see `copy::HELPER_ARG`).
+pub fn helper(op: Option<&str>) -> i32 {
+    copy::run_helper(op, &url())
+}
+
 /// The copy's folder in the app-data folder.
 pub fn copy_dir(data: &Path) -> PathBuf {
     data.join("flows")
@@ -351,25 +489,38 @@ fn url() -> String {
     format!("https://github.com/{}.git", repository())
 }
 
-/// A sign-in under way: the page is given the code, and a thread asks GitHub until it ends, is
-/// replaced, or the person signs out.
-pub fn start_sign_in(
-    github: Arc<GitHub>,
-    config: PathBuf,
-    on_end: impl FnOnce(Result<(), String>) + Send + 'static,
-) -> Result<device::Shown, String> {
+/// A sign-in under way: the page is given the code and the sign-in's number, and a thread asks
+/// GitHub until it ends, is replaced, or the person signs out. How it ends is in the status, under
+/// its number.
+pub fn start_sign_in(github: Arc<GitHub>, config: PathBuf) -> Result<SignInStarted, String> {
     let id = device::client_id().ok_or_else(|| {
         "this build has no GitHub app to sign in with: use the GitHub command-line tool".to_owned()
     })?;
     let attempt = github.begin_attempt();
-    let started = device::start(id)?;
-    let shown = started.shown.clone();
+    let started = device::start(id);
+    // A code that comes after another sign-in began is not shown.
+    if !github.live(attempt) {
+        return Err("another sign-in, or a sign-out, took its place".into());
+    }
+    let started = match started {
+        Ok(s) => s,
+        Err(why) => {
+            github.ended(attempt, &Err(why.clone()));
+            return Err(why);
+        }
+    };
+    let shown = SignInStarted {
+        attempt,
+        code: started.shown.code.clone(),
+        url: started.shown.url.clone(),
+    };
     std::thread::spawn(move || {
         let approved = device::wait_for(
             started.interval,
             started.expires_in,
             &mut || device::poll(id, &started),
             &mut std::thread::sleep,
+            &Instant::now,
             &|| github.live(attempt),
         );
         let result = approved.and_then(|token| {
@@ -380,7 +531,7 @@ pub fn start_sign_in(
             )?;
             github.signed_in_with_app(&config, attempt, token, login)
         });
-        on_end(result);
+        github.ended(attempt, &result);
     });
     Ok(shown)
 }
@@ -516,7 +667,7 @@ mod tests {
             "GitHub was asked: {calls}"
         );
 
-        g.sign_in_with_gh(&config).unwrap();
+        g.sign_in_with_gh(&config, "sample-owner").unwrap();
         let calls = std::fs::read_to_string(&log).unwrap();
         assert!(calls.ends_with("api user --jq .login\n"), "{calls}");
         assert_eq!(
@@ -530,13 +681,63 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn a_yes_holds_only_for_the_account_shown() {
+        use std::os::unix::fs::PermissionsExt;
+        let (config, data) = dirs("gh-other");
+        let (g, _) = fake_gh(config.parent().unwrap());
+        // gh's settings say sample-a; GitHub says sample-b is signed in now.
+        let gh = config.parent().unwrap().join("gh");
+        std::fs::write(
+            &gh,
+            "#!/bin/sh\ncase \"$1\" in config) echo sample-a;; *) echo sample-b;; esac\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(
+            g.status(&config, &data).gh_login.as_deref(),
+            Some("sample-a")
+        );
+        let e = g.sign_in_with_gh(&config, "sample-a").unwrap_err();
+        assert!(e.contains("sample-b"), "{e}");
+        let s = g.status(&config, &data);
+        assert_eq!(s.account, None);
+        assert_eq!(
+            s.gh_login.as_deref(),
+            Some("sample-b"),
+            "the new one is shown"
+        );
+        g.sign_in_with_gh(&config, "sample-b").unwrap();
+        assert_eq!(g.status(&config, &data).account.unwrap().login, "sample-b");
+    }
+
+    #[test]
+    fn what_a_replaced_sign_in_says_is_not_heard() {
+        let (config, data) = dirs("replaced");
+        let g = nobody();
+        let first = g.begin_attempt();
+        let second = g.begin_attempt();
+        g.ended(first, &Err("sample-old".into()));
+        assert_eq!(
+            g.status(&config, &data).sign_in,
+            Some(SignInState {
+                attempt: second,
+                state: SignInStep::Waiting
+            })
+        );
+        g.sign_out(&config).unwrap();
+        g.ended(second, &Ok(()));
+        assert_eq!(g.status(&config, &data).sign_in, None);
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn the_gh_sign_in_deletes_the_app_token_it_replaces() {
         let (config, _) = dirs("gh-replaces");
         let (g, _) = fake_gh(config.parent().unwrap());
         let a = g.begin_attempt();
         g.signed_in_with_app(&config, a, token("sample-secret"), "sample-owner".into())
             .unwrap();
-        g.sign_in_with_gh(&config).unwrap();
+        g.sign_in_with_gh(&config, "sample-owner").unwrap();
         assert!(g.keychain.get().unwrap().is_none());
     }
 
@@ -642,6 +843,78 @@ mod tests {
         );
     }
 
+    /// Settings that can be read and not written: the file written aside is a folder.
+    fn unwritable(config: &Path) {
+        std::fs::create_dir_all(config.join("settings.json.next")).unwrap();
+    }
+
+    fn writable(config: &Path) {
+        std::fs::remove_dir(config.join("settings.json.next")).unwrap();
+    }
+
+    #[test]
+    fn a_switch_of_account_that_fails_keeps_the_old_sign_in() {
+        let (config, data) = dirs("switch");
+        let g = nobody();
+        let a = g.begin_attempt();
+        g.signed_in_with_app(&config, a, token("sample-a"), "sample-a".into())
+            .unwrap();
+        unwritable(&config);
+        let b = g.begin_attempt();
+        assert!(g
+            .signed_in_with_app(&config, b, token("sample-b"), "sample-b".into())
+            .is_err());
+        assert_eq!(g.keychain.get().unwrap().unwrap().reveal(), "sample-a");
+        assert_eq!(g.status(&config, &data).account.unwrap().login, "sample-a");
+        writable(&config);
+    }
+
+    #[test]
+    fn a_sign_out_that_fails_keeps_the_sign_in() {
+        let (config, data) = dirs("out-fails");
+        let g = nobody();
+        let a = g.begin_attempt();
+        g.signed_in_with_app(&config, a, token("sample-a"), "sample-a".into())
+            .unwrap();
+        unwritable(&config);
+        assert!(g.sign_out(&config).is_err());
+        assert_eq!(g.keychain.get().unwrap().unwrap().reveal(), "sample-a");
+        assert_eq!(g.status(&config, &data).account.unwrap().login, "sample-a");
+        writable(&config);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_switch_to_gh_that_fails_keeps_the_app_sign_in() {
+        let (config, data) = dirs("gh-fails");
+        let (g, _) = fake_gh(config.parent().unwrap());
+        let a = g.begin_attempt();
+        g.signed_in_with_app(&config, a, token("sample-a"), "sample-a".into())
+            .unwrap();
+        unwritable(&config);
+        assert!(g.sign_in_with_gh(&config, "sample-owner").is_err());
+        assert_eq!(g.keychain.get().unwrap().unwrap().reveal(), "sample-a");
+        assert_eq!(g.status(&config, &data).account.unwrap().via, SignedIn::App);
+        writable(&config);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_that_writes_too_much_is_stopped_at_once() {
+        use std::os::unix::fs::PermissionsExt;
+        let (config, _) = dirs("loud");
+        let loud = config.parent().unwrap().join("loud");
+        std::fs::write(&loud, "#!/bin/sh\nhead -c 4000000 /dev/zero\nsleep 30\n").unwrap();
+        std::fs::set_permissions(&loud, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let start = Instant::now();
+        assert_eq!(ask(&loud, &[], Duration::from_secs(20)), None);
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            start.elapsed()
+        );
+    }
+
     #[test]
     fn nothing_is_fetched_while_signed_out() {
         let (config, data) = dirs("out");
@@ -668,6 +941,12 @@ mod tests {
             reach: Reach::NoAccess,
             place: "/x/flows".into(),
             problem: None,
+            sign_in: Some(SignInState {
+                attempt: 2,
+                state: SignInStep::Failed {
+                    why: "sample".into(),
+                },
+            }),
         };
         assert_eq!(
             serde_json::to_value(&s).unwrap(),
@@ -675,7 +954,8 @@ mod tests {
                 "account": { "login": "sample-owner", "via": "gh" },
                 "ghLogin": null, "appSignIn": false, "repository": "sample-org/flows",
                 "copy": { "state": "ready", "behind": 3, "revision": "5f3a9c2" },
-                "reach": "no-access", "place": "/x/flows", "problem": null
+                "reach": "no-access", "place": "/x/flows", "problem": null,
+                "signIn": { "attempt": 2, "state": "failed", "why": "sample" }
             })
         );
     }

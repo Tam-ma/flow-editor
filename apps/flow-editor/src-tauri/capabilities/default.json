@@ -30,6 +30,12 @@
     "allow-run-stop",
     "allow-run-reserve",
     "allow-pick-runner",
-    "allow-forget-runner"
+    "allow-forget-runner",
+    "allow-github-status",
+    "allow-github-sign-in-with-gh",
+    "allow-github-start-sign-in",
+    "allow-github-sign-out",
+    "allow-github-check",
+    "allow-github-update"
   ]
 }

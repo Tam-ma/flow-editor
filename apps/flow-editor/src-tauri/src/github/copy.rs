@@ -5,16 +5,16 @@
 //! a cap on what it writes, `LC_ALL=C`, and none of the computer's or the person's git settings (no
 //! `url.insteadOf`, no tracing, no helper of theirs). It always talks to the address the app gives
 //! it, never to what the copy's `origin` says. It signs in through `gh`, or with the token of the
-//! app's own sign-in; either is given to git for that one address alone. The token is in a file
-//! only this user can read, in the private folder of that one git, deleted when it ends: never an
-//! argument or the environment.
+//! app's own sign-in; either is given to git for that one address alone. For the app's own, git's
+//! credential helper is this same program, started with [`HELPER_ARG`]: it reads the token from
+//! the keychain itself and writes it to git on its stdout. The token is never in a file, an
+//! argument or an environment.
 
-use super::secret::Token;
+use super::secret::{Keychain, System};
 use crate::publish::shell::{End, Shell, Stop, LONG, SHORT};
 use crate::publish::tools::{Finder, Need};
 use serde::Serialize;
 use std::fs;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -29,11 +29,11 @@ pub enum Reach {
 }
 
 /// How git signs in to GitHub.
-pub enum Auth<'a> {
+pub enum Auth {
     /// The GitHub CLI's own sign-in, through its credential helper.
     Gh,
-    /// The app's own sign-in.
-    Token(&'a Token),
+    /// The app's own sign-in, which the helper reads from the keychain.
+    App,
     /// None: a repository on this computer, as in tests.
     None,
 }
@@ -91,13 +91,13 @@ pub fn reach_of(said: &str) -> Reach {
     }
 }
 
-/// Held while the copy is made, fetched or brought up to date: a file next to it, made only when
-/// there is none. Another attempt, in this app or another, does not wait: it is told the copy is
-/// busy. A lock left by a crash is taken over after a while.
-struct Lock(PathBuf);
+/// Held while the copy is made, fetched or brought up to date: an exclusive lock of the system
+/// on a file next to it, which ends with the process that holds it, even when it crashes. Another
+/// attempt, in this app or another, does not wait: it is told the copy is busy.
+struct Lock(#[allow(dead_code)] fs::File);
 
-/// How old a lock may be before it is taken to be left by a crash.
-const STALE: Duration = Duration::from_secs(30 * 60);
+/// The beginning of the name of a folder a clone is made in, next to the copy.
+const STAGING: &str = ".flows-partial-";
 
 impl Lock {
     fn take(dir: &Path) -> Result<Lock, Failed> {
@@ -109,36 +109,30 @@ impl Lock {
             "{}.lock",
             dir.file_name().unwrap_or_default().to_string_lossy()
         ));
-        for _ in 0..2 {
-            match fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&path)
-            {
-                Ok(_) => return Ok(Lock(path)),
-                Err(e) if e.kind() == ErrorKind::AlreadyExists => {
-                    let old = fs::metadata(&path)
-                        .and_then(|m| m.modified())
-                        .ok()
-                        .and_then(|t| t.elapsed().ok())
-                        .is_some_and(|age| age > STALE);
-                    if !old {
-                        break;
-                    }
-                    let _ = fs::remove_file(&path);
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&path)
+            .map_err(|e| Failed::here(e.to_string()))?;
+        match file.try_lock() {
+            Ok(()) => {}
+            Err(fs::TryLockError::WouldBlock) => {
+                return Err(Failed::here(
+                    "the flows on this computer are being updated already: try again in a moment",
+                ))
+            }
+            Err(fs::TryLockError::Error(e)) => return Err(Failed::here(e.to_string())),
+        }
+        // Whoever made these holds no lock any more: it ended before it was done.
+        if let Ok(entries) = fs::read_dir(parent) {
+            for e in entries.flatten() {
+                if e.file_name().to_string_lossy().starts_with(STAGING) {
+                    let _ = fs::remove_dir_all(e.path());
                 }
-                Err(e) => return Err(Failed::here(e.to_string())),
             }
         }
-        Err(Failed::here(
-            "the flows on this computer are being updated already: try again in a moment",
-        ))
-    }
-}
-
-impl Drop for Lock {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
+        Ok(Lock(file))
     }
 }
 
@@ -224,13 +218,9 @@ impl Copy {
                 "!'{}' auth git-credential",
                 quote(&shell.tools.get(Need::Gh).program)
             )),
-            Auth::Token(token) => {
-                let file = shell.files.dir.join("sign-in");
-                write_private(&file, token.reveal()).map_err(|e| Failed::here(e.to_string()))?;
-                Some(format!(
-                    "!f() {{ test \"$1\" = get || exit 0; echo username=x-access-token; printf 'password='; cat '{}'; echo; }}; f",
-                    quote(&file)
-                ))
+            Auth::App => {
+                let me = std::env::current_exe().map_err(|e| Failed::here(e.to_string()))?;
+                Some(format!("!'{}' {HELPER_ARG}", quote(&me)))
             }
             Auth::None => None,
         };
@@ -266,7 +256,7 @@ impl Copy {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
-        let partial = parent.join(format!(".flows-partial-{}-{nanos:x}", std::process::id()));
+        let partial = parent.join(format!("{STAGING}{}-{nanos:x}", std::process::id()));
         let target = partial.to_string_lossy().into_owned();
         let cloned = self.git(
             parent,
@@ -397,14 +387,48 @@ fn ended(e: End) -> Failed {
     }
 }
 
-/// A file only this user can read.
-fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
-    use std::io::Write;
-    let mut o = fs::OpenOptions::new();
-    o.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
-    o.open(path)?.write_all(text.as_bytes())
+/// The argument that starts this program as git's credential helper, not as the app.
+pub const HELPER_ARG: &str = "--flow-editor-git-credential";
+
+/// The helper's answer to what git asks (`get`, with `protocol`, `host` and `path` on its
+/// stdin): the token, only for the flows repository on GitHub over https; nothing otherwise.
+pub fn helper_answer(asked: &str, url: &str, token: Option<&str>) -> Option<String> {
+    let mut said = std::collections::HashMap::new();
+    for line in asked.lines() {
+        if let Some((k, v)) = line.split_once('=') {
+            said.insert(k, v);
+        }
+    }
+    let path = url.strip_prefix("https://github.com/")?;
+    let fits = said.get("protocol") == Some(&"https")
+        && said.get("host") == Some(&"github.com")
+        && said
+            .get("path")
+            .is_some_and(|p| p.eq_ignore_ascii_case(path));
+    let token = token.filter(|t| !t.contains('\n'))?;
+    fits.then(|| format!("username=x-access-token\npassword={token}\n"))
+}
+
+/// Runs as git's credential helper: answers `get` from the keychain, and nothing else. What it is
+/// asked is on stdin; it writes the token only to git, on stdout.
+pub fn run_helper(op: Option<&str>, url: &str) -> i32 {
+    use std::io::{Read, Write};
+    if op != Some("get") {
+        return 0;
+    }
+    let mut asked = String::new();
+    if std::io::stdin()
+        .take(64 * 1024)
+        .read_to_string(&mut asked)
+        .is_err()
+    {
+        return 1;
+    }
+    let token = System.get().ok().flatten();
+    match helper_answer(&asked, url, token.as_ref().map(|t| t.reveal())) {
+        Some(answer) => i32::from(std::io::stdout().write_all(answer.as_bytes()).is_err()),
+        None => 0,
+    }
 }
 
 #[cfg(test)]
@@ -496,7 +520,7 @@ mod tests {
     }
 
     #[test]
-    fn a_clone_that_fails_leaves_no_copy() {
+    fn a_clone_that_fails_leaves_no_copy_and_nothing_aside() {
         let copy = Copy::new(
             temp("app").join("flows"),
             temp("none")
@@ -506,7 +530,24 @@ mod tests {
         );
         assert!(copy.clone_from(&Auth::None).is_err());
         assert!(!copy.exists());
-        assert!(!copy.dir.with_file_name("flows.partial").exists());
+        let left: Vec<_> = fs::read_dir(copy.dir.parent().unwrap())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n != "flows.lock")
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
+    }
+
+    #[test]
+    fn a_lock_left_by_a_process_that_ended_is_taken_at_once() {
+        let (origin, _) = origin();
+        let dir = temp("app").join("flows");
+        fs::write(dir.with_file_name("flows.lock"), "").unwrap();
+        fs::create_dir_all(dir.with_file_name(".flows-partial-1-0")).unwrap();
+        let copy = Copy::new(dir, origin.to_string_lossy().into_owned());
+        copy.clone_from(&Auth::None).unwrap();
+        assert!(copy.exists());
+        assert!(!copy.dir.with_file_name(".flows-partial-1-0").exists());
     }
 
     #[test]
@@ -653,8 +694,35 @@ mod tests {
         let left: Vec<_> = fs::read_dir(dir.parent().unwrap())
             .unwrap()
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n != "flows.lock")
             .collect();
         assert_eq!(left, ["flows"], "{left:?}");
+    }
+
+    #[test]
+    fn the_helper_gives_the_token_to_the_flows_repository_alone() {
+        let url = "https://github.com/sample-org/flows.git";
+        let ask = |rest: &str| format!("protocol=https\nhost=github.com\n{rest}\n");
+        assert_eq!(
+            helper_answer(&ask("path=sample-org/flows.git"), url, Some("sample-token")).as_deref(),
+            Some("username=x-access-token\npassword=sample-token\n")
+        );
+        for other in [
+            ask("path=sample-org/other.git"),
+            ask(""),
+            "protocol=http\nhost=github.com\npath=sample-org/flows.git\n".into(),
+            "protocol=https\nhost=example.invalid\npath=sample-org/flows.git\n".into(),
+        ] {
+            assert_eq!(
+                helper_answer(&other, url, Some("sample-token")),
+                None,
+                "{other}"
+            );
+        }
+        assert_eq!(
+            helper_answer(&ask("path=sample-org/flows.git"), url, None),
+            None
+        );
     }
 
     #[test]

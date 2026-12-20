@@ -7,7 +7,7 @@
 use super::secret::Token;
 use serde::Serialize;
 use serde_json::Value;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The scopes the token needs: the private flows repository, and pull requests in it.
 const SCOPE: &str = "repo";
@@ -155,29 +155,37 @@ pub fn next_interval(now: Duration, said: Option<Duration>) -> Duration {
 }
 
 /// Asks until the code is approved, it expires, the sign-in ends, or it is no longer `live` (a
-/// new sign-in or a sign-out came). The clock is the time slept, so a test can give its own.
+/// new sign-in or a sign-out came). The deadline is on `now`'s clock, which counts the time the
+/// requests take too; a test gives a clock of its own.
 pub fn wait_for(
     interval: Duration,
     expires_in: Duration,
     poll: &mut dyn FnMut() -> Poll,
     sleep: &mut dyn FnMut(Duration),
+    now: &dyn Fn() -> Instant,
     live: &dyn Fn() -> bool,
 ) -> Result<Token, String> {
-    let (mut every, mut waited) = (interval, Duration::ZERO);
+    let deadline = now() + expires_in;
+    let expired = || Err("the code expired: sign in again".to_owned());
+    let mut every = interval;
     loop {
+        if now() + every >= deadline {
+            return expired();
+        }
         sleep(every);
-        waited += every;
         if !live() {
             return Err("another sign-in, or a sign-out, took its place".into());
         }
-        if waited > expires_in {
-            return Err("the code expired: sign in again".into());
+        let answer = poll();
+        if !live() {
+            return Err("another sign-in, or a sign-out, took its place".into());
         }
-        match poll() {
+        match answer {
+            Poll::Done(token) if now() < deadline => return Ok(token),
+            Poll::Done(_) => return expired(),
             Poll::Wait => {}
             Poll::SlowDown(said) => every = next_interval(every, said),
             Poll::Ended(why) => return Err(why),
-            Poll::Done(token) => return Ok(token),
         }
     }
 }
@@ -262,6 +270,7 @@ mod tests {
             secs(900),
             &mut || answers.next().unwrap(),
             &mut |d| slept.push(d.as_secs()),
+            &Instant::now,
             &|| true,
         )
         .unwrap();
@@ -276,6 +285,7 @@ mod tests {
             Duration::from_secs(900),
             &mut || Poll::Done(Token::new("sample".into()).unwrap()),
             &mut |_| {},
+            &Instant::now,
             &|| false,
         )
         .unwrap_err();
@@ -283,12 +293,42 @@ mod tests {
     }
 
     #[test]
-    fn a_code_expires_on_the_given_clock() {
+    fn a_code_expires_counting_the_time_requests_take() {
+        use std::cell::Cell;
+        let start = Instant::now();
+        let clock = Cell::new(start);
+        let calls = Cell::new(0);
         let e = wait_for(
-            Duration::from_secs(5),
-            Duration::from_secs(12),
-            &mut || Poll::Wait,
-            &mut |_| {},
+            Duration::from_millis(1),
+            Duration::from_millis(25),
+            &mut || {
+                // Each request takes 30 ms.
+                calls.set(calls.get() + 1);
+                clock.set(clock.get() + Duration::from_millis(30));
+                Poll::Wait
+            },
+            &mut |d| clock.set(clock.get() + d),
+            &|| clock.get(),
+            &|| true,
+        )
+        .unwrap_err();
+        assert!(e.contains("expired"), "{e}");
+        assert_eq!(calls.get(), 1);
+    }
+
+    #[test]
+    fn a_token_that_comes_after_the_deadline_is_not_taken() {
+        use std::cell::Cell;
+        let clock = Cell::new(Instant::now());
+        let e = wait_for(
+            Duration::from_millis(1),
+            Duration::from_millis(25),
+            &mut || {
+                clock.set(clock.get() + Duration::from_millis(30));
+                Poll::Done(Token::new("sample".into()).unwrap())
+            },
+            &mut |d| clock.set(clock.get() + d),
+            &|| clock.get(),
             &|| true,
         )
         .unwrap_err();
