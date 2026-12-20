@@ -10,7 +10,7 @@ export const LITE_CATALOG_PATH = "schemas/flows/v1/lite-catalog.json";
 export const LITE_PACKS_PATH = "crates/tamma-brain-core/packs";
 
 /** The tamma-brain commit the pinned copies under contract/ come from (tamma-brain main after PR #50 merged). */
-export const PINNED_COMMIT = "233f0dac47ef5a89dfb36f9181ae3607e212bf6c";
+export const PINNED_COMMIT = "232bfe42c77b5fae74ea2070e6e8b1d53b3a91d1";
 
 /** One bound from the catalog's `floors[]`. */
 export interface LiteFloorEntry {

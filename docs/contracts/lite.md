@@ -6,13 +6,15 @@ From the tamma-brain orchestrator, 2026-12-20. Its PRs, in order:
 - **P2, versioning:** https://github.com/Tam-ma/tamma-brain/pull/49, merged as `f6c1de1`.
 - **P3, gateway and engine requirements:** https://github.com/Tam-ma/tamma-brain/pull/50, merged
   as `233f0da`.
-- **P4, offline workerd runner:** https://github.com/Tam-ma/tamma-brain/pull/51, merged. The editor
-  is tested with `232bfe4`, and was also tried with `5d3fdaf`
-  (https://github.com/Tam-ma/tamma-brain/pull/58, open: `--packs`, gateway 0.3.0).
+- **P4, offline workerd runner:** https://github.com/Tam-ma/tamma-brain/pull/51, merged as
+  `6388e1f`. The editor's runs are tested with `232bfe4`, and were also tried with `5d3fdaf`
+  (https://github.com/Tam-ma/tamma-brain/pull/58, open: `run --packs`, gateway 0.3.0).
+- **Checks on a plain folder of packs:** https://github.com/Tam-ma/tamma-brain/pull/55, merged as
+  `232bfe4`.
 
 tamma-brain's own description is `docs/FLOWS.md`. The editor's pinned schema and catalog come
-from `233f0da`, and that commit's binary gave the answers in the agreement fixtures (see
-`packages/source-lite/contract/README.md`).
+from `232bfe4`, and that commit's binary gave the answers in the agreement fixtures (see
+`packages/source-lite/contract/README.md`). Neither file has changed since P3.
 
 This repository is public and holds no real playbook. This file describes the format; its
 examples use `sample-pack`, which was written for the tests.
@@ -22,9 +24,10 @@ examples use `sample-pack`, which was written for the tests.
 - **Schema:** `schemas/flows/v1/lite-pack.schema.json` (draft-07, generated with schemars). The
   staleness check is `cargo run -p tamma-brain-flows -- export --check`.
 - **Catalog:** `schemas/flows/v1/lite-catalog.json`.
-- **Definitions:** one file per published version,
-  `crates/tamma-brain-core/packs/<pack_id>/pack-<version>.json` (a pack's first version may be
-  `pack.json`). A published file is never edited or removed.
+- **Definitions:** one file per published version, never edited or removed. In the flows
+  repository, `<folder>/<pack_id>/<version>.json` (see [A plain folder](#a-plain-folder-of-packs-merged)).
+  In tamma-brain's own folder, `crates/tamma-brain-core/packs/<pack_id>/pack-<version>.json` (a
+  pack's first version may be `pack.json`).
 - **Bundles:** `deploy/lite/r2/packs/<pack_id>/<version>/bundle.json`, the record of what shipped
   from this repository. `validate` reports `bundle-source` for a source pack that differs from
   its bundle, and `versions` reports `bundle-mutated` and `bundle-removed`. Both go away with the
@@ -146,6 +149,32 @@ A playbook version declares the oldest engine and gateway that can run it:
   (`release-unexpected`).
 - `tamma-brain-flows release [--check]` writes or checks this build's.
 
+## A plain folder of packs (merged)
+
+`tamma-brain-flows` checks packs outside tamma-brain, with no checkout of it: the schema, the
+engine's features and the gateway releases are built into the program.
+
+```sh
+tamma-brain-flows validate --packs <flows>/lite [--json]
+tamma-brain-flows versions --packs <flows>/lite --base <rev> [--first] [--json]
+tamma-brain-flows rollback --packs <flows>/lite --pack <id> --to <version> --note <text> [--write]
+```
+
+- **Layout:** `<folder>/<pack_id>/<version>.json`. `validate` reports a pack that is elsewhere with
+  the code `path`; `versions` and `rollback` fail on one.
+- **Nothing else in a pack's folder**, not even `.DS_Store`, and no link anywhere in it. Nor may a
+  `.json` file be beside the packs' folders, or the folder itself be a link. Each of these stops the
+  command at once: exit code 1, a message, and no JSON. Other files and hidden folders beside the
+  packs' folders are ignored.
+  - A later tamma-brain skips the files that Finder and Explorer make by themselves: `.DS_Store`,
+    `._*`, `Thumbs.db` and `desktop.ini`, in any case. The editor does not report those. A folder of
+    such a name is still out of place.
+- **`--base`** is a revision of the repository the folder is in. When it has no packs in that folder,
+  `versions` fails, because a renamed folder would lose its history. `--first` is for the first
+  packs, and fails when the base has some.
+- **`--packs` goes with neither `--root` nor file names** (exit code 2).
+- In the JSON, files are named from the folder (`sample-pack/1.0.0.json`).
+
 ## Run events (for the runner work)
 
 - `schemas/v1/run_events_response.json` now lists optional `flow_id`, `flow_version` and
@@ -256,14 +285,15 @@ types are new, and `pack_version` is on `run.started`, not on every line.
 - Lite never refers to Desktop shared flows. Its only flow references are
   `spawn[].workflow_id` (and its version range), within one pack.
 - **Before a PR:** run these in order:
-  1. `cargo run -p tamma-brain-flows -- validate`;
-  2. `… -- versions --base origin/main`;
-  3. `cargo test -p tamma-brain-flows`.
+  1. `tamma-brain-flows validate --packs <flows>/lite`;
+  2. `tamma-brain-flows versions --packs <flows>/lite --base origin/main`.
+
+  For packs in tamma-brain's own folder: the same without `--packs`, and
+  `cargo test -p tamma-brain-flows`.
 - **Publish** is a pull request in Tamma's internal flows repository with the new version of the
   pack. Merging it ships the pack; there is no other step. The newest version is always the active
   one, and a rollback is a new version with the old content.
-- tamma-brain will run `validate` and `versions` on a plain folder of packs, so that they can check
-  that repository. The editor runs them in one place, `packages/cli/src/tamma.ts`.
+- The editor runs tamma-brain's commands in one place, `packages/cli/src/tamma.ts`.
 
 ## What the Lite adapter maps (`packages/source-lite`)
 
@@ -307,9 +337,13 @@ types are new, and `pack_version` is on `run.started`, not on every line.
   does: `mutated`, `duplicate`, `workflow-version-reused`, `not-semver`, and the rules for new
   versions. It compares documents as the Rust does (1 is not 1.0, and whole numbers keep 64 bits).
   Without published packs, it checks each version against the earlier ones it was given.
+- **Place:** a pack in the flows checkout that is not at `<pack_id>/<version>.json` is
+  `path-mismatch`, tamma-brain's `path`. A pack in tamma-brain's own folder, or in a file of its
+  own, is held to no place. `readPackFolder` lists a folder's packs and whatever must not be there.
 - **Authority:** `flow-editor validate --source lite --checkout <tamma-brain>` also runs
   `validate`, `versions --base` and `release --check` from that checkout and reports their findings
-  next to the editor's own. A manifest that is not this build's is `release-stale`, the editor's
+  next to the editor's own. For packs in a flows checkout it runs the first two with `--packs`, and
+  the third, which is about tamma-brain's own build, not at all. A manifest that is not this build's is `release-stale`, the editor's
   code for a failed `release --check`. tamma-brain is the authority for bundles, removed packs (`removed`), changed
   release manifests (`release-*`) and rollback; the editor does not check them.
 - **Which releases count:** with `--checkout`, the manifests at the base revision and the build

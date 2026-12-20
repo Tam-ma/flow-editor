@@ -76,7 +76,7 @@ export const originOf = (file: string) => `${PACKS}/sample-pack/${file}`;
 export const manifest = (gateway: string) => `deploy/lite/releases/${gateway}.json`;
 
 /** A git repository with `files` committed, on its branch and as `origin/main`. */
-function repo(files: Record<string, string>): string {
+export function repo(files: Record<string, string>): string {
   const root = mkdtempSync(join(tmpdir(), "fe-tb-"));
   put(root, files);
   const git = (...args: string[]) => {

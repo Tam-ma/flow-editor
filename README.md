@@ -47,7 +47,7 @@ pnpm test          # vitest
 pnpm typecheck     # tsc
 pnpm lint          # biome
 pnpm validate <file-or-folder>   # check definitions from the command line
-pnpm validate --source lite [--checkout <tamma-brain>] <pack-file-or-folder>   # Lite packs
+pnpm validate --source lite [--checkout <tamma-brain>] <pack-file-or-folder>   # Lite packs, in a flows checkout or not
 pnpm validate --source brain --checkout <tamma> --flows <flows-folder>   # Brain flows
 pnpm dev           # the editor in a browser, on an in-memory checkout with the sample flows
 pnpm e2e           # Playwright against the Vite build (in-memory host); E2E_PORT for another port

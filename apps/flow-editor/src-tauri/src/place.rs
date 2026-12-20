@@ -6,6 +6,7 @@ use crate::layout::{is_flow_id, Layout};
 use crate::{legacy, published};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashSet};
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -175,6 +176,25 @@ fn in_flows(source: &str, layout: &Layout) -> Place {
     }
 }
 
+/// The names in a folder, and what each is; a link is one, whatever it leads to.
+fn entries(dir: &Path) -> Result<Vec<(OsString, fs::FileType)>, HostError> {
+    fs::read_dir(dir)
+        .and_then(|all| {
+            all.map(|e| e.and_then(|e| Ok((e.file_name(), e.file_type()?))))
+                .collect()
+        })
+        .map_err(|e| flows::io_error(e, dir))
+}
+
+/// A file that Finder or Explorer makes by itself, and tamma-brain skips among the packs. A folder
+/// of such a name is none, nor is a link.
+fn is_file_managers(name: &str, kind: fs::FileType) -> bool {
+    let name = name.to_ascii_lowercase();
+    kind.is_file()
+        && (name.starts_with("._")
+            || [".ds_store", "thumbs.db", "desktop.ini"].contains(&name.as_str()))
+}
+
 /// A flow found in a folder: its version files, as version and file name.
 struct Found {
     id: String,
@@ -223,6 +243,57 @@ impl Place {
             }
         }
         out.sort_by(|a, b| a.id.cmp(&b.id).then(a.folder.cmp(&b.folder)));
+        Ok(out)
+    }
+
+    /// What is in Lite's folder of the flows checkout and should not be, by name. A link, or
+    /// another file among the packs, and `tamma-brain-flows --packs` checks none of them.
+    fn strays(&self) -> Result<Vec<String>, HostError> {
+        let mut out = vec![];
+        if self.kind != Kind::Flows || self.source != "lite" {
+            return Ok(out);
+        }
+        for folder in &self.folders {
+            let dir = match flows::folder_inside(&self.root, &folder.path, false) {
+                Ok(dir) => dir,
+                Err(e) if e.kind == ErrorKind::Missing => continue,
+                Err(e) => return Err(e),
+            };
+            let mut stray = |name: &Path| {
+                out.push(format!(
+                    "{} is out of place: this folder holds only <pack id>/<version>.json files, \
+                     and no links",
+                    published::slashed(&folder.path.join(name)),
+                ));
+            };
+            for (name, kind) in entries(&dir)? {
+                let (path, shown) = (Path::new(&name), name.to_string_lossy());
+                if kind.is_dir() {
+                    if shown.starts_with('.') {
+                        continue;
+                    }
+                    if !is_flow_id(&shown) {
+                        stray(path);
+                        continue;
+                    }
+                    for (inner, kind) in entries(&dir.join(path))? {
+                        let name = inner.to_string_lossy();
+                        if is_file_managers(&name, kind) {
+                            continue;
+                        }
+                        let version = name.strip_suffix(".json").filter(|_| kind.is_file());
+                        if !version.is_some_and(|v| self.is_version(v)) {
+                            stray(&path.join(&inner));
+                        }
+                    }
+                } else if !is_file_managers(&shown, kind)
+                    && (kind.is_symlink() || shown.to_ascii_lowercase().ends_with(".json"))
+                {
+                    stray(path);
+                }
+            }
+        }
+        out.sort();
         Ok(out)
     }
 
@@ -318,7 +389,7 @@ impl Place {
 
     pub fn list(&self) -> Result<Listing, HostError> {
         let main = self.on_main();
-        let mut problems = vec![];
+        let mut problems = self.strays()?;
         let mut entries: Vec<FlowEntry> = vec![];
         for found in self.scan()? {
             let folder = &self.folders[found.folder];
@@ -668,64 +739,257 @@ mod tests {
     use super::*;
     use std::process::Command;
 
-    /// origin/main moves after the question whether the version is published, and before the file
-    /// is replaced: the file stays, and so does nothing else.
-    #[test]
-    fn asks_again_just_before_it_replaces_a_file() {
-        let root = std::env::temp_dir().join(format!("flow-editor-recheck-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        let dir = root.join("lite").join("sample-pack");
-        fs::create_dir_all(&dir).unwrap();
-        let root = fs::canonicalize(&root).unwrap();
-        let layout = r#"{"layout_version": 1, "sources": {"lite": {"path": "lite"}}}"#;
-        fs::write(root.join("flows.json"), layout).unwrap();
-        let file = dir.join("1.0.0.json");
-        let git = |args: &[&str]| {
+    /// A git checkout with one pack that is not published, in a folder removed when dropped.
+    struct Checkout(PathBuf);
+    impl Checkout {
+        fn new(name: &str) -> Self {
+            let root =
+                std::env::temp_dir().join(format!("flow-editor-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&root);
+            fs::create_dir_all(root.join("lite").join("sample-pack")).unwrap();
+            let c = Checkout(fs::canonicalize(&root).unwrap());
+            let layout = r#"{"layout_version": 1, "sources": {"lite": {"path": "lite"}}}"#;
+            fs::write(c.0.join("flows.json"), layout).unwrap();
+            c.git(&["init", "-q"]);
+            c.git(&["add", "flows.json"]);
+            c.git(&["commit", "-q", "-m", "x"]);
+            c.fetch();
+            fs::write(c.pack("1.0.0"), "theirs").unwrap();
+            c.commit();
+            c
+        }
+        fn pack(&self, version: &str) -> PathBuf {
+            let dir = self.0.join("lite").join("sample-pack");
+            dir.join(format!("{version}.json"))
+        }
+        fn git(&self, args: &[&str]) -> String {
             let out = Command::new("git")
                 .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
                 .args(["-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"])
                 .args(args)
-                .current_dir(root.to_string_lossy().trim_start_matches(r"\\?\"))
+                .current_dir(self.0.to_string_lossy().trim_start_matches(r"\\?\"))
                 .output()
                 .unwrap();
             let said = String::from_utf8_lossy(&out.stderr);
             assert!(out.status.success(), "git {args:?}: {said}");
-        };
-        let fetch = || git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
-        git(&["init", "-q"]);
-        git(&["add", "flows.json"]);
-        git(&["commit", "-q", "-m", "x"]);
-        fetch();
-        fs::write(&file, "theirs").unwrap();
-        git(&["add", "-A"]);
-        git(&["commit", "-q", "-m", "x"]);
-
-        let place = of("lite", Some(&root), None).unwrap();
-        let write = |version: &str, mode: WriteMode, meanwhile: &dyn Fn()| {
+            String::from_utf8(out.stdout).unwrap()
+        }
+        fn commit(&self) {
+            self.git(&["add", "-A"]);
+            self.git(&["commit", "-q", "-m", "x"]);
+        }
+        fn fetch(&self) {
+            self.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        }
+        /// The files of the pack's folder.
+        fn names(&self) -> Vec<String> {
+            let mut names: Vec<_> = fs::read_dir(self.0.join("lite").join("sample-pack"))
+                .unwrap()
+                .map(|e| e.unwrap().file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            names
+        }
+        /// What git says is not committed.
+        fn status(&self) -> String {
+            self.git(&["status", "--porcelain", "--untracked-files=all"])
+        }
+        fn temporary(&self) -> usize {
+            let left = fs::read_dir(self.0.join(".flow-editor")).unwrap();
+            left.filter(|e| e.as_ref().unwrap().file_name() != ".gitignore")
+                .count()
+        }
+        fn write(
+            &self,
+            version: &str,
+            mode: WriteMode,
+            meanwhile: &dyn Fn(),
+        ) -> Result<FlowVersionFile, HostError> {
+            let place = of("lite", Some(&self.0), None).unwrap();
             place.write_while("sample-pack", version, "mine", mode, None, meanwhile)
-        };
+        }
+    }
+    impl Drop for Checkout {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// origin/main moves after the question whether the version is published, and before the file
+    /// is replaced: the file stays, and so does nothing else.
+    #[test]
+    fn asks_again_just_before_it_replaces_a_file() {
+        let c = Checkout::new("recheck");
         // Nothing came in between.
-        write("1.1.0", WriteMode::Create, &|| {}).unwrap();
-        let e = write("1.0.0", WriteMode::Replace, &fetch).unwrap_err();
+        c.write("1.1.0", WriteMode::Create, &|| {}).unwrap();
+        let e = c
+            .write("1.0.0", WriteMode::Replace, &|| c.fetch())
+            .unwrap_err();
         assert_eq!(e.kind, ErrorKind::Published, "{e}");
-        assert_eq!(fs::read_to_string(&file).unwrap(), "theirs");
+        assert_eq!(fs::read_to_string(c.pack("1.0.0")).unwrap(), "theirs");
         // Nor is a file left behind.
-        let names = || fs::read_dir(&dir).unwrap().count();
-        assert_eq!(names(), 2);
+        assert_eq!(c.names(), ["1.0.0.json", "1.1.0.json"]);
 
         // The same for a file that is made.
-        git(&["add", "-A"]);
-        git(&["commit", "-q", "-m", "x"]);
-        fs::remove_file(dir.join("1.1.0.json")).unwrap();
-        let e = write("1.1.0", WriteMode::Create, &fetch).unwrap_err();
+        c.commit();
+        fs::remove_file(c.pack("1.1.0")).unwrap();
+        let e = c
+            .write("1.1.0", WriteMode::Create, &|| c.fetch())
+            .unwrap_err();
         assert_eq!(e.kind, ErrorKind::Published, "{e}");
-        assert_eq!(names(), 1);
+        assert_eq!(c.names(), ["1.0.0.json"]);
 
         // Or when git stops answering in between.
-        let gone = || git(&["update-ref", "-d", "refs/remotes/origin/main"]);
-        fs::write(dir.join("1.2.0.json"), "theirs").unwrap();
-        let e = write("1.2.0", WriteMode::Replace, &gone).unwrap_err();
+        let gone = || {
+            c.git(&["update-ref", "-d", "refs/remotes/origin/main"]);
+        };
+        fs::write(c.pack("1.2.0"), "theirs").unwrap();
+        let e = c.write("1.2.0", WriteMode::Replace, &gone).unwrap_err();
         assert_eq!(e.kind, ErrorKind::PublishedUnknown, "{e}");
-        let _ = fs::remove_dir_all(&root);
+        assert_eq!(c.temporary(), 0);
+    }
+
+    /// Anything but a version in a pack's folder fails every later check of the packs.
+    #[test]
+    fn writes_aside_where_no_check_looks_and_git_adds_nothing() {
+        let c = Checkout::new("aside");
+        for (version, mode) in [("1.0.0", WriteMode::Replace), ("1.1.0", WriteMode::Create)] {
+            let (names, status) = (c.names(), c.status());
+            let same = || {
+                assert_eq!(c.temporary(), 1);
+                assert_eq!(c.names(), names, "{version}");
+                assert_eq!(c.status(), status, "{version}");
+            };
+            c.write(version, mode, &same).unwrap();
+            assert_eq!(fs::read_to_string(c.pack(version)).unwrap(), "mine");
+        }
+        assert_eq!(c.names(), ["1.0.0.json", "1.1.0.json"]);
+        assert_eq!(c.temporary(), 0);
+        c.git(&["add", "-A"]);
+        assert!(!c.status().contains(".flow-editor"), "{}", c.status());
+    }
+
+    /// Whatever `.flow-editor` says already, also when git was told to take everything in it.
+    #[test]
+    fn git_adds_nothing_of_a_save_whatever_was_in_the_folder_for_it() {
+        for (n, there) in ["", "# mine\n", "*\n!*\n", "!*.tmp\n"].iter().enumerate() {
+            let c = Checkout::new(&format!("ignore-{n}"));
+            let aside = c.0.join(".flow-editor");
+            fs::create_dir(&aside).unwrap();
+            fs::write(aside.join(".gitignore"), there).unwrap();
+            let add = || {
+                assert_eq!(c.temporary(), 1);
+                c.git(&["add", "-A"]);
+                let staged = c.git(&["diff", "--cached", "--name-only"]);
+                assert!(!staged.contains(".flow-editor"), "{there:?}: {staged}");
+            };
+            c.write("1.1.0", WriteMode::Create, &add).unwrap();
+            assert_eq!(c.temporary(), 0);
+        }
+        // Nor is anything written when it cannot be made sure of.
+        let c = Checkout::new("ignore-folder");
+        fs::create_dir_all(c.0.join(".flow-editor/.gitignore/x")).unwrap();
+        assert!(c.write("1.1.0", WriteMode::Create, &|| {}).is_err());
+        assert_eq!((c.names(), c.temporary()), (vec!["1.0.0.json".into()], 0));
+    }
+
+    #[test]
+    fn a_save_deletes_no_file_it_did_not_make() {
+        let c = Checkout::new("theirs");
+        let aside = c.0.join(".flow-editor");
+        fs::create_dir(&aside).unwrap();
+        // The names that earlier editors gave.
+        let pid = std::process::id();
+        let theirs: Vec<_> = (0..64)
+            .map(|n| aside.join(format!("{pid}-{n}.tmp")))
+            .collect();
+        for file in &theirs {
+            fs::write(file, "theirs").unwrap();
+        }
+        c.write("1.0.0", WriteMode::Replace, &|| {}).unwrap();
+        for file in &theirs {
+            assert_eq!(fs::read_to_string(file).unwrap(), "theirs");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_save_lets_nobody_else_read_more_than_before() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let c = Checkout::new("modes");
+        let (file, aside) = (c.pack("1.0.0"), c.0.join(".flow-editor"));
+        let set =
+            |p: &Path, mode| fs::set_permissions(p, fs::Permissions::from_mode(mode)).unwrap();
+        // One that was made with a wider mode before.
+        fs::create_dir(&aside).unwrap();
+        set(&aside, 0o755);
+        let private = || {
+            assert_eq!(mode(&aside), 0o700);
+            for e in fs::read_dir(&aside).unwrap() {
+                let path = e.unwrap().path();
+                if path.file_name().unwrap() != ".gitignore" {
+                    assert_eq!(mode(&path), 0o600, "{}", path.display());
+                }
+            }
+        };
+        for kept in [0o600, 0o640, 0o664] {
+            set(&file, kept);
+            c.write("1.0.0", WriteMode::Replace, &private).unwrap();
+            assert_eq!(mode(&file), kept);
+        }
+        // A new one is as any program makes it here.
+        fs::write(c.0.join("usual"), "").unwrap();
+        c.write("1.1.0", WriteMode::Create, &private).unwrap();
+        assert_eq!(mode(&c.pack("1.1.0")), mode(&c.0.join("usual")));
+    }
+
+    #[test]
+    fn a_failed_write_leaves_nothing_in_the_folder() {
+        let c = Checkout::new("failed");
+        // A folder took the file's place, so the last step fails.
+        let file = c.pack("1.0.0");
+        let blocked = || {
+            fs::remove_file(&file).unwrap();
+            fs::create_dir_all(file.join("x")).unwrap();
+        };
+        assert!(c.write("1.0.0", WriteMode::Replace, &blocked).is_err());
+        assert_eq!((c.names(), c.temporary()), (vec!["1.0.0.json".into()], 0));
+        assert!(file.join("x").is_dir());
+
+        // Another program made the file first: it stays.
+        let theirs = || fs::write(c.pack("1.1.0"), "theirs").unwrap();
+        let e = c.write("1.1.0", WriteMode::Create, &theirs).unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Exists, "{e}");
+        assert_eq!(fs::read_to_string(c.pack("1.1.0")).unwrap(), "theirs");
+        assert_eq!(c.temporary(), 0);
+
+        // A refused new pack leaves no folder of its own either.
+        let place = of("lite", Some(&c.0), None).unwrap();
+        fs::create_dir_all(c.0.join("lite").join("other-pack")).unwrap();
+        fs::write(c.0.join("lite/other-pack/1.0.0.json"), "theirs").unwrap();
+        c.commit();
+        fs::remove_dir_all(c.0.join("lite").join("other-pack")).unwrap();
+        let fetch = || c.fetch();
+        let e = place.write_while("other-pack", "1.0.0", "x", WriteMode::Create, None, &fetch);
+        assert_eq!(e.unwrap_err().kind, ErrorKind::Published);
+        assert!(!c.0.join("lite").join("other-pack").exists());
+    }
+
+    #[test]
+    fn a_crash_in_the_middle_leaves_nothing_in_the_folder() {
+        let c = Checkout::new("crash");
+        for (version, mode) in [("1.0.0", WriteMode::Replace), ("1.1.0", WriteMode::Create)] {
+            let status = c.status();
+            let crash = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _ = c.write(version, mode, &|| panic!("a crash, on purpose"));
+            }));
+            assert!(crash.is_err());
+            assert_eq!(c.names(), ["1.0.0.json"]);
+            assert_eq!(c.status(), status);
+        }
+        // What it left is in nobody's way.
+        c.write("1.0.0", WriteMode::Replace, &|| {}).unwrap();
+        assert_eq!(fs::read_to_string(c.pack("1.0.0")).unwrap(), "mine");
     }
 }
