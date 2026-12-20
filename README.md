@@ -10,7 +10,11 @@ An owner-only desktop app (macOS and Windows) for editing and testing every Tamm
 
 It is not part of Tamma: it is not shipped in any Tamma product and users never see it.
 
-One window shows the three sources as sections, each pointed at its own checkout. Each source
+The definitions are moving to one repository, the flows checkout. Until a source's have moved, the
+editor opens them where they were, in the product's own repository (the **Lives in** column).
+
+One window shows the three sources as sections. Desktop and Lite are in the app; Brain is not yet.
+Each source
 gets the full set of tools: a graph view and a JSON view kept in sync, live validation, dry,
 sandbox and replay runs with step-through, versions and diffs, and publish as a pull request.
 Across sources: a tier view (a job's Local, Lite and Full versions side by side), search, and
@@ -45,7 +49,7 @@ pnpm lint          # biome
 pnpm validate <file-or-folder>   # check definitions from the command line
 pnpm validate --source lite [--checkout <tamma-brain>] <pack-file-or-folder>   # Lite packs
 pnpm dev           # the editor in a browser, on an in-memory checkout with the sample flows
-pnpm e2e           # Playwright against the Vite build (in-memory host)
+pnpm e2e           # Playwright against the Vite build (in-memory host); E2E_PORT for another port
 pnpm screenshots   # full-window screenshots into docs/screenshots
 pnpm app           # the Tauri app (needs Rust; see below)
 ```
@@ -61,12 +65,23 @@ reach the machine only through a `Host`: the app gives the Tauri one (Rust comma
 `apps/flow-editor/src-tauri`), and tests, Playwright and `pnpm dev` give the in-memory one. The
 host owns each source's checkout: the views name a definition by source, id and version, never by
 path, and every read and write stays inside the checkout (symlinks and junctions that lead out are
-refused). Changing the checkout checks the folder first. Each source's checkout path is kept in the
-app config folder. The page may call only the app's own commands (an app manifest in `build.rs`
+refused). Changing a checkout checks the folder first, and the paths are kept in the app config
+folder. The page may call only the app's own commands (an app manifest in `build.rs`
 and `capabilities/default.json`).
 
-Definitions are checked against the schemas and the action catalog of the checkout, read by fixed
-name from its flows folder. A file the checkout does not have is replaced by the bundled copy, and
+There are two kinds of checkout to choose, both in the sidebar:
+
+- **Flows**, once for every source: the repository with a `flows.json`, where the definitions are.
+- **One for each product** (`tamma-desktop`, `tamma-brain`), only for its schema, catalog and
+  runner. Without one, the bundled copies are used, and a banner says so.
+
+A version that is on the checkout's `origin/main` is published, and never changes: the app shows it
+read-only and offers **New version**, with the smallest version its changes allow. When git cannot
+say what is published, the app says so and asks before each save over an existing file. It reads
+what git fetched last; it does not fetch. See [docs/DESIGN.md](docs/DESIGN.md#the-flows-checkout).
+
+Definitions are checked against the schemas and the action catalog of the product checkout, read by
+fixed name. A file the checkout does not have is replaced by the bundled copy, and
 a banner names it. A file that is there but cannot be used is an error, in a banner and on every
 flow, until it is fixed. `pnpm validate` uses the bundled copies.
 

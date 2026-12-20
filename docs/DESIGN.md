@@ -3,8 +3,9 @@
 ## What it is
 
 One owner-only desktop app, native on macOS and Windows with one installer for each, that edits
-and tests every Tamma flow. It has three sources, and each is a section of the same window,
-pointed at its own checkout:
+and tests every Tamma flow. It has three sources, and each is a section of the same window. Their
+definitions are moving to one repository ([the flows checkout](#the-flows-checkout)); before that
+they were, and some still are, in the products' own:
 
 - **Desktop:** Tamma Desktop's local flows, as definition files in a `tamma-desktop` checkout
   (the first came with #947; the rest move from Rust into files in waves, #962).
@@ -107,6 +108,54 @@ Shared checks (`packages/core`), run on every edit:
 Source checks (Desktop): format 1 or format 2 schema, duplicate step ids, format-2 features
 used without `"format": 2`.
 
+## The flows checkout
+
+One checkout holds the definitions of every source. `flows.json` at its root makes it one:
+
+```json
+{
+  "layout_version": 1,
+  "sources": {
+    "shared": { "path": "shared", "tooling": null },
+    "local": { "path": "local", "tooling": null },
+    "brain": { "path": "brain", "tooling": { "repo": "<owner>/<repo>", "released": "<commit>" } },
+    "lite": { "path": "lite", "tooling": { "repo": "<owner>/<repo>", "released": "<commit>" } }
+  }
+}
+```
+
+- A version is the file `<folder>/<id>/<major.minor.patch>.json`. A Lite pack stays whole, and the
+  id is the pack's.
+- Desktop shows `local` and `shared`, under those headings. A shared flow is listed once, and its id
+  is used in no other folder. Lite shows `lite`, with each pack's playbooks under it.
+- A `layout_version` the editor does not know is refused, with a message. So is a folder that is
+  absolute, has `..`, overlaps another, or is or passes through a link.
+- An empty or missing source folder means no flows yet. It is not an error.
+
+**Checkouts.** The person chooses the flows checkout once. Each source also has a product checkout,
+used only for its schema, catalog and runner; without one the bundled copies are used and the stub
+banner says so. The host confines both the same way, and a write names the checkout the flow was
+opened from, so it can never land in another one.
+
+**What is published** is what `origin/main` has; there is no lock file. The host asks git, with
+fixed arguments, no shell and a time limit (`published.rs`), and reads the last fetched state: it
+does not fetch.
+
+- A published version is read-only in the app, and the host refuses to write it.
+- **New version** copies the text into a new file, at the smallest version that the changes since
+  the newest published one allow, above every version there is. As the changes grow, a note says
+  when a larger bump is needed, and raises it on a click. In a pack this covers the pack's version
+  and each changed playbook's.
+- Without git, a repository or `origin/main`, the state is **unknown**, never "new". The app says
+  why, and saving over an existing file then asks every time. **Save as a new version** is the
+  default answer.
+- A version that is on `origin/main` but not in the checkout is named, and new versions go above it.
+
+**The old folders.** `legacy.rs` still knows where Desktop and Lite kept their definitions in the
+product checkouts. A source uses its old folder only when no flows checkout is chosen or that has no
+flows for it, and the sidebar says which one is in use. Delete that module when every source has
+moved.
+
 ## Versions
 
 Owner model, the same for all three sources:
@@ -158,7 +207,7 @@ confirmed on 2026-12-20 (facts from #947, and rulings for #962 and #963):
   local flow needs them.
 
 **The checkout's contract.** The app reads these files from `crates/tamma-workflows/flows/` in the
-configured checkout, by fixed name, confined to it like a definition:
+Desktop checkout, by fixed name, confined to it like a definition:
 
 | File | What |
 | --- | --- |
@@ -270,7 +319,14 @@ workflow:
 - A route slot is `on:<outcome>`, one for each outcome the stage kind routes. Connecting a slot to
   the end writes `complete`.
 - Duplicating a workflow copies it within the same pack, under a new id, at `1.0.0`.
-- Turning Lite on in the app is a later PR.
+- `SourceEditor.flow` gives the workflow's own object and `flowFields` the fields the inspector shows
+  for it, because a playbook is not shaped like a Desktop flow.
+
+**Lite in the app.** The sidebar lists the packs, and under each its playbooks. The graph and the
+inspector show one playbook; the JSON view, the issues, saving, versions, import and export are the
+pack's. Its contract comes from the `tamma-brain` checkout when one is chosen
+(`liteCheckoutContract`): the schema, the catalog, the two `Cargo.toml` that give the gateway's
+version, and the release manifests as they are in the working tree.
 
 **CLI:** `flow-editor validate` checks each `<id>/<version>.json` against the highest earlier
 version in the same folder, and sub-flow calls against the definitions it was given; `--engine N`
