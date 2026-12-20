@@ -636,6 +636,81 @@ test("the end is a plain shape like the steps when it is too small for its word"
   await expect(tip).toContainText("denied: shelve, stack");
 });
 
+/** The title can be read, and its badges and version picker are whole. */
+async function expectTitleWhole(page: Page, badges: string[]) {
+  const block = page.locator(".title-block");
+  const edge = (await block.boundingBox())!;
+  const right = edge.x + edge.width + 0.5;
+  await expect(block.locator(".tag")).toHaveText(badges);
+  for (const part of [
+    ...(await block.locator(".tag").all()),
+    page.getByTestId("flow-version"),
+    page.getByTestId("version-select"),
+  ]) {
+    const box = (await part.boundingBox())!;
+    expect(box.x + box.width, `${part}`).toBeLessThanOrEqual(right);
+  }
+  expect((await page.getByTestId("flow-title").boundingBox())!.width).toBeGreaterThan(70);
+  // The picker is as wide as its own text needs.
+  const [is, needs] = await page.getByTestId("version-select").evaluate((e) => {
+    const is = e.getBoundingClientRect().width;
+    (e as HTMLElement).style.flex = "none";
+    const needs = e.getBoundingClientRect().width;
+    (e as HTMLElement).style.flex = "";
+    return [is, needs];
+  });
+  expect(is).toBeGreaterThanOrEqual(needs! - 0.5);
+  const last = (await page.locator("#inspector-toggle").boundingBox())!;
+  expect(last.x + last.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+}
+
+for (const [width, height] of [
+  [1100, 680],
+  [1201, 800],
+  // The smallest with every command in the bar.
+  [1431, 900],
+] as const) {
+  test(`the title and the version picker have room at ${width}x${height} in wide letters`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await wideLetters(page);
+    await openPlaybook(page);
+    await page.getByTestId("version-select").selectOption("1.1.0");
+    await expectTitleWhole(page, ["published"]);
+    await page.getByTestId("new-version").click();
+    await page.getByLabel("Title").fill("A plane with a longer name than any other plane has");
+    await expectTitleWhole(page, ["new file", "unsaved"]);
+  });
+}
+
+test("the file commands fold into one menu in a small window", async ({ page }) => {
+  await openPlaybook(page);
+  const menu = page.getByRole("button", { name: "File", exact: true });
+  const command = (name: string) => page.getByRole("button", { name: `${name}…`, exact: true });
+  const names = ["Import", "Export", "Duplicate"];
+  await expect(menu).toBeHidden();
+  for (const name of names) await expect(command(name)).toBeVisible();
+  await page.setViewportSize({ width: 1100, height: 680 });
+  for (const name of names) await expect(command(name)).toBeHidden();
+  await menu.click();
+  for (const name of names) await expect(command(name)).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press("Escape");
+  await expect(command("Import")).toBeHidden();
+  await expect(menu).toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await expect(command("Import")).toBeFocused();
+  await command("Duplicate").click();
+  await expect(command("Import")).toBeHidden();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect(menu).toBeFocused();
+  // A click elsewhere closes it too.
+  await menu.click();
+  await page.getByTestId("flow-title").click();
+  await expect(command("Import")).toBeHidden();
+});
+
 test("the good path has one colour, whatever the source calls it", async ({ page }) => {
   const color = (step: string, port: string) =>
     page
