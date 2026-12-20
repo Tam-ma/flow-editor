@@ -319,6 +319,8 @@ has `id`, `title`, `level`, `mutating`, `inputs`, `outcomes`, `roles` and
   tighten them; one that is looser, or leaves one out, cannot be used.
 - Schemas are interpreted, not compiled, so the strict CSP stays: draft 2020-12, or draft-07 when
   `$schema` says so. `$ref` works inside one file.
+- A Brain schema that does not ask for what every flow has, such as `{}`, cannot be used, and neither
+  can a catalog that lists an activity's input, output or outcome twice.
 - A schema that would check less than it says cannot be used: a value its draft's metaschema does
   not allow, an unknown or misspelled keyword, a keyword of another draft, a `format` the interpreter
   cannot check, `$dynamicRef`, or a reference that leads back to itself without

@@ -91,7 +91,8 @@ Brain steps do not start Desktop's shared flows by id. They ask Desktop for exac
 - inputs and outputs against the catalog: names, types, values and safety bounds;
 - inputs from variables: the variable is named and declared, its type fits, and its first value is one
   the input takes. Elsa reads text that is no number as 0;
-- **an input with a safety bound**: written out, plainly, within it. The editor takes no variable there;
+- **an input with a safety bound**: written out, plainly, within it and as a number .NET's `int` holds,
+  also where one below 0 means the default. The editor takes no variable there;
 - the engine needed, from the activities and inputs used;
 - a sub-flow that is not pinned, not known, or has no version in the range, and a range the cell cannot
   read.
@@ -122,6 +123,15 @@ source. There is no lock file.
 - Elsa's `version` is the place in the history: 1, 2, 3.
 
 The editor adds one: a new version must be newer than every published one.
+
+**Elsa's number** is the place of a version among the files that are there, published or not. The
+history check, a new version, a raised one and a rollback all count it the same way, and it is counted
+again when a file is saved, since other files may have come or gone by then. Only the file that is saved
+changes. A version that has no file yet must therefore come after every saved one: below one, it would
+take that file's number.
+
+`tamma:rollbackOf` stays only while the content is that of the version it names. A new version, and a
+raised one whose content has changed, go without it.
 
 ## Edits
 
@@ -176,7 +186,9 @@ Differences kept on purpose:
 flow-editor validate --source brain --checkout <tamma> --flows <folder> [--base <rev>] [<file>...]
 ```
 
-- `--flows` is the flows folder. Left out, it is the folder the named files are in.
+- `--flows` is the flows folder. Left out, it is the folder the named files are in. With it, each file
+  must be at `<folder>/<id>/<version>.json`. One in another place is an error, and counts for nothing
+  else.
 - `--base <rev>`: what git has at `<rev>` in the flows folder is published. Without it, the
   version rules run only between the files that are there.
 - `--shipped <file>` gives the one published version to compare one file with. It does not go with
