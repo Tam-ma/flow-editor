@@ -471,111 +471,146 @@ describe("safety bounds", () => {
     },
   );
 
-  it("warns when a bounded number has no value", () => {
-    const found = after((d) => {
-      step(d, "Begin").maxSteps = { typeName: "Int32", expression: { type: "Literal" } };
+  it.each(["40.0", "4e1", '"40.0"', '"1e1"', '""', "null", "true", "[3]"])(
+    "refuses a bounded number written %s: the cell reads a plain whole number and nothing else",
+    (written) => {
+      const source = build.replace(
+        /("maxSteps": \{\s*"typeName": "Int32",\s*"expression": \{\s*"type": "Literal",\s*"value": )[^\n]+/,
+        `$1${written}`,
+      );
+      expect(source).not.toBe(build);
+      const found = issuesOf(source);
+      expect(found.map((i) => i.severity)).toEqual(["error"]);
+      expect(found[0]?.pointer).toMatch(/^\/root\/activities\/0\/maxSteps/);
+    },
+  );
+
+  it.each(['{"compile":1.0}', '{"compile":1e0}', '{"compile":1,"compile":9}', " ", null])(
+    "refuses retries written %j, which the cell does not read",
+    (value) => {
+      expect(set("retriesJson", value)).toHaveLength(1);
+    },
+  );
+
+  it("refuses a bounded input with no value: leaving it out is how a flow takes the default", () => {
+    for (const [name, typeName] of [
+      ["maxSteps", "Int32"],
+      ["maxRounds", "Int32"],
+      ["retriesJson", "String"],
+    ] as const) {
+      const found = after((d) => {
+        step(d, "Begin")[name] = { typeName, expression: { type: "Literal" } };
+      });
+      expect(brief(found)).toEqual([`error loosened-floor /root/activities/0/${name}`]);
+      expect(found[0]?.message).toContain("leave it out");
+    }
+    expect(after((d) => void delete step(d, "Begin").maxSteps)).toEqual([]);
+  });
+
+  it("refuses a bounded input from a variable, even one that nothing changes", () => {
+    const from = (d: BrainFlow) => {
+      d.variables.push({ id: "limit", name: "Limit", typeName: "Int32", value: "30" });
+      step(d, "Begin").maxSteps = {
+        typeName: "Int32",
+        expression: { type: "Variable", value: { id: "limit", name: "Limit" } },
+      };
+    };
+    const found = after(from);
+    expect(brief(found)).toEqual(["error loosened-floor /root/activities/0/maxSteps/expression"]);
+    expect(found[0]?.message).toMatch(/Begin's maxSteps.*1 to 100.*variable/);
+    const text = after((d) => {
+      step(d, "Begin").retriesJson = {
+        typeName: "String",
+        expression: { type: "Variable", value: { id: "taskVariable", name: "Task" } },
+      };
     });
-    expect(brief(found)).toEqual(["warning bad-params /root/activities/0/maxSteps"]);
+    expect(brief(text)).toEqual(["error loosened-floor /root/activities/0/retriesJson/expression"]);
   });
 });
 
 describe("an input that comes from a variable", () => {
-  const from = (id: unknown, typeName = "Int32") => ({
+  const from = (id: unknown, typeName = "Boolean") => ({
     typeName,
-    expression: { type: "Variable", value: { id, name: "Limit" } },
+    expression: { type: "Variable", value: { id, name: "Dry" } },
   });
-  /** `Begin` takes `input` from a variable, which starts as `value`. */
-  const limit =
-    (value: unknown, more: object = {}, input = "maxSteps", typeName = "Int32") =>
+  /** `Begin` takes `dryRun` from a variable, which starts as `value`. */
+  const dry =
+    (value: unknown, more: object = {}, typeName = "Boolean") =>
     (d: BrainFlow) => {
-      d.variables.push({ id: "limit", name: "Limit", typeName, value, ...more });
-      step(d, "Begin")[input] = from("limit", input === "retriesJson" ? "String" : "Int32");
+      d.variables.push({ id: "dry", name: "Dry", typeName, value, ...more });
+      step(d, "Begin").dryRun = from("dry");
     };
   const variable = "/variables/5/value";
 
-  it("takes one that starts within the bound and that nothing changes", () => {
-    expect(after(limit("30"))).toEqual([]);
-    expect(after(limit("30", {}, "maxSteps", "Int64"))).toEqual([]);
-    expect(after(limit('{"compile":2}', {}, "retriesJson", "String"))).toEqual([]);
+  it("takes one whose first value is one the input takes, whether or not a step sets it", () => {
+    for (const value of ["true", "False", "", null]) expect(after(dry(value))).toEqual([]);
+    expect(
+      after((d) => {
+        dry("true")(d);
+        step(d, "Pick").taskJson = { typeName: "String", memoryReference: { id: "dry" } };
+      }),
+    ).toEqual([]);
   });
 
-  it("holds its first value to the bound, as it does a literal", () => {
-    for (const value of ["101", "0", "-5"]) {
-      const found = after(limit(value));
-      expect(brief(found)).toEqual([`error loosened-floor ${variable}`]);
-      expect(found[0]?.nodeId).toBe("Begin");
-      expect(found[0]?.message).toMatch(/Begin's maxSteps.*limit/);
-    }
-    expect(brief(after(limit('{"compile":9}', {}, "retriesJson", "String")))).toEqual([
-      `error loosened-floor ${variable}`,
-    ]);
-    // "0 or less means the default" stays allowed.
-    expect(after(limit("0", {}, "maxRounds"))).toEqual([]);
+  it("refuses a first value that is no such thing", () => {
+    const found = after(dry("perhaps"));
+    expect(brief(found)).toEqual([`error bad-params ${variable}`]);
+    expect(found[0]?.nodeId).toBe("Begin");
+    expect(found[0]?.message).toMatch(/Begin's dryRun.*dry/);
   });
 
   it("finds a first value Elsa reads as 0", () => {
+    const priority = (value: unknown) =>
+      brief(
+        after((d) => {
+          d.variables.push({ id: "n", name: "N", typeName: "Int32", value });
+          step(d, "Begin").priority = {
+            typeName: "Int32",
+            expression: { type: "Variable", value: { id: "n", name: "N" } },
+          };
+        }),
+      );
+    for (const value of ["30", "-5", "", null]) expect(priority(value)).toEqual([]);
     for (const value of ["abc", "1.5", "40.0", "1e1", "3000000000"]) {
-      expect(brief(after(limit(value)))).toEqual([`error bad-params ${variable}`]);
+      expect(priority(value)).toEqual([`error bad-params ${variable}`]);
     }
-    for (const value of ["", null]) {
-      const found = after(limit(value));
-      expect(brief(found)).toEqual(["warning bad-params /root/activities/0/maxSteps"]);
-      expect(found[0]?.message).toContain("runs with 0");
-    }
-  });
-
-  it("says when a run can change a bounded value, which only the cell then holds to it", () => {
-    const found = after((d) => {
-      limit("30")(d);
-      step(d, "Pick").taskJson = { typeName: "String", memoryReference: { id: "limit" } };
-    });
-    expect(brief(found)).toEqual([
-      "warning loosened-floor /root/activities/0/maxSteps/expression/value",
-    ]);
-    expect(found[0]?.message).toMatch(/Pick.*limit|limit.*Pick/);
-    expect(found[0]?.message).toContain("1 to 100");
   });
 
   it("refuses one of another type, and an expression that names none", () => {
-    for (const type of ["Boolean", "String", "DateTime"]) {
-      const found = after(limit("30", {}, "maxSteps", type));
-      expect(brief(found)).toEqual([
-        "error bad-params /root/activities/0/maxSteps/expression/value",
-      ]);
+    const at = "/root/activities/0/dryRun/expression";
+    for (const type of ["Int32", "String", "DateTime"]) {
+      const found = after(dry("true", {}, type));
+      expect(brief(found)).toEqual([`error bad-params ${at}/value`]);
       expect(found[0]?.message).toContain(type);
     }
-    expect(brief(after(limit("[30]", { isArray: true })))).toEqual([
-      "error bad-params /root/activities/0/maxSteps/expression/value",
+    expect(brief(after(dry("[true]", { isArray: true })))).toEqual([
+      `error bad-params ${at}/value`,
     ]);
-    for (const value of [{ name: "Limit" }, { id: 7 }, "limit", null, undefined]) {
+    for (const value of [{ name: "Dry" }, { id: 7 }, "dry", null, undefined]) {
       const found = after((d) => {
-        limit("30")(d);
-        step(d, "Begin").maxSteps = {
-          typeName: "Int32",
-          expression: { type: "Variable", value },
-        };
+        dry("true")(d);
+        step(d, "Begin").dryRun = { typeName: "Boolean", expression: { type: "Variable", value } };
       });
-      expect(brief(found)).toEqual(["error unknown-param /root/activities/0/maxSteps/expression"]);
+      expect(brief(found)).toEqual([`error unknown-param ${at}`]);
     }
   });
 
   it("looks at every variable of one id: Elsa takes the last", () => {
     const found = after((d) => {
-      d.variables.push({ id: "limit", name: "Limit", typeName: "Int32", value: "30" });
-      limit("101")(d);
+      d.variables.push({ id: "dry", name: "Dry", typeName: "Boolean", value: "true" });
+      dry("perhaps")(d);
     });
-    expect(brief(found)).toEqual(["error loosened-floor /variables/6/value"]);
+    expect(brief(found)).toEqual(["error bad-params /variables/6/value"]);
   });
 
   it("refuses a first value that is not text: Elsa cannot load the file", () => {
     for (const value of [30, 101, true, {}]) {
-      const found = after(limit(value));
-      expect(brief(found)).toContain(`error schema ${variable}`);
+      expect(brief(after(dry(value)))).toContain(`error schema ${variable}`);
     }
     expect(
       after((d) => {
-        d.root.variables = [{ id: "limit", name: "Limit", typeName: "Int32", value: 30 }];
-        step(d, "Begin").maxSteps = from("limit");
+        d.root.variables = [{ id: "dry", name: "Dry", typeName: "Boolean", value: true }];
+        step(d, "Begin").dryRun = from("dry");
       }),
     ).toEqual([]);
   });
@@ -610,6 +645,27 @@ describe("engine", () => {
     });
     expect(issuesOf(two)).toEqual([]);
     expect(issuesOf(two, { engine: 1 })).toHaveLength(1);
+  });
+
+  it("reads >=N.M as the cell does: 1 meets >=1.0, and >=1.1 needs 2", () => {
+    const on = (written: string, engine: number) =>
+      brief(
+        issuesOf(
+          changed(build, (d) => {
+            d.requires.engine = written;
+          }),
+          { engine },
+        ),
+      );
+    expect(on(">=1.0", 1)).toEqual([]);
+    expect(on(">=1.0.0", 1)).toEqual([]);
+    expect(on(">=1.1", 2)).toEqual([]);
+    expect(on(">=1.1", 1)).toEqual(["error needs-newer-engine /requires/engine"]);
+    for (const wrong of [">=1.", ">=01.0", ">=1.x"]) {
+      expect(on(wrong, 2), wrong).toContain("error schema /requires/engine");
+    }
+    // The schema takes it, and the cell cannot hold it.
+    expect(on(">=1.99999999999", 2)).toEqual(["error engine-too-low /requires/engine"]);
   });
 });
 

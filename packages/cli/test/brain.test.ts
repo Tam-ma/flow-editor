@@ -10,10 +10,9 @@ const fixtures = fileURLToPath(new URL("../../source-brain/fixtures/", import.me
 const product = join(fixtures, "checkout");
 const samples = join(fixtures, "flows");
 const read = (path: string) => readFileSync(join(samples, ...path.split("/")), "utf8");
-const DEFINITIONS = ["apps", "tamma-elsa", "flows", "brain", "definitions"];
 const tmp = (name: string) => mkdtempSync(join(tmpdir(), `fe-brain-${name}-`));
 
-/** A folder of flows apart from the product, as it will be. */
+/** A folder of flows, apart from the product. */
 function flows(change: Record<string, (text: string) => string> = {}): string {
   const dir = tmp("flows");
   cpSync(samples, dir, { recursive: true });
@@ -21,15 +20,6 @@ function flows(change: Record<string, (text: string) => string> = {}): string {
     writeFileSync(join(dir, ...path.split("/")), edit(read(path)));
   }
   return dir;
-}
-
-/** A product checkout that still holds its flows, as today. */
-function whole(): { root: string; definitions: string } {
-  const root = tmp("tamma");
-  cpSync(product, root, { recursive: true });
-  const definitions = join(root, ...DEFINITIONS);
-  cpSync(samples, definitions, { recursive: true });
-  return { root, definitions };
 }
 
 function commit(dir: string): void {
@@ -61,7 +51,6 @@ describe("flow-editor validate --source brain", () => {
     const dir = flows({
       "sample-check/1.0.1.json": (t) => t.replace('"port": "True"', '"port": "Maybe"'),
     });
-    rmSync(join(dir, "published.lock.json"));
     const r = cli(brain("--json", ...dirs(dir)), dir);
     expect(r.code).toBe(1);
     const report = JSON.parse(r.out);
@@ -75,36 +64,23 @@ describe("flow-editor validate --source brain", () => {
 
   it("checks one file against the others in its folder without reporting on them", () => {
     const dir = flows({ "sample-build/1.0.0.json": (t) => t.replace('"Pick the', '"Choose the') });
+    writeFileSync(join(dir, "sample-build", "0.0.1.json"), "{");
     const r = cli(brain("--checkout", product, join(dir, "sample-build", "1.1.0.json")), dir);
     expect(r.out).toContain("1 definition(s), 0 error(s)");
     expect(r.code).toBe(0);
   });
 
-  it("holds published versions to the lock beside the flows", () => {
-    const dir = flows({ "sample-build/1.0.0.json": (t) => t.replace('"Pick the', '"Choose the') });
-    const r = cli(brain(...dirs(dir)), dir);
-    expect(r.out).toMatch(/1\.0\.0\.json:\d+:\d+: error \[version-bump\] .*published/);
-    expect(r.code).toBe(1);
-  });
-
   it("reports a published version whose file is gone", () => {
     const dir = flows();
+    commit(dir);
     rmSync(join(dir, "sample-check", "1.0.0.json"));
-    const r = cli(brain(...dirs(dir)), dir);
+    const r = cli(brain(...dirs(dir), "--base", "HEAD"), dir);
     expect(r.out).toMatch(/error \[version-bump\] .*sample-check@1\.0\.0/);
     expect(r.code).toBe(1);
   });
 
-  it("refuses a lock it cannot read, rather than check without it", () => {
-    const dir = flows({ "published.lock.json": () => "{" });
-    const r = cli(brain(...dirs(dir)), dir);
-    expect(r.code).toBe(2);
-    expect(r.err).toContain("published.lock.json");
-  });
-
   it("takes what a revision holds as published", () => {
     const dir = flows();
-    rmSync(join(dir, "published.lock.json"));
     commit(dir);
     expect(cli(brain(...dirs(dir), "--base", "HEAD"), dir).code).toBe(0);
     writeFileSync(
@@ -135,7 +111,7 @@ describe("flow-editor validate --source brain", () => {
     expect(r.out).toContain("not newer than the published 1.0.1");
   });
 
-  it("does not let --shipped stand in for --base or the lock", () => {
+  it("does not let --shipped stand in for --base", () => {
     const dir = flows();
     commit(dir);
     const one = join(dir, "sample-check", "1.0.1.json");
@@ -145,40 +121,7 @@ describe("flow-editor validate --source brain", () => {
       expect(r.code).toBe(2);
       expect(r.err).toMatch(/--shipped.*--base/);
     }
-    const with_ = (...more: string[]) =>
-      cli(brain("--checkout", product, ...shipped, ...more, one), dir);
-    expect(with_()).toMatchObject({ code: 0 });
-    writeFileSync(one, read("sample-check/1.0.1.json").replace("900", "800"));
-    for (const r of [with_(), with_("--flows", dir)]) {
-      expect(r.code).toBe(1);
-      expect(r.out).toMatch(/error \[version-bump\] .*published\.lock\.json/);
-    }
-  });
-
-  it("holds files to --base and to the lock, each on its own", () => {
-    const dir = flows();
-    commit(dir);
-    expect(cli(brain(...dirs(dir), "--base", "HEAD"), dir).code).toBe(0);
-    const lock = JSON.parse(readFileSync(join(dir, "published.lock.json"), "utf8"));
-    lock["sample-check@1.0.1"] = "0".repeat(64);
-    writeFileSync(join(dir, "published.lock.json"), JSON.stringify(lock));
-    const r = cli(brain(...dirs(dir), "--base", "HEAD"), dir);
-    expect(r.code).toBe(1);
-    expect(r.out).toMatch(/1\.0\.1\.json:.*error \[version-bump\] .*published\.lock\.json/);
-  });
-
-  it("refuses a new version the lock beside it does not have, as Tamma's test does", () => {
-    const dir = flows();
-    const next = read("sample-check/1.0.1.json")
-      .replace('"tamma:flowVersion": "1.0.1"', '"tamma:flowVersion": "1.0.2"')
-      .replace('"version": 2', '"version": 3')
-      .replace("900", "800");
-    writeFileSync(join(dir, "sample-check", "1.0.2.json"), next);
-    const r = cli(brain(...dirs(dir)), dir);
-    expect(r.code).toBe(1);
-    expect(r.out).toMatch(/1\.0\.2\.json:.*error \[version-bump\] .*not in published\.lock\.json/);
-    rmSync(join(dir, "published.lock.json"));
-    expect(cli(brain(...dirs(dir)), dir).code).toBe(0);
+    expect(cli(brain("--checkout", product, ...shipped, one), dir)).toMatchObject({ code: 0 });
   });
 
   it("says when it used the bundled contract, which lists only the shared activities", () => {
@@ -193,9 +136,10 @@ describe("flow-editor validate --source brain", () => {
     const r = cli(brain(...dirs(samples, empty)), fixtures);
     expect(r.code).toBe(2);
     expect(r.err).toContain("brain-flow.schema.json");
-    const { root } = whole();
+    const root = tmp("tamma");
+    cpSync(product, root, { recursive: true });
     writeFileSync(
-      join(root, ...DEFINITIONS.slice(0, -1), "catalog", "activity-catalog.json"),
+      join(root, "apps", "tamma-elsa", "flows", "brain", "catalog", "activity-catalog.json"),
       "{}",
     );
     expect(cli(brain(...dirs(samples, root)), fixtures).code).toBe(2);
@@ -218,40 +162,32 @@ describe("flow-editor validate --source brain", () => {
 });
 
 describe("--tamma-check", () => {
-  const KEYS = [
-    "sample-build@1.0.0",
-    "sample-build@1.1.0",
-    "sample-check@1.0.0",
-    "sample-check@1.0.1",
+  const FILES = [
+    "sample-build/1.0.0.json",
+    "sample-build/1.1.0.json",
+    "sample-check/1.0.0.json",
+    "sample-check/1.0.1.json",
   ];
-  const PER_FILE = [
-    "Matches_the_published_schema",
-    "Loads_in_Elsa_and_names_only_registered_activities",
-    "Declares_at_least_the_engine_its_activities_and_inputs_need",
-    "Every_sub_flow_range_resolves_to_a_shipped_version",
-  ];
+  const PER_FILE = ["Passes_the_validator", "Every_sub_flow_range_resolves_to_a_version"];
+  const HISTORY = "Each_flow_history_is_linear_and_every_change_has_the_bump_it_needs";
+  // NUnit's own names: text a test is given has quotes, unless the test names itself.
   const WHOLE = [
-    "Each_flow_history_is_linear_and_every_change_has_the_bump_it_needs",
-    "Published_versions_are_immutable",
-    "Every_flow_the_bridge_starts_has_a_definition_file",
-    "The_cell_embeds_exactly_the_files_in_the_source_tree",
+    `${HISTORY}(&quot;definitions&quot;)`,
     "The_activity_catalog_is_current",
-    "The_release_manifest_is_current",
-    "The_catalog_lists_every_activity_the_files_use_with_typed_inputs_and_outcomes",
+    "The_catalog_lists_the_activities_with_typed_inputs_and_outcomes_and_no_flows",
     "Every_safety_bound_names_a_real_input",
-    "The_seeder_stamps_every_row_with_its_file_version_and_engine",
-    "The_seeder_loads_every_version_never_republishes_an_older_one_and_skips_versions_for_a_newer_engine",
-    "A_forced_seed_from_an_older_cell_never_publishes_below_a_newer_version",
-    "A_start_never_runs_an_unpublished_studio_draft",
-    "Only_the_versions_that_list_a_pool_are_seeded_in_it",
-    "The_parked_run_sweep_leaves_a_run_whose_child_needs_a_newer_cell",
-    "A_run_reports_its_flow_id_and_version_on_directives_and_events",
-    "A_run_keeps_its_version_and_its_sub_flow_pins_after_a_newer_version_is_published",
-    "A_run_pinned_to_a_version_that_needs_a_newer_cell_is_refused_untouched_and_resumes_on_one",
-    "A_start_skips_a_published_version_this_cell_cannot_run",
-    "The_release_manifest_lists_every_shipped_flow_version",
+    "The_manifest_lists_where_each_flow_is_used",
   ];
-  const all = [...KEYS.flatMap((k) => PER_FILE.map((t) => `${t}(${k})`)), ...WHOLE];
+  /** Tamma's tests also run on made-up flows of its own. */
+  const SAMPLES = [
+    `${HISTORY}(&quot;samples&quot;)`,
+    ...PER_FILE.map((t) => `${t}(samples sample-limits/1.0.0.json)`),
+  ];
+  const all = [
+    ...FILES.flatMap((f) => PER_FILE.map((t) => `${t}(definitions ${f})`)),
+    ...WHOLE,
+    ...SAMPLES,
+  ];
   type Result = [name: string, outcome: string, message?: string];
   const trx = (results: Result[]) => {
     const n = (o: string) => results.filter((r) => r[1] === o).length;
@@ -279,14 +215,8 @@ describe("--tamma-check", () => {
       if (body !== null) writeFileSync(join(dir, name as string), body);
       return r;
     };
-  const run = (answer: (c: Call) => Partial<ExecResult>, ...more: string[]) => {
-    const { root, definitions } = whole();
-    return cli(
-      brain("--checkout", root, "--flows", definitions, "--tamma-check", ...more),
-      root,
-      answer,
-    );
-  };
+  const run = (answer: (c: Call) => Partial<ExecResult>, ...more: string[]) =>
+    cli(brain(...dirs(samples), "--tamma-check", ...more), fixtures, answer);
 
   it("runs Tamma's own command in the checkout, and reads what it did", () => {
     const r = run(dotnet(trx(passed)));
@@ -298,18 +228,21 @@ describe("--tamma-check", () => {
       "test",
       "apps/tamma-elsa/tests/Tamma.Activities.Tests",
       "--filter",
-      "FullyQualifiedName~Tamma.Activities.Tests.BrainCell.BrainFlows",
+      "FullyQualifiedName~Tamma.Activities.Tests.BrainCell.BrainFlows.BrainFlowDefinitionFileTests",
     ]);
     expect(r.out).toContain(`Tamma's own check: ${all.length} test(s) passed`);
   });
 
-  it("never lets the run rewrite the lock or the catalog", () => {
+  it("gives it the flows folder, wherever that is, and never lets it rewrite the catalog", () => {
     let env: Record<string, string> | undefined;
     run((c) => {
       env = c.env;
       return dotnet(trx(passed))(c);
     });
-    expect(env).toMatchObject({ TAMMA_UPDATE_BRAIN_FLOWS: "0" });
+    expect(env).toMatchObject({
+      TAMMA_FLOW_DEFINITIONS: samples.replace(/[\\/]$/, ""),
+      TAMMA_UPDATE_BRAIN_FLOWS: "0",
+    });
   });
 
   it("uses the dotnet it is given", () => {
@@ -319,16 +252,16 @@ describe("--tamma-check", () => {
 
   it("puts a failed test on the file it is about, and others on the checkout", () => {
     const results = passed.map((p): Result => {
-      if (p[0] === `${PER_FILE[0]}(sample-check@1.0.1)`)
+      if (p[0] === `${PER_FILE[0]}(definitions sample-check/1.0.1.json)`)
         return [p[0], "Failed", "Expected &lt;empty&gt; &amp;amp; found\n  more"];
-      return p[0] === WHOLE[1] ? [p[0], "Failed", "not locked"] : p;
+      return p[0] === WHOLE[1] ? [p[0], "Failed", "out of date"] : p;
     });
     const r = run(dotnet(trx(results), { status: 1 }));
     expect(r.code).toBe(1);
     expect(r.out).toMatch(
-      /sample-check.1\.0\.1\.json: error \[tamma Matches_the_published_schema\] Expected <empty> &amp; found/,
+      /sample-check.1\.0\.1\.json: error \[tamma Passes_the_validator\] Expected <empty> &amp; found/,
     );
-    expect(r.out).toMatch(/error \[tamma Published_versions_are_immutable\] not locked/);
+    expect(r.out).toMatch(/error \[tamma The_activity_catalog_is_current\] out of date/);
     expect(r.out).toContain("2 error(s)");
   });
 
@@ -352,17 +285,17 @@ describe("--tamma-check", () => {
     [
       "a test was skipped",
       dotnet(trx([...passed.slice(1), [all[0] as string, "NotExecuted"]])),
-      /Matches_the_published_schema\(sample-build@1\.0\.0\)/,
+      /Passes_the_validator\(definitions sample-build\/1\.0\.0\.json\)/,
     ],
     [
       "a file has no tests",
-      dotnet(trx(passed.filter((p) => !p[0].includes("sample-check@1.0.1")))),
-      /sample-check@1\.0\.1/,
+      dotnet(trx(passed.filter((p) => !p[0].includes("sample-check/1.0.1")))),
+      /sample-check\/1\.0\.1/,
     ],
     [
-      "the lock was not tested",
-      dotnet(trx(passed.filter((p) => p[0] !== WHOLE[1]))),
-      /Published_versions_are_immutable/,
+      "only its own flows were tested",
+      dotnet(trx(passed.filter((p) => !p[0].includes("definitions")))),
+      /definitions sample-build/,
     ],
   ])("is an error, not a pass, when %s", (_, answer, why) => {
     const r = run(answer);
@@ -380,7 +313,7 @@ describe("--tamma-check", () => {
       const r = run(dotnet(trx(results)));
       expect(r.code).toBe(1);
       expect(r.out).toContain("did not run in full");
-      expect(r.out).toContain(name);
+      expect(r.out).toContain(name.replaceAll("&quot;", '"'));
     }
   });
 
@@ -390,11 +323,35 @@ describe("--tamma-check", () => {
     expect(r.out).toMatch(/did not run in full.*Some_later_test/);
   });
 
-  it("says that it does not look at flows outside the checkout", () => {
-    const { root } = whole();
-    const r = cli(brain(...dirs(samples, root), "--tamma-check"), root, dotnet(trx(passed)));
+  it("says which files are not where it looks: <flows folder>/<id>/<version>.json", () => {
+    const dir = flows();
+    cpSync(join(dir, "sample-check", "1.0.0.json"), join(dir, "loose.json"));
+    const r = cli(
+      brain("--checkout", product, "--flows", dir, "--tamma-check", join(dir, "loose.json")),
+      dir,
+      dotnet(trx(passed)),
+    );
     expect(r.code).toBe(1);
-    expect(r.out).toMatch(/1\.0\.0\.json: error \[tamma did-not-run\] .*definitions/);
+    expect(r.out).toMatch(/loose\.json: error \[tamma did-not-run\] .*<id>\/<version>\.json/);
     expect(r.out).not.toMatch(/test\(s\) passed/);
+    expect(r.calls).toEqual([]);
+  });
+
+  it("checks one flows folder at a time", () => {
+    const [one, two] = [flows(), flows()];
+    const r = cli(
+      brain(
+        "--checkout",
+        product,
+        "--tamma-check",
+        join(one, "sample-check", "1.0.0.json"),
+        join(two, "sample-check", "1.0.1.json"),
+      ),
+      one,
+      dotnet(trx(passed)),
+    );
+    expect(r.code).toBe(1);
+    expect(r.out).toMatch(/did not run in full.*one flows folder/);
+    expect(r.calls).toEqual([]);
   });
 });

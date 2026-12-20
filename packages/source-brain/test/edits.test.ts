@@ -103,6 +103,14 @@ describe("inputs", () => {
     expect(diff(next).in).toHaveLength(1);
   });
 
+  it("takes no variable for an input with a safety bound, which the cell would refuse", () => {
+    for (const name of ["maxSteps", "retriesJson"]) {
+      expect(() =>
+        editor.setStepField(open(), "Begin", ["params", name], { $variable: "taskVariable" }),
+      ).toThrow(new RegExp(`${name}.*written out`));
+    }
+  });
+
   it("points an output at a variable", () => {
     const next = editor.setStepField(
       open(),

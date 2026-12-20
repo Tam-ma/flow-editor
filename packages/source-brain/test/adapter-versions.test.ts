@@ -27,6 +27,7 @@ import {
   changed,
   checkoutDir,
   flowText,
+  manifestText,
   step,
   text,
 } from "./helpers.ts";
@@ -196,7 +197,9 @@ describe("the versions of a Brain flow", () => {
   });
 
   it("have the cells that can run them, from the release manifests", () => {
-    const contract = readBrainCheckout(checkoutDir);
+    const release = readReleaseManifest(manifestText);
+    if ("error" in release) throw new Error(release.error);
+    const contract = { ...readBrainCheckout(checkoutDir), releases: [release.manifest] };
     const cells = brainCatalog(contract);
     const needy = changed(build11, (d) => {
       d.customProperties["tamma:flowVersion"] = "2.0.0";
@@ -219,8 +222,9 @@ describe("the versions of a Brain flow", () => {
     });
     const empty = brainCatalog({ ...contract, releases: bare });
     expect(releaseMatrix(rows, versions.releases?.(empty) ?? null)).toEqual(m);
-    // Without a manifest nothing is known.
-    expect(versions.releases?.(brainCatalog({ ...contract, releases: [] })) ?? null).toBeNull();
+    // A checkout has no manifest: nothing is known from it.
+    const checkout = brainCatalog(readBrainCheckout(checkoutDir));
+    expect(versions.releases?.(checkout) ?? null).toBeNull();
   });
 
   it("are a rollback in the comparison as they are in the history", () => {
@@ -269,5 +273,7 @@ describe("the versions of a Brain flow", () => {
       versions.head({ ...files[0]!.doc!, requires: { engine } }, catalog)?.needs[0];
     expect(of("soon")?.doubt).toContain("cannot be read");
     expect(of(">=1")).toEqual({ name: "engine", least: "1", declared: true });
+    expect(of(">=1.0")).toEqual({ name: "engine", least: "1", declared: true });
+    expect(of(">=1.1")).toEqual({ name: "engine", least: "2", declared: true });
   });
 });
