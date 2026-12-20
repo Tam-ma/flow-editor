@@ -12,6 +12,18 @@ async function openSplit(page: Page, id = "sample.review") {
   await expect(page.getByTestId("node-scan")).toBeVisible();
 }
 
+/** The sample playbook of nine steps, in the split view. */
+async function openPlaybook(page: Page) {
+  await page.goto("/");
+  await page.getByTestId("source-lite").click();
+  await page.getByTestId("part-paper-plane").click();
+  await page.getByTestId("tab-split").click();
+  await expect(page.getByTestId("node-measure")).toBeVisible();
+}
+
+const zoomOf = async (page: Page) =>
+  Number.parseInt((await page.getByTestId("zoom-level").textContent()) ?? "", 10);
+
 /** What the graph shows, measured on screen. */
 async function measure(page: Page) {
   return page.evaluate(() => {
@@ -72,8 +84,8 @@ const meet = (a: Box, b: Box) =>
   a.top < b.bottom - 0.5 &&
   b.top < a.bottom - 0.5;
 
-function expectWhole(m: Measured) {
-  expect(m.nodes).toHaveLength(10);
+function expectWhole(m: Measured, count = 10) {
+  expect(m.nodes).toHaveLength(count);
   for (const n of m.nodes) {
     expect(n.left, `${n.name} left`).toBeGreaterThanOrEqual(m.pane.left);
     expect(n.top, `${n.name} top`).toBeGreaterThanOrEqual(m.pane.top);
@@ -205,6 +217,32 @@ for (const viewport of [
       }
     });
 
+    test("a playbook of nine steps is whole and readable, with one label per outcome at its end", async ({
+      page,
+    }) => {
+      await openPlaybook(page);
+      const m = await settled(page);
+      expectWhole(m, 10);
+      expectClear(m);
+      // It was 37% at 1280 while the main path drifted to the side.
+      expect(await zoomOf(page)).toBeGreaterThanOrEqual(
+        { 1100: 32, 1280: 44, 1440: 52 }[viewport.width]!,
+      );
+      for (let i = 0; i < 4; i++) {
+        const ends = await page
+          .locator('.route-label[aria-label*=" to the end: "]')
+          .evaluateAll((all) =>
+            all.map((e) => e.getAttribute("aria-label")!).filter((l) => !l.startsWith("show to")),
+          );
+        const outcomes = ends.map((l) => l.split(": ")[1]).sort();
+        // Near enough, the ports say it themselves.
+        const said = (await page.locator('[data-testid="node-stack"] .port-label').count()) > 0;
+        expect(outcomes).toEqual(said ? [] : ["denied", "exhausted", "pass"]);
+        await page.getByRole("button", { name: "Zoom in" }).click();
+        expectClear(await settled(page));
+      }
+    });
+
     test("a crowded branch routes the case that was dragged, or none", async ({ page }) => {
       await seed(page, crowded);
       await openFlow(page, crowded.id);
@@ -306,7 +344,7 @@ test("a panned graph stays where it was put when the pane changes", async ({ pag
 test("a step picked in the list stays in sight when the pane changes", async ({ page }) => {
   await openSplit(page);
   await settled(page);
-  for (let i = 0; i < 5; i++) await page.getByRole("button", { name: "Zoom in" }).click();
+  for (let i = 0; i < 4; i++) await page.getByRole("button", { name: "Zoom in" }).click();
   await page.getByTestId("step-item-rejected").click();
   const inSight = async () => {
     const m = await settled(page);
@@ -390,7 +428,7 @@ for (const height of [680, 800]) {
 }
 
 test("the keyboard reaches a condition where only names fit", async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.setViewportSize({ width: 1100, height: 680 });
   await openSplit(page);
   await settled(page);
   await expect(page.getByTestId("node-any")).toHaveClass(/\bname\b/);
@@ -444,4 +482,59 @@ test("a long condition is whole on hover, on keyboard focus and in the inspector
     (e) => e.scrollWidth > e.clientWidth || e.scrollHeight > e.clientHeight,
   );
   expect(cut).toBe(false);
+});
+
+test("a step that runs again says on which outcomes, on hover and focus", async ({ page }) => {
+  await openPlaybook(page);
+  await settled(page);
+  const mark = page.getByTestId("loop-fold");
+  const tip = page.getByRole("tooltip");
+  await mark.hover();
+  await expect(tip).toContainText(/fail.*: runs this step again/);
+  await page.mouse.move(2, 2);
+  await expect(tip).toHaveCount(0);
+  await tabTo(page, mark);
+  await expect(tip).toContainText("runs this step again");
+  // No line goes round the step for it.
+  await expect(page.locator('[data-testid^="rf__edge-fold->fold"]')).toHaveCount(0);
+});
+
+test("the end is a plain shape like the steps when it is too small for its word", async ({
+  page,
+}) => {
+  await openPlaybook(page);
+  await settled(page);
+  const end = page.getByTestId("node-end");
+  await expect(end).toHaveText("End");
+  while (!/\bshape\b/.test((await page.getByTestId("node-measure").getAttribute("class"))!)) {
+    await page.getByRole("button", { name: "Zoom out" }).click();
+    await settled(page);
+  }
+  await expect(end).toHaveClass(/\bshape\b/);
+  await expect(end).toHaveText("");
+  await end.hover();
+  await expect(page.getByRole("tooltip")).toContainText("The end of the flow");
+});
+
+test("the good path has one colour, whatever the source calls it", async ({ page }) => {
+  const color = (step: string, port: string) =>
+    page
+      .getByTestId(`node-${step}`)
+      .getByRole("button", { name: `${step}: ${port}`, exact: true })
+      .evaluate((e) => getComputedStyle(e).color);
+  await openSplit(page);
+  const [next, failed] = [await color("scan", "next"), await color("scan", "failed")];
+  expect(next).not.toBe(failed);
+  await openPlaybook(page);
+  expect(await color("fly", "pass")).toBe(next);
+  expect(await color("fly", "fail")).toBe(failed);
+  expect(new Set([next, failed, await color("fly", "exhausted")]).size).toBe(3);
+});
+
+test("an issue uses the width of its pane in the smallest window", async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 680 });
+  await openPlaybook(page);
+  const issue = page.locator(".issue").first();
+  const [row, text] = [await issue.boundingBox(), await issue.locator(".msg").boundingBox()];
+  expect(text!.width).toBeGreaterThan(row!.width * 0.85);
 });
