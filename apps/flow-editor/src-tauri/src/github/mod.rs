@@ -1209,6 +1209,30 @@ mod tests {
     }
 
     #[test]
+    fn a_kept_state_does_not_outlive_its_files() {
+        let api = Arc::new(tools::tests::MemoryApi::default());
+        let (g, config, data) = with_tools("tools-gone", api.clone());
+        let brain = tools::tests::tooling("sample-org/brain");
+        tools::tests::brain_repo(&api, &brain);
+        let list = g.check_tools(&config, &data).unwrap();
+        assert!(matches!(
+            state_of(&list, "brain", "rules"),
+            FetchedState::Kept { .. }
+        ));
+        let kept = tooling_dir(&data)
+            .join("brain/rules")
+            .join(tools::tests::COMMIT);
+        std::fs::remove_file(
+            kept.join("apps/tamma-elsa/flows/brain/catalog/activity-catalog.json"),
+        )
+        .unwrap();
+        assert!(!matches!(
+            state_of(&g.tools(&data), "brain", "rules"),
+            FetchedState::Kept { .. }
+        ));
+    }
+
+    #[test]
     fn a_runner_that_was_not_the_file_expected_is_said_so_with_its_checksum() {
         let Some(system) = tools::system() else {
             return;

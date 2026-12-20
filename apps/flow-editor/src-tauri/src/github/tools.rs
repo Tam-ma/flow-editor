@@ -1636,7 +1636,7 @@ pub mod tests {
         fs::write(
             &gh,
             format!(
-                "#!/bin/sh\nf=\"{}/answers/$(printf %s \"$4\" | tr '/?=' '___')\"\n\
+                "#!/bin/sh\nfor a; do p=\"$a\"; done\nf=\"{}/answers/$(printf %s \"$p\" | tr '/?=' '___')\"\n\
                  if [ -f \"$f\" ]; then cat \"$f\"; exit 0; fi\n\
                  echo '{{\"message\":\"Not Found\"}}'\necho 'gh: Not Found (HTTP 404)' >&2\nexit 1\n",
                 root.display()
@@ -1694,6 +1694,238 @@ pub mod tests {
         fs::write(&program, "#!/bin/sh\nexit 2\n").unwrap();
         assert_eq!(starts(&program), Err("it ended with 2".into()));
         assert!(starts(&at.join("missing")).is_err());
+    }
+
+    // ----- what the review of #35 found: each fails on the code before it -----
+
+    /// A file of what was kept, changed after it was checked.
+    fn spoil(path: &Path) {
+        fs::write(path, "changed after the check").unwrap();
+    }
+
+    #[test]
+    fn a_kept_runner_changed_after_its_check_is_not_used() {
+        for change in ["dependency", "program", "extra"] {
+            let root = temp("spoiled-runner");
+            let api = MemoryApi::default();
+            let t = tooling("sample-org/brain");
+            let archive = good_archive();
+            published(&api, &t, &archive, &sha256_of(&archive));
+            let (program, _) = fetch_runner(&api, &root, "brain", &t, SYSTEM, &started()).unwrap();
+            match change {
+                "dependency" => spoil(&program.with_file_name("lib").join("sample.dll")),
+                "program" => spoil(&program),
+                _ => spoil(&program.with_file_name("planted.dll")),
+            }
+            assert_eq!(kept_runner(&root, "brain", &t), None, "{change}");
+        }
+    }
+
+    /// Lite's repository at the commit, made up, with `manifests` in its releases folder.
+    fn lite_repo(api: &MemoryApi, t: &Tooling, manifests: &[&str]) {
+        api.has(&format!("repos/{}", t.repository), "{}");
+        api.has(&contents(t, "Cargo.toml"), "[workspace]\n");
+        let list: Vec<Value> = manifests
+            .iter()
+            .map(|n| serde_json::json!({"name": n, "type": "file"}))
+            .collect();
+        api.has(
+            &contents(t, "deploy/lite/releases"),
+            Value::Array(list).to_string(),
+        );
+        for n in manifests {
+            let encoded = n.replace(' ', "%20");
+            api.has(
+                &contents(t, &format!("deploy/lite/releases/{encoded}")),
+                "{}",
+            );
+        }
+    }
+
+    #[test]
+    fn kept_rules_with_a_manifest_not_fetched_are_not_used() {
+        let root = temp("extra-rules");
+        let api = MemoryApi::default();
+        let t = tooling("sample-org/lite");
+        lite_repo(&api, &t, &["0.1.0.json"]);
+        let (dir, _) = fetch_rules(&api, &root, "lite", &t).unwrap();
+        fs::write(dir.join("deploy/lite/releases/9.9.9.json"), "{}").unwrap();
+        assert_eq!(kept_rules(&root, "lite", &t), None);
+    }
+
+    #[test]
+    fn a_manifests_name_is_sent_encoded() {
+        let root = temp("encoded");
+        let api = MemoryApi::default();
+        let t = tooling("sample-org/lite");
+        lite_repo(&api, &t, &["a b.json"]);
+        fetch_rules(&api, &root, "lite", &t).unwrap();
+        let asked = api.asked();
+        assert!(
+            asked.contains(&contents(&t, "deploy/lite/releases/a%20b.json")),
+            "{asked:?}"
+        );
+        assert!(asked.iter().all(|p| !p.contains(' ')), "{asked:?}");
+    }
+
+    /// A PAX header of `bytes` of made-up metadata, before a file.
+    fn with_pax(bytes: usize) -> Vec<u8> {
+        let top = folder_of(SYSTEM);
+        let value = "x".repeat(bytes);
+        let record = |len: usize| format!("{len} comment={value}\n");
+        let mut len = record(0).len();
+        while record(len).len() != len {
+            len = record(len).len();
+        }
+        targz(&[
+            ("pax", tar::EntryType::XHeader, record(len).as_bytes()),
+            (&format!("{top}/COMMIT"), tar::EntryType::Regular, b"x"),
+        ])
+    }
+
+    #[test]
+    fn metadata_beyond_its_limit_is_refused() {
+        let at = temp("pax");
+        fs::write(at.join("big.tar.gz"), with_pax(2 * 1024 * 1024)).unwrap();
+        assert!(unpack(&at.join("big.tar.gz"), &at.join("into"), &folder_of(SYSTEM)).is_err());
+        fs::write(at.join("small.tar.gz"), with_pax(10)).unwrap();
+        unpack(&at.join("small.tar.gz"), &at.join("ok"), &folder_of(SYSTEM)).unwrap();
+    }
+
+    #[test]
+    fn windows_paths_are_no_plain_paths() {
+        for p in [
+            "C:\\evil",
+            "..\\evil",
+            "a\\..\\..\\evil",
+            "\\\\server\\share",
+            "a:b",
+        ] {
+            assert_eq!(plain(Path::new(p)), None, "{p}");
+        }
+        let top = folder_of(SYSTEM);
+        let at = temp("windows");
+        let archive = targz(&[(
+            &format!("{top}\\..\\..\\evil"),
+            tar::EntryType::Regular,
+            b"x",
+        )]);
+        fs::write(at.join("a.tar.gz"), archive).unwrap();
+        assert!(unpack(&at.join("a.tar.gz"), &at.join("into"), &top).is_err());
+    }
+
+    #[test]
+    fn a_runner_that_says_only_part_of_its_commit_is_not_kept() {
+        let top = folder_of(SYSTEM);
+        let archive = targz(&[
+            (&format!("{top}/{PROGRAM}"), tar::EntryType::Regular, b"x"),
+            (
+                &format!("{top}/COMMIT"),
+                tar::EntryType::Regular,
+                &COMMIT.as_bytes()[..7],
+            ),
+        ]);
+        let api = MemoryApi::default();
+        let t = tooling("sample-org/brain");
+        published(&api, &t, &archive, &sha256_of(&archive));
+        let e = fails_and_keeps_nothing(&api, &t, &started());
+        assert_eq!(e.why(), "was not the file expected");
+    }
+
+    #[test]
+    fn a_release_whose_tag_is_on_another_commit_is_not_the_one() {
+        let api = MemoryApi::default();
+        let t = tooling("sample-org/brain");
+        let archive = good_archive();
+        published(&api, &t, &archive, &sha256_of(&archive));
+        api.has(
+            &format!("repos/{}/git/ref/tags/{}", t.repository, t.tag()),
+            r#"{"object":{"type":"commit","sha":"0123456ffffffffffffffffffffffffffffffff0"}}"#,
+        );
+        let e = release(&api, &t, SYSTEM).unwrap_err();
+        assert_eq!(e.why(), "was not the file expected");
+    }
+
+    #[test]
+    fn a_download_shorter_than_the_release_says_is_not_kept() {
+        let api = MemoryApi::default();
+        let t = tooling("sample-org/brain");
+        let archive = good_archive();
+        published(&api, &t, &archive, &sha256_of(&archive));
+        // The release says one byte more than is sent; SHA256SUMS lists what is sent.
+        api.has(
+            &format!("repos/{}/releases/tags/{}", t.repository, t.tag()),
+            serde_json::json!({"assets": [
+                {"id": 7, "name": "SHA256SUMS", "size": 200},
+                {"id": 8, "name": format!("{}.tar.gz", folder_of(SYSTEM)), "size": archive.len() + 1}
+            ]})
+            .to_string(),
+        );
+        let e = fails_and_keeps_nothing(&api, &t, &started());
+        assert_eq!(e.why(), "could not be downloaded");
+    }
+
+    #[cfg(unix)]
+    fn script(at: &Path, name: &str, body: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let p = at.join(name);
+        fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+        p
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_runner_is_tried_without_the_editors_environment() {
+        assert!(
+            std::env::var_os("CARGO_MANIFEST_DIR").is_some(),
+            "cargo sets it for tests"
+        );
+        let at = temp("env");
+        let seen = at.join("seen");
+        let program = script(&at, PROGRAM, &format!("env > '{}'\nexit 0", seen.display()));
+        starts(&program).unwrap();
+        let env = fs::read_to_string(&seen).unwrap();
+        assert!(!env.contains("CARGO_MANIFEST_DIR="), "{env}");
+        assert!(env.contains("PATH="), "{env}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn gh_is_asked_about_github_com_alone_and_its_words_stay_off_the_page() {
+        let at = temp("gh-words");
+        let args = at.join("args");
+        let gh = GhApi(script(
+            &at,
+            "gh",
+            &format!(
+                "printf '%s\\n' \"$@\" > '{}'\n\
+                 echo 'gh: token ghp_SAMPLEsecretSAMPLEsecret00 refused (HTTP 500)' >&2\nexit 1",
+                args.display()
+            ),
+        ));
+        let e = gh
+            .get("repos/o/r", JSON, 100, SMALL, &mut vec![])
+            .unwrap_err();
+        let said = serde_json::to_string(&FetchedState::from(Failure::api(e, "o/r"))).unwrap();
+        assert!(!said.contains("ghp_"), "{said}");
+        let args = fs::read_to_string(&args).unwrap();
+        assert!(args.contains("--hostname\ngithub.com\n"), "{args}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn gh_that_goes_quiet_is_stopped_at_its_time() {
+        let at = temp("gh-quiet");
+        let gh = GhApi(script(&at, "gh", "printf partial\nexec 1>&-\nsleep 30"));
+        let start = Instant::now();
+        let got = gh.get("repos/o/r", JSON, 100, Duration::from_secs(1), &mut vec![]);
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            start.elapsed()
+        );
+        assert!(got.is_err(), "{got:?}");
     }
 
     /// Against GitHub itself, read-only, signed in as `gh` is: Brain's rules and runner at the
