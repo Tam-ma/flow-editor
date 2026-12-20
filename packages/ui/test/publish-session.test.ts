@@ -3,6 +3,7 @@ import type { SourceId } from "@flow-editor/core";
 import { LITE_CONTRACT_FILES } from "@flow-editor/source-lite";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { HostError } from "../src/host.ts";
 import type { MemoryHost } from "../src/memoryHost.ts";
 import { type PublishSource, requestOf, useChoices } from "../src/publish/candidates.ts";
 import type { MergeStage, PublishRequest, ReviewFinding } from "../src/publish/host.ts";
@@ -305,7 +306,7 @@ describe("the versions to choose from", () => {
     ];
     const one = '{"steps":[{"action":"a.used"}]}';
     const request = await ask("desktop", [one]);
-    const { folder: _, problems: __, ...sent } = choice!;
+    const { folder: _, problems: __, title: ___, ...sent } = choice!;
     expect(request).toEqual({
       summary: "finds it",
       flows: [{ ...sent, text: one, note: "Finds." }],
@@ -341,6 +342,15 @@ describe("the versions to choose from", () => {
       { state: "missing", name: schema },
     ];
     expect((await ask("lite", ["{}"])).reference).toEqual([]);
+    // Without a checkout of the source, it goes without them; any other failure stops it.
+    host.readContract = async () => {
+      throw new HostError("not-a-checkout", "choose a lite checkout first");
+    };
+    expect((await ask("lite", ["{}"])).reference).toEqual([]);
+    host.readContract = async () => {
+      throw new HostError("io", "disk on fire");
+    };
+    await expect(ask("lite", ["{}"])).rejects.toThrow("disk on fire");
   });
 
   it("are not ready with changes that are not saved, or when nobody can say what is published", async () => {
