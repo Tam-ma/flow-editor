@@ -581,8 +581,13 @@ for the sign-in itself.
 - It is for the files' SHA-256. What must be fixed is kept by its file and the contents it was found
   in, whatever the file is published with. It stays until the file has changed *and* a later review
   no longer finds it, or until it is sent with the person's reason: asking again, another agent or a
-  note at the same place does not make it go away. The same question is not asked twice. This is
-  kept in memory only, so it starts anew with the app.
+  note at the same place does not make it go away. The same question is not asked twice (that
+  one is remembered only while the app is open).
+- What must be fixed is noted on this computer, in `findings.json` beside the notes of the pull
+  requests, under the same lock and read just as strictly. Closing the app forgets none of it. Only
+  the findings and the hashes of the files are in it, never a flow's text. A note that cannot be
+  read is set aside, and that review counts as none: the person reviews again, and it is never
+  taken for nothing to fix.
 - What must be fixed holds the publish until the person says in a line why it goes out as it is, and
   so does having no review. Notes hold nothing.
 

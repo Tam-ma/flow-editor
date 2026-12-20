@@ -408,6 +408,7 @@ impl Publisher {
         left::tidy(&dir.join("publishes"));
         *self.notes.lock().unwrap() = Notes(Some(dir.join("publishes")));
         self.merges.keep_in(dir.join("merges"));
+        self.past.lock().unwrap().keep_in(dir.join("merges"));
     }
 
     /// The agents that can review, and why one cannot now.

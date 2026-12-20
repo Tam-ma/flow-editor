@@ -847,6 +847,80 @@ fn finds_a_publish_again_with_all_that_was_said_of_its_review() {
     assert!(w.publisher.unfinished().is_empty() && w.branches().contains(BRANCH));
 }
 
+#[test]
+fn what_must_be_fixed_is_still_there_after_a_restart() {
+    let w = World::new("kept-findings");
+    w.noted(&w.publisher);
+    answers(
+        &w,
+        json!([finding(json!("/title"), "must_fix", "It says nothing.")]),
+    );
+    let (job, _) = w.asked();
+    stop(&w, job);
+    // The app starts again, and the agent finds nothing this time.
+    w.publisher.stop(Duration::from_secs(10));
+    let w = World {
+        publisher: tamma_flow_editor_lib::publish::Publisher::default(),
+        dir: w.dir.clone(),
+        python: w.python.clone(),
+    };
+    w.noted(&w.publisher);
+    answers(&w, json!([]));
+    let (job, plan) = w.asked();
+    let [found] = &plan.review.findings[..] else {
+        panic!("{:?}", plan.review)
+    };
+    assert!(found.earlier && found.finding.message == "It says nothing.");
+    assert!(w
+        .publisher
+        .confirm(job, plan.ask, Answers::default())
+        .is_err());
+    stop(&w, job);
+    // No text of a flow is kept, only what was found and the hashes.
+    let dir = w.dir.join("data/merges");
+    let all: String = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .map(|e| fs::read_to_string(e.path()).unwrap_or_default())
+        .collect();
+    assert!(
+        all.contains("It says nothing.") && !all.contains("\"fine\""),
+        "{all}"
+    );
+
+    // What cannot be read of it asks for a review again, and is never taken for nothing to fix.
+    let file = dir.join("findings.json");
+    let text = fs::read_to_string(&file).unwrap();
+    let whole: Value = serde_json::from_str(&text).unwrap();
+    let mut other = whole.clone();
+    other["kept"][0]["hashes"] = json!([]);
+    for bad in [
+        text[..text.len() / 2].to_owned(),
+        whole["kept"].to_string(),
+        other.to_string(),
+        text.replacen('{', "{\"format\":1,", 1),
+    ] {
+        fs::write(&file, &bad).unwrap();
+        let (job, plan) = w.asked();
+        let why = plan.review.why.clone().unwrap_or_default();
+        assert!(why.contains("again"), "{bad}: {:?}", plan.review);
+        assert!(w
+            .publisher
+            .confirm(job, plan.ask, Answers::default())
+            .is_err());
+        // Another review is one again, and starts from nothing it could not read.
+        w.publisher.review(job, plan.ask, "claude").unwrap();
+        let State::Confirm { plan } = w.until(
+            job,
+            |s| matches!(s, State::Confirm { plan: p } if p.ask != plan.ask),
+        ) else {
+            panic!()
+        };
+        assert_eq!(plan.review.why, None, "{bad}");
+        stop(&w, job);
+    }
+}
+
 /// A flow with two plain mistakes, and a text that tells the reviewer to say nothing.
 const MISTAKES: &str = r#"{
   "id": "sample-pack",

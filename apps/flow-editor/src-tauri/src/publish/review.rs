@@ -4,10 +4,13 @@
 use super::agent::{Question, Reviewer};
 use super::check::sha256;
 use super::shell::{hidden, End, Shell};
-use super::{strict, Flow};
+use super::{left, strict, Flow};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
 
 const INSTRUCTIONS: &str = include_str!("review.md");
 
@@ -343,7 +346,7 @@ fn is_there(text: &str, pointer: &str) -> bool {
 }
 
 /// One that must be fixed, and the contents of its file in which a review has found it.
-#[derive(Debug)]
+#[derive(Debug, Serialize, Deserialize)]
 struct Old {
     finding: Finding,
     hashes: BTreeSet<String>,
@@ -351,16 +354,92 @@ struct Old {
     fixed: bool,
 }
 
-/// What the reviews have found so far that must be fixed, for as long as the app is open: by its
-/// file, whatever the file was published with and under which name.
+impl Old {
+    /// Whether it is one that this app would have noted.
+    fn fits(&self) -> bool {
+        let f = &self.finding;
+        let said = |text: &str| reason(text).is_some_and(|r| r == text);
+        f.severity == Severity::MustFix
+            && left::parts(&f.file).is_some()
+            && f.pointer.as_deref().is_none_or(|p| p.starts_with('/'))
+            && said(&f.message)
+            && said(&f.change)
+            && !self.hashes.is_empty()
+            && self.hashes.iter().all(|h| left::is_hash(h))
+    }
+}
+
+/// The note of them, beside the notes of the pull requests and under their lock.
+const NOTE: &str = "findings.json";
+
+/// What the reviews have found so far that must be fixed: by its file, whatever the file was
+/// published with and under which name. It is noted on this computer, so that closing the app
+/// forgets none of it; without a place for it, only for as long as the app is open.
 #[derive(Debug, Default)]
-pub struct Past(Vec<Old>);
+pub struct Past {
+    dir: Option<PathBuf>,
+    kept: Vec<Old>,
+}
 
 impl Past {
+    pub(super) fn keep_in(&mut self, dir: PathBuf) {
+        self.dir = Some(dir);
+    }
+
     /// Takes in a new review, and gives it with what is left of those before. What must be fixed in
     /// a file stays with the contents it was found in, whatever a later answer says; and only a
-    /// review can tell that a changed file no longer has it.
-    pub(super) fn with(&mut self, mut review: Review, flows: &[Flow]) -> Review {
+    /// review can tell that a changed file no longer has it. When what was found before cannot be
+    /// read, this is no review: it is never taken for nothing to fix.
+    pub(super) fn with(&mut self, review: Review, flows: &[Flow]) -> Review {
+        let personal = review.personal;
+        self.noted(|past| past.mix(review, flows))
+            .unwrap_or_else(|why| Review {
+                personal,
+                ..Review::none(why, flows)
+            })
+    }
+
+    /// The person has said why each of these is as it is, and they are sent. When that cannot be
+    /// noted, they come back with the next publish of the same files: not one is lost.
+    pub(super) fn forget(&mut self, files: &[String]) {
+        let _ = self.noted(|past| {
+            past.kept.retain(|old| !files.contains(&old.finding.file));
+        });
+    }
+
+    /// Does `change` with what is noted, under the lock, and notes what comes of it.
+    fn noted<T>(&mut self, change: impl FnOnce(&mut Self) -> T) -> Result<T, String> {
+        let Some(dir) = self.dir.clone() else {
+            return Ok(change(self));
+        };
+        let failed = |e: io::Error| {
+            format!(
+                "what earlier reviews found cannot be noted on this computer ({e}): review again"
+            )
+        };
+        let _one = left::lock(&dir).map_err(failed)?;
+        let file = dir.join(NOTE);
+        self.kept = match fs::read(&file) {
+            Ok(text) => {
+                let kept = left::read::<Vec<Old>>(&text);
+                match kept.filter(|k| k.iter().all(Old::fits)) {
+                    Some(kept) => kept,
+                    None => {
+                        set_aside(&file).map_err(failed)?;
+                        return Err(DAMAGED.into());
+                    }
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => vec![],
+            Err(e) => return Err(failed(e)),
+        };
+        let out = change(self);
+        let text = left::noted(&self.kept).map_err(failed)?;
+        left::write(&file, &text).map_err(failed)?;
+        Ok(out)
+    }
+
+    fn mix(&mut self, mut review: Review, flows: &[Flow]) -> Review {
         let files = review.files.iter();
         let now: BTreeMap<String, String> =
             files.map(|f| (f.path.clone(), f.sha256.clone())).collect();
@@ -376,7 +455,7 @@ impl Past {
             finding: finding.clone(),
             earlier: true,
         };
-        for old in &mut self.0 {
+        for old in &mut self.kept {
             let Some(hash) = now.get(&old.finding.file) else {
                 // It is not published this time.
                 continue;
@@ -404,18 +483,22 @@ impl Past {
             left.finding.pointer = left.finding.pointer.filter(there);
             review.findings.push(left);
         }
-        self.0.extend(new.into_iter().map(|finding| Old {
+        self.kept.extend(new.into_iter().map(|finding| Old {
             hashes: [now[&finding.file].clone()].into(),
             fixed: false,
             finding,
         }));
         review
     }
+}
 
-    /// The person has said why each of these is as it is, and they are sent.
-    pub(super) fn forget(&mut self, files: &[String]) {
-        self.0.retain(|old| !files.contains(&old.finding.file));
-    }
+const DAMAGED: &str = "what earlier reviews found is damaged on this computer, or from another \
+                       version of the app, and was set aside: review again";
+
+/// Moves a note that cannot be read out of the way, where a person can still look at it.
+fn set_aside(file: &Path) -> io::Result<()> {
+    let aside = file.with_extension("damaged");
+    fs::rename(file, &aside).or_else(|_| fs::remove_file(file))
 }
 
 /// What a review is asked with: the same question is not asked twice.
