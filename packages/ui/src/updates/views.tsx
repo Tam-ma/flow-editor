@@ -209,7 +209,7 @@ export function About(props: { updates: Updates; onWarning: () => void }) {
             Check for updates
           </button>
         )}
-        <button type="button" className="link" onClick={props.onWarning}>
+        <button type="button" onClick={props.onWarning}>
           The system's warning when it first opened
         </button>
       </div>
@@ -290,7 +290,12 @@ const WARNING: Record<System, { title: string; said: string[]; past: string; sig
 };
 
 /** Shown once, the first time the installed editor opens: what the system said, and why. */
-export function FirstRunNote(props: { system: System; onClose: () => void }) {
+export function FirstRunNote(props: {
+  system: System;
+  onClose: () => void;
+  /** Settings › About, where the updates are. */
+  onAbout: () => void;
+}) {
   const w = WARNING[props.system];
   return (
     <div className="dialog-backdrop">
@@ -319,7 +324,10 @@ export function FirstRunNote(props: { system: System; onClose: () => void }) {
           signed with its own key. Updates install without this warning.
         </p>
         <div className="dialog-actions">
-          {/* biome-ignore lint/a11y/noAutofocus: the one way on */}
+          <button type="button" onClick={props.onAbout}>
+            Settings › About
+          </button>
+          {/* biome-ignore lint/a11y/noAutofocus: the way on */}
           <button type="button" className="primary" autoFocus onClick={props.onClose}>
             Got it
           </button>

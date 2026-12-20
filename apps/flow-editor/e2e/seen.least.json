@@ -1736,41 +1736,6 @@
     "picked under the pointer": 3,
     "focus": 12
   },
-  "release-first-run-macos": {
-    "text": 8,
-    "edge of a control": 1,
-    "pointer": 10,
-    "picked under the pointer": 2,
-    "focus": 1
-  },
-  "release-first-run-windows": {
-    "text": 8,
-    "edge of a control": 1,
-    "pointer": 10,
-    "picked under the pointer": 2,
-    "focus": 1
-  },
-  "release-settings-about": {
-    "text": 10,
-    "edge of a control": 1,
-    "pointer": 60,
-    "picked under the pointer": 3,
-    "focus": 3
-  },
-  "release-settings-failed": {
-    "text": 12,
-    "edge of a control": 2,
-    "pointer": 63,
-    "picked under the pointer": 3,
-    "focus": 4
-  },
-  "release-settings-ready": {
-    "text": 14,
-    "edge of a control": 1,
-    "pointer": 61,
-    "picked under the pointer": 3,
-    "focus": 3
-  },
   "release-update-download-failed": {
     "text": 110,
     "edge of a control": 21,
@@ -1860,5 +1825,40 @@
     "pointer": 60,
     "picked under the pointer": 3,
     "focus": 52
+  },
+  "release-first-run-macos": {
+    "text": 9,
+    "edge of a control": 2,
+    "pointer": 11,
+    "picked under the pointer": 2,
+    "focus": 2
+  },
+  "release-first-run-windows": {
+    "text": 9,
+    "edge of a control": 2,
+    "pointer": 11,
+    "picked under the pointer": 2,
+    "focus": 2
+  },
+  "release-settings-about": {
+    "text": 10,
+    "edge of a control": 2,
+    "pointer": 61,
+    "picked under the pointer": 3,
+    "focus": 3
+  },
+  "release-settings-failed": {
+    "text": 12,
+    "edge of a control": 3,
+    "pointer": 64,
+    "picked under the pointer": 3,
+    "focus": 4
+  },
+  "release-settings-ready": {
+    "text": 14,
+    "edge of a control": 2,
+    "pointer": 62,
+    "picked under the pointer": 3,
+    "focus": 3
   }
 }
