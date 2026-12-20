@@ -855,3 +855,43 @@ fn takes_no_pull_request_for_its_own_that_somebody_else_opened() {
     assert!(message.contains("/pull/9"), "{message}");
     assert!(w.publisher.merges().is_empty());
 }
+
+#[test]
+fn says_when_somebody_else_merged_other_files_and_not_that_it_is_published() {
+    let w = opened("merged-by-another");
+    // While the editor was closed, somebody put other files on the branch and merged it.
+    let main = w.hub(&["rev-parse", "refs/heads/main"]);
+    let other = w.hub(&[
+        "commit-tree",
+        "-p",
+        BRANCH,
+        "-m",
+        "other files",
+        &format!("{main}^{{tree}}"),
+    ]);
+    w.hub(&["update-ref", &format!("refs/heads/{BRANCH}"), &other]);
+    let merged = w.hub(&[
+        "commit-tree",
+        "-p",
+        &main,
+        "-p",
+        &other,
+        "-m",
+        "Merge pull request #7",
+        &format!("{other}^{{tree}}"),
+    ]);
+    w.hub(&["update-ref", "refs/heads/main", &merged]);
+    pull(
+        &w,
+        json!({ "state": "MERGED", "mergeCommit": { "oid": merged }, "headRefOid": other }),
+    );
+    w.publisher.follow(follow(&w));
+    let m = until(&w.publisher, |m| {
+        matches!(m.stage, Stage::Merged { .. } | Stage::Stopped { .. })
+    });
+    assert!(
+        matches!(&m.stage, Stage::Stopped { why, again: false } if why.contains("somebody else")),
+        "{m:?}"
+    );
+    assert_eq!(calls(&w, "/merge"), 0);
+}
