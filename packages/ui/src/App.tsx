@@ -1,4 +1,9 @@
-import { type NodeKind, type SourceId, supportedKinds } from "@flow-editor/core";
+import {
+  type ActionCatalog,
+  type NodeKind,
+  type SourceId,
+  supportedKinds,
+} from "@flow-editor/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { GraphView } from "./components/GraphView.tsx";
 import { Inspector } from "./components/Inspector.tsx";
@@ -39,6 +44,33 @@ function peek(text: string): { id?: string; version?: string; title?: string } {
   }
 }
 
+/** A path inside a checkout, relative to it, as the source's layout rules read it. */
+function relativeTo(checkout: string, path: string): string {
+  return path.slice(checkout.length).replace(/^[\\/]+/, "");
+}
+
+/** The engines a flow can be checked against: the baseline up to one past the current. */
+export function enginesOf(catalog: ActionCatalog): { version: number; note: string }[] {
+  const e = catalog.engine;
+  if (!e) return [];
+  const out = [];
+  for (let v = e.baseline; v <= e.current + 1; v++) {
+    out.push({
+      version: v,
+      note: v === e.current ? "current" : v > e.current ? "assumed, not released" : "older",
+    });
+  }
+  return out;
+}
+
+/** Whether an engine version runs a kind of step, by the catalog's engine table. */
+export function kindRuns(catalog: ActionCatalog, kind: NodeKind, engine: number): boolean {
+  const supported = supportedKinds(catalog);
+  if (!supported) return true;
+  const since = catalog.engine?.features[`kind:${kind}`];
+  return supported.has(kind) && since !== undefined && since <= engine;
+}
+
 const isEditable = (t: EventTarget | null) => {
   const el = t as HTMLElement | null;
   return (
@@ -64,6 +96,8 @@ export function App(props: { host: Host; initialTab?: Tab }) {
   const [openPath, setOpenPath] = useState<string | null>(null);
   const [, bump] = useState(0);
   const [tab, setTab] = useState<Tab>(props.initialTab ?? "graph");
+  const engines = enginesOf(catalog);
+  const [engine, setEngine] = useState<number>(catalog.engine?.current ?? 1);
   const [note, setNote] = useState<Note | null>(null);
   const [dupOpen, setDupOpen] = useState(false);
   const checkout = settings?.checkouts[sourceId];
@@ -121,14 +155,20 @@ export function App(props: { host: Host; initialTab?: Tab }) {
   }, [knownFlows]);
 
   const newStore = useCallback(
-    () =>
+    (path: string) =>
       new EditorStore({
         adapter: source.adapter!,
         catalog,
         knownFlows,
+        engine,
+        file: checkout && path.startsWith(checkout) ? relativeTo(checkout, path) : path,
       }),
-    [source, catalog, knownFlows],
+    [source, catalog, knownFlows, engine, checkout],
   );
+
+  useEffect(() => {
+    for (const s of sessions.current.values()) s.store.setEngine(engine);
+  }, [engine]);
 
   const openVersion = useCallback(
     async (flowId: string, version: string, path: string) => {
@@ -136,7 +176,7 @@ export function App(props: { host: Host; initialTab?: Tab }) {
       if (!s) {
         try {
           const text = await host.readFile(path);
-          const st = newStore();
+          const st = newStore(path);
           st.open({ path, text });
           s = { flowId, version, path, store: st };
           sessions.current.set(path, s);
@@ -207,7 +247,7 @@ export function App(props: { host: Host; initialTab?: Tab }) {
         return false;
       }
       const path = await host.flowPath(sourceId, checkout, id, version);
-      const st = newStore();
+      const st = newStore(path);
       st.open({ path, text, isNew: true });
       sessions.current.set(path, { flowId: id, version, path, store: st });
       setOpenPath(path);
@@ -305,10 +345,10 @@ export function App(props: { host: Host; initialTab?: Tab }) {
     return list.sort((a, b) => a.id.localeCompare(b.id));
   })();
 
-  const kinds = useMemo(() => {
-    const supported = supportedKinds(catalog);
-    return (store?.editor?.stepKinds ?? []).filter((k) => !supported || supported.has(k));
-  }, [catalog, store]);
+  const kinds = useMemo(
+    () => (store?.editor?.stepKinds ?? []).filter((k) => kindRuns(catalog, k, engine)),
+    [catalog, store, engine],
+  );
 
   const entry = open ? entries.find((e) => e.id === open.flowId) : undefined;
 
@@ -339,6 +379,9 @@ export function App(props: { host: Host; initialTab?: Tab }) {
           onExport={() => void doExport()}
           onDuplicate={() => setDupOpen(true)}
           canImport={!!checkout}
+          engines={engines}
+          engine={engine}
+          onEngine={setEngine}
         />
         {source.stubNote ? (
           <div className="banner stub" role="note" data-testid="stub-banner">

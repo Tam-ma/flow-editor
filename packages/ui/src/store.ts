@@ -22,6 +22,10 @@ export interface StoreOptions<Doc> {
   knownFlows?: ReadonlyMap<string, readonly string[]>;
   /** The shipped text of the flow, for the version rules. */
   shipped?: string;
+  /** The engine version to check against; the catalog's current one when not given. */
+  engine?: number;
+  /** The file's path relative to the checkout, for sources that tie a path to the id. */
+  file?: string;
   /** Clock for merging quick edits; tests pass their own. */
   now?: () => number;
 }
@@ -83,6 +87,8 @@ export class EditorStore<Doc = unknown> {
   private readonly catalog: ActionCatalog;
   private knownFlows: ReadonlyMap<string, readonly string[]> | undefined;
   private readonly shipped: string | undefined;
+  private engine: number | undefined;
+  private readonly file: string | undefined;
   private readonly now: () => number;
   private readonly listeners = new Set<() => void>();
   private past: Snapshot<Doc>[] = [];
@@ -99,6 +105,8 @@ export class EditorStore<Doc = unknown> {
     this.catalog = opts.catalog;
     this.knownFlows = opts.knownFlows;
     this.shipped = opts.shipped;
+    this.engine = opts.engine;
+    this.file = opts.file;
     this.now = opts.now ?? (() => Date.now());
     this.state = {
       path: null,
@@ -148,6 +156,8 @@ export class EditorStore<Doc = unknown> {
         catalog: this.catalog,
         ...(this.knownFlows ? { knownFlows: this.knownFlows } : {}),
         ...(this.shipped !== undefined ? { shipped: this.shipped } : {}),
+        ...(this.engine !== undefined ? { engine: this.engine } : {}),
+        ...(this.file !== undefined ? { file: this.file } : {}),
       });
     } catch (e) {
       v = {
@@ -354,6 +364,13 @@ export class EditorStore<Doc = unknown> {
 
   clearError(): void {
     if (this.state.error !== null) this.set({ error: null });
+  }
+
+  /** Checks against another engine version (a test run may target one). */
+  setEngine(engine: number | undefined): void {
+    if (engine === this.engine) return;
+    this.engine = engine;
+    this.set(this.derive(this.state.text, this.good()));
   }
 
   setKnownFlows(known: ReadonlyMap<string, readonly string[]>): void {
