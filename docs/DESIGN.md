@@ -965,28 +965,41 @@ in `src-tauri/src/runner/lite.rs`, and differs from Desktop's in what it needs:
   of the same archive and its `COMMIT` in the resources (`lite-runner/`). The panel says "Came with
   the editor", and its tooltip names the commit. A program the owner picks goes before it; it must
   lie in a `tamma-brain` checkout, whose Worker it runs. A build for development brings none and
-  uses the newest `tamma-brain-flows` built in the checkout. A program counts as the runner when its
-  usage text names the schema `tamma.flow-runner.v1` and every option the editor uses. Otherwise the
-  panel says that either the program or the editor is too old. No version number is compared.
-- **The pin** is `apps/flow-editor/lite-runner.json`, and nothing else names the release: its
-  commit, and the SHA-256 of each system's archive. `node apps/flow-editor/scripts/lite-runner.ts
-  pin <commit>` pins another release from its `SHA256SUMS`. The installers run `… fetch`, which
-  refuses an archive of another checksum or another `COMMIT`, makes one universal Mac program of the
-  two, and builds with `src-tauri/tauri.lite-runner.conf.json`. They then check that the installed
-  app has the pinned commit, its Worker, and a runner that speaks `tamma.flow-runner.v1`. CI's
-  `lite runner` job runs the real test below with the pinned release, on macOS and Windows. The
-  editor refuses a bundled runner of another commit than the pin, or one without its Worker, and
-  asks to install the editor again.
+  uses the newest `tamma-brain-flows` built in the checkout. A checkout, or a program picked in one,
+  is a developer folder. A program counts as the runner when its usage text names the schema
+  `tamma.flow-runner.v1` and every option the editor uses. Otherwise the panel says that either the
+  program or the editor is too old. No version number is compared.
+- **When the editor's own cannot be used**, because part of it is gone, it is of another commit, or
+  its Node does not start, the panel says only "This version's runner isn't available.", why, and
+  Try again. Nobody is asked to build or install anything, and no program is offered in its place.
+  A build without one and with no developer folder says the same. The commands that build the
+  runner and its Worker are shown only for a developer folder.
+- **The pin** is `apps/flow-editor/lite-runner.json`, and nothing else names the release or the
+  Node: the release's commit and the SHA-256 of each system's archive, and Node's version and the
+  SHA-256 of each of its archives from nodejs.org. `node apps/flow-editor/scripts/lite-runner.ts pin
+  <commit>` pins another release from its `SHA256SUMS`, and `… node <version>` another Node from
+  nodejs.org's `SHASUMS256.txt`. The installers run `… fetch`, which refuses an archive of another
+  checksum or another `COMMIT`, makes one universal Mac program of the two (and one Node), and builds
+  with `src-tauri/tauri.lite-runner.conf.json`. They then check that the installed app has the
+  pinned commit, its Worker, a runner that speaks `tamma.flow-runner.v1`, the pinned Node, and that
+  its `npx` runs with that Node when nothing else is on the PATH. CI's `lite runner` job runs the
+  real test below with the pinned release and Node, on macOS and Windows.
 - **The Worker** of a picked program must be built in its checkout. Whether it fits its source and
   the program is the runner's own check: it refuses at the start, with the command, and the panel
   shows that.
-- **Node.** An app opened from the Finder gets only `/usr/bin:/bin:/usr/sbin:/sbin`, and the Worker
-  runs in wrangler, which needs Node 22.12 or newer and its `npx`. The host looks in the editor's
-  PATH, then where Homebrew, MacPorts, nvm, Volta, asdf, mise and fnm put it, and asks each for its
-  version. The runner gets a PATH of that one folder, `/usr/bin` and `/bin`. On Windows it looks in
-  the PATH, then where Node's installer, nvm-windows, Volta, fnm and Scoop put it, and the PATH is
-  that folder and the system's. The panel's tooltip names the Worker and the Node in use. The editor
-  does not bring Node: what is missing names the command that installs it.
+- **Node.** The Worker runs in wrangler, which needs Node 22.12 or newer and its `npx`. The
+  installers bring the pinned Node in `lite-runner/node`: the program, npm, Node's licence, and an
+  `npx` beside them (on macOS and Linux a script that runs npm's npx with that Node, as the archive's
+  is a link). The editor's own runner always uses it, also when the computer has a Node. The
+  runner's PATH is that folder and the system's own (`/usr/bin` and `/bin`; on Windows `System32`
+  and the Windows folder), so `npx`, and the `node` that wrangler starts with, are the bundled ones.
+  The runner also clears npm's settings and home, so a global npm or wrangler is not used either.
+  The first run on a computer still has npm fetch the runner's pinned wrangler, once, into its
+  cache. A developer folder uses the computer's Node: the host looks in the editor's PATH, then
+  where Homebrew, MacPorts, nvm, Volta, asdf, mise and fnm put it (on Windows: Node's installer,
+  nvm-windows, Volta, fnm and Scoop), asks each for its version, and names the command that
+  installs one when there is none. An app opened from the Finder gets only
+  `/usr/bin:/bin:/usr/sbin:/sbin`. The panel's tooltip names the Worker and the Node in use.
 - **The definition** is always a file, so unsaved edits run, with the playbook's id beside it. The
   form `pack@version` is not used: where it is looked up depends on the runner's version.
 - **The run's end.** The runner's helpers have process groups of their own and tidy up after it. The

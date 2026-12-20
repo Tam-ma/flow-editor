@@ -160,6 +160,10 @@ pub enum Status {
         /// What is used once the program picked is let go of.
         #[serde(skip_serializing_if = "Option::is_none")]
         instead: Option<Origin>,
+        /// Where the runner that is missing was to come from. The editor's own is none a person
+        /// can build or install, so the page only offers to try again.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        from: Option<Origin>,
         /// What is not there, of a runner the editor knows how to start.
         #[serde(skip_serializing_if = "Option::is_none")]
         needs: Option<Vec<Need>>,
@@ -535,7 +539,7 @@ enum Place {
         process: Arc<Process>,
         line: OrderLine,
         /// What to note, and where, once Lite's gateway has started.
-        first: Option<(PathBuf, String)>,
+        first: Option<(lite::Noter, String)>,
     },
 }
 
@@ -633,6 +637,7 @@ impl Runner {
             issue: issue.map(Into::into),
             picked: picked.map(text),
             instead: picked.map(|_| Origin::Checkout),
+            from: None,
             needs: None,
         };
         if source == "lite" {
@@ -702,71 +707,82 @@ impl Runner {
             Some(_) => Origin::Editor,
             None => Origin::Checkout,
         });
+        let checkout = checkout.ok();
+        // One the owner picked, else the editor's own, else a developer folder: a checkout.
+        let from = match (&picked, &bundle, &checkout) {
+            (Some(_), _, _) => Origin::Picked,
+            (None, None, Some(_)) => Origin::Checkout,
+            (None, _, _) => Origin::Editor,
+        };
         let missing = |why: &str, needs| Status::Missing {
             why: why.into(),
             issue: None,
             picked: picked.as_deref().map(text),
             instead,
+            from: Some(from),
             needs: Some(needs),
         };
-        let checkout = checkout.ok();
-        if picked.is_none() && bundle.is_none() && checkout.is_none() {
-            return Err(missing(
-                "Lite's runner comes with its product, tamma-brain. Choose that checkout, or the program.",
-                vec![],
-            ));
-        }
-        // The program, and the Worker it runs with and its root; a reason already given is None.
-        type Where = Result<(PathBuf, PathBuf), Option<Need>>;
-        let (program, place, from, commit): (Result<PathBuf, Need>, Where, _, _) = match (
-            &picked, bundle,
-        ) {
-            (None, Some(Ok(b))) => (
-                Ok(b.program),
-                Ok((b.worker, b.root)),
-                Origin::Editor,
-                Some(b.commit),
-            ),
-            (None, Some(Err(need))) => (Err(need), Err(None), Origin::Editor, None),
-            (picked, _) => {
-                let program = match (picked, &checkout) {
-                    (None, Some(root)) => lite::program(root, target_dir),
-                    (picked, _) => Ok(picked.clone().unwrap_or_default()),
-                };
-                // The Worker beside the program it was built with, when that is in a checkout.
-                let beside = picked.as_deref().and_then(lite::checkout_of);
-                let root = beside.or(checkout.clone()).ok_or_else(|| {
-                        let what = "The program is in no tamma-brain checkout, which also has the Lite Worker it runs. Choose that checkout too.";
-                        Need::of(what.into())
-                    });
-                let place = root.and_then(|root| Ok((lite::worker(&root)?, root)));
-                let from = match picked {
-                    Some(_) => Origin::Picked,
-                    None => Origin::Checkout,
-                };
-                (program, place.map_err(Some), from, None)
+        let (path, version, place) = if from == Origin::Editor {
+            // Nothing to build or install: what is wrong is said, and it can be tried again.
+            let not_available = |needs| Err(missing(lite::NOT_AVAILABLE, needs));
+            let b = match bundle {
+                None => return not_available(vec![]),
+                Some(Err(need)) => return not_available(vec![need]),
+                Some(Ok(b)) => b,
+            };
+            let version = match self.version(Asks::Lite, &b.program) {
+                Ok(version) => format!("{}, {version}", &b.commit[..7]),
+                Err(why) => {
+                    let what =
+                        format!("The Lite runner that came with the editor will not do: {why}");
+                    return not_available(vec![lite::again(what)]);
+                }
+            };
+            // Its own Node, and no other: one of the computer's may be too old, or none.
+            if let Err(why) = self.version(Asks::Node, &b.node.join(lite::NODE_FILE)) {
+                let node = lite::pin().node.version;
+                let what = format!("The Node {node} that came with the editor will not do: {why}.");
+                return not_available(vec![lite::again(what)]);
+            }
+            let place = lite::Place {
+                root: b.root,
+                worker: b.worker,
+                node: b.node,
+            };
+            (b.program, version, place)
+        } else {
+            let program = match (&picked, &checkout) {
+                (None, Some(root)) => lite::program(root, target_dir),
+                (picked, _) => Ok(picked.clone().unwrap_or_default()),
+            };
+            // The Worker beside the program it was built with, when that is in a checkout.
+            let beside = picked.as_deref().and_then(lite::checkout_of);
+            let root = beside.or(checkout.clone()).ok_or_else(|| {
+                let what = "The program is in no tamma-brain checkout, which also has the Lite Worker it runs. Choose that checkout too.";
+                Need::of(what.into())
+            });
+            let place = root.and_then(|root| Ok((lite::worker(&root)?, root)));
+            let program = program.and_then(|p| match self.version(Asks::Lite, &p) {
+                Ok(version) => Ok((p, version)),
+                Err(why) => Err(Need::of(format!(
+                    "{why} Update the tamma-brain checkout and build it again."
+                ))),
+            });
+            // A developer folder runs with the computer's Node.
+            let node = lite::node(node_places, |dir| {
+                self.version(Asks::Node, &dir.join(lite::NODE_FILE))
+            });
+            match (program, place, node) {
+                (Ok((path, version)), Ok((worker, root)), Ok(node)) => {
+                    (path, version, lite::Place { root, worker, node })
+                }
+                (p, w, n) => {
+                    let needs = [p.err(), w.err(), n.err()];
+                    let needs = needs.into_iter().flatten().collect();
+                    return Err(missing("Lite's runner cannot start yet:", needs));
+                }
             }
         };
-        let program = program.and_then(|p| match self.version(Asks::Lite, &p) {
-            Ok(version) => Ok((p, version)),
-            Err(why) => Err(Need::of(why)),
-        });
-        let node = lite::node(node_places, |dir| {
-            self.version(Asks::Node, &dir.join(lite::NODE_FILE))
-        });
-        let ((path, version), (worker, root), node) = match (program, place, node) {
-            (Ok(p), Ok(w), Ok(n)) => (p, w, n),
-            (p, w, n) => {
-                let needs = [p.err(), w.err().flatten(), n.err()];
-                let needs = needs.into_iter().flatten().collect();
-                return Err(missing("Lite's runner cannot start yet:", needs));
-            }
-        };
-        let version = match commit {
-            Some(commit) => format!("{}, {version}", &commit[..7]),
-            None => version,
-        };
-        let place = lite::Place { root, worker, node };
         Ok(Found {
             first: vec![],
             env: vec![("PATH".into(), lite::path_with(&place.node))],
@@ -861,8 +877,9 @@ impl Runner {
             if let Some(marks) = &*self.marks.lock().unwrap() {
                 let lock = marks.with_file_name("lite-runner.lock");
                 let build = place.build(&found.program);
-                files.turn = Some(lite::turn(&lock, &build, lite::PATIENCE)?);
-                first = Some((lock, build));
+                let turn = lite::turn(&lock, &build, lite::PATIENCE)?;
+                first = turn.noter().map(|noter| (noter, build));
+                files.turn = Some(turn);
             }
         }
         let spec = Spec {
@@ -985,9 +1002,9 @@ impl Runner {
         let through = |o: &Output| matches!(o, Output::Line { text } if lite::started(text));
         if let Some((id, Place::Going { first, .. })) = &mut *self.active.lock().unwrap() {
             if *id == run && first.is_some() && got.iter().any(through) {
-                if let Some((lock, build)) = first.take() {
+                if let Some((noter, build)) = first.take() {
                     // Not noted, the next one is taken for the first again.
-                    let _ = fs::write(lock, build);
+                    let _ = noter.note(&build);
                 }
             }
         }

@@ -98,8 +98,9 @@ jobs:
         run: cargo test --locked
 
   lite-runner:
-    # The real runner of the pinned release, as the installers bring it: a dry run, a sandbox, a
-    # replay, a pause, a step and an abort of the made-up pack, and nothing left after. Its gateway is
+    # The real runner of the pinned release, with the pinned Node, as the installers bring them: a
+    # dry run, a sandbox, a replay, a pause, a step and an abort of the made-up pack, and nothing left
+    # after. The Node of this machine is not on the runner's PATH. Its gateway is
     # `wrangler dev --local` on this machine: nothing is ever deployed.
     name: lite runner (${{ matrix.os }})
     strategy:
@@ -121,13 +122,12 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: build the page the app embeds
         run: pnpm --filter @flow-editor/app build
-      - name: unpack the pinned runner, checked by its SHA-256
+      - name: unpack the pinned runner and its Node, checked by their SHA-256
         shell: bash
         run: |
           set -euo pipefail
           at=$(node apps/flow-editor/scripts/lite-runner.ts unpack --to "$RUNNER_TEMP/lite-runner")
           echo "FLOW_EDITOR_LITE_BUNDLE=$at" >> "$GITHUB_ENV"
-          echo "FLOW_EDITOR_LITE_NODE=$(node -p 'require("node:path").dirname(process.execPath)')" >> "$GITHUB_ENV"
       - name: run it
         working-directory: apps/flow-editor/src-tauri
         run: cargo test --locked --lib real_lite -- --ignored --nocapture

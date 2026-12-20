@@ -76,7 +76,8 @@ export type RunnerStatus =
   /**
    * The checkout has no runner (yet). `picked`: the program the owner picked is not one, and
    * `instead` is what letting go of it goes back to. `needs`: what is missing of a runner the editor
-   * knows how to start.
+   * knows how to start. `from`: where the runner that is missing was to come from; the editor's own
+   * is none a person can build or install, so it can only be tried again.
    */
   | {
       state: "missing";
@@ -84,6 +85,7 @@ export type RunnerStatus =
       issue?: string;
       picked?: string;
       instead?: Exclude<ProgramFrom, "picked">;
+      from?: ProgramFrom;
       needs?: readonly Need[];
     }
   /** There is one, and it does not run on this system. */

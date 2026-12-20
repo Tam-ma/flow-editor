@@ -3176,7 +3176,7 @@ textarea.condition {
   background: var(--ok-fill);
 }
 .run-mark.finished.bad {
-  background: #c92a2a;
+  background: var(--danger-fill);
 }
 .run-mark.running {
   background: var(--accent-fill);

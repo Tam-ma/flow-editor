@@ -3,9 +3,12 @@
 //! `apps/flow-editor/lite-runner.json`; a build for development uses the one built in a
 //! `tamma-brain` checkout, and the owner may pick another.
 //!
-//! The program is not enough: it needs its Worker, and Node for `npx wrangler`, which runs it. An
-//! app opened from the Finder has none of the shell's PATH, so Node is looked for here, and what is
-//! missing is said with the commands that bring it. Nothing is built or installed for the owner.
+//! The program is not enough: it needs its Worker, and Node for `npx wrangler`, which runs it. The
+//! installers bring a Node of their own with it, so a run of the editor's own runner needs nothing
+//! installed, and when it cannot be used the page only says so and offers to try again. A developer
+//! folder uses the computer's Node: an app opened from the Finder has none of the shell's PATH, so
+//! Node is looked for here, and what is missing there is said with the commands that bring it.
+//! Nothing is built or installed for the owner.
 
 use super::process::{Limits, LIMITS};
 use super::{
@@ -50,12 +53,24 @@ const NODE: (u32, u32) = (22, 12);
 /// Node's program, and the `npx` beside it, as their installers name them.
 pub const NODE_FILE: &str = if cfg!(windows) { "node.exe" } else { "node" };
 const NPX_FILE: &str = if cfg!(windows) { "npx.cmd" } else { "npx" };
+/// npm's npx, which the `npx` beside the editor's own Node runs.
+const NPX_CLI: &str = "node_modules/npm/bin/npx-cli.js";
 
-/// The release of Lite's runner that the installers bring.
+/// What the page says when the editor's own runner cannot be used, with why, and nothing to build
+/// or install.
+pub const NOT_AVAILABLE: &str = "This version's runner isn't available.";
+
+/// The release of Lite's runner that the installers bring, and the Node they bring with it.
 #[derive(Debug, serde::Deserialize)]
 pub struct Pin {
     pub release: String,
     pub commit: String,
+    pub node: NodePin,
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct NodePin {
+    pub version: String,
 }
 
 /// The pin, as `scripts/lite-runner.ts` checks and writes it.
@@ -72,26 +87,39 @@ pub struct Bundled {
     /// Its folder in the editor's resources, which the runner takes for its root.
     pub root: PathBuf,
     pub commit: String,
+    /// The folder of the Node that came with it, with `npx` beside it.
+    pub node: PathBuf,
 }
 
-/// The runner that came with the editor: its program beside the editor's, and the Worker it starts
-/// and its COMMIT in the editor's resources (`resources`). None when there is no program beside the
-/// editor, as in a build for development.
+/// What is wrong with the editor's own runner, `what`, with the one thing to do about it.
+pub fn again(what: String) -> Need {
+    Need::of(format!("{what} Install the editor again."))
+}
+
+/// The runner that came with the editor: its program beside the editor's, and the Worker it
+/// starts, its COMMIT and its Node in the editor's resources (`resources`). None when there is no
+/// program beside the editor, as in a build for development.
 pub fn bundled(programs: &Path, resources: &Path) -> Option<Result<Bundled, Need>> {
     let program = programs.join(format!("{PROGRAM}{}", std::env::consts::EXE_SUFFIX));
     if !program.is_file() {
         return None;
     }
-    let again = |what: String| {
-        Need::of(format!(
-            "The Lite runner that came with the editor {what}. Install the editor again."
+    let lacks = |file: &Path| {
+        again(format!(
+            "The Lite runner that came with the editor is not whole: {} is missing.",
+            file.display()
         ))
     };
-    let lacks = |file: &Path| again(format!("is not whole: {} is missing", file.display()));
     let worker = resources.join("lite-worker");
     for name in ["index.js", "package.json"] {
         if !worker.join(name).is_file() {
             return Some(Err(lacks(&worker.join(name))));
+        }
+    }
+    let node = resources.join("node");
+    for name in [NODE_FILE, NPX_FILE, NPX_CLI] {
+        if !node.join(name).is_file() {
+            return Some(Err(lacks(&node.join(name))));
         }
     }
     let file = resources.join("COMMIT");
@@ -102,7 +130,7 @@ pub fn bundled(programs: &Path, resources: &Path) -> Option<Result<Bundled, Need
     if commit != pin.commit {
         let short = |c: &str| c.chars().take(8).collect::<String>();
         return Some(Err(again(format!(
-            "is of {}, not {} ({}), which the editor was made with",
+            "The Lite runner that came with the editor is of {}, not {} ({}), which the editor was made with.",
             short(&commit),
             short(&pin.commit),
             pin.release
@@ -113,6 +141,7 @@ pub fn bundled(programs: &Path, resources: &Path) -> Option<Result<Bundled, Need
         worker: crate::published::plain(&worker),
         root: crate::published::plain(resources),
         commit,
+        node: crate::published::plain(&node),
     }))
 }
 
@@ -259,7 +288,7 @@ pub fn ask_version(program: &Path, at_most: Duration) -> Result<String, String> 
         .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
         .find(|v| v["schema"].is_string())
         .ok_or_else(|| {
-            format!("{name} cannot run flows: it is none of Lite's, or is from before Lite had a runner. Update the tamma-brain checkout and build it again.")
+            format!("{name} cannot run flows: it is none of Lite's, or is from before Lite had a runner.")
         })?;
     let schema = said["schema"].as_str().unwrap_or_default();
     if schema != SCHEMA {
@@ -555,7 +584,34 @@ pub fn settle(temp: &Path) {
 /// Later ones can go side by side.
 #[derive(Debug)]
 pub struct Turn {
-    _held: File,
+    held: File,
+    /// Whether it is the first run since the build, which goes alone.
+    first: bool,
+}
+
+impl Turn {
+    /// For the first run since a build: what notes the build once the run got through, so that
+    /// later ones may go side by side. It writes through the turn's own file, as on Windows a lock
+    /// keeps every other handle from writing to it, this editor's own too.
+    pub fn noter(&self) -> Option<Noter> {
+        self.first
+            .then(|| self.held.try_clone().ok())
+            .flatten()
+            .map(Noter)
+    }
+}
+
+/// The lock file of the first run since a build, as its turn holds it.
+#[derive(Debug)]
+pub struct Noter(File);
+
+impl Noter {
+    pub fn note(mut self, build: &str) -> std::io::Result<()> {
+        use std::io::{Seek, SeekFrom, Write};
+        self.0.set_len(0)?;
+        self.0.seek(SeekFrom::Start(0))?;
+        self.0.write_all(build.as_bytes())
+    }
 }
 
 /// How long a turn is waited for: another run may just be ending.
@@ -593,7 +649,7 @@ fn try_turn(lock: &Path, build: &str) -> Result<Turn, HostError> {
     let held = open()?;
     got(held.try_lock_shared(), "it is the first since a build")?;
     if fs::read_to_string(lock).map_err(io)? == build {
-        return Ok(Turn { _held: held });
+        return Ok(Turn { held, first: false });
     }
     drop(held);
     let held = open()?;
@@ -601,7 +657,7 @@ fn try_turn(lock: &Path, build: &str) -> Result<Turn, HostError> {
         held.try_lock(),
         "the first run since a build has to be alone",
     )?;
-    Ok(Turn { _held: held })
+    Ok(Turn { held, first: true })
 }
 
 /// Whether the line says that the gateway started: the first run after a build got through.
@@ -980,11 +1036,18 @@ mod tests {
         let dir = scratch("lite-note");
         let lock = dir.join("config").join("lite.lock");
         let first = turn(&lock, "build 1", A_MOMENT).unwrap();
-        first.noter().expect("the first is alone").note("build 1").unwrap();
+        first
+            .noter()
+            .expect("the first is alone")
+            .note("build 1")
+            .unwrap();
         drop(first);
         assert_eq!(fs::read_to_string(&lock).unwrap(), "build 1");
         let some = [(); 2].map(|()| turn(&lock, "build 1", A_MOMENT).unwrap());
-        assert!(some.iter().all(|t| t.noter().is_none()), "the later ones note nothing");
+        assert!(
+            some.iter().all(|t| t.noter().is_none()),
+            "the later ones note nothing"
+        );
         drop(some);
         // A shorter build leaves nothing of the longer one.
         let first = turn(&lock, "2", A_MOMENT).unwrap();
@@ -1197,7 +1260,10 @@ mod tests {
         let co = dir.join("co");
         let built = put_checkout(&co, "exit 0");
         let ours = resources.join("node");
-        for (co, places) in [(no_checkout(), vec![]), (Ok(co.clone()), vec![system.clone()])] {
+        for (co, places) in [
+            (no_checkout(), vec![]),
+            (Ok(co.clone()), vec![system.clone()]),
+        ] {
             let found = find(co, places).unwrap();
             assert_eq!(found.program, programs.join(PROGRAM));
             let place = found.lite.unwrap();

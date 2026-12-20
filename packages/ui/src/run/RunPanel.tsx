@@ -156,9 +156,14 @@ function RunnerNote(props: {
     );
   }
   if (status.state === "ready" || run) return null;
+  // The editor's own runner is none to build, install or put another in place of: it can only be
+  // tried again.
+  const own = status.state === "missing" && status.from === "editor";
   // Only of a source whose runner the editor knows: another program would be no use to it.
   const mayPick =
-    status.state === "missing" && (status.issue ?? status.picked ?? status.needs) !== undefined;
+    status.state === "missing" &&
+    !own &&
+    (status.issue ?? status.picked ?? status.needs) !== undefined;
   return (
     <div className="no-runner" role="note" data-testid="no-runner">
       <strong>{status.state === "missing" ? "No runner" : "Not on this computer"}</strong>
@@ -191,8 +196,8 @@ function RunnerNote(props: {
         </p>
       ) : null}
       <div className="run-go">
-        <button type="button" onClick={props.onLook}>
-          Look again
+        <button type="button" onClick={props.onLook} data-testid="look-again">
+          {own ? "Try again" : "Look again"}
         </button>
         {mayPick ? (
           <button type="button" onClick={() => onPick("dialog")} data-testid="pick-runner">

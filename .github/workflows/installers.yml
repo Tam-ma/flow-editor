@@ -1,7 +1,8 @@
 name: installers
 
 # Unsigned installers for macOS and Windows, kept as downloadable artifacts of the run. Each brings
-# Lite's runner of the release pinned in apps/flow-editor/lite-runner.json, checked by its SHA-256.
+# Lite's runner of the release pinned in apps/flow-editor/lite-runner.json, and the Node pinned there
+# for it, each checked by its SHA-256: a Lite run needs nothing installed.
 on:
   workflow_dispatch:
   push:
@@ -53,7 +54,7 @@ jobs:
         with:
           workspaces: apps/flow-editor/src-tauri
       - run: pnpm install --frozen-lockfile
-      - name: bring Lite's runner, as pinned
+      - name: bring Lite's runner and its Node, as pinned
         working-directory: apps/flow-editor
         run: node scripts/lite-runner.ts fetch --target ${{ matrix.target }}
       - name: build the installer
@@ -82,6 +83,14 @@ jobs:
           test -f "$app/Contents/Resources/lite-runner/lite-worker/worker/shim.mjs"
           said=$("$runner" run 2>/dev/null || true)
           grep -q '"schema":"tamma.flow-runner.v1"' <<<"$said"
+          # Its Node: both processors, the pinned version, and npx runs with it and no other.
+          node="$app/Contents/Resources/lite-runner/node"
+          lipo "$node/node" -verify_arch arm64 x86_64
+          mkdir "$RUNNER_TEMP/home"
+          bare=(env -i "PATH=$node:/usr/bin:/bin" "HOME=$RUNNER_TEMP/home")
+          version=$(node -p "'v' + require('./apps/flow-editor/lite-runner.json').node.version")
+          test "$("${bare[@]}" "$node/node" --version)" = "$version"
+          test "$("${bare[@]}" "$node/npx" -c 'node -p process.execPath')" = "$node/node"
           export FLOW_EDITOR_READY_FILE="$RUNNER_TEMP/ready"
           "$app/Contents/MacOS/tamma-flow-editor" &
           pid=$!
@@ -113,6 +122,16 @@ jobs:
           if (-not (Test-Path (Join-Path $dir 'lite-runner\lite-worker\worker\shim.mjs'))) { throw 'the runner has no Worker' }
           $said = & (Join-Path $dir 'tamma-brain-flows.exe') run 2>$null
           if (-not ($said -match '"schema":"tamma.flow-runner.v1"')) { throw "the runner said: $said" }
+          # Its Node: the pinned version, and npx runs with it and no other.
+          $node = Join-Path $dir 'lite-runner\node'
+          $version = 'v' + (Get-Content apps/flow-editor/lite-runner.json -Raw | ConvertFrom-Json).node.version
+          $path = $env:PATH
+          $env:PATH = "$node;$env:SystemRoot\System32;$env:SystemRoot"
+          $got = & (Join-Path $node 'node.exe') --version
+          if ($got -ne $version) { throw "its Node is $got, and $version is pinned" }
+          $used = (& (Join-Path $node 'npx.cmd') -c 'node -p process.execPath' 2>$null | Select-Object -Last 1).Trim()
+          if ($used -ne (Join-Path $node 'node.exe')) { throw "npx ran $used" }
+          $env:PATH = $path
           $env:FLOW_EDITOR_READY_FILE = Join-Path $env:RUNNER_TEMP 'ready'
           $app = Start-Process $exe -PassThru
           for ($i = 0; $i -lt 60 -and -not (Test-Path $env:FLOW_EDITOR_READY_FILE); $i++) {
@@ -121,6 +140,9 @@ jobs:
           }
           if (-not (Test-Path $env:FLOW_EDITOR_READY_FILE)) { throw 'the app window never finished loading' }
           Stop-Process -Id $app.Id -Force
+          # The step ends with the code of the last program it ran, and the runner answers `run`
+          # alone with its usage and a code that is no failure here.
+          exit 0
 
       # Never from a fork: its run would offer an installer of code nobody here has read.
       - uses: actions/upload-artifact@v4

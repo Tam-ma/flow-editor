@@ -26,7 +26,7 @@ export const liteReady = (): RunnerStatus => ({
     version: "engine 3",
     uses: [
       { name: "Worker", path: `${APP}/Resources/lite-runner/lite-worker` },
-      { name: "Node", path: "/opt/homebrew/bin" },
+      { name: "Node", path: `${APP}/Resources/lite-runner/node` },
     ],
   },
   supports: {
