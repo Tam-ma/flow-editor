@@ -73,6 +73,8 @@ const CATALOG_SCHEMA = {
       type: "array",
       items: { type: "object", required: ["id"], properties: { id: NAME, title: TEXT } },
     },
+    // Whatever their shape is: they are not all ids a flow could have.
+    built_in: { type: "array", items: NAME },
     flowFloors: FLOORS,
     actions: {
       type: "array",

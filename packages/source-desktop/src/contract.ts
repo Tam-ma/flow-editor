@@ -8,6 +8,7 @@ import {
 import catalogJson from "../contract/action-catalog.stub.json" with { type: "json" };
 import schemaV2 from "../contract/flow-definition.v2.stub.schema.json" with { type: "json" };
 import schemaV1 from "../contract/shared-flow.schema.v1.json" with { type: "json" };
+import { type Offers, offersOf } from "./offers.ts";
 
 /** The definition schema of each format. */
 export interface DesktopSchemas {
@@ -65,13 +66,10 @@ export interface ContractError {
   message: string;
 }
 
-/** Why nothing of format 2 can be used, when the open checkout does not offer it. */
-export const NO_FORMAT_2 = "it needs flow format 2, and this Desktop checkout offers only format 1";
-
 export interface DesktopContractFiles {
   schemas: DesktopSchemas;
-  /** Whether a flow may be format 2 here. */
-  format2: boolean;
+  /** What of a flow may be used here. */
+  offers: Offers;
   catalog: ActionCatalog;
   /** Which bundled copies stand in for files the checkout does not have. */
   stubNote?: string;
@@ -141,16 +139,16 @@ export function readContractFiles(files: readonly ContractFile[]): DesktopContra
     const looser = looserThanCode(r.catalog);
     return looser.length ? { error: looser.join("; ") } : { value: r.catalog };
   }).value;
-  // What the catalog says counts. Where it says nothing, the checkout's own schema does; only with
-  // no catalog at all does the bundled copy stand in.
-  const says = usable("catalog") ? catalog.definitionFormat : undefined;
-  const format2 =
-    missing.includes("catalog") || (says === undefined ? usable("schemaV2") : says >= 2);
+  // The catalog decides, whatever schemas there are. Only with no catalog at all do the bundled
+  // copies stand in, all of them.
+  const standIn = missing.includes("catalog");
+  const format2 = standIn || (usable("catalog") && (catalog.definitionFormat ?? 1) >= 2);
+  const offers = offersOf(catalog, format2, standIn || usable("schemaV2") ? v2 : undefined);
   // Nothing stands in for the schema of a format that is not there.
   if (!format2 && missing.includes("schemaV2")) missing.splice(missing.indexOf("schemaV2"), 1);
   return {
     schemas: { v1, v2 },
-    format2,
+    offers,
     catalog,
     errors,
     ...(missing.length ? { stubNote: noteFor(missing) } : {}),

@@ -98,9 +98,10 @@ export function addStep(doc: DesktopDoc, stage: Stage, after: string | null): De
 /**
  * Removes a step; every route to it goes where it would have gone instead. A step that fell
  * through to it in list order keeps going to that same place, with an explicit `next` when the
- * list order would now send it elsewhere.
+ * list order would now send it elsewhere. Without `canRoute`, where no step may have a `next`, it
+ * takes the list order.
  */
-export function removeStep(doc: DesktopDoc, id: string): DesktopDoc {
+export function removeStep(doc: DesktopDoc, id: string, canRoute = true): DesktopDoc {
   let next = clone(doc);
   const i = index(next, id);
   const gone = next.stages[i] as Stage;
@@ -116,7 +117,7 @@ export function removeStep(doc: DesktopDoc, id: string): DesktopDoc {
     before !== undefined && FALLS_THROUGH.has(String(before.kind)) && before.next === undefined;
   next.stages.splice(i, 1);
   for (const s of next.stages) rewriteTargets(s, (t) => (t === id ? successor : t));
-  if (fellThrough && before && successor !== following) {
+  if (canRoute && fellThrough && before && successor !== following) {
     before.next = successor;
     if (next.format !== 2) next = toFormat2(next);
   }

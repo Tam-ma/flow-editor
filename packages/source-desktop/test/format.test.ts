@@ -1,5 +1,5 @@
 // Format 2 is there only when the open catalog or checkout offers it.
-import { type NodeKind, rollback, validateText } from "@flow-editor/core";
+import { END, type NodeKind, rollback, validateText } from "@flow-editor/core";
 import { describe, expect, it } from "vitest";
 import { type DesktopDoc, desktopContract, desktopSchemas } from "../src/index.ts";
 import { catalog, checkout, flow } from "./desktop/catalog.ts";
@@ -9,19 +9,27 @@ const doc = flow as unknown as DesktopDoc;
 const plain = { ...flow, requires: { engine: ">=1" } };
 const { definitionFormat: _, ...silent } = catalog;
 const v2 = JSON.stringify(desktopSchemas.v2);
+/** A catalog of format 2 whose engine also has these features. */
+function withFeatures(...more: string[]) {
+  const features = { ...catalog.engine.features, ...Object.fromEntries(more.map((f) => [f, 2])) };
+  return { ...catalog, definitionFormat: 2, engine: { ...catalog.engine, features } };
+}
+const ALL = ["branch", "loop", "wait", "gate", "call", "outcome"]
+  .map((k) => `kind:${k}`)
+  .concat(["role", "retry", "on", "next", "params", "limits"].map((f) => `field:${f}`));
 const REASON = /format 2.*this Desktop checkout.*format 1/;
 
 const OFF: [what: string, files: Parameters<typeof checkout>[0]][] = [
   ["a catalog of format 1", {}],
   ["a catalog of format 1 beside a schema of format 2", { v2 }],
   ["a catalog that says nothing", { catalog: silent }],
+  ["a catalog that says nothing beside a schema of format 2", { catalog: silent, v2 }],
   ["a catalog that cannot be used", { catalog: {} }],
 ];
 const ON: [what: string, files: Parameters<typeof checkout>[0]][] = [
   ["no contract files at all", { catalog: null, schema: null }],
   ["no catalog", { catalog: null }],
-  ["a catalog of format 2", { catalog: { ...catalog, definitionFormat: 2 } }],
-  ["a schema of format 2, and a catalog that says nothing", { catalog: silent, v2 }],
+  ["a catalog of format 2 that has it all", { catalog: withFeatures(...ALL), v2 }],
 ];
 
 describe.each(OFF)("with %s", (_what, files) => {
@@ -116,5 +124,121 @@ describe.each(ON)("with %s", (_what, files) => {
     expect(ed.stepKinds).toContain("gate");
     expect(ed.stepFields("action").some((f) => f.off !== undefined)).toBe(false);
     expect(ed.fieldOff?.(["changelog"])).toBeUndefined();
+  });
+});
+
+// Desktop's format 2 comes in waves, so one catalog has only some of it.
+describe("with format 2, and only branches of it", () => {
+  /** A schema as the first wave may have it: the stand-in without titles, parallel and join. */
+  const wave1 = JSON.stringify(desktopSchemas.v2, (key, value) => {
+    if (key === "enum" && value.includes("parallel")) return ["action", "branch"];
+    if (key === "const" && (value === "parallel" || value === "join")) return "none";
+    // Format 1 lists there what a step starts, and so will the next one.
+    if (key === "properties" && value.engine) return { ...value, flows: { type: "object" } };
+    if (!value?.stage_id) return value;
+    const { title: _t, ...rest } = value;
+    return rest;
+  });
+  const { adapter, catalog: read } = desktopContract(
+    checkout({ catalog: withFeatures("kind:branch"), v2: wave1 }),
+  );
+  const ed = adapter.editor!;
+  const branched = ed.addStep(doc, ed.newStep("branch", "pick", read), "look");
+  const found = (d: object) => validateText(adapter, JSON.stringify(d), { catalog: read }).issues;
+
+  it("offers branches, and no other kind", () => {
+    expect(ed.stepKinds).toEqual(["action", "branch"]);
+    expect(branched.format).toBe(2);
+    const routed = ed.connect(ed.connect(branched, "pick", "else", "tell"), "pick", "case:0", END);
+    expect(found(routed).filter((i) => /format|schema|kind/.test(i.code))).toEqual([]);
+    for (const kind of ["loop", "wait", "gate", "call", "outcome", "parallel", "join"] as const) {
+      expect(() => ed.addStep(doc, ed.newStep(kind, "x", read), "look"), kind).toThrow(
+        /engine|format/,
+      );
+    }
+  });
+
+  it("has each field that its engine does not list off, with the reason", () => {
+    const off = (kind: NodeKind) => ed.stepFields(kind).filter((f) => f.off !== undefined);
+    expect(off("action").map((f) => f.path[0])).toEqual(["title", "role", "retry", "on", "next"]);
+    expect(off("branch").map((f) => f.path[0])).toEqual(["title"]);
+    for (const f of off("action")) expect(f.off).not.toMatch(REASON);
+    expect(ed.fieldOff?.(["params"])).toMatch(/engine/);
+    expect(ed.fieldOff?.(["limits"])).toMatch(/engine/);
+    expect(ed.fieldOff?.(["changelog"])).toBeUndefined();
+    const edits: [string, () => DesktopDoc][] = [
+      ["a step title", () => ed.setStepField(branched, "look", ["title"], "Look")],
+      ["a title on a second step", () => ed.setStepField(titled, "tell", ["title"], "Tell")],
+      ["a role", () => ed.setStepField(branched, "look", ["role"], "x")],
+      ["a retry", () => ed.setStepField(branched, "look", ["retry", "max"], 2)],
+      ["a route", () => ed.connect(branched, "look", "next", "tell")],
+      ["an outcome route", () => ed.connect(branched, "look", "on:failed", END)],
+      ["a limit", () => ed.setField(branched, ["limits", "max_steps"], 3)],
+      ["a parameter", () => ed.setField(branched, ["params", "x"], { type: "string" })],
+    ];
+    for (const [what, edit] of edits) expect(edit, what).toThrow(/Desktop checkout/);
+  });
+  const titled = structuredClone(branched);
+  titled.stages[0]!.title = "Look";
+
+  it("lets what is there by mistake go", () => {
+    expect(ed.setStepField(titled, "look", ["title"], undefined).stages[0]).not.toHaveProperty(
+      "title",
+    );
+  });
+
+  it("removes a branch without a field that is off: the step before goes on to the next", () => {
+    const next = ed.removeStep(branched, "pick");
+    expect(ed.stepIds(next)).toEqual(["look", "start", "tell"]);
+    expect(next.stages.some((s) => "next" in s)).toBe(false);
+  });
+
+  it("offers one field by its own feature", () => {
+    const one = desktopContract(
+      checkout({ catalog: withFeatures("kind:branch", "field:next"), v2: wave1 }),
+    ).adapter.editor!;
+    expect(one.connect(branched, "look", "next", "tell").stages[0]?.next).toBe("tell");
+    expect(() => one.connect(branched, "look", "on:failed", END)).toThrow(/engine/);
+  });
+
+  it("says when a file uses a kind or a field the engine does not list", () => {
+    const gate = { ...branched, stages: [...branched.stages, ed.newStep("gate", "ask", read)] };
+    expect(found(gate)).toContainEqual(
+      expect.objectContaining({ code: "unsupported-kind", severity: "error", nodeId: "ask" }),
+    );
+    const retry = structuredClone(branched);
+    retry.stages[0]!.retry = { max: 2 };
+    expect(found(retry)).toContainEqual(
+      expect.objectContaining({
+        code: "format",
+        severity: "warning",
+        pointer: "/stages/0/retry",
+        message: expect.stringContaining("tamma flow check"),
+      }),
+    );
+  });
+
+  it("does not take titles, parallel or join from the stand-in schema or the engine alone", () => {
+    const { editor } = desktopContract(
+      checkout({ catalog: withFeatures("kind:branch", "kind:parallel", "kind:join") }),
+    ).adapter;
+    expect(editor!.stepKinds).toEqual(["action", "branch"]);
+    expect(editor!.stepFields("action").find((f) => f.path[0] === "title")?.off).toMatch(/format/);
+    const has = desktopContract(
+      checkout({ catalog: withFeatures("kind:parallel", "kind:join"), v2 }),
+    ).adapter.editor!;
+    expect(has.stepKinds).toEqual(["action", "parallel", "join"]);
+    expect(has.stepFields("join").find((f) => f.path[0] === "title")?.off).toBeUndefined();
+  });
+
+  it("asks for a note only when its format has one", () => {
+    const bare = JSON.parse(wave1);
+    delete bare.properties.changelog;
+    const at = (schema: string) =>
+      desktopContract(checkout({ catalog: withFeatures("kind:branch"), v2: schema })).adapter;
+    expect(at(wave1).versions!.takesNote!(branched)).toBe(true);
+    const without = at(JSON.stringify(bare));
+    expect(without.versions!.takesNote!(branched)).toBe(false);
+    expect(without.editor!.fieldOff?.(["changelog"])).toMatch(/format/);
   });
 });

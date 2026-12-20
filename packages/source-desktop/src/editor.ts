@@ -8,7 +8,7 @@ import {
   type SourceEditor,
   type StepField,
 } from "@flow-editor/core";
-import { NO_FORMAT_2 } from "./contract.ts";
+import { idProblem } from "./checks.ts";
 import {
   addStep,
   checkPath,
@@ -20,6 +20,7 @@ import {
   toFormat2,
 } from "./edits.ts";
 import { type DesktopDoc, type Stage, V2_FIELDS } from "./index.ts";
+import { held, type Offers, V2_FLOW_FIELDS } from "./offers.ts";
 
 const KINDS: readonly NodeKind[] = [
   "action",
@@ -32,12 +33,6 @@ const KINDS: readonly NodeKind[] = [
   "gate",
   "outcome",
 ];
-
-const OFF = `Off: ${NO_FORMAT_2}.`;
-
-/** Flow-level fields only format 2 has. */
-const V2_FLOW_FIELDS = new Set(["params", "limits", "changelog"]);
-const ID_PATTERN = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$/;
 
 const obj = (v: unknown): Record<string, unknown> | undefined =>
   v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
@@ -299,13 +294,25 @@ function connect(doc: DesktopDoc, from: string, handle: string, to: string): Des
   }
 }
 
-function setField(doc: DesktopDoc, path: string[], value: unknown): DesktopDoc {
+/** Refuses an id no flow can have. */
+function checkId(id: string, builtIn: readonly string[]): void {
+  const why = idProblem(id, builtIn);
+  if (why !== undefined) throw new Error(why);
+}
+
+function setField(
+  doc: DesktopDoc,
+  path: string[],
+  value: unknown,
+  builtIn: readonly string[] = [],
+): DesktopDoc {
   const [first] = path;
   if (first === undefined) throw new Error("no field named");
   checkPath(path);
   if (first === "stages") throw new Error("edit steps with the step edits");
   if (first === "format") throw new Error("the format follows from the features the flow uses");
-  let next = V2_FLOW_FIELDS.has(first) && value !== undefined ? toFormat2(doc) : clone(doc);
+  if (first === "id") checkId(String(value ?? ""), builtIn);
+  let next = isV2Flow(first) && value !== undefined ? toFormat2(doc) : clone(doc);
   let holder = next as unknown as Record<string, unknown>;
   for (const key of path.slice(0, -1)) {
     if (key === "__proto__" || key === "constructor" || key === "prototype") {
@@ -320,7 +327,7 @@ function setField(doc: DesktopDoc, path: string[], value: unknown): DesktopDoc {
   }
   setKey(holder, last, value);
   // A format-2 field emptied by the edit goes away with its last entry.
-  if (path.length > 1 && V2_FLOW_FIELDS.has(first)) {
+  if (path.length > 1 && isV2Flow(first)) {
     const top = (next as unknown as Record<string, unknown>)[first];
     if (obj(top) && Object.keys(top as object).length === 0 && value === undefined) {
       next = clone(next);
@@ -330,10 +337,8 @@ function setField(doc: DesktopDoc, path: string[], value: unknown): DesktopDoc {
   return next;
 }
 
-function duplicate(doc: DesktopDoc, id: string): DesktopDoc {
-  if (!ID_PATTERN.test(id)) {
-    throw new Error(`"${id}" is not a flow id: lower-case words joined by dots, like project.x`);
-  }
+function duplicate(doc: DesktopDoc, id: string, builtIn: readonly string[] = []): DesktopDoc {
+  checkId(id, builtIn);
   const next = clone(doc);
   next.id = id;
   next.version = "1.0.0";
@@ -345,38 +350,42 @@ export const desktopEditor: SourceEditor<DesktopDoc> = {
   stepKinds: KINDS,
   newStep,
   addStep: (doc, step, after) => addStep(doc, step as Stage, after),
-  removeStep,
+  removeStep: (doc, id) => removeStep(doc, id),
   moveStep,
   renameStep,
   setStepField,
   connect,
-  setField,
-  duplicate,
+  setField: (doc, path, value) => setField(doc, path, value),
+  duplicate: (doc, id) => duplicate(doc, id),
   stepIds: (doc) => (Array.isArray(doc.stages) ? doc.stages.map((s) => String(s?.stage_id)) : []),
   step: (doc, id) => findStage(doc, id) as Record<string, unknown> | undefined,
   stepFields,
   routeSlots,
 };
 
-/** Refuses an edit that would make a flow format 2. */
-const held = (before: DesktopDoc, after: DesktopDoc): DesktopDoc => {
-  if (after.format === 2 && before.format !== 2) {
-    throw new Error(`this cannot be used: ${NO_FORMAT_2}`);
-  }
-  return after;
-};
-
 const isV2 = (field: string | undefined) => (V2_FIELDS as readonly unknown[]).includes(field);
+const isV2Flow = (field: string | undefined) =>
+  (V2_FLOW_FIELDS as readonly unknown[]).includes(field);
+const reason = (why: string | undefined) => (why === undefined ? undefined : `Off: ${why}.`);
 
-/** The edits for a checkout that does not offer format 2: what needs it is off, and says why. */
-export const format1Editor: SourceEditor<DesktopDoc> = {
-  ...desktopEditor,
-  stepKinds: ["action"],
-  addStep: (doc, step, after) => held(doc, desktopEditor.addStep(doc, step, after)),
-  removeStep: (doc, id) => held(doc, removeStep(doc, id)),
-  setStepField: (doc, id, path, value) => held(doc, setStepField(doc, id, path, value)),
-  connect: (doc, from, handle, to) => held(doc, connect(doc, from, handle, to)),
-  setField: (doc, path, value) => held(doc, setField(doc, path, value)),
-  stepFields: (kind) => stepFields(kind).map((f) => (isV2(f.path[0]) ? { ...f, off: OFF } : f)),
-  fieldOff: ([first]) => (first !== undefined && V2_FLOW_FIELDS.has(first) ? OFF : undefined),
-};
+/** The edits for what a checkout offers: the rest of format 2 is off, and says why. */
+export function editorFor(offers: Offers): SourceEditor<DesktopDoc> {
+  const hold = (before: DesktopDoc, after: DesktopDoc) => held(before, after, offers);
+  const { fieldOff, builtIn } = offers;
+  return {
+    ...desktopEditor,
+    stepKinds: KINDS.filter((kind) => offers.kindOff(kind) === undefined),
+    addStep: (doc, step, after) => hold(doc, desktopEditor.addStep(doc, step, after)),
+    removeStep: (doc, id) => hold(doc, removeStep(doc, id, fieldOff("next") === undefined)),
+    setStepField: (doc, id, path, value) => hold(doc, setStepField(doc, id, path, value)),
+    connect: (doc, from, handle, to) => hold(doc, connect(doc, from, handle, to)),
+    setField: (doc, path, value) => hold(doc, setField(doc, path, value, builtIn)),
+    duplicate: (doc, id) => duplicate(doc, id, builtIn),
+    stepFields: (kind) =>
+      stepFields(kind).map((f) => {
+        const off = isV2(f.path[0]) ? reason(fieldOff(f.path[0] as string)) : undefined;
+        return off === undefined ? f : { ...f, off };
+      }),
+    fieldOff: ([first]) => (isV2Flow(first) ? reason(fieldOff(first as string)) : undefined),
+  };
+}

@@ -220,6 +220,8 @@ export interface ActionCatalog {
   definitionFormat?: number;
   /** Every trigger something fires, when the catalog lists them: a flow can name no other. */
   triggers?: { id: string; title?: string }[];
+  /** The ids of the workflows the product has built in, when the catalog lists them. */
+  built_in?: string[];
   /** The approval levels that have a name; a level between two of them has none. */
   levels?: { level: number; title: string; description?: string }[];
   /** Ceilings on flow-level limits and loop bounds. */
@@ -284,6 +286,7 @@ export type IssueCode =
   | "unsupported-kind"
   | "needs-newer-engine"
   | "path-mismatch"
+  | "built-in-id"
   | "contract"
   | "format";
 

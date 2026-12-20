@@ -104,6 +104,49 @@ export function numberIssues(doc: object, schema: object, catalog: ActionCatalog
   return [...own, ...steps];
 }
 
+const FLOW_ID = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$/;
+
+/** Why a flow cannot have an id, in plain words. `builtIn` is what Tamma's own workflows have. */
+export function idProblem(id: string, builtIn: readonly string[]): string | undefined {
+  if (builtIn.includes(id)) {
+    return `"${id}" is the id of a workflow built into Tamma: give the flow another id`;
+  }
+  if (FLOW_ID.test(id)) return undefined;
+  return id.includes(".")
+    ? `"${id}" is not a flow id: lower-case words joined by dots, like project.x`
+    : `the id "${id}" needs a dot, as in project.x: Desktop loads no other flow`;
+}
+
+/** The flow's id is one Desktop loads. An id that is not text is the schema's to refuse. */
+export function idIssues(doc: object, builtIn: readonly string[]): Issue[] {
+  const { id } = doc as Json;
+  const why = typeof id === "string" ? idProblem(id, builtIn) : undefined;
+  if (why === undefined) return [];
+  return [error(builtIn.includes(id as string) ? "built-in-id" : "schema", why, "/id")];
+}
+
+/** The fields of a definition that its graph counts as features, when the engine table has them. */
+const FEATURE_FIELDS = ["on", "next", "role", "retry", "title", "params", "limits", "changelog"];
+/** What can be told from a flow about a feature: whether the flow uses it. */
+const canTell = (feature: string) =>
+  /^(kind|action|trigger|param):./.test(feature) ||
+  /^format:\d+$/.test(feature) ||
+  FEATURE_FIELDS.some((f) => feature === `field:${f}`);
+
+/** Why the engine a flow needs cannot be told here, when its table has features we cannot read. */
+export function engineDoubt(catalog: ActionCatalog): string | undefined {
+  const strange = Object.keys(catalog.engine?.features ?? {}).filter((f) => !canTell(f));
+  if (!strange.length) return undefined;
+  return `the checkout's catalog lists engine features this editor does not know (${strange.sort().join(", ")}), so whether the flow says the engine it needs cannot be judged here: \`tamma flow check\` in that checkout decides`;
+}
+
+export function engineIssues(doc: object, catalog: ActionCatalog): Issue[] {
+  const message = engineDoubt(catalog);
+  if (message === undefined) return [];
+  const pointer = obj((doc as Json).requires) ? "/requires/engine" : "";
+  return [{ code: "contract", severity: "warning", message, pointer }];
+}
+
 /** Every trigger is one that something fires. */
 export function triggerIssues(doc: object, catalog: ActionCatalog): Issue[] {
   const fired = triggersOf(catalog);

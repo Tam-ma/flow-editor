@@ -74,6 +74,16 @@ describe("a catalog from a checkout", () => {
     }
   });
 
+  it("lists the ids that are built in as text of any shape, or not at all", () => {
+    const ids = ["no-dot", "sample.core", "A b"];
+    const r = readCatalog(JSON.stringify(catalog({ built_in: ids })), "desktop");
+    expect("catalog" in r && r.catalog.built_in).toEqual(ids);
+    expect(error(catalog({ built_in: [] }))).toBeNull();
+    for (const built_in of [{}, "sample.core", null, [1], [""], [{ id: "sample.core" }]]) {
+      expect(error(catalog({ built_in })), JSON.stringify(built_in)).toContain("/built_in");
+    }
+  });
+
   it("says its definition format and triggers in a way that can be read, or not at all", () => {
     const ok = { definitionFormat: 2, triggers: [{ id: "asked", title: "Asked" }, { id: "late" }] };
     expect(error(catalog(ok))).toBeNull();

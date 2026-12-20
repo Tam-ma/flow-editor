@@ -15,9 +15,9 @@ import {
   stableStringify,
   versionFor,
 } from "@flow-editor/core";
-import { inRange, moreBumpFindings, startedBy } from "./checks.ts";
-import { NO_FORMAT_2 } from "./contract.ts";
+import { engineDoubt, inRange, moreBumpFindings, startedBy } from "./checks.ts";
 import { type DesktopDoc, desktopGraph } from "./index.ts";
+import { ALL_OFFERED, NO_FORMAT_2, type Offers } from "./offers.ts";
 
 type Json = Record<string, unknown>;
 const obj = (v: unknown): Json | undefined =>
@@ -104,12 +104,8 @@ function calls(doc: DesktopDoc): FlowCall[] {
   return [...steps, ...pinned];
 }
 
-/** The schema of format 1 refuses a note. */
-const takesNote = (doc: DesktopDoc) => doc.format === 2;
-
 /** The document with a note, which stands before the steps when it is new. */
 function withNote(doc: DesktopDoc, note: string): DesktopDoc {
-  if (!takesNote(doc)) return doc;
   if (doc.changelog !== undefined) return { ...doc, changelog: note };
   const all = Object.entries(doc);
   const [after, before] = ["description", "stages"].map((k) => all.findIndex(([x]) => x === k));
@@ -126,74 +122,80 @@ function restamped(doc: DesktopDoc, version: string, note?: string): DesktopDoc 
   return next;
 }
 
-export const desktopVersions: SourceVersions<DesktopDoc> = {
-  numbers: "value",
-  reads: (v) => parseVersion(v) !== null,
-  compare: compareVersions,
-  satisfies: inRange,
-  takesNote,
-  versionOf: (doc) => str(doc.version),
-  head(doc, catalog) {
-    const note = str(doc.changelog);
-    return {
-      version: str(doc.version) ?? "",
-      ...(note ? { note } : {}),
-      needs: engineNeeds(desktopGraph(doc), catalog),
-    };
-  },
-  content,
-  graph: desktopGraph,
-  findings(before, after, catalog: ActionCatalog) {
-    const [was, now] = [desktopGraph(before), desktopGraph(after)];
-    const more = moreBumpFindings({ doc: before, graph: was }, { doc: after, graph: now });
-    const shared = bumpFindings(was, content(before), now, content(after), catalog);
-    // That the definition changed is what the others say already.
-    return [...(more.length ? shared.filter((f) => f.bump !== "patch") : shared), ...more];
-  },
-  outline,
-  calls,
-  withRange(doc, call, range) {
-    // Where it was is where it is only while the document is the same.
-    const place = JSON.stringify(call.place);
-    const there = calls(doc).some(
-      (c) => JSON.stringify(c.place) === place && c.flow === call.flow && c.range === call.range,
-    );
-    const path = [...(call.place ?? [])];
-    const last = path.pop();
-    if (!there || last === undefined) {
-      throw new Error(
-        `${doc.id} does not call ${call.flow} there with ${call.range ?? "no range"}`,
+/** The versions for what a checkout offers: none is made of content that needs format 2 without it. */
+export function versionsFor(offers: Offers): SourceVersions<DesktopDoc> {
+  /** The schema of format 1 refuses a note. */
+  const takesNote = (doc: DesktopDoc) =>
+    doc.format === 2 && offers.fieldOff("changelog") === undefined;
+  const versions: SourceVersions<DesktopDoc> = {
+    numbers: "value",
+    reads: (v) => parseVersion(v) !== null,
+    compare: compareVersions,
+    satisfies: inRange,
+    takesNote,
+    versionOf: (doc) => str(doc.version),
+    head(doc, catalog) {
+      const note = str(doc.changelog);
+      const unknown = engineDoubt(catalog);
+      const needs = engineNeeds(desktopGraph(doc), catalog);
+      return {
+        version: str(doc.version) ?? "",
+        ...(note ? { note } : {}),
+        needs: unknown === undefined ? needs : needs.map((n) => ({ doubt: unknown, ...n })),
+      };
+    },
+    content,
+    graph: desktopGraph,
+    findings(before, after, catalog: ActionCatalog) {
+      const [was, now] = [desktopGraph(before), desktopGraph(after)];
+      const more = moreBumpFindings({ doc: before, graph: was }, { doc: after, graph: now });
+      const shared = bumpFindings(was, content(before), now, content(after), catalog);
+      // That the definition changed is what the others say already.
+      return [...(more.length ? shared.filter((f) => f.bump !== "patch") : shared), ...more];
+    },
+    outline,
+    calls,
+    withRange(doc, call, range) {
+      // Where it was is where it is only while the document is the same.
+      const place = JSON.stringify(call.place);
+      const there = calls(doc).some(
+        (c) => JSON.stringify(c.place) === place && c.flow === call.flow && c.range === call.range,
       );
-    }
-    const next = cloneTracked(doc);
-    const holder = path.reduce<object>((o, key) => {
-      // A flow that a step starts and nothing declares has no `requires.flows` yet.
-      if (!Object.hasOwn(o, key)) Reflect.set(o, key, {});
-      return Reflect.get(o, key) as object;
-    }, next);
-    Reflect.set(holder, last, range);
-    return next;
-  },
-  nextVersion,
-  stamp(doc, options) {
-    const next = versionFor(desktopVersions, doc, options);
-    if (!next) return null;
-    const raised = [`${doc.id} ${next.version}`];
-    return { ...next, doc: restamped(doc, next.version, options.note), raised };
-  },
-  raise(doc, options) {
-    const next = neededVersion(desktopVersions, doc, options);
-    if (!next) return null;
-    const raised = [`${doc.id} ${next.version}`];
-    return { ...next, doc: restamped(doc, next.version), raised };
-  },
-};
+      const path = [...(call.place ?? [])];
+      const last = path.pop();
+      if (!there || last === undefined) {
+        throw new Error(
+          `${doc.id} does not call ${call.flow} there with ${call.range ?? "no range"}`,
+        );
+      }
+      const next = cloneTracked(doc);
+      const holder = path.reduce<object>((o, key) => {
+        // A flow that a step starts and nothing declares has no `requires.flows` yet.
+        if (!Object.hasOwn(o, key)) Reflect.set(o, key, {});
+        return Reflect.get(o, key) as object;
+      }, next);
+      Reflect.set(holder, last, range);
+      return next;
+    },
+    nextVersion,
+    stamp(doc, options) {
+      if (doc.format === 2 && !offers.format2) {
+        throw new Error(`this version cannot be used: ${NO_FORMAT_2}`);
+      }
+      const next = versionFor(versions, doc, options);
+      if (!next) return null;
+      const raised = [`${doc.id} ${next.version}`];
+      const note = takesNote(doc) ? options.note : undefined;
+      return { ...next, doc: restamped(doc, next.version, note), raised };
+    },
+    raise(doc, options) {
+      const next = neededVersion(versions, doc, options);
+      if (!next) return null;
+      const raised = [`${doc.id} ${next.version}`];
+      return { ...next, doc: restamped(doc, next.version), raised };
+    },
+  };
+  return versions;
+}
 
-/** For a checkout that does not offer format 2: no version is made of content that needs it. */
-export const format1Versions: SourceVersions<DesktopDoc> = {
-  ...desktopVersions,
-  stamp(doc, options) {
-    if (doc.format === 2) throw new Error(`this version cannot be used: ${NO_FORMAT_2}`);
-    return desktopVersions.stamp(doc, options);
-  },
-};
+export const desktopVersions = versionsFor(ALL_OFFERED);

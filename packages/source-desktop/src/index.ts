@@ -22,6 +22,8 @@ import {
   writeTracked,
 } from "@flow-editor/core";
 import {
+  engineIssues,
+  idIssues,
   jsonIssues,
   moreBumpFindings,
   numberIssues,
@@ -32,10 +34,10 @@ import {
   type ContractError,
   type DesktopSchemas,
   desktopSchemas,
-  NO_FORMAT_2,
   readContractFiles,
 } from "./contract.ts";
 import { checkExpressionRefs } from "./expressions.ts";
+import { ALL_OFFERED, fieldIssues, NO_FORMAT_2, type Offers } from "./offers.ts";
 
 export {
   type ContractError,
@@ -43,15 +45,15 @@ export {
   type DesktopSchemas,
   desktopCatalog,
   desktopSchemas,
-  NO_FORMAT_2,
 } from "./contract.ts";
 export { desktopEditor } from "./editor.ts";
 export * from "./edits.ts";
 export * from "./expressions.ts";
+export { NO_FORMAT_2 } from "./offers.ts";
 export { desktopVersions } from "./versions.ts";
 
-import { desktopEditor, format1Editor } from "./editor.ts";
-import { desktopVersions, format1Versions } from "./versions.ts";
+import { desktopEditor, editorFor } from "./editor.ts";
+import { versionsFor } from "./versions.ts";
 
 export interface TriggerRule {
   skip_if_completed_within_secs?: number;
@@ -126,6 +128,7 @@ export function desktopGraph(doc: DesktopDoc): FlowGraph {
   const calls: FlowGraph["calls"] = [];
   const features = new Set<string>();
   if (doc.format === 2) features.add("format:2");
+  if ("changelog" in doc) features.add("field:changelog");
   stages.forEach(({ s, index }, i) => {
     const id = stageId(s, index);
     const pointer = `/stages/${index}`;
@@ -138,6 +141,7 @@ export function desktopGraph(doc: DesktopDoc): FlowGraph {
     if (str(s.role)) n.role = str(s.role);
     if ("on" in s) features.add("field:on");
     if ("next" in s) features.add("field:next");
+    if ("title" in s) features.add("field:title");
     const add = (to: string | undefined, edge: FlowEdge["kind"], label?: string) => {
       if (to === undefined) return;
       edges.push(
@@ -324,10 +328,12 @@ function checkPath(doc: DesktopDoc, file: string | undefined): Issue[] {
 
 function validateSource(
   doc: DesktopDoc,
-  { schemas, format2 }: { schemas: DesktopSchemas; format2: boolean },
+  { schemas, offers }: { schemas: DesktopSchemas; offers: Offers },
   ctx: ValidationContext,
 ): Issue[] {
-  const issues: Issue[] = [...checkPath(doc, ctx.file)];
+  const { format2 } = offers;
+  const wrongId = idIssues(doc, ctx.catalog.built_in ?? []);
+  const issues: Issue[] = [...checkPath(doc, ctx.file), ...wrongId];
   const v2 = doc.format === 2;
   const schema = v2 ? schemas.v2 : schemas.v1;
   if (v2 && !format2) {
@@ -337,7 +343,12 @@ function validateSource(
       message: `Desktop refuses this flow: ${NO_FORMAT_2}`,
       pointer: "/format",
     });
-  } else issues.push(...checkSchema(schema, doc), ...numberIssues(doc, schema, ctx.catalog));
+  } else {
+    // What is wrong with the id is said in plain words already.
+    const found = checkSchema(schema, doc).filter((i) => !wrongId.length || i.pointer !== "/id");
+    issues.push(...found, ...numberIssues(doc, schema, ctx.catalog));
+  }
+  issues.push(...fieldIssues(doc, offers), ...engineIssues(doc, ctx.catalog));
   issues.push(...triggerIssues(doc, ctx.catalog), ...requiredFlowIssues(doc, ctx.knownFlows));
   const list: unknown[] = Array.isArray(doc.stages) ? doc.stages : [];
   if (!v2) {
@@ -381,12 +392,12 @@ function validateSource(
 /**
  * The adapter checking against a checkout's own schemas. While the checkout has a contract file
  * that cannot be used, every definition carries an error for it: it was not checked against what
- * Desktop would check it against. Without `format2`, the checkout does not offer that format.
+ * Desktop would check it against. `offers` is what of a flow the checkout has.
  */
 export function desktopAdapterFor(
   schemas: DesktopSchemas,
   errors: readonly ContractError[] = [],
-  format2 = true,
+  offers: Offers = ALL_OFFERED,
 ): SourceAdapter<DesktopDoc> {
   const broken = errors.map(
     (e): Issue => ({
@@ -424,7 +435,7 @@ export function desktopAdapterFor(
     // The text the document was read from, changed only where the document was.
     serialize: writeTracked,
     toGraph: (doc) => desktopGraph(doc),
-    validateSource: (doc, ctx) => [...broken, ...validateSource(doc, { schemas, format2 }, ctx)],
+    validateSource: (doc, ctx) => [...broken, ...validateSource(doc, { schemas, offers }, ctx)],
     checkVersion(doc, shipped, ctx) {
       const [now, was] = [doc, shipped].map((d) => ({
         doc: d,
@@ -434,8 +445,8 @@ export function desktopAdapterFor(
       return checkVersion(now, was, ctx.catalog, moreBumpFindings(was, now));
     },
     canonical,
-    editor: format2 ? desktopEditor : format1Editor,
-    versions: format2 ? desktopVersions : format1Versions,
+    editor: offers === ALL_OFFERED ? desktopEditor : editorFor(offers),
+    versions: versionsFor(offers),
   };
 }
 
@@ -461,8 +472,8 @@ export interface DesktopContract {
 
 /** The contract of a checkout, from the files the host read ({@link DESKTOP_CONTRACT_FILES}). */
 export function desktopContract(files: readonly ContractFile[]): DesktopContract {
-  const { schemas, format2, ...rest } = readContractFiles(files);
-  return { adapter: desktopAdapterFor(schemas, rest.errors, format2), ...rest };
+  const { schemas, offers, ...rest } = readContractFiles(files);
+  return { adapter: desktopAdapterFor(schemas, rest.errors, offers), ...rest };
 }
 
 /** The text to save for `doc`, read from `original`: unchanged bytes when nothing changed. */

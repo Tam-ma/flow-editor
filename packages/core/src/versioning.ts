@@ -227,6 +227,7 @@ export function featuresOf(g: FlowGraph): Set<string> {
     if (n.action) f.add(`action:${n.action}`);
     if (n.retry) f.add("field:retry");
     if (n.role) f.add("field:role");
+    for (const name of Object.keys(n.params ?? {})) f.add(`param:${name}`);
   }
   if (Object.keys(g.params).length) f.add("field:params");
   if (Object.keys(g.limits).length) f.add("field:limits");

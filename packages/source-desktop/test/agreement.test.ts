@@ -3,7 +3,7 @@
 import { validateText } from "@flow-editor/core";
 import { describe, expect, it } from "vitest";
 import { type DesktopDoc, desktopContract } from "../src/index.ts";
-import { catalog, checkout, flow } from "./desktop/catalog.ts";
+import { catalog, checkout, flow, schema } from "./desktop/catalog.ts";
 
 const contract = desktopContract(checkout());
 const known = new Map([
@@ -242,6 +242,116 @@ describe("what Desktop refuses in one file", () => {
     const text = changed((f) => (f.version = "1.4294967296.0"));
     const found = check(text, { file: "flows/sample.agree/1.4294967296.0.json" });
     expect(found).toEqual([["version-bump", "/version"]]);
+  });
+});
+
+describe("the flow's id", () => {
+  const ids = ["sample.core", "sample-plain"];
+  const own = desktopContract(checkout({ catalog: { ...catalog, built_in: ids } }));
+  const named = (id: string, of = own) =>
+    validateText(
+      of.adapter,
+      changed((f) => (f.id = id)),
+      {
+        catalog: of.catalog,
+        knownFlows: known,
+      },
+    ).issues.filter((i) => i.pointer === "/id");
+
+  it.each(ids)("built_in: %s", (id) => {
+    expect(own.errors).toEqual([]);
+    expect(named(id)).toEqual([
+      expect.objectContaining({
+        code: "built-in-id",
+        severity: "error",
+        message: expect.stringMatching(/built into Tamma/),
+      }),
+    ]);
+    const ed = own.adapter.editor!;
+    const doc = flow as unknown as DesktopDoc;
+    expect(() => ed.duplicate(doc, id)).toThrow(/built into Tamma/);
+    expect(() => ed.setField(doc, ["id"], id)).toThrow(/built into Tamma/);
+  });
+
+  it("is not held to a list the catalog does not have", () => {
+    expect(named("sample.core", contract)).toEqual([]);
+    expect(contract.adapter.editor!.duplicate(flow as never, "sample.core").id).toBe("sample.core");
+  });
+
+  it("a list that cannot be read makes the catalog one that cannot be used", () => {
+    const { errors } = desktopContract(checkout({ catalog: { ...catalog, built_in: [1] } }));
+    expect(errors).toEqual([
+      expect.objectContaining({ message: expect.stringContaining("/built_in") }),
+    ]);
+  });
+
+  it.each([
+    ["sample", /needs a dot/],
+    ["Sample.One", /lower-case/],
+    ["sample..one", /lower-case/],
+  ])("schema: %s, in plain words", (id, words) => {
+    expect(named(id)).toEqual([
+      expect.objectContaining({
+        code: "schema",
+        severity: "error",
+        message: expect.stringMatching(words),
+      }),
+    ]);
+    const ed = own.adapter.editor!;
+    expect(() => ed.duplicate(flow as never, id)).toThrow(words);
+    expect(() => ed.setField(flow as never, ["id"], id)).toThrow(words);
+  });
+
+  it("is checked whatever the checkout's schema says", () => {
+    const loose = schema.replace(/"id": \{[^}]*\}/, '"id": {"type": "string"}');
+    expect(loose).not.toBe(schema);
+    expect(named("sample", desktopContract(checkout({ schema: loose })))).toHaveLength(1);
+  });
+});
+
+describe("the engine a flow needs", () => {
+  const withEngine = (more: Record<string, number>) =>
+    desktopContract(
+      checkout({
+        catalog: {
+          ...catalog,
+          engine: { ...catalog.engine, features: { ...catalog.engine.features, ...more } },
+        },
+      }),
+    );
+  const found = (of: ReturnType<typeof withEngine>, change: Change = () => {}) =>
+    validateText(of.adapter, changed(change), { catalog: of.catalog, knownFlows: known }).issues;
+
+  it("counts a step's parameter that the engine table names", () => {
+    const of = withEngine({ "param:flow": 3 });
+    expect(found(of)).toEqual([
+      expect.objectContaining({
+        code: "engine-too-low",
+        severity: "error",
+        message: expect.stringContaining("param:flow"),
+      }),
+    ]);
+    expect(found(of, (f) => (f.requires.engine = ">=3"))).toEqual([]);
+    // Nothing uses it, so nothing asks for it.
+    const without: Change = (f) => {
+      f.stages.splice(1, 1);
+      delete f.requires.flows;
+    };
+    expect(found(of, without)).toEqual([]);
+  });
+
+  it.each(["shape:sample", "sample", "field:sample"])("cannot be judged with %s", (name) => {
+    const of = withEngine({ [name]: 2 });
+    expect(of.errors).toEqual([]);
+    expect(found(of)).toEqual([
+      expect.objectContaining({
+        severity: "warning",
+        pointer: "/requires/engine",
+        message: expect.stringMatching(new RegExp(`${name}.*tamma flow check`)),
+      }),
+    ]);
+    const [need] = of.adapter.versions!.head(flow as never, of.catalog)!.needs;
+    expect(need?.doubt).toContain(name);
   });
 });
 
