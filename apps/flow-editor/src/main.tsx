@@ -3,7 +3,7 @@ import "@flow-editor/ui/styles.css";
 import { App, type Host, type Tab } from "@flow-editor/ui";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { seededHost, versionsHost } from "./seed.ts";
+import { emptyHost, seededHost, versionsHost } from "./seed.ts";
 import { inTauri, TauriHost } from "./tauriHost.ts";
 
 const query = new URLSearchParams(window.location.search);
@@ -15,7 +15,10 @@ if (inTauri()) {
   host = tauri;
   onReady = () => void tauri.ready().catch(console.error);
 } else {
-  const memory = query.get("seed") === "versions" ? versionsHost() : seededHost();
+  const seed = query.get("seed");
+  // Each is called by its own name: nothing is looked up by what the address says.
+  const memory =
+    seed === "versions" ? versionsHost() : seed === "none" ? emptyHost() : seededHost();
   // Playwright reaches the in-memory host to answer pickers and read what was saved.
   (window as unknown as { __memoryHost: typeof memory }).__memoryHost = memory;
   host = memory;

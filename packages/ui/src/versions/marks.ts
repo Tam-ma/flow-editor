@@ -9,7 +9,12 @@ import {
 } from "@flow-editor/core";
 import { type GraphMarks, type RouteMark, routeText, type StepMark } from "../components/marks.ts";
 
-const COLORS = { added: "#15803d", removed: "#c92a2a", changed: "#a35f00", same: "#8a94a6" };
+const COLORS = {
+  added: "var(--route-go)",
+  removed: "var(--route-stop)",
+  changed: "var(--route-limit)",
+  same: "var(--route-same)",
+};
 
 const STEPS: Record<StepState, StepMark | undefined> = {
   same: undefined,

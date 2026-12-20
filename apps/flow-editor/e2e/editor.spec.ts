@@ -277,3 +277,37 @@ test("broken JSON can be discarded for the last version that parsed", async ({ p
   await expect(page.getByTestId("add-step")).toBeEnabled();
   await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
 });
+
+test("what the keyboard goes to is in view with its whole ring, in every list that scrolls", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1100, height: 680 });
+  await openFlow(page, "sample.review");
+  /** How far the ring of what has the focus is from each edge of what scrolls it; < 0 is cut. */
+  const room = () =>
+    page.evaluate(() => {
+      const el = document.activeElement as HTMLElement;
+      const ring = Number.parseFloat(getComputedStyle(el).outlineWidth);
+      const at = el.getBoundingClientRect();
+      let least = Number.POSITIVE_INFINITY;
+      for (let up = el.parentElement; up; up = up.parentElement) {
+        const s = getComputedStyle(up);
+        if (!/auto|scroll/.test(s.overflowY) || up.scrollHeight <= up.clientHeight) continue;
+        const box = up.getBoundingClientRect();
+        const top = box.top + up.clientTop;
+        least = Math.min(least, at.top - ring - top, top + up.clientHeight - at.bottom - ring);
+      }
+      const said = el.id || el.getAttribute("aria-label") || el.textContent?.slice(0, 30);
+      return { name: `${el.tagName} ${said}`, least };
+    });
+  const seen = new Set<string>();
+  // Through the sidebar, the graph and the whole inspector, as a person would go.
+  await page.getByTestId("flow-sample.review").focus();
+  for (let i = 0; i < 160; i++) {
+    await page.keyboard.press("Tab");
+    const { name, least } = await room();
+    seen.add(name);
+    expect(least, name).toBeGreaterThanOrEqual(0);
+  }
+  expect(seen.size).toBeGreaterThan(70);
+});
