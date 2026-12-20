@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+
+import { EditorView } from "@codemirror/view";
 import { DESKTOP_CONTRACT_FILES } from "@flow-editor/source-desktop";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -977,6 +979,70 @@ describe("what the check starts from", () => {
     expect(host.publisher.request).toBe(null);
   });
 
+  it("does not save over a file it cannot read again", async () => {
+    const host = withDraft();
+    await changed(host);
+    // Another program saves the same file, and it cannot be read for a moment.
+    const theirs = draft().replace("Find the sample", "Their sample");
+    host.files.set(`${LOCAL}/1.0.1.json`, theirs);
+    const read = host.readFlow.bind(host);
+    host.readFlow = async (...args: Parameters<typeof read>) => {
+      if (args[1] === "sample.one" && args[2] === "1.0.1") throw new Error("the file is busy");
+      return read(...args);
+    };
+    click("publish-check");
+    await screen.findByTestId("publish-unsaved");
+    expect(host.files.get(`${LOCAL}/1.0.1.json`)).toBe(theirs);
+    expect(host.publisher.request).toBe(null);
+  });
+
+  it("goes on with the check when the save gives the flow another id", async () => {
+    const host = withDraft();
+    await start(host);
+    await open("sample.one");
+    act(() => {
+      const view = EditorView.findFromDOM(document.querySelector<HTMLElement>(".cm-editor")!)!;
+      const now = view.state.doc.toString();
+      const next = now.replace('"id": "sample.one"', '"id": "sample.two"');
+      expect(next).not.toBe(now);
+      view.dispatch({ changes: { from: 0, to: now.length, insert: next } });
+    });
+    await waitFor(() => expect(saveButton().disabled).toBe(false));
+    click("publish-open");
+    await write();
+    await waitFor(() => expect(button("Save and check it").disabled).toBe(false));
+    click("publish-check");
+    await until("confirm");
+    const [sent] = host.publisher.request?.flows ?? [];
+    expect([sent?.id, sent?.file]).toEqual(["sample.two", "local/sample.two/1.0.1.json"]);
+  });
+
+  it("says so when the flows cannot be read again after the save, and can be asked again", async () => {
+    const host = withDraft();
+    await changed(host);
+    let saved = false;
+    let fails = true;
+    const write = host.writeFlow.bind(host);
+    host.writeFlow = async (...args: Parameters<typeof write>) => {
+      const done = await write(...args);
+      saved = true;
+      return done;
+    };
+    const list = host.listFlows.bind(host);
+    host.listFlows = async (...args: Parameters<typeof list>) => {
+      if (saved && fails) throw new Error("the folder is busy");
+      return list(...args);
+    };
+    click("publish-check");
+    const said = await screen.findByTestId("publish-unsaved");
+    expect(plain(said)).toContain("could not be read again");
+    expect(host.publisher.request).toBe(null);
+    fails = false;
+    await waitFor(() => expect(button("Check and review it").disabled).toBe(false));
+    click("publish-check");
+    await until("confirm");
+  });
+
   it("starts nothing when the dialog is closed while it saves", async () => {
     const host = withDraft();
     await changed(host);
@@ -1045,5 +1111,27 @@ describe("a review whose earlier findings could not be read", () => {
     await waitFor(() =>
       expect(host.publisher.calls.some((c) => c.startsWith("review"))).toBe(true),
     );
+  });
+});
+
+describe("finishing a publish that is stale", () => {
+  it("says to take it back and publish it again, and offers nothing that would fail again", async () => {
+    const host = withDraft();
+    host.publisher.leaves = true;
+    await checked(host);
+    click("publish-yes");
+    await until("failed");
+    host.publisher.stale = true;
+    fireEvent.click(button("Finish publishing"));
+    await until("confirm");
+    click("publish-yes");
+    await until("failed");
+    const dialog = screen.getByTestId("publish");
+    expect(plain(dialog)).toContain("something was found in it since");
+    const names = within(dialog)
+      .getAllByRole("button")
+      .map((b) => b.textContent);
+    expect(names).toEqual(["Close", "Take it back"]);
+    expect(button("Take it back").classList.contains("primary")).toBe(true);
   });
 });

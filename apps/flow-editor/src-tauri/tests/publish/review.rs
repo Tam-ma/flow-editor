@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use std::fs;
 use std::time::Duration;
 use tamma_flow_editor_lib::publish::review::{Answers, Kept, Severity};
-use tamma_flow_editor_lib::publish::{tools::Need, Finish, Plan, State};
+use tamma_flow_editor_lib::publish::{tools::Need, Finish, Plan, State, Step};
 
 fn answers(w: &World, findings: Value) {
     let answer = json!({ "files": [FILE], "findings": findings });
@@ -1212,11 +1212,87 @@ fn finishing_a_publish_asks_for_a_new_one_when_something_was_found_since() {
         .unwrap();
     let left = a.plan(job);
     let state = said_yes(&a, job, &left, Answers::default());
-    let State::Failed { message, .. } = &state else {
+    // It ends where the review is, so that the window says what this is: not a failure to send.
+    let State::Failed {
+        message,
+        step: Step::Review,
+        ..
+    } = &state
+    else {
         panic!("{state:?}")
     };
     assert!(message.contains("publish it again"), "{message}");
     // No pull request was opened, so there is nothing to merge.
     assert!(a.publisher.merges().is_empty());
+    assert_eq!(a.publisher.unfinished().len(), 1);
+}
+
+#[test]
+fn a_review_asked_for_after_damage_is_a_new_one() {
+    let a = World::new("again-after-damage");
+    a.noted(&a.publisher);
+    answers(&a, json!([]));
+    let (job, plan) = a.asked();
+    let agent = plan.review.agent.clone().unwrap();
+    // Another editor finds the note damaged, and sets it aside.
+    fs::write(a.dir.join("data/merges/findings.json"), "{ damaged").unwrap();
+    let b = beside(&a);
+    let (other, _) = b.asked();
+    stop(&b, other);
+    let State::Confirm { plan: blocked } = said_yes(&a, job, &plan, Answers::default()) else {
+        panic!("it was taken")
+    };
+    assert!(blocked.review.history.is_some());
+    // The answer from before the damage is no review of what is known now: the agent is asked.
+    let before = reviews(&a).len();
+    a.publisher.review(job, blocked.ask, &agent).unwrap();
+    let state = a.until(
+        job,
+        |s| matches!(s, State::Confirm { plan: p } if p.ask != blocked.ask),
+    );
+    let State::Confirm { plan: fresh } = state else {
+        panic!("{state:?}")
+    };
+    assert_eq!(reviews(&a).len(), before + 1);
+    assert_eq!(fresh.review.history, None, "{:?}", fresh.review);
+    assert!(!a.dir.join("data/merges/findings.review-needed").exists());
+    stop(&a, job);
+}
+
+#[test]
+fn a_yes_after_another_account_is_signed_in_is_for_what_is_known_then() {
+    let a = World::new("switched-and-found");
+    a.noted(&a.publisher);
+    answers(&a, json!([]));
+    // Another account is signed in once the branch is there, and a yes is asked for again.
+    a.hook("post-receive", "echo '\"another\"' > ../../../gh/login");
+    let (job, plan) = a.asked();
+    let State::Confirm { plan: again } = said_yes(&a, job, &plan, Answers::default()) else {
+        panic!("it was taken")
+    };
+    assert_eq!((&*again.account, again.pushed), ("another", true));
+    // Meanwhile another editor finds what must be fixed in the very same file. Its note is made
+    // elsewhere, of the same made-up file, and put here.
+    let b = World::new("switched-and-found-other");
+    b.noted(&b.publisher);
+    answers(
+        &b,
+        json!([finding(json!("/title"), "must_fix", "It says nothing.")]),
+    );
+    let (other, _) = b.asked();
+    stop(&b, other);
+    let note = "data/merges/findings.json";
+    fs::copy(b.dir.join(note), a.dir.join(note)).unwrap();
+    let state = said_yes(&a, job, &again, Answers::default());
+    let State::Failed {
+        message,
+        step: Step::Review,
+        ..
+    } = &state
+    else {
+        panic!("{state:?}")
+    };
+    assert!(message.contains("publish it again"), "{message}");
+    assert!(!a.gh("opened").exists());
     assert_eq!(a.publisher.unfinished().len(), 1);
 }

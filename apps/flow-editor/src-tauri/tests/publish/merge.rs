@@ -925,3 +925,20 @@ fn is_not_published_when_it_was_merged_into_another_branch() {
         "{m:?}"
     );
 }
+
+#[test]
+fn is_not_published_when_its_own_merge_went_into_another_branch() {
+    let w = opened("retargeted");
+    // Somebody points it at another branch right before the app merges it: GitHub says yes.
+    fs::write(w.gh("retargeted"), "").unwrap();
+    checks(&w, "*", json!([check("ok", PASSED)]));
+    w.publisher.follow(follow(&w));
+    let m = until(&w.publisher, |m| {
+        matches!(m.stage, Stage::Merged { .. } | Stage::Stopped { .. })
+    });
+    assert!(
+        matches!(&m.stage, Stage::Stopped { why, again: false } if why.contains("not into main")),
+        "{m:?}"
+    );
+    assert_eq!(calls(&w, "/merge"), 1);
+}

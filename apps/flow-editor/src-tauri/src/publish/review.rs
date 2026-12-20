@@ -775,4 +775,64 @@ mod tests {
         assert!(!said.contains(&*std::env::temp_dir().to_string_lossy()));
         assert_eq!(reason(" \n"), None);
     }
+
+    const FILE: &str = "flows/sample.one/1.0.1.json";
+
+    fn must(pointer: &str, message: &str) -> Found {
+        Found {
+            finding: Finding {
+                file: FILE.into(),
+                pointer: Some(pointer.into()),
+                severity: Severity::MustFix,
+                message: message.into(),
+                change: "Say what it does.".into(),
+            },
+            earlier: false,
+            id: None,
+        }
+    }
+
+    /// A review of the file with these contents, which found this.
+    fn reviewed(contents: &str, findings: Vec<Found>) -> Review {
+        Review {
+            files: vec![FileHash {
+                path: FILE.into(),
+                sha256: sha256(contents.as_bytes()),
+            }],
+            findings,
+            ..Review::default()
+        }
+    }
+
+    fn said(review: &Review) -> Vec<&str> {
+        let all = review.findings.iter().map(|f| &*f.finding.message);
+        let mut all: Vec<&str> = all.collect();
+        all.sort();
+        all
+    }
+
+    #[test]
+    fn what_must_be_fixed_in_some_contents_stays_when_other_contents_are_sent() {
+        let mut past = Past::default();
+        past.with(reviewed("a", vec![must("/title", "It says nothing.")]), &[]);
+        // Other contents, with the same at the same place: those are sent, after a reason.
+        let b = past.with(reviewed("b", vec![must("/title", "It says nothing.")]), &[]);
+        past.forget(&b).unwrap();
+        // The first contents still have it, whatever the agent says of them now.
+        let a = past.with(reviewed("a", vec![]), &[]);
+        assert_eq!(said(&a), ["It says nothing."], "{a:?}");
+    }
+
+    #[test]
+    fn what_must_be_fixed_is_known_by_its_words_too() {
+        let mut past = Past::default();
+        past.with(reviewed("a", vec![must("/title", "It says nothing.")]), &[]);
+        // The same contents, and other words at the same place: both are to be answered.
+        let again = past.with(reviewed("a", vec![must("/title", "It is empty.")]), &[]);
+        assert_eq!(
+            said(&again),
+            ["It is empty.", "It says nothing."],
+            "{again:?}"
+        );
+    }
 }

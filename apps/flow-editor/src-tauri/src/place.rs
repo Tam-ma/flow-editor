@@ -1033,6 +1033,55 @@ mod tests {
         assert_eq!(c.names(), ["1.0.0.json", "1.1.0.json", "1.2.0.json"]);
     }
 
+    /// A text that was not read is no text that is the same: the file it is of is not replaced.
+    #[test]
+    fn replaces_only_a_file_whose_text_was_read() {
+        let c = Checkout::new("unread");
+        fs::write(c.pack("1.1.0"), "draft").unwrap();
+        let mut seen = c.seen();
+        for f in &mut seen.files {
+            if f.file.ends_with("1.1.0.json") {
+                f.text = None;
+            }
+        }
+        let changed = || fs::write(c.pack("1.1.0"), "other").unwrap();
+        let e = c.write_as_read("1.1.0", WriteMode::Replace, Some(&seen), &changed);
+        assert_eq!(e.unwrap_err().kind, ErrorKind::FolderChanged);
+        assert_eq!(fs::read_to_string(c.pack("1.1.0")).unwrap(), "other");
+    }
+
+    /// Another editor's save waits for this one's to end, from the last question to the file in
+    /// its place: what one finds stays true until it has written.
+    #[test]
+    fn saves_one_at_a_time_also_across_editors() {
+        let c = Checkout::new("across");
+        fs::write(c.pack("1.1.0"), "draft").unwrap();
+        let aside = c.0.join(".flow-editor");
+        fs::create_dir_all(&aside).unwrap();
+        let held = fs::File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(aside.join("write.lock"))
+            .unwrap();
+        held.lock().unwrap();
+        let seen = c.seen();
+        std::thread::scope(|s| {
+            let writing =
+                s.spawn(|| c.write_as_read("1.1.0", WriteMode::Replace, Some(&seen), &|| {}));
+            // Long enough for a save of its own, which this is not.
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+            while !writing.is_finished() && std::time::Instant::now() < until {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            assert!(!writing.is_finished(), "it did not wait");
+            assert_eq!(fs::read_to_string(c.pack("1.1.0")).unwrap(), "draft");
+            held.unlock().unwrap();
+            writing.join().unwrap().unwrap();
+        });
+        assert_eq!(fs::read_to_string(c.pack("1.1.0")).unwrap(), "mine");
+    }
+
     /// Anything but a version in a pack's folder fails every later check of the packs.
     #[test]
     fn writes_aside_where_no_check_looks_and_git_adds_nothing() {

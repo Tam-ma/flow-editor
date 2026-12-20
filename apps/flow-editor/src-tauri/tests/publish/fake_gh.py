@@ -129,6 +129,13 @@ elif args[:4] == ["api", "--method", "PUT", REPO + "/pulls/7/merge"]:
         fail("gh: Head branch is out of date (HTTP 405)")
     tree = hub("merge-tree", "--write-tree", "main", branch)
     merge = hub("commit-tree", tree, "-p", main, "-p", head, "-m", "Merge")
+    if (home / "retargeted").exists():
+        # Somebody pointed it at another branch just before, and that is where it goes.
+        hub("update-ref", "refs/heads/other", merge)
+        (home / "pull").write_text(json.dumps({"baseRefName": "other"}), "utf-8")
+        (home / "merged").write_text(json.dumps(merge), "utf-8")
+        print(json.dumps({"merged": True, "sha": merge}))
+        sys.exit(0)
     hub("update-ref", "refs/heads/main", merge, main)
     (home / "merged").write_text(json.dumps(merge), "utf-8")
     if (home / "loses-merge").exists():
