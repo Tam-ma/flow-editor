@@ -5,8 +5,8 @@
   first and the last pages, the installer's and the uninstaller's.
 - `windows/hooks.nsh`: what the installer does besides Tauri's own (`installerHooks`).
 - `macos/background.png` (660×400): the DMG window, with the app at (180, 190) and Applications at
-  (480, 190), as `tauri.conf.json` places them. Finder writes their names in black in light mode
-  and in white in dark mode, so the band under them is a colour both can be read on.
+  (480, 190), as `tauri.conf.json` places them. Their names are on the band, in a colour both
+  black and white can be read on: Finder writes them in black over a picture, in dark mode too.
 
 They, and the app icon's sources in `../icons/source`, are drawn by
 `apps/flow-editor/scripts/installer-art.ts` and never edited by hand. To change one, change the

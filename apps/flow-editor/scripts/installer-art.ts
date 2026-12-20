@@ -99,8 +99,8 @@ const SIDEBAR = `<svg xmlns="http://www.w3.org/2000/svg" width="164" height="314
 
 /**
  * The DMG window: the app at (180, 190) and Applications at (480, 190), as tauri.conf.json places
- * them. Finder writes their names in black in light mode and in white in dark mode, so the band
- * they are on is a colour both can be read on.
+ * them. Their names are on the band, below the icons, in a colour both black and white can be
+ * read on: Finder writes them in black over a picture, and may in white in dark mode.
  */
 const DMG = `<svg xmlns="http://www.w3.org/2000/svg" width="660" height="400" viewBox="0 0 660 400">
   <defs>
@@ -113,15 +113,15 @@ const DMG = `<svg xmlns="http://www.w3.org/2000/svg" width="660" height="400" vi
   </defs>
   <rect width="660" height="400" fill="#f3f5f8"/>
   <rect width="660" height="400" fill="url(#grid)"/>
-  <text x="330" y="52" text-anchor="middle" font-family='${FONT}' font-size="20" font-weight="700" fill="#182030">Tamma Flow Editor</text>
-  <text x="330" y="78" text-anchor="middle" font-family='${FONT}' font-size="13" fill="#36425a">Drag the editor onto Applications to install it.</text>
-  <rect x="0" y="104" width="660" height="176" fill="url(#band)"/>
+  <text x="330" y="46" text-anchor="middle" font-family='${FONT}' font-size="20" font-weight="700" fill="#182030">Tamma Flow Editor</text>
+  <text x="330" y="72" text-anchor="middle" font-family='${FONT}' font-size="13" fill="#36425a">Drag the editor onto Applications to install it.</text>
+  <rect x="0" y="94" width="660" height="216" fill="url(#band)"/>
   <g stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" fill="none">
     <path d="M268 190 H 380"/><path d="M366 174 L 386 190 L 366 206"/>
   </g>
-  <text x="330" y="318" text-anchor="middle" font-family='${FONT}' font-size="12" fill="#36425a">It is not signed by Apple. The first time, macOS says it could not verify it:</text>
-  <text x="330" y="337" text-anchor="middle" font-family='${FONT}' font-size="12" fill="#36425a">choose Done, then Open Anyway in System Settings › Privacy &amp; Security.</text>
-  <text x="330" y="372" text-anchor="middle" font-family='${FONT}' font-size="11" fill="#5a6577">Updates install by themselves, without the warning.</text>
+  <text x="330" y="336" text-anchor="middle" font-family='${FONT}' font-size="12" fill="#36425a">It is not signed by Apple. The first time, macOS says it could not verify it:</text>
+  <text x="330" y="354" text-anchor="middle" font-family='${FONT}' font-size="12" fill="#36425a">choose Done, then Open Anyway in System Settings › Privacy &amp; Security.</text>
+  <text x="330" y="382" text-anchor="middle" font-family='${FONT}' font-size="11" fill="#5a6577">Updates install by themselves, without the warning.</text>
 </svg>`;
 
 /** The inside of an SVG document, to nest it. */

@@ -28,8 +28,6 @@ EOF
   # The window's place and size, as Finder has them: left, top, right, bottom.
   bounds=$(osascript -e 'tell application "Finder" to get bounds of front window' | tr -d ' ')
   IFS=, read -r left top right bottom <<<"$bounds"
-  # The title bar is above the bounds Finder gives.
-  top=$((top - 28))
   sleep 1
   screencapture -x -R"${left},${top},$((right - left)),$((bottom - top))" "$out/release-macos-dmg-$mode.png"
   echo "pictured $mode"
