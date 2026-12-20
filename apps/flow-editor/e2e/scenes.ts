@@ -428,6 +428,17 @@ export const SCENES: Scene[] = [
     },
   },
   {
+    name: "fields-times",
+    says: "The time limits of a Lite playbook, each in its unit, and one over its ceiling.",
+    go: async (page) => {
+      await playbook(page);
+      const limits = group(page, "Limits");
+      await limits.getByLabel("Wait time limit unit").selectOption("days");
+      await limits.getByLabel("Wait time limit", { exact: true }).fill("3");
+      await toGroup(page, "Limits");
+    },
+  },
+  {
     name: "fields-lite-routes",
     says: "Where a Lite step goes after each outcome, with the file's own words below.",
     go: async (page) => {

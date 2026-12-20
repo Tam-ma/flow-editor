@@ -1,7 +1,7 @@
 import type { StepField, ValueControl } from "@flow-editor/core";
 import { describe, expect, it } from "vitest";
-import { type BrainFlow, titleFor } from "../src/index.ts";
-import { adapter, build, catalog, issuesOf } from "./helpers.ts";
+import { type BrainFlow, brainCatalog, createBrainAdapter, titleFor } from "../src/index.ts";
+import { adapter, build, catalog, contract, issuesOf } from "./helpers.ts";
 
 const editor = adapter.editor!;
 const open = (text = build) => adapter.parse(text).doc as BrainFlow;
@@ -57,6 +57,18 @@ describe("the fields of a Brain flow", () => {
     for (const kind of ["action", "call", "outcome"] as const) {
       expect(editor.stepFields(kind).map((f) => f.control.type)).not.toContain("json");
     }
+  });
+
+  it("offer the pools of the schema of the checkout, not of the copy here", () => {
+    const schema = structuredClone(contract.schema) as Json;
+    schema.properties.customProperties.properties["tamma:pools"].items.enum.push("edge");
+    const other = createBrainAdapter(brainCatalog({ ...contract, schema }));
+    const field = other.editor!.flowFields!(doc).find((f) => f.path.at(-1) === "tamma:pools");
+    expect(part(of(field), "checks").options.map((o) => o.value)).toEqual([
+      "desktop",
+      "saas",
+      "edge",
+    ]);
   });
 
   it("offer the flows there are, and the pools the schema knows, at least one", () => {
@@ -136,11 +148,54 @@ describe("a change of the variables", () => {
     expect(issuesOf(next).length).toBeGreaterThan(0);
   });
 
-  it("does not mix up two when one takes the id of the other", () => {
-    const next = changed(open(), (all) => {
-      all[3].id = "taskVariable";
+  it("refuses an id another variable has, and changes nothing", () => {
+    expect(() =>
+      changed(open(), (all) => {
+        all[3].id = "taskVariable";
+      }),
+    ).toThrow(/taskVariable/);
+  });
+
+  /** The sample with a variable of the flowchart's own, beside those of the flow. */
+  const rooted = (id: string) =>
+    build.replace(
+      '"variables": [],',
+      `"variables": [{ "id": "${id}", "name": "Root", "typeName": "String", "value": "" }],`,
+    );
+
+  it("refuses an id a variable of the flowchart has", () => {
+    const text = rooted("rootOnly");
+    expect(text).not.toBe(build);
+    expect(() =>
+      changed(open(text), (all) => {
+        all[3].id = "rootOnly";
+      }),
+    ).toThrow(/rootOnly/);
+  });
+
+  it("refuses to take a new id to the steps when the old one is declared twice", () => {
+    expect(() =>
+      changed(open(rooted("questionVariable")), (all) => {
+        all[3].id = "askedVariable";
+      }),
+    ).toThrow(/questionVariable/);
+  });
+
+  it("changes a list's copy in a step in place, in the order it has", () => {
+    const listed = build
+      .replace(
+        '"id": "questionVariable",\n      "name": "Question",\n      "typeName": "String",\n      "isArray": false,',
+        '"id": "questionVariable",\n      "name": "Question",\n      "typeName": "String",\n      "isArray": true,',
+      )
+      .replace(
+        '"name": "Question",\n              "typeName": "String",\n              "value": "",\n              "storageDriverTypeName": "Elsa.Workflows.WorkflowInstanceStorageDriver, Elsa.Workflows.Core"\n',
+        '"name": "Question",\n              "typeName": "String",\n              "value": "",\n              "storageDriverTypeName": "Elsa.Workflows.WorkflowInstanceStorageDriver, Elsa.Workflows.Core",\n              "isArray": true\n',
+      );
+    expect(listed.match(/"isArray": true/g)).toHaveLength(2);
+    const next = changed(open(listed), (all) => {
+      all[3].id = "askedVariable";
     });
-    expect(text(next)).toContain("questionVariable");
+    expect(text(next)).toBe(listed.replaceAll("questionVariable", "askedVariable"));
   });
 
   it("adds one, and moves one, without touching a step", () => {

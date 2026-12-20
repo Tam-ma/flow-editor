@@ -10,6 +10,7 @@ import { liteAdapter, pinnedCatalog } from "@flow-editor/source-lite";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { subtitleOf } from "../src/components/GraphView.tsx";
 import { Inspector } from "../src/components/Inspector.tsx";
 import { ValueField } from "../src/components/ValueField.tsx";
 import { sourceOf } from "../src/sources.ts";
@@ -193,7 +194,8 @@ describe("a list", () => {
     press("remove call 1", at());
     expect(card(now()).exact_calls).toEqual([]);
     expect(at().textContent).not.toContain("Not set");
-    press("Take the list away", at());
+    // Not having the list is not the same as having an empty one, in the file.
+    press("Remove all", at());
     expect(card(now())).not.toHaveProperty("exact_calls");
   });
 });
@@ -309,7 +311,7 @@ describe("the fields of a Desktop flow", () => {
     expect(asked).toHaveBeenCalledWith("sample.repos.list", "^1");
     expect(at.textContent).toContain("How deep to look.");
     fireEvent.change(depth, { target: { value: "4" } });
-    fireEvent.click(field("Say nothing", at));
+    pick("Say nothing", "yes", at);
     press("+ Add item", group("names", at));
     expect(call(now()).params).toEqual({ depth: 4, quiet: true, names: [""] });
   });
@@ -325,13 +327,19 @@ describe("the fields of a Desktop flow", () => {
   });
 
   it.each<[string, Read | undefined]>([
-    ["cannot be read", async () => Promise.reject(new Error("gone"))],
-    ["is not there", async () => null],
+    ["cannot be read", vi.fn(async () => Promise.reject(new Error("gone")))],
+    ["is not there", vi.fn(async () => null)],
     ["nobody can ask for", undefined],
   ])("take any name, and any value, for a flow that %s", async (_, readParams) => {
     const { now } = show(desktop, "listing", undefined, readParams);
     const at = group("Parameters");
+    if (readParams) {
+      expect(readParams).toHaveBeenCalledWith("sample.repos.list", "^1");
+      // While it is asked, the form says so; only the answer makes it open to any name.
+      expect(at.textContent).toContain("Looking up what sample.repos.list takes");
+    }
     await waitFor(() => expect(at.textContent).toContain("any name can be given"));
+    expect(at.textContent).not.toContain("Looking up");
     set("new parameter", "since", at);
     press("Add", at);
     expect(call(now()).params).toEqual({ since: "" });
@@ -364,9 +372,7 @@ describe("the fields of a Desktop flow", () => {
       target: { value: "b" },
     });
     expect(defaults().names).toEqual(["b", 2]);
-    fireEvent.change(within(group("by default")).getByRole("spinbutton"), {
-      target: { value: "5" },
-    });
+    set("a", "5", group("by default"));
     expect(defaults().by).toEqual({ a: 5 });
     set("what any default is", "flag", group("any default"));
     expect(defaults().any).toBe(false);
@@ -628,4 +634,491 @@ it("undoes each part of a group by itself", () => {
   });
   act(() => store.undo());
   expect(now().workflows[1].gates.plan.pass_at).toBe(0.75);
+});
+
+/** The words under a field that say what is wrong with it, as a screen reader finds them. */
+const said = (box: HTMLElement) =>
+  (box.getAttribute("aria-describedby") ?? "")
+    .split(" ")
+    .filter(Boolean)
+    .map((id) => document.getElementById(id)?.textContent ?? "")
+    .join(" | ");
+/** Whether `b` comes after `a` on the page. */
+const after = (a: Element, b: Element) =>
+  Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+describe("a time", () => {
+  const limits = () => group("Limits");
+  const unit = (name: string, at?: HTMLElement) => picked(`${name} unit`, at);
+  const limit = (d: Json) => d.workflows[1].limits;
+
+  it("has a plain name, its unit, and its limits in words", () => {
+    show(lite, null);
+    const at = limits();
+    expect([field("Run time limit", at).value, unit("Run time limit", at)]).toEqual(["2", "hours"]);
+    expect([field("Step time limit", at).value, unit("Step time limit", at)]).toEqual([
+      "10",
+      "minutes",
+    ]);
+    const run = field("Run time limit", at).closest(".field")!;
+    expect(run.textContent).toContain("1 minute to 2 days");
+    expect(run.textContent).toContain("run_ttl_ms");
+    expect(run.textContent).toContain("0 means no limit");
+    expect(field("Step time limit", at).closest(".field")!.textContent).toContain(
+      "10 seconds to 2 days",
+    );
+    // The units a time kept in milliseconds can be in.
+    expect([...field("Run time limit unit", at).options].map((o) => o.textContent)).toEqual([
+      "ms",
+      "seconds",
+      "minutes",
+      "hours",
+      "days",
+    ]);
+  });
+
+  it("is not changed by opening it, going through it or changing its unit only", () => {
+    const { text, was } = show(lite, null);
+    const at = limits();
+    for (const box of at.querySelectorAll("input, select")) {
+      fireEvent.focus(box);
+      fireEvent.blur(box);
+    }
+    pick("Run time limit unit", "minutes", at);
+    expect(field("Run time limit", at).value).toBe("120");
+    pick("Run time limit unit", "ms", at);
+    expect(field("Run time limit", at).value).toBe("7200000");
+    pick("Run time limit unit", "days", at);
+    expect(text()).toBe(was);
+  });
+
+  it("is written in milliseconds, whatever unit it is typed in", () => {
+    const { now } = show(lite, null);
+    const at = limits();
+    set("Run time limit", "1.5", at);
+    expect(limit(now()).run_ttl_ms).toBe(5_400_000);
+    pick("Step time limit unit", "seconds", at);
+    set("Step time limit", "90.5", at);
+    expect(limit(now()).step_ttl_ms).toBe(90_500);
+    // It stays in the unit it was typed in.
+    expect([field("Step time limit", at).value, unit("Step time limit", at)]).toEqual([
+      "90.5",
+      "seconds",
+    ]);
+  });
+
+  it("is shown exactly in a smaller unit when it is not whole in a bigger one", () => {
+    const { text, was } = show(
+      lite,
+      null,
+      edited((d) => (limit(d).step_ttl_ms = 90_500)),
+    );
+    const at = limits();
+    expect([field("Step time limit", at).value, unit("Step time limit", at)]).toEqual([
+      "90500",
+      "ms",
+    ]);
+    pick("Step time limit unit", "seconds", at);
+    expect(field("Step time limit", at).value).toBe("90.5");
+    // Minutes cannot show it: the box says what it is, and nothing is rounded or written.
+    pick("Step time limit unit", "minutes", at);
+    expect(field("Step time limit", at).value).toBe("");
+    expect(field("Step time limit", at).closest(".field")!.textContent).toContain(
+      "It is still 90,500 ms",
+    );
+    expect(text()).toBe(was);
+  });
+
+  it("that is not whole milliseconds says so, and writes nothing", () => {
+    const { text, was } = show(lite, null);
+    const at = limits();
+    pick("Run time limit unit", "seconds", at);
+    set("Run time limit", "7200.0005", at);
+    const box = field("Run time limit", at);
+    expect(box.getAttribute("aria-invalid")).toBe("true");
+    expect(said(box)).toContain("whole number of milliseconds");
+    set("Run time limit", "soon", at);
+    expect(said(box)).toContain("not a number");
+    expect(text()).toBe(was);
+  });
+
+  it("is checked against its limits in milliseconds, and 0 means no limit", () => {
+    const { now } = show(lite, null);
+    const at = limits();
+    pick("Run time limit unit", "days", at);
+    set("Run time limit", "3", at);
+    expect(limit(now()).run_ttl_ms).toBe(259_200_000);
+    const box = field("Run time limit", at);
+    expect(screen.getByTestId("loosened-run_ttl_ms").textContent).toBe(
+      "3 days loosens the code floor: the ceiling is 2 days",
+    );
+    expect(said(box)).toContain("the ceiling is 2 days");
+    set("Run time limit", "0", at);
+    expect(limit(now()).run_ttl_ms).toBe(0);
+    expect(screen.queryByTestId("loosened-run_ttl_ms")).toBeNull();
+  });
+
+  it("that is missing stays missing, and one that is not a number stays as text", () => {
+    const { text, was, now } = show(
+      lite,
+      null,
+      edited((d) => {
+        delete limit(d).wait_ttl_ms;
+        limit(d).suspension_ttl_ms = "2h";
+      }),
+    );
+    const at = limits();
+    expect(field("Wait time limit", at).value).toBe("");
+    fireEvent.focus(field("Wait time limit", at));
+    fireEvent.blur(field("Wait time limit", at));
+    expect(field("Suspension time limit", at).value).toBe('"2h"');
+    expect(field("Suspension time limit", at).closest(".field")!.textContent).toContain(
+      "No field can show this value",
+    );
+    expect(text()).toBe(was);
+    set("Wait time limit", "5", at);
+    expect(limit(now()).wait_ttl_ms).toBe(300_000);
+  });
+
+  it("of a Desktop step and its retry has its unit too", () => {
+    const { now } = show(desktop, "settle");
+    const stage = (id: string) => now().stages.find((s: Json) => s.stage_id === id);
+    expect([field("Duration").value, unit("Duration")]).toEqual(["500", "ms"]);
+    expect([field("Timeout").value, unit("Timeout")]).toEqual(["1", "seconds"]);
+    set("Timeout", "0");
+    expect(said(field("Timeout"))).toContain("This must be at least 1 ms.");
+    set("Timeout", "2");
+    expect(stage("settle").timeout_ms).toBe(2000);
+    cleanup();
+    const scan = show(desktop, "scan");
+    set("Backoff", "3");
+    expect(scan.now().stages[0].retry).toEqual({ max: 2, backoff_ms: 3000 });
+  });
+
+  it("of a Desktop trigger is kept in seconds", () => {
+    const { now } = show(desktop, null);
+    const at = screen.getByTestId("trigger-project-opened");
+    expect([field("Skip if done within", at).value, unit("Skip if done within", at)]).toEqual([
+      "",
+      "seconds",
+    ]);
+    pick("Skip if done within unit", "hours", at);
+    set("Skip if done within", "1", at);
+    expect(now().triggers["project-opened"].skip_if_completed_within_secs).toBe(3600);
+    expect([...field("Skip if done within unit", at).options].map((o) => o.value)).not.toContain(
+      "ms",
+    );
+  });
+
+  it("of a Brain step is kept in seconds, and as the file writes it", () => {
+    const { now, text, was } = show(brainFlow, "AskPerson");
+    expect([field("Timeout").value, unit("Timeout")]).toEqual(["1", "hours"]);
+    pick("Timeout unit", "minutes");
+    expect(field("Timeout").value).toBe("60");
+    expect(text()).toBe(was);
+    set("Timeout", "0.5");
+    expect(said(field("Timeout"))).toContain("whole number of seconds");
+    set("Timeout", "90");
+    expect(activity(now(), "AskPerson").timeoutSeconds.expression.value).toBe(5400);
+  });
+
+  it("is said in words on the step in the graph", () => {
+    const node = { id: "settle", kind: "wait" } as Parameters<typeof subtitleOf>[0];
+    expect(subtitleOf(node, { timeout_ms: 1000 })).toBe("times out after 1 second");
+    expect(subtitleOf(node, { timeout_ms: 90_500 })).toBe("times out after 90,500 ms");
+  });
+});
+
+describe("what is wrong with a field", () => {
+  it("is said under it, and tied to it", () => {
+    show(lite, null);
+    const plan = group("Plan");
+    set("Revise at", "0.8", plan);
+    const box = field("Revise at", plan);
+    const wrong = box.closest(".field")!.querySelector(".loosened")!;
+    expect(wrong.textContent).toBe('This may not be above "Pass at" (0.75).');
+    expect(after(box, wrong)).toBe(true);
+    expect(box.getAttribute("aria-invalid")).toBe("true");
+    expect(said(box)).toContain("may not be above");
+    expect(field("Pass at", plan).getAttribute("aria-invalid")).not.toBe("true");
+  });
+
+  it("of an input of a step is said under it too", () => {
+    show(desktop, "scan");
+    set("max_depth", "9");
+    const box = field("max_depth");
+    const wrong = screen.getByTestId("loosened-max_depth");
+    expect(after(box, wrong)).toBe(true);
+    expect(said(box)).toContain("ceiling is 6");
+  });
+});
+
+describe("a type", () => {
+  it("of a Desktop parameter is said in words, and written in the file's", () => {
+    const change = edited((d) => (d.params.odd = { type: "date" }));
+    const { now, text, was } = show(desktop, null, change);
+    const options = [...field("depth type").options].map((o) => o.textContent);
+    expect(options).toEqual([
+      "(any type)",
+      "Text",
+      "Whole number",
+      "Number",
+      "Yes or no",
+      "List",
+      "Group",
+    ]);
+    expect(picked("depth type")).toBe("Whole number");
+    // A type the editor does not know is shown as it is, and stays.
+    expect(picked("odd type")).toBe("date (not one of these)");
+    fireEvent.focus(field("odd type"));
+    fireEvent.blur(field("odd type"));
+    expect(text()).toBe(was);
+    pick("depth type", "Number");
+    expect(now().params.depth.type).toBe("number");
+  });
+
+  it("of a Brain variable is said in the same words", () => {
+    show(brainFlow, null);
+    const types = [...field("Type", group("Variable 1")).options].map((o) => o.textContent);
+    expect(types).toEqual(
+      expect.arrayContaining(["Text", "Yes or no", "Whole number", "Number", "Any type"]),
+    );
+  });
+
+  it("of a value that may be anything is said in the same words", () => {
+    show(
+      desktop,
+      null,
+      edited((d) => (d.params = { any: {} })),
+    );
+    const kinds = [...field("what any default is").options].map((o) => o.textContent);
+    expect(kinds).toEqual([
+      "(not set)",
+      "Text",
+      "Number",
+      "Yes or no",
+      "List",
+      "Group",
+      "Empty (null)",
+    ]);
+  });
+});
+
+describe("a number being typed", () => {
+  const paper = { ...lite, adapter: liteAdapter(0, pinnedCatalog) };
+  const turns = (d: Json) => plane(d, "fold").exact_calls[0];
+  const box = () => field("Max turns", group("Call 1"));
+
+  it.each([
+    ["1e", /not a number/],
+    ["-", /not a number/],
+    ["1.", /not a number/],
+    ["2.5", /whole number/],
+  ])("that is %s stays as typed, says what is wrong, and keeps the old value", (typed, why) => {
+    const { now, text, was, store } = show(paper, "fold");
+    set("Max turns", typed, group("Call 1"));
+    fireEvent.blur(box());
+    expect(turns(now()).max_turns).toBe(25);
+    expect(text()).toBe(was);
+    expect(box().value).toBe(typed);
+    expect(box().getAttribute("aria-invalid")).toBe("true");
+    expect(said(box())).toMatch(why);
+    expect(store.getState().issues).toEqual([]);
+  });
+
+  it("that reads as a number is written, -0 as 0 and 1e3 as 1000", () => {
+    const { now, text } = show(paper, "fold");
+    set("Max turns", "-0", group("Call 1"));
+    expect(Object.is(turns(now()).max_turns, 0)).toBe(true);
+    expect(text()).toContain('"max_turns": 0,');
+    set("Max turns", "1e3", group("Call 1"));
+    expect(turns(now()).max_turns).toBe(1000);
+    expect(said(box())).toContain("This must be 1 to 500.");
+  });
+
+  it("that is cleared on purpose is taken away, and the box says it is not set", () => {
+    const { now } = show(paper, "fold");
+    set("Max turns", "", group("Call 1"));
+    expect(turns(now())).not.toHaveProperty("max_turns");
+    expect(box().placeholder).toBe("not set");
+  });
+
+  it("that must be there is not taken away by clearing it", () => {
+    const { now, text, was } = show(desktop, "again");
+    set("Max iterations", "");
+    fireEvent.blur(field("Max iterations"));
+    expect(text()).toBe(was);
+    expect(now().stages.find((s: Json) => s.stage_id === "again").max_iterations).toBeDefined();
+  });
+});
+
+describe("a draft", () => {
+  it("is dropped when undo changes the list under it", () => {
+    const odd = [{ a: 1 }, { b: 1 }, { b: 1 }];
+    const { store, now } = show(
+      lite,
+      "draw",
+      edited((d) => (card(d).acceptance_checks = odd)),
+    );
+    const at = () => group("Acceptance checks");
+    press("remove check 1", at());
+    // Written when the box is left.
+    set("Check 2", '{"b": 2}', at());
+    act(() => store.undo());
+    fireEvent.blur(field("Check 2", at()));
+    expect(card(now()).acceptance_checks).toEqual(odd);
+  });
+
+  it("stays with its step when another one is picked before it is left", () => {
+    const both = edited((d) => {
+      card(d).acceptance_checks = [{ a: 1 }];
+      card(d, "cut").acceptance_checks = [{ a: 1 }];
+    });
+    const { store, now } = show(lite, "draw", both);
+    set("Check 1", '{"a": 2}', group("Acceptance checks"));
+    act(() => store.select("cut"));
+    fireEvent.blur(field("Check 1", group("Acceptance checks")));
+    expect(card(now(), "cut").acceptance_checks).toEqual([{ a: 1 }]);
+  });
+});
+
+describe("a list of numbers written in their own way", () => {
+  const big = (items: string) => (t: string) =>
+    edited((d) => (d.params.big = { type: "array", default: "ITEMS" }))(t).replace(
+      '"ITEMS"',
+      `[${items}]`,
+    );
+  /** The items of the list as the file has them. */
+  const written = (text: string) =>
+    /"default": \[([^\]]*)\]/.exec(text.slice(text.indexOf('"big"')))?.[1]?.replace(/\s+/g, "");
+
+  it("keeps the text of the item that stays when another one is removed", () => {
+    const { text } = show(desktop, null, big("9007199254740993, 9007199254740992"));
+    expect(written(text())).toBe("9007199254740993,9007199254740992");
+    press("remove item 1", group("big default"));
+    expect(written(text())).toBe("9007199254740992");
+  });
+
+  it("keeps each spelling with its own item, removed or moved", () => {
+    const { text } = show(desktop, null, big("1.0, 1"));
+    press("move item 2 up", group("big default"));
+    expect(written(text())).toBe("1,1.0");
+    press("remove item 1", group("big default"));
+    expect(written(text())).toBe("1.0");
+  });
+});
+
+describe("the focus in a list", () => {
+  it("goes to a new row, and after a removal to the next row, the one before, or Add", () => {
+    show(
+      lite,
+      "draw",
+      edited((d) => (card(d).acceptance_checks = ["a", "b"])),
+    );
+    const at = () => group("Acceptance checks");
+    press("+ Add check", at());
+    expect(document.activeElement).toBe(field("Check 3", at()));
+    press("remove check 1", at());
+    expect(document.activeElement).toBe(field("Check 1", at()));
+    expect(field("Check 1", at()).value).toBe("b");
+    press("remove check 2", at());
+    expect(document.activeElement).toBe(field("Check 1", at()));
+    press("remove check 1", at());
+    expect(document.activeElement).toBe(within(at()).getByRole("button", { name: "+ Add check" }));
+  });
+});
+
+describe("the outputs of a Brain step", () => {
+  it.each([
+    ["an id of null and more", '"id": null,\n            "custom": 22'],
+    ["no id", '"custom": 22'],
+    ["an empty id", '"id": ""'],
+  ])("leave one with %s as it is when another changes", (_, inside) => {
+    const change = (t: string) =>
+      t.replace(
+        '"memoryReference": {\n            "id": "questionVariable"\n          }',
+        `"memoryReference": {\n            ${inside}\n          }`,
+      );
+    const { now, was } = show(brainFlow, "Pick", change);
+    expect(was).not.toBe(brainFlow.text);
+    const question = activity(JSON.parse(was), "Pick").question;
+    pick("Task", "Result", group("Outputs"));
+    expect(activity(now(), "Pick").taskJson.memoryReference.id).toBe("resultVariable");
+    expect(activity(now(), "Pick").question).toEqual(question);
+  });
+});
+
+describe("what a step gives the flow it calls", () => {
+  const takes = {
+    dry_run: { type: "boolean", default: true },
+    folder: { type: "string" },
+  };
+  const call = (d: Json) => d.stages.find((s: Json) => s.stage_id === "listing");
+
+  it("says what is not given, and the default it then has", async () => {
+    show(desktop, "listing", undefined, async () => takes);
+    const at = group("Parameters");
+    await within(at).findByLabelText("dry_run");
+    expect(picked("dry_run", at)).toBe("not set (uses default: yes)");
+    expect(field("folder", at).closest(".field")!.textContent).toContain("not set");
+  });
+
+  it("gives a yes or a no, and takes it away again on its own", async () => {
+    const { now } = show(desktop, "listing", undefined, async () => takes);
+    const at = group("Parameters");
+    await within(at).findByLabelText("dry_run");
+    pick("dry_run", "no", at);
+    expect(call(now()).params).toEqual({ dry_run: false });
+    pick("dry_run", "yes", at);
+    expect(call(now()).params).toEqual({ dry_run: true });
+    press("remove dry_run", at);
+    expect(call(now()).params ?? {}).toEqual({});
+  });
+
+  it("gives an empty text, which only Remove takes away", async () => {
+    const { now } = show(desktop, "listing", undefined, async () => takes);
+    const at = group("Parameters");
+    await within(at).findByLabelText("folder");
+    set("folder", "x", at);
+    set("folder", "", at);
+    fireEvent.blur(field("folder", at));
+    expect(call(now()).params).toEqual({ folder: "" });
+    press("remove folder", at);
+    expect(call(now()).params ?? {}).toEqual({});
+  });
+});
+
+describe("numbers in a text of JSON", () => {
+  const spelled = (t: string) =>
+    t.replace('"{\\"compile\\":2,\\"test\\":1}"', '"{\\"compile\\":2.0,\\"test\\":1}"');
+
+  it("write a number typed anew as it was typed, and the others as they were", () => {
+    const { now, store } = show(brainFlow, "Begin", spelled);
+    const held = () => activity(now(), "Begin").retriesJson.expression.value;
+    expect(held()).toBe('{"compile":2.0,"test":1}');
+    expect(field("compile", group("Retries")).value).toBe("2.0");
+    expect(store.getState().issues.map((i) => i.code)).toContain("bad-params");
+    set("compile", "2", group("Retries"));
+    expect(held()).toBe('{"compile":2,"test":1}');
+    expect(store.getState().issues).toEqual([]);
+  });
+
+  it("say why one too large to write exactly is not written", () => {
+    const { text, was, store } = show(brainFlow, "Begin");
+    expect(() => set("compile", "9007199254740993", group("Retries"))).not.toThrow();
+    expect(text()).toBe(was);
+    expect(store.getState().error).toMatch(/too large/);
+  });
+});
+
+describe("a join of a Brain flow", () => {
+  it("keeps a mode it does not know, and shows it", () => {
+    const change = (t: string) => t.replace('"value": "WaitAllActive"', '"value": "WaitSome"');
+    const { text, was } = show(brainFlow, "Meet", change);
+    expect(was).not.toBe(brainFlow.text);
+    expect(picked("Mode")).toBe("WaitSome (not one of these)");
+    fireEvent.focus(field("Mode"));
+    fireEvent.blur(field("Mode"));
+    expect(text()).toBe(was);
+  });
 });

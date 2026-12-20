@@ -5,6 +5,7 @@ import {
   countText,
   type Floor,
   fieldsOf,
+  inputFields,
   jsonTextControl,
   outOfRange,
   rangeText,
@@ -179,5 +180,22 @@ describe("what a new value starts with", () => {
         { name: "b", label: "B", control: { type: "flag" } },
       ]),
     ).toEqual({ a: "" });
+  });
+});
+
+describe("a schema that refers to itself", () => {
+  it.each([
+    ["its own field", { loop: { $ref: "#/properties/loop" } }],
+    ["one another", { a: { $ref: "#/properties/b" }, b: { $ref: "#/properties/a" } }],
+    ["the whole", { all: { $ref: "#" } }],
+  ])("by %s has fields, and the editor keeps the value as text", (_, properties) => {
+    const schema = { type: "object", properties };
+    expect(() => inputFields(schema)).not.toThrow();
+    const fields = fieldsOf(schema);
+    expect(fields.map((f) => f.name)).toEqual(Object.keys(properties));
+    for (const f of fields.slice(0, 2)) {
+      if (Object.keys(properties).includes("all")) continue;
+      expect(f.control).toEqual({ type: "any" });
+    }
   });
 });

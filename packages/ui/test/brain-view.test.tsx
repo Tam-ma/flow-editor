@@ -186,7 +186,7 @@ describe("the inspector of a Brain flow", () => {
     const said = (name: string) =>
       textOf(screen.getByLabelText(name).closest(".field")!.querySelector(".field-hint > div"));
     expect(said("Max probes")).toBe("below 0 means the default");
-    expect(said("Wait seconds")).toBe("0 or less means no timeout");
+    expect(said("Wait")).toBe("0 or less means no timeout");
     // Nothing but its name in the file.
     expect(said(STEPS)).toBe("maxSteps");
   });
