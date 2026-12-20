@@ -127,6 +127,9 @@ export const obj = (v: unknown): Record<string, unknown> | undefined =>
   v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
 export const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 
+/** Whether a stage starts children instead of doing work of its own. */
+export const isFanout = (stage: unknown): boolean => obj(stage)?.kind === "fanout";
+
 /** A route field's value as a target, or undefined when it is not one. */
 export function targetOf(v: unknown): LiteTarget | undefined {
   if (typeof v === "string")
