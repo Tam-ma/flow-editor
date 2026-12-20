@@ -1471,19 +1471,15 @@ export function App(props: {
           saveLabel={saveLabel}
           onImport={() => void doImport()}
           onExport={() => void doExport()}
-<<<<<<< HEAD
-          onDuplicate={() => setDupOpen(true)}
-          {...(toPublish || publishJob || unfinished
-            ? { onPublish: () => setPublishing(true) }
-            : {})}
-          publishLabel={publishLabel(publishJob, toPublish?.open.published ?? false, unfinished)}
-=======
           onDuplicate={() => {
             // The copy is of this flow, so one still being opened does not take its place.
             openSeq.current++;
             setDupOpen(true);
           }}
->>>>>>> feat/publish-review
+          {...(toPublish || publishJob || unfinished
+            ? { onPublish: () => setPublishing(true) }
+            : {})}
+          publishLabel={publishLabel(publishJob, toPublish?.open.published ?? false, unfinished)}
           canImport={!!checkout && !switching}
           engines={engines}
           engine={engine}
