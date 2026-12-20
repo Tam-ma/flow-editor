@@ -18,7 +18,7 @@ export function useRunMarks(
   const s = useRunSession(session);
   const run = s.runs.find((r) => r.id === s.shown);
   // A run that goes on is followed in the graph, whatever the side panel shows.
-  const on = shown || (s.going !== null && s.going === s.shown);
+  const on = (shown && s.status?.state === "ready") || (s.going !== null && s.going === s.shown);
   const steps = useMemo(() => {
     if (!run || run.flowId !== flowId) return NONE;
     const state = run.parts.at(-1)!.state;

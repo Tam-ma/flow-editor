@@ -65,7 +65,18 @@ export interface StartOptions {
   versions: readonly { label: string; definition: string }[];
 }
 
+/** What the form that starts a run was last set to. */
+export interface RunForm {
+  /** Null for the first kind of run the runner has. */
+  mode: RunMode | null;
+  /** The version to replay with; null for the one recorded. */
+  version: string | null;
+  /** The version to compare it with; null for the recording. */
+  against: string | null;
+}
+
 export interface RunSessionState {
+  form: RunForm;
   /** Null until the host has said whether there is a runner. */
   status: RunnerStatus | null;
   project: Picked | null;
@@ -94,6 +105,7 @@ const NONE: ReadonlySet<string> = new Set();
  */
 export class RunSession {
   private state: RunSessionState = {
+    form: { mode: null, version: null, against: null },
     status: null,
     project: null,
     recording: null,
@@ -136,6 +148,10 @@ export class RunSession {
       status = { state: "missing", why: `Could not look for the runner: ${failure(e)}` };
     }
     if (at === this.looks) this.set({ status });
+  }
+
+  setForm(form: Partial<RunForm>): void {
+    this.set({ form: { ...this.state.form, ...form } });
   }
 
   show(run: number | null): void {

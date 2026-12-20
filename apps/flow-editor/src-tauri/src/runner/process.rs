@@ -438,6 +438,8 @@ pub mod tests {
                 std::process::exit(7);
             }
             "tree" => {
+                // Left behind on purpose: ending it is what the host is tested for.
+                #[allow(clippy::zombie_processes)]
                 let _child = grandchild();
                 while !file.exists() {
                     std::thread::sleep(Duration::from_millis(10));

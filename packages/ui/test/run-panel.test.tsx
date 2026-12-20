@@ -159,7 +159,8 @@ describe("the Run panel", () => {
     expect(screen.getByTestId("ran-ask-1").textContent).toContain("scripted");
 
     click("run-back");
-    click("mode-sandbox");
+    // The form is as it was left.
+    expect(screen.getByTestId("mode-sandbox").getAttribute("aria-selected")).toBe("true");
     click("save-stand-ins");
     await waitFor(() => expect(host.runner.saved.size).toBe(1));
     const [name, text] = [...host.runner.saved][0]!;

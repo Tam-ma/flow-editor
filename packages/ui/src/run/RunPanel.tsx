@@ -26,7 +26,7 @@ const MODES: Record<RunMode, { name: string; says: string }> = {
   },
   sandbox: {
     name: "Sandbox",
-    says: "A real run in a new, empty folder made for it. It can never be one of your projects.",
+    says: "In a new, empty folder made for this run. It can never be one of your projects.",
   },
   replay: {
     name: "Replay",
@@ -155,17 +155,18 @@ function RunForm(
   const s = useRunSession(session);
   const editor = useEditorState(flow.store);
   const base = useId();
-  const [chosen, setMode] = useState<RunMode | null>(null);
-  const mode = chosen ?? supports.modes[0] ?? "dry-run";
-  const [first, setFirst] = useState<string | null>(null);
-  const [second, setSecond] = useState(NO_OTHER);
+  const { version: first, against: second } = s.form;
+  const mode =
+    s.form.mode && supports.modes.includes(s.form.mode)
+      ? s.form.mode
+      : (supports.modes[0] ?? "dry-run");
   const [reading, setReading] = useState(false);
 
   const steps = editor.graph?.nodes.map((n) => n.id) ?? [];
   const breakpoints = [...session.breakpointsOf(flow.flowId)].filter((b) => steps.includes(b));
   const errors = editor.issues.filter((i) => i.severity === "error").length;
   const changed = editor.dirty || editor.isNew;
-  const openLabel = `${editor.graph?.version ?? flow.version}${changed ? ", with unsaved changes" : ", as open here"}`;
+  const openLabel = `${editor.graph?.version ?? flow.version}${changed ? ", with unsaved changes" : ""}`;
 
   const recorded = s.recording?.state;
   const pinned = recorded?.flowVersion;
@@ -182,7 +183,7 @@ function RunForm(
       : changed
         ? AS_OPEN
         : flow.version;
-  const other = known(second) && second !== version ? second : NO_OTHER;
+  const other = second !== null && known(second) && second !== version ? second : NO_OTHER;
 
   const why = editor.stale
     ? "The JSON does not parse: fix it first."
@@ -236,7 +237,7 @@ function RunForm(
             role="tab"
             aria-selected={m === mode}
             className={m === mode ? "tab active" : "tab"}
-            onClick={() => setMode(m)}
+            onClick={() => session.setForm({ mode: m })}
             data-testid={`mode-${m}`}
           >
             {MODES[m].name}
@@ -280,7 +281,7 @@ function RunForm(
               <select
                 id={`${base}-a`}
                 value={version}
-                onChange={(e) => setFirst(e.target.value)}
+                onChange={(e) => session.setForm({ version: e.target.value })}
                 data-testid="replay-version"
               >
                 {versions.map((v) => (
@@ -295,7 +296,7 @@ function RunForm(
               <select
                 id={`${base}-b`}
                 value={other}
-                onChange={(e) => setSecond(e.target.value)}
+                onChange={(e) => session.setForm({ against: e.target.value })}
                 data-testid="replay-against"
               >
                 <option value={NO_OTHER}>the recording</option>
@@ -814,6 +815,9 @@ function Comparison(props: {
       </tr>
     );
   };
+  const first = diff.stages.find(
+    (d) => d.kind !== "unknown" && (d.kind !== "same" || !!d.reported?.length),
+  );
   const runDiffers =
     diff.run.kind !== "unknown" && (diff.run.kind !== "same" || !!diff.run.reported?.length);
   return (
@@ -826,6 +830,12 @@ function Comparison(props: {
               ? count(diff.differences, "difference")
               : "No difference"}
         </strong>
+        {over && first ? (
+          <span>
+            {" "}
+            · the first at <span className="mono">{first.stage}</span>
+          </span>
+        ) : null}
         {diff.unknown ? (
           <span>
             {" "}

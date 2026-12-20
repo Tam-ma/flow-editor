@@ -251,7 +251,7 @@ function OutputsInput(props: {
       aria-label={props.label}
       aria-invalid={bad}
       title={bad ? "Write the outputs as a JSON object" : undefined}
-      placeholder='outputs, such as {"count": 0}'
+      placeholder="outputs, as JSON"
       spellCheck={false}
       value={draft}
       onChange={(e) => {

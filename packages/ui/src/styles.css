@@ -2385,7 +2385,7 @@ textarea.condition {
 .breakpoint {
   --size: calc(16px * min(var(--grow), 2.5));
   position: absolute;
-  left: calc(-2px - var(--size) * 0.75);
+  left: calc(-7px - var(--size) * 0.75);
   top: calc(50% - var(--size) * 0.75);
   width: calc(var(--size) * 1.5);
   height: calc(var(--size) * 1.5);
