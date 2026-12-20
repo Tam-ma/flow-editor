@@ -184,7 +184,6 @@ UI builds against a fake runner that speaks this protocol, so it works before #9
 - `Floor`: item, character and byte bounds, allowed characters, and "zero means unbounded".
 - `FlowEdge.target`: the source's own target name on a route.
 - `FlowGraph.limitsPointer` and `FlowGraph.cyclesAllowed`.
-- A draft-07 schema engine.
 - `SourceAdapter.checkVersion` and `requiredBump`, which let a source replace the version rules.
   Lite uses them because its versions allow SemVer pre-releases, and core `parseVersion` stays
   strict for Desktop.
