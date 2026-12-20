@@ -3,12 +3,12 @@
 
 use super::shell::{End, Said, Shell, LONG, SHORT};
 use super::tools::{Finder, Need};
-use super::{blocking, branch_of, hub, HOLDS};
+use super::{branch_of, hub, HOLDS};
 use crate::flows::{self, ErrorKind, HostError, LIMIT};
 use crate::layout::is_flow_id;
 use crate::published::is_revision;
 use crate::runner::Files;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
@@ -64,7 +64,7 @@ pub struct Deploy {
     pub report: Option<String>,
 }
 
-fn shell(finder: &Finder) -> Result<Shell, HostError> {
+pub(super) fn shell(finder: &Finder) -> Result<Shell, HostError> {
     let tools = finder.find(&[Need::Gh], &|_, _| None);
     Ok(Shell {
         files: Files::new().map_err(crate::io)?,
@@ -82,7 +82,7 @@ fn shell(finder: &Finder) -> Result<Shell, HostError> {
     })
 }
 
-fn failed(end: End) -> HostError {
+pub(super) fn failed(end: End) -> HostError {
     let message = match end {
         End::Cancelled => "it was stopped".into(),
         End::Failed(f) => f.message,
@@ -191,49 +191,6 @@ fn read_report(dir: &Path) -> Option<String> {
     let file = files.find(|p| p.extension().is_some_and(|e| e == "json"))?;
     let about = fs::symlink_metadata(&file).ok()?;
     (about.is_file() && about.len() <= LIMIT).then(|| fs::read_to_string(&file).ok())?
-}
-
-/// Where the version's pull request and the deploys are now.
-#[tauri::command]
-pub async fn publish_progress(
-    folder: String,
-    id: String,
-    version: String,
-    file: String,
-) -> Result<Value, HostError> {
-    blocking(move || ask(&Finder::system(), &folder, &id, &version, &file)).await
-}
-
-#[tauri::command]
-pub async fn publish_deploy(commit: String, have: Option<String>) -> Result<Deploy, HostError> {
-    blocking(move || deploy(&Finder::system(), &commit, have.as_deref())).await
-}
-
-#[derive(Debug, Clone, Copy, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Page {
-    Pull,
-    Run,
-}
-
-/// Shows a pull request or a deploy run of the flows repository in the browser.
-#[tauri::command]
-pub async fn publish_open(what: Page, number: u64) -> Result<(), HostError> {
-    blocking(move || {
-        let number = number.to_string();
-        let kind = match what {
-            Page::Pull => "pr",
-            Page::Run => "run",
-        };
-        let args = [kind, "view", &number, "-R", super::FLOWS, "--web"];
-        let said = shell(&Finder::system())?.gh(&args, SHORT).map_err(failed)?;
-        if said.ok() {
-            Ok(())
-        } else {
-            Err(HostError::new(ErrorKind::Io, said.why()))
-        }
-    })
-    .await
 }
 
 #[cfg(test)]

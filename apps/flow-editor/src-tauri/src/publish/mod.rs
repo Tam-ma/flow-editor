@@ -5,6 +5,7 @@
 //! only read. Nothing is sent before the person has seen what it is and said yes. GitHub is asked
 //! and told through the person's own `gh`: the app never reads, keeps or logs a token.
 
+pub mod commands;
 mod hub;
 mod job;
 mod left;
@@ -18,11 +19,10 @@ use crate::published::slashed;
 use crate::{flows, io};
 use left::Notes;
 use serde::{Deserialize, Serialize};
-use shell::{Stop, LONG};
+use shell::Stop;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
-use tauri::{AppHandle, Manager, Runtime};
 use tools::{Finder, Missing};
 
 /// The folders of the flows repository, and why one takes no flows from here for now. None of the
@@ -141,17 +141,6 @@ pub struct Setup {
     pub flows: PathBuf,
     /// How long one thing over the network may take.
     pub network: Duration,
-}
-
-impl Setup {
-    fn of(flows: PathBuf) -> Setup {
-        Setup {
-            target: Target::github(),
-            finder: Finder::system(),
-            flows,
-            network: LONG,
-        }
-    }
 }
 
 /// A version to publish, with its folder of `flows.json`.
@@ -524,96 +513,6 @@ impl Job {
         self.changed.notify_all();
         stopped
     }
-}
-
-/// What publishing is like here, before anything is started.
-#[derive(Serialize)]
-pub struct Info {
-    repository: &'static str,
-    holds: Vec<Held>,
-}
-
-#[derive(Serialize)]
-struct Held {
-    folder: &'static str,
-    why: &'static str,
-}
-
-#[tauri::command]
-pub fn publish_info() -> Info {
-    Info {
-        repository: FLOWS,
-        holds: HOLDS
-            .iter()
-            .filter_map(|(folder, why)| {
-                Some(Held {
-                    folder,
-                    why: (*why)?,
-                })
-            })
-            .collect(),
-    }
-}
-
-/// Runs what may take a while off the threads that answer the page.
-async fn blocking<T: Send + 'static>(
-    work: impl FnOnce() -> Result<T, HostError> + Send + 'static,
-) -> Result<T, HostError> {
-    tauri::async_runtime::spawn_blocking(work)
-        .await
-        .map_err(io)?
-}
-
-#[tauri::command]
-pub async fn publish_start<R: Runtime>(
-    app: AppHandle<R>,
-    checkout: String,
-    request: Request,
-) -> Result<u32, HostError> {
-    blocking(move || {
-        let flows = app.state::<crate::Checkouts>().for_publishing(&checkout)?;
-        app.state::<Publisher>().start(Setup::of(flows), request)
-    })
-    .await
-}
-
-/// What earlier publishes left on GitHub.
-#[tauri::command]
-pub async fn publish_unfinished<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Plan>, HostError> {
-    blocking(move || Ok(app.state::<Publisher>().unfinished())).await
-}
-
-#[tauri::command]
-pub async fn publish_finish<R: Runtime>(
-    app: AppHandle<R>,
-    commit: String,
-    how: Finish,
-) -> Result<u32, HostError> {
-    // It needs no checkout: all there is to send is on GitHub or noted.
-    blocking(move || {
-        let setup = Setup::of(PathBuf::new());
-        app.state::<Publisher>().finish(setup, &commit, how)
-    })
-    .await
-}
-
-#[tauri::command]
-pub fn publish_read(publisher: tauri::State<Publisher>, job: u32) -> Result<State, HostError> {
-    publisher.read(job)
-}
-
-#[tauri::command]
-pub fn publish_confirm(
-    publisher: tauri::State<Publisher>,
-    job: u32,
-    ask: u32,
-) -> Result<(), HostError> {
-    publisher.confirm(job, ask)
-}
-
-#[tauri::command]
-pub async fn publish_cancel<R: Runtime>(app: AppHandle<R>, job: u32) -> Result<(), HostError> {
-    blocking(move || app.state::<Publisher>().cancel(job)).await
 }
 
 #[cfg(test)]
