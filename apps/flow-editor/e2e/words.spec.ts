@@ -5,7 +5,7 @@ import { SCENES } from "./scenes.ts";
  * Words of the people who make the editor, not of the ones who use it. A name a person must type
  * or match (a file, a field of the JSON, a code under Details) is shown as code, and not read here.
  */
-const JARGON = /\b(checkouts?|stub(bed|s)?|contract|semver|origin\/main|assumed)\b/i;
+const JARGON = /\b(checkouts?|stub(bed|s)?|contract|catalogs?|semver|origin\/main|assumed)\b/i;
 
 /**
  * What is shown as code (names to match, the JSON itself, what a tool said), and what a product's

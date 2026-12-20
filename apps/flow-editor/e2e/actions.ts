@@ -418,7 +418,9 @@ export async function workshop(page: Page, actions: object[] = ACTIONS, text?: s
   );
   await changeFolder(page, "product");
   await expect(page.getByTestId("flow-sample.kite")).toBeVisible();
-  await page.getByRole("button", { name: "Put this message away" }).click();
+  // The note that the folder was read shows above the work only while nothing more serious does.
+  const away = page.getByRole("button", { name: "Put this message away" });
+  if (await away.count()) await away.click();
 }
 
 export const entry = (page: Page, id: string) => page.getByTestId(`action-step:${id}`);
@@ -489,7 +491,7 @@ export const ACTION_SCENES: Scene[] = (
         await browse(page);
         await entry(page, "sample.paper.fold").click();
         await page.getByText("Details", { exact: true }).click();
-        await page.getByText("As the catalog has it").scrollIntoViewIfNeeded();
+        await page.getByText("As the list of actions has it").scrollIntoViewIfNeeded();
       },
     },
     {
