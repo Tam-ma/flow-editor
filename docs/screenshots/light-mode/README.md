@@ -36,6 +36,20 @@ Every screen, dialog and state at 1440×900, with made-up flows. Runs are simula
 - [brain-split.png](brain-split.png): A Brain flow in the Split view.
 - [brain-step.png](brain-step.png): A step of a Brain flow is selected.
 - [brain-issues.png](brain-issues.png): Two numbers of a Brain step are out of their bounds.
+- [fields-desktop-call.png](fields-desktop-call.png): What a step gives the flow it starts: a field for each thing that flow takes.
+- [fields-desktop-call-unknown.png](fields-desktop-call-unknown.png): The flow a step starts is not here: any name can be given, and any kind of value.
+- [fields-desktop-defaults.png](fields-desktop-defaults.png): The defaults of a flow's parameters, each by its type.
+- [fields-lite-gates.png](fields-lite-gates.png): The gates of a Lite playbook, one of them with its marks the wrong way round.
+- [fields-times.png](fields-times.png): The time limits of a Lite playbook, each in its unit, and one over its ceiling.
+- [fields-lite-routes.png](fields-lite-routes.png): Where a Lite step goes after each outcome, with the file's own words below.
+- [fields-lite-receipts.png](fields-lite-receipts.png): The checks of a Lite step as rows, and what it has to hand in as ticks.
+- [fields-lite-calls.png](fields-lite-calls.png): The calls of a Lite step: each kind has its own fields, and one is out of its range.
+- [fields-lite-spawn.png](fields-lite-spawn.png): The playbooks a fan-out step starts side by side.
+- [fields-brain-flow.png](fields-brain-flow.png): The flows a Brain flow starts, and the pools it is for.
+- [fields-brain-variables.png](fields-brain-variables.png): The variables of a Brain flow, each with the steps that use it.
+- [fields-brain-outputs.png](fields-brain-outputs.png): The variable each output of a Brain step goes to, and where its outcomes lead.
+- [fields-brain-json.png](fields-brain-json.png): A text that has to be JSON, and is not: it stays a text box, with the reason.
+- [fields-odd-value.png](fields-odd-value.png): A value that no field can show: it is there as text, and stays as it is.
 - [brain-versions-history.png](brain-versions-history.png): Versions: the history of a Brain flow.
 - [brain-versions-compare.png](brain-versions-compare.png): Versions: what changed between two versions of a Brain flow.
 - [brain-versions-callers.png](brain-versions-callers.png): Versions: which flows start a Brain flow.

@@ -2,16 +2,24 @@ import {
   type ActionCatalog,
   actionOf,
   type CatalogAction,
-  defaultParams,
   type FlowGraph,
-  inputFields,
   issueNodeId,
   type LocatedIssue,
   requiredEngine,
   type SourceEditor,
   type StepField,
+  TYPE_WORDS,
+  timeOf,
+  timeText,
+  timeTitle,
+  typeWord,
+  type ValueControl,
+  writtenNumber,
 } from "@flow-editor/core";
-import { useId, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
+import { ActionPick } from "../actions/ActionPick.tsx";
+import { setAction } from "../actions/edit.ts";
+import { levelWords } from "../actions/words.ts";
 import type { EditorStore } from "../store.ts";
 import { useEditorState } from "../useStore.ts";
 import {
@@ -23,8 +31,10 @@ import {
   NumberInput,
   TextInput,
 } from "./controls.tsx";
+import { WORDS } from "./fieldWords.ts";
 import { KindBadge } from "./kinds.tsx";
-import { FloorNote, ParamsForm } from "./ParamsForm.tsx";
+import { FloorNote, loosens, ParamsForm } from "./ParamsForm.tsx";
+import { type Edit, editKey, ReportProblem, ValueField } from "./ValueField.tsx";
 
 const obj = (v: unknown): Record<string, unknown> | undefined =>
   v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
@@ -36,6 +46,8 @@ export interface InspectorProps {
   catalog: ActionCatalog;
   /** Flow ids known in the checkout, for sub-flow calls. */
   flowIds?: string[];
+  /** What the flow a step calls takes, by JSON Schema; null when that is not known. */
+  readParams?: (flow: string, range: string) => Promise<Record<string, unknown> | null>;
 }
 
 /** Names in one sentence: `a, b and c`. */
@@ -43,9 +55,9 @@ const listed = (names: readonly string[]) =>
   names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 
 /** What the catalog says of an action; not every source gives it a level or says what it changes. */
-const aboutAction = (a: CatalogAction) =>
+const aboutAction = (a: CatalogAction, levels: ActionCatalog["levels"]) =>
   [
-    a.level === undefined ? "" : `level ${a.level}`,
+    a.level === undefined ? "" : (levelWords(a.level, levels)?.name ?? ""),
     a.mutating === undefined ? "" : a.mutating ? "changes things" : "read-only",
     a.outcomes?.length ? `outcomes: ${a.outcomes.join(", ")}` : "",
   ]
@@ -60,6 +72,8 @@ export function Inspector(props: InspectorProps) {
     state.selected && state.doc !== null && editor
       ? editor.step(state.doc, state.selected)
       : undefined;
+  const flowFields =
+    state.doc === null ? undefined : editor?.flowFields?.(state.doc, props.flowIds);
   return (
     <aside className="inspector" data-testid="inspector" aria-label="Inspector">
       {state.stale && state.doc !== null ? (
@@ -74,31 +88,36 @@ export function Inspector(props: InspectorProps) {
         </div>
       ) : null}
       <fieldset className="inspector-body" disabled={state.stale || state.readOnly !== null}>
-        {state.doc === null ? (
-          <div className="empty">Open a flow to inspect it.</div>
-        ) : !editor ? (
-          <div className="empty">This source is read-only.</div>
-        ) : step && state.selected ? (
-          <StepInspector
-            {...props}
-            editor={editor}
-            id={state.selected}
-            step={step}
-            doc={state.doc}
-            graph={state.graph}
-            issues={state.issues}
-          />
-        ) : editor.flowFields ? (
-          <FieldsPanel
-            {...props}
-            editor={editor}
-            fields={editor.flowFields}
-            doc={state.doc}
-            graph={state.graph}
-          />
-        ) : (
-          <FlowPanel {...props} doc={state.doc} graph={state.graph} />
-        )}
+        <ReportProblem.Provider value={(message) => props.store.report(message)}>
+          {state.doc === null ? (
+            <div className="empty">Open a flow to inspect it.</div>
+          ) : !editor ? (
+            <div className="empty">This source is read-only.</div>
+          ) : step && state.selected ? (
+            <StepInspector
+              // What is being typed belongs to its step: another one starts with nothing typed.
+              key={state.selected}
+              {...props}
+              editor={editor}
+              id={state.selected}
+              step={step}
+              doc={state.doc}
+              graph={state.graph}
+              issues={state.issues}
+            />
+          ) : flowFields ? (
+            <FieldsPanel
+              {...props}
+              editor={editor}
+              fields={flowFields}
+              doc={state.doc}
+              graph={state.graph}
+              found={state.issues}
+            />
+          ) : (
+            <FlowPanel {...props} doc={state.doc} graph={state.graph} found={state.issues} />
+          )}
+        </ReportProblem.Provider>
       </fieldset>
     </aside>
   );
@@ -183,7 +202,7 @@ function StepInspector(
           {kind}
         </div>
       </div>
-      {editor.stepFields(kind).map((f) => (
+      {editor.stepFields(kind, { doc, id }).map((f) => (
         <StepFieldEditor
           key={f.path.join(".")}
           {...props}
@@ -273,6 +292,10 @@ function StepFieldEditor(
   const put = props.put ?? ((path, v, merge) => store.setStepField(id, path, v, merge));
   const fid = `${props.base}-${field.path.join("-")}`;
   const value = field.path.reduce<unknown>((v, k) => obj(v)?.[k], step);
+  /** How the file writes the number, which can be more than the number read from it. */
+  const held = obj(field.path.slice(0, -1).reduce<unknown>((v, k) => obj(v)?.[k], step));
+  const last = field.path.at(-1);
+  const written = held && last !== undefined ? writtenNumber(held, last) : undefined;
   const merge = `${id}:${field.path.join(".")}`;
   const set = (v: unknown, path = field.path) => put([...path], v, `${id}:${path.join(".")}`);
   const c = field.control;
@@ -311,21 +334,19 @@ function StepFieldEditor(
           />
         </Field>
       );
-    case "integer":
+    case "integer": {
+      const floor =
+        field.path[0] === "max_iterations"
+          ? catalog.flowFloors.find((f) => f.param === "max_iterations")
+          : undefined;
       return (
         <Field
           id={fid}
           label={field.label}
           hint={field.hint}
-          aside={
-            field.path[0] === "max_iterations" ? (
-              <FloorNote
-                name="max_iterations"
-                floor={catalog.flowFloors.find((f) => f.param === "max_iterations")}
-                value={value}
-              />
-            ) : undefined
-          }
+          error={floor ? loosens(floor, value) : undefined}
+          errorTestId="loosened-max_iterations"
+          aside={floor ? <FloorNote name="max_iterations" floor={floor} /> : undefined}
         >
           <NumberInput
             id={fid}
@@ -337,6 +358,7 @@ function StepFieldEditor(
           />
         </Field>
       );
+    }
     case "boolean":
       return (
         <Field id={fid} label={field.label} hint={field.hint}>
@@ -537,16 +559,14 @@ function StepFieldEditor(
                 }
               />
             </Field>
-            <Field id={`${fid}-backoff`} label="Backoff (ms)">
-              <NumberInput
-                id={`${fid}-backoff`}
-                value={typeof retry?.backoff_ms === "number" ? retry.backoff_ms : undefined}
-                integer
-                min={0}
-                optional
-                onChange={(v) => set(v, [...field.path, "backoff_ms"])}
-              />
-            </Field>
+            <ValueField
+              id={`${fid}-backoff`}
+              label="Backoff"
+              control={{ type: "time", unit: "ms", min: 0 }}
+              value={retry?.backoff_ms}
+              written={retry ? writtenNumber(retry, "backoff_ms") : undefined}
+              onChange={(v) => set(v, [...field.path, "backoff_ms"])}
+            />
           </div>
         </fieldset>
       );
@@ -559,47 +579,23 @@ function StepFieldEditor(
           label={field.label}
           hint={
             current ? (
-              <span>{aboutAction(current)}</span>
+              <span>{aboutAction(current, catalog.levels)}</span>
             ) : (
               <span className="warn-text">not in the catalog</span>
             )
           }
         >
-          <select
+          <ActionPick
             id={fid}
-            value={str(value) ?? ""}
-            onChange={(e) => {
-              const next = actionOf(catalog, e.target.value);
-              if (!next) return;
-              // A source whose steps have no parameters by the catalog keeps the id alone.
+            source={props.store.source}
+            catalog={catalog}
+            value={str(value)}
+            onPick={(picked) => {
+              const next = actionOf(catalog, picked);
               const kind = props.graph?.nodes.find((n) => n.id === id)?.kind ?? "action";
-              if (!props.editor.stepFields(kind).some((f) => f.control.type === "params")) {
-                set(next.id);
-                return;
-              }
-              const old = obj(step.params) ?? {};
-              const takes = inputFields(next.inputs).properties;
-              const params = { ...defaultParams(next) };
-              for (const [k, v] of Object.entries(old)) {
-                if (Object.hasOwn(takes, k)) params[k] = v;
-              }
-              store.edit((d, ed) =>
-                ed.setStepField(
-                  ed.setStepField(d, id, field.path, next.id),
-                  id,
-                  ["params"],
-                  params,
-                ),
-              );
+              if (next) setAction(store, { id, kind }, next);
             }}
-          >
-            {current ? null : <option value={str(value) ?? ""}>{str(value) || "(choose)"}</option>}
-            {catalog.actions.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.id} — {a.title}
-              </option>
-            ))}
-          </select>
+          />
         </Field>
       );
     }
@@ -618,11 +614,39 @@ function StepFieldEditor(
             variableName={(v) => props.editor.variableName?.(store.getState().doc, v)}
             written={(name) => props.editor.writtenInput?.(store.getState().doc, id, name)}
             issues={props.issues}
-            onChange={(name, v) => set(v, [...field.path, name])}
+            onChange={(name, v, edit) =>
+              put([...field.path, name], v, `${merge}.${name}${editKey(edit)}`)
+            }
           />
         </fieldset>
       );
     }
+    case "callParams":
+      return (
+        <fieldset className="group">
+          <legend>{field.label}</legend>
+          {obj(value) || value === undefined ? (
+            <CallParams
+              readParams={props.readParams}
+              flow={str(step.flow)}
+              range={str(step.range)}
+              params={obj(value) ?? {}}
+              graph={props.graph}
+              onChange={(name, v, edit) =>
+                put([...field.path, name], v, `${merge}.${name}${editKey(edit)}`)
+              }
+            />
+          ) : (
+            <ValueField
+              id={fid}
+              label={field.label}
+              control={{ type: "record", fields: [] }}
+              value={value}
+              onChange={(v) => set(v)}
+            />
+          )}
+        </fieldset>
+      );
     case "role": {
       const action = actionOf(catalog, str(step.action));
       const roles = action?.roles ?? [];
@@ -654,11 +678,24 @@ function StepFieldEditor(
           />
         </Field>
       );
-    case "json":
+    case "value":
       return (
-        <Field id={fid} label={field.label} hint={field.hint}>
-          <JsonInput id={fid} value={value} onChange={(v) => set(v)} />
-        </Field>
+        <ValueField
+          id={fid}
+          label={field.label}
+          hint={field.hint}
+          control={c.of}
+          value={value}
+          written={written}
+          required={field.required}
+          onChange={(v, edit) => {
+            // A group whose members are written each by itself: only the one that changed.
+            const name = field.apart ? edit?.at[0] : undefined;
+            if (name !== undefined) {
+              put([...field.path, name], obj(v)?.[name], `${merge}${editKey(edit)}`);
+            } else put([...field.path], v, `${merge}${editKey(edit)}`);
+          }}
+        />
       );
     default:
       return null;
@@ -670,9 +707,25 @@ function Limits(props: {
   base: string;
   catalog: ActionCatalog;
   limits: Record<string, unknown>;
+  /** What is wrong in the file, and where the flow's own object is in it. */
+  issues: readonly LocatedIssue[];
+  at: string;
   set: (path: string[], v: unknown) => void;
 }) {
   const { base, catalog, limits, set } = props;
+  /**
+   * What the checks say of a limit beyond its own bounds, in words: a part of a run that may not
+   * outlast the run, or else the check's own message.
+   */
+  const beyond = (name: string): string | undefined => {
+    const said = props.issues.find((i) => i.pointer === `${props.at}/limits/${name}`);
+    if (!said) return undefined;
+    const run = limits.run_ttl_ms;
+    const v = limits[name];
+    return name !== "run_ttl_ms" && typeof run === "number" && typeof v === "number" && v > run
+      ? WORDS.longerThan(timeTitle("run_ttl_ms").toLowerCase(), timeText(run, "ms"))
+      : said.message;
+  };
   const limitNames = [
     ...catalog.flowFloors.map((f) => f.param),
     ...Object.keys(limits).filter((k) => !catalog.flowFloors.some((f) => f.param === k)),
@@ -683,13 +736,36 @@ function Limits(props: {
       <legend>Limits</legend>
       {limitNames.map((name) => {
         const floor = catalog.flowFloors.find((f) => f.param === name);
+        const time = timeOf(name, { type: "integer" });
+        if (time) {
+          // The bounds are beside it, and what is wrong is said in the floor's words.
+          const zero = floor?.zero === "unbounded";
+          return (
+            <ValueField
+              key={name}
+              id={`${base}-l-${name}`}
+              label={timeTitle(name)}
+              control={{ ...time, ...(zero ? { zero: true as const } : {}) }}
+              value={limits[name]}
+              hint={<span className="mono">{name}</span>}
+              aside={<FloorNote name={name} floor={floor} time={time.unit} />}
+              problem={
+                (floor ? loosens(floor, limits[name], time.unit) : undefined) ?? beyond(name)
+              }
+              problemTestId={`loosened-${name}`}
+              onChange={(v) => set(["limits", name], v)}
+            />
+          );
+        }
         const value = typeof limits[name] === "number" ? (limits[name] as number) : undefined;
         return (
           <Field
             key={name}
             id={`${base}-l-${name}`}
             label={name}
-            aside={<FloorNote name={name} floor={floor} value={value} />}
+            error={(floor ? loosens(floor, value) : undefined) ?? beyond(name)}
+            errorTestId={`loosened-${name}`}
+            aside={<FloorNote name={name} floor={floor} />}
           >
             <NumberInput
               id={`${base}-l-${name}`}
@@ -715,6 +791,8 @@ function FieldsPanel(
     // biome-ignore lint/suspicious/noExplicitAny: any source's document
     doc: any;
     graph: FlowGraph | null;
+    /** What is wrong in the file. */
+    found: readonly LocatedIssue[];
   },
 ) {
   const { store, catalog, editor, doc } = props;
@@ -745,6 +823,8 @@ function FieldsPanel(
         base={base}
         catalog={catalog}
         limits={obj(flow.limits) ?? {}}
+        issues={props.found}
+        at={editor.flowPointer?.(doc) ?? ""}
         set={(path, v) => store.setField(path, v, `flow:${path.join(".")}`)}
       />
       {needs.length ? (
@@ -768,11 +848,90 @@ function FieldsPanel(
   );
 }
 
+/** The choice of a type the editor has no words for. */
+const ODD = "\u0000odd";
+
+const ANY: ValueControl = { type: "any" };
+/** The control for a parameter's default, by its type. */
+const DEFAULTS: Record<string, ValueControl> = {
+  string: { type: "text" },
+  integer: { type: "number", integer: true },
+  number: { type: "number" },
+  boolean: {
+    type: "choice",
+    options: [
+      { value: true, label: "yes" },
+      { value: false, label: "no" },
+    ],
+  },
+  array: { type: "rows", item: ANY, noun: "item", start: "", unset: "No default." },
+  object: { type: "entries", key: { label: "name" }, value: ANY, noun: "value", start: "" },
+};
+
+/**
+ * The parameters a step gives the flow it calls: the ones that flow declares, or any name while
+ * it is not known what it declares.
+ */
+function CallParams(
+  props: Pick<InspectorProps, "readParams"> & {
+    flow: string | undefined;
+    range: string | undefined;
+    params: Record<string, unknown>;
+    graph: FlowGraph | null;
+    onChange: (name: string, value: unknown, edit?: Edit) => void;
+  },
+) {
+  const { flow, range, readParams } = props;
+  const [read, setRead] = useState<{ of: string; params: Record<string, unknown> | null }>();
+  const of = JSON.stringify([flow, range]);
+  useEffect(() => {
+    let on = true;
+    const done = (params: Record<string, unknown> | null) => on && setRead({ of, params });
+    if (!flow || !range || !readParams) done(null);
+    else readParams(flow, range).then(done, () => done(null));
+    return () => {
+      on = false;
+    };
+  }, [of, flow, range, readParams]);
+  const declared = read?.of === of ? read.params : null;
+  const asking = Boolean(flow && range && readParams) && read?.of !== of;
+  const action = useMemo(
+    (): CatalogAction => ({
+      id: flow ?? "the flow",
+      title: flow ?? "",
+      inputs: { type: "object", properties: declared ?? {} },
+      outcomes: [],
+      floors: [],
+    }),
+    [flow, declared],
+  );
+  if (asking) return <p className="muted small">{WORDS.lookingUp(flow as string)}</p>;
+  return (
+    <>
+      {declared ? null : (
+        <p className="muted small">
+          {flow ? `What ${flow} takes is not known here, so any name can be given.` : ""}
+        </p>
+      )}
+      <ParamsForm
+        action={action}
+        params={props.params}
+        graph={props.graph}
+        open={!declared}
+        given={Boolean(declared)}
+        onChange={props.onChange}
+      />
+    </>
+  );
+}
+
 /** The flow itself: title, description, triggers, parameters, limits, engine, changelog. */
 function FlowPanel(
   props: InspectorProps & {
     doc: unknown;
     graph: FlowGraph | null;
+    /** What is wrong in the file. */
+    found: readonly LocatedIssue[];
   },
 ) {
   const { store, catalog, graph } = props;
@@ -837,20 +996,13 @@ function FlowPanel(
                 </button>
               </div>
               <div className="pair">
-                <Field id={`${base}-t-${name}-skip`} label="Skip if done within (s)">
-                  <NumberInput
-                    id={`${base}-t-${name}-skip`}
-                    value={
-                      typeof r.skip_if_completed_within_secs === "number"
-                        ? r.skip_if_completed_within_secs
-                        : undefined
-                    }
-                    integer
-                    min={0}
-                    optional
-                    onChange={(v) => set(["triggers", name, "skip_if_completed_within_secs"], v)}
-                  />
-                </Field>
+                <ValueField
+                  id={`${base}-t-${name}-skip`}
+                  label="Skip if done within"
+                  control={{ type: "time", unit: "s", min: 0 }}
+                  value={r.skip_if_completed_within_secs}
+                  onChange={(v) => set(["triggers", name, "skip_if_completed_within_secs"], v)}
+                />
                 <Field id={`${base}-t-${name}-out`} label="Expects outcomes">
                   <ListInput
                     id={`${base}-t-${name}-out`}
@@ -892,26 +1044,35 @@ function FlowPanel(
         {Object.entries(params).map(([name, spec]) => {
           const p = obj(spec) ?? {};
           const type = str(p.type);
+          // A type the editor has no words for is shown as the file has it, and kept.
+          const odd =
+            p.type !== undefined && (type === undefined || !Object.hasOwn(TYPE_WORDS, type));
           return (
             <div key={name} className="param-decl">
               <div className="trigger-head">
                 <span className="mono">{name}</span>
                 <select
                   aria-label={`${name} type`}
-                  value={type ?? ""}
-                  onChange={(e) =>
+                  value={odd ? ODD : (type ?? "")}
+                  onChange={(e) => {
+                    if (e.target.value === ODD) return;
                     set(
                       ["params", name, "type"],
                       e.target.value === "" ? undefined : e.target.value,
-                    )
-                  }
+                    );
+                  }}
                 >
                   <option value="">(any type)</option>
-                  {["string", "integer", "number", "boolean", "array", "object"].map((t) => (
+                  {Object.entries(TYPE_WORDS).map(([t, word]) => (
                     <option key={t} value={t}>
-                      {t}
+                      {word}
                     </option>
                   ))}
+                  {odd ? (
+                    <option value={ODD}>
+                      {typeWord(p.type)} ({WORDS.notOffered})
+                    </option>
+                  ) : null}
                 </select>
                 <button
                   type="button"
@@ -922,37 +1083,24 @@ function FlowPanel(
                   Remove
                 </button>
               </div>
-              <Field id={`${base}-p-${name}-default`} label={`${name} default`}>
-                {p.default !== undefined &&
-                typeof p.default !== (type === "integer" ? "number" : type) ? (
-                  <JsonInput
-                    id={`${base}-p-${name}-default`}
-                    value={p.default}
-                    onChange={(v) => set(["params", name, "default"], v)}
-                  />
-                ) : type === "integer" || type === "number" ? (
-                  <NumberInput
-                    id={`${base}-p-${name}-default`}
-                    value={typeof p.default === "number" ? p.default : undefined}
-                    integer={type === "integer"}
-                    optional
-                    onChange={(v) => set(["params", name, "default"], v)}
-                  />
-                ) : type === "string" ? (
-                  <TextInput
-                    id={`${base}-p-${name}-default`}
-                    value={str(p.default)}
-                    optional
-                    onChange={(v) => set(["params", name, "default"], v)}
-                  />
-                ) : (
-                  <JsonInput
-                    id={`${base}-p-${name}-default`}
-                    value={p.default}
-                    onChange={(v) => set(["params", name, "default"], v)}
-                  />
-                )}
-              </Field>
+              <ValueField
+                id={`${base}-p-${name}-default`}
+                label={`${name} default`}
+                control={
+                  type !== undefined && Object.hasOwn(DEFAULTS, type)
+                    ? (DEFAULTS[type] as ValueControl)
+                    : ANY
+                }
+                value={p.default}
+                hint={str(p.description)}
+                onChange={(v, edit) =>
+                  store.setField(
+                    ["params", name, "default"],
+                    v,
+                    `flow:params.${name}.default${editKey(edit)}`,
+                  )
+                }
+              />
             </div>
           );
         })}
@@ -980,7 +1128,7 @@ function FlowPanel(
         </form>
       </fieldset>
 
-      <Limits base={base} catalog={catalog} limits={limits} set={set} />
+      <Limits base={base} catalog={catalog} limits={limits} issues={props.found} at="" set={set} />
 
       <Field
         id={`${base}-engine`}

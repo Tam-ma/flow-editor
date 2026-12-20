@@ -53,11 +53,13 @@ const stagesById = perDocument((doc: DesktopDoc) => {
   return out;
 });
 
-function newStep(kind: NodeKind, id: string, catalog: ActionCatalog): Stage {
+function newStep(kind: NodeKind, id: string, catalog: ActionCatalog, runs?: string): Stage {
   const base = { kind, stage_id: id };
   switch (kind) {
     case "action": {
-      const action = catalog.actions[0];
+      const action =
+        runs === undefined ? catalog.actions[0] : catalog.actions.find((a) => a.id === runs);
+      if (runs !== undefined && !action) throw new Error(`${runs} is not in the catalog`);
       return action
         ? { ...base, action: action.id, params: defaultParams(action) }
         : { ...base, action: "", params: {} };
@@ -147,7 +149,7 @@ function stepFields(kind: NodeKind): StepField[] {
           control: { type: "text", placeholder: "^1.2" },
           required: true,
         },
-        { path: ["params"], label: "Parameters", control: { type: "json" } },
+        { path: ["params"], label: "Parameters", control: { type: "callParams" } },
         retry,
         routes,
         next,
@@ -169,11 +171,15 @@ function stepFields(kind: NodeKind): StepField[] {
       return [
         title,
         { path: ["event"], label: "Event", control: { type: "text" } },
-        { path: ["duration_ms"], label: "Duration (ms)", control: { type: "integer", min: 0 } },
+        {
+          path: ["duration_ms"],
+          label: "Duration",
+          control: { type: "value", of: { type: "time", unit: "ms", min: 0 } },
+        },
         {
           path: ["timeout_ms"],
-          label: "Timeout (ms)",
-          control: { type: "integer", min: 1 },
+          label: "Timeout",
+          control: { type: "value", of: { type: "time", unit: "ms", min: 1 } },
           required: true,
         },
         target("on_timeout", "On timeout"),

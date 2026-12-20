@@ -127,6 +127,9 @@ export const obj = (v: unknown): Record<string, unknown> | undefined =>
   v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
 export const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 
+/** Whether a stage starts children instead of doing work of its own. */
+export const isFanout = (stage: unknown): boolean => obj(stage)?.kind === "fanout";
+
 /** A route field's value as a target, or undefined when it is not one. */
 export function targetOf(v: unknown): LiteTarget | undefined {
   if (typeof v === "string")
@@ -135,6 +138,15 @@ export function targetOf(v: unknown): LiteTarget | undefined {
   return o && typeof o.goto === "string" && Object.keys(o).length === 1
     ? { goto: o.goto }
     : undefined;
+}
+
+/**
+ * The actions a stage runs by its kind, as the compiler writes them for one that names none: a
+ * fan-out runs none, every other kind a model turn, and a check its gate too.
+ */
+export function callsByKind(s: Record<string, unknown>): string[] {
+  if (Array.isArray(s.exact_calls) || s.kind === "fanout") return [];
+  return s.kind === "verify" ? ["provider_turn", "verify_gate"] : ["provider_turn"];
 }
 
 /** What a `requires` says, or null when it is not two minimums (as tamma-brain reads it). */

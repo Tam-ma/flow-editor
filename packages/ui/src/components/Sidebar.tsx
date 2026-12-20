@@ -1,5 +1,5 @@
 import type { SourceId } from "@flow-editor/core";
-import { Fragment, useState } from "react";
+import { Fragment, type ReactNode, useState } from "react";
 import type { CheckoutOf, Listing, Mode, Settings } from "../host.ts";
 import type { FilePart, SourceDef } from "../sources.ts";
 import type { EditorStore } from "../store.ts";
@@ -120,6 +120,8 @@ export function Sidebar(props: {
   // biome-ignore lint/suspicious/noExplicitAny: any source's document
   store: EditorStore<any> | null;
   hidden?: boolean;
+  /** The way to the actions of the source. */
+  actions?: ReactNode;
 }) {
   const [filter, setFilter] = useState("");
   const f = filter.trim().toLowerCase();
@@ -190,6 +192,7 @@ export function Sidebar(props: {
           onChange={props.onChangeCheckout}
         />
       ) : null}
+      {props.actions}
       <div className="side-section flows-section">
         <h4>{cap(props.words.file)}s</h4>
         {props.problems.map((p) => (

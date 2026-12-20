@@ -1,7 +1,14 @@
 import { readFileSync } from "node:fs";
 import { actionOf, schemaProblems } from "@flow-editor/core";
 import { describe, expect, it } from "vitest";
-import { brainCatalog, pinnedContract, readBrainContract } from "../src/index.ts";
+import {
+  BRAIN_CONTRACT_FILES,
+  brainCatalog,
+  brainCheckoutContract,
+  pinnedContract,
+  readBrainCatalog,
+  readBrainContract,
+} from "../src/index.ts";
 import { readBrainCheckout } from "../src/node.ts";
 import { catalog, checkoutDir, contract } from "./helpers.ts";
 
@@ -142,5 +149,36 @@ describe("the action catalog", () => {
     expect(kinds).toContain("kind:outcome");
     expect(kinds).not.toContain("kind:parallel");
     expect(kinds).not.toContain("kind:call");
+  });
+});
+
+/** The contract files of the sample checkout, as a host hands them over. */
+const sourceFiles = () =>
+  BRAIN_CONTRACT_FILES.map((name) => ({
+    name,
+    state: "present" as const,
+    text: readFileSync(`${checkoutDir}/${name}`, "utf8"),
+  }));
+
+describe("the words of the catalog", () => {
+  /** The sample catalog with one input whose words are not a text. */
+  const odd = (key: "description" | "display_name") => {
+    const c = JSON.parse(sampleCatalog);
+    const input = c.activities.find((a: { inputs: unknown[] }) => a.inputs.length).inputs[0];
+    input[key] = 123;
+    return JSON.stringify(c);
+  };
+
+  it.each(["description", "display_name"] as const)("refuses a %s that is not a text", (key) => {
+    expect(readBrainCatalog(odd(key))).toEqual({ error: expect.stringMatching(key) });
+  });
+
+  it("falls back on the copy here, rather than fail later", () => {
+    const files = sourceFiles().map((f) =>
+      f.name.endsWith("activity-catalog.json") ? { ...f, text: odd("description") } : f,
+    );
+    const read = brainCheckoutContract(files);
+    expect(read.errors.map((e) => e.message).join()).toMatch(/description/);
+    expect(read.catalog.actions.length).toBeGreaterThan(0);
   });
 });
