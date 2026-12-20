@@ -1,0 +1,264 @@
+/** What publishing needs from the machine; the names are those of the Tauri host's `publish`. */
+
+/** A version to publish. */
+export interface ChosenVersion {
+  /** The path from the checkout's root, with `/`. */
+  file: string;
+  id: string;
+  version: string;
+  /** The text that was checked: the host refuses a file that has another one by now. */
+  text: string;
+  note: string;
+  /** What changed since the published version before it, in words, for the review. */
+  changes: string[];
+}
+
+export interface PublishRequest {
+  /** What changes, for the title. */
+  summary: string;
+  /** The first gives the pull request its name. */
+  flows: ChosenVersion[];
+  /** The agent to review with, from now on; else the one chosen before, or the first ready one. */
+  agent?: string;
+  /**
+   * What a review needs to judge them, each with its name: the schema, and what they name of the
+   * catalog.
+   */
+  reference: [name: string, text: string][];
+}
+
+export type PublishStep = "tools" | "sign-in" | "fetch" | "check" | "review" | "push" | "open";
+
+/** A check in a product's repository: at its released commit, or at its `main`. */
+export interface ProductCheck {
+  source: string;
+  repository: string;
+  product: string;
+  /** The product's commit. */
+  commit: string;
+  status: string;
+}
+
+/** A coding agent on this computer that can review. */
+export interface ReviewAgent {
+  id: string;
+  name: string;
+  /** Why it cannot be used now. */
+  why: string | null;
+  /** It is the one that the person chose. */
+  chosen: boolean;
+  /**
+   * It will also have personal instructions of the person's, from a file that no option of it leaves
+   * out. They are told so; what is in it is not read.
+   */
+  personal: boolean;
+}
+
+/** A file, by its contents. */
+export interface FileHash {
+  path: string;
+  sha256: string;
+}
+
+export interface ReviewFinding {
+  file: string;
+  /** Where in the file, as a JSON pointer. */
+  pointer: string | null;
+  /** Only what must be fixed holds the publish. */
+  severity: "must_fix" | "note";
+  message: string;
+  /** What to change. */
+  change: string;
+  /** An earlier review found it, and the file has not changed since. */
+  earlier: boolean;
+}
+
+export interface PublishReview {
+  /** The agent that made it, its name with its version, and its model. */
+  agent: string | null;
+  name: string | null;
+  model: string | null;
+  /** The agent had personal instructions of the person's as well. */
+  personal: boolean;
+  /** Why there is no review that counts; null when there is one. */
+  why: string | null;
+  /** What the agent itself said when it failed. It may quote anything: only to be shown here. */
+  details: string[];
+  /** What was reviewed. */
+  files: FileHash[];
+  findings: ReviewFinding[];
+  /** What an earlier review found, and this one no longer, in a file that has changed since. */
+  fixed: ReviewFinding[];
+}
+
+/** What the person says of the review with their yes. */
+export interface ReviewAnswers {
+  /** Why a finding, by its place in the list, is published as it is. */
+  kept: { finding: number; reason: string }[];
+  /** Why it is published without a review. */
+  skipped: string | null;
+}
+
+/** An open pull request that has some of the files too. */
+export interface OtherPull {
+  number: number;
+  title: string;
+  /** Not when it has too many files to read them all. */
+  sure: boolean;
+}
+
+/** All that is about to be sent. */
+export interface PublishPlan {
+  /** Which question it is: a yes is to this one. */
+  ask: number;
+  account: string;
+  /** Who was signed in when this was asked before, when that was somebody else. */
+  was: string | null;
+  repository: string;
+  author: string;
+  commit: string;
+  branch: string;
+  title: string;
+  body: string;
+  files: string[];
+  /** The folder of `flows.json` of each. */
+  folders: string[];
+  checks: ProductCheck[];
+  review: PublishReview;
+  /** The version of each flow that `main` has before this one. */
+  before: (FileHash | null)[];
+  others: OtherPull[];
+  /** `main` moved since the last yes, so everything was checked again. */
+  moved: boolean;
+  /** The branch is there already, and only the pull request is to be opened. */
+  pushed: boolean;
+  /**
+   * Why nothing more is known of what was left than its commit: its note cannot be used. It can
+   * only be removed, which leaves GitHub as it is.
+   */
+  broken: string | null;
+}
+
+export interface PublishReport {
+  /** Each starts with the file it is about, when it is about one. */
+  problems: string[];
+  checks: ProductCheck[];
+}
+
+export interface PullRef {
+  number: number;
+  url: string;
+}
+
+/** Why nothing was published. */
+export interface PublishFailure {
+  state: "failed";
+  step: PublishStep;
+  message: string;
+  missing: { name: string; why: string }[];
+  report: PublishReport | null;
+  /** The last lines of the check. */
+  log: string[];
+}
+
+export type PublishState =
+  | { state: "working"; step: PublishStep; said: string | null }
+  | { state: "confirm"; plan: PublishPlan }
+  | { state: "opened"; pull: PullRef; already: boolean }
+  | PublishFailure
+  | { state: "cancelled" };
+
+/** A check of a pull request on GitHub. */
+export interface PullCheck {
+  name: string;
+  /** Skipped when it did not run, or says neither yes nor no. */
+  passed: "yes" | "no" | "not-yet" | "skipped";
+  url: string | null;
+}
+
+export type MergeStage =
+  | {
+      stage: "waiting";
+      /** What for; null before the first look. */
+      why: string | null;
+      /** It does not end by itself: a person or a rule of the repository holds it. */
+      blocked: boolean;
+      checks: PullCheck[];
+    }
+  /** GitHub is being told: from here on it cannot be stopped. */
+  | { stage: "merging" }
+  /** With the commit on `main`. */
+  | { stage: "merged"; merged: string }
+  /** With `again` it can go on as it is, else it is to be published again. */
+  | { stage: "stopped"; why: string; again: boolean };
+
+/** A pull request that the person said yes to, on its way into `main`. */
+export type PublishMerge = MergeStage & {
+  pull: number;
+  url: string;
+  account: string;
+  branch: string;
+  /** What its branch is at. */
+  commit: string;
+  files: FileHash[];
+  /** How many times `main` was taken in. */
+  updates: number;
+};
+
+export interface PublishInfo {
+  repository: string;
+  /** The folders of `flows.json` that take no flows from here for now, and why. */
+  holds: { folder: string; why: string }[];
+}
+
+/** The run that deploys a merge, as GitHub has it, and the text of its report. */
+export interface DeployAnswer {
+  run: {
+    id?: number;
+    run_attempt?: number;
+    status?: string;
+    conclusion?: string | null;
+    html_url?: string;
+  } | null;
+  /** None when the run has none, or when it is the one the page has. */
+  report: string | null;
+}
+
+export type MergeOrder = "stop" | "resume" | "forget";
+
+export interface PublishHost {
+  /** How long to wait between two readings, when that is not the usual time. */
+  readonly pauseMs?: number;
+  info(): Promise<PublishInfo>;
+  /** Starts to publish from the flows checkout at `checkout`; the number to ask with. */
+  start(checkout: string, request: PublishRequest): Promise<number>;
+  read(job: number): Promise<PublishState>;
+  /**
+   * The person's yes to the question with this number: it is sent, and merged by itself once every
+   * check on GitHub has passed. Nothing is sent before.
+   */
+  confirm(job: number, ask: number, answers: ReviewAnswers): Promise<void>;
+  /** The agents that can review, and why one cannot now. */
+  agents(): Promise<ReviewAgent[]>;
+  /** Another review, by this agent from now on, before the question is asked again. */
+  review(job: number, ask: number, agent: string): Promise<void>;
+  /** What was published and not forgotten, and how far each has come. */
+  merges(): Promise<PublishMerge[]>;
+  /**
+   * Leaves a pull request unmerged, goes on with one that was stopped, or forgets one that is
+   * merged or stopped.
+   */
+  tellMerge(pull: number, how: MergeOrder): Promise<void>;
+  /** Stops it and removes what it made; refused once the branch is being sent. */
+  cancel(job: number): Promise<void>;
+  /** What earlier publishes left in the repository: a branch without a pull request. */
+  unfinished(): Promise<PublishPlan[]>;
+  /** Opens the pull request of what was left, after another yes, or removes its branch. */
+  finish(commit: string, how: "open" | "remove"): Promise<number>;
+  /** The pull requests the version may be in and the latest deploys, as GitHub answers. */
+  progress(folder: string, id: string, version: string, file: string): Promise<unknown>;
+  /** The latest deploy run of a commit of `main`. The page has the report of `have`, `id/attempt`. */
+  deploy(commit: string, have: string | null): Promise<DeployAnswer>;
+  /** Shows a pull request or a deploy run in the browser. */
+  open(what: "pull" | "run", number: number): Promise<void>;
+}

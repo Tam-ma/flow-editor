@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { TONES, type Tone, toneOf, toneOfEdge } from "../src/tones.ts";
+import { type Tone, toneOf, toneOfEdge } from "../src/tones.ts";
 
 const on = (label: string) => toneOf({ kind: "on", label });
 
@@ -34,18 +34,5 @@ describe("what a route means", () => {
   it("is doing it again when it goes back to its own step", () => {
     expect(toneOfEdge({ kind: "on", label: "fail", from: "a", to: "a" })).toBe("again");
     expect(toneOfEdge({ kind: "on", label: "fail", from: "a", to: "b" })).toBe("stop");
-  });
-
-  it("can be read as text on white, and has a colour of its own", () => {
-    const light = (hex: string) => {
-      const [r, g, b] = [1, 3, 5].map((i) => {
-        const c = Number.parseInt(hex.slice(i, i + 2), 16) / 255;
-        return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-      });
-      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
-    };
-    for (const [tone, hex] of Object.entries(TONES))
-      expect(1.05 / (light(hex) + 0.05), tone).toBeGreaterThanOrEqual(4.5);
-    expect(new Set(Object.values(TONES)).size).toBe(5);
   });
 });

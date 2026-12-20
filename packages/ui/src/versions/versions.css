@@ -37,9 +37,14 @@
   border-bottom-color: var(--accent);
 }
 
-.v-page:hover:not(.active) {
+.v-page:hover:not(:disabled) {
   background: none;
-  border-bottom-color: var(--line-strong);
+  border-color: transparent;
+  border-bottom-color: var(--control);
+}
+
+.v-page.active:hover {
+  border-bottom-color: var(--accent);
 }
 
 .v-scope {
@@ -90,7 +95,7 @@
 }
 
 .v-row.open {
-  background: #f6f8ff;
+  background: var(--open);
   box-shadow: inset 3px 0 0 var(--accent);
 }
 
@@ -108,7 +113,7 @@
 }
 
 .v-tag {
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--control);
   border-radius: 4px;
   padding: 0 6px;
   font-size: 11px;
@@ -118,27 +123,27 @@
 }
 
 .v-tag.ok {
-  color: #1e6b30;
+  color: var(--ok-text);
   background: var(--ok-soft);
-  border-color: #b9e6c3;
+  border-color: var(--ok-line);
 }
 
 .v-tag.warn {
-  color: #6b4a00;
+  color: var(--warn-text);
   background: var(--warn-soft);
-  border-color: #f0d999;
+  border-color: var(--warn-line);
 }
 
 .v-tag.bump {
   color: var(--text);
-  background: #eef1f6;
+  background: var(--sunken);
   border-color: transparent;
 }
 
 .v-tag.bump.major {
   color: var(--danger);
   background: var(--danger-soft);
-  border-color: #f0c4c4;
+  border-color: var(--danger-line);
 }
 
 .v-needs,
@@ -148,7 +153,7 @@
 }
 
 .v-open {
-  color: #2a44b0;
+  color: var(--accent-text);
   font-weight: 600;
 }
 
@@ -304,6 +309,7 @@
 
 .ch-pick.on {
   background: var(--accent-soft);
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 
 .ch-sign {
@@ -311,7 +317,7 @@
   width: 18px;
   height: 18px;
   border-radius: 4px;
-  background: #eef1f6;
+  background: var(--sunken);
   font-family: var(--mono);
   font-weight: 700;
   line-height: 18px;
@@ -319,13 +325,13 @@
 }
 
 .ch-sign.added {
-  color: #1e6b30;
-  background: #d9f2df;
+  color: var(--ok-text);
+  background: var(--ok-strong);
 }
 
 .ch-sign.removed {
-  color: var(--danger);
-  background: #fde0e0;
+  color: var(--danger-text);
+  background: var(--danger-strong);
 }
 
 .ch-text {
@@ -390,24 +396,27 @@
   transform: translateY(45%);
   padding: 0 0.5em;
   border-radius: 0.8em;
-  background: var(--mc);
-  color: #fff;
+  background: var(--mf);
+  color: var(--on-fill);
   font-weight: 700;
   line-height: 1.45;
   white-space: nowrap;
 }
 
 .step.m-added {
-  --mc: #15803d;
+  --mc: var(--route-go);
+  --mf: var(--diff-fill-add);
 }
 
 .step.m-removed {
   --mc: var(--danger);
+  --mf: var(--danger-fill);
 }
 
 .step.m-changed,
 .step.m-moved {
   --mc: var(--warn);
+  --mf: var(--diff-fill-change);
 }
 
 .step[data-mark]:not(.selected) {
@@ -432,8 +441,12 @@
 /* The colours of ports mean what a route does; here they would read as a change. */
 .graph.diff .port-button {
   color: var(--muted);
-  border-color: var(--line-strong);
-  background: #fff;
+  border-color: var(--control);
+}
+
+.graph.diff .port:hover .port-dot,
+.graph.diff .port-dot:hover:not(:disabled) {
+  box-shadow: 0 0 0 1px currentColor;
 }
 
 .graph.diff .port .out-handle {
@@ -441,7 +454,7 @@
 }
 
 .graph.diff .port .out-handle::after {
-  background: #8a94a6;
+  background: var(--route-same);
 }
 
 /* ---------- text ---------- */
@@ -478,7 +491,7 @@
   width: 34px;
   padding-right: 6px;
   color: var(--muted);
-  background: #f7f8fa;
+  background: var(--gutter);
   text-align: right;
   user-select: none;
 }
@@ -499,25 +512,25 @@
 }
 
 .td-line[data-sign="-"] {
-  background: #fdecec;
+  background: var(--del);
 }
 
 .td-line[data-sign="+"] {
-  background: #e6f7ea;
+  background: var(--add);
 }
 
 .td-line mark {
   color: inherit;
-  background: #f9bcbc;
+  background: var(--del-word);
   border-radius: 2px;
 }
 
 .td-line[data-sign="+"] mark {
-  background: #a5e3b4;
+  background: var(--add-word);
 }
 
 .td-none {
-  background: #f7f8fa;
+  background: var(--gutter);
 }
 
 .td-fold {
@@ -525,9 +538,9 @@
   width: 100%;
   padding: 3px 12px;
   border: none;
-  border-block: 1px solid var(--line);
+  border-block: 1px solid var(--control);
   border-radius: 0;
-  background: #f3f5f8;
+  background: var(--sunken);
   color: var(--muted);
   font-size: 12px;
   text-align: center;
@@ -536,7 +549,7 @@
 .td-note {
   margin: 0;
   padding: 2px 12px;
-  color: #233a9e;
+  color: var(--accent-text);
   background: var(--accent-soft);
   font-size: 12px;
 }
@@ -566,7 +579,7 @@
 }
 
 .v-cell.runs {
-  color: #1e6b30;
+  color: var(--ok-text);
   font-weight: 600;
 }
 

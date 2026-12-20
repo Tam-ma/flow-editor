@@ -76,9 +76,10 @@ pub const LIMITS: Limits = Limits {
 /// All that a program gets of the editor's own environment: where programs are, and where the
 /// person's and the temporary files go. What else is there, such as a token, stays here.
 #[cfg(not(windows))]
-const ENVIRONMENT: &[&str] = &["PATH", "HOME", "TMPDIR"];
+pub(crate) const ENVIRONMENT: &[&str] = &["PATH", "HOME", "TMPDIR"];
 #[cfg(windows)]
-const ENVIRONMENT: &[&str] = &["PATH", "USERPROFILE", "LOCALAPPDATA", "TEMP", "SYSTEMROOT"];
+pub(crate) const ENVIRONMENT: &[&str] =
+    &["PATH", "USERPROFILE", "LOCALAPPDATA", "TEMP", "SYSTEMROOT"];
 
 /// What to start. The arguments go to the program as they are: there is no shell.
 pub struct Spec {
@@ -87,6 +88,8 @@ pub struct Spec {
     pub dir: PathBuf,
     /// Besides [`ENVIRONMENT`].
     pub env: Vec<(OsString, OsString)>,
+    /// A file that it reads on stdin, to its end. Such a program takes no orders.
+    pub input: Option<PathBuf>,
 }
 
 #[derive(Default)]
@@ -185,6 +188,10 @@ impl Process {
         limits: Limits,
         keep: impl FnOnce(u32) -> K,
     ) -> io::Result<Process> {
+        let stdin = match &spec.input {
+            Some(file) => std::fs::File::open(file)?.into(),
+            None => Stdio::piped(),
+        };
         let mut command = Command::new(&spec.program);
         command
             .args(&spec.args)
@@ -196,13 +203,13 @@ impl Process {
                     .filter_map(|name| Some((name, std::env::var_os(name)?))),
             )
             .envs(spec.env)
-            .stdin(Stdio::piped())
+            .stdin(stdin)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let (mut child, tree) = tree::spawn(&mut command)?;
         let keep = keep(child.id());
         let (mut stdin, stdout, stderr) = (
-            child.stdin.take().expect("stdin is piped"),
+            child.stdin.take(),
             child.stdout.take().expect("stdout is piped"),
             child.stderr.take().expect("stderr is piped"),
         );
@@ -218,6 +225,9 @@ impl Process {
 
         // A program that does not read its stdin holds up this thread, not the page.
         std::thread::spawn(move || {
+            let Some(stdin) = &mut stdin else {
+                return;
+            };
             for (line, done) in ordered {
                 let written = stdin
                     .write_all(format!("{line}\n").as_bytes())
@@ -417,6 +427,7 @@ pub mod tests {
                 .into(),
             dir: std::env::temp_dir(),
             env: vec![(CHILD.into(), what.into()), (FILE.into(), file.into())],
+            input: None,
         }
     }
 

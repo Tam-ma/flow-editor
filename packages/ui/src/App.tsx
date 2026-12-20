@@ -1,6 +1,7 @@
 import {
   type ActionCatalog,
   type ContractFile,
+  maxSatisfying,
   type NodeKind,
   type SourceId,
   type Stamped,
@@ -16,6 +17,12 @@ import {
   useRef,
   useState,
 } from "react";
+import { type ListPlace, START } from "./actions/ActionList.tsx";
+import { ActionsRow } from "./actions/ActionsRow.tsx";
+import { ActionsView } from "./actions/ActionsView.tsx";
+import { AddStep } from "./actions/AddStep.tsx";
+import { addAction } from "./actions/edit.ts";
+import { type Heading, publishedPath, type UsedIn } from "./actions/usage.ts";
 import {
   type Choice,
   DuplicateDialog,
@@ -27,24 +34,27 @@ import { Inspector } from "./components/Inspector.tsx";
 import { IssuesPanel, partOf } from "./components/IssuesPanel.tsx";
 import { JsonView } from "./components/JsonView.tsx";
 import { type FlowListItem, type PartAt, Sidebar } from "./components/Sidebar.tsx";
-import { AddStepMenu, TopBar, type VersionChoice } from "./components/TopBar.tsx";
+import { TopBar, type VersionChoice } from "./components/TopBar.tsx";
 import { VersionNotes } from "./components/VersionNotes.tsx";
-import { useFocusBack } from "./focus.ts";
+import { leaveField, useFocusBack, useFocusInView, writeField } from "./focus.ts";
 import type { View } from "./geometry.ts";
 import {
   type CheckoutOf,
   compareSemver,
   type FlowEntry,
   type FlowVersionFile,
+  type FolderSeen,
   failure,
   type Host,
   HostError,
   type Listing,
+  type Mode,
   type Panels,
   type Settings,
   type WriteMode,
 } from "./host.ts";
 import { isShortcut } from "./keys.ts";
+import { useMode } from "./mode.ts";
 import { RunMarksContext, SimulatedBadge } from "./run/marks.tsx";
 import { RunGoing } from "./run/RunGoing.tsx";
 import { RunPanel, runsAs } from "./run/RunPanel.tsx";
@@ -59,7 +69,7 @@ import {
   type SourceDef,
   sourceOf,
 } from "./sources.ts";
-import { EditorStore } from "./store.ts";
+import { EditorStore, sameText } from "./store.ts";
 import { useEditorState } from "./useStore.ts";
 import {
   contentOf,
@@ -96,6 +106,8 @@ interface Session {
   writing?: { id: string; version: string };
   /** When it was last shown, as a count: of two drafts of a flow, the later one opens first. */
   seen: number;
+  /** It is the text on origin/main, which the checkout lacks or has another of: it never changes. */
+  shipped?: boolean;
   /** The published version it is has another text than the file. */
   differs?: boolean;
   /** Every version of its flow, in the checkout and on origin/main, its own file too. */
@@ -108,12 +120,6 @@ type Draft = OpenText & { path: string };
 interface Note {
   kind: "ok" | "warn" | "error";
   text: string;
-}
-
-/** What is known of a file before it is opened: its title, and the flows it holds. */
-interface Heading {
-  title: string;
-  parts: FilePart[];
 }
 
 /** What is kept of a source while another one is shown. */
@@ -206,7 +212,12 @@ const isEditable = (t: EventTarget | null) => {
 
 /** Whether an event is in a field whose text is its own, not the flow's. */
 const ownText = (t: EventTarget | null) =>
-  isEditable(t) && !!(t as HTMLElement).closest(".run-panel");
+  isEditable(t) && !!(t as HTMLElement).closest(".run-panel, .sidebar, .action-list");
+
+/** What takes the keys for itself while it is open: a dialog, a menu, or a list to pick from. */
+const POPUP = '[role="dialog"], [role="menu"], .pick-panel, [aria-haspopup][aria-expanded="true"]';
+
+const within = (t: EventTarget | null, what: string) => t instanceof Element && !!t.closest(what);
 
 const NO_FLOWS: FlowEntry[] = [];
 const BOTH_OPEN: Panels = { sidebar: true, inspector: true };
@@ -313,6 +324,12 @@ export function App(props: {
   /** The panels as chosen here; as the settings have them until then. */
   const [chosenPanels, setChosenPanels] = useState<Panels | null>(null);
   const panels = chosenPanels ?? settings?.panels ?? BOTH_OPEN;
+  /** The colours as chosen here; as the settings have them until then. */
+  const [chosenMode, setChosenMode] = useState<Mode | null>(null);
+  /** The settings could not be read. */
+  const [unread, setUnread] = useState(false);
+  const mode = chosenMode ?? settings?.mode ?? (settings || unread ? "system" : undefined);
+  useMode(mode);
   /** The checkout the source's flows are in. */
   const checkout = listing?.place.checkout;
   /** Whether any checkout is chosen that may hold the source's flows. */
@@ -325,8 +342,14 @@ export function App(props: {
   const locked = useRef(false);
   const open = openPath && !switching?.to ? (sessions.current.get(openPath) ?? null) : null;
   const store = open?.store ?? null;
-  const inVersions = tab === "versions" && store !== null;
-  const inspecting = panels.inspector && !inVersions;
+  /** The source's actions are shown in place of the flow. */
+  const [browsing, setBrowsing] = useState(false);
+  /** What was looked for among the actions of each source. */
+  const [places, setPlaces] = useState<Partial<Record<SourceId, ListPlace>>>({});
+  const inVersions = tab === "versions" && store !== null && !browsing;
+  /** Nothing of the open flow can be seen, so no key may change it. */
+  const unseen = inVersions || browsing;
+  const inspecting = panels.inspector && !(tab === "versions" && store !== null);
   const running = panels.inspector && side === "run";
   const product = settings?.checkouts[sourceId];
   const marks = useRunMarks(
@@ -376,6 +399,8 @@ export function App(props: {
   const [dialog, setDialog] = useState<ReactNode>(null);
   const asking = question !== null || dupOpen || dialog !== null;
   useFocusBack(asking, "main");
+  useFocusBack(browsing, "main");
+  useFocusInView();
   const askSeq = useRef(0);
   const ask = useCallback(
     (title: string, body: string, choices: Choice[]) =>
@@ -408,6 +433,25 @@ export function App(props: {
 
   const reader = useMemo((): Reader => ({ host, published: publishedText }), [host, publishedText]);
 
+  /** What a flow of the source shown takes, in the version that a range gets. */
+  const readParams = useCallback(
+    async (id: string, range: string) => {
+      const files = entries.find((e) => e.id === id)?.versions ?? [];
+      const version = maxSatisfying(
+        files.map((v) => v.version),
+        range,
+      );
+      const file = files.find((v) => v.version === version);
+      if (!file) return null;
+      const text = await host.readFlow(sourceId, id, file.version, file.file);
+      const doc = parsed(text);
+      if (!doc || typeof doc !== "object") return null;
+      const { params } = doc as { params?: Record<string, unknown> };
+      return params ?? {};
+    },
+    [host, sourceId, entries],
+  );
+
   /** What is kept of each source while another is shown. */
   const shown = useRef(new Map<SourceId, Shown>());
   /** The flows and the contract of a source; another one may be shown by now. */
@@ -428,14 +472,17 @@ export function App(props: {
       if (!known || !adapter?.versions) {
         throw new Error("the schema and catalog have not been read yet");
       }
-      const { listing, contract } = known;
-      const entry = listing.flows.find((e) => e.id === id);
-      const files =
-        id === s.flowId && s.versions?.of === listing
-          ? s.versions.files
-          : entry
-            ? await readVersions(reader, adapter, entry, listing.published)
-            : [];
+      const { contract } = known;
+      // Read now: the list shown may be from before another save, or before a file came in.
+      const { flows, published } = await host.listFlows(s.source);
+      const entry = flows.find((e) => e.id === id);
+      const files = entry ? await readVersions(reader, adapter, entry, published) : [];
+      const textOf = (v: FlowVersionFile) =>
+        v.published ? null : (files.find((f) => f.path === v.path)?.text ?? null);
+      const seen: FolderSeen = {
+        revision: published.revision,
+        files: (entry?.versions ?? []).map((v) => ({ file: v.file, text: textOf(v) })),
+      };
       const drafts = [...sessions.current.values()]
         .filter((x) => x.source === s.source && x.store.getState().dirty)
         .map(draftOf)
@@ -444,9 +491,10 @@ export function App(props: {
         versions: adapter.versions,
         files: amongDrafts(files, drafts, s.path),
         catalog: contract.catalog,
+        seen,
       };
     },
-    [knownOf, reader],
+    [knownOf, reader, host],
   );
 
   /** Tells a session what its version is measured from, and whether it can change at all. */
@@ -460,7 +508,7 @@ export function App(props: {
       const state = versionState(entry, s.version, listing.published.known);
       const isNew = s.store.getState().isNew;
       s.store.setReadOnly(
-        state.published && !isNew
+        s.shipped || (state.published && !isNew)
           ? `${id} ${s.version} is published and never changes: make a new version`
           : null,
       );
@@ -511,11 +559,13 @@ export function App(props: {
         list.flows.map(async (e) => {
           const latest = e.versions[e.versions.length - 1];
           if (!latest) return;
+          const { version } = latest;
           try {
-            const doc = parsed(await host.readFlow(sourceId, e.id, latest.version));
-            t[e.id] = { title: source.head(doc).title ?? "", parts: source.parts?.(doc) ?? [] };
+            const doc = parsed(await host.readFlow(sourceId, e.id, version));
+            const { title = "" } = source.head(doc);
+            t[e.id] = { title, parts: source.parts?.(doc) ?? [], version, doc };
           } catch {
-            t[e.id] = { title: "", parts: [] };
+            t[e.id] = { title: "", parts: [], version, doc: undefined };
           }
         }),
       );
@@ -529,7 +579,10 @@ export function App(props: {
   }, [host, source, sourceId, chosenAny, error]);
 
   useEffect(() => {
-    host.loadSettings().then(setSettings, (e) => error(`Could not load settings: ${failure(e)}`));
+    host.loadSettings().then(setSettings, (e) => {
+      setUnread(true);
+      error(`Could not load settings: ${failure(e)}`);
+    });
   }, [host, error]);
 
   const ready = settings !== null;
@@ -566,6 +619,7 @@ export function App(props: {
   const seenSeq = useRef(0);
   const showSource = (id: SourceId) => {
     if (id === sourceId || locked.current) return;
+    leaveField();
     shown.current.set(sourceId, { listing, contract, headings, openPath });
     const was = shown.current.get(id);
     // Answers about the source left behind are dropped.
@@ -582,7 +636,9 @@ export function App(props: {
 
   /** Opens a session: of the drafts of its flow, it is now the one seen last. */
   const show = useCallback((s: Session) => {
+    leaveField();
     s.seen = ++seenSeq.current;
+    setBrowsing(false);
     setOpenPath(s.path);
   }, []);
 
@@ -590,6 +646,7 @@ export function App(props: {
   const showPart = useCallback((s: Session, part: number) => {
     const { contract } = context.current;
     if (part < 0 || part === s.part || !contract) return;
+    leaveField();
     s.part = part;
     s.store.setContract(contract.adapter(part), contract.catalog);
     s.store.select(null);
@@ -611,12 +668,23 @@ export function App(props: {
     });
   }, []);
 
-  /** Opens a version in the checkout, at the flow of it that `part` names. */
+  /**
+   * Opens a version in the checkout, at the flow of it that `part` names. With `shipped`, the text
+   * of it on origin/main, it opens just that: the checkout's file when it has the same text, and
+   * otherwise the published text itself. Answers with what is shown, or null.
+   */
   const openVersion = useCallback(
-    async (flowId: string, file: VersionFile, part?: PartAt) => {
+    async (
+      flowId: string,
+      file: VersionFile,
+      part?: PartAt,
+      shipped?: string,
+    ): Promise<Session | null> => {
       const from = context.current.checkout;
-      if (locked.current || !from) return;
-      const { version, path } = file;
+      if (locked.current || !from) return null;
+      const { version } = file;
+      const own = publishedPath(flowId, version);
+      let { path } = file;
       const seq = ++openSeq.current;
       const at = epoch.current;
       const def = sourceOf(sourceId);
@@ -628,31 +696,41 @@ export function App(props: {
         setNote({ kind: "warn", text });
         return 0;
       };
+      if (shipped !== undefined && sessions.current.get(path)?.store.hasSaved(shipped) === false) {
+        path = own;
+      }
       const there = sessions.current.get(path);
       if (there) {
         if (part) showPart(there, placed(partsOf(there)));
         show(there);
-        return;
+        return there;
       }
-      let text: string;
+      let text = shipped ?? "";
       try {
-        text = await host.readFlow(sourceId, flowId, version, file.file);
+        if (path !== own) text = await host.readFlow(sourceId, flowId, version, file.file);
       } catch (e) {
-        if (seq !== openSeq.current || at !== epoch.current) return;
-        if (e instanceof HostError && (e.kind === "missing" || e.kind === "checkout-changed")) {
-          error(`${flowId} ${version} is no longer in the checkout`);
-          setListTick((n) => n + 1);
-        } else {
-          error(`Could not read ${flowId} ${version}: ${failure(e)}`);
+        if (seq !== openSeq.current || at !== epoch.current) return null;
+        if (shipped !== undefined) path = own;
+        else {
+          if (e instanceof HostError && (e.kind === "missing" || e.kind === "checkout-changed")) {
+            error(`${flowId} ${version} is no longer in the checkout`);
+            setListTick((n) => n + 1);
+          } else {
+            error(`Could not read ${flowId} ${version}: ${failure(e)}`);
+          }
+          return null;
         }
-        return;
       }
-      if (seq !== openSeq.current || at !== epoch.current) return;
+      if (seq !== openSeq.current || at !== epoch.current) return null;
+      if (shipped !== undefined && !sameText(text, shipped)) {
+        path = own;
+        text = shipped;
+      }
       let s = sessions.current.get(path);
       if (!s) {
         const index = placed(def.parts?.(parsed(text)) ?? []);
         const st = newStore(path, index);
-        if (!st) return;
+        if (!st) return null;
         st.open({ path, text });
         s = {
           source: sourceId,
@@ -665,6 +743,7 @@ export function App(props: {
           store: st,
           saving: Promise.resolve(),
           seen: 0,
+          ...(path === own ? { shipped: true } : {}),
         };
         sessions.current.set(path, s);
         const shownPart = index ? partsOf(s)[index] : undefined;
@@ -672,6 +751,7 @@ export function App(props: {
         void place(s);
       }
       show(s);
+      return s;
     },
     [host, sourceId, newStore, show, showPart, place, error],
   );
@@ -695,6 +775,18 @@ export function App(props: {
     }
     const latest = entries.find((x) => x.id === flowId)?.versions.at(-1);
     if (latest) void openVersion(flowId, latest, part);
+  };
+
+  const openUse = (use: UsedIn) => {
+    const { flowId, version, path, part, step, text } = use;
+    const files = entries.find((e) => e.id === flowId)?.versions;
+    const file =
+      sessions.current.get(path) ??
+      files?.find((v) => (text === undefined ? v.path === path : v.version === version)) ??
+      (text === undefined ? undefined : { version, path, file: "" });
+    if (!file) return;
+    if (tab === "versions") setTab("graph");
+    void openVersion(flowId, file, part, text).then((s) => s?.store.select(step));
   };
 
   // Rerender when any open flow changes (its unsaved dot, the Save button). A layout effect, so
@@ -730,28 +822,43 @@ export function App(props: {
 
   /**
    * Whether the version a session is to be saved as is enough for what changed. When it is not,
-   * the person is asked, and the right one is given. Answers with what could not be compared.
+   * the person is asked, and the right one is given. A place in the history that a file says is
+   * the one it has among the files there are now. Answers with what could not be compared, and
+   * with the folder it was compared with.
    */
   const checkVersion = useCallback(
-    async (s: Session, to: { id: string; version: string }) => {
+    async (
+      s: Session,
+      to: { id: string; version: string },
+    ): Promise<"refused" | "raised" | "settled" | { unread: string[]; seen?: FolderSeen }> => {
       const at = epoch.current;
       const { doc } = s.store.getState();
       let raised: Stamped<unknown> | null;
       let unread: string[];
+      let settle: ((now: unknown) => unknown) | null = null;
+      let seen: FolderSeen;
       try {
         const among = await amongFor(s, to.id);
+        seen = among.seen;
         // A version that is there already is refused when it is written, for that reason.
         const there = among.files.some(
-          (f) => "path" in f && f.path !== s.path && f.version === to.version,
+          (f) =>
+            !("unsaved" in f && f.unsaved) &&
+            ("path" in f ? f.path : undefined) !== s.path &&
+            f.version === to.version,
         );
         raised = there ? null : raiseOf(among.versions, doc, s, among);
-        unread = among.files.flatMap((f) =>
+        const { versions, files } = among;
+        const placed = (now: unknown) => versions.settle?.(now, files) ?? now;
+        if (!there && doc !== null && placed(doc) !== doc) settle = placed;
+        unread = files.flatMap((f) =>
           f.doc === null && f.version !== to.version ? [`${f.version} could not be read`] : [],
         );
       } catch (e) {
         return { unread: [failure(e)] };
       }
-      if (!raised || at !== epoch.current) return { unread };
+      if (at !== epoch.current) return { unread };
+      if (!raised) return settle && s.store.edit(settle) ? "settled" : { unread, seen };
       const { version, reasons } = raised;
       const why = reasons.length
         ? `${listed(reasons.slice(0, 3))}${reasons.length > 3 ? `, and ${reasons.length - 3} more` : ""}`
@@ -782,10 +889,11 @@ export function App(props: {
   /**
    * Writes what the session holds now. A changed id or version goes to a new file. A file is
    * replaced only when it is known not to be published, or when the person, told why that is
-   * unknown, says so: each time.
+   * unknown, says so: each time. When the flow's folder changed since the version was compared
+   * with it, all of that is done again, some `times`.
    */
   const saveNow = useCallback(
-    async (s: Session): Promise<void> => {
+    async (s: Session, times = 5): Promise<void> => {
       const at = epoch.current;
       const state = s.store.getState();
       if (!state.dirty || sessions.current.get(s.path) !== s) return;
@@ -809,7 +917,11 @@ export function App(props: {
       }
       const checked = await checkVersion(s, to);
       if (at !== epoch.current || checked === "refused") return;
-      if (checked === "raised") return saveNow(s);
+      if (checked === "raised" || checked === "settled") return saveNow(s, times);
+      const again = async () => {
+        if (times > 0) return saveNow(s, times - 1);
+        error(`Not saved: the folder of ${to.id} keeps changing. Try again when it is still`);
+      };
       const opened = { checkout: s.checkout, id: s.flowId, version: s.version, file: s.file };
       const write = async (mode: WriteMode) => {
         s.writing = to;
@@ -822,6 +934,7 @@ export function App(props: {
             point.bytes,
             mode,
             s.folder,
+            checked.seen,
           );
         } finally {
           delete s.writing;
@@ -833,6 +946,7 @@ export function App(props: {
       } catch (e) {
         if (at !== epoch.current) return;
         const kind = e instanceof HostError ? e.kind : "io";
+        if (kind === "folder-changed") return again();
         // The list is from before this: before it was published, or git stopped answering.
         if (kind !== "io") setListTick((n) => n + 1);
         if (!(e instanceof HostError) || kind !== "published-unknown") {
@@ -871,7 +985,9 @@ export function App(props: {
         try {
           written = await write("replace-unchecked");
         } catch (why) {
-          if (at === epoch.current) error(`Not saved: ${failure(why)}`);
+          if (at !== epoch.current) return;
+          if (why instanceof HostError && why.kind === "folder-changed") return again();
+          error(`Not saved: ${failure(why)}`);
           return;
         }
       }
@@ -918,10 +1034,16 @@ export function App(props: {
     [host, ask, error, nextVersionOf, checkVersion, knownOf],
   );
 
+  /** The last save of each flow, of any of its versions. */
+  const savesOf = useRef(new Map<string, Promise<void>>());
   const save = useCallback(() => {
     const s = open;
     if (!s || locked.current) return Promise.resolve();
-    s.saving = s.saving.then(() => saveNow(s));
+    // One at a time for each flow: a version's place is counted from the files there are.
+    const key = `${s.source} ${saveTarget(s)?.id ?? s.flowId}`;
+    const before = [s.saving, savesOf.current.get(key)];
+    s.saving = Promise.all(before).then(() => saveNow(s));
+    savesOf.current.set(key, s.saving);
     return s.saving;
   }, [open, saveNow]);
 
@@ -1042,6 +1164,7 @@ export function App(props: {
       while (there()) {
         await s.saving;
         const raised = await nextVersionOf(s);
+        leaveField();
         const { doc, stale, text } = s.store.getState();
         if (doc === null || stale) {
           error("No new version: the JSON does not parse");
@@ -1050,7 +1173,10 @@ export function App(props: {
         const why = await addNew(s.store.serialize(raised(doc).doc), "New version:", {
           part: s.part,
           since,
-          still: () => there() && !s.writing && s.store.getState().text === text,
+          still: () => {
+            leaveField();
+            return there() && !s.writing && s.store.getState().text === text;
+          },
         });
         if (why === CHANGED) continue;
         if (why) error(why);
@@ -1110,6 +1236,7 @@ export function App(props: {
       // A save under way belongs to this checkout: it ends first, and may leave nothing unsaved.
       // Another product checkout concerns its own source; the flows checkout, every one.
       await Promise.all([...sessions.current.values()].map((s) => s.saving));
+      leaveField();
       const concerned = [...sessions.current.values()].filter(
         (s) => what === "flows" || s.source === what,
       );
@@ -1207,34 +1334,42 @@ export function App(props: {
     [host, panels, error],
   );
 
+  const pickMode = useCallback(
+    (next: Mode) => {
+      setChosenMode(next);
+      host.saveMode(next).catch((e) => error(`The colours are not remembered: ${failure(e)}`));
+    },
+    [host, error],
+  );
+
   // Keyboard: the side panels, with or without a flow open.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!isShortcut(e) || e.key.toLowerCase() !== "b") return;
       // Also from the JSON editor, which must not act on the key itself.
       e.preventDefault();
-      if (e.shiftKey && inVersions) return;
+      if ((e.shiftKey && unseen) || asking || within(e.target, POPUP)) return;
       // Held down, it would flicker.
       if (!e.repeat) togglePanel(e.shiftKey ? "inspector" : "sidebar");
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [togglePanel, inVersions]);
+  }, [togglePanel, unseen, asking]);
 
-  // Keyboard: undo, redo, save, delete the selected step.
-  useEffect(() => {
+  // Keyboard: undo, redo, save, delete the selected step. From the moment a flow is drawn: a later
+  // effect would let a key pressed at once act on the flow that was here before.
+  useLayoutEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!store || locked.current || e.defaultPrevented || e.isComposing) return;
       const mod = isShortcut(e);
       const key = e.key.toLowerCase();
-      // A dialog is answered before anything behind it changes.
-      if (asking) {
+      // A dialog, a menu or a list is answered before anything behind it changes.
+      if (asking || within(e.target, POPUP)) {
         if (mod && key === "s") e.preventDefault();
         return;
       }
       if (mod && (key === "z" || key === "y") && ownText(e.target)) return;
-      // The Versions view shows no editor, so an edit of what is open would go unseen.
-      if (inVersions && !(mod && key === "s")) return;
+      if (unseen && !(mod && key === "s")) return;
       if (mod && key === "z") {
         e.preventDefault();
         if (e.shiftKey) store.redo();
@@ -1244,11 +1379,13 @@ export function App(props: {
         store.redo();
       } else if (mod && key === "s") {
         e.preventDefault();
+        writeField();
         void save();
       } else if ((e.key === "Delete" || e.key === "Backspace") && !isEditable(e.target)) {
-        const inJson = (e.target as HTMLElement | null)?.closest?.(".cm-editor");
+        // Nor from the button that says what the step runs: the focus comes back to it from the list.
+        const elsewhere = within(e.target, ".cm-editor, .action-pick");
         const sel = store.getState().selected;
-        if (sel && !inJson && !store.getState().stale) {
+        if (sel && !elsewhere && !store.getState().stale) {
           e.preventDefault();
           store.removeStep(sel);
         }
@@ -1256,7 +1393,7 @@ export function App(props: {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [store, save, asking, inVersions]);
+  }, [store, save, asking, unseen]);
 
   // Recomputed on every render: an open flow's unsaved state bumps a render.
   const flowItems: FlowListItem[] = (() => {
@@ -1327,6 +1464,7 @@ export function App(props: {
       value: twice ? path : version,
       version,
       unsaved: unsaved.some((s) => s.path === path && s.store.getState().dirty),
+      ...(twice && unsaved.some((s) => s.path === path && s.shipped) ? { shipped: true } : {}),
     };
     return { ...choice, path };
   });
@@ -1409,8 +1547,21 @@ export function App(props: {
         loading={loading}
         onChangeCheckout={(what) => void changeCheckout(what)}
         onOpen={openFlow}
+        mode={mode ?? "system"}
+        onMode={pickMode}
         store={store}
         hidden={!panels.sidebar}
+        actions={
+          <ActionsRow
+            source={sourceId}
+            catalog={contract?.errors.some((e) => e.file.includes("catalog")) ? null : catalog}
+            open={browsing}
+            onOpen={() => {
+              leaveField();
+              setBrowsing(true);
+            }}
+          />
+        }
       />
       <div className="main" id="main" tabIndex={-1} inert={!!switching || asking}>
         <TopBar
@@ -1425,16 +1576,20 @@ export function App(props: {
           saveLabel={saveLabel}
           onImport={() => void doImport()}
           onExport={() => void doExport()}
-          onDuplicate={() => setDupOpen(true)}
+          onDuplicate={() => {
+            // The copy is of this flow, so one still being opened does not take its place.
+            openSeq.current++;
+            setDupOpen(true);
+          }}
           canImport={!!checkout && !switching}
           engines={engines}
           engine={engine}
           onEngine={setChosen}
           panels={panels}
           onPanel={togglePanel}
-          noInspector={inVersions}
+          noInspector={unseen}
         />
-        {contract?.errors.length ? (
+        {contract?.errors.length && !browsing ? (
           <div className="banner contract-error" role="alert" data-testid="contract-error">
             <strong>Contract error</strong>
             <span>
@@ -1454,7 +1609,7 @@ export function App(props: {
             </button>
           </div>
         ) : null}
-        {contract?.stubNote ? (
+        {contract?.stubNote && !browsing ? (
           <div className="banner stub" role="note" data-testid="stub-banner">
             <strong>Stub contract</strong>
             <span>{contract.stubNote}</span>
@@ -1505,7 +1660,7 @@ export function App(props: {
             !inspecting ? "workspace no-inspector" : running ? "workspace run" : "workspace"
           }
         >
-          <div className="center">
+          <div className="center" inert={browsing}>
             {store ? (
               <RunMarksContext value={marks}>
                 <Center
@@ -1571,6 +1726,7 @@ export function App(props: {
             id="inspector"
             data-testid="inspector-panel"
             hidden={!inspecting}
+            inert={browsing}
           >
             <fieldset className="side-tabs" aria-label="Side panel">
               {(["inspector", "run"] as const).map((t) => (
@@ -1610,9 +1766,12 @@ export function App(props: {
               />
             ) : store ? (
               <Inspector
+                // Another flow's boxes are others, so none keeps what was typed here.
+                key={`${store.uid}:${open?.part}`}
                 store={store}
                 catalog={catalog}
                 flowIds={source.callsFlows ? entries.map((e) => e.id) : []}
+                readParams={readParams}
               />
             ) : (
               <aside className="inspector">
@@ -1620,6 +1779,32 @@ export function App(props: {
               </aside>
             )}
           </div>
+          {browsing && !switching?.to ? (
+            <ActionsView
+              key={sourceId}
+              reader={reader}
+              source={source}
+              catalog={catalog}
+              contract={contract}
+              listing={listing}
+              headings={headings}
+              loading={loading}
+              product={product}
+              drafts={drafts}
+              store={store}
+              flow={now?.graph?.title || part?.title || open?.flowId || ""}
+              kinds={kinds}
+              place={places[sourceId] ?? START}
+              onPlace={(place) => setPlaces((p) => ({ ...p, [sourceId]: place }))}
+              onAdded={() => {
+                setBrowsing(false);
+                if (tab === "versions") setTab("graph");
+              }}
+              onOpen={openUse}
+              onReadAgain={() => setListTick((n) => n + 1)}
+              onClose={() => setBrowsing(false)}
+            />
+          ) : null}
         </div>
       </div>
       {dupOpen && store ? (
@@ -1688,6 +1873,8 @@ function Center(props: {
   /** The view the person panned or zoomed to, until another flow opens or they ask for a fit. */
   const held = useRef<View | null>(null);
   const [fit, setFit] = useState(0);
+  /** A step is being added: the panel for it lies over the graph. */
+  const [adding, setAdding] = useState(false);
   const shown = useRef({ store, part: props.part });
   if (shown.current.store !== store || shown.current.part !== props.part) {
     shown.current = { store, part: props.part };
@@ -1723,9 +1910,13 @@ function Center(props: {
           <ZoomControls held={held} onFit={() => setFit((n) => n + 1)} />
         ) : null}
         {tab === "versions" ? null : (
-          <AddStepMenu
+          <AddStep
             kinds={props.kinds}
+            source={store.source}
+            catalog={props.catalog}
+            onAction={(entry) => addAction(store, props.catalog, entry)}
             onAdd={(k) => store.addStep(k)}
+            onOpen={setAdding}
             disabled={!store.editor || state.doc === null || state.stale || state.readOnly !== null}
           />
         )}
@@ -1747,7 +1938,7 @@ function Center(props: {
         props.versions
       ) : (
         <>
-          <div className={`views ${tab}`}>
+          <div className={`views ${tab}`} inert={adding}>
             {tab !== "json" ? (
               <GraphView
                 store={store}

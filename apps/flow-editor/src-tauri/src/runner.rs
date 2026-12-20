@@ -6,7 +6,7 @@
 //! never a path. A sandbox run gets a new, empty folder the host makes: the page cannot name one.
 
 #[cfg(unix)]
-mod leftover;
+pub(crate) mod leftover;
 mod lite;
 pub mod process;
 mod tree;
@@ -274,6 +274,7 @@ fn ask(
         args: args.iter().map(Into::into).collect(),
         dir: std::env::temp_dir(),
         env,
+        input: None,
     };
     let limits = process::Limits {
         total: 64 * 1024,
@@ -441,8 +442,8 @@ fn is_run_folder(dir: &Path) -> bool {
 }
 
 /// The files of one run, removed with it.
-struct Files {
-    dir: PathBuf,
+pub(crate) struct Files {
+    pub(crate) dir: PathBuf,
     /// Where Lite's runner keeps what it started, which clears itself away after it.
     temp: Option<PathBuf>,
     /// A run's turn, until it is over.
@@ -451,7 +452,7 @@ struct Files {
 
 impl Files {
     /// A new folder only this user can open. It fails when the folder exists.
-    fn new() -> std::io::Result<Files> {
+    pub(crate) fn new() -> std::io::Result<Files> {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -476,7 +477,7 @@ impl Files {
     }
 }
 
-fn make_private(dir: &Path) -> std::io::Result<()> {
+pub(crate) fn make_private(dir: &Path) -> std::io::Result<()> {
     #[cfg_attr(not(unix), allow(unused_mut))]
     let mut b = fs::DirBuilder::new();
     #[cfg(unix)]
@@ -801,6 +802,7 @@ impl Runner {
             args,
             dir: files.dir.clone(),
             env,
+            input: None,
         };
         let name = spec.program.display().to_string();
         #[cfg(unix)]

@@ -10,10 +10,16 @@ import {
   cloneTracked as clone,
   END,
   type NodeKind,
+  parseEngineRequirement,
+  perDocument,
+  type Requirement,
   type RouteSlot,
+  requiredEngine,
   type SourceEditor,
   type StepField,
+  writtenNumber,
 } from "@flow-editor/core";
+import { fits, PLAIN } from "./checks.ts";
 import {
   type BrainActivityEntry,
   brainInfo,
@@ -23,16 +29,21 @@ import {
   kindOf,
   plainType,
 } from "./contract.ts";
-import { DONE, portsOf, slotOf } from "./graph.ts";
+import { flowFields, followVariables, outputsField } from "./fields.ts";
+import { DONE, portsOf, slotOf, toGraph } from "./graph.ts";
 import {
   activitiesOf,
   type BrainActivity,
   type BrainConnection,
   type BrainFlow,
+  copyOf,
+  declarationsOf,
   FLOW_ID,
   FLOW_VERSION,
   heldBy,
+  type Link,
   linksOf,
+  list,
   OWN_FIELDS,
   obj,
   ROLLBACK_OF,
@@ -50,6 +61,13 @@ const KIND_ORDER: readonly NodeKind[] = [
   "wait",
   "outcome",
 ];
+
+/** Engine features in words: activities, and the inputs of activities that are older than them. */
+const usedIn = (features: readonly string[]) => {
+  const named = features.map((f) => f.slice(f.indexOf(":") + 1));
+  const whole = new Set(features.filter((f) => f.startsWith("action:")).map((f) => f.slice(7)));
+  return named.filter((n) => whole.has(n) || !whole.has(n.slice(0, n.lastIndexOf("."))));
+};
 
 /** Keys that would reach an object's prototype rather than one of its fields. */
 const NOT_FIELDS = new Set(["__proto__", "constructor", "prototype"]);
@@ -156,6 +174,10 @@ function retarget(c: BrainConnection, to: string): void {
   if (Array.isArray(c.vertices) && c.vertices.length) c.vertices = [];
 }
 
+/** The outcome a step goes on by when nothing special happened: Done, or the only one it has. */
+const plainPort = (ports: readonly string[] | null): string | undefined =>
+  ports?.includes(DONE) ? DONE : ports?.length === 1 ? ports[0] : undefined;
+
 const newConnection = (from: string, port: string, to: string): BrainConnection => ({
   source: { activity: from, ...(port === DONE ? {} : { port }) },
   target: { activity: to },
@@ -176,6 +198,22 @@ function route(doc: BrainFlow, from: string, port: string, targets: readonly str
   dropConnections(doc, spare);
 }
 
+/** The steps of a flow by id, what leaves each, and its variables. */
+const indexOfFlow = perDocument((doc: BrainFlow) => {
+  const steps = new Map<string, Record<string, unknown>>();
+  for (const { a } of activitiesOf(doc)) {
+    const id = str(a.id);
+    if (id !== undefined && !steps.has(id)) steps.set(id, a);
+  }
+  const links = new Map<string, Link[]>();
+  for (const l of linksOf(doc)) {
+    const there = links.get(l.from);
+    if (there) there.push(l);
+    else links.set(l.from, [l]);
+  }
+  return { steps, links, declared: declarationsOf(doc) };
+});
+
 /** The value of an input as the inspector shows it. */
 function shown(input: unknown): unknown {
   const held = heldBy(input);
@@ -188,8 +226,7 @@ function shown(input: unknown): unknown {
 function variableExpression(doc: BrainFlow, id: string): Record<string, unknown> {
   const v = variablesOf(doc).get(id);
   if (!v) throw new Error(`the flow declares no variable ${id}`);
-  const { isArray, ...rest } = v;
-  return { type: "Variable", value: clone(isArray === true ? v : rest) };
+  return { type: "Variable", value: copyOf(v) };
 }
 
 function expressionOf(doc: BrainFlow, value: unknown): unknown {
@@ -218,11 +255,31 @@ export function brainEditor(catalog: ActionCatalog): SourceEditor<BrainFlow> {
       put(s, name, undefined);
       return;
     }
-    if (old?.expression && same(shown(old), value)) return;
+    const bound = catalog.actions
+      .find((x) => x.id === s.type)
+      ?.floors.find((f) => f.param === name);
+    // The cell reads no bound written 30.0, so setting 30 there is an edit.
+    const unread = () =>
+      bound !== undefined &&
+      typeof value === "number" &&
+      !PLAIN.test(writtenNumber(obj(old?.expression) ?? {}, "value") ?? "");
+    if (old?.expression && same(shown(old), value) && !unread()) return;
+    if (bound && obj(value)) {
+      throw new Error(
+        `${name} must be written out, from ${bound.min} to ${bound.max}: the cell takes no variable for it`,
+      );
+    }
     const expression = obj(old?.expression);
     const next = expressionOf(doc, value) as Record<string, unknown>;
-    if (expression?.type === "Literal" && next.type === "Literal") {
+    if (old && expression && unread()) {
+      // An object of its own, so the spelling goes too: an equal number keeps the one it had.
+      put(old, "expression", { ...expression, ...next });
+    } else if (expression && !obj(value)?.$expression) {
+      // Whatever else the input and its expression hold stays.
+      if (expression.type !== next.type) setPath(s, [name, "expression", "type"], next.type);
       setPath(s, [name, "expression", "value"], next.value);
+    } else if (expression) {
+      setPath(s, [name, "expression"], next);
     } else {
       setPath(s, [name], {
         typeName: str(old?.typeName) ?? (spec ? plainType(spec.type) : "Object"),
@@ -286,9 +343,13 @@ export function brainEditor(catalog: ActionCatalog): SourceEditor<BrainFlow> {
     route(doc, s.id, port, targets);
   }
 
-  function routesOf(doc: BrainFlow, id: string): Record<string, string | string[]> {
+  function routesOf(
+    doc: BrainFlow,
+    id: string,
+    from = connectionsWhere(doc, (x) => x.source.activity === id),
+  ): Record<string, string | string[]> {
     const all = new Map<string, string[]>();
-    for (const c of connectionsWhere(doc, (x) => x.source.activity === id)) {
+    for (const c of from) {
       const l = all.get(portOf(c)) ?? [];
       if (!l.includes(c.target.activity)) l.push(c.target.activity);
       all.set(portOf(c), l);
@@ -296,7 +357,11 @@ export function brainEditor(catalog: ActionCatalog): SourceEditor<BrainFlow> {
     return Object.fromEntries([...all].map(([port, to]) => [port, to.length === 1 ? to[0]! : to]));
   }
 
-  function view(doc: BrainFlow, s: BrainActivity): Record<string, unknown> {
+  function view(
+    doc: BrainFlow,
+    s: BrainActivity,
+    routes = routesOf(doc, s.id),
+  ): Record<string, unknown> {
     const params: Record<string, unknown> = {};
     const outputs: Record<string, unknown> = {};
     for (const [name, v] of Object.entries(s)) {
@@ -311,7 +376,7 @@ export function brainEditor(catalog: ActionCatalog): SourceEditor<BrainFlow> {
       action: s.type,
       params,
       outputs,
-      on: routesOf(doc, s.id),
+      on: routes,
       ...(s.metadata !== undefined ? { metadata: s.metadata } : {}),
     };
   }
@@ -362,11 +427,33 @@ export function brainEditor(catalog: ActionCatalog): SourceEditor<BrainFlow> {
     return next;
   }
 
+  function requirements(doc: BrainFlow, cat: ActionCatalog): Requirement[] {
+    const graph = toGraph(doc, cat);
+    const need = requiredEngine(graph, cat);
+    const least = need?.version ?? cat.engine?.baseline;
+    const written = graph.requires?.engine;
+    const declared = written === undefined ? null : parseEngineRequirement(written, cat.engine);
+    return [
+      {
+        path: ["requires", "engine"],
+        label: "Engine",
+        ...(written === undefined ? {} : { declared: written }),
+        ...(least === undefined ? {} : { minimum: `>=${least}` }),
+        met: declared !== null && (least === undefined || declared >= least),
+        why:
+          need && least !== cat.engine?.baseline
+            ? `it uses ${usedIn(need.because).join(", ")}`
+            : "the first engine has all it uses",
+      },
+    ];
+  }
+
   function routeSlots(doc: BrainFlow, id: string, cat: ActionCatalog): RouteSlot[] {
-    const s = activitiesOf(doc).find((x) => x.a.id === id)?.a;
+    const { steps, links } = indexOfFlow(doc);
+    const s = steps.get(id);
     if (!s) return [];
     const ports = portsOf(s, brainInfo(cat));
-    const used = linksOf(doc).filter((l) => l.from === id);
+    const used = links.get(id) ?? [];
     const slots = new Map<string, RouteSlot>();
     // A connection from an outcome the step does not have still shows, so it can be moved.
     for (const port of [...(ports ?? []), ...used.map((l) => l.port)]) {
@@ -402,9 +489,19 @@ export function brainEditor(catalog: ActionCatalog): SourceEditor<BrainFlow> {
   }
 
   /** An activity to start a step of a kind from, with the inputs it cannot do without. */
-  function newStep(kind: NodeKind, id: string, cat: ActionCatalog): BrainActivity {
-    const entry = [...brainInfo(cat).activities.values()].find((e) => kindOf(e) === kind);
-    if (!entry) throw new Error(`the Brain catalog has no activity for a ${kind} step`);
+  function newStep(kind: NodeKind, id: string, cat: ActionCatalog, runs?: string): BrainActivity {
+    const { activities } = brainInfo(cat);
+    const entry =
+      runs === undefined
+        ? [...activities.values()].find((e) => kindOf(e) === kind)
+        : activities.get(runs);
+    if (!entry) {
+      throw new Error(
+        runs === undefined
+          ? `the Brain catalog has no activity for a ${kind} step`
+          : `${runs} is not in the activity catalog`,
+      );
+    }
     const literal = (name: string, value: unknown) => {
       const input = entry.inputs.find((i) => i.name === name);
       return input
@@ -424,6 +521,12 @@ export function brainEditor(catalog: ActionCatalog): SourceEditor<BrainFlow> {
     };
   }
 
+  /** Whether a step puts something in a variable, also as an output the catalog does not know. */
+  const heldOutputs = (at: { doc: BrainFlow; id: string } | undefined) => {
+    const s = at && indexOfFlow(at.doc).steps.get(at.id);
+    return !!s && Object.keys(obj(view(at.doc, s as BrainActivity).outputs) ?? {}).length > 0;
+  };
+
   return {
     stepKinds,
     newStep,
@@ -439,7 +542,23 @@ export function brainEditor(catalog: ActionCatalog): SourceEditor<BrainFlow> {
       made.id = id;
       if (chart !== undefined) made.nodeId = `${chart}:${id}`;
       for (const [k, v] of own) if (OWN_FIELDS.has(k)) put(made, k, v);
-      steps.splice(after === null ? 0 : indexOf(next, after) + 1, 0, made as BrainActivity);
+      const name = str(made.name);
+      const names = new Set(steps.map((s) => str(s.name)));
+      for (let i = 2; name && names.has(str(made.name)); i++) made.name = `${name} ${i}`;
+      const added = made as BrainActivity;
+      steps.splice(after === null ? 0 : indexOf(next, after) + 1, 0, added);
+      const out = after === null ? undefined : plainPort(portsOf(stepOf(next, after), info));
+      if (after === null || out === undefined) return next;
+      const led = connectionsWhere(
+        next,
+        (c) => c.source.activity === after && portOf(c) === out,
+      ).map((c) => c.target.activity);
+      const ports = portsOf(added, info);
+      // With several ways on, the first its catalog names: one at least, so nothing is cut off.
+      const on = plainPort(ports) ?? ports?.[0];
+      if (led.length && on === undefined) return next;
+      route(next, after, out, [id]);
+      if (on !== undefined) route(next, id, on, led);
       return next;
     },
     removeStep(doc, id) {
@@ -493,6 +612,39 @@ export function brainEditor(catalog: ActionCatalog): SourceEditor<BrainFlow> {
     },
     setStepField,
     connect,
+    flow: (doc) =>
+      obj(doc) && {
+        ...doc,
+        title: doc.name,
+        version: obj(doc.customProperties)?.[FLOW_VERSION],
+        elsaVersion: doc.version,
+      },
+    flowFields: (doc, flows) => flowFields(doc, flows, info.contract),
+    requirements,
+    variablesFor(doc, id, name) {
+      const { steps, declared } = indexOfFlow(doc);
+      const s = steps.get(id);
+      const input = info.activities.get(str(s?.type) ?? "")?.inputs.find((i) => i.name === name);
+      if (!input || input.safety_bounds) return [];
+      return [...declared].flatMap(([v, all]) =>
+        all.every((d) => fits(d, input.type)) ? [{ id: v, name: str(all[0]?.v.name) ?? v }] : [],
+      );
+    },
+    writtenInput(doc, id, name) {
+      const expression = obj(obj(indexOfFlow(doc).steps.get(id)?.[name])?.expression);
+      return expression?.type === "Literal" ? writtenNumber(expression, "value") : undefined;
+    },
+    variableName(doc, id) {
+      const v = indexOfFlow(doc).declared.get(id)?.[0]?.v;
+      return v && (str(v.name) ?? id);
+    },
+    outcomes(doc, id) {
+      const { steps, links } = indexOfFlow(doc);
+      const s = steps.get(id);
+      if (!s) return [];
+      const used = (links.get(id) ?? []).map((l) => l.port ?? DONE);
+      return [...new Set([...(portsOf(s, info) ?? []), ...used])];
+    },
     setField(doc, path, value) {
       const [field, inner] = path;
       if (field === undefined) throw new Error("no field named");
@@ -510,6 +662,7 @@ export function brainEditor(catalog: ActionCatalog): SourceEditor<BrainFlow> {
       const next = clone(doc);
       const at = Object.hasOwn(alias, field) ? alias[field] : undefined;
       setPath(next, at ? [...at, ...path.slice(1)] : path, value);
+      if (field === "variables") followVariables(next, list(doc.variables));
       return next;
     },
     duplicate(doc, id) {
@@ -528,10 +681,14 @@ export function brainEditor(catalog: ActionCatalog): SourceEditor<BrainFlow> {
     },
     stepIds: (doc) => activitiesOf(doc).flatMap((s) => str(s.a.id) ?? []),
     step(doc, id) {
-      const s = activitiesOf(doc).find((x) => x.a.id === id)?.a;
-      return s && view(doc, s as BrainActivity);
+      const { steps, links } = indexOfFlow(doc);
+      const s = steps.get(id);
+      const from = (links.get(id) ?? []).map((l) => doc.root.connections[l.index]!);
+      return s && view(doc, s as BrainActivity, routesOf(doc, id, from));
     },
-    stepFields(kind): StepField[] {
+    stepFields(kind, at): StepField[] {
+      const type = at && indexOfFlow(at.doc).steps.get(at.id)?.type;
+      const entry = info.activities.get(str(type) ?? "");
       return [
         { path: ["name"], label: "Name", control: { type: "text" } },
         { path: ["action"], label: "Activity", control: { type: "action" }, required: true },
@@ -541,16 +698,17 @@ export function brainEditor(catalog: ActionCatalog): SourceEditor<BrainFlow> {
           control: { type: "params" },
           hint: `a value, or {"$variable": "<variable id>"}`,
         },
+        ...(kind === "outcome" || (entry && !entry.outputs.length && !heldOutputs(at))
+          ? []
+          : [outputsField(entry, at?.doc)]),
         ...(kind === "outcome"
           ? []
           : [
               {
-                path: ["outputs"],
-                label: "Outputs",
-                control: { type: "json" as const },
-                hint: "the variable each output goes to",
+                path: ["on"],
+                label: "Outcomes",
+                control: { type: "routes" as const, unset: "(nowhere)", end: false as const },
               },
-              { path: ["on"], label: "Outcomes", control: { type: "routes" as const } },
             ]),
       ];
     },

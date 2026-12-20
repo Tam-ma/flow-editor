@@ -1,0 +1,107 @@
+# The light mode
+
+Every screen, dialog and state at 1440×900, with made-up flows. Runs are simulated, and say so. Written by `modes.pictures.ts`.
+
+- [graph.png](graph.png): A flow in the Graph view, with its own fields in the inspector.
+- [split.png](split.png): The Split view: the graph beside the JSON.
+- [json.png](json.png): The JSON view alone.
+- [split-panels-collapsed.png](split-panels-collapsed.png): The Split view with the sidebar and the inspector closed.
+- [start.png](start.png): Empty: nothing is opened yet, and Undo, Save and the others are out of use.
+- [step-action.png](step-action.png): A step of the kind action is selected, with its form in the inspector.
+- [step-branch.png](step-branch.png): A step of the kind branch is selected, with its form in the inspector.
+- [step-call.png](step-call.png): A step of the kind call is selected, with its form in the inspector.
+- [step-loop.png](step-loop.png): A step of the kind loop is selected, with its form in the inspector.
+- [step-wait.png](step-wait.png): A step of the kind wait is selected, with its form in the inspector.
+- [step-gate.png](step-gate.png): A step of the kind gate is selected, with its form in the inspector.
+- [step-outcome.png](step-outcome.png): A step of the kind outcome is selected, with its form in the inspector.
+- [lite-playbook.png](lite-playbook.png): A Lite pack in the sidebar, and one of its playbooks in the Split view.
+- [lite-step.png](lite-step.png): A step of a Lite playbook is selected.
+- [published.png](published.png): A published version: it can be read, and its fields are out of use.
+- [run-ready.png](run-ready.png): The Run panel before a run, with a project chosen and a breakpoint set.
+- [run-paused.png](run-paused.png): A simulated run, paused at a breakpoint.
+- [run-finished.png](run-finished.png): A simulated run that finished, with one of its steps open.
+- [run-compared.png](run-compared.png): A replay compared with its recording: the steps that differ are marked.
+- [versions-history.png](versions-history.png): Versions: the history of a shared flow.
+- [versions-compare-graph.png](versions-compare-graph.png): Versions: two versions in one graph, what came and went marked.
+- [versions-compare-side.png](versions-compare-side.png): Versions: the texts of two versions side by side.
+- [versions-compare-inline.png](versions-compare-inline.png): Versions: the texts of two versions in one column.
+- [versions-callers.png](versions-callers.png): Versions: who calls a flow, and who a new version leaves behind.
+- [versions-releases.png](versions-releases.png): Versions: which gateways run each version of a playbook.
+- [duplicate.png](duplicate.png): The dialog for a copy of a flow.
+- [save-unknown.png](save-unknown.png): The question before a file is replaced that may be published.
+- [rollback.png](rollback.png): The dialog to go back to an older version.
+- [brain-list.png](brain-list.png): Brain is chosen: its flows are in the sidebar, and none is open.
+- [brain-graph.png](brain-graph.png): A Brain flow in the Graph view.
+- [brain-json.png](brain-json.png): A Brain flow in the JSON view.
+- [brain-split.png](brain-split.png): A Brain flow in the Split view.
+- [brain-step.png](brain-step.png): A step of a Brain flow is selected.
+- [brain-issues.png](brain-issues.png): Two numbers of a Brain step are out of their bounds.
+- [fields-desktop-call.png](fields-desktop-call.png): What a step gives the flow it starts: a field for each thing that flow takes.
+- [fields-desktop-call-unknown.png](fields-desktop-call-unknown.png): The flow a step starts is not here: any name can be given, and any kind of value.
+- [fields-desktop-defaults.png](fields-desktop-defaults.png): The defaults of a flow's parameters, each by its type.
+- [fields-lite-gates.png](fields-lite-gates.png): The gates of a Lite playbook, one of them with its marks the wrong way round.
+- [fields-times.png](fields-times.png): The time limits of a Lite playbook, each in its unit, and one over its ceiling.
+- [fields-lite-routes.png](fields-lite-routes.png): Where a Lite step goes after each outcome, with the file's own words below.
+- [fields-lite-receipts.png](fields-lite-receipts.png): The checks of a Lite step as rows, and what it has to hand in as ticks.
+- [fields-lite-calls.png](fields-lite-calls.png): The calls of a Lite step: each kind has its own fields, and one is out of its range.
+- [fields-lite-spawn.png](fields-lite-spawn.png): The playbooks a fan-out step starts side by side.
+- [fields-brain-flow.png](fields-brain-flow.png): The flows a Brain flow starts, and the pools it is for.
+- [fields-brain-variables.png](fields-brain-variables.png): The variables of a Brain flow, each with the steps that use it.
+- [fields-brain-outputs.png](fields-brain-outputs.png): The variable each output of a Brain step goes to, and where its outcomes lead.
+- [fields-brain-json.png](fields-brain-json.png): A text that has to be JSON, and is not: it stays a text box, with the reason.
+- [fields-odd-value.png](fields-odd-value.png): A value that no field can show: it is there as text, and stays as it is.
+- [brain-versions-history.png](brain-versions-history.png): Versions: the history of a Brain flow.
+- [brain-versions-compare.png](brain-versions-compare.png): Versions: what changed between two versions of a Brain flow.
+- [brain-versions-callers.png](brain-versions-callers.png): Versions: which flows start a Brain flow.
+- [duplicate-refused.png](duplicate-refused.png): The dialog for a copy says that its id is used already.
+- [duplicate-folder.png](duplicate-folder.png): The dialog for a copy where it can go in one of two folders.
+- [import-folder.png](import-folder.png): After the system's own file window: which folder an imported flow goes in.
+- [exported.png](exported.png): After the system's own file window: a flow is exported.
+- [add-step.png](add-step.png): The list of steps that can be added.
+- [add-step-hover.png](add-step-hover.png): The pointer is on one of the steps that can be added.
+- [step-added.png](step-added.png): A step was just added: not saved yet, with what is missing in the issues.
+- [undo-and-redo.png](undo-and-redo.png): Undo and Redo can both be used.
+- [invalid-field.png](invalid-field.png): A value that is not allowed: marked at its field, at its step and in the issues.
+- [issue-in-the-json.png](issue-in-the-json.png): An issue that was picked: its place in the JSON is marked.
+- [invalid-json.png](invalid-json.png): JSON that cannot be read: the last good graph and its fields, out of use.
+- [json-selection.png](json-selection.png): Text selected in the JSON, over the line the cursor is in.
+- [tip-hover.png](tip-hover.png): The pointer is on a step: the tip says the whole name.
+- [tip-focus.png](tip-focus.png): The keyboard is on a route of a branch: the tip says the whole condition.
+- [crowded-branch.png](crowded-branch.png): A branch with 14 cases.
+- [connecting.png](connecting.png): A route is being drawn from one step to another.
+- [engine-too-old.png](engine-too-old.png): A flow that needs a newer engine than the one chosen.
+- [filter-nothing.png](filter-nothing.png): Empty: no flow has the words of the filter.
+- [unsaved-switch.png](unsaved-switch.png): The question before unsaved changes are dropped for another checkout.
+- [checkout-unreadable.png](checkout-unreadable.png): The checkout cannot be read.
+- [not-a-checkout.png](not-a-checkout.png): The folder picked is no checkout.
+- [no-checkout.png](no-checkout.png): Empty: no checkout of the flows has any for this source.
+- [schema-unreadable.png](schema-unreadable.png): The schema in the checkout is broken: the editor says what it checks against.
+- [save-failed.png](save-failed.png): A save that failed.
+- [saved.png](saved.png): A save that went well.
+- [save-refused.png](save-refused.png): A save that is refused: the version is not enough for the change.
+- [new-version.png](new-version.png): A new version of a pack is being made: a playbook in it needs a version too.
+- [published-unknown.png](published-unknown.png): Nobody can say what is published.
+- [buttons-focus.png](buttons-focus.png): The keyboard is on Save.
+- [sidebar-focus.png](sidebar-focus.png): The keyboard is on the flow that is open, in the sidebar.
+- [sidebar-hover.png](sidebar-hover.png): The pointer is on a flow in the sidebar.
+- [mode-focus.png](mode-focus.png): The keyboard is on the choice of light, dark or as the system.
+- [run-empty.png](run-empty.png): The Run panel with no flow opened.
+- [run-stand-ins.png](run-stand-ins.png): Stand-in results, one of which cannot be read.
+- [run-graph.png](run-graph.png): A paused run in the graph, with the panel closed.
+- [run-events.png](run-events.png): The events of a run.
+- [run-aborted.png](run-aborted.png): A run that was aborted.
+- [run-list.png](run-list.png): The runs there were, under what a next one needs.
+- [run-replay-ready.png](run-replay-ready.png): The Run panel before a replay, with a recording chosen.
+- [run-replay-cut-off.png](run-replay-cut-off.png): A replay of a recording that was cut off: nothing can be said of the rest.
+- [run-no-runner.png](run-no-runner.png): The Run panel where the checkout has no runner.
+- [run-going-elsewhere.png](run-going-elsewhere.png): A run that is going, said beside the Versions view.
+- [versions-empty.png](versions-empty.png): Versions: a flow with one version has nothing to compare.
+- [versions-history-origin.png](versions-history-origin.png): Versions: a version that is on origin/main only.
+- [versions-compare-branch.png](versions-compare-branch.png): Versions: one condition changed, and the routes beside it stayed as they were.
+- [versions-change-picked.png](versions-change-picked.png): Versions: one change is picked, and its step is selected in the graph.
+- [versions-pack-compare.png](versions-pack-compare.png): Versions: two versions of a whole pack.
+- [versions-releases-unknown.png](versions-releases-unknown.png): Versions: which releases run a flow is not known for this source.
+
+Not pictured:
+
+- The open lists of versions, engines and colours, and the windows to pick a folder or a file: the system draws them, in the mode the window has.

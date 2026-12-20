@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import { crowded, long, openFlow, seed, stages, wordy } from "./flows.ts";
+import { crowded, long, openFlow, seed, stages, wideLetters, wordy } from "./flows.ts";
 
 const CONDITION = "steps.scan.output.count > 0";
 
@@ -20,14 +20,6 @@ async function openPlaybook(page: Page) {
   await page.getByTestId("tab-split").click();
   await expect(page.getByTestId("node-measure")).toBeVisible();
 }
-
-/** Draws the window in a font with wide letters, such as Linux may have. */
-const wideLetters = (page: Page) =>
-  page.addInitScript(() => {
-    document.addEventListener("readystatechange", () =>
-      document.documentElement.style.setProperty("--sans", "Verdana, 'DejaVu Sans', sans-serif"),
-    );
-  });
 
 /** The outcomes named at the end of the sample playbook, apart from the main path's own. */
 const outcomesAtEnd = (page: Page) =>
@@ -613,6 +605,26 @@ test("a flow too long for its pane opens where it starts, with its names, and st
   expect(await inPane("step_20")).toBe(true);
 });
 
+test("the flows and the steps both keep room for a few rows in a low window", async ({ page }) => {
+  await seed(page, long);
+  await openFlow(page, long.id);
+  for (const height of [900, 680, 600]) {
+    await page.setViewportSize({ width: 1100, height });
+    for (const list of [".flow-list", ".step-list"]) {
+      const box = (await page.locator(list).boundingBox())!;
+      // Three rows whole, as tall as the system draws them: Windows draws them taller.
+      const row = (await page.locator(`${list} > li`).first().boundingBox())!;
+      const rows = `${list} at ${height}: ${box.height} for rows of ${row.height}`;
+      expect(box.height, rows).toBeGreaterThanOrEqual(Math.max(60, 3 * row.height));
+    }
+    // Both ends of the steps can be reached and clicked.
+    for (const id of ["finish", "step_01"]) {
+      await page.getByTestId(`step-item-${id}`).click();
+      await expect(page.getByTestId(`step-item-${id}`)).toHaveClass(/selected/);
+    }
+  }
+});
+
 test("the end is a plain shape like the steps when it is too small for its word", async ({
   page,
 }) => {
@@ -674,4 +686,21 @@ test("the controls over the graph stay beside the inspector in the smallest wind
   await page.locator(".cm-content").fill("{");
   await expect(page.getByTestId("stale-banner")).toBeVisible();
   await expect(page.getByTestId("stale")).toBeHidden();
+});
+
+test("two fields side by side stay level when one says what is wrong", async ({ page }) => {
+  await openPlaybook(page);
+  const plan = page.getByTestId("inspector").getByRole("group", { name: "Plan", exact: true });
+  await plan.getByLabel("Revise at").fill("0.9");
+  const wrong = plan.locator(".loosened");
+  await expect(wrong).toContainText('may not be above "Pass at"');
+  const [pass, revise, said] = [
+    (await plan.getByLabel("Pass at").boundingBox())!,
+    (await plan.getByLabel("Revise at").boundingBox())!,
+    (await wrong.boundingBox())!,
+  ];
+  expect(Math.abs(pass.y - revise.y)).toBeLessThan(1);
+  // Under the field it belongs to.
+  expect(said.y).toBeGreaterThanOrEqual(revise.y + revise.height);
+  expect(said.x).toBeGreaterThanOrEqual(revise.x - 1);
 });

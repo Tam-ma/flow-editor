@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-save-mode"
+description = "Enables the save_mode command without any pre-configured scope."
+commands.allow = ["save_mode"]
+
+[[permission]]
+identifier = "deny-save-mode"
+description = "Denies the save_mode command without any pre-configured scope."
+commands.deny = ["save_mode"]

@@ -163,6 +163,9 @@ importers:
       '@flow-editor/source-lite':
         specifier: workspace:*
         version: link:../source-lite
+      '@lezer/highlight':
+        specifier: 1.2.5
+        version: 1.2.5
       '@xyflow/react':
         specifier: 12.12.1
         version: 12.12.1(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)

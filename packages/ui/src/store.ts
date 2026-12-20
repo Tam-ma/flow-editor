@@ -9,6 +9,7 @@ import {
   type NodeKind,
   type SourceAdapter,
   type SourceEditor,
+  type SourceId,
   styleOf,
   type TextStyle,
   uniqueStepId,
@@ -92,12 +93,16 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const STALE_EDIT =
   "the JSON does not parse: fix it in the JSON view, or discard the text and go back to the last version that parsed";
 
+let made = 0;
+
 /**
  * The state of one open flow. The text is the document of record: every edit, structured or
  * typed, produces a new text, and the document, graph and issues are derived from it. Undo and
  * redo keep text states. While the text does not parse, the graph keeps the last good state.
  */
 export class EditorStore<Doc = unknown> {
+  /** Tells it from every other store. */
+  readonly uid = ++made;
   private adapter: SourceAdapter<Doc>;
   private catalog: ActionCatalog;
   private knownFlows: ReadonlyMap<string, readonly string[]> | undefined;
@@ -335,6 +340,10 @@ export class EditorStore<Doc = unknown> {
     return true;
   }
 
+  get source(): SourceId {
+    return this.adapter.source;
+  }
+
   addStep(kind: NodeKind): boolean {
     const editor = this.adapter.editor;
     const doc = this.state.doc;
@@ -403,6 +412,11 @@ export class EditorStore<Doc = unknown> {
     const doc = this.state.doc;
     if (!editor || doc === null) throw new Error("nothing to duplicate");
     return this.adapter.serialize(editor.duplicate(doc, id));
+  }
+
+  /** Says why something could not be written, where the error of an edit is said. */
+  report(message: string): void {
+    this.set({ error: message });
   }
 
   private restore(snap: Snapshot<Doc>): void {

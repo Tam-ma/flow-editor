@@ -41,9 +41,16 @@ function looserThanCode(catalog: ActionCatalog): string[] {
   return catalog.actions.flatMap((a) =>
     Object.entries(Object.hasOwn(CEILINGS, a.id) ? (CEILINGS[a.id] ?? {}) : {}).flatMap(
       ([param, ceiling]) => {
-        const max = floorOf(a, param)?.max;
-        if (max !== undefined && max <= ceiling) return [];
-        const says = max === undefined ? "no ceiling" : `a ceiling of ${max}`;
+        const floor = floorOf(a, param);
+        const max = floor?.max;
+        const free = floor?.unset !== undefined || floor?.zero !== undefined;
+        if (max !== undefined && max <= ceiling && !free) return [];
+        const says =
+          max === undefined
+            ? "no ceiling"
+            : free
+              ? "values its ceiling does not hold for"
+              : `a ceiling of ${max}`;
         return [
           `${param} of action ${a.id} has ${says}, looser than the ${ceiling} Desktop's code keeps`,
         ];
@@ -122,7 +129,7 @@ export function readContractFiles(files: readonly ContractFile[]): DesktopContra
   const v1 = use("schemaV1", { value: schemaV1 as object }, schema).value;
   const v2 = use("schemaV2", { value: schemaV2 as object }, schema).value;
   const catalog = use("catalog", { value: desktopCatalog }, (text) => {
-    const r = readCatalog(text, "desktop");
+    const r = readCatalog(text, "desktop", ["desktop", "tamma-desktop"]);
     if ("error" in r) return r;
     const looser = looserThanCode(r.catalog);
     return looser.length ? { error: looser.join("; ") } : { value: r.catalog };

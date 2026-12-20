@@ -106,6 +106,18 @@ describe("where a pack belongs", () => {
   });
 });
 
+it("holds the first version of a pack to the version rules, when nothing is published", () => {
+  const body = text(changed("1.0.0", () => {}));
+  const said = (published?: readonly unknown[]) =>
+    liteAdapter(0, catalog).validateWhole!(body, {
+      catalog,
+      ...(published ? { published } : {}),
+    }).map((i) => i.message);
+  expect(said([]).join()).toContain("changelog-missing");
+  // Nobody said so.
+  expect(said().join()).not.toContain("changelog-missing");
+});
+
 describe("reading a folder of packs", () => {
   it("names everything that is out of place, not only the first", () =>
     inTemp((dir) => {

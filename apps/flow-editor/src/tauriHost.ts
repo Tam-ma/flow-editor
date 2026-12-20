@@ -12,11 +12,13 @@ import type {
 import {
   type CheckoutOf,
   type FlowVersionFile,
+  type FolderSeen,
   type Host,
   HostError,
   type HostErrorKind,
   type ImportedFile,
   type Listing,
+  type Mode,
   type OpenedFile,
   type Panels,
   type Settings,
@@ -79,6 +81,10 @@ export class TauriHost implements Host {
     return call("save_panels", { panels });
   }
 
+  saveMode(mode: Mode): Promise<void> {
+    return call("save_mode", { mode });
+  }
+
   readContract(source: SourceId): Promise<ContractFile[]> {
     return call("read_contract", { source });
   }
@@ -112,8 +118,9 @@ export class TauriHost implements Host {
     text: string,
     mode: WriteMode,
     folder?: string,
+    seen?: FolderSeen,
   ): Promise<FlowVersionFile> {
-    return call("write_flow", { source, opened, id, version, text, mode, folder });
+    return call("write_flow", { source, opened, id, version, text, mode, folder, seen });
   }
 
   pickFolder(): Promise<string | null> {

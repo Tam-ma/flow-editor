@@ -31,6 +31,7 @@ import {
   versionIssues,
 } from "./versions.ts";
 
+export * from "./checkout.ts";
 export * from "./contract.ts";
 export { brainEditor } from "./editor.ts";
 export { brainVersions } from "./flow-versions.ts";
@@ -54,14 +55,27 @@ export {
   checkFlowSet,
   type FlowEntry,
   type FlowSetOptions,
-  publishedHash,
   type VersionFinding,
 } from "./versions.ts";
 
-/** The Brain source. `catalog` is what its structured edits offer; checks take theirs from the context. */
+/**
+ * The Brain source. `catalog` is what its structured edits offer; checks take theirs from the
+ * context. Each of `errors`, the contract files of the checkout that cannot be used, is an issue
+ * of every flow.
+ */
 export function createBrainAdapter(
   catalog: ActionCatalog = pinnedCatalog,
+  errors: readonly { file: string; message: string }[] = [],
 ): SourceAdapter<BrainFlow> {
+  // What was checked is not what Tamma checks, whatever else is found.
+  const broken = errors.map(
+    (e): Issue => ({
+      code: "contract",
+      severity: "error",
+      message: `the checkout's ${e.file} cannot be used: ${e.message}`,
+      pointer: "",
+    }),
+  );
   return {
     source: "brain",
     displayName: "Brain",
@@ -80,7 +94,7 @@ export function createBrainAdapter(
     // The text the document was read from, changed only where the document was.
     serialize: writeTracked,
     toGraph,
-    validateSource: checkFlow,
+    validateSource: (doc, ctx) => [...broken, ...checkFlow(doc, ctx)],
     canonical: contentOf,
     readsVersion: (version) => parseBrainVersion(version) !== null,
     checkVersion: (doc, shipped, ctx) => checkAgainst(doc, shipped, ctx.published),
@@ -118,7 +132,7 @@ export interface FlowFile {
   file?: string;
 }
 
-export interface FlowsOptions extends Pick<FlowSetOptions, "lock" | "complete"> {
+export interface FlowsOptions extends Pick<FlowSetOptions, "complete"> {
   /** The other files of the flows folder: known to the checks, and not checked themselves. */
   others?: readonly FlowFile[];
   /** What is published, when that is known (see {@link FlowSetOptions.published}). */
@@ -152,7 +166,6 @@ export function validateFlows(
   const found = checkFlowSet(head, {
     others,
     ...(options.published ? { published: entries(options.published) } : {}),
-    ...(options.lock ? { lock: options.lock } : {}),
     ...(options.complete ? { complete: true } : {}),
   });
   const { shipped: _s, file: _f, ...rest } = ctx;

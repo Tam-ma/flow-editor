@@ -64,6 +64,9 @@ export interface Panels {
   inspector: boolean;
 }
 
+/** The colours of the window: light, dark, or as the system has it. */
+export type Mode = "light" | "dark" | "system";
+
 /** What a folder is chosen as: the one flows checkout, or a source's product checkout. */
 export type CheckoutOf = SourceId | "flows";
 
@@ -74,6 +77,8 @@ export interface Settings {
   checkouts: Partial<Record<SourceId, string>>;
   /** Both are open until one is closed. */
   panels?: Panels;
+  /** As the system until the owner chooses. */
+  mode?: Mode;
 }
 
 /** The sources that have a product checkout, or will. */
@@ -91,6 +96,7 @@ export function settingsOf(raw: unknown): Settings {
   const kept = obj(s.checkouts);
   const panels = obj(s.panels);
   const flows = path(s.flows);
+  const mode = (["light", "dark", "system"] as const).find((m) => m === s.mode);
   const checkouts: Settings["checkouts"] = {};
   for (const id of CHECKOUT_SOURCES) {
     const root = path(kept[id]);
@@ -100,6 +106,7 @@ export function settingsOf(raw: unknown): Settings {
     ...(flows !== undefined ? { flows } : {}),
     checkouts,
     panels: { sidebar: panels.sidebar !== false, inspector: panels.inspector !== false },
+    ...(mode ? { mode } : {}),
   };
 }
 
@@ -117,6 +124,7 @@ export type HostErrorKind =
   | "exists"
   | "published"
   | "published-unknown"
+  | "folder-changed"
   | "outside"
   | "busy"
   | "no-runner"
@@ -140,6 +148,17 @@ export class HostError extends Error {
 export type WriteMode = "create" | "replace" | "replace-unchecked";
 
 /**
+ * A flow's folder as it was read: what a new version's place among the others was counted from.
+ * A version that came in since makes that count wrong.
+ */
+export interface FolderSeen {
+  /** The commit that said what is published; null when nobody could. */
+  revision: string | null;
+  /** Each version file, with its text; null where the text was not read, or is not the one used. */
+  files: { file: string; text: string | null }[];
+}
+
+/**
  * What the views need from the machine. The app gives a Tauri host (Rust commands); tests,
  * Playwright and `vite dev` give the in-memory one. The host owns the checkouts: the views name
  * a definition by source, id and version, never by path, and every read and write stays inside the
@@ -157,6 +176,8 @@ export interface Host {
   setCheckout(what: CheckoutOf, folder: string): Promise<Settings>;
   /** Keeps which side panels are open in the settings. */
   savePanels(panels: Panels): Promise<void>;
+  /** Keeps the colours chosen in the settings, and gives them to the window and its dialogs. */
+  saveMode(mode: Mode): Promise<void>;
   /** The contract files (schemas and catalog, by fixed names) of the source's product checkout. */
   readContract(source: SourceId): Promise<ContractFile[]>;
   /** The source's flows, where they are, and what is published. */
@@ -178,7 +199,8 @@ export interface Host {
   /**
    * Writes a flow version's text byte for byte, creating its folder; says where. `opened` is the
    * file the flow was opened from, or was to be made as: the host refuses the write when that is
-   * in another checkout or folder now. The host still makes the path.
+   * in another checkout or folder now. The host still makes the path. With `seen`, it refuses too
+   * (`folder-changed`) unless the flow's folder is as it was read when the file takes its place.
    */
   writeFlow(
     source: SourceId,
@@ -188,6 +210,7 @@ export interface Host {
     text: string,
     mode: WriteMode,
     folder?: string,
+    seen?: FolderSeen,
   ): Promise<FlowVersionFile>;
   /** Asks for a folder; null when the owner cancels. */
   pickFolder(): Promise<string | null>;

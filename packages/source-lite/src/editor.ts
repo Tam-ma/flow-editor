@@ -9,6 +9,7 @@ import {
   END,
   type NodeKind,
   parseEngineRequirement,
+  perDocument,
   type RouteSlot,
   type SourceEditor,
   type StepField,
@@ -23,6 +24,7 @@ import {
   setStageField,
   setWorkflowField,
 } from "./edits.ts";
+import { gatesControl, stageFields } from "./fields.ts";
 import { selectWorkflow, type WorkflowSelector } from "./graph.ts";
 import { minimumRequires, requirementsOf } from "./requires.ts";
 import {
@@ -33,7 +35,6 @@ import {
   type RouteField,
   stagesOf,
   str,
-  TARGET_WORDS,
 } from "./types.ts";
 
 const KINDS: readonly NodeKind[] = ["action"];
@@ -44,8 +45,6 @@ const FIELD_OF = new Map<string, RouteField>(ROUTE_FIELDS.map(([field, o]) => [o
 function refuseStageKind(kind: NodeKind): never {
   throw new Error(`a Lite stage is an action step (it runs a stage kind), not a ${kind} step`);
 }
-
-const routeHint = `{"goto": "<stage>"}, or ${TARGET_WORDS.map((w) => `"${w}"`).join(", ")}`;
 
 const FLOW_FIELDS: readonly StepField[] = [
   { path: ["title"], label: "Title", control: { type: "text" }, required: true },
@@ -74,7 +73,6 @@ const FLOW_FIELDS: readonly StepField[] = [
     label: "Lowest client protocol",
     control: { type: "integer", min: 1 },
   },
-  { path: ["gates"], label: "Gates", control: { type: "json" }, required: true },
 ];
 
 /**
@@ -90,9 +88,15 @@ export function liteEditor(
     return w ? stagesOf(w).map((x) => x.s as unknown as LiteStage) : [];
   };
   const find = (doc: LitePack, id: string) => stages(doc).find((s) => s.stage_id === id);
+  /** The stages by id, for what is asked of each of them. */
+  const byId = perDocument((doc: LitePack) => {
+    const out = new Map<string, LiteStage>();
+    for (const s of stages(doc)) if (!out.has(s.stage_id)) out.set(s.stage_id, s);
+    return out;
+  });
 
   function routeSlots(doc: LitePack, id: string, cat: ActionCatalog): RouteSlot[] {
-    const s = find(doc, id);
+    const s = byId(doc).get(id);
     if (!s) return [];
     const kind = liteInfo(cat).stageKinds.find((k) => k.id === s.kind);
     const outcomes = (kind?.outcomes ?? []).filter((o) => o.route !== undefined);
@@ -115,17 +119,18 @@ export function liteEditor(
     return connectRoute(doc, which, from, field, to === END ? "complete" : { goto: to });
   }
 
-  function newStep(kind: NodeKind, id: string, cat: ActionCatalog): LiteStage {
+  function newStep(kind: NodeKind, id: string, cat: ActionCatalog, runs = "work"): LiteStage {
     if (kind !== "action") refuseStageKind(kind);
     const info = liteInfo(cat);
     const file = info.contract.catalog;
-    const stageKind = info.stageKinds.find((k) => k.id === "work") ?? info.stageKinds[0];
+    const stageKind = info.stageKinds.find((k) => k.id === runs);
+    if (!stageKind && runs !== "work") throw new Error(`${runs} is no stage kind of the catalog`);
     return {
       stage_id: id,
       title: id,
       role: file.roles[0]?.id ?? "planner",
       tier: file.tiers[0] ?? "fast",
-      kind: stageKind?.id ?? "work",
+      kind: (stageKind ?? info.stageKinds[0])?.id ?? "work",
       template: "Describe the work of this stage.",
       max_retries: 1,
       on_pass: "complete",
@@ -133,16 +138,13 @@ export function liteEditor(
     } as LiteStage;
   }
 
-  function stepFields(kind: NodeKind): StepField[] {
+  const idsOf = (doc: LitePack, but?: string) =>
+    stages(doc).flatMap((s) => (s.stage_id === but ? [] : [s.stage_id]));
+
+  function stepFields(kind: NodeKind, at?: { doc: LitePack; id: string }): StepField[] {
     if (kind !== "action") return [];
+    const stage = at && (find(at.doc, at.id) as Record<string, unknown> | undefined);
     const file = liteInfo(catalog).contract.catalog;
-    const route = (field: RouteField, required = false): StepField => ({
-      path: [field],
-      label: `On ${field.slice(3).replace("_", " ")}`,
-      control: { type: "json" },
-      hint: routeHint,
-      ...(required ? { required } : {}),
-    });
     return [
       { path: ["title"], label: "Title", control: { type: "text" }, required: true },
       { path: ["kind"], label: "Stage kind", control: { type: "action" }, required: true },
@@ -170,21 +172,7 @@ export function liteEditor(
         control: { type: "integer", min: 0 },
         required: true,
       },
-      { path: ["acceptance_checks"], label: "Acceptance checks", control: { type: "json" } },
-      { path: ["requires"], label: "Receipts required", control: { type: "json" } },
-      { path: ["exact_calls"], label: "Exact calls", control: { type: "json" } },
-      {
-        path: ["spawn"],
-        label: "Spawn",
-        control: { type: "json" },
-        hint: "fan-out stages: the child workflows, each with a version range",
-      },
-      route("on_pass", true),
-      route("on_fail", true),
-      route("on_revise"),
-      route("on_exhausted"),
-      route("on_depth_limit"),
-      route("on_denied"),
+      ...stageFields(liteInfo(catalog), stage && { ...at, stage, ids: idsOf(at.doc, at.id) }),
     ];
   }
 
@@ -247,10 +235,22 @@ export function liteEditor(
     },
     requirements: (doc, cat) => requirementsOf(selectWorkflow(doc, which)?.w, cat),
     flow: (doc) => selectWorkflow(doc, which)?.w,
-    flowFields: FLOW_FIELDS,
+    flowPointer(doc) {
+      const at = selectWorkflow(doc, which);
+      return at ? `/workflows/${at.index}` : undefined;
+    },
+    flowFields: () => [
+      ...FLOW_FIELDS,
+      {
+        path: ["gates"],
+        label: "Gates",
+        control: { type: "value", of: gatesControl(liteInfo(catalog)) },
+        required: true,
+      },
+    ],
     duplicate,
     stepIds: (doc) => stages(doc).map((s) => s.stage_id),
-    step: (doc, id) => find(doc, id) as Record<string, unknown> | undefined,
+    step: (doc, id) => byId(doc).get(id) as Record<string, unknown> | undefined,
     stepFields,
     routeSlots,
   };

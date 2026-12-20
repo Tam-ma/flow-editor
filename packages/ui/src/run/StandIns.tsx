@@ -1,4 +1,10 @@
-import type { ActionCatalog, FlowGraph, FlowNode, SourceId } from "@flow-editor/core";
+import {
+  type ActionCatalog,
+  type FlowGraph,
+  type FlowNode,
+  readValue,
+  type SourceId,
+} from "@flow-editor/core";
 import {
   type Answer,
   clientOf,
@@ -326,7 +332,7 @@ function OutputsInput(props: {
   const read = (s: string): { value: Record<string, unknown> | undefined } | null => {
     if (!s.trim()) return { value: undefined };
     try {
-      const v: unknown = JSON.parse(s);
+      const v = readValue(s);
       return plain(v) ? { value: v } : null;
     } catch {
       return null;

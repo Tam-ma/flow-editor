@@ -21,6 +21,35 @@ export function useFocusBack(open: boolean, fallback: string): void {
   }, [open, fallback]);
 }
 
+/**
+ * Ends what is being typed in the inspector, so that it is written to the flow it was typed for.
+ * For before another flow takes its place, which may be a while after it was asked for. Half an
+ * id is no id: a box marked `data-until-left` is written only when the person leaves it.
+ */
+export function leaveField(): void {
+  const at = typing();
+  if (at && !at.hasAttribute("data-until-left")) at.blur();
+}
+
+/** Writes what is being typed in the inspector, and leaves the focus there: for a save. */
+export function writeField(): void {
+  const at = typing();
+  at?.blur();
+  at?.focus();
+}
+
+function typing(): HTMLElement | null {
+  const at = document.activeElement;
+  return at instanceof HTMLElement && at.closest(".inspector") ? at : null;
+}
+
+/**
+ * Whether a key only ends or picks a character that is being composed. Safari, and so the Mac app,
+ * says it by the key code alone.
+ */
+export const composing = (e: { nativeEvent: { isComposing: boolean; keyCode: number } }): boolean =>
+  e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229;
+
 const FOCUSABLE = "button, input, select, textarea, a[href], [tabindex]";
 
 /** Tab goes round inside a dialog: from its last control to its first, and back. */
@@ -37,4 +66,34 @@ export function trapTab(e: KeyboardEvent<HTMLElement>): void {
     e.preventDefault();
     (e.shiftKey ? last : first).focus();
   }
+}
+
+/**
+ * Keeps what the keyboard goes to whole in view, with the ring around it. The browser scrolls a
+ * field of several lines only as far as its cursor, and may leave the rest of it cut off.
+ * Under the pointer nothing moves, and the graph and the JSON view follow the focus themselves.
+ */
+export function useFocusInView(): void {
+  useEffect(() => {
+    let byKey = false;
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      byKey = e.key === "Tab";
+    };
+    const onPointer = () => {
+      byKey = false;
+    };
+    const onFocus = ({ target }: FocusEvent) => {
+      if (!byKey || !(target instanceof HTMLElement)) return;
+      if (target.closest(".react-flow, .cm-editor")) return;
+      target.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    };
+    document.addEventListener("keydown", onKey, true);
+    document.addEventListener("pointerdown", onPointer, true);
+    document.addEventListener("focusin", onFocus);
+    return () => {
+      document.removeEventListener("keydown", onKey, true);
+      document.removeEventListener("pointerdown", onPointer, true);
+      document.removeEventListener("focusin", onFocus);
+    };
+  }, []);
 }

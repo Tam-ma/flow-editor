@@ -1,7 +1,14 @@
 import { readFileSync } from "node:fs";
 import { actionOf, schemaProblems } from "@flow-editor/core";
 import { describe, expect, it } from "vitest";
-import { brainCatalog, pinnedContract, readBrainContract } from "../src/index.ts";
+import {
+  BRAIN_CONTRACT_FILES,
+  brainCatalog,
+  brainCheckoutContract,
+  pinnedContract,
+  readBrainCatalog,
+  readBrainContract,
+} from "../src/index.ts";
 import { readBrainCheckout } from "../src/node.ts";
 import { catalog, checkoutDir, contract } from "./helpers.ts";
 
@@ -56,6 +63,25 @@ describe("the Brain contract", () => {
     const r = readBrainContract(schemaText, text);
     expect("error" in r ? r.error : "").toMatch(why);
   });
+
+  it.each(["inputs", "outputs", "outcomes"] as const)(
+    "refuses a catalog that lists one of an activity's %s twice: which one holds is unknown",
+    (what) => {
+      const twice = JSON.parse(sampleCatalog);
+      const start = twice.activities.find(
+        (a: { type: string }) => a.type === "Sample.StartActivity",
+      );
+      const first = start[what][0];
+      start[what].push(
+        typeof first === "string" ? first : { ...first, safety_bounds: { min: 1, max: 5 } },
+      );
+      const r = readBrainContract(schemaText, JSON.stringify(twice));
+      const name = typeof first === "string" ? first : first.name;
+      expect("error" in r ? r.error : "").toMatch(
+        new RegExp(`Sample.StartActivity.*${name}.*twice`),
+      );
+    },
+  );
 
   it("refuses a schema that would check less than it says", () => {
     const r = readBrainContract(schemaText.replace('"minItems"', '"minitems"'), sampleCatalog);
@@ -123,5 +149,36 @@ describe("the action catalog", () => {
     expect(kinds).toContain("kind:outcome");
     expect(kinds).not.toContain("kind:parallel");
     expect(kinds).not.toContain("kind:call");
+  });
+});
+
+/** The contract files of the sample checkout, as a host hands them over. */
+const sourceFiles = () =>
+  BRAIN_CONTRACT_FILES.map((name) => ({
+    name,
+    state: "present" as const,
+    text: readFileSync(`${checkoutDir}/${name}`, "utf8"),
+  }));
+
+describe("the words of the catalog", () => {
+  /** The sample catalog with one input whose words are not a text. */
+  const odd = (key: "description" | "display_name") => {
+    const c = JSON.parse(sampleCatalog);
+    const input = c.activities.find((a: { inputs: unknown[] }) => a.inputs.length).inputs[0];
+    input[key] = 123;
+    return JSON.stringify(c);
+  };
+
+  it.each(["description", "display_name"] as const)("refuses a %s that is not a text", (key) => {
+    expect(readBrainCatalog(odd(key))).toEqual({ error: expect.stringMatching(key) });
+  });
+
+  it("falls back on the copy here, rather than fail later", () => {
+    const files = sourceFiles().map((f) =>
+      f.name.endsWith("activity-catalog.json") ? { ...f, text: odd("description") } : f,
+    );
+    const read = brainCheckoutContract(files);
+    expect(read.errors.map((e) => e.message).join()).toMatch(/description/);
+    expect(read.catalog.actions.length).toBeGreaterThan(0);
   });
 });

@@ -4,6 +4,7 @@ import {
   defaultParams,
   END,
   type NodeKind,
+  perDocument,
   type RouteSlot,
   type SourceEditor,
   type StepField,
@@ -43,11 +44,22 @@ function findStage(doc: DesktopDoc, id: string): Stage | undefined {
   return Array.isArray(doc.stages) ? doc.stages.find((s) => s?.stage_id === id) : undefined;
 }
 
-function newStep(kind: NodeKind, id: string, catalog: ActionCatalog): Stage {
+/** The steps of a document by id, for what is asked of each of them. */
+const stagesById = perDocument((doc: DesktopDoc) => {
+  const out = new Map<string, Stage>();
+  for (const s of Array.isArray(doc.stages) ? doc.stages : []) {
+    if (typeof s?.stage_id === "string" && !out.has(s.stage_id)) out.set(s.stage_id, s);
+  }
+  return out;
+});
+
+function newStep(kind: NodeKind, id: string, catalog: ActionCatalog, runs?: string): Stage {
   const base = { kind, stage_id: id };
   switch (kind) {
     case "action": {
-      const action = catalog.actions[0];
+      const action =
+        runs === undefined ? catalog.actions[0] : catalog.actions.find((a) => a.id === runs);
+      if (runs !== undefined && !action) throw new Error(`${runs} is not in the catalog`);
       return action
         ? { ...base, action: action.id, params: defaultParams(action) }
         : { ...base, action: "", params: {} };
@@ -137,7 +149,7 @@ function stepFields(kind: NodeKind): StepField[] {
           control: { type: "text", placeholder: "^1.2" },
           required: true,
         },
-        { path: ["params"], label: "Parameters", control: { type: "json" } },
+        { path: ["params"], label: "Parameters", control: { type: "callParams" } },
         retry,
         routes,
         next,
@@ -159,11 +171,15 @@ function stepFields(kind: NodeKind): StepField[] {
       return [
         title,
         { path: ["event"], label: "Event", control: { type: "text" } },
-        { path: ["duration_ms"], label: "Duration (ms)", control: { type: "integer", min: 0 } },
+        {
+          path: ["duration_ms"],
+          label: "Duration",
+          control: { type: "value", of: { type: "time", unit: "ms", min: 0 } },
+        },
         {
           path: ["timeout_ms"],
-          label: "Timeout (ms)",
-          control: { type: "integer", min: 1 },
+          label: "Timeout",
+          control: { type: "value", of: { type: "time", unit: "ms", min: 1 } },
           required: true,
         },
         target("on_timeout", "On timeout"),
@@ -199,7 +215,7 @@ const slot = (handle: string, kind: RouteSlot["kind"], label = handle): RouteSlo
 });
 
 function routeSlots(doc: DesktopDoc, id: string, catalog: ActionCatalog): RouteSlot[] {
-  const s = findStage(doc, id);
+  const s = stagesById(doc).get(id);
   if (!s) return [];
   const onKeys = Object.keys(obj(s.on) ?? {});
   const outcomeSlots = (outcomes: string[]) => {
@@ -350,7 +366,7 @@ export const desktopEditor: SourceEditor<DesktopDoc> = {
   setField,
   duplicate,
   stepIds: (doc) => (Array.isArray(doc.stages) ? doc.stages.map((s) => String(s?.stage_id)) : []),
-  step: (doc, id) => findStage(doc, id) as Record<string, unknown> | undefined,
+  step: (doc, id) => stagesById(doc).get(id) as Record<string, unknown> | undefined,
   stepFields,
   routeSlots,
 };
