@@ -23,16 +23,23 @@ function readFrom(source: SourceDef, settings: Settings, listing: Listing | null
 }
 
 /** The files of the product's folder that the open flow is checked by the editor's own copy of. */
-function OwnCopies(props: { source: SourceDef; copies: OwnCopy[]; noFolder: boolean }) {
+function OwnCopies(props: {
+  source: SourceDef;
+  copies: OwnCopy[];
+  noFolder: boolean;
+  lost: boolean;
+}) {
   const { source, copies } = props;
   if (!copies.length) return null;
   const name = source.displayName;
   return (
     <div className="own-copies" role="note" data-testid="own-copies">
       <p>
-        {props.noFolder
-          ? `No ${name} folder is chosen, so the open flow is checked by the editor's own copy of:`
-          : `The ${name} folder does not have these files, so the open flow is checked by the editor's own copy of them:`}
+        {props.lost
+          ? `The ${name} folder cannot be opened, so the open flow is checked by the editor's own copy of:`
+          : props.noFolder
+            ? `No ${name} folder is chosen, so the open flow is checked by the editor's own copy of:`
+            : `The ${name} folder does not have these files, so the open flow is checked by the editor's own copy of them:`}
       </p>
       <ul>
         {copies.map((c) => (
@@ -53,6 +60,8 @@ function Folder(props: {
   path: string | undefined;
   about: string;
   disabled: boolean;
+  /** Why the folder that was chosen cannot be opened now. */
+  problem?: string | undefined;
   onChange: () => void;
 }) {
   return (
@@ -75,6 +84,11 @@ function Folder(props: {
       >
         {props.path ?? "Not chosen"}
       </div>
+      {props.problem ? (
+        <p className="warn-text small" role="note" data-testid={`${props.id}-lost`}>
+          {props.problem}
+        </p>
+      ) : null}
       <p className="muted small">{props.about}</p>
     </div>
   );
@@ -89,6 +103,8 @@ export function SettingsDialog(props: {
   ownCopies: OwnCopy[];
   /** No folder of the product is chosen. */
   noFolder: boolean;
+  /** Why the folder of the product that was chosen cannot be opened now. */
+  lost?: string | undefined;
   engines: EngineChoice[];
   engine: number;
   onEngine: (v: number) => void;
@@ -136,6 +152,7 @@ export function SettingsDialog(props: {
             path={settings.checkouts[source.id]}
             about={`${name}'s own repository: its rules for checking flows, and the program that runs them.`}
             disabled={props.busy}
+            problem={props.lost}
             onChange={() => props.onChange(source.id)}
           />
           {from ? (
@@ -143,7 +160,12 @@ export function SettingsDialog(props: {
               {from}
             </p>
           ) : null}
-          <OwnCopies source={source} copies={props.ownCopies} noFolder={props.noFolder} />
+          <OwnCopies
+            source={source}
+            copies={props.ownCopies}
+            noFolder={props.noFolder}
+            lost={props.lost !== undefined}
+          />
         </section>
         {props.engines.length ? (
           <section aria-labelledby="settings-engine">

@@ -121,6 +121,8 @@ export class MemoryHost implements Host {
   private settings: Settings;
   /** Each source's product checkout, as the host confines reads to it. */
   private readonly roots = new Map<SourceId, string>();
+  /** The folders kept in the settings that cannot be opened now, and why. */
+  private readonly lost = new Map<SourceId, string>();
   readonly next: { folder?: string | null; importFile?: ImportedFile | null } = {};
   readonly failNext: Partial<Record<MemoryOp, Error>> = {};
   /** Every operation called, in order. */
@@ -181,11 +183,16 @@ export class MemoryHost implements Host {
 
   private adoptCheckouts(): void {
     this.roots.clear();
+    this.lost.clear();
     for (const [source, folder] of Object.entries(this.settings.checkouts)) {
+      const id = source as SourceId;
       try {
-        if (folder) this.roots.set(source as SourceId, this.checked(source as SourceId, folder));
-      } catch {
-        // A kept folder that is no longer a checkout is not adopted.
+        if (folder) this.roots.set(id, this.checked(id, folder));
+      } catch (e) {
+        // Not adopted, and not taken for one never chosen either.
+        const why = e instanceof Error ? e.message : String(e);
+        const name = sourceOf(id).displayName;
+        this.lost.set(id, `The ${name} folder ${folder} cannot be opened: ${why}`);
       }
     }
   }
@@ -206,6 +213,8 @@ export class MemoryHost implements Host {
 
   private root(source: SourceId): string {
     const root = this.roots.get(source);
+    const lost = this.lost.get(source);
+    if (lost !== undefined) throw new HostError("missing", lost);
     if (!root)
       throw new HostError(
         "not-a-checkout",
@@ -427,6 +436,7 @@ export class MemoryHost implements Host {
         checkouts: { ...this.settings.checkouts, [what]: root },
       };
       this.roots.set(what, root);
+      this.lost.delete(what);
       return structuredClone(this.settings);
     });
   }

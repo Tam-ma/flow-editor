@@ -121,6 +121,19 @@ interface Session {
 /** A text that is open and not saved, with the file it is the text of. */
 type Draft = OpenText & { path: string };
 
+/** Each session's own key, for what is said of its saves: one flow's result never hides another's. */
+const sessionKeys = new WeakMap<Session, string>();
+let sessionCount = 0;
+const saveAbout = (s: Session): string => {
+  let key = sessionKeys.get(s);
+  if (!key) {
+    key = `save ${s.source} ${++sessionCount}`;
+    sessionKeys.set(s, key);
+  }
+  return key;
+};
+const isSave = (n: Note) => n.about.startsWith("save ");
+
 /** What is kept of a source while another one is shown. */
 interface Shown {
   listing: Listing | null;
@@ -184,6 +197,11 @@ async function contractOf(host: Host, source: SourceDef): Promise<SourceContract
       // No product checkout, so no file of it.
       const bundled = source.contract?.([]);
       return bundled ? { ...bundled, noFolder: true } : null;
+    }
+    if (e instanceof HostError && e.kind === "missing") {
+      // One was chosen, and cannot be opened now: no file of it either, and that is a problem.
+      const bundled = source.contract?.([]);
+      return bundled ? { ...bundled, lost: e.message } : null;
     }
     const message = failure(e);
     const files = source.contractFiles.map(
@@ -637,7 +655,7 @@ export function App(props: {
     setOpenPath(was?.openPath ?? null);
     setChosen(null);
     // What was said of the source left behind no longer holds; of saving and settings, it does.
-    setNotes((all) => dropNotes(all, (n) => n.about !== "save" && n.about !== "settings"));
+    setNotes((all) => dropNotes(all, (n) => !isSave(n) && n.about !== "settings"));
   };
 
   /** Opens a session: of the drafts of its flow, it is now the one seen last. */
@@ -886,7 +904,8 @@ export function App(props: {
       const { versions } = among;
       // With whatever was typed meanwhile.
       const done = s.store.edit((now) => raiseOf(versions, now, s, among)?.doc ?? now);
-      if (!done) error(`Not saved: ${s.store.getState().error}`, "save");
+      if (!done)
+        error(`Not saved, ${s.flowId} ${s.version}: ${s.store.getState().error}`, saveAbout(s));
       return done ? "raised" : "refused";
     },
     [amongFor, ask, error],
@@ -908,7 +927,7 @@ export function App(props: {
       try {
         point = s.store.savePoint();
       } catch (e) {
-        error(`Not saved: ${failure(e)}`, "save");
+        error(`Not saved, ${s.flowId} ${s.version}: ${failure(e)}`, saveAbout(s));
         return;
       }
       const { id, version } = headOf(def, point.text);
@@ -919,8 +938,8 @@ export function App(props: {
       );
       if (moved && isOpen) {
         error(
-          `Not saved: ${to.id} ${to.version} is open too. Give this one another version`,
-          "save",
+          `Not saved, ${s.flowId} ${s.version}: ${to.id} ${to.version} is open too. Give this one another version`,
+          saveAbout(s),
         );
         return;
       }
@@ -929,7 +948,9 @@ export function App(props: {
       if (checked === "raised" || checked === "settled") return saveNow(s, times);
       const again = async () => {
         if (times > 0) return saveNow(s, times - 1);
-        error(`Not saved: the folder of ${to.id} keeps changing. Try again when it is still`);
+        error(
+          `Not saved, ${s.flowId} ${s.version}: its folder keeps changing. Try again when it is still`,
+        );
       };
       const opened = { checkout: s.checkout, id: s.flowId, version: s.version, file: s.file };
       const write = async (mode: WriteMode) => {
@@ -963,7 +984,7 @@ export function App(props: {
             kind === "checkout-changed"
               ? ". Your changes are still here: export them, and open the flow again"
               : "";
-          error(`Not saved: ${failure(e)}${keep}`, "save");
+          error(`Not saved, ${s.flowId} ${s.version}: ${failure(e)}${keep}`, saveAbout(s));
           return;
         }
         const answer = await ask(
@@ -981,11 +1002,14 @@ export function App(props: {
             const raised = await nextVersionOf(s);
             if (at !== epoch.current) return;
             if (!s.store.edit((doc) => raised(doc).doc)) {
-              error(`Not saved: ${s.store.getState().error}`, "save");
+              error(
+                `Not saved, ${s.flowId} ${s.version}: ${s.store.getState().error}`,
+                saveAbout(s),
+              );
               return;
             }
           } catch (why) {
-            error(`Not saved: ${failure(why)}`, "save");
+            error(`Not saved, ${s.flowId} ${s.version}: ${failure(why)}`, saveAbout(s));
             return;
           }
           return saveNow(s);
@@ -996,7 +1020,7 @@ export function App(props: {
         } catch (why) {
           if (at !== epoch.current) return;
           if (why instanceof HostError && why.kind === "folder-changed") return again();
-          error(`Not saved: ${failure(why)}`, "save");
+          error(`Not saved, ${s.flowId} ${s.version}: ${failure(why)}`, saveAbout(s));
           return;
         }
       }
@@ -1037,7 +1061,7 @@ export function App(props: {
           : checked.unread.length
             ? `but whether that version is enough is not certain: ${listed(checked.unread)}`
             : null;
-      say("save", doubt ? "warn" : "ok", doubt ? `${what}, ${doubt}` : what);
+      say(saveAbout(s), doubt ? "warn" : "ok", doubt ? `${what}, ${doubt}` : what);
       setListTick((n) => n + 1);
     },
     [host, ask, error, say, nextVersionOf, checkVersion, knownOf],
@@ -1294,11 +1318,14 @@ export function App(props: {
       const name = SOURCES.find((x) => x.id === what)?.displayName ?? "Flows";
       // What was said of the folder before no longer holds.
       setNotes((all) =>
-        addNote(dropNotes(all, ["folder", "list", "open", "add", "save"]), {
-          about: "folder",
-          level: "ok",
-          text: `${name} folder: ${root}`,
-        }),
+        addNote(
+          dropNotes(all, (n) => isSave(n) || ["folder", "list", "open", "add"].includes(n.about)),
+          {
+            about: "folder",
+            level: "ok",
+            text: `${name} folder: ${root}`,
+          },
+        ),
       );
     },
     [host, runs, ask, error],
@@ -1569,13 +1596,26 @@ export function App(props: {
     ? settings
       ? { word: "No flows folder", first: true }
       : null
-    : listFailed
-      ? { word: "Flows folder unreadable", first: false }
-      : contract?.errors.length
-        ? { word: `${source.displayName} folder unreadable`, first: false }
-        : null;
+    : contract?.lost
+      ? { word: `${source.displayName} folder cannot be opened`, first: false }
+      : listFailed
+        ? { word: "Flows folder unreadable", first: false }
+        : contract?.errors.length
+          ? { word: `${source.displayName} folder unreadable`, first: false }
+          : null;
   /** All the window has to say now: the most serious shows above the work. */
   const messages: Message[] = [
+    ...(contract?.lost
+      ? [
+          {
+            key: "contract",
+            level: "error" as const,
+            testId: "folder-lost",
+            text: `${contract.lost.replace(/\.$/, "")}. Until it can, flows are checked against the editor's own copies of its files, and ${source.displayName} may refuse what passes here.`,
+            action: { label: "Open settings", run: () => setSettingsOpen(true) },
+          },
+        ]
+      : []),
     ...(contract?.errors.length
       ? [
           {
@@ -1959,6 +1999,7 @@ export function App(props: {
           listing={listing}
           ownCopies={ownCopies}
           noFolder={contract?.noFolder ?? false}
+          lost={contract?.lost}
           engines={engines}
           engine={engine}
           onEngine={setChosen}

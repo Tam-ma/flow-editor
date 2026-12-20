@@ -33,6 +33,11 @@ export interface SourceContract {
   ownCopies: OwnCopy[];
   /** No folder of the product is chosen: every file is the editor's own copy. */
   noFolder?: boolean;
+  /**
+   * The folder of the product that was chosen cannot be opened now, and why: every file is the
+   * editor's own copy until it can.
+   */
+  lost?: string;
   /** The contract files in the checkout that cannot be used, and why. */
   errors: { file: string; message: string }[];
 }

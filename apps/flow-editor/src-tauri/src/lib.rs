@@ -34,6 +34,9 @@ struct Roots {
     flows: Option<PathBuf>,
     /// Each source's product checkout, canonical, as `flows::open_checkout` returned it.
     products: HashMap<String, PathBuf>,
+    /// The product checkouts kept in the settings that cannot be opened now, and why: never
+    /// taken for ones that were not chosen.
+    lost: HashMap<String, String>,
 }
 
 /// The checkouts in use.
@@ -45,6 +48,9 @@ impl Checkouts {
     /// flows (but for `legacy`).
     fn product_checkout(&self, source: &str) -> Result<PathBuf, HostError> {
         let roots = self.0.lock().unwrap();
+        if let Some(why) = roots.lost.get(source) {
+            return Err(HostError::new(ErrorKind::Missing, why.clone()));
+        }
         roots.products.get(source).cloned().ok_or_else(|| {
             HostError::new(
                 ErrorKind::NotACheckout,
@@ -95,12 +101,23 @@ fn adopt(checkouts: &Checkouts, settings: &mut serde_json::Value) {
         .get_mut("checkouts")
         .and_then(|c| c.as_object_mut());
     for (source, folder) in kept.into_iter().flatten() {
-        let root = folder
-            .as_str()
-            .and_then(|f| flows::open_checkout(source, Path::new(f)).ok());
-        if let Some(root) = root {
-            *folder = serde_json::Value::String(text(&root));
-            roots.products.insert(source.clone(), root);
+        let Some(path) = folder.as_str().filter(|f| !f.is_empty()).map(PathBuf::from) else {
+            continue;
+        };
+        match flows::open_checkout(source, &path) {
+            Ok(root) => {
+                *folder = serde_json::Value::String(text(&root));
+                roots.products.insert(source.clone(), root);
+            }
+            Err(e) => {
+                let why = format!(
+                    "The {} folder {} cannot be opened: {}",
+                    display_name(source),
+                    text(&path),
+                    e.message
+                );
+                roots.lost.insert(source.clone(), why);
+            }
         }
     }
     *checkouts.0.lock().unwrap() = roots;
@@ -171,6 +188,7 @@ fn set_checkout<R: Runtime>(
     if what == FLOWS {
         roots.flows = Some(root);
     } else {
+        roots.lost.remove(&what);
         roots.products.insert(what, root);
     }
     Ok(s)
