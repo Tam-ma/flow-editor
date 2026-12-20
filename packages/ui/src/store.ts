@@ -328,6 +328,16 @@ export class EditorStore<Doc = unknown> {
     this.set({ selected: id });
   }
 
+  /** Selects the step a JSON pointer is inside (the cursor in the JSON view), if any. */
+  selectPointer(pointer: string): void {
+    if (this.state.stale) return;
+    const id = issueNodeId(
+      { code: "schema", severity: "info", message: "", pointer },
+      this.state.graph,
+    );
+    if (id && id !== this.state.selected) this.select(id);
+  }
+
   /** Selects the issue's step and asks the JSON view to move to its place. */
   revealIssue(issue: Issue & { line?: number; column?: number }): void {
     const node = issueNodeId(issue, this.state.graph);

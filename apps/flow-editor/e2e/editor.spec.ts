@@ -144,6 +144,8 @@ test("editing the JSON changes the graph, and broken JSON keeps the last graph",
   await page.getByTestId("tab-split").click();
   const line = page.locator(".cm-line", { hasText: '"stage_id": "record"' });
   await line.click();
+  // The cursor in the JSON selects the step it is in.
+  await expect(page.getByLabel("Id")).toHaveValue("record");
   await page.keyboard.press("End");
   await page.keyboard.press("Backspace");
   await page.keyboard.press("Backspace");

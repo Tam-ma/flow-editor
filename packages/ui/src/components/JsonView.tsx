@@ -17,7 +17,7 @@ import {
   keymap,
   lineNumbers,
 } from "@codemirror/view";
-import type { LocatedIssue } from "@flow-editor/core";
+import { type LocatedIssue, pointerAt } from "@flow-editor/core";
 import { useEffect, useRef } from "react";
 import type { EditorStore } from "../store.ts";
 import { useEditorState } from "../useStore.ts";
@@ -97,7 +97,12 @@ export function JsonView(props: {
             "data-testid": "json-input",
           }),
           EditorView.updateListener.of((u) => {
-            if (u.docChanged && !applying.current) store.setText(u.state.doc.toString());
+            if (applying.current) return;
+            if (u.docChanged) store.setText(u.state.doc.toString());
+            else if (u.selectionSet && u.view.hasFocus) {
+              // The cursor moved in the JSON: select the step it is in.
+              store.selectPointer(pointerAt(u.state.doc.toString(), u.state.selection.main.head));
+            }
           }),
         ],
       }),

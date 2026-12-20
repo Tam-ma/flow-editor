@@ -288,6 +288,17 @@ describe("issues", () => {
     expect(s().reveal?.seq).toBe(seq + 1);
   });
 
+  it("select the step a place in the JSON is inside, and nothing while the text is broken", () => {
+    const { store, s } = make();
+    store.selectPointer("/stages/1/params/on_gone");
+    expect(s().selected).toBe("record");
+    store.selectPointer("/title");
+    expect(s().selected).toBe("record");
+    store.setText(`${s().text}}`);
+    store.selectPointer("/stages/0");
+    expect(s().selected).toBe("record");
+  });
+
   it("re-check sub-flow calls when the known flows change", () => {
     const { store, s } = make(sample);
     expect(s().issues.map((i) => i.code)).not.toContain("unknown-flow");

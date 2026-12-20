@@ -1,4 +1,4 @@
-import { type Node, parseTree } from "jsonc-parser";
+import { getLocation, type Node, parseTree } from "jsonc-parser";
 
 export interface Position {
   /** 1-based. */
@@ -70,4 +70,13 @@ export function offsetOf(text: string, pointer: string): number {
 
 export function locate(text: string, pointer: string): Position {
   return positionAt(text, offsetOf(text, pointer));
+}
+
+/** The JSON pointer of the value at `offset` in the text (the root outside any value). */
+export function pointerAt(text: string, offset: number): string {
+  try {
+    return joinPointer("", ...getLocation(text, offset).path);
+  } catch {
+    return "";
+  }
 }
