@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-read-flow"
+description = "Enables the read_flow command without any pre-configured scope."
+commands.allow = ["read_flow"]
+
+[[permission]]
+identifier = "deny-read-flow"
+description = "Denies the read_flow command without any pre-configured scope."
+commands.deny = ["read_flow"]

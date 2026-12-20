@@ -5,6 +5,9 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -28,6 +31,9 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
+      - name: the precompiled validators match the schemas
+        if: runner.os == 'Linux'
+        run: pnpm gen:validators && git diff --exit-code -- packages/core/src/generated packages/source-desktop/src/generated
       - name: "validate the #947 definition against the engine Desktop runs"
         run: pnpm validate packages/source-desktop/fixtures/flows/project.repos.discover
       - name: "validate the format-2 stub sample against engine 2"
@@ -36,3 +42,58 @@ jobs:
         run: pnpm validate --source lite --shipped packages/source-lite/fixtures/packs/reference/pack-1.1.0.json packages/source-lite/fixtures/packs/reference/pack-1.1.1.json
       - name: "validate the Lite reference pack 1.0.0 against engine 1"
         run: pnpm validate --source lite --engine 1 packages/source-lite/fixtures/packs/reference/pack.json
+
+  e2e:
+    name: e2e (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: install chromium for Playwright
+        working-directory: apps/flow-editor
+        run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm e2e
+      - name: keep the Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-${{ matrix.os }}
+          path: apps/flow-editor/playwright-report
+          retention-days: 7
+
+  tauri:
+    name: tauri host (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/flow-editor/src-tauri
+      - run: pnpm install --frozen-lockfile
+      - name: build the page the app embeds
+        run: pnpm --filter @flow-editor/app build
+      - name: cargo check
+        working-directory: apps/flow-editor/src-tauri
+        run: cargo check --locked --all-targets
+      - name: cargo test
+        working-directory: apps/flow-editor/src-tauri
+        run: cargo test --locked

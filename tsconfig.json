@@ -11,7 +11,16 @@
     "noEmit": true,
     "skipLibCheck": true,
     "verbatimModuleSyntax": true,
-    "types": ["node"]
+    "types": ["node"],
+    "jsx": "react-jsx"
   },
-  "include": ["packages/*/src", "packages/*/test", "vitest.config.ts"]
+  "include": [
+    "packages/*/src",
+    "packages/*/test",
+    "packages/*/scripts",
+    "apps/flow-editor/src",
+    "apps/flow-editor/e2e",
+    "apps/flow-editor/*.ts",
+    "vitest.config.ts"
+  ]
 }

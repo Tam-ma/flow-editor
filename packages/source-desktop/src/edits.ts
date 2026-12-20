@@ -125,6 +125,16 @@ export function renameStep(doc: DesktopDoc, id: string, to: string): DesktopDoc 
   return next;
 }
 
+/** Keys that would reach an object's prototype instead of a field of the definition. */
+const UNSAFE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+/** Refuses a field path through an object's prototype. */
+export function checkPath(path: readonly string[]): void {
+  for (const key of path) {
+    if (UNSAFE_KEYS.has(key)) throw new Error(`"${key}" is not a field of a definition`);
+  }
+}
+
 /** Sets (or, with undefined, removes) a field of a step at `path`. */
 export function setStepField(
   doc: DesktopDoc,
@@ -133,14 +143,21 @@ export function setStepField(
   value: unknown,
 ): DesktopDoc {
   if (path.length === 0) throw new Error("no field named");
+  checkPath(path);
   let next = clone(doc);
   const stage = next.stages[index(next, id)] as Record<string, unknown>;
   let holder = stage;
   for (const key of path.slice(0, -1)) {
+    if (key === "__proto__" || key === "constructor" || key === "prototype") {
+      throw new Error(`"${key}" is not a field of a definition`);
+    }
     if (!holder[key] || typeof holder[key] !== "object") holder[key] = {};
     holder = holder[key] as Record<string, unknown>;
   }
   const last = path[path.length - 1] as string;
+  if (last === "__proto__" || last === "constructor" || last === "prototype") {
+    throw new Error(`"${last}" is not a field of a definition`);
+  }
   if (value === undefined) delete holder[last];
   else holder[last] = clone(value);
   if (next.format !== 2 && needsFormat2(stage as Stage)) next = toFormat2(next);

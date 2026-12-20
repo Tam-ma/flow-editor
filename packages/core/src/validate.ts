@@ -4,6 +4,7 @@ import { checkGraph } from "./graph.ts";
 import { locate, type Position, positionAt } from "./locate.ts";
 import type { FlowGraph, Issue, SourceAdapter, ValidationContext } from "./model.ts";
 import { parseVersion, U32_MAX } from "./semver.ts";
+import { stableStringify } from "./stable.ts";
 import { checkEngine, checkVersion, parseEngineRequirement } from "./versioning.ts";
 
 export type LocatedIssue = Issue & Partial<Position>;
@@ -14,17 +15,7 @@ export interface Validation<Doc> {
   issues: LocatedIssue[];
 }
 
-/** JSON text with keys sorted, for comparing documents. */
-export function stableStringify(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
-  if (value && typeof value === "object") {
-    const entries = Object.entries(value as Record<string, unknown>)
-      .filter(([, v]) => v !== undefined)
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableStringify(v)}`).join(",")}}`;
-  }
-  return JSON.stringify(value);
-}
+export { stableStringify };
 
 function place(text: string, issue: Issue): LocatedIssue {
   try {

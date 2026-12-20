@@ -51,6 +51,10 @@ apps/flow-editor         (PR 2) the Tauri app: one window, three source sections
   The graph view and the JSON view both derive from the current document after every edit, so
   they cannot drift. Undo and redo keep document states. Typing in the JSON view re-parses; while
   the text does not parse, the graph keeps the last good state and the error shows at its line.
+  A source offers its edits through the adapter's optional `editor` capability (new step by kind,
+  add, remove, move, rename, set a step field, connect a route slot, set a flow field,
+  duplicate, plus the inspector's fields and the route slots of each kind), so the UI never
+  knows a source's file format.
 - **`FlowGraph`** holds steps (action, branch, parallel, join, call, loop, wait, gate, outcome),
   routes (next, outcome routes, cases and else, forks, loop body, gate answers, timeouts), flow
   parameters with defaults (steps refer to them as `{"$param": name}`), flow limits, triggers,
@@ -134,6 +138,9 @@ confirmed on 2026-12-20 (facts from #947, and rulings for #962 and #963):
 When #962 W0 lands, the app reads `crates/tamma-workflows/flows/flow-catalog.v1.json` and the
 format-2 schema from the configured checkout (no copy to drift; CI there fails a stale one), and
 the stubs remain only as test fixtures. The app shows a banner while a source runs on a stub.
+The app's CSP forbids compiling code at run time, and its validators are compiled ahead of time
+(`pnpm gen:validators`): a schema read from the checkout then has to be checked by the Rust host,
+or compiled when the app is built against the checkout's pinned contract.
 
 **#947's format (final at `319d1d797`, not merged yet; the copies here are test fixtures pinned to that commit, and the app reads the checkout's own files):** `version` is strict `major.minor.patch`; `requires` is
 `{"engine": ">=N"}` exactly (no spaces, no leading zeros) and Desktop runs engine 1; a file's id and

@@ -2,6 +2,7 @@ import { actionOf, reachable } from "./graph.ts";
 import { joinPointer } from "./locate.ts";
 import type { ActionCatalog, Floor, FlowGraph, FlowNode, Issue } from "./model.ts";
 import { checkSchema } from "./schema.ts";
+import { TYPE_SCHEMAS } from "./type-schemas.ts";
 
 const isRef = (v: unknown): v is { $param: string } =>
   typeof v === "object" &&
@@ -214,15 +215,6 @@ export function checkFloors(g: FlowGraph, catalog: ActionCatalog): Issue[] {
   return issues;
 }
 
-const TYPE_SCHEMA: Record<string, object> = {
-  string: { type: "string" },
-  integer: { type: "integer" },
-  number: { type: "number" },
-  boolean: { type: "boolean" },
-  array: { type: "array" },
-  object: { type: "object" },
-};
-
 /**
  * Each flow parameter's default has its declared type, and each reachable action step's
  * parameters are what its action takes. A run-time parameter's value is not known here, so it is
@@ -231,7 +223,7 @@ const TYPE_SCHEMA: Record<string, object> = {
 export function checkParams(g: FlowGraph, catalog: ActionCatalog): Issue[] {
   const issues: Issue[] = [];
   for (const [name, p] of Object.entries(g.params)) {
-    const schema = p.type ? TYPE_SCHEMA[p.type] : undefined;
+    const schema = p.type ? TYPE_SCHEMAS[p.type] : undefined;
     if (!schema || p.default === undefined) continue;
     const at = joinPointer(p.pointer ?? joinPointer("/params", name), "default");
     for (const issue of checkSchema(schema, p.default, at, "bad-params")) {

@@ -8,6 +8,8 @@
  * document after every edit.
  */
 
+import type { SourceEditor } from "./editor.ts";
+
 /** Which repository a flow comes from. */
 export type SourceId = "desktop" | "lite" | "brain";
 
@@ -278,4 +280,6 @@ export interface SourceAdapter<Doc = unknown> {
     after: Doc,
     catalog: ActionCatalog,
   ): { bump: "none" | "patch" | "minor" | "major"; reasons: string[] };
+  /** Structured edits, for the graph view and the inspector; a source without it is read-only. */
+  editor?: SourceEditor<Doc>;
 }
