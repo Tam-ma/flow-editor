@@ -131,7 +131,7 @@ describe("the in-memory host", () => {
     const b = from("project.b", "2.0.0");
     await h.writeFlow("desktop", b, "project.b", "2.0.0", '{\n  "a": 1\n}\n', "replace");
     expect(await h.readFlow("desktop", "project.b", "2.0.0")).toBe('{\n  "a": 1\n}\n');
-    const path = await h.writeFlow(
+    const { path, file } = await h.writeFlow(
       "desktop",
       from("project.n", "1.0.0"),
       "project.n",
@@ -140,6 +140,7 @@ describe("the in-memory host", () => {
       "create",
     );
     expect(path).toBe(`${FLOWS}/project.n/1.0.0.json`);
+    expect(file).toBe("crates/tamma-workflows/flows/project.n/1.0.0.json");
     expect(h.files.get(path)).toBe("{\n}\n");
   });
 

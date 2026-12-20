@@ -306,29 +306,38 @@ function StepFieldEditor(
             value={typeof value === "boolean" ? String(value) : ""}
             onChange={(e) => set(e.target.value === "" ? undefined : e.target.value === "true")}
           >
-            {field.required ? null : <option value="">(not set)</option>}
+            {field.required && typeof value === "boolean" ? null : (
+              <option value="">{field.required ? "(missing)" : "(not set)"}</option>
+            )}
             <option value="true">yes</option>
             <option value="false">no</option>
           </select>
         </Field>
       );
-    case "enum":
+    case "enum": {
+      const now = str(value) ?? "";
       return (
         <Field id={fid} label={field.label} hint={field.hint}>
           <select
             id={fid}
-            value={str(value) ?? ""}
+            value={now}
             onChange={(e) => set(e.target.value === "" ? undefined : e.target.value)}
           >
-            {field.required ? null : <option value="">(not set)</option>}
+            {field.required && now !== "" ? null : (
+              <option value="">{field.required ? "(missing)" : "(not set)"}</option>
+            )}
             {c.options.map((o) => (
               <option key={o} value={o}>
                 {o}
               </option>
             ))}
+            {now === "" || c.options.includes(now) ? null : (
+              <option value={now}>{now} (not one of these)</option>
+            )}
           </select>
         </Field>
       );
+    }
     case "target":
       return (
         <Field id={fid} label={field.label} hint={field.hint}>
@@ -516,6 +525,12 @@ function StepFieldEditor(
             onChange={(e) => {
               const next = actionOf(catalog, e.target.value);
               if (!next) return;
+              // A source whose steps have no parameters by the catalog keeps the id alone.
+              const kind = props.graph?.nodes.find((n) => n.id === id)?.kind ?? "action";
+              if (!props.editor.stepFields(kind).some((f) => f.control.type === "params")) {
+                set(next.id);
+                return;
+              }
               const old = obj(step.params) ?? {};
               const takes = inputFields(next.inputs).properties;
               const params = { ...defaultParams(next) };
@@ -524,7 +539,7 @@ function StepFieldEditor(
               }
               store.edit((d, ed) =>
                 ed.setStepField(
-                  ed.setStepField(d, id, ["action"], next.id),
+                  ed.setStepField(d, id, field.path, next.id),
                   id,
                   ["params"],
                   params,

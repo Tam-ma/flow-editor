@@ -156,7 +156,7 @@ describe("edits made while the host is asked", () => {
 describe("questions that come together", () => {
   it("are asked one after another, and each is answered", async () => {
     const host = await start(seeded({ published: null }));
-    const releases = [];
+    const releases: (() => void)[] = [];
     for (const id of ["sample.one", "sample.common"]) {
       await open(id);
       setTitle(`Changed ${id}`);

@@ -323,7 +323,7 @@ describe("validation", () => {
         const { graph } = validateText(adapter, broken, ctx);
         const issues = adapter.validateWhole!(broken, ctx);
         expect(issues.map(key)).toEqual(all.map(key));
-        const found = issues.find((i) => i.code === "unknown-target")!;
+        const found = issues.find((i) => i.message.includes("nowhere"))!;
         expect(found.pointer).toBe("/workflows/1/stages/0");
         expect(found.line).toBeGreaterThan(1);
         expect(issueNodeId(found, graph)).toBe(which === 1 ? "draw" : undefined);

@@ -64,6 +64,7 @@ describe("a published version", () => {
   it("is above a version that is published but not in the checkout", async () => {
     const host = seeded({
       published: [`${LOCAL}/1.0.0.json`, `${LOCAL}/1.0.1.json`],
+      publishedTexts: { [`${LOCAL}/1.0.1.json`]: flow("sample.one", "1.0.1") },
     });
     await start(host);
     await open("sample.one");

@@ -14,15 +14,36 @@ export function VersionNotes(props: {
   ahead: string[];
   /** The least its changes need, when its version is less. */
   raise: { raised: string[]; reasons: string[] } | null;
+  /** Its changes are not saved. */
+  dirty: boolean;
+  /** The file here has another text than the published one. */
+  differs: boolean;
+  /** It has no file yet, and its version was taken meanwhile: published, or written here. */
+  taken: "published" | "here" | null;
   onNewVersion: () => void;
   onOpen: (version: string) => void;
   onRaise: () => void;
 }) {
-  const { id, version, state, raise, ahead } = props;
+  const { id, version, state, raise, taken } = props;
+  const ahead = props.ahead.filter((v) => !(taken && v === version));
+  const carry = props.dirty || props.differs;
   const reasons = raise?.reasons ?? [];
   const more = reasons.length > 2 ? `, and ${reasons.length - 2} more` : "";
   return (
     <>
+      {taken ? (
+        <div className="banner warn" role="note" data-testid="taken-note">
+          <span>
+            <strong>
+              {id} {version} is {taken === "published" ? "published" : "in this checkout"} now,
+            </strong>{" "}
+            with other content. Yours is not saved: give it a version of its own.
+          </span>
+          <button type="button" onClick={props.onNewVersion} data-testid="new-version">
+            New version
+          </button>
+        </div>
+      ) : null}
       {state.published ? (
         <div className="banner info" role="note" data-testid="published-note">
           <span>
@@ -30,11 +51,21 @@ export function VersionNotes(props: {
               {id} {version} is published
             </strong>{" "}
             and never changes.
-            {state.draft
-              ? ` ${state.draft} is not published yet: change that one.`
-              : " To change it, make a new version."}
+            {props.differs && !props.dirty ? (
+              <span data-testid="differs-note">
+                {" "}
+                This checkout's file is not the published one: make a new version to keep what is
+                here.
+              </span>
+            ) : carry ? (
+              " Your changes are not saved: make a new version with them."
+            ) : state.draft ? (
+              ` ${state.draft} is not published yet: change that one.`
+            ) : (
+              " To change it, make a new version."
+            )}
           </span>
-          {state.draft ? (
+          {state.draft && !carry ? (
             <button type="button" onClick={() => props.onOpen(state.draft!)}>
               Open {state.draft}
             </button>

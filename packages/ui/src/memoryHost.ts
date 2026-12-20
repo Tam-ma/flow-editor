@@ -1,4 +1,5 @@
 import type { ContractFile, SourceId } from "@flow-editor/core";
+import { parseLiteVersion } from "@flow-editor/source-lite";
 import {
   type CheckoutOf,
   compareSemver,
@@ -8,8 +9,10 @@ import {
   HostError,
   type ImportedFile,
   type Listing,
+  type OpenedFile,
   type Panels,
   type Settings,
+  settingsOf,
   type WriteMode,
 } from "./host.ts";
 import { SOURCES } from "./sources.ts";
@@ -74,6 +77,7 @@ export type MemoryOp =
   | "listFlows"
   | "flowPath"
   | "readFlow"
+  | "readPublished"
   | "writeFlow"
   | "pickFolder"
   | "importFile"
@@ -85,6 +89,8 @@ export interface MemoryHostSeed {
   files?: Record<string, string>;
   /** The paths on origin/main; none by default. Null: that is unknown. */
   published?: readonly string[] | null;
+  /** Their text there, by path: the file's own when not given. */
+  publishedTexts?: Record<string, string>;
 }
 
 /**
@@ -98,6 +104,10 @@ export class MemoryHost implements Host {
   readonly files = new Map<string, string>();
   /** The files on origin/main, by path; null when nobody can say what is published. */
   published: Set<string> | null;
+  /** The text of each, when it is another than the file has when the test starts. */
+  readonly publishedTexts = new Map<string, string>();
+  /** The commit origin/main is at. */
+  revision = "0123456789".repeat(4);
   /** Files that are there but cannot be read: path to the reason. */
   readonly unreadable = new Map<string, string>();
   private settings: Settings;
@@ -113,9 +123,13 @@ export class MemoryHost implements Host {
   private readonly holds = new Map<MemoryOp, Promise<void>[]>();
 
   constructor(seed: MemoryHostSeed = {}) {
-    this.settings = structuredClone(seed.settings ?? { checkouts: {} });
+    this.settings = settingsOf(structuredClone(seed.settings));
     for (const [p, t] of Object.entries(seed.files ?? {})) this.files.set(p, t);
     this.published = seed.published === null ? null : new Set(seed.published ?? []);
+    for (const p of seed.published ?? []) {
+      const text = seed.publishedTexts?.[p] ?? this.files.get(p);
+      if (text !== undefined) this.publishedTexts.set(p, text);
+    }
     this.adoptCheckouts();
   }
 
@@ -130,8 +144,8 @@ export class MemoryHost implements Host {
   }
 
   /**
-   * Runs an operation: counted, failed when asked, its answer computed when called and given
-   * once any hold on the call is released (as a slow disk would).
+   * Runs an operation: counted, failed when asked, its answer or refusal worked out when called
+   * and given once any hold on the call is released (as a slow disk would).
    */
   private async run<T>(op: MemoryOp, work: () => T): Promise<T> {
     this.calls.push(op);
@@ -141,13 +155,16 @@ export class MemoryHost implements Host {
     this.active[op] = (this.active[op] ?? 0) + 1;
     this.maxConcurrent[op] = Math.max(this.maxConcurrent[op] ?? 0, this.active[op] ?? 0);
     try {
-      if (failure) {
-        if (gate) await gate;
-        throw failure;
+      let answer: { value: T } | { error: unknown };
+      try {
+        if (failure) throw failure;
+        answer = { value: work() };
+      } catch (error) {
+        answer = { error };
       }
-      const answer = work();
       if (gate) await gate;
-      return answer;
+      if ("error" in answer) throw answer.error;
+      return answer.value;
     } finally {
       this.active[op] = (this.active[op] ?? 1) - 1;
     }
@@ -248,6 +265,7 @@ export class MemoryHost implements Host {
         const [id, name] = parts as [string, string];
         const version = this.versionOf(place, file, name);
         if (version === null || (place.kind === "flows" && !isFlowId(id))) continue;
+        if (!this.isVersion(place, version)) continue;
         out.push({ id, folder, version, file: file.slice(place.root.length + 1) });
       }
     });
@@ -257,16 +275,58 @@ export class MemoryHost implements Host {
     );
   }
 
+  /** Lite's old packs may have a pre-release. */
+  private isVersion(place: Place, version: string): boolean {
+    return place.kind === "old" && place.source === "lite"
+      ? parseLiteVersion(version) !== null
+      : isSemver(version);
+  }
+
   private versionOf(place: Place, path: string, name: string): string | null {
     if (!name.endsWith(".json")) return null;
     const stem = name.slice(0, -".json".length);
     if (place.kind === "flows") return isSemver(stem) ? stem : null;
     if (place.source !== "lite") return skipped(name) ? null : stem;
     if (stem !== "pack") return stem.startsWith("pack-") ? stem.slice("pack-".length) : null;
+    const text = this.files.get(path) ?? this.publishedTexts.get(path) ?? "";
     try {
-      return (JSON.parse(this.files.get(path) ?? "") as { version?: string }).version ?? null;
+      return (JSON.parse(text) as { version?: string }).version ?? null;
     } catch {
       return null;
+    }
+  }
+
+  /** The flow version a path is, in the place's folders. */
+  private inPlace(
+    place: Place,
+    path: string,
+  ): { id: string; folder: string | null; version: string } | null {
+    for (const f of place.folders) {
+      const dir = `${place.root}/${f.path}/`;
+      const [id, name, ...more] = path.startsWith(dir) ? path.slice(dir.length).split("/") : [];
+      if (!id || !name || more.length) continue;
+      const version = this.versionOf(place, path, name);
+      if (version !== null && this.isVersion(place, version)) {
+        return { id, folder: f.name, version };
+      }
+    }
+    return null;
+  }
+
+  /** Refuses when `opened` is in another checkout now, or another file of it. */
+  private stillHas(place: Place, opened: OpenedFile, folder?: string): void {
+    if (place.root !== opened.checkout) {
+      throw new HostError(
+        "checkout-changed",
+        `the flows are now in ${place.root}, and this was opened from ${opened.checkout}`,
+      );
+    }
+    const now = this.file(place, opened.id, opened.version, folder);
+    if (now !== opened.file) {
+      throw new HostError(
+        "checkout-changed",
+        `${opened.id} ${opened.version} is now ${now}, and this was opened as ${opened.file}`,
+      );
     }
   }
 
@@ -275,7 +335,7 @@ export class MemoryHost implements Host {
     if (!(place.kind === "flows" ? isFlowId(id) : plainSegment(id))) {
       throw new HostError("invalid", `"${id}" is not a flow id`);
     }
-    if (!isSemver(version)) {
+    if (!this.isVersion(place, version)) {
       throw new HostError("invalid", `"${version}" is not a version (major.minor.patch)`);
     }
     const has = (f: { path: string }) =>
@@ -392,15 +452,18 @@ export class MemoryHost implements Host {
         }
         entry.versions.push(this.versionFile(place, f.version, f.file));
       }
-      for (const e of flows) {
-        const dir = e.versions[0]!.path.slice(0, -e.versions[0]!.path.split("/").at(-1)!.length);
-        for (const p of this.published ?? []) {
-          if (!p.startsWith(dir) || e.versions.some((v) => v.path === p)) continue;
-          const version = p.slice(dir.length).replace(/^pack-|\.json$/g, "");
-          if (isSemver(version)) e.ahead.push(version);
+      for (const path of this.published ?? []) {
+        const at = this.inPlace(place, path);
+        if (!at) continue;
+        let entry = flows.find((e) => e.id === at.id);
+        if (!entry) {
+          entry = { id: at.id, folder: at.folder, versions: [], ahead: [] };
+          flows.push(entry);
         }
-        e.ahead.sort(compareSemver);
+        if (!entry.versions.some((v) => v.version === at.version)) entry.ahead.push(at.version);
       }
+      for (const e of flows) e.ahead.sort(compareSemver);
+      flows.sort((a, b) => a.id.localeCompare(b.id));
       return {
         place: {
           checkout: place.root,
@@ -411,6 +474,7 @@ export class MemoryHost implements Host {
         published: {
           known: this.published !== null,
           why: this.published === null ? "git cannot read origin/main of this checkout" : null,
+          revision: this.published === null ? null : this.revision,
         },
         flows,
         problems,
@@ -430,9 +494,10 @@ export class MemoryHost implements Host {
     });
   }
 
-  readFlow(source: SourceId, id: string, version: string): Promise<string> {
+  readFlow(source: SourceId, id: string, version: string, file?: string): Promise<string> {
     return this.run("readFlow", () => {
       const place = this.place(source);
+      if (file !== undefined) this.stillHas(place, { checkout: place.root, id, version, file });
       const path = `${place.root}/${this.file(place, id, version)}`;
       const text = this.files.get(path);
       if (text === undefined) throw new HostError("missing", `${path} is missing`);
@@ -440,25 +505,35 @@ export class MemoryHost implements Host {
     });
   }
 
+  readPublished(source: SourceId, id: string, version: string, revision: string): Promise<string> {
+    return this.run("readPublished", () => {
+      if (revision !== this.revision) throw new HostError("invalid", `no commit ${revision}`);
+      const place = this.place(source);
+      for (const path of this.published ?? []) {
+        const at = this.inPlace(place, path);
+        if (at?.id !== id || at.version !== version) continue;
+        const text = this.publishedTexts.get(path) ?? this.files.get(path);
+        if (text !== undefined) return text;
+      }
+      throw new HostError("missing", `${id} ${version} is not published`);
+    });
+  }
+
   writeFlow(
     source: SourceId,
-    checkout: string,
+    opened: OpenedFile,
     id: string,
     version: string,
     text: string,
     mode: WriteMode,
     folder?: string,
-  ): Promise<string> {
+  ): Promise<FlowVersionFile> {
     return this.run("writeFlow", () => {
       const place = this.place(source);
-      if (place.root !== checkout) {
-        throw new HostError(
-          "checkout-changed",
-          `the flows are now in ${place.root}, and this was opened from ${checkout}`,
-        );
-      }
-      const path = `${place.root}/${this.file(place, id, version, folder)}`;
-      if (this.published?.has(path)) {
+      this.stillHas(place, opened, folder);
+      const file = this.versionFile(place, version, this.file(place, id, version, folder));
+      const { path } = file;
+      if (file.published) {
         throw new HostError(
           "published",
           `${id} ${version} is published: it never changes. Make a new version`,
@@ -474,7 +549,7 @@ export class MemoryHost implements Host {
         throw new HostError("exists", `${path} already exists`);
       }
       this.files.set(path, text);
-      return path;
+      return file;
     });
   }
 

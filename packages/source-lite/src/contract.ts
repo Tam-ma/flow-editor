@@ -183,7 +183,7 @@ export function stageFloors(floors: readonly Floor[], kind: string): Floor[] {
 
 /**
  * The Lite catalog as the editor's action catalog. Each stage kind is an action with that kind's
- * outcomes, at level 0 (Lite has no decide matrix); it mutates unless it is a fan-out (every
+ * outcomes, and no level (Lite has no decide matrix); it mutates unless it is a fan-out (every
  * other kind runs a model turn, which the catalog marks mutating). The compiler bounds become
  * floors, the limits' bounds flow floors. The engine table is kept, plus `kind:action`: every
  * Lite stage is an action step. What a workflow declares it needs (`requires`) is checked by the
@@ -205,7 +205,6 @@ export function liteCatalog(contract: LiteContract = pinnedContract): LiteAction
     actions: (c.stage_kinds ?? []).map((k) => ({
       id: k.id,
       title: k.title,
-      level: 0,
       mutating: k.id !== "fanout",
       inputs: { type: "object" },
       outcomes: k.outcomes.map((o) => o.outcome),
@@ -234,7 +233,6 @@ export function liteCatalog(contract: LiteContract = pinnedContract): LiteAction
       calls: (c.actions ?? []).map((a) => ({
         id: a.id,
         title: a.title,
-        level: 0,
         mutating: a.mutating,
         inputs: a.inputs,
         outcomes: [],

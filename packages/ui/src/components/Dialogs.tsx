@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { trapTab } from "../focus.ts";
 
 export interface Choice {
   label: string;
@@ -10,6 +11,8 @@ export interface Choice {
 }
 
 export interface Question {
+  /** Tells it from the ones asked before and after it. */
+  id: number;
   title: string;
   body: string;
   /** Left to right; Escape takes none of them. */
@@ -29,6 +32,7 @@ export function QuestionDialog(props: { question: Question }) {
         aria-labelledby="q-title"
         aria-describedby="q-body"
         onKeyDown={(e) => {
+          trapTab(e);
           if (e.key !== "Escape") return;
           e.preventDefault();
           q.answer(null);
@@ -64,6 +68,8 @@ export function DuplicateDialog(props: {
   hint: string;
   /** The folders a new flow may go in, and the one its original is in. */
   folders?: { names: string[]; current: string | null };
+  /** Something else is asked first. */
+  inert?: boolean;
   onCancel: () => void;
   onDuplicate: (id: string, folder: string | undefined) => Promise<string | null>;
 }) {
@@ -72,13 +78,16 @@ export function DuplicateDialog(props: {
   const [folder, setFolder] = useState(props.folders?.current ?? names[0]);
   const [error, setError] = useState<string | null>(null);
   return (
-    <div className="dialog-backdrop">
+    <div className="dialog-backdrop" inert={props.inert}>
       <form
         className="dialog"
         role="dialog"
         aria-modal="true"
         aria-labelledby="dup-title"
-        onKeyDown={(e) => e.key === "Escape" && props.onCancel()}
+        onKeyDown={(e) => {
+          trapTab(e);
+          if (e.key === "Escape") props.onCancel();
+        }}
         onSubmit={async (e) => {
           e.preventDefault();
           const next = id.trim();

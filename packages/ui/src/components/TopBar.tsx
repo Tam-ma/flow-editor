@@ -6,10 +6,20 @@ import type { EditorStore } from "../store.ts";
 import { useEditorState } from "../useStore.ts";
 import { KIND_INFO } from "./kinds.tsx";
 
+/** A version of the open flow that can be opened. */
+export interface VersionChoice {
+  /** Names it in the list: its version, or its path when another file has the same one. */
+  value: string;
+  version: string;
+  /** It is open, with changes that are not saved. */
+  unsaved: boolean;
+}
+
 export function TopBar(props: {
   // biome-ignore lint/suspicious/noExplicitAny: any source's document
   store: EditorStore<any> | null;
-  versions: string[];
+  versions: VersionChoice[];
+  /** The `value` of the one that is open. */
   version: string | null;
   /** The file the flow is in, when it holds several. */
   file?: { word: string; id: string };
@@ -131,7 +141,8 @@ function PanelButton(props: {
 function FlowTitle(props: {
   // biome-ignore lint/suspicious/noExplicitAny: any source's document
   store: EditorStore<any>;
-  versions: string[];
+  versions: VersionChoice[];
+  /** The `value` of the one that is open. */
   version: string | null;
   file?: { word: string; id: string };
   published?: boolean | null;
@@ -163,21 +174,23 @@ function FlowTitle(props: {
         {props.versions.length > 1 ? (
           <select
             aria-label="Open another version"
-            title="Open another version"
+            title="Open another version (• has changes that are not saved)"
             className="version-select mono"
             value={props.version ?? ""}
             onChange={(e) => props.onVersion(e.target.value)}
             data-testid="version-select"
           >
             {props.versions.map((v) => (
-              <option key={v} value={v}>
-                {v === props.version ? `${props.file?.word ?? "file"} ${v}` : `open ${v}`}
+              <option key={v.value} value={v.value}>
+                {v.value === props.version
+                  ? `${props.file?.word ?? "file"} ${v.version}`
+                  : `open ${v.version}${v.unsaved ? " •" : ""}`}
               </option>
             ))}
           </select>
         ) : props.file ? (
           <span className="mono" title={`${props.file.word} ${props.file.id}`}>
-            {props.file.word} {props.version}
+            {props.file.word} {props.versions[0]?.version}
           </span>
         ) : null}
       </div>

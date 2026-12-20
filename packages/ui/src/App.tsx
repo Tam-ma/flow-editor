@@ -5,6 +5,7 @@ import {
   type SourceId,
   supportedKinds,
 } from "@flow-editor/core";
+import type { PackHistory } from "@flow-editor/source-lite";
 import { ReactFlowProvider } from "@xyflow/react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
@@ -15,15 +16,18 @@ import {
 } from "./components/Dialogs.tsx";
 import { GraphView, ZoomControls } from "./components/GraphView.tsx";
 import { Inspector } from "./components/Inspector.tsx";
-import { IssuesPanel } from "./components/IssuesPanel.tsx";
+import { IssuesPanel, partOf } from "./components/IssuesPanel.tsx";
 import { JsonView } from "./components/JsonView.tsx";
-import { type FlowListItem, Sidebar } from "./components/Sidebar.tsx";
-import { AddStepMenu, TopBar } from "./components/TopBar.tsx";
+import { type FlowListItem, type PartAt, Sidebar } from "./components/Sidebar.tsx";
+import { AddStepMenu, TopBar, type VersionChoice } from "./components/TopBar.tsx";
 import { VersionNotes } from "./components/VersionNotes.tsx";
+import { useFocusBack } from "./focus.ts";
 import type { View } from "./geometry.ts";
 import {
   type CheckoutOf,
+  compareSemver,
   type FlowEntry,
+  type FlowVersionFile,
   failure,
   type Host,
   HostError,
@@ -55,6 +59,8 @@ interface Session {
   flowId: string;
   version: string;
   path: string;
+  /** The same from the checkout's root: the only file a save of this version may replace. */
+  file: string;
   /** Which flow of the file is shown, by its place, when the file holds several. */
   part: number;
   /** The folder of `flows.json` a new flow goes in, when the person chose one. */
@@ -65,7 +71,24 @@ interface Session {
   store: EditorStore<any>;
   /** The saves of this flow, one after another. */
   saving: Promise<void>;
+  /** The version being written, until the host has answered. */
+  writing?: { id: string; version: string };
+  /** When it was last shown, as a count: of two drafts of a flow, the later one opens first. */
+  seen: number;
+  /** The published version it is has another text than the file. */
+  differs?: boolean;
+  /** The file's other versions, for a source whose files hold several flows. */
+  others?: Others;
 }
+
+/** The versions of a flow in the checkout and on its origin/main, as documents. */
+interface Others {
+  published: unknown[];
+  /** Files that are not published. */
+  files: { path: string; doc: unknown }[];
+}
+
+const NO_HISTORY: PackHistory = { published: [], drafts: [] };
 
 interface Note {
   kind: "ok" | "warn" | "error";
@@ -169,9 +192,34 @@ function saveTarget(s: Session): { id: string; version: string; moved: boolean }
   return { ...to, moved: to.id !== s.flowId || to.version !== s.version };
 }
 
+/** A version's file, whether a listing or a session has it. */
+type VersionFile = Pick<FlowVersionFile, "version" | "path" | "file">;
+
+/** Why a file was not opened: what it was made from changed while the host was asked. */
+const CHANGED = "it changed meanwhile";
+
+/** Whether a session is, or is being saved as, a version of a flow. */
+const isFor = (s: Session, id: string, version: string): boolean =>
+  [s.writing, { id: s.flowId, version: s.version }].some(
+    (v) => v?.id === id && v.version === version,
+  );
+
 /** The flows of a session's file, as its text has them now. */
 const partsOf = (s: Session): FilePart[] =>
   sourceOf(s.source).parts?.(s.store.getState().doc) ?? [];
+
+/** Which flow of a file is meant, by its id; none when the file has no such flow. */
+function placeOf(parts: readonly FilePart[], part: PartAt): number {
+  return parts[part.at]?.id === part.id ? part.at : parts.findIndex((p) => p.id === part.id);
+}
+
+/** The same list as before while it holds the same things, so that it can be a dependency. */
+function useSame<T>(list: readonly T[]): readonly T[] {
+  const ref = useRef(list);
+  const same = ref.current.length === list.length && list.every((x, i) => x === ref.current[i]);
+  if (!same) ref.current = list;
+  return ref.current;
+}
 
 /** The versions an open flow's changes need, when it has smaller ones. */
 function raiseOf(
@@ -180,11 +228,12 @@ function raiseOf(
   source: SourceDef,
   catalog: ActionCatalog,
   above: readonly string[],
+  history: PackHistory,
 ): Raised | null {
   const before = store.shippedDoc;
   const changed = now.dirty && now.doc !== null && !now.stale && now.readOnly === null;
   if (!source.raise || !changed || before === null) return null;
-  return source.raise(now.doc, before, catalog, above);
+  return source.raise(now.doc, before, catalog, above, history);
 }
 
 /** A message from the host as a sentence. */
@@ -222,7 +271,9 @@ export function App(props: {
     : (catalog.engine?.current ?? 1);
   const [note, setNote] = useState<Note | null>(null);
   const [dupOpen, setDupOpen] = useState(false);
-  const [question, setQuestion] = useState<Question | null>(null);
+  /** What is asked, one after another: two saves may both have to ask. */
+  const [questions, setQuestions] = useState<Question[]>([]);
+  const question = questions[0] ?? null;
   /** The panels as chosen here; as the settings have them until then. */
   const [chosenPanels, setChosenPanels] = useState<Panels | null>(null);
   const panels = chosenPanels ?? settings?.panels ?? BOTH_OPEN;
@@ -248,7 +299,11 @@ export function App(props: {
   const knownFlows = useMemo(
     () =>
       source.callsFlows
-        ? new Map(entries.map((e) => [e.id, e.versions.map((v) => v.version)]))
+        ? new Map(
+            entries
+              .filter((e) => e.versions.length)
+              .map((e) => [e.id, e.versions.map((v) => v.version)]),
+          )
         : undefined,
     [entries, source],
   );
@@ -261,59 +316,125 @@ export function App(props: {
   const error = useCallback((text: string) => setNote({ kind: "error", text }), []);
 
   const asking = question !== null || dupOpen;
+  useFocusBack(asking, "main");
+  const askSeq = useRef(0);
   const ask = useCallback(
     (title: string, body: string, choices: Choice[]) =>
-      new Promise<string | null>((resolve) =>
-        setQuestion({
-          title,
-          body,
-          choices,
-          answer: (value) => {
-            setQuestion(null);
-            resolve(value);
-          },
-        }),
-      ),
+      new Promise<string | null>((resolve) => {
+        const id = ++askSeq.current;
+        const answer = (value: string | null) => {
+          setQuestions((qs) => qs.filter((q) => q.id !== id));
+          resolve(value);
+        };
+        setQuestions((qs) => [...qs, { id, title, body, choices, answer }]);
+      }),
     [],
   );
 
-  /**
-   * Tells a session what its version is measured from, and whether it can change at all. The
-   * published text is read once for each version: it never changes.
-   */
-  const shippedTexts = useRef(new Map<string, string>());
+  /** A published version's text: read once for each commit, for it never changes. */
+  const publishedTexts = useRef(new Map<string, string>());
+  const publishedText = useCallback(
+    async (source: SourceId, id: string, version: string, revision: string | null) => {
+      if (revision === null) throw new Error("nobody can say what is published");
+      const key = [source, id, version, revision].join(" ");
+      const known = publishedTexts.current.get(key);
+      if (known !== undefined) return known;
+      const at = epoch.current;
+      const text = await host.readPublished(source, id, version, revision);
+      if (at === epoch.current) publishedTexts.current.set(key, text);
+      return text;
+    },
+    [host],
+  );
+
+  /** Every version of a flow, for a source whose files hold several flows ({@link Others}). */
+  const readOthers = useCallback(
+    async (source: SourceId, listing: Listing, entry: FlowEntry | undefined): Promise<Others> => {
+      if (!sourceOf(source).parts || !entry) return { published: [], files: [] };
+      const { revision } = listing.published;
+      const shipped = [
+        ...entry.versions.filter((v) => v.published).map((v) => v.version),
+        ...entry.ahead,
+      ];
+      const published = await Promise.all(
+        shipped.map(async (v) => parsed(await publishedText(source, entry.id, v, revision))),
+      );
+      const files = await Promise.all(
+        entry.versions
+          .filter((v) => !v.published)
+          .map(async (v) => ({
+            path: v.path,
+            doc: parsed(await host.readFlow(source, entry.id, v.version, v.file)),
+          })),
+      );
+      return { published, files };
+    },
+    [host, publishedText],
+  );
+
+  /** The other versions of a session's file, the open ones as they are now. */
+  const historyOf = useCallback((s: Session, others = s.others, own = false): PackHistory => {
+    if (!others) return NO_HISTORY;
+    const opened = [...sessions.current.values()].filter(
+      (x) => x !== s && x.source === s.source && x.flowId === s.flowId,
+    );
+    return {
+      published: others.published,
+      drafts: [
+        ...others.files
+          .filter((f) => (own || f.path !== s.path) && !opened.some((x) => x.path === f.path))
+          .map((f) => f.doc),
+        ...opened.map((x) => x.store.getState().doc),
+      ],
+    };
+  }, []);
+
+  /** Tells a session what its version is measured from, and whether it can change at all. */
   const place = useCallback(
     async (s: Session) => {
       const { listing } = context.current;
       if (!listing || context.current.sourceId !== s.source) return;
       const at = epoch.current;
+      const live = () => at === epoch.current && context.current.listing === listing;
+      const { known, revision } = listing.published;
       const entry = listing.flows.find((e) => e.id === s.flowId);
-      const state = versionState(entry, s.version, listing.published.known);
+      const state = versionState(entry, s.version, known);
+      const isNew = s.store.getState().isNew;
       s.store.setReadOnly(
-        state.published && !s.store.getState().isNew
+        state.published && !isNew
           ? `${s.flowId} ${s.version} is published and never changes: make a new version`
           : null,
       );
-      const base = entry?.versions.find((v) => v.version === state.base);
-      if (!base) {
-        s.store.setShipped(undefined);
-        return;
-      }
-      let text = shippedTexts.current.get(base.path);
-      if (text === undefined) {
+      const read = async (version: string) => {
         try {
-          text = await host.readFlow(s.source, s.flowId, base.version);
+          return known
+            ? await publishedText(s.source, s.flowId, version, revision)
+            : await host.readFlow(s.source, s.flowId, version);
         } catch (e) {
-          if (at === epoch.current)
-            error(`Could not read ${s.flowId} ${base.version}: ${failure(e)}`);
-          return;
+          if (live()) error(`Could not read ${s.flowId} ${version}: ${failure(e)}`);
+          return undefined;
         }
-        if (at !== epoch.current) return;
-        if (base.published) shippedTexts.current.set(base.path, text);
+      };
+      if (state.base === undefined) s.store.setShipped(undefined);
+      else {
+        const text = await read(state.base);
+        if (!live()) return;
+        if (text !== undefined) s.store.setShipped(text);
       }
-      s.store.setShipped(text);
+      if (state.published && !isNew) {
+        const text = await read(s.version);
+        if (!live()) return;
+        s.differs = text !== undefined && !s.store.hasSaved(text);
+      } else s.differs = false;
+      try {
+        const others = await readOthers(s.source, listing, entry);
+        if (live()) s.others = others;
+      } catch (e) {
+        if (live()) error(`Could not read the other versions of ${s.flowId}: ${failure(e)}`);
+      }
+      if (live()) bump((n) => n + 1);
     },
-    [host, error],
+    [host, error, publishedText, readOthers],
   );
 
   const refresh = useCallback(async () => {
@@ -394,6 +515,7 @@ export function App(props: {
     if (listing) for (const s of mine()) void place(s);
   }, [listing, place]);
 
+  const seenSeq = useRef(0);
   /** What is kept of each source while another is shown. */
   const shown = useRef(new Map<SourceId, Shown>());
   const showSource = (id: SourceId) => {
@@ -412,10 +534,16 @@ export function App(props: {
     setNote(null);
   };
 
+  /** Opens a session: of the drafts of its flow, it is now the one seen last. */
+  const show = useCallback((s: Session) => {
+    s.seen = ++seenSeq.current;
+    setOpenPath(s.path);
+  }, []);
+
   /** Shows another flow of the open file. */
   const showPart = useCallback((s: Session, part: number) => {
     const { contract } = context.current;
-    if (part === s.part || !contract) return;
+    if (part < 0 || part === s.part || !contract) return;
     s.part = part;
     s.store.setContract(contract.adapter(part), contract.catalog);
     s.store.select(null);
@@ -437,24 +565,35 @@ export function App(props: {
     });
   }, []);
 
+  /** Opens a version in the checkout, at the flow of it that `part` names. */
   const openVersion = useCallback(
-    async (flowId: string, version: string, path: string, part = 0) => {
+    async (flowId: string, file: VersionFile, part?: PartAt) => {
       const from = context.current.checkout;
       if (locked.current || !from) return;
+      const { version, path } = file;
       const seq = ++openSeq.current;
       const at = epoch.current;
+      const def = sourceOf(sourceId);
+      /** The place of the flow asked for; the first one, saying so, when the version has none such. */
+      const placed = (parts: readonly FilePart[]) => {
+        const found = part ? placeOf(parts, part) : 0;
+        if (found >= 0) return found;
+        const text = `${flowId} ${version} has no ${def.words.part ?? "flow"} ${part?.id}`;
+        setNote({ kind: "warn", text });
+        return 0;
+      };
       const there = sessions.current.get(path);
       if (there) {
-        showPart(there, part);
-        setOpenPath(path);
+        if (part) showPart(there, placed(partsOf(there)));
+        show(there);
         return;
       }
       let text: string;
       try {
-        text = await host.readFlow(sourceId, flowId, version);
+        text = await host.readFlow(sourceId, flowId, version, file.file);
       } catch (e) {
         if (seq !== openSeq.current || at !== epoch.current) return;
-        if (e instanceof HostError && e.kind === "missing") {
+        if (e instanceof HostError && (e.kind === "missing" || e.kind === "checkout-changed")) {
           error(`${flowId} ${version} is no longer in the checkout`);
           setListTick((n) => n + 1);
         } else {
@@ -463,51 +602,54 @@ export function App(props: {
         return;
       }
       if (seq !== openSeq.current || at !== epoch.current) return;
-      if (!sessions.current.has(path)) {
-        const st = newStore(path, part);
+      let s = sessions.current.get(path);
+      if (!s) {
+        const index = placed(def.parts?.(parsed(text)) ?? []);
+        const st = newStore(path, index);
         if (!st) return;
         st.open({ path, text });
-        const s: Session = {
+        s = {
           source: sourceId,
           flowId,
           version,
           path,
-          part,
+          file: file.file,
+          part: index,
           checkout: from,
           store: st,
           saving: Promise.resolve(),
+          seen: 0,
         };
         sessions.current.set(path, s);
-        const at = part ? partsOf(s)[part] : undefined;
-        if (at) st.revealPointer(at.pointer);
+        const shownPart = index ? partsOf(s)[index] : undefined;
+        if (shownPart) st.revealPointer(shownPart.pointer);
         void place(s);
       }
-      setOpenPath(path);
+      show(s);
     },
-    [host, sourceId, newStore, showPart, place, error],
+    [host, sourceId, newStore, show, showPart, place, error],
   );
 
-  const openFlow = useCallback(
-    (flowId: string, part?: number) => {
-      const pending = [...sessions.current.values()].find(
-        (s) => s.source === sourceId && s.flowId === flowId && s.store.getState().isNew,
-      );
-      if (pending) {
-        openSeq.current++;
-        showPart(pending, part ?? pending.part);
-        setOpenPath(pending.path);
-        return;
-      }
-      const e = entries.find((x) => x.id === flowId);
-      const latest = e?.versions[e.versions.length - 1];
-      // A playbook of the version that is open, or else of the newest.
-      const now = openPath ? sessions.current.get(openPath) : undefined;
-      if (part !== undefined && now?.source === sourceId && now.flowId === flowId) {
-        showPart(now, part);
-      } else if (latest) void openVersion(flowId, latest.version, latest.path, part);
-    },
-    [entries, openVersion, openPath, showPart, sourceId],
-  );
+  /** The session a flow of the list stands for: the one shown, or else its unsaved one seen last. */
+  const sessionOf = (flowId: string): Session | undefined => {
+    const own = mine().filter((s) => s.flowId === flowId);
+    return (
+      own.find((s) => s.path === openPath) ??
+      own.filter((s) => s.store.getState().dirty).sort((a, b) => b.seen - a.seen)[0]
+    );
+  };
+
+  const openFlow = (flowId: string, part?: PartAt) => {
+    const s = sessionOf(flowId);
+    if (s) {
+      openSeq.current++;
+      if (part) showPart(s, placeOf(partsOf(s), part));
+      show(s);
+      return;
+    }
+    const latest = entries.find((x) => x.id === flowId)?.versions.at(-1);
+    if (latest) void openVersion(flowId, latest, part);
+  };
 
   // Rerender when any open flow changes (its unsaved dot, the Save button). A layout effect, so
   // no edit can land between drawing a flow just opened and listening to it.
@@ -520,33 +662,57 @@ export function App(props: {
     };
   });
 
-  /** The document as the next version of its flow, above every version there is or that is open. */
+  /**
+   * How a session's document becomes the next version of its flow, above every version there is or
+   * that is open. The host is asked first: the document is taken when the answer is used, with
+   * whatever was typed meanwhile.
+   */
   const nextVersionOf = useCallback(
-    async (s: Session, doc: unknown) => {
+    async (s: Session): Promise<(doc: unknown) => Raised> => {
       // Another source may be shown by now.
       const c = context.current;
-      const of = c.sourceId === s.source ? c : shown.current.get(s.source);
-      const def = sourceOf(s.source);
-      const { listing, contract } = of ?? {};
-      const entry = listing?.flows.find((e) => e.id === s.flowId);
-      if (!contract) throw new Error("the schema and catalog have not been read yet");
-      const isOpen = [...sessions.current.values()].filter(
-        (x) => x.source === s.source && x.flowId === s.flowId,
-      );
+      const { listing, contract } =
+        (c.sourceId === s.source ? c : shown.current.get(s.source)) ?? {};
+      if (!contract || !listing) throw new Error("the schema and catalog have not been read yet");
+      const entry = listing.flows.find((e) => e.id === s.flowId);
       const there = entry?.versions ?? [];
+      const ahead = entry?.ahead ?? [];
       // Its changes are measured from the newest published version, or else the newest there is.
-      const from =
-        newest(there.filter((v) => v.published).map((v) => v.version)) ??
-        newest(there.map((v) => v.version));
-      const last = from === undefined ? doc : parsed(await host.readFlow(s.source, s.flowId, from));
-      const taken = [
-        ...there.map((v) => v.version),
-        ...(entry?.ahead ?? []),
-        ...isOpen.map((x) => x.version),
-      ];
-      return asNewVersion(def, doc, last, contract.catalog, taken);
+      const shipped = newest([...there.filter((v) => v.published).map((v) => v.version), ...ahead]);
+      const from = shipped ?? newest(there.map((v) => v.version));
+      let last: unknown;
+      if (from !== undefined) {
+        last = parsed(
+          shipped === undefined
+            ? await host.readFlow(s.source, s.flowId, from)
+            : await publishedText(s.source, s.flowId, from, listing.published.revision),
+        );
+        if (last === undefined) throw new Error(`${s.flowId} ${from} is not JSON`);
+      }
+      const others = await readOthers(s.source, listing, entry);
+      return (doc) => {
+        const opened = [...sessions.current.values()].filter((x) => x.source === s.source);
+        const taken = [
+          ...there.map((v) => v.version),
+          ...ahead,
+          ...opened
+            .flatMap((x) => [{ id: x.flowId, version: x.version }, saveTarget(x), x.writing])
+            // What its own text says is no version of its own yet.
+            .filter((v) => v && v.id === s.flowId)
+            .map((v) => v!.version),
+        ];
+        const def = sourceOf(s.source);
+        return asNewVersion(
+          def,
+          doc,
+          last ?? doc,
+          contract.catalog,
+          taken,
+          historyOf(s, others, true),
+        );
+      };
     },
-    [host],
+    [host, publishedText, readOthers, historyOf],
   );
 
   /**
@@ -570,17 +736,44 @@ export function App(props: {
       const { id, version } = headOf(def, point.text);
       const to = { id: id ?? s.flowId, version: version ?? s.version };
       const moved = to.id !== s.flowId || to.version !== s.version;
-      const write = (mode: WriteMode) =>
-        host.writeFlow(s.source, s.checkout, to.id, to.version, point.bytes, mode, s.folder);
-      let written: string;
+      const isOpen = [...sessions.current.values()].some(
+        (x) => x !== s && x.source === s.source && isFor(x, to.id, to.version),
+      );
+      if (moved && isOpen) {
+        error(`Not saved: ${to.id} ${to.version} is open too. Give this one another version`);
+        return;
+      }
+      const opened = { checkout: s.checkout, id: s.flowId, version: s.version, file: s.file };
+      const write = async (mode: WriteMode) => {
+        s.writing = to;
+        try {
+          return await host.writeFlow(
+            s.source,
+            opened,
+            to.id,
+            to.version,
+            point.bytes,
+            mode,
+            s.folder,
+          );
+        } finally {
+          delete s.writing;
+        }
+      };
+      let written: FlowVersionFile;
       try {
         written = await write(moved || state.isNew ? "create" : "replace");
       } catch (e) {
         if (at !== epoch.current) return;
-        if (!(e instanceof HostError) || e.kind !== "published-unknown") {
-          error(`Not saved: ${failure(e)}`);
-          // The list is from before it was published.
-          if (e instanceof HostError && e.kind === "published") setListTick((n) => n + 1);
+        const kind = e instanceof HostError ? e.kind : "io";
+        // The list is from before this: before it was published, or git stopped answering.
+        if (kind !== "io") setListTick((n) => n + 1);
+        if (!(e instanceof HostError) || kind !== "published-unknown") {
+          const keep =
+            kind === "checkout-changed"
+              ? ". Your changes are still here: export them, and open the flow again"
+              : "";
+          error(`Not saved: ${failure(e)}${keep}`);
           return;
         }
         const answer = await ask(
@@ -595,8 +788,12 @@ export function App(props: {
         if (at !== epoch.current) return;
         if (answer === "new") {
           try {
-            const next = await nextVersionOf(s, s.store.getState().doc);
-            if (!s.store.edit(() => next.doc)) return;
+            const raised = await nextVersionOf(s);
+            if (at !== epoch.current) return;
+            if (!s.store.edit((doc) => raised(doc).doc)) {
+              error(`Not saved: ${s.store.getState().error}`);
+              return;
+            }
           } catch (why) {
             error(`Not saved: ${failure(why)}`);
             return;
@@ -613,17 +810,18 @@ export function App(props: {
       }
       if (at !== epoch.current) return;
       const before = { id: s.flowId, version: s.version, path: s.path };
-      s.store.markSaved(point, written);
-      if (moved || written !== s.path) {
+      s.store.markSaved(point, written.path);
+      if (moved || written.path !== s.path) {
         sessions.current.delete(s.path);
         s.flowId = to.id;
         s.version = to.version;
-        s.path = written;
-        sessions.current.set(written, s);
-        s.store.setFile(layoutPath(written));
-        setOpenPath((p) => (p === before.path ? written : p));
+        s.path = written.path;
+        s.file = written.file;
+        sessions.current.set(written.path, s);
+        s.store.setFile(layoutPath(written.path));
+        setOpenPath((p) => (p === before.path ? written.path : p));
         const kept = shown.current.get(s.source);
-        if (kept?.openPath === before.path) kept.openPath = written;
+        if (kept?.openPath === before.path) kept.openPath = written.path;
       }
       const what =
         moved && !state.isNew
@@ -654,13 +852,20 @@ export function App(props: {
     async (
       text: string,
       label: string,
-      opts: { folder?: string; part?: number } = {},
+      opts: {
+        folder?: string;
+        part?: number;
+        /** Asked just before it opens: whether `text` is still what is meant. */
+        still?: () => boolean;
+      } = {},
     ): Promise<string | null> => {
       const { folder, part = 0 } = opts;
+      const { checkout, listing } = context.current;
+      const entries = listing?.flows ?? NO_FLOWS;
       const { id, version } = headOf(source, text);
       if (!id || !version || !checkout) return `${label}: the file has no id and version`;
       const isOpen = [...sessions.current.values()].some(
-        (s) => s.source === sourceId && s.flowId === id && s.version === version,
+        (s) => s.source === sourceId && isFor(s, id, version),
       );
       if (isOpen) {
         return `${id} ${version} is already open, not yet saved: save it first, or give this one another id or version`;
@@ -671,17 +876,18 @@ export function App(props: {
       const at = epoch.current;
       const busy = `${label}: the checkout is being changed, so nothing was opened`;
       if (locked.current) return busy;
-      let path: string;
+      let file: FlowVersionFile;
       try {
-        const file = await host.flowPath(sourceId, id, version, folder);
-        if (file.published) return `${id} ${version} is already published: give it another version`;
-        path = file.path;
+        file = await host.flowPath(sourceId, id, version, folder);
       } catch (e) {
         return `${label}: ${failure(e)}`;
       }
       if (locked.current || at !== epoch.current || context.current.sourceId !== sourceId) {
         return busy;
       }
+      if (opts.still?.() === false) return CHANGED;
+      if (file.published) return `${id} ${version} is already published: give it another version`;
+      const { path } = file;
       if (sessions.current.has(path)) return `${id} ${version} is already open`;
       const st = newStore(path, part);
       if (!st) return `${label}: the checkout's schema and catalog have not been read yet`;
@@ -691,38 +897,51 @@ export function App(props: {
         flowId: id,
         version,
         path,
+        file: file.file,
         part,
         ...(folder !== undefined ? { folder } : {}),
         checkout,
         store: st,
         saving: Promise.resolve(),
+        seen: 0,
       };
       sessions.current.set(path, s);
       void place(s);
       openSeq.current++;
-      setOpenPath(path);
+      show(s);
       setNote({ kind: "ok", text: `${label} ${id} ${version}: save to write it to the checkout` });
       return null;
     },
-    [checkout, entries, host, newStore, place, source, sourceId],
+    [host, newStore, place, show, source, sourceId],
   );
 
-  /** Opens the next version of the open flow, with the text it has now. */
+  /**
+   * Opens the next version of the open flow, with the text it has when it opens: an edit made
+   * while the host was asked goes along.
+   */
   const newVersion = useCallback(async () => {
     const s = open;
     if (!s) return;
-    const { doc, stale } = s.store.getState();
-    if (doc === null || stale) {
-      error("No new version: the JSON does not parse");
-      return;
-    }
+    const there = () => sessions.current.get(s.path) === s;
     try {
-      const next = await nextVersionOf(s, doc);
-      const text = s.store.serialize(next.doc);
-      const why = await addNew(text, "New version:", { part: s.part });
-      if (why) error(why);
-      // Its changes go on in the new version; the file keeps what it has.
-      else if (s.store.getState().dirty) sessions.current.delete(s.path);
+      while (there()) {
+        await s.saving;
+        const raised = await nextVersionOf(s);
+        const { doc, stale, text } = s.store.getState();
+        if (doc === null || stale) {
+          error("No new version: the JSON does not parse");
+          return;
+        }
+        const why = await addNew(s.store.serialize(raised(doc).doc), "New version:", {
+          part: s.part,
+          still: () => there() && !s.writing && s.store.getState().text === text,
+        });
+        if (why === CHANGED) continue;
+        if (why) error(why);
+        // Its changes go on in the new version; the file keeps what it has.
+        else if (s.store.getState().dirty) sessions.current.delete(s.path);
+        return;
+      }
     } catch (e) {
       error(`No new version: ${failure(e)}`);
     }
@@ -802,7 +1021,7 @@ export function App(props: {
       epoch.current++;
       openSeq.current++;
       for (const s of concerned) sessions.current.delete(s.path);
-      shippedTexts.current.clear();
+      publishedTexts.current.clear();
       if (what === "flows") shown.current.clear();
       else shown.current.delete(what);
       setOpenPath(null);
@@ -913,9 +1132,11 @@ export function App(props: {
   // Recomputed on every render: an open flow's unsaved state bumps a render.
   const flowItems: FlowListItem[] = (() => {
     const names = listing?.place.names ?? [];
-    const list: FlowListItem[] = entries.map((e) => {
+    // One that is only on origin/main has nothing here to open.
+    const here = entries.filter((e) => e.versions.length);
+    const list: FlowListItem[] = here.map((e) => {
       const own = mine().filter((s) => s.flowId === e.id);
-      const now = own.find((s) => s.path === openPath) ?? own.find((s) => s.store.getState().isNew);
+      const now = sessionOf(e.id);
       const latest = e.versions[e.versions.length - 1];
       return {
         id: e.id,
@@ -931,7 +1152,7 @@ export function App(props: {
       };
     });
     for (const s of mine()) {
-      if (s.store.getState().isNew && !list.some((x) => x.id === s.flowId)) {
+      if (s.store.getState().dirty && !list.some((x) => x.id === s.flowId)) {
         list.push({
           id: s.flowId,
           title: source.parts ? "" : (s.store.getState().graph?.title ?? ""),
@@ -963,13 +1184,50 @@ export function App(props: {
     [entry, version, listing],
   );
   const now = store?.getState() ?? null;
+  const history = open ? historyOf(open) : NO_HISTORY;
+  const published = useSame(history.published);
+  const drafts = useSame(history.drafts);
   const raise = useMemo(
-    () => (store && now && state ? raiseOf(store, now, source, catalog, state.above) : null),
-    [store, now, state, source, catalog],
+    () =>
+      store && now && state
+        ? raiseOf(store, now, source, catalog, state.above, { published, drafts })
+        : null,
+    [store, now, state, source, catalog, published, drafts],
   );
-  // A new version has no file yet, and is the last until it does.
-  const versions = entry?.versions.map((v) => v.version) ?? [];
-  if (version !== undefined && !versions.includes(version)) versions.push(version);
+  // Every version in the checkout, and every one that is open and has no file there.
+  const unsaved = open
+    ? mine().filter((s) => s.flowId === open.flowId && (s === open || s.store.getState().dirty))
+    : [];
+  const files = [...(entry?.versions ?? []), ...unsaved].filter(
+    (f, i, all) => all.findIndex((x) => x.path === f.path) === i,
+  );
+  files.sort((a, b) => compareSemver(a.version, b.version));
+  const choices = files.map(({ version, path }) => {
+    const twice = files.filter((x) => x.version === version).length > 1;
+    const choice: VersionChoice = {
+      value: twice ? path : version,
+      version,
+      unsaved: unsaved.some((s) => s.path === path && s.store.getState().dirty),
+    };
+    return { ...choice, path };
+  });
+  const openChoice = (value: string | undefined) => {
+    const path = choices.find((c) => c.value === value || c.version === value)?.path;
+    if (!open || path === undefined) return;
+    const part = partsOf(open)[open.part];
+    const at = part && { id: part.id, at: open.part };
+    const file =
+      entry?.versions.find((v) => v.path === path) ?? unsaved.find((s) => s.path === path);
+    if (file) void openVersion(open.flowId, file, at);
+  };
+  const isNew = now?.isNew ?? false;
+  const taken = !isNew
+    ? null
+    : state?.published
+      ? "published"
+      : entry?.versions.some((v) => v.version === version)
+        ? "here"
+        : null;
   const target = open ? saveTarget(open) : null;
   const saveLabel = !target?.moved
     ? "Save"
@@ -1012,18 +1270,15 @@ export function App(props: {
         store={store}
         hidden={!panels.sidebar}
       />
-      <div className="main" inert={!!switching || asking}>
+      <div className="main" id="main" tabIndex={-1} inert={!!switching || asking}>
         <TopBar
           store={store}
-          versions={versions}
-          version={open?.version ?? null}
+          versions={choices}
+          version={choices.find((c) => c.path === open?.path)?.value ?? null}
           file={source.parts && open ? { word: source.words.file, id: open.flowId } : undefined}
           published={open && !store?.getState().isNew ? state?.published : undefined}
           duplicates={source.words.part ?? source.words.file}
-          onVersion={(v) => {
-            const f = entry?.versions.find((x) => x.version === v);
-            if (f && open) void openVersion(open.flowId, f.version, f.path, open.part);
-          }}
+          onVersion={openChoice}
           onSave={() => void save()}
           saveLabel={saveLabel}
           onImport={() => void doImport()}
@@ -1066,15 +1321,15 @@ export function App(props: {
           <VersionNotes
             id={open.flowId}
             version={open.version}
-            state={store?.getState().isNew ? { ...state, published: false } : state}
+            state={isNew ? { ...state, published: false } : state}
+            dirty={now?.dirty ?? false}
+            differs={open.differs ?? false}
+            taken={taken}
             why={listing?.published.why ?? null}
             ahead={entry?.ahead ?? []}
             raise={raise}
             onNewVersion={() => void newVersion()}
-            onOpen={(v) => {
-              const f = entry?.versions.find((x) => x.version === v);
-              if (f) void openVersion(open.flowId, v, f.path, open.part);
-            }}
+            onOpen={openChoice}
             onRaise={() => {
               if (raise) open.store.edit(() => raise.doc);
             }}
@@ -1108,6 +1363,8 @@ export function App(props: {
               <Center
                 store={store}
                 part={open?.part ?? 0}
+                parts={parts}
+                onPart={(at) => open && showPart(open, at)}
                 tab={tab}
                 setTab={setTab}
                 kinds={kinds}
@@ -1152,6 +1409,7 @@ export function App(props: {
       </div>
       {dupOpen && store ? (
         <DuplicateDialog
+          inert={question !== null}
           what={source.words.part ?? source.words.file}
           currentId={part?.id ?? open?.flowId ?? ""}
           taken={takenIds}
@@ -1188,7 +1446,7 @@ export function App(props: {
           }}
         />
       ) : null}
-      {question ? <QuestionDialog question={question} /> : null}
+      {question ? <QuestionDialog key={question.id} question={question} /> : null}
     </div>
   );
 }
@@ -1198,6 +1456,9 @@ function Center(props: {
   store: EditorStore<any>;
   /** The flow of the file that is shown. */
   part: number;
+  /** The flows the file holds, when it holds several. */
+  parts: FilePart[];
+  onPart: (part: number) => void;
   tab: Tab;
   setTab: (t: Tab) => void;
   kinds: NodeKind[];
@@ -1267,7 +1528,10 @@ function Center(props: {
         issues={state.issues}
         graph={state.graph}
         stale={state.stale}
+        parts={props.parts}
         onPick={(issue) => {
+          const at = partOf(props.parts, issue);
+          if (at >= 0) props.onPart(at);
           store.revealIssue(issue);
           if (tab === "graph") setTab("split");
         }}
