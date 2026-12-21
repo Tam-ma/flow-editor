@@ -2995,6 +2995,11 @@ textarea.condition {
   color: var(--muted);
 }
 
+.run-raw summary:hover,
+.own-folders > summary:hover {
+  text-decoration: underline;
+}
+
 .run-raw .run-json {
   margin-top: 4px;
 }

@@ -1128,11 +1128,19 @@
   },
   "settings": {
     "text": 21,
-    "edge of a control": 4,
+    "edge of a control": 3,
     "value": 2,
     "pointer": 56,
     "picked under the pointer": 3,
     "focus": 4
+  },
+  "settings-own-folders": {
+    "text": 33,
+    "edge of a control": 5,
+    "value": 2,
+    "pointer": 59,
+    "picked under the pointer": 3,
+    "focus": 6
   },
   "folder-unreadable": {
     "text": 21,
@@ -1311,7 +1319,7 @@
   },
   "mode-focus": {
     "text": 21,
-    "edge of a control": 4,
+    "edge of a control": 3,
     "value": 2,
     "pointer": 56,
     "picked under the pointer": 3,
