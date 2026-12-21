@@ -83,6 +83,8 @@ const WIDE = [
   "tip-hover",
   "new-version",
   "run-graph",
+  // Windows measured fewer here: the inspector's fields wrap in its letters.
+  "fields-brain-json",
 ];
 
 test.describe("the same in wide letters, as another system may have", () => {
