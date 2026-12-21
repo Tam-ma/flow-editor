@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-publish-tell-merge"
+description = "Enables the publish_tell_merge command without any pre-configured scope."
+commands.allow = ["publish_tell_merge"]
+
+[[permission]]
+identifier = "deny-publish-tell-merge"
+description = "Denies the publish_tell_merge command without any pre-configured scope."
+commands.deny = ["publish_tell_merge"]

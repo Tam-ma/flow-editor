@@ -24,8 +24,9 @@ const REPORT: &str = "flow-deploy-report";
 const PULL: &str = "number url title state isDraft mergeStateStatus reviewDecision mergedAt \
     mergeCommit { oid } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }";
 
-/// One answer with all there is to show: the pull requests a version may be in, and the latest
-/// deploys to each environment. The pull request is that which put its file on `main`, or an open
+/// One answer with all there is to show: the pull requests a version may be in, the latest
+/// deploys to each environment, and `flows.json` of `main` as it is now, which says whether each
+/// product reads what is deployed to it. The pull request is that which put its file on `main`, or an open
 /// one with the file; its own branch says the rest.
 fn query() -> String {
     let mut environments = String::new();
@@ -49,6 +50,7 @@ fn query() -> String {
          main: object(expression: \"refs/heads/main\") {{ ... on Commit {{ \
          history(first: 1, path: $path) {{ nodes {{ oid \
          associatedPullRequests(first: 1) {{ nodes {{ {pull} }} }} }} }} }} }} \
+         index: object(expression: \"refs/heads/main:flows.json\") {{ ... on Blob {{ text }} }} \
          {environments}}} }}"
     )
 }
@@ -63,7 +65,7 @@ pub struct Deploy {
     pub report: Option<String>,
 }
 
-fn shell(finder: &Finder) -> Result<Shell, HostError> {
+pub(super) fn shell(finder: &Finder) -> Result<Shell, HostError> {
     Shell::open(finder, &[Need::Gh], "none", LONG, None, Default::default()).map_err(failed)
 }
 
@@ -188,6 +190,22 @@ fn read_report(dir: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// By hand: the real repository answers with its `flows.json` of `main`, for a made-up flow.
+    #[test]
+    #[ignore = "asks GitHub as the person signed in"]
+    fn reads_flows_json_of_main() {
+        let finder = Finder::system();
+        let file = "lite/made-up-flow/0.0.1.json";
+        let said = ask(&finder, "lite", "made-up-flow", "0.0.1", file).unwrap();
+        let text = said["index"]["text"].as_str().unwrap();
+        let index: Value = serde_json::from_str(text).unwrap();
+        assert!(index["targets"].is_object());
+        assert!(said["main"]["history"]["nodes"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+    }
 
     /// For a look at the real thing, by hand: it reads, and says only how much there is.
     #[test]

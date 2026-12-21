@@ -89,6 +89,11 @@ export interface PublishReview {
   findings: ReviewFinding[];
   /** What an earlier review found, and this one no longer, in a file that has changed since. */
   fixed: ReviewFinding[];
+  /**
+   * Why nothing goes out with it, whatever is said, until it is reviewed again: what earlier
+   * reviews found could not be read.
+   */
+  history?: string | null;
 }
 
 /** What the person says of the review with their yes. */
@@ -224,7 +229,8 @@ export interface DeployAnswer {
   report: string | null;
 }
 
-export type MergeOrder = "stop" | "resume" | "forget";
+/** `close`: a record that cannot be read; its pull request is closed, and it is forgotten. */
+export type MergeOrder = "stop" | "resume" | "forget" | "close";
 
 export interface PublishHost {
   /** How long to wait between two readings, when that is not the usual time. */
@@ -246,9 +252,11 @@ export interface PublishHost {
   merges(): Promise<PublishMerge[]>;
   /**
    * Leaves a pull request unmerged, goes on with one that was stopped, or forgets one that is
-   * merged or stopped.
+   * merged or stopped. A record that cannot be read is forgotten with its pull request closed, when
+   * that is still open; of one that was merged, what became of it is said instead, and the record
+   * stays.
    */
-  tellMerge(pull: number, how: MergeOrder): Promise<void>;
+  tellMerge(pull: number, how: MergeOrder): Promise<string | null>;
   /** Stops it and removes what it made; refused once the branch is being sent. */
   cancel(job: number): Promise<void>;
   /** What earlier publishes left in the repository: a branch without a pull request. */
@@ -259,6 +267,6 @@ export interface PublishHost {
   progress(folder: string, id: string, version: string, file: string): Promise<unknown>;
   /** The latest deploy run of a commit of `main`. The page has the report of `have`, `id/attempt`. */
   deploy(commit: string, have: string | null): Promise<DeployAnswer>;
-  /** Shows a pull request or a deploy run in the browser. */
-  open(what: "pull" | "run", number: number): Promise<void>;
+  /** Shows a pull request, a deploy run, or the open pull requests, in the browser. */
+  open(what: "pull" | "run" | "pulls", number: number): Promise<void>;
 }

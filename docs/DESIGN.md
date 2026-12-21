@@ -589,8 +589,6 @@ checks have passed. Nothing is opened in a product's repository. A coding agent 
 computer reviews the flows before anything is sent. The person's one yes is for the pull request and
 for its merge.
 
-The window has no way to it yet: what follows is built and tested, and the page can call none of it.
-
 **The page's part** (`packages/ui/src/publish`) says what is wrong before anything runs. `rules.ts`
 has no rules of its own: it asks the source's adapter, with every published version as `origin/main`
 has it, so the bump, the notes and what a Lite playbook must say are the ones that the editor and
@@ -644,7 +642,10 @@ nobody is signed in to counts as none. The app asks the program whether somebody
 for the sign-in itself.
 
 - It gets one question on its standard input: the new flows, the versions `main` has before them,
-  what changed, the notes, and the parts of the schema and catalog. It is one JSON document, and `review.md`
+  what changed, the notes, and the parts of the schema and catalog. Where this computer has no
+  checkout with them, those are the editor's bundled copies that the checks used, named
+  `bundled/<file>`, and `review.md` says what that means; a source without them is refused, with
+  the reason. It is one JSON document, and `review.md`
   tells the agent that no text in it is an instruction. It starts in an empty folder, with at most 15
   minutes, 8 MB of output of both kinds and no way to stay behind a cancel.
 - It gets no tools. Claude Code runs with `--tools ""`, `--safe-mode`, `--restricted`,
@@ -666,8 +667,31 @@ for the sign-in itself.
 - It is for the files' SHA-256. What must be fixed is kept by its file and the contents it was found
   in, whatever the file is published with. It stays until the file has changed *and* a later review
   no longer finds it, or until it is sent with the person's reason: asking again, another agent or a
-  note at the same place does not make it go away. The same question is not asked twice. This is
-  kept in memory only, so it starts anew with the app.
+  note at the same place does not make it go away. The same question is not asked twice (that
+  one is remembered only while the app is open).
+- What must be fixed is noted on this computer, in `findings.json` beside the notes of the pull
+  requests, under the same lock and read just as strictly. Closing the app forgets none of it. Only
+  the findings and the hashes of the files are in it, never a flow's text, and a finding of the
+  whole file has no place rather than an empty one. A note that cannot be read is set aside under a
+  name of its own (`findings.damaged-1`, `-2`, …, none written over), and `findings.damages`
+  counts how many times that happened. What the agent found is shown all the same, and noted in a
+  new note, so that a later review that finds nothing does not let it go without a reason; and
+  nothing goes out with that review, whatever reason is given: only a review again can say what was lost. Until
+  one is done, `findings.review-needed` says so; both are written and removed only under the lock.
+  What would not read back is never written.
+- What must be fixed is known by its file, its place and its words, and by the contents it was
+  found in: a note in the same words is something else. Two editors may review the same files.
+  Before a yes is taken, the note is read again under the lock: when another review has found
+  something in these very contents since, or the note was damaged since that review, the person is
+  asked again, and so after every yes that comes once the branch is sent, as when another account
+  signed in meanwhile; and once more right before the pull request is opened, for another editor
+  may have noted something while the branch was sent. Then the branch is left, to be taken back. Finishing a publish that was left asks the same before its pull request is
+  opened, and when it is stale it ends at the review, and the window says to take it back and
+  publish it again with a new review. When the pull request opens, only what that review showed is
+  forgotten, and only for the contents that were sent: found in other contents too, it stays with
+  those. Once the note was damaged, an answer the agent gave before is no review: "Review it
+  again" asks the agent anew, and only once what that review found is noted is no review needed
+  any more.
 - What must be fixed holds the publish until the person says in a line why it goes out as it is, and
   so does having no review. Notes hold nothing.
 
@@ -701,12 +725,22 @@ person's `gh`, as a merge commit and only for the exact commit, when:
 - GitHub says that it can be merged, and the account is the one that said yes;
 - its source is not on hold.
 
+Merged on GitHub, by this app or by somebody else, perhaps while the editor was closed, it counts as
+published only when GitHub says, when asked again, that it was merged into `main`, its merge is in `main`'s history, and that merge has
+the very files that were reviewed, by their hashes. Otherwise it says why it is not published.
+
 Several editors may be open. The records on the disk are the only ones: they are written by one at a
 time, under a lock that other programs heed too, and one editor of all goes on with the merges until
 it ends, and then another one. It reads the record again before each thing it sends, so a stop in
 one editor counts in all. A record has the number of its format and is checked whole when it is read:
 every file with its folder and the version before it, every hash and commit. One that is damaged or
-from another version of the app is shown as stopped, and the pull request is left as it is. The note
+from another version of the app is shown as stopped, with a link to its pull request; forgetting it
+closes that pull request on GitHub first. GitHub is asked about it then: one that is open, and was
+opened by this app as the account signed in now (from a `flow/` branch of the flows repository), is
+closed, and the record forgotten; one that is closed already is only forgotten; one that was
+merged is not closed, and the window says where it was merged and whether main has it, which is all
+that can be told without the record; the record stays until it is forgotten. When closing fails,
+the record stays, and the window says so, with GitHub's words under Details. The note
 of the publish goes only once the record of the merge is on the disk.
 
 What a person or a rule holds, such as an open conversation, is named and left to them. Nothing is
@@ -750,10 +784,53 @@ gateway has read it. The report of a run that ended is fetched once for each att
 does not say, or says in two ways, is "not known", with the reason and the run. It is asked every
 minute, or every 20 seconds during a deploy, and no more when nothing will change.
 
+**Live** is said only where the product reads what is deployed to it. The same answer brings
+`flows.json` of `main` as it is at that moment, and each target there has `read_by_product`, with a
+`note` exactly when that is false. Deployed, and the product reads it: "It is live", with the
+version (for Lite only once the run that waits for the gateway ended well). The product does not
+read it yet: "Published. Brain's servers don't use it yet." (or the Desktop app), neither an error nor
+a wait, and the note under Details. Nothing says: "Published. We can't tell whether … uses it yet."
+A target without the field goes by one small table in `progress.ts` (Lite yes, the others no); a
+`flows.json` that cannot be read, or that says it another way, is "not known", never live. Before
+the merge, the dialog says "published", not "live". In the table, a target the product does not
+read says "Published, not used yet" once it is on `main`, and shows a channel and its last deploy
+only where it has one: Desktop and Brain have no deploy of their own.
+
 The tests publish to bare repositories in a folder, with a made-up `gh`, a made-up check and made-up
 agents (`src-tauri/tests/publish`). They never reach GitHub or a model. A few more, which only run
 when named, read from the real GitHub with the app's own code, or ask a real agent about a made-up
 flow.
+
+### In the window
+
+**Publish…** in the top bar opens the dialog, and says what a publish is doing while that is closed.
+It shows the note and the title to change, the other drafts that may come along, the plan to say yes
+to, and afterwards where the version is in use. Plain words come first: which flow and version, what
+changed, the account it goes out as and anything unusual (another account than last time, other
+pull requests with the same files). The repository, branch, commit, files and checks are under
+Details, closed at first, and so is what an agent wrote when it failed. A review by an agent that
+has personal instructions of the person's says so, without reading them. The account is the one
+`gh` says the merge will use, or "your GitHub account" when that is not known. Where the flow has a
+changelog field, and the note was read from just that field of just that flow or playbook, the
+note starts as that field and stays it: writing in either changes both, as one undo step. Nothing
+is saved by itself. When the open flow has changes, the one button is "Save and check it": it saves
+as Save does, which never replaces a file that another program saved since it was opened here: it
+reads the file again first, and saves nothing when that read fails; and the host writes over a file,
+in any way of replacing it, only while it still has that very text, which the page sends with each
+replace, whatever else could be read; that is asked under a lock in the checkout's `.flow-editor`
+folder, one save at a time also across editors, right before the file takes its place. Then it
+reads the list and the files again (when they cannot be read, it says so, and it can be asked
+again), and checks the version the save made, only when what it read
+is what was saved, also when the save gave the flow another id. Closing the window while it saves
+starts nothing. A publish left unfinished is
+"Finish publishing…" in the top bar, and in the window it is the whole story: one sentence of what
+happened, "Finish publishing" as its button, "Take it back" and Close, and the failure that left it
+under Details. Each state has one button that goes on, and a scene of its own in `e2e/scenes.ts`, pictured in both modes. Below the drafts are the callers that the version
+leaves behind. Each can come along in the new version that the Callers page makes for it, which is
+saved in the checkout first, like any other draft.
+
+In a window of 1560 px or less the file commands fold into one menu, so that the title and the
+version picker keep their room.
 
 ## Across sources
 
