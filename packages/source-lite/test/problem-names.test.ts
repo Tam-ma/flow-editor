@@ -9,6 +9,7 @@ import {
   liteCatalog,
   pinnedContract,
   validatePack,
+  versionIssues,
 } from "../src/index.ts";
 import { build, cases } from "./agreement/cases.ts";
 import { buildVersion, versionCases } from "./agreement/version-cases.ts";
@@ -98,6 +99,28 @@ const said = (issues: readonly Issue[], doc: unknown) =>
   issues
     .map((i) => ({ message: i.message, shown: namesShown(i.message, doc, pinnedContract.schema) }))
     .filter((x) => x.shown.length);
+
+describe("a reason for a version, from tamma-brain", () => {
+  it("words its fields, and keeps the values a playbook writes as they are", () => {
+    const [said] = versionIssues([
+      {
+        code: "bump-too-small",
+        pack: "sample-pack@1.0.1",
+        workflow: "paper-plane",
+        message:
+          "1.0.0 -> 1.0.1: needs a minor bump (paper-plane: stage 'build' adds tool:read_file; paper-plane: stage 'build' adds provider_turn; paper-plane: stage 'build' adds git_action:open_pull_request; paper-plane: stage 'build' adds mcp_tool:docs_server/fetch_page; paper-plane: stage 'build' no longer requires tests_pass; paper-plane: a run can now end not_delivered), got patch",
+      },
+    ]);
+    const m = said?.message ?? "";
+    expect(m).toContain("step 'build' adds the tool read_file");
+    expect(m).toContain("step 'build' adds the Model turn call");
+    expect(m).toContain("adds the git action open_pull_request");
+    expect(m).toContain("adds the tool fetch_page of the MCP server docs_server");
+    expect(m).toContain("no longer requires tests pass");
+    expect(m).toContain("can now end not delivered");
+    expect(m).not.toMatch(/read file|open pull request|fetch page|docs server|provider_turn/);
+  });
+});
 
 describe("two Lite problems that read alike", () => {
   it("are both said, each with the file's name in its details", () => {

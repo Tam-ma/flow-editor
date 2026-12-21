@@ -145,6 +145,16 @@ describe("the names a problem shows", () => {
     expect(namesShown("Wait time limit, 1500 ms, is too short", doc)).toEqual(["1500 ms"]);
   });
 
+  it("are a name in quotes the schema does not have, and one the file only writes in its prose", () => {
+    expect(namesShown('Bogus is not a field here: "bogus_ms"', doc, schema)).toEqual([
+      '"bogus_ms"',
+    ]);
+    const described = { ...doc, description: "Keep wait_ttl_ms short, as repos.find is slow" };
+    expect(namesShown("wait_ttl_ms is too short", described)).toEqual(["wait_ttl_ms"]);
+    // A value of its own, whole, is the person's.
+    expect(namesShown("step look_around runs repos.find", described, schema)).toEqual([]);
+  });
+
   it("leave out what the file holds as a value, what is quoted as one, and template words", () => {
     expect(namesShown("step look_around runs repos.find", doc, schema)).toEqual([]);
     expect(namesShown('write it as ">=2", or one of "desktop", "saas"', doc, schema)).toEqual([]);
