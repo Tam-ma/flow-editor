@@ -111,6 +111,26 @@ impl Pending {
         Ok(())
     }
 
+    /// The restart, from its hold to the install: whatever stops it after the hold was taken
+    /// (`on`, the build no longer an installed one; unsaved work; the install) lets go of the hold
+    /// and of the work, so runs, publishes and merges start again. Another's token lets go of
+    /// nothing. When the install is done, the work stays held until the editor ends.
+    pub fn restart(
+        &self,
+        token: &str,
+        nothing_unsaved: bool,
+        on: Result<(), HostError>,
+        work: &[&dyn Holds],
+        install: impl FnOnce() -> Result<(), HostError>,
+    ) -> Result<(), HostError> {
+        if let Err(e) = on {
+            self.unreserve(token, work);
+            return Err(e);
+        }
+        self.take(token, nothing_unsaved, work)?;
+        install().inspect_err(|_| work.iter().for_each(|w| w.let_go()))
+    }
+
     /// Lets go of the hold of this token, if it is the one.
     pub fn unreserve(&self, token: &str, work: &[&dyn Holds]) {
         let mut hold = self.hold.lock().unwrap();
@@ -339,21 +359,16 @@ pub async fn release_restart<R: Runtime>(
     token: String,
     nothing_unsaved: bool,
 ) -> Result<(), HostError> {
-    updates_on()?;
     with_work(&app, |work| {
-        pending.take(&token, nothing_unsaved, work)?;
-        let installed = pending
-            .ready
-            .lock()
-            .unwrap()
-            .as_ref()
-            .ok_or_else(|| HostError::new(ErrorKind::Missing, "the update is not downloaded"))
-            .and_then(|(update, bytes)| update.install(bytes).map_err(io));
-        if let Err(e) = installed {
-            work.iter().for_each(|w| w.let_go());
-            return Err(e);
-        }
-        Ok(())
+        pending.restart(&token, nothing_unsaved, updates_on(), work, || {
+            pending
+                .ready
+                .lock()
+                .unwrap()
+                .as_ref()
+                .ok_or_else(|| HostError::new(ErrorKind::Missing, "the update is not downloaded"))
+                .and_then(|(update, bytes)| update.install(bytes).map_err(io))
+        })
     })?;
     app.restart()
 }
@@ -462,6 +477,61 @@ mod tests {
         // Still held: until the install fails, or the editor ends.
         assert!(runs.held.get());
         assert!(pending.take(&token, true, &[&runs]).is_err());
+    }
+
+    #[test]
+    fn a_restart_that_cannot_go_on_lets_go_of_its_hold_whatever_stops_it() {
+        let runs = Work::default();
+        let pending = Pending::default();
+        let fails = |why: &str| HostError::new(ErrorKind::Invalid, why);
+        // The install can no longer be told (its uninstaller cannot be read): before the token is
+        // even looked at, the hold goes.
+        let token = pending.reserve(true, &[&runs]).unwrap();
+        let err = pending
+            .restart(&token, true, Err(fails("not installed")), &[&runs], || {
+                Ok(())
+            })
+            .unwrap_err();
+        assert_eq!(err.message, "not installed");
+        assert!(!runs.held.get());
+        // The install fails.
+        let token = pending.reserve(true, &[&runs]).unwrap();
+        let err = pending
+            .restart(&token, true, Ok(()), &[&runs], || Err(fails("bad bytes")))
+            .unwrap_err();
+        assert_eq!(err.message, "bad bytes");
+        assert!(!runs.held.get());
+        // Unsaved work.
+        let token = pending.reserve(true, &[&runs]).unwrap();
+        assert!(pending
+            .restart(&token, false, Ok(()), &[&runs], || Ok(()))
+            .is_err());
+        assert!(!runs.held.get());
+        // Each time the next restart can be asked for.
+        let token = pending.reserve(true, &[&runs]).unwrap();
+        // Another's token lets go of nothing, and the hold stays the one it was.
+        let installs = std::cell::Cell::new(0);
+        let wrong = pending.restart(
+            "made up",
+            true,
+            Err(fails("not installed")),
+            &[&runs],
+            || {
+                installs.set(installs.get() + 1);
+                Ok(())
+            },
+        );
+        assert!(wrong.is_err());
+        assert!(runs.held.get());
+        pending
+            .restart(&token, true, Ok(()), &[&runs], || {
+                installs.set(installs.get() + 1);
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(installs.get(), 1);
+        // Installed: held until the editor ends.
+        assert!(runs.held.get());
     }
 
     #[test]
