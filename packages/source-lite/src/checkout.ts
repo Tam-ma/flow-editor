@@ -31,10 +31,13 @@ export const LITE_CONTRACT_FILES = [
 
 export interface LiteCheckoutContract {
   catalog: LiteActionCatalog;
-  /** The files the folder does not have, for which the editor's own copies are used. */
+  /** The editor's own copies in use, as the folder does not have one of them or cannot use it. */
   ownCopies: OwnCopy[];
-  /** The files it has that cannot be used. */
-  errors: { file: string; message: string }[];
+  /**
+   * The files it has that cannot be used. Of a release or the build the editor has no copy: they
+   * are left out, and say so with `noCopy`.
+   */
+  errors: { file: string; message: string; noCopy?: true }[];
 }
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -103,14 +106,13 @@ export function liteCheckoutContract(files: readonly ContractFile[]): LiteChecko
     return {
       catalog: liteCatalog(pinnedContract),
       errors,
-      // Both are in use, whichever of them is missing.
-      ownCopies: missing.length
-        ? [LITE_SCHEMA_PATH, LITE_CATALOG_PATH].map((file) => ({
-            file,
-            what: HOLDS[file] ?? file,
-            ...(missing.includes(file) ? { missing: true as const } : {}),
-          }))
-        : [],
+      // Both are in use, whichever of them is missing or cannot be used.
+      ownCopies: [LITE_SCHEMA_PATH, LITE_CATALOG_PATH].map((file) => ({
+        file,
+        what: HOLDS[file] ?? file,
+        ...(missing.includes(file) ? { missing: true as const } : {}),
+        ...(errors.some((e) => e.file === file) ? { unusable: true as const } : {}),
+      })),
     };
   }
 
@@ -141,5 +143,6 @@ export function liteCheckoutContract(files: readonly ContractFile[]): LiteChecko
     ...(problems.length ? { releaseProblems: problems } : {}),
     origin: "exported",
   };
-  return { catalog: liteCatalog(contract), errors: [...errors, ...problems], ownCopies: [] };
+  const left = problems.map((p) => ({ ...p, noCopy: true as const }));
+  return { catalog: liteCatalog(contract), errors: [...errors, ...left], ownCopies: [] };
 }

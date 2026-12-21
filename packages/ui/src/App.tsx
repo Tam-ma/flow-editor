@@ -11,6 +11,7 @@ import {
 } from "@flow-editor/core";
 import { ReactFlowProvider } from "@xyflow/react";
 import {
+  Fragment,
   type ReactNode,
   useCallback,
   useEffect,
@@ -1880,9 +1881,22 @@ export function App(props: {
                   </span>
                 ))}
                 <span className="contract-file">
-                  Until it is fixed, flows are checked against the editor's own copy of{" "}
-                  {contract.errors.length === 1 ? "that file" : "those files"}. {source.displayName}{" "}
-                  may refuse what passes here.
+                  {contract.ownCopies.length ? (
+                    <>
+                      Until it is fixed, flows are checked against the editor's own{" "}
+                      {contract.ownCopies.length === 1 ? "copy" : "copies"} of{" "}
+                      {contract.ownCopies.map((c, i) => (
+                        <Fragment key={c.file}>
+                          {i ? (i === contract.ownCopies.length - 1 ? " and " : ", ") : null}
+                          <code>{c.file}</code>
+                        </Fragment>
+                      ))}
+                      .
+                    </>
+                  ) : (
+                    "Until it is fixed, what it holds is left out of the checks."
+                  )}{" "}
+                  {source.displayName} may refuse what passes here.
                 </span>
               </>
             ),

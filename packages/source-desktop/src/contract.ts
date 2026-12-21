@@ -72,7 +72,7 @@ export interface DesktopContractFiles {
   /** What of a flow may be used here. */
   offers: Offers;
   catalog: ActionCatalog;
-  /** The files the folder does not have, for which the editor's own copies are used. */
+  /** The editor's own copies in use, as the folder does not have the file or cannot use it. */
   ownCopies: OwnCopy[];
   errors: ContractError[];
 }
@@ -141,10 +141,12 @@ export function readContractFiles(files: readonly ContractFile[]): DesktopContra
     offers,
     catalog,
     errors,
-    ownCopies: missing.map((part) => ({
-      file: DESKTOP_CONTRACT_FILES[part],
-      ...HOLDS[part],
-      missing: true as const,
-    })),
+    ownCopies: (Object.keys(DESKTOP_CONTRACT_FILES) as (keyof typeof DESKTOP_CONTRACT_FILES)[])
+      .filter((part) => missing.includes(part) || !usable(part))
+      .map((part) => ({
+        file: DESKTOP_CONTRACT_FILES[part],
+        ...HOLDS[part],
+        ...(missing.includes(part) ? { missing: true as const } : { unusable: true as const }),
+      })),
   };
 }

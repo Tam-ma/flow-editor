@@ -331,10 +331,12 @@ export interface OwnCopy {
   /** The format of flow it matters to; to every flow when left out. */
   format?: number;
   /**
-   * The folder does not have it. Without this, the folder's own file is passed over all the same,
-   * as the copies are used together.
+   * The folder does not have it. Without this or {@link unusable}, the folder's own file is passed
+   * over all the same, as the copies are used together.
    */
   missing?: true;
+  /** The folder has it, but it cannot be used. */
+  unusable?: true;
 }
 
 /** Everything a check may look at besides the document itself. */

@@ -160,17 +160,18 @@ export const cantRead = (file: string, why: string): string | undefined => {
 };
 
 /**
- * A file of a source's folder that the editor's own copy stands in for, as it cannot be used: an
- * error of every flow, as what was checked is not what the source checks.
+ * A file of a source's folder that cannot be used: an error of every flow, as what was checked is
+ * not what the source checks. `copied` says the editor's own copy stands in for it; a file the
+ * editor has no copy of is only left out.
  */
-export function contractIssue(file: string, folder: string, why: string): Issue {
+export function contractIssue(file: string, folder: string, why: string, copied = true): Issue {
   const read = cantRead(file, why);
   return {
     code: "contract",
     severity: "error",
     message: read
-      ? `${read} The editor's own copy is used.`
-      : `${file} in the ${folder} folder cannot be used, so the editor's own copy is used: ${why}`,
+      ? `${read}${copied ? " The editor's own copy is used." : ""}`
+      : `${file} in the ${folder} folder cannot be used${copied ? ", so the editor's own copy is used" : ""}: ${why}`,
     pointer: "",
   };
 }

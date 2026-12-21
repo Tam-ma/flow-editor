@@ -159,11 +159,11 @@ export function versionIssues(findings: readonly VersionFinding[]): Issue[] {
 export function liteAdapter(
   which: WorkflowSelector,
   catalog: ActionCatalog = pinnedCatalog,
-  errors: readonly { file: string; message: string }[] = [],
+  errors: readonly { file: string; message: string; noCopy?: true }[] = [],
 ): SourceAdapter<LitePack> {
   // A contract file the checkout has but that cannot be used: what was checked is not what
   // tamma-brain checks, whatever else is found.
-  const broken = errors.map((e) => contractIssue(e.file, "Lite", e.message));
+  const broken = errors.map((e) => contractIssue(e.file, "Lite", e.message, !e.noCopy));
   const index = (doc: LitePack) => selectWorkflow(doc, which)?.index;
   const pick = (doc: LitePack) => selectWorkflow(doc, which)?.w;
   return {

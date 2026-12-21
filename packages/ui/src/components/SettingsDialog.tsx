@@ -33,6 +33,14 @@ function OwnCopies(props: {
   if (!copies.length) return null;
   const name = source.displayName;
   const lacks = copies.filter((c) => c.missing).map((c) => c.file);
+  const broken = copies.filter((c) => c.unusable).map((c) => c.file);
+  const files = (names: string[], or = "or") =>
+    names.map((f, i) => (
+      <span key={f}>
+        {i ? ` ${or} ` : null}
+        <code>{f}</code>
+      </span>
+    ));
   return (
     <div className="own-copies" role="note" data-testid="own-copies">
       <p>
@@ -42,14 +50,14 @@ function OwnCopies(props: {
           `No ${name} folder is chosen, so the open flow is checked by the editor's own copy of:`
         ) : lacks.length ? (
           <>
-            The {name} folder does not have{" "}
-            {lacks.map((f, i) => (
-              <span key={f}>
-                {i ? " or " : null}
-                <code>{f}</code>
-              </span>
-            ))}
-            , so the open flow is checked by the editor's own copy of:
+            The {name} folder does not have {files(lacks)}
+            {broken.length ? <>, and its {files(broken, "and")} cannot be used</> : null}, so the
+            open flow is checked by the editor's own copy of:
+          </>
+        ) : broken.length ? (
+          <>
+            The {name} folder's {files(broken, "and")} cannot be used, so the open flow is checked
+            by the editor's own copy of:
           </>
         ) : (
           `The ${name} folder lacks a file these go with, so the open flow is checked by the editor's own copy of:`

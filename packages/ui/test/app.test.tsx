@@ -473,7 +473,10 @@ describe("the rules in the folder", () => {
       "Can't read flow-catalog.v1.json: line 1, column 2 isn't valid JSON.",
     );
     expect(screen.getByRole("button", { name: "Read again" })).toBeTruthy();
-    expect(problems()).toContain("checked against the editor's own copy");
+    // The copies in use: the one it cannot use, and the schema this folder does not have.
+    expect(problems()).toContain(
+      "checked against the editor's own copies of shared-flow.schema.json and flow-catalog.v1.json.",
+    );
     await openFlow("sample.repos.list");
     expect(screen.getByTestId("issue-counts").textContent).toMatch(/^1 error/);
     // Said once, in the problems, with Read again: nothing above the work repeats it.

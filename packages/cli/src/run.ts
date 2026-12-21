@@ -300,9 +300,18 @@ function validate(argv: string[], io: CliIO): number {
     const contract = desktopOf(resolve(io.cwd, checkout));
     chosen = { ...chosen, adapter: contract.adapter as SourceAdapter<unknown> };
     catalog = contract.catalog;
-    const own = contract.ownCopies.map((o) => o.file);
-    contractNote = own.length
-      ? `Not in this checkout: ${own.join(" and ")}. The editor's own copies are used in their place.`
+    const own = (which: (o: (typeof contract.ownCopies)[number]) => unknown) =>
+      contract.ownCopies.filter(which).map((o) => o.file);
+    const said = [
+      own((o) => o.missing).length
+        ? `Not in this checkout: ${own((o) => o.missing).join(" and ")}.`
+        : "",
+      own((o) => o.unusable).length
+        ? `Not usable in this checkout: ${own((o) => o.unusable).join(" and ")}.`
+        : "",
+    ].filter(Boolean);
+    contractNote = said.length
+      ? `${said.join(" ")} The editor's own copies are used in their place.`
       : undefined;
   } else if (source === "desktop") {
     contractNote =
