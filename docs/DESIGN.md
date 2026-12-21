@@ -919,15 +919,18 @@ The editor updates itself from the releases of this repository, as Tamma Desktop
   downloaded and checked. Settings › About has the version and **Check for updates**.
 - **Never over work.** A restart waits while a flow has unsaved changes, text is typed and not
   written yet (any box that writes when it is left, a name not added, a dialog's note: `typing.ts`),
-  stand-in results are not saved to a file, or a run is going; the page knows all of these. The host
+  stand-in results are not saved to a file, a save is still writing (an undo back to the text saved
+  before looks saved until its write lands), a publish is being prepared (from the yes until the
+  host has it), or a run is going; the page knows all of these. The host
   knows the rest: a publish, and the merge of a pull request it opened, which goes on by itself
   after the publish ends. A restart is one move: the page reads its work as it is; the host holds
   its own (`release_reserve`: refused, `busy`, while a run, a publish or a merge is under way, and
   from then on none starts); the page freezes at once (the box being typed in is left, nothing takes
   a click, a key or the focus) and reads its work once more; and only then does the host install,
   with the token of the hold and the page's word that nothing is unsaved (`release_restart`). It
-  refuses anything else. A refusal or a failure lets go of the hold and unfreezes the page; so does
-  a page that loads again. The page says why it waits, asks a busy host again every few seconds
+  refuses anything else. A refusal or a failure lets go of the hold and unfreezes the page, whatever
+  stops the restart after the hold (the build no longer an installed one, unsaved work, the
+  install); so does a page that loads again. The page says why it waits, asks a busy host again every few seconds
   without freezing, and restarts by itself once the work is done. **Don't restart** stops the wait.
   Pull requests waiting for their checks are on the disk; the new version goes on with them.
 - **Failures** are said in plain words; what the updater said is behind **Details**.
