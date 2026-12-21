@@ -2295,11 +2295,13 @@ pub mod tests {
             let name = path.as_bytes();
             h.as_old_mut().name[..name.len()].copy_from_slice(name);
             h.set_entry_type(*kind);
-            h.set_mode(if path.ends_with("FlowRunner") {
-                0o755
-            } else {
-                0o644
-            });
+            h.set_mode(
+                if path.ends_with("FlowRunner") || path.ends_with("tamma-brain-flows") {
+                    0o755
+                } else {
+                    0o644
+                },
+            );
             if kind.is_symlink() || kind.is_hard_link() {
                 h.set_link_name_literal(data).unwrap();
                 h.set_size(0);
@@ -2396,6 +2398,136 @@ pub mod tests {
                 why: "not available for this version on Windows".into()
             }
         );
+    }
+
+    /// Lite's archive for `system`, as its releases have it, made up: its own program, the Worker
+    /// it starts, and with `wrangler` the wrangler it runs, which newer releases bring.
+    pub fn lite_archive_for(system: &str, wrangler: bool) -> Vec<u8> {
+        let top = folder_of(system);
+        let program = program_of("lite");
+        let mut entries = vec![
+            (format!("{top}/"), tar::EntryType::Directory, b"".to_vec()),
+            (
+                format!("{top}/{program}"),
+                tar::EntryType::Regular,
+                b"#!/bin/sh\nexit 0\n".to_vec(),
+            ),
+            (
+                format!("{top}/lite-worker/index.js"),
+                tar::EntryType::Regular,
+                b"export default {}".to_vec(),
+            ),
+            (
+                format!("{top}/lite-worker/package.json"),
+                tar::EntryType::Regular,
+                b"{}".to_vec(),
+            ),
+            (
+                format!("{top}/COMMIT"),
+                tar::EntryType::Regular,
+                format!("{COMMIT}\n").into_bytes(),
+            ),
+        ];
+        if wrangler {
+            entries.push((
+                format!("{top}/wrangler/node_modules/wrangler/bin/wrangler.js"),
+                tar::EntryType::Regular,
+                b"// wrangler".to_vec(),
+            ));
+        }
+        let entries: Vec<_> = entries
+            .iter()
+            .map(|(p, k, d)| (p.as_str(), *k, d.as_slice()))
+            .collect();
+        targz(&entries)
+    }
+
+    #[test]
+    fn lites_archive_has_its_own_program_and_brains_has_brains() {
+        assert_eq!(program_of("brain"), PROGRAM);
+        assert_eq!(program_of("desktop"), PROGRAM);
+        assert_eq!(
+            program_of("lite"),
+            format!("tamma-brain-flows{}", std::env::consts::EXE_SUFFIX)
+        );
+        let root = temp("lite-program");
+        let api = MemoryApi::default();
+        let t = tooling("sample-org/lite");
+        let archive = lite_archive_for(SYSTEM, true);
+        published(&api, &t, &archive, &sha256_of(&archive));
+        let tried = |p: &Path| {
+            assert!(p.ends_with(program_of("lite")), "{}", p.display());
+            Ok(())
+        };
+        let (program, _) = run_fetch(&api, &root, "lite", &t, SYSTEM, &tried).unwrap();
+        assert!(program.ends_with(program_of("lite")));
+        assert!(program
+            .with_file_name("lite-worker")
+            .join("index.js")
+            .is_file());
+        assert!(program
+            .with_file_name("wrangler")
+            .join("node_modules/wrangler/bin/wrangler.js")
+            .is_file());
+        assert_eq!(launch_check(&root, "lite", &t).map(|(p, _)| p), Ok(program));
+
+        // Brain's program in Lite's release is not Lite's runner.
+        let root = temp("lite-program-brains");
+        let archive = good_archive();
+        published(&api, &t, &archive, &sha256_of(&archive));
+        let e = run_fetch(&api, &root, "lite", &t, SYSTEM, &tried).unwrap_err();
+        assert_eq!(
+            e,
+            Failure::not_expected(format!("it has no {}", program_of("lite")))
+        );
+    }
+
+    #[test]
+    fn github_out_of_reach_is_said_apart_from_other_failures() {
+        let api = MemoryApi::default();
+        let t = tooling("sample-org/lite");
+        api.fails(
+            &format!("repos/{}/releases/tags/{}", t.repository, t.tag()),
+            ApiError::Offline,
+        );
+        let e = release(&api, &t, SYSTEM).unwrap_err();
+        assert_eq!(e, Failure::Offline);
+        assert_eq!(e.why(), "GitHub cannot be reached");
+        assert_eq!(
+            FetchedState::from(e),
+            FetchedState::Failed {
+                why: "GitHub cannot be reached".into(),
+                detail: None
+            }
+        );
+        api.fails(
+            &format!("repos/{}/releases/tags/{}", t.repository, t.tag()),
+            ApiError::Answered(Some(500)),
+        );
+        assert!(matches!(
+            release(&api, &t, SYSTEM),
+            Err(Failure::Failed { .. })
+        ));
+    }
+
+    /// Lite's runner says what it is when asked `run` alone: its schema on stdout, its options on
+    /// stderr, and code 2. That is how it is tried, as `manifest` is no command of its.
+    #[cfg(unix)]
+    #[test]
+    fn lites_runner_is_tried_as_lites() {
+        let at = temp("lite-tried");
+        let usage = "--definition --workflow --receipts --events --engine --break --step --control --worker --root";
+        let line = r#"{"schema":"tamma.flow-runner.v1","engine":3,"type":"error"}"#;
+        let lite = script(
+            &at,
+            &program_of("lite"),
+            &format!("[ \"$*\" = run ] || exit 9\necho '{usage}' >&2\necho '{line}'\nexit 2"),
+        );
+        starts(&lite).unwrap();
+        let other = temp("lite-tried-other");
+        let quiet = script(&other, &program_of("lite"), "exit 0");
+        let e = starts(&quiet).unwrap_err();
+        assert!(e.contains("cannot run flows"), "{e}");
     }
 
     #[test]

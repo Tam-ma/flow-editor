@@ -826,7 +826,7 @@ impl Runner {
         let bundle = self.bundle.lock().unwrap().clone();
         let bundle = bundle.and_then(|(programs, resources)| lite::bundled(&programs, &resources));
         let instead = picked.as_ref().map(|_| match bundle {
-            Some(_) => Origin::Editor,
+            Some(_) => Origin::Release,
             None => Origin::Checkout,
         });
         let checkout = checkout.ok();
@@ -834,7 +834,7 @@ impl Runner {
         let from = match (&picked, &bundle, &checkout) {
             (Some(_), _, _) => Origin::Picked,
             (None, None, Some(_)) => Origin::Checkout,
-            (None, _, _) => Origin::Editor,
+            (None, _, _) => Origin::Release,
         };
         let missing = |why: &str, needs| Status::Missing {
             why: why.into(),
@@ -844,7 +844,7 @@ impl Runner {
             from: Some(from),
             needs: Some(needs),
         };
-        let (path, version, place) = if from == Origin::Editor {
+        let (path, version, place) = if from == Origin::Release {
             // Nothing to build or install: what is wrong is said, and it can be tried again.
             let not_available = |needs| Err(missing(lite::NOT_AVAILABLE, needs));
             let b = match bundle {
@@ -1804,6 +1804,7 @@ pub(super) mod tests {
                 simulated: false,
                 supports: desktop_supports(),
                 program: Some(program),
+                tools: None,
             })
             .unwrap(),
             json!({
@@ -1830,22 +1831,52 @@ pub(super) mod tests {
                 }
             })
         );
-        // The editor's own runner, which a person cannot build: the page only offers to try again.
+        // The editor's own runner, which a person cannot build: the page only offers to try again,
+        // with why under Details.
         let missing = Status::Missing {
             why: "This version's runner isn't available.".into(),
+            details: Some("Not available for this version on Windows.".into()),
             issue: None,
             picked: None,
             instead: None,
-            from: Some(Origin::Editor),
+            from: Some(Origin::Release),
             needs: Some(vec![]),
+            get: None,
         };
         assert_eq!(
             serde_json::to_value(missing).unwrap(),
             json!({
                 "state": "missing",
                 "why": "This version's runner isn't available.",
-                "from": "editor",
+                "details": "Not available for this version on Windows.",
+                "from": "release",
                 "needs": []
+            })
+        );
+        // One to download once: what the page shows, and asks for by.
+        let get = Status::Missing {
+            why: "This version's runner is downloaded once, then kept on this computer.".into(),
+            details: None,
+            issue: None,
+            picked: None,
+            instead: None,
+            from: Some(Origin::Release),
+            needs: Some(vec![]),
+            get: Some(crate::github::Shown {
+                repository: "sample-org/lite".into(),
+                commit: "0".repeat(40),
+                asset: 8,
+                size: 4_800_000,
+            }),
+        };
+        let said = serde_json::to_value(get).unwrap();
+        assert_eq!(
+            said["get"],
+            json!({
+                "repository": "sample-org/lite",
+                "commit": "0".repeat(40),
+                "asset": 8,
+                "size": 4_800_000
             })
         );
     }

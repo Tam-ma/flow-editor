@@ -1,0 +1,543 @@
+//! The wrangler that an older release of Lite's runner gets with npm on its first run on a
+//! computer. Its npx gets it without a word, which may take minutes; the editor gets it first, as
+//! that npx would, so that the page can say so and show how far it has come.
+//!
+//! A release that brings its own wrangler (its folder `wrangler/`) needs none of this, and nor
+//! does a runner that names another wrangler than `lite-runner.json` does. To remove it once no
+//! release in use is older: this file, the `wrangler` part of `lite-runner.json`, the two commands
+//! in `lib.rs`, `build.rs` and the capabilities, and the page's tools step (`RunSession.tools`).
+
+use super::lite::{self, Place};
+use super::process::{Output, Process, Spec, LIMITS};
+use super::{make_private, Found, Runner};
+use crate::flows::{ErrorKind, HostError};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha512};
+use std::ffi::OsString;
+use std::fs::{self, File};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+use tauri::{AppHandle, Runtime};
+
+/// What the runner's npx gets: the package as the runner names it, about how much is downloaded
+/// (its packages and npm's word on them), and how much it is once unpacked, which is how far it
+/// has come is measured by.
+#[derive(Deserialize)]
+pub struct Tools {
+    pub package: String,
+    pub download: u64,
+    pub unpacked: u64,
+}
+
+pub fn tools() -> Tools {
+    #[derive(Deserialize)]
+    struct Pin {
+        wrangler: Tools,
+    }
+    let pin: Pin = serde_json::from_str(include_str!("../../../lite-runner.json"))
+        .expect("lite-runner.json names the tools");
+    pin.wrangler
+}
+
+/// Whether `program` runs `npx --yes <package>`: an older release, which gets that wrangler on its
+/// first run. Its text names it.
+pub fn runs_npx_of(program: &Path, package: &str) -> bool {
+    let said = format!("npx --yes {package}");
+    fs::read(program).is_ok_and(|bytes| bytes.windows(said.len()).any(|w| w == said.as_bytes()))
+}
+
+/// What the page is told while they are not there: about how much is downloaded.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Need {
+    pub bytes: u64,
+}
+
+/// How getting them goes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "lowercase")]
+pub enum Progress {
+    /// How much is unpacked, of about how much.
+    Getting {
+        done: u64,
+        total: u64,
+    },
+    Ready,
+    /// What npm said, for the details.
+    Failed {
+        details: String,
+    },
+}
+
+/// Where npm keeps them for the runner: what it tells its npx, from the home folder the editor
+/// gives it (`npm_config_cache`; the runner gets no setting of npm's of its own from the editor).
+pub fn npm_cache(windows: bool, var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    if windows {
+        var("LOCALAPPDATA").map(|d| PathBuf::from(d).join("npm-cache"))
+    } else {
+        var("HOME").map(|d| PathBuf::from(d).join(".npm"))
+    }
+}
+
+/// npx's folder for one package in npm's cache: the start of the SHA-512 of its spec.
+pub fn npx_folder(cache: &Path, package: &str) -> PathBuf {
+    let hash = Sha512::digest(package.as_bytes());
+    let hex: String = hash.iter().take(8).map(|b| format!("{b:02x}")).collect();
+    cache.join("_npx").join(hex)
+}
+
+/// Whether the package is there whole: npx writes its lock file once all is unpacked.
+fn are_there(folder: &Path, package: &str) -> bool {
+    let Some((name, version)) = package.rsplit_once('@') else {
+        return false;
+    };
+    let modules = folder.join("node_modules");
+    let said = fs::read(modules.join(name).join("package.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
+    modules.join(".package-lock.json").is_file()
+        && said.is_some_and(|v| v["version"].as_str() == Some(version))
+}
+
+/// The bytes of the files in a folder, through no link.
+fn size(dir: &Path) -> u64 {
+    let mut all = 0;
+    let mut left = vec![dir.to_owned()];
+    while let Some(dir) = left.pop() {
+        for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
+            match entry.file_type() {
+                Ok(t) if t.is_dir() => left.push(entry.path()),
+                Ok(t) if t.is_file() => all += entry.metadata().map_or(0, |m| m.len()),
+                _ => {}
+            }
+        }
+    }
+    all
+}
+
+/// The lines of npm's kept for the details: its last.
+const SAID: usize = 200;
+
+/// npx getting them, with a home of its own, removed after it.
+pub struct Getting {
+    process: Process,
+    folder: PathBuf,
+    home: PathBuf,
+    said: Vec<String>,
+    ended: Option<Option<i32>>,
+    /// No Lite run of any editor goes meanwhile: its npx would get the same.
+    _alone: Option<File>,
+}
+
+impl Drop for Getting {
+    fn drop(&mut self) {
+        if !self.process.is_over() {
+            self.process.stop();
+        }
+        let _ = fs::remove_dir_all(&self.home);
+    }
+}
+
+impl Runner {
+    /// npm's folder for them, when the runner gets them itself and there is a home folder to have
+    /// them in.
+    fn tools_folder(&self, found: &Found) -> Option<PathBuf> {
+        let place = found.lite.as_ref()?;
+        if place.wrangler || !runs_npx_of(&found.program, &tools().package) {
+            return None;
+        }
+        let set = self.npm_cache.lock().unwrap().clone();
+        let cache = set.or_else(|| npm_cache(cfg!(windows), |name| std::env::var_os(name)))?;
+        Some(npx_folder(&cache, &tools().package))
+    }
+
+    /// About how much is downloaded before the first run, when they are not there.
+    pub(super) fn tools_needed(&self, found: &Found) -> Option<Need> {
+        let folder = self.tools_folder(found)?;
+        let t = tools();
+        (!are_there(&folder, &t.package)).then_some(Need { bytes: t.download })
+    }
+
+    /// Starts getting them, as the runner's npx would, unless they are there or being got.
+    pub(super) fn get_tools(&self, found: &Found) -> Result<(), HostError> {
+        let Some(place) = &found.lite else {
+            return Err(only_lite());
+        };
+        let mut getting = self.tools.lock().unwrap();
+        if getting.as_ref().is_some_and(|g| g.ended.is_none()) {
+            return Ok(());
+        }
+        let Some(folder) = self.tools_folder(found) else {
+            let why = "there is no home folder for npm to keep Lite's runner tools in";
+            return Err(HostError::new(ErrorKind::Io, why));
+        };
+        let package = tools().package;
+        if are_there(&folder, &package) {
+            *getting = None;
+            return Ok(());
+        }
+        let lock = self.marks.lock().unwrap().clone();
+        let alone = lock
+            .map(|marks| lite::alone(&marks.with_file_name("lite-runner.lock")))
+            .transpose()?;
+        let cache = folder.ancestors().nth(2).unwrap_or(&folder).to_owned();
+        let home = new_home().map_err(crate::io)?;
+        let spec = Spec {
+            program: place
+                .node
+                .join(if cfg!(windows) { "npx.cmd" } else { "npx" }),
+            args: ["--yes", &package, "--version"].map(Into::into).into(),
+            dir: home.clone(),
+            env: env(place, &cache, &home),
+            input: None,
+        };
+        let process = Process::start(spec, LIMITS, |_| ()).map_err(|e| {
+            let _ = fs::remove_dir_all(&home);
+            HostError::new(ErrorKind::Io, format!("npx could not be started: {e}"))
+        })?;
+        *getting = Some(Getting {
+            process,
+            folder,
+            home,
+            said: vec![],
+            ended: None,
+            _alone: alone,
+        });
+        Ok(())
+    }
+
+    /// How getting them goes, waiting a while for npm to say something.
+    pub(super) fn read_tools(&self, found: &Found, wait: Duration) -> Progress {
+        let mut getting = self.tools.lock().unwrap();
+        let Some(g) = getting.as_mut() else {
+            return match self.tools_needed(found) {
+                None => Progress::Ready,
+                Some(_) => Progress::Failed {
+                    details: "They are not being downloaded.".into(),
+                },
+            };
+        };
+        for out in g.process.read(wait) {
+            match out {
+                Output::Line { text } | Output::Stderr { text } | Output::Note { text } => {
+                    g.said.push(text);
+                }
+                Output::Exit { code } => g.ended = Some(code),
+                Output::Cut { .. } => {}
+            }
+        }
+        let over = g.said.len().saturating_sub(SAID);
+        g.said.drain(..over);
+        let Some(code) = g.ended else {
+            let total = tools().unpacked;
+            return Progress::Getting {
+                done: size(&g.folder),
+                total,
+            };
+        };
+        let there = are_there(&g.folder, &tools().package);
+        let mut details = g.said.join("\n");
+        if details.is_empty() {
+            details = match code {
+                Some(code) => format!("npx ended with code {code}, and said nothing."),
+                None => "npx was stopped.".into(),
+            };
+        }
+        *getting = None;
+        if code == Some(0) && there {
+            Progress::Ready
+        } else {
+            Progress::Failed { details }
+        }
+    }
+
+    /// Stops getting them, as the editor ends.
+    pub(super) fn stop_tools(&self) {
+        *self.tools.lock().unwrap() = None;
+    }
+}
+
+/// A new folder for npx's home, which no settings of the person's are in.
+fn new_home() -> std::io::Result<PathBuf> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let home = std::env::temp_dir().join(format!(
+        "tamma-flow-editor-tools-{}-{now:x}",
+        std::process::id()
+    ));
+    make_private(&home)?;
+    Ok(home)
+}
+
+/// What npx gets besides [`super::process::ENVIRONMENT`]: as the runner gives its own, the Node
+/// of the run first on the PATH, npm's cache, an empty home and `CI`, so that npm finds the same
+/// folder for the package, and asks nothing.
+fn env(place: &Place, cache: &Path, home: &Path) -> Vec<(OsString, OsString)> {
+    let mut env: Vec<(OsString, OsString)> = vec![
+        ("PATH".into(), lite::path_with(&place.node)),
+        ("npm_config_cache".into(), cache.into()),
+        ("CI".into(), "1".into()),
+    ];
+    if cfg!(windows) {
+        env.extend(lite::run_env(home, true, |name| std::env::var_os(name)));
+        for name in ["USERPROFILE", "APPDATA"] {
+            env.push((name.into(), home.into()));
+        }
+    } else {
+        env.push(("HOME".into(), home.into()));
+    }
+    env
+}
+
+fn only_lite() -> HostError {
+    let why = "only Lite's runner has tools to get before its first run";
+    HostError::new(ErrorKind::Invalid, why)
+}
+
+/// The Lite runner of the source, to get its tools for.
+fn lite_found(
+    runner: &Runner,
+    checkouts: &crate::Checkouts,
+    source: &str,
+) -> Result<Found, HostError> {
+    if source != "lite" {
+        return Err(only_lite());
+    }
+    let found = runner.find(source, checkouts.product_checkout(source));
+    found.map_err(|status| status.refusal())
+}
+
+/// Starts getting the tools of the source's runner before its first run.
+#[tauri::command]
+pub(crate) async fn tools_start<R: Runtime>(
+    app: AppHandle<R>,
+    source: String,
+) -> Result<(), HostError> {
+    super::blocking(app, move |runner, checkouts| {
+        runner.get_tools(&lite_found(runner, checkouts, &source)?)
+    })
+    .await
+}
+
+/// How getting them goes.
+#[tauri::command]
+pub(crate) async fn tools_read<R: Runtime>(
+    app: AppHandle<R>,
+    source: String,
+) -> Result<Progress, HostError> {
+    super::blocking(app, move |runner, checkouts| {
+        let found = lite_found(runner, checkouts, &source)?;
+        Ok(runner.read_tools(&found, Duration::from_millis(250)))
+    })
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::github::Ask;
+    #[cfg(unix)]
+    use crate::runner::lite::tests::{put_checkout, put_node, put_script};
+    use crate::runner::tests::scratch;
+    use crate::runner::{Found, Runner, Status};
+    use std::time::Instant;
+
+    #[test]
+    fn npm_keeps_them_where_the_runner_tells_npx_to() {
+        let var = |name: &str| match name {
+            "HOME" => Some(OsString::from("/home/a")),
+            "LOCALAPPDATA" => Some(OsString::from(r"C:\Users\a\AppData\Local")),
+            _ => None,
+        };
+        assert_eq!(npm_cache(false, var), Some(PathBuf::from("/home/a/.npm")));
+        assert_eq!(
+            npm_cache(true, var),
+            Some(Path::new(r"C:\Users\a\AppData\Local").join("npm-cache"))
+        );
+        assert_eq!(npm_cache(false, |_| None), None);
+        // npx's own folder for one package: the start of the SHA-512 of its spec.
+        let folder = npx_folder(Path::new("/c"), "wrangler@4.169.1");
+        assert_eq!(folder, Path::new("/c/_npx/342fab060b92676f"));
+    }
+
+    #[test]
+    fn they_are_pinned_with_about_how_much_is_downloaded() {
+        let t = tools();
+        assert!(t.package.starts_with("wrangler@"), "{}", t.package);
+        assert!(t.download > 10_000_000 && t.unpacked > t.download);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_a_runner_that_gets_this_wrangler_itself_gets_it_first() {
+        let dir = std::fs::canonicalize(scratch("tools-which")).unwrap();
+        let package = tools().package;
+        let (runner, found) = first_run(&dir, "exit 0");
+        assert!(runner.tools_needed(&found).is_some());
+        // Another wrangler than the pinned one: npx gets that one, unseen, as before.
+        put_checkout(&dir.join("co"), "# runs npx --yes wrangler@1.0.0\nexit 0");
+        assert!(runner.tools_needed(&found).is_none());
+        put_checkout(
+            &dir.join("co"),
+            &format!("# runs npx --yes {package}\nexit 0"),
+        );
+        assert!(runner.tools_needed(&found).is_some());
+        // One that brings its own runs it on the editor's Node.
+        let mut place = found.lite.clone().unwrap();
+        place.wrangler = true;
+        let found = Found {
+            lite: Some(place),
+            ..found
+        };
+        assert!(runner.tools_needed(&found).is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Lite's runner of a checkout, with a Node whose `npx` does `npx` (and answers `--version`
+    /// as npm's does), and npm's cache in `dir`.
+    #[cfg(unix)]
+    fn first_run(dir: &Path, npx: &str) -> (Runner, Found) {
+        let co = dir.join("co");
+        put_checkout(
+            &co,
+            &format!("# runs npx --yes {}\nexit 0", tools().package),
+        );
+        let node = put_node(&dir.join("node"), "22.12.0");
+        put_script(
+            &node.join("npx"),
+            &format!("[ \"$1\" = --version ] && {{ echo 11.0.0; exit 0; }}\n{npx}"),
+        );
+        let runner = Runner::default();
+        *runner.npm_cache.lock().unwrap() = Some(dir.join("cache"));
+        let found = runner.find_lite(Ask::Status, Ok(co), None, "macos", vec![node]);
+        (runner, found.unwrap())
+    }
+
+    /// Reads until `done` says so, and not for ever.
+    fn read_until(runner: &Runner, found: &Found, done: impl Fn(&Progress) -> bool) -> Progress {
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            let p = runner.read_tools(found, Duration::from_millis(100));
+            if done(&p) {
+                return p;
+            }
+            assert!(Instant::now() < end, "still {p:?}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_first_run_gets_them_first_with_how_far_it_has_come_and_then_not_again() {
+        let dir = std::fs::canonicalize(scratch("tools-first")).unwrap();
+        let cache = dir.join("cache");
+        let folder = npx_folder(&cache, &tools().package);
+        let at = folder.join("node_modules");
+        // As npx does: unpacks, then writes its lock file last.
+        let npx = format!(
+            r#"echo "$HOME" > "$npm_config_cache/home"; echo "$CI" > "$npm_config_cache/ci"
+echo "$*" > "$npm_config_cache/args"
+mkdir -p "{at}/wrangler"; head -c 5000 /dev/zero > "{at}/part"
+while [ ! -e "$npm_config_cache/go" ]; do sleep 0.05; done
+echo '{{"version":"{version}"}}' > "{at}/wrangler/package.json"
+echo '{{}}' > "{at}/.package-lock.json"
+echo {version}"#,
+            at = at.display(),
+            version = tools().package.trim_start_matches("wrangler@"),
+        );
+        let (runner, found) = first_run(&dir, &npx);
+        let need = runner.tools_needed(&found).expect("not there yet");
+        assert_eq!(need.bytes, tools().download);
+        // The page is told how much, with the rest of what is ready.
+        let status = Status::Ready {
+            simulated: false,
+            supports: found.supports.clone(),
+            program: None,
+            tools: Some(need),
+        };
+        let said = serde_json::to_value(&status).unwrap();
+        assert_eq!(
+            said["tools"],
+            serde_json::json!({ "bytes": tools().download })
+        );
+
+        runner.get_tools(&found).unwrap();
+        // Asked again while it goes: it is the same one.
+        runner.get_tools(&found).unwrap();
+        let p = read_until(
+            &runner,
+            &found,
+            |p| matches!(p, Progress::Getting { done, .. } if *done >= 5000),
+        );
+        let Progress::Getting { total, .. } = p else {
+            unreachable!()
+        };
+        assert_eq!(total, tools().unpacked);
+        fs::write(cache.join("go"), "").unwrap();
+        read_until(&runner, &found, |p| matches!(p, Progress::Ready));
+        assert!(runner.tools_needed(&found).is_none());
+
+        // npx ran as the runner runs it: the same package, with a home of its own that is gone
+        // now, so that no settings of the person's are used.
+        let read = |name: &str| fs::read_to_string(cache.join(name)).unwrap();
+        assert_eq!(
+            read("args").trim(),
+            format!("--yes {} --version", tools().package)
+        );
+        assert_eq!(read("ci").trim(), "1");
+        let home = PathBuf::from(read("home").trim());
+        assert_ne!(
+            Some(home.clone()),
+            std::env::var_os("HOME").map(PathBuf::from)
+        );
+        assert!(!home.exists(), "{}", home.display());
+
+        // There: nothing is started again.
+        fs::remove_file(cache.join("args")).unwrap();
+        runner.get_tools(&found).unwrap();
+        assert!(matches!(
+            runner.read_tools(&found, Duration::ZERO),
+            Progress::Ready
+        ));
+        assert!(!cache.join("args").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_npm_says_when_it_cannot_get_them_is_kept_for_the_details_and_it_can_be_tried_again() {
+        let dir = std::fs::canonicalize(scratch("tools-failed")).unwrap();
+        let npx = r#"echo "npm error code ENOTFOUND" >&2
+echo "npm error network request to https://registry.npmjs.org/wrangler failed" >&2
+exit 1"#;
+        let (runner, found) = first_run(&dir, npx);
+        runner.get_tools(&found).unwrap();
+        let p = read_until(&runner, &found, |p| matches!(p, Progress::Failed { .. }));
+        let Progress::Failed { details } = p else {
+            unreachable!()
+        };
+        assert!(details.contains("npm error code ENOTFOUND"), "{details}");
+        assert!(details.contains("registry.npmjs.org"), "{details}");
+        assert!(runner.tools_needed(&found).is_some());
+        // Tried again, it starts again.
+        runner.get_tools(&found).unwrap();
+        let p = read_until(&runner, &found, |p| matches!(p, Progress::Failed { .. }));
+        assert!(matches!(p, Progress::Failed { .. }));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn they_are_not_got_while_another_editor_runs_a_lite_flow_for_the_first_time() {
+        let dir = std::fs::canonicalize(scratch("tools-busy")).unwrap();
+        let (runner, found) = first_run(&dir, "sleep 30");
+        *runner.marks.lock().unwrap() = Some(dir.join("config/runs"));
+        let lock = dir.join("config/lite-runner.lock");
+        let first = crate::runner::lite::turn(&lock, "a build", Duration::ZERO).unwrap();
+        let e = runner.get_tools(&found).unwrap_err();
+        assert_eq!(e.kind, crate::flows::ErrorKind::Busy, "{e:?}");
+        drop(first);
+        runner.get_tools(&found).unwrap();
+        runner.stop_tools();
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

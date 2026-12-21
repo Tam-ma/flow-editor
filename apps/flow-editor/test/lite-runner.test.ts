@@ -16,23 +16,25 @@ import { deflateRawSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   archiveOf,
-  archivesFor,
-  bundleParts,
-  fetchRunner,
+  fetchNode,
   hostTarget,
   nodeArchiveOf,
+  nodeParts,
   nodePinFrom,
   nodeUrlOf,
   type Pin,
-  pinFrom,
   readPin,
+  releaseUrlOf,
   SYSTEMS,
-  unpackRunner,
+  systemsFor,
+  unpackRelease,
   unzip,
-  urlOf,
 } from "../scripts/lite-runner.ts";
 
-/** Lite's runner that the installers bring: where it is pinned, and how it is put in place. */
+/**
+ * What Lite's runner runs with that the installers bring: Node, pinned, and put in place. The runner
+ * itself is no part of them: the editor gets the release the flows name.
+ */
 
 const app = (path: string) => fileURLToPath(new URL(`../${path}`, import.meta.url));
 const repo = (path: string) => fileURLToPath(new URL(`../../../${path}`, import.meta.url));
@@ -138,28 +140,34 @@ function nodeArchive(system: string, { npm = "npx" } = {}) {
   return new Uint8Array(readFileSync(join(dir, "n.tar.gz")));
 }
 
-const pinOf = (
-  archives: Record<string, Uint8Array>,
-  nodes: Record<string, Uint8Array> = {},
-  commit = COMMIT,
-): Pin => ({
-  repository: "Tam-ma/tamma-brain",
-  release: `flow-runner-${commit.slice(0, 7)}`,
-  commit,
-  archives: Object.fromEntries(SYSTEMS.map((s) => [s, sha(archives[s] ?? s)])),
+const WRANGLER = { package: "wrangler@4.169.1", download: 80_000_000, unpacked: 410_000_000 };
+
+const pinOf = (nodes: Record<string, Uint8Array> = {}): Pin => ({
   node: {
     version: NODE,
     archives: Object.fromEntries(SYSTEMS.map((s) => [s, sha(nodes[s] ?? s)])),
   },
+  wrangler: { ...WRANGLER },
 });
 
-/** Downloads from `archives` and `nodes` by name; notes each address asked for. */
-const from = (archives: Record<string, Uint8Array>, nodes: Record<string, Uint8Array> = {}) => {
+/** A release's SHA256SUMS, of each archive given. */
+const sumsOf = (archives: Record<string, Uint8Array>) =>
+  `${Object.entries(archives)
+    .map(([s, bytes]) => `${sha(bytes)}  ${archiveOf(s)}`)
+    .join("\n")}\n`;
+
+/** Downloads from `archives`, `nodes` and the release's sums by name; notes each address asked. */
+const from = (
+  archives: Record<string, Uint8Array>,
+  nodes: Record<string, Uint8Array> = {},
+  sums = sumsOf(archives),
+) => {
   const asked: string[] = [];
   return {
     asked,
     download: async (url: string) => {
       asked.push(url);
+      if (url.endsWith("/SHA256SUMS")) return new TextEncoder().encode(sums);
       const runner = SYSTEMS.find((s) => url.endsWith(`/${archiveOf(s)}`));
       const node = SYSTEMS.find((s) => url === nodeUrlOf(NODE, s));
       const bytes = (runner && archives[runner]) || (node && nodes[node]);
@@ -169,27 +177,8 @@ const from = (archives: Record<string, Uint8Array>, nodes: Record<string, Uint8A
   };
 };
 
-/** Both archives of each system, and a pin of them. */
-const both = (...systems: string[]) => {
-  const archives = Object.fromEntries(systems.map((s) => [s, archive(s)]));
-  const nodes = Object.fromEntries(systems.map((s) => [s, nodeArchive(s)]));
-  return { archives, nodes, pin: pinOf(archives, nodes), io: from(archives, nodes) };
-};
-
 describe("the pin", () => {
-  it("names one release, its commit and a checksum for every system it is built for", () => {
-    const pin = readPin(readFileSync(app("lite-runner.json"), "utf8"));
-    expect(pin.repository).toBe("Tam-ma/tamma-brain");
-    expect(pin.commit).toMatch(/^[0-9a-f]{40}$/);
-    expect(pin.release).toBe(`flow-runner-${pin.commit.slice(0, 7)}`);
-    expect(Object.keys(pin.archives).sort()).toEqual([...SYSTEMS].sort());
-    for (const hash of Object.values(pin.archives)) expect(hash).toMatch(/^[0-9a-f]{64}$/);
-    expect(urlOf(pin, "x86_64-pc-windows-msvc")).toBe(
-      `https://github.com/Tam-ma/tamma-brain/releases/download/${pin.release}/tamma-flow-runner-x86_64-pc-windows-msvc.tar.gz`,
-    );
-  });
-
-  it("names the Node the runner gets, new enough for it, with a checksum for every system", () => {
+  it("names the Node the runner runs on, new enough for it, with a checksum for every system", () => {
     const { node } = readPin(readFileSync(app("lite-runner.json"), "utf8"));
     const [major = 0, minor = 0] = node.version.split(".").map(Number);
     expect(major > 22 || (major === 22 && minor >= 12), node.version).toBe(true);
@@ -204,15 +193,27 @@ describe("the pin", () => {
     expect(nodeArchiveOf(v, "x86_64-unknown-linux-gnu")).toBe(`node-v${v}-linux-x64.tar.gz`);
   });
 
-  it("refuses one that is not whole, or whose release is of another commit", () => {
-    const good = pinOf({});
+  it("names no release of the runner: the editor gets the one the flows name", () => {
+    const text = readFileSync(app("lite-runner.json"), "utf8");
+    const pin = JSON.parse(text);
+    expect(Object.keys(pin).sort()).toEqual(["node", "wrangler"]);
+    expect(text).not.toContain("flow-runner-");
+    expect(text).not.toContain("tamma-brain");
+  });
+
+  it("names the wrangler an older runner gets on its first run, with about how much that is", () => {
+    const { wrangler } = readPin(readFileSync(app("lite-runner.json"), "utf8"));
+    expect(wrangler.package).toMatch(/^wrangler@\d+\.\d+\.\d+$/);
+    expect(wrangler.download).toBeGreaterThan(10_000_000);
+    expect(wrangler.unpacked).toBeGreaterThan(wrangler.download);
+    const host = readFileSync(app("src-tauri/src/runner/tools.rs"), "utf8");
+    expect(host).toContain('include_str!("../../../lite-runner.json")');
+  });
+
+  it("refuses one that is not whole", () => {
+    const good = pinOf();
     const bad = (change: object) => () => readPin(JSON.stringify({ ...good, ...change }));
     expect(bad({})).not.toThrow();
-    expect(bad({ release: "flow-runner-1234567" })).toThrow(/commit/);
-    expect(bad({ commit: "abc1234" })).toThrow(/commit/);
-    expect(bad({ archives: { "aarch64-apple-darwin": "00" } })).toThrow(/x86_64-apple-darwin/);
-    const short = { ...good.archives, "x86_64-pc-windows-msvc": "f".repeat(63) };
-    expect(bad({ archives: short })).toThrow(/x86_64-pc-windows-msvc/);
     const node = (change: object) => bad({ node: { ...good.node, ...change } });
     expect(bad({ node: undefined })).toThrow(/Node/);
     expect(node({ version: "22.11.0" })).toThrow(/22\.12/);
@@ -221,6 +222,10 @@ describe("the pin", () => {
     expect(node({ archives: { ...good.node.archives, "aarch64-apple-darwin": "" } })).toThrow(
       /Node.*aarch64-apple-darwin/,
     );
+    const wrangler = (change: object) => bad({ wrangler: { ...good.wrangler, ...change } });
+    expect(bad({ wrangler: undefined })).toThrow(/wrangler/);
+    expect(wrangler({ package: "wrangler@latest" })).toThrow(/wrangler/);
+    expect(wrangler({ download: "80 MB" })).toThrow(/wrangler/);
   });
 
   it("takes Node's checksums from nodejs.org's SHASUMS256.txt, and refuses sums that leave a system out", () => {
@@ -236,142 +241,147 @@ describe("the pin", () => {
     expect(() => nodePinFrom("22.3.0", lines.join("\n"))).toThrow(/22\.12/);
   });
 
-  it("is made from a release's SHA256SUMS, and refuses sums that leave a system out", () => {
-    const sums = SYSTEMS.map((s, i) => `${String(i).repeat(64)}  ${archiveOf(s)}`).join("\n");
-    // The Node pinned before stays.
-    const { node } = pinOf({});
-    const pin = pinFrom("flow-runner-abc1234", COMMIT, `${sums}\n`, node);
-    expect(pin.archives["x86_64-apple-darwin"]).toBe("1".repeat(64));
-    expect(pin.node).toEqual(node);
-    expect(pin).toEqual(readPin(JSON.stringify(pin)));
-    const lacking = sums.split("\n").slice(1).join("\n");
-    const of = (release: string, sums: string) => () => pinFrom(release, COMMIT, sums, node);
-    expect(of("flow-runner-abc1234", lacking)).toThrow(/aarch64-apple-darwin/);
-    expect(of("flow-runner-1111111", sums)).toThrow(/commit/);
-    expect(of("flow-runner-abc1234", `${sums}\nnot a line`)).toThrow(/line/);
-  });
-
-  it("is the only place the release is named: the builds take it from there", () => {
-    const pin = readPin(readFileSync(app("lite-runner.json"), "utf8"));
+  it("is the only place Node is named: the builds take it from there", () => {
+    const { node } = readPin(readFileSync(app("lite-runner.json"), "utf8"));
     const builds = [
       ".github/workflows/installers.yml",
       ".github/workflows/ci.yml",
       "apps/flow-editor/src-tauri/tauri.lite-runner.conf.json",
     ].map((f) => readFileSync(repo(f), "utf8"));
     for (const text of builds) {
-      expect(text).not.toContain("flow-runner-");
-      expect(text).not.toContain(pin.commit.slice(0, 7));
-      expect(text).not.toContain(pin.node.version);
+      expect(text).not.toContain(node.version);
       expect(text).not.toContain("nodejs.org");
     }
     expect(builds[0]).toContain("scripts/lite-runner.ts fetch");
     expect(builds[0]).toContain("--config src-tauri/tauri.lite-runner.conf.json");
+    // Only Node goes in the installers: no program of the runner beside the editor's.
     const overlay = JSON.parse(builds[2] ?? "");
-    expect(overlay.bundle.externalBin).toEqual(["binaries/tamma-brain-flows"]);
+    expect(overlay.bundle.externalBin).toBeUndefined();
     expect(overlay.bundle.resources).toEqual({ "lite-runner/": "lite-runner/" });
     const ignored = readFileSync(app("src-tauri/.gitignore"), "utf8");
-    for (const dir of ["/binaries/", "/lite-runner/"]) expect(ignored).toContain(dir);
+    expect(ignored).toContain("/lite-runner/");
+    expect(ignored).not.toContain("/binaries/");
   });
 });
 
 describe("the parts of the bundle", () => {
-  it("are one list, which the fetch, the installers and the editor all check", () => {
+  it("are Node's, in one list, which the fetch, the installers and the editor all check", () => {
     const manifest = JSON.parse(readFileSync(app("lite-bundle.json"), "utf8"));
-    expect(manifest.program).toBe("tamma-brain-flows");
-    expect(bundleParts("x86_64-pc-windows-msvc")).toEqual(
-      expect.arrayContaining(["lite-worker/worker/shim.mjs", "node/node.exe", "node/npx.cmd"]),
-    );
-    expect(bundleParts("aarch64-apple-darwin")).toEqual(
-      expect.arrayContaining(["COMMIT", "lite-worker/index.js", "node/node", "node/npx"]),
-    );
+    expect(manifest.program).toBeUndefined();
+    expect(nodeParts("x86_64-pc-windows-msvc")).toEqual([
+      "node/LICENSE",
+      "node/node_modules/npm/bin/npx-cli.js",
+      "node/node.exe",
+      "node/npx.cmd",
+    ]);
+    expect(nodeParts("aarch64-apple-darwin")).toEqual([
+      "node/LICENSE",
+      "node/node_modules/npm/bin/npx-cli.js",
+      "node/node",
+      "node/npx",
+    ]);
     const installers = readFileSync(repo(".github/workflows/installers.yml"), "utf8");
     expect(installers).toContain("lite-bundle.json");
-    expect(installers).not.toContain("shim.mjs");
     const host = readFileSync(app("src-tauri/src/runner/lite.rs"), "utf8");
     expect(host).toContain('include_str!("../../../lite-bundle.json")');
   });
 });
 
-describe("the job that runs the real runner", () => {
-  it("takes each action at a commit of its own, and has a time limit", () => {
-    const ci = readFileSync(repo(".github/workflows/ci.yml"), "utf8");
-    const job = /\n {2}lite-runner:\n([\s\S]*?)(?=\n {2}[\w-]+:\n|$)/.exec(ci)?.[1] ?? "";
-    expect(job).toContain("runs-on:");
-    const uses = [...job.matchAll(/uses: (\S+)/g)].map((m) => m[1]);
-    expect(uses.length).toBeGreaterThan(0);
-    for (const u of uses) expect(u).toMatch(/^[\w.-]+\/[\w.-]+@[0-9a-f]{40}$/);
-    expect(job).toMatch(/timeout-minutes: \d+/);
+describe("the installers", () => {
+  const text = () => readFileSync(repo(".github/workflows/installers.yml"), "utf8");
+
+  it("make one for each kind of Mac, each with its own Node, and none for both", () => {
+    const installers = text();
+    expect(installers).not.toContain("universal");
+    expect(installers).not.toContain("-verify_arch arm64 x86_64");
+    for (const [name, triple, arch] of [
+      ["macos-apple-silicon", "aarch64-apple-darwin", "arm64"],
+      ["macos-intel", "x86_64-apple-darwin", "x86_64"],
+    ]) {
+      const entry = new RegExp(`- name: ${name}\\n((?: {12}.*\\n)+)`).exec(installers)?.[1] ?? "";
+      expect(entry, name).toContain(`target: ${triple}`);
+      expect(entry, name).toContain(`targets: ${triple}`);
+      expect(entry, name).toContain(`arch: ${arch}`);
+      expect(entry, name).toContain(`--target ${triple} --bundles dmg`);
+      expect(entry, name).toContain(`target/${triple}/release/bundle/dmg/*.dmg`);
+    }
+    expect(installers).toContain("name: tamma-flow-editor-${{ matrix.name }}");
+  });
+
+  it("bring no runner, check Node, and say how big each installer is", () => {
+    const installers = text();
+    for (const gone of ["RUNNER.USAGE", "COMMIT", ".program", "flow-runner"])
+      expect(installers).not.toContain(gone);
+    expect(installers).toContain("node.version");
+    expect(installers).toContain('test "$(lipo -archs "$node/node")" = "$ARCH"');
+    expect(installers.match(/GITHUB_STEP_SUMMARY/g)?.length).toBe(2);
   });
 });
 
-describe("fetching the runner", () => {
-  it("names the systems a build is for", () => {
-    expect(archivesFor("universal-apple-darwin")).toEqual([
-      "aarch64-apple-darwin",
-      "x86_64-apple-darwin",
-    ]);
-    expect(archivesFor("x86_64-pc-windows-msvc")).toEqual(["x86_64-pc-windows-msvc"]);
-    expect(() => archivesFor("aarch64-pc-windows-msvc")).toThrow(/no runner/);
+describe("the job that runs the real runner", () => {
+  const job = () => {
+    const ci = readFileSync(repo(".github/workflows/ci.yml"), "utf8");
+    return /\n {2}lite-runner:\n([\s\S]*?)(?=\n {2}[\w-]+:\n|$)/.exec(ci)?.[1] ?? "";
+  };
+
+  it("takes each action at a commit of its own, and has a time limit", () => {
+    const text = job();
+    expect(text).toContain("runs-on:");
+    const uses = [...text.matchAll(/uses: (\S+)/g)].map((m) => m[1]);
+    expect(uses.length).toBeGreaterThan(0);
+    for (const u of uses) expect(u).toMatch(/^[\w.-]+\/[\w.-]+@[0-9a-f]{40}$/);
+    expect(text).toMatch(/timeout-minutes: \d+/);
+  });
+
+  it("runs a release it names by its whole commit, unpacked as the editor keeps it", () => {
+    const text = job();
+    expect(text).toMatch(/LITE_RELEASE: [0-9a-f]{40}\n/);
+    expect(text).toContain('unpack --release "$LITE_RELEASE"');
+    expect(text).toContain("FLOW_EDITOR_LITE_RELEASE=");
+  });
+});
+
+describe("fetching Node for an installer", () => {
+  it("names the systems a build is for: one at a time", () => {
+    expect(systemsFor("x86_64-pc-windows-msvc")).toEqual(["x86_64-pc-windows-msvc"]);
+    expect(systemsFor("aarch64-apple-darwin")).toEqual(["aarch64-apple-darwin"]);
+    expect(() => systemsFor("universal-apple-darwin")).toThrow(/no Node/);
+    expect(() => systemsFor("aarch64-pc-windows-msvc")).toThrow(/no Node/);
     expect(hostTarget("darwin", "arm64")).toBe("aarch64-apple-darwin");
     expect(hostTarget("darwin", "x64")).toBe("x86_64-apple-darwin");
     expect(hostTarget("win32", "x64")).toBe("x86_64-pc-windows-msvc");
     expect(hostTarget("linux", "x64")).toBe("x86_64-unknown-linux-gnu");
-    expect(() => hostTarget("linux", "arm64")).toThrow(/no runner/);
+    expect(() => hostTarget("linux", "arm64")).toThrow(/no Node/);
   });
 
-  it("puts the program where Tauri takes it from, and the Worker, COMMIT and Node in the resources", async () => {
+  it("puts only Node in the resources, as its installer for Windows lays it out", async () => {
     const triple = "x86_64-pc-windows-msvc";
-    const { pin, io } = both(triple);
+    const nodes = { [triple]: nodeArchive(triple) };
+    const io = from({}, nodes);
     const out = scratch();
-    await fetchRunner(pin, triple, out, io);
-    expect(io.asked).toEqual([urlOf(pin, triple), nodeUrlOf(NODE, triple)]);
-    const program = join(out, "binaries", `tamma-brain-flows-${triple}.exe`);
-    expect(readFileSync(program, "utf8")).toBe(`program for ${triple}`);
+    await fetchNode(pinOf(nodes), triple, out, io);
+    expect(io.asked).toEqual([nodeUrlOf(NODE, triple)]);
     const resources = join(out, "lite-runner");
-    expect(readFileSync(join(resources, "COMMIT"), "utf8").trim()).toBe(COMMIT);
-    for (const f of ["index.js", "package.json", "worker/shim.mjs"])
-      expect(existsSync(join(resources, "lite-worker", f)), f).toBe(true);
-    // Node as its installer for Windows lays it out, with only what npx needs.
     const node = join(resources, "node");
     expect(readFileSync(join(node, "node.exe"), "utf8")).toBe(`node for ${triple}`);
     expect(readFileSync(join(node, "npx.cmd"), "utf8")).toBe("npx for Windows");
     expect(readFileSync(join(node, "node_modules/npm/bin/npx-cli.js"), "utf8")).toBe("npx");
     expect(readFileSync(join(node, "LICENSE"), "utf8")).toBe("Node's licence");
     expect(existsSync(join(node, "npm.cmd"))).toBe(false);
-    for (const part of bundleParts(triple))
+    for (const part of nodeParts(triple))
       expect(existsSync(join(resources, part)), part).toBe(true);
+    expect(existsSync(join(resources, "COMMIT"))).toBe(false);
+    expect(existsSync(join(out, "binaries"))).toBe(false);
   });
 
-  it("refuses a release that lacks a part the editor needs, and puts nothing in place", async () => {
-    const triple = "x86_64-unknown-linux-gnu";
-    const dir = scratch();
-    const top = join(dir, `tamma-flow-runner-${triple}`);
-    mkdirSync(join(top, "lite-worker"), { recursive: true });
-    writeFileSync(join(top, "tamma-brain-flows"), "program");
-    writeFileSync(join(top, "COMMIT"), `${COMMIT}\n`);
-    writeFileSync(join(top, "lite-worker", "index.js"), "");
-    writeFileSync(join(top, "lite-worker", "package.json"), "{}");
-    const made = spawnSync("tar", ["-czf", "a.tar.gz", `tamma-flow-runner-${triple}`], {
-      cwd: dir,
-    });
-    expect(made.status).toBe(0);
-    const archives = { [triple]: new Uint8Array(readFileSync(join(dir, "a.tar.gz"))) };
+  it("gives a Mac only its own Node, with an npx beside it that runs npm's with that Node", async () => {
+    const triple = "aarch64-apple-darwin";
     const nodes = { [triple]: nodeArchive(triple) };
     const out = scratch();
-    await expect(
-      fetchRunner(pinOf(archives, nodes), triple, out, from(archives, nodes)),
-    ).rejects.toThrow(/shim\.mjs/);
-    expect(existsSync(join(out, "lite-runner"))).toBe(false);
-  });
-
-  it("gives a Mac or Linux build Node with an npx beside it that runs npm's with that Node", async () => {
-    const triple = "x86_64-unknown-linux-gnu";
-    const { pin, io } = both(triple);
-    const out = scratch();
-    await fetchRunner(pin, triple, out, io);
+    await fetchNode(pinOf(nodes), triple, out, from({}, nodes));
     const node = join(out, "lite-runner", "node");
-    expect(readFileSync(join(node, "node_modules/npm/bin/npx-cli.js"), "utf8")).toBe("npx");
-    expect(readFileSync(join(node, "LICENSE"), "utf8")).toBe("Node's licence");
+    expect(readFileSync(join(node, "node"), "utf8")).toContain(`node for ${triple}`);
+    expect(readFileSync(join(node, "node"), "utf8")).not.toContain("x86_64-apple-darwin");
     expect(existsSync(join(node, "include"))).toBe(false);
     expect(existsSync(join(node, "bin"))).toBe(false);
     if (process.platform === "win32") return;
@@ -380,96 +390,75 @@ describe("fetching the runner", () => {
     expect(npx.stdout.trim()).toBe(
       `node for ${triple}: ${join(node, "node_modules/npm/bin/npx-cli.js")} --yes wrangler`,
     );
-  });
-
-  it("refuses an archive whose checksum is not the pinned one, and puts nothing in place", async () => {
-    const triple = "x86_64-unknown-linux-gnu";
-    const { pin, io } = both(triple);
-    pin.archives[triple] = "0".repeat(64);
-    const out = scratch();
-    await expect(fetchRunner(pin, triple, out, io)).rejects.toThrow(/SHA-256/);
-    expect(existsSync(join(out, "binaries"))).toBe(false);
-    expect(existsSync(join(out, "lite-runner"))).toBe(false);
+    const script = readFileSync(app("scripts/lite-runner.ts"), "utf8");
+    expect(script).not.toContain("lipo");
+    expect(script).not.toContain("universal");
   });
 
   it("refuses a Node whose checksum is not the pinned one, and puts nothing in place", async () => {
     const triple = "x86_64-pc-windows-msvc";
-    const { pin, io } = both(triple);
+    const nodes = { [triple]: nodeArchive(triple) };
+    const pin = pinOf(nodes);
     pin.node.archives[triple] = "0".repeat(64);
     const out = scratch();
-    await expect(fetchRunner(pin, triple, out, io)).rejects.toThrow(
+    await expect(fetchNode(pin, triple, out, from({}, nodes))).rejects.toThrow(
       new RegExp(`node-v${NODE}-win-x64.zip has the SHA-256`),
     );
-    expect(existsSync(join(out, "binaries"))).toBe(false);
     expect(existsSync(join(out, "lite-runner"))).toBe(false);
   });
 
-  it("refuses an archive of another commit than the pinned one", async () => {
+  it("leaves Node that was in place before when the new one is refused", async () => {
     const triple = "x86_64-unknown-linux-gnu";
-    const archives = { [triple]: archive(triple, { commit: "f".repeat(40) }) };
     const nodes = { [triple]: nodeArchive(triple) };
     const out = scratch();
-    await expect(
-      fetchRunner(pinOf(archives, nodes), triple, out, from(archives, nodes)),
-    ).rejects.toThrow(/ffffffff/);
-    expect(existsSync(join(out, "lite-runner"))).toBe(false);
+    await fetchNode(pinOf(nodes), triple, out, from({}, nodes));
+    const pin = pinOf(nodes);
+    pin.node.archives[triple] = "0".repeat(64);
+    await expect(fetchNode(pin, triple, out, from({}, nodes))).rejects.toThrow(/SHA-256/);
+    expect(existsSync(join(out, "lite-runner", "node", "node"))).toBe(true);
   });
+});
 
-  it("gives a universal Mac build both programs and one made of the two, and so of Node", async () => {
-    const [arm, intel] = ["aarch64-apple-darwin", "x86_64-apple-darwin"] as const;
-    const { pin, io } = both(arm, intel);
-    const out = scratch();
-    const merged: string[][] = [];
-    const merge = (parts: string[], to: string) => {
-      merged.push(parts);
-      writeFileSync(to, parts.map((p) => readFileSync(p, "utf8")).join("+"));
-    };
-    await fetchRunner(pin, "universal-apple-darwin", out, { ...io, merge });
-    const at = (t: string) => join(out, "binaries", `tamma-brain-flows-${t}`);
-    expect(readFileSync(at(arm), "utf8")).toBe(`program for ${arm}`);
-    expect(readFileSync(at(intel), "utf8")).toBe(`program for ${intel}`);
-    expect(readFileSync(at("universal-apple-darwin"), "utf8")).toBe(
-      `program for ${arm}+program for ${intel}`,
+describe("unpacking a release for the test of the real runner", () => {
+  const triple = "x86_64-pc-windows-msvc";
+
+  it("checks it by its release's SHA256SUMS and its COMMIT, and puts the pinned Node in it", async () => {
+    const archives = { [triple]: archive(triple) };
+    const nodes = { [triple]: nodeArchive(triple) };
+    const io = from(archives, nodes);
+    const top = await unpackRelease(pinOf(nodes), COMMIT, triple, scratch(), io);
+    expect(io.asked).toEqual([
+      releaseUrlOf(COMMIT, "SHA256SUMS"),
+      releaseUrlOf(COMMIT, archiveOf(triple)),
+      nodeUrlOf(NODE, triple),
+    ]);
+    expect(releaseUrlOf(COMMIT, "SHA256SUMS")).toBe(
+      "https://github.com/Tam-ma/tamma-brain/releases/download/flow-runner-abc1234/SHA256SUMS",
     );
-    expect(merged[0]).toEqual([at(arm), at(intel)]);
-    const node = readFileSync(join(out, "lite-runner", "node", "node"), "utf8");
-    expect(node).toContain(`node for ${arm}`);
-    expect(node).toContain(`+#!/bin/sh`);
-    expect(node).toContain(`node for ${intel}`);
-    expect(merged).toHaveLength(2);
-  });
-
-  it("refuses two Mac archives whose Workers differ", async () => {
-    const [arm, intel] = ["aarch64-apple-darwin", "x86_64-apple-darwin"] as const;
-    const archives = { [arm]: archive(arm), [intel]: archive(intel, { worker: "other" }) };
-    const nodes = { [arm]: nodeArchive(arm), [intel]: nodeArchive(intel) };
-    const out = scratch();
-    const io = { ...from(archives, nodes), merge: () => {} };
-    await expect(
-      fetchRunner(pinOf(archives, nodes), "universal-apple-darwin", out, io),
-    ).rejects.toThrow(/Worker/);
-    expect(existsSync(join(out, "lite-runner"))).toBe(false);
-  });
-
-  it("refuses two Mac archives of Node whose npm differs", async () => {
-    const [arm, intel] = ["aarch64-apple-darwin", "x86_64-apple-darwin"] as const;
-    const archives = { [arm]: archive(arm), [intel]: archive(intel) };
-    const nodes = { [arm]: nodeArchive(arm), [intel]: nodeArchive(intel, { npm: "other" }) };
-    const out = scratch();
-    const io = { ...from(archives, nodes), merge: () => {} };
-    await expect(
-      fetchRunner(pinOf(archives, nodes), "universal-apple-darwin", out, io),
-    ).rejects.toThrow(/npm/);
-    expect(existsSync(join(out, "lite-runner"))).toBe(false);
-  });
-
-  it("unpacks a release for the test of the real runner with its Node in it", async () => {
-    const triple = "x86_64-pc-windows-msvc";
-    const { pin, io } = both(triple);
-    const top = await unpackRunner(pin, triple, scratch(), io);
     expect(readFileSync(join(top, "COMMIT"), "utf8").trim()).toBe(COMMIT);
+    expect(readFileSync(join(top, "tamma-brain-flows.exe"), "utf8")).toBe(`program for ${triple}`);
     expect(readFileSync(join(top, "node", "node.exe"), "utf8")).toBe(`node for ${triple}`);
     expect(existsSync(join(top, "node", "npx.cmd"))).toBe(true);
+  });
+
+  it("refuses an archive that is not the one its release lists, or of another commit", async () => {
+    const nodes = { [triple]: nodeArchive(triple) };
+    const archives = { [triple]: archive(triple) };
+    const wrong = from(archives, nodes, sumsOf({ [triple]: new Uint8Array([1]) }));
+    await expect(unpackRelease(pinOf(nodes), COMMIT, triple, scratch(), wrong)).rejects.toThrow(
+      /SHA-256/,
+    );
+    const none = from(archives, nodes, sumsOf({}));
+    await expect(unpackRelease(pinOf(nodes), COMMIT, triple, scratch(), none)).rejects.toThrow(
+      /SHA256SUMS has no/,
+    );
+    const other = { [triple]: archive(triple, { commit: "f".repeat(40) }) };
+    await expect(
+      unpackRelease(pinOf(nodes), COMMIT, triple, scratch(), from(other, nodes)),
+    ).rejects.toThrow(/ffffffff/);
+    await expect(
+      unpackRelease(pinOf(nodes), "abc1234", triple, scratch(), from(archives, nodes)),
+    ).rejects.toThrow(/whole commit/);
   });
 });
 

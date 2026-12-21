@@ -1420,7 +1420,7 @@ mod tests {
         let api = Arc::new(tools::tests::MemoryApi::default());
         let (g, config, data) = with_tools("tools-lite", api.clone());
         let lite = tools::tests::tooling("sample-org/lite");
-        let archive = tools::tests::archive_for(system);
+        let archive = tools::tests::lite_archive_for(system, false);
         tools::tests::published_for(&api, &lite, &archive, &tools::sha256_of(&archive), system);
         let list = g.check_tools(&config, &data).unwrap();
         assert_eq!(
@@ -1434,6 +1434,7 @@ mod tests {
             .unwrap();
         let program = g.runner(&data, "lite").unwrap().program;
         assert!(program.starts_with(tooling_dir(&data).join("lite/runner")));
+        assert!(program.ends_with(tools::program_of("lite")));
         assert!(matches!(
             state_of(&g.tools(&data), "lite", "runner"),
             FetchedState::Kept { .. }
@@ -1445,6 +1446,106 @@ mod tests {
             "{:?}",
             api.asked()
         );
+    }
+
+    #[test]
+    fn a_run_finds_the_runner_the_flows_name_kept_or_what_getting_it_takes() {
+        let Some(system) = tools::system() else {
+            return;
+        };
+        let other = if system == "x86_64-unknown-linux-gnu" {
+            "aarch64-apple-darwin"
+        } else {
+            "x86_64-unknown-linux-gnu"
+        };
+        let api = Arc::new(tools::tests::MemoryApi::default());
+        // No copy of the flows: they name none.
+        let (config, data) = dirs("launch-no-copy");
+        let mut g = nobody();
+        g.api = Some(api.clone());
+        assert!(matches!(
+            g.launch(&config, &data, "lite", Ask::Status),
+            Launch::NoneNamed
+        ));
+
+        let (g, config, data) = with_tools("launch", api.clone());
+        assert!(matches!(
+            g.launch(&config, &data, "desktop", Ask::Status),
+            Launch::NoneNamed
+        ));
+        // Not kept, and GitHub not to be asked, as when a run starts.
+        assert!(matches!(
+            g.launch(&config, &data, "lite", Ask::Start),
+            Launch::NotKept
+        ));
+        assert!(api.asked().is_empty(), "{:?}", api.asked());
+
+        // GitHub out of reach.
+        let lite = tools::tests::tooling("sample-org/lite");
+        let tag = format!("repos/{}/releases/tags/{}", lite.repository, lite.tag());
+        api.fails(&tag, tools::ApiError::Offline);
+        assert!(matches!(
+            g.launch(&config, &data, "lite", Ask::Status),
+            Launch::Offline
+        ));
+        // Another answer that is no release.
+        api.fails(&tag, tools::ApiError::Answered(Some(500)));
+        assert!(matches!(
+            g.launch(&config, &data, "lite", Ask::Status),
+            Launch::Failed { .. }
+        ));
+
+        // A release with none for this computer, as Lite's before Windows was built.
+        let archive = tools::tests::lite_archive_for(other, false);
+        tools::tests::published_for(&api, &lite, &archive, &tools::sha256_of(&archive), other);
+        match g.launch(&config, &data, "lite", Ask::Status) {
+            Launch::NotAvailable(why) => assert_eq!(
+                why,
+                format!(
+                    "not available for this version on {}",
+                    tools::computer(system)
+                )
+            ),
+            other => panic!("{other:?}"),
+        }
+
+        // Published: what to download, and how big it is, before anything is downloaded.
+        let archive = tools::tests::lite_archive_for(system, false);
+        tools::tests::published_for(&api, &lite, &archive, &tools::sha256_of(&archive), system);
+        let Launch::Get(to_get) = g.launch(&config, &data, "lite", Ask::Status) else {
+            panic!("nothing to get");
+        };
+        assert_eq!(to_get, shown(&lite, archive.len()));
+        assert!(api.asked().iter().all(|p| !p.contains("/assets/")));
+        assert_eq!(
+            serde_json::to_value(&to_get).unwrap(),
+            serde_json::json!({
+                "repository": "sample-org/lite",
+                "commit": lite.commit,
+                "asset": 8,
+                "size": archive.len(),
+            })
+        );
+
+        // Downloaded: kept, and found without asking GitHub. What the page is told is checked by
+        // names and sizes; a start checks every file and holds the version for the run.
+        g.get_runner(&config, &data, "lite", &to_get).unwrap();
+        let asked = api.asked().len();
+        let Launch::Kept { program, lease } = g.launch(&config, &data, "lite", Ask::Status) else {
+            panic!("not kept");
+        };
+        assert!(program.ends_with(tools::program_of("lite")));
+        assert!(lease.is_none());
+        let Launch::Kept {
+            program: started,
+            lease,
+        } = g.launch(&config, &data, "lite", Ask::Start)
+        else {
+            panic!("not kept");
+        };
+        assert_eq!(started, program);
+        assert!(lease.is_some());
+        assert_eq!(api.asked().len(), asked);
     }
 
     #[test]

@@ -7,9 +7,12 @@ import {
   changedReview,
   crowded,
   keptRoute,
+  liteFirstRun,
   liteNeeds,
   liteNotAvailable,
+  liteOffline,
   liteRun,
+  liteToGet,
   long,
   nobodyKnows,
   openFlow,
@@ -20,6 +23,8 @@ import {
   setNext,
   tidies,
   tidy,
+  toolsFailed,
+  toolsGetting,
 } from "./flows.ts";
 import { onlyThere, openSheet, openTidy, versionsPage } from "./versions.ts";
 
@@ -1109,10 +1114,10 @@ function LITE_SCENES(): Scene[] {
     [
       {
         name: "lite-run-ready",
-        says: "The Run tab of a Lite playbook, with the runner that came with the editor.",
+        says: "The Run tab of a Lite playbook, with the runner of the release the flows name.",
         go: async (page) => {
           await openLite(page, {});
-          await expect(page.getByTestId("run-program")).toHaveText("Came with the editor");
+          await expect(page.getByTestId("run-program")).toHaveText("From its release");
         },
       },
       {
@@ -1165,8 +1170,42 @@ function LITE_SCENES(): Scene[] {
         },
       },
       {
+        name: "lite-run-get",
+        says: "The version the flows name, not on this computer yet: how big it is, to download once.",
+        go: async (page) => {
+          await openLite(page, { status: liteToGet });
+          await expect(page.getByTestId("get-runner")).toBeVisible();
+        },
+      },
+      {
+        name: "lite-run-internet-once",
+        says: "Nothing kept and no internet: the internet is needed once, and to try again.",
+        go: async (page) => {
+          await openLite(page, { status: liteOffline });
+          await expect(page.getByTestId("look-again")).toHaveText("Try again");
+        },
+      },
+      {
+        name: "lite-run-tools",
+        says: "An older release's first run on a computer: its tools are downloaded once, with how much and how far.",
+        go: async (page) => {
+          await openLite(page, { status: liteFirstRun(), run: "dry-run", tools: [toolsGetting] });
+          await page.getByTestId("run").click();
+          await expect(page.getByTestId("lite-tools")).toContainText("40%");
+        },
+      },
+      {
+        name: "lite-run-tools-failed",
+        says: "When those tools could not be downloaded: a plain reason, npm's words under Details, and to try again.",
+        go: async (page) => {
+          await openLite(page, { status: liteFirstRun(), run: "dry-run", tools: [toolsFailed] });
+          await page.getByTestId("run").click();
+          await expect(page.getByTestId("tools-again")).toBeVisible();
+        },
+      },
+      {
         name: "lite-run-not-available",
-        says: "When the runner that came with the editor is not whole: a plain reason, with the path under Details, and to try again.",
+        says: "A release with no runner for this computer: a plain reason, why under Details, and to try again.",
         go: async (page) => {
           await openLite(page, { status: liteNotAvailable });
           await expect(page.getByTestId("look-again")).toHaveText("Try again");

@@ -668,6 +668,9 @@ mod ipc_tests {
             ("run_read", json!({ "run": 1 }), "missing"),
             ("run_order", order, "missing"),
             ("pick_runner", json!({ "source": "brain" }), "invalid"),
+            // Only Lite's runner has tools to get before its first run.
+            ("tools_start", json!({ "source": "desktop" }), "invalid"),
+            ("tools_read", json!({ "source": "desktop" }), "invalid"),
         ] {
             let e = invoke(&w, cmd, body).unwrap_err();
             assert_eq!(e["kind"], kind, "{cmd}: {e}");

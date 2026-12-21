@@ -2,11 +2,16 @@ import { expect, type Page, test } from "@playwright/test";
 import {
   asPaused,
   asSandbox,
+  liteFirstRun,
   liteNeeds,
   liteNotAvailable,
+  liteOffline,
   liteRun,
+  liteToGet,
   openLite,
   setNext,
+  toolsFailed,
+  toolsGetting,
 } from "./flows.ts";
 
 /** Lite's Run tab. The runs are played from what its real runner wrote for the made-up pack. */
@@ -15,7 +20,7 @@ const status = (page: Page) => page.getByTestId("run-status");
 
 test("a run pauses, steps and is aborted, shown on the playbook's graph", async ({ page }) => {
   await openLite(page, { run: "paused-aborted", code: 3 });
-  await expect(page.getByTestId("run-program")).toHaveText("Came with the editor");
+  await expect(page.getByTestId("run-program")).toHaveText("From its release");
   await expect(page.getByTestId("pick-project")).toHaveCount(0);
   await asPaused(page);
   await page.getByTestId("run").click();
@@ -49,19 +54,42 @@ test("a replay is compared with its recording", async ({ page }) => {
   await expect(page.getByTestId("diff-summary")).toContainText("difference");
 });
 
-test("the editor's own runner that is not whole offers only to try again", async ({ page }) => {
+test("a release with no runner for this computer says only that, and offers to try again", async ({
+  page,
+}) => {
   await openLite(page, { status: liteNotAvailable });
   const note = page.getByTestId("no-runner");
   await expect(note).toContainText("This version's runner isn't available.");
-  await expect(note).toContainText("Part of the editor is missing. Install the editor again.");
-  // The path only under Details, which opens.
-  await expect(note.getByText("node/node is missing.")).toBeHidden();
+  // Why, only under Details, which opens.
+  await expect(note.getByText("on Windows")).toBeHidden();
   await note.getByText("Details").click();
-  await expect(note.getByText("node/node is missing.")).toBeVisible();
+  await expect(note.getByText("Not available for this version on Windows.")).toBeVisible();
   await expect(note.locator("pre")).toHaveCount(0);
   await expect(page.getByTestId("pick-runner")).toHaveCount(0);
   await expect(page.getByTestId("look-again")).toHaveText("Try again");
   await expect(page.getByTestId("run")).toHaveCount(0);
+});
+
+test("the version the flows name is downloaded once, its size said first, and then it runs", async ({
+  page,
+}) => {
+  await openLite(page, { status: liteToGet, run: "dry-run" });
+  await expect(page.getByTestId("no-runner")).toContainText("downloaded once");
+  await expect(page.getByTestId("get-runner")).toHaveText("Download it (4.8 MB)");
+  await expect(page.getByTestId("run")).toHaveCount(0);
+  await page.getByTestId("get-runner").click();
+  await expect(page.getByTestId("run-program")).toHaveText("From its release");
+  await page.getByTestId("run").click();
+  await expect(status(page)).toHaveText("Finished");
+});
+
+test("with no internet and nothing kept, it says the internet is needed once", async ({ page }) => {
+  await openLite(page, { status: liteOffline });
+  await expect(page.getByTestId("no-runner")).toContainText(
+    "Lite test runs need the internet once to get this version's runner.",
+  );
+  await expect(page.getByTestId("look-again")).toHaveText("Try again");
+  await expect(page.getByTestId("get-runner")).toHaveCount(0);
 });
 
 test("what is missing in a developer folder is listed with its commands, and nothing is simulated", async ({
@@ -72,4 +100,35 @@ test("what is missing in a developer folder is listed with its commands, and not
   await expect(page.getByTestId("no-runner")).toContainText("worker-build --release");
   await expect(page.getByTestId("run")).toHaveCount(0);
   await expect(page.getByTestId("simulated")).toHaveCount(0);
+});
+
+test("an older release's first run gets its tools first, saying how much and how far, then runs", async ({
+  page,
+}) => {
+  await openLite(page, {
+    status: liteFirstRun(),
+    run: "dry-run",
+    tools: [toolsGetting, toolsGetting, toolsGetting, { state: "ready" }],
+  });
+  await page.getByTestId("run").click();
+  const tools = page.getByTestId("lite-tools");
+  await expect(tools).toContainText("Getting Lite's runner tools (once, about 80 MB)");
+  await expect(tools.getByRole("progressbar")).toHaveAttribute("value", String(164_000_000));
+  await expect(tools).toContainText("40%");
+  await expect(status(page)).toHaveText("Finished");
+  await expect(tools).toHaveCount(0);
+});
+
+test("tools that could not be got say so plainly, with npm's words under Details", async ({
+  page,
+}) => {
+  await openLite(page, { status: liteFirstRun(), run: "dry-run", tools: [toolsFailed] });
+  await page.getByTestId("run").click();
+  const failed = page.getByTestId("lite-tools-failed");
+  await expect(failed).toContainText("Lite's runner tools could not be downloaded.");
+  await expect(failed.getByText("ENOTFOUND", { exact: false }).first()).toBeHidden();
+  await failed.getByText("Details").click();
+  await expect(failed.getByText("npm error code ENOTFOUND", { exact: false })).toBeVisible();
+  await expect(page.getByTestId("tools-again")).toHaveText("Try again");
+  await expect(status(page)).toHaveCount(0);
 });

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import type { RunnerStatus } from "@flow-editor/runner";
+import type { RunnerStatus, ToolsProgress } from "@flow-editor/runner";
 import { simulateRun } from "@flow-editor/runner/simulated";
 import { expect, type Page } from "@playwright/test";
 import { liteReady } from "../../../packages/ui/src/run/memoryRunner.ts";
@@ -243,18 +243,54 @@ export const liteRun = (name: string) =>
     "utf8",
   );
 
-/** The runner that came with the editor, when part of it is gone: only that, and to try again. */
+/** A release of the runner, the version the flows name, that has none for this computer, as
+ * Lite's had none for Windows at first: only that, why under Details, and to try again. */
 export const liteNotAvailable: RunnerStatus = {
   state: "missing",
   why: "This version's runner isn't available.",
-  from: "editor",
-  needs: [
-    {
-      what: "Part of the editor is missing. Install the editor again.",
-      details:
-        "/Applications/Tamma Flow Editor.app/Contents/Resources/lite-runner/node/node is missing.",
-    },
-  ],
+  details: "Not available for this version on Windows.",
+  from: "release",
+  needs: [],
+};
+
+/** The version the flows name, not on this computer yet: how big it is, to download once. */
+export const liteToGet: RunnerStatus = {
+  state: "missing",
+  why: "This version's runner is downloaded once, then kept on this computer.",
+  from: "release",
+  needs: [],
+  get: {
+    repository: "sample-org/lite",
+    commit: "0123456789abcdef0123456789abcdef01234567",
+    asset: 8,
+    size: 4_800_000,
+  },
+};
+
+/** Nothing kept, and no internet to get it with. */
+export const liteOffline: RunnerStatus = {
+  state: "missing",
+  why: "Lite test runs need the internet once to get this version's runner.",
+  from: "release",
+  needs: [],
+};
+
+/** An older release, before its first run on this computer: npm has yet to get the wrangler it
+ * runs, which the editor gets first. */
+export const liteFirstRun = (): RunnerStatus => ({ ...liteReady(), tools: { bytes: 80_000_000 } });
+
+const MB = 1_000_000;
+/** How far getting them has come. */
+export const toolsGetting: ToolsProgress = { state: "getting", done: 164 * MB, total: 410 * MB };
+/** What npm says when the registry cannot be reached, made up as it would say it. */
+export const toolsFailed: ToolsProgress = {
+  state: "failed",
+  details: [
+    "npm error code ENOTFOUND",
+    "npm error syscall getaddrinfo",
+    "npm error errno ENOTFOUND",
+    "npm error network request to https://registry.npmjs.org/wrangler failed, reason: getaddrinfo ENOTFOUND registry.npmjs.org",
+  ].join("\n"),
 };
 
 /**
@@ -318,10 +354,15 @@ export async function openLite(
     status = liteReady(),
     run = "",
     code = 0,
-  }: { status?: RunnerStatus; run?: string; code?: number },
+    tools,
+  }: { status?: RunnerStatus; run?: string; code?: number; tools?: readonly ToolsProgress[] },
 ) {
   await page.goto("/");
-  const lite = { status, play: run ? { text: liteRun(run), code } : null };
+  const lite = {
+    status,
+    play: run ? { text: liteRun(run), code } : null,
+    ...(tools ? { tools: [...tools] } : {}),
+  };
   await page.evaluate((to) => {
     const { __memoryHost: host } = window as unknown as { __memoryHost: { runner: object } };
     Object.assign(host.runner, { lite: to });
