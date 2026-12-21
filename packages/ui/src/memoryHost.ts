@@ -20,6 +20,7 @@ import {
 import { MemoryPublisher } from "./publish/memoryPublisher.ts";
 import { MemoryRunner } from "./run/memoryRunner.ts";
 import { SOURCES, sourceOf } from "./sources.ts";
+import { MemoryRelease, type MemoryReleaseSeed } from "./updates/memoryRelease.ts";
 
 /** Each source's old folder in its product checkout, as the Tauri host's `legacy` has them. */
 const OLD_FOLDER: Partial<Record<SourceId, string>> = {
@@ -102,6 +103,8 @@ export interface MemoryHostSeed {
   published?: readonly string[] | null;
   /** Their text there, by path: the file's own when not given. */
   publishedTexts?: Record<string, string>;
+  /** The made-up updater: this version, the system, and what a check finds. */
+  release?: MemoryReleaseSeed;
 }
 
 /**
@@ -113,6 +116,7 @@ export interface MemoryHostSeed {
 export class MemoryHost implements Host {
   readonly kind = "memory" as const;
   readonly runner: MemoryRunner;
+  readonly release: MemoryRelease;
   readonly publisher = new MemoryPublisher();
   readonly files = new Map<string, string>();
   /** The files on origin/main, by path; null when nobody can say what is published. */
@@ -139,6 +143,7 @@ export class MemoryHost implements Host {
 
   constructor(seed: MemoryHostSeed = {}) {
     this.runner = new MemoryRunner(seed.stepMs);
+    this.release = new MemoryRelease(seed.release);
     this.settings = settingsOf(structuredClone(seed.settings));
     for (const [p, t] of Object.entries(seed.files ?? {})) this.files.set(p, t);
     this.published = seed.published === null ? null : new Set(seed.published ?? []);

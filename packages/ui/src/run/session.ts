@@ -373,6 +373,24 @@ export class RunSession {
     return this.state.drafts.get(flowId) ?? [];
   }
 
+  /** By flow, the stand-ins as they were last saved to a file or read from one. */
+  private readonly savedStandIns = new Map<string, string>();
+
+  /**
+   * The flows whose stand-in results are not as they were last saved or read, or have outputs
+   * that cannot be read yet: a restart of the editor would lose them.
+   */
+  unsavedStandIns(): string[] {
+    const flows = new Set([...this.state.standIns.keys(), ...this.state.drafts.keys()]);
+    return [...flows].filter((flowId) => {
+      if (this.draftsOf(flowId).length) return true;
+      const given = this.state.standIns.get(flowId) ?? new Map();
+      const saved = this.savedStandIns.get(flowId);
+      if (saved === undefined) return given.size > 0;
+      return standInsText(flowId, given) !== saved;
+    });
+  }
+
   /** Keeps outputs that cannot be read, so that they are seen to be wrong; null once they can. */
   setDraft(flowId: string, step: string, visit: number, text: string | null): void {
     const rest = this.draftsOf(flowId).filter((d) => d.step !== step || d.visit !== visit);
@@ -407,7 +425,11 @@ export class RunSession {
   async saveStandIns(flowId: string): Promise<void> {
     const text = standInsText(flowId, this.state.standIns.get(flowId) ?? new Map());
     try {
-      await this.runner.saveStandIns(`${flowId}-stand-ins.json`, text);
+      const path = await this.runner.saveStandIns(`${flowId}-stand-ins.json`, text);
+      if (path !== null) {
+        this.savedStandIns.set(flowId, text);
+        this.set({});
+      }
     } catch (e) {
       this.fail(`The stand-in results were not saved: ${failure(e)}`);
     }
@@ -423,6 +445,7 @@ export class RunSession {
       if (read.flow !== undefined && read.flow !== flowId) {
         throw new Error(`they are for ${read.flow}`);
       }
+      this.savedStandIns.set(flowId, standInsText(flowId, read.standIns));
       this.setStandIns(flowId, read.standIns);
     } catch (e) {
       this.fail(`The stand-in results were not loaded: ${failure(e)}`);

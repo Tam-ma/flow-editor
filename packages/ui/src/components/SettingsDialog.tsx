@@ -3,6 +3,8 @@ import { type EngineChoice, engineLabel } from "../engines.ts";
 import { trapTab } from "../focus.ts";
 import type { CheckoutOf, Listing, Mode, Settings } from "../host.ts";
 import { SOURCES, type SourceDef } from "../sources.ts";
+import type { Updates } from "../updates/model.ts";
+import { About } from "../updates/views.tsx";
 
 const MODES: [Mode, string][] = [
   ["system", "As the system"],
@@ -141,6 +143,10 @@ export function SettingsDialog(props: {
   onChange: (what: CheckoutOf) => void;
   /** A folder is being changed. */
   busy: boolean;
+  /** The editor's updates model, for Settings › About. */
+  updates?: Updates | null;
+  /** Opens the note on the system's warning from Settings › About. */
+  onWarning?: () => void;
   /** Something else is asked first. */
   inert?: boolean;
   onClose: () => void;
@@ -258,6 +264,14 @@ export function SettingsDialog(props: {
             </select>
           </label>
         </section>
+        {props.updates ? (
+          <About updates={props.updates} onWarning={props.onWarning ?? (() => {})} />
+        ) : (
+          <section className="about" aria-labelledby="about-title" data-testid="about">
+            <h3 id="about-title">About</h3>
+            <p>Tamma Flow Editor. This build does not update itself.</p>
+          </section>
+        )}
         <div className="dialog-actions">
           <button
             type="button"

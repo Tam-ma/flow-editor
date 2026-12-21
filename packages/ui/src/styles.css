@@ -346,6 +346,9 @@ textarea.bad {
 
 .brand-name {
   flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -3424,6 +3427,137 @@ textarea.condition {
 .needs {
   margin: 0;
   padding-left: 16px;
+  font-size: 12px;
+}
+
+/* ---------- updates and the first run ---------- */
+
+.update-note .update-version {
+  font-weight: 650;
+}
+
+.banner.update-failed {
+  align-items: flex-start;
+  background: var(--danger-soft);
+  color: var(--danger-text);
+  border-bottom-color: var(--danger-line);
+}
+
+.banner.update-failed > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.banner.update-failed button {
+  flex: none;
+  padding: 2px 10px;
+}
+
+.banner.update-failed button.link {
+  padding: 0 2px;
+}
+
+.update-details {
+  margin: 6px 0 0;
+  padding: 6px 8px;
+  max-height: 120px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text);
+  background: var(--raised);
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+.dialog.first-run {
+  width: 500px;
+}
+
+.about-app {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.about-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, var(--brand-a), var(--brand-b));
+  color: var(--on-fill);
+  font-size: 22px;
+}
+
+.about-name {
+  font-weight: 650;
+  font-size: 14px;
+}
+
+.about-version {
+  color: var(--muted);
+  font-size: 12px;
+  font-family: var(--mono);
+}
+
+.about-status {
+  font-size: 13px;
+}
+
+.about-ok {
+  color: var(--ok-text);
+  font-weight: 600;
+}
+
+.about-failed {
+  display: block;
+}
+
+.about-retry {
+  display: block;
+  margin-top: 8px;
+}
+
+.about-notes {
+  padding: 8px 10px;
+  background: var(--sunken);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: 12px;
+}
+
+.about-notes h4 {
+  margin: 0 0 4px;
+  font-size: 12px;
+}
+
+.about-notes p {
+  white-space: pre-wrap;
+}
+
+.about-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.system-said {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 10px 12px;
+  background: var(--sunken);
+  border-left: 3px solid var(--warn-fill);
+  border-radius: 0 6px 6px 0;
   font-size: 12px;
 }
 

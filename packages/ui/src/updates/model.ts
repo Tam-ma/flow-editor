@@ -1,0 +1,477 @@
+import { failure, HostError } from "../host.ts";
+
+/** A newer version, as its release says. */
+export interface Release {
+  version: string;
+  /** The release's notes, as written on GitHub. */
+  notes: string | null;
+}
+
+/** The system the editor runs on, for the words of its warning. */
+export type System = "macos" | "windows";
+
+/**
+ * What the views need from the machine to update the editor: the Tauri updater in the app, a
+ * made-up one in tests, Playwright and `vite dev`.
+ */
+export interface ReleaseHost {
+  /** This build's version. */
+  version(): Promise<string>;
+  readonly system: System;
+  /**
+   * Whether this build updates itself: an installed release does; a build of `tauri dev`, or one
+   * not in an installed app, does not.
+   */
+  installed(): Promise<boolean>;
+  /** The newest release when it is newer than this build; null when this one is the newest. */
+  check(): Promise<Release | null>;
+  /**
+   * Downloads the release the last check found, and checks it against the editor's key. What was
+   * downloaded before stays ready until this one is.
+   */
+  download(progress: (percent: number | null) => void): Promise<void>;
+  /**
+   * The host holds its work for a restart: refused, as a {@link HostError} of kind `busy`, while
+   * a run, a publish or a merge is under way (its message says what); from then on none starts.
+   * Its token is what {@link restart} and {@link unreserve} are asked with.
+   */
+  reserve(): Promise<string>;
+  /**
+   * Installs what was downloaded and starts the new version, with the token of the hold and the
+   * page's word, read with the page frozen, that nothing is unsaved. Refused otherwise; when it
+   * fails, the host lets go of its hold.
+   */
+  restart(token: string, nothingUnsaved: boolean): Promise<void>;
+  /** Lets go of the hold: runs and publishes may start again. */
+  unreserve(token: string): Promise<void>;
+  /** Whether this is the first time this install opens: then the system's warning is told. */
+  firstRun(): Promise<boolean>;
+  /** The note on the system's warning was read: it is not shown again by itself. */
+  sawFirstRun(): Promise<void>;
+}
+
+/** How often the editor looks for a newer version while it is open, besides when it starts. */
+export const EVERY_MS = 4 * 60 * 60 * 1000;
+/** How often it tries again to restart while the host has work under way. */
+export const RETRY_MS = 5 * 1000;
+
+export type UpdateState =
+  /** Not looked for yet. */
+  | { kind: "idle" }
+  /** This build does not update itself: it is not an installed release. */
+  | { kind: "off" }
+  | { kind: "checking" }
+  /** This version is the newest, as of `at`. */
+  | { kind: "current"; at: number }
+  | { kind: "downloading"; release: Release; percent: number | null }
+  | { kind: "ready"; release: Release }
+  /** The owner asked to restart; it waits for each of `why` to end. */
+  | { kind: "waiting"; release: Release; why: string[] }
+  | { kind: "restarting"; release: Release }
+  | {
+      kind: "failed";
+      during: "check" | "download" | "restart";
+      /** The release it was about, when one was found. */
+      release: Release | null;
+      /** In plain words. */
+      says: string;
+      /** As the updater said it. */
+      details: string;
+    };
+
+export interface Snapshot {
+  state: UpdateState;
+  /** The note over the window was put away until something changes. */
+  hidden: boolean;
+}
+
+/** Whether the note over the window shows. */
+export const noted = ({ state, hidden }: Snapshot): boolean =>
+  !hidden && (state.kind === "ready" || state.kind === "waiting" || state.kind === "failed");
+
+/** What the page knows that a restart would lose: unsaved changes and a run that is going. */
+export interface Work {
+  /** The flows with unsaved changes, as `id version`. */
+  unsaved: string[];
+  /** The run that is going, as `id`; null when none. */
+  running: string | null;
+  /** What is typed and not written yet, by what it is (`typing`). */
+  typing?: string[];
+  /** The flows whose stand-in results are not saved to a file. */
+  standIns?: string[];
+  /**
+   * The flows whose save is still writing, as `id version`. Until it lands, an undo back to the
+   * text saved before looks saved, and the write then makes it unsaved.
+   */
+  saving?: string[];
+  /** A publish asked for that the host does not have yet: from the yes until it is started. */
+  publishing?: boolean;
+}
+
+/** What the page gives the updates: its work as it is now, and a way to freeze it. */
+export interface Page {
+  /** What a restart would lose, read now. */
+  work(): Work;
+  /** Stops editing and new operations at once; gives what lets them go on again. */
+  freeze(): () => void;
+}
+
+const list = (names: string[]) =>
+  names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+
+/** Why the editor may not restart now, one sentence each; none when it may. */
+export function whyNot(work: Work): string[] {
+  const why: string[] = [];
+  const { unsaved } = work;
+  if (unsaved.length)
+    why.push(`${list(unsaved)} ${unsaved.length === 1 ? "has" : "have"} unsaved changes.`);
+  const typed = work.typing ?? [];
+  if (typed.length) {
+    const what = list(typed.map((t, i) => (i ? t.charAt(0).toLowerCase() + t.slice(1) : t)));
+    why.push(`${what} ${typed.length === 1 ? "has" : "have"} text that is not written yet.`);
+  }
+  if (work.standIns?.length)
+    why.push(`The stand-in results of ${list(work.standIns)} are not saved.`);
+  const saving = work.saving ?? [];
+  if (saving.length)
+    why.push(`${list(saving)} ${saving.length === 1 ? "is" : "are"} still being saved.`);
+  if (work.publishing) why.push("A publish is being prepared.");
+  if (work.running) why.push(`A run of ${work.running} is going.`);
+  return why;
+}
+
+/** A failure in plain words, with what the updater said behind it. */
+export function plain(during: "check" | "download" | "restart", e: unknown) {
+  const details = failure(e);
+  const lower = details.toLowerCase();
+  const what =
+    during === "check"
+      ? "Could not check for updates."
+      : during === "download"
+        ? "Could not download the update."
+        : "Could not install the update.";
+  const why = /signature|verify|minisign|public key/.test(lower)
+    ? "It was not signed with the editor's key, so it was not installed."
+    : /network|connect|dns|resolve|timed? ?out|offline|unreachable|error sending request/.test(
+          lower,
+        )
+      ? "GitHub could not be reached. Check the connection, then try again."
+      : /404|not found|latest\.json/.test(lower)
+        ? "The list of releases on GitHub could not be read. Try again later."
+        : /permission|access is denied|read-only|eacces|eperm/.test(lower)
+          ? "The editor may not write where it is installed. Install the new version by hand."
+          : "Try again later, or download it from the releases page.";
+  return { says: `${what} ${why}`, details };
+}
+
+/** The clock and timers, which the tests replace. */
+export interface Clock {
+  now(): number;
+  later(ms: number, then: () => void): () => void;
+}
+
+const REAL: Clock = {
+  now: () => Date.now(),
+  later: (ms, then) => {
+    const t = setTimeout(then, ms);
+    return () => clearTimeout(t);
+  },
+};
+
+/**
+ * Looks for a newer version when the editor starts and every {@link EVERY_MS} while it is open,
+ * downloads it, and restarts into it when the owner asks: never while there is work a restart
+ * would lose. Then it waits, says why, and restarts once that work is done.
+ *
+ * A restart is one move with the host: the page's work is read as it is; the host holds its own
+ * (no run, publish or merge starts from then on); the page is frozen and read once more; and only
+ * then is the host told, with its token, that nothing is unsaved.
+ */
+export class Updates {
+  /** The state, and whether its note over the window was put away until something changes. */
+  private snap: Snapshot = { state: { kind: "idle" }, hidden: false };
+  private readonly listeners = new Set<() => void>();
+  private work: Work = { unsaved: [], running: null };
+  private pageOf: Page = { work: () => this.work, freeze: () => () => {} };
+  /** The release whose download is ready, kept while a newer one is downloaded. */
+  private ready: Release | null = null;
+  private stopNext: (() => void) | null = null;
+  private stopRetry: (() => void) | null = null;
+  private started = false;
+  private off = false;
+  /** A newer release is being downloaded behind the one ready. */
+  private behind = false;
+  /** A restart is being asked of the host. */
+  private asking = false;
+  /** Bumped when a waiting restart is cancelled or stopped, so in-flight calls drop cleanly. */
+  private restartSeq = 0;
+  /** Unfreezes the page if the model is stopped while frozen. */
+  private unfreezePage: (() => void) | null = null;
+
+  constructor(
+    readonly host: ReleaseHost,
+    private readonly clock: Clock = REAL,
+  ) {}
+
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  readonly get = (): Snapshot => this.snap;
+
+  private get state(): UpdateState {
+    return this.snap.state;
+  }
+
+  private set(state: UpdateState) {
+    this.snap = { state, hidden: false };
+    for (const l of this.listeners) l();
+  }
+
+  /** How the page's work is read, and how the page is frozen for a restart. */
+  page(page: Page): void {
+    this.pageOf = page;
+  }
+
+  /** Looks now, and every {@link EVERY_MS} from now on. Once; never in a build not installed. */
+  start(): void {
+    if (this.started) return;
+    this.started = true;
+    void this.host.installed().then(
+      (installed) => {
+        if (installed) return this.check();
+        this.off = true;
+        this.set({ kind: "off" });
+      },
+      () => {
+        this.off = true;
+        this.set({ kind: "off" });
+      },
+    );
+  }
+
+  /** Stops looking, and stops waiting to restart. */
+  stop(): void {
+    this.restartSeq++;
+    this.stopNext?.();
+    this.stopRetry?.();
+    this.stopNext = this.stopRetry = null;
+    this.unfreezePage?.();
+    this.unfreezePage = null;
+    this.started = false;
+  }
+
+  private schedule() {
+    this.stopNext?.();
+    this.stopNext = this.started ? this.clock.later(EVERY_MS, () => void this.check()) : null;
+  }
+
+  /**
+   * Looks for a newer version, and downloads it. With one ready already, a newer one is
+   * downloaded behind it, and takes its place only once it is downloaded and checked.
+   */
+  async check(): Promise<void> {
+    const { kind } = this.state;
+    if (this.off || ["checking", "downloading", "restarting"].includes(kind) || this.behind) return;
+    if (this.ready) return this.lookBehind(this.ready);
+    this.set({ kind: "checking" });
+    let release: Release | null;
+    try {
+      release = await this.host.check();
+    } catch (e) {
+      this.set({ kind: "failed", during: "check", release: null, ...plain("check", e) });
+      this.schedule();
+      return;
+    }
+    if (!release) {
+      this.set({ kind: "current", at: this.clock.now() });
+      this.schedule();
+      return;
+    }
+    await this.download(release);
+  }
+
+  /** Looks for one newer than the one ready, without a word unless one is ready in its place. */
+  private async lookBehind(ready: Release) {
+    this.behind = true;
+    try {
+      const release = await this.host.check();
+      if (release && release.version !== ready.version) {
+        await this.host.download(() => {});
+        this.took(release);
+      }
+    } catch {
+      // The one ready stays ready; the next look may do better.
+    } finally {
+      this.behind = false;
+      this.schedule();
+    }
+  }
+
+  /** A newer release is ready in the place of the one before. */
+  private took(release: Release) {
+    this.ready = release;
+    const { state } = this;
+    if (state.kind === "ready") this.set({ kind: "ready", release });
+    else if (state.kind === "waiting") this.set({ ...state, release });
+    else if (state.kind === "failed" && state.release) this.set({ ...state, release });
+  }
+
+  private async download(release: Release) {
+    this.stopNext?.();
+    this.stopNext = null;
+    this.set({ kind: "downloading", release, percent: null });
+    try {
+      await this.host.download((percent) => {
+        if (this.state.kind === "downloading" && this.state.percent !== percent)
+          this.set({ kind: "downloading", release, percent });
+      });
+    } catch (e) {
+      this.set({ kind: "failed", during: "download", release, ...plain("download", e) });
+      this.schedule();
+      return;
+    }
+    this.ready = release;
+    this.set({ kind: "ready", release });
+    this.schedule();
+  }
+
+  /** What a restart would lose, as the page has it now. A restart waiting for it goes on. */
+  setWork(work: Work): void {
+    // Every reason, as it is said: a change to any of them is a change.
+    const key = (w: Work) => whyNot(w).join("\n");
+    const same = key(work) === key(this.work);
+    this.work = work;
+    if (same) return;
+    if (this.state.kind === "waiting") void this.restart();
+  }
+
+  private wait(release: Release, why: string[]) {
+    const { state } = this;
+    if (state.kind !== "waiting" || why.join() !== state.why.join())
+      this.set({ kind: "waiting", release, why });
+  }
+
+  /** The host is busy: it says so, and asks again in a while. */
+  private busy(release: Release, e: HostError) {
+    this.wait(release, [sentence(e.message)]);
+    this.stopRetry?.();
+    this.stopRetry = this.clock.later(RETRY_MS, () => void this.restart());
+  }
+
+  /** Restarts into the version downloaded, or waits for the work under way to end. */
+  async restart(): Promise<void> {
+    if (this.asking) return;
+    this.asking = true;
+    try {
+      await this.restarting();
+    } finally {
+      this.asking = false;
+    }
+  }
+
+  private async restarting(): Promise<void> {
+    const seq = this.restartSeq;
+    let attempts = 0;
+    while (true) {
+      const { state } = this;
+      if (state.kind !== "ready" && state.kind !== "waiting") return;
+      const release = this.ready ?? state.release;
+      this.stopRetry?.();
+      this.stopRetry = null;
+      // The page as it is now: what it says needs no word with the host.
+      const why = whyNot(this.pageOf.work());
+      if (why.length) return this.wait(release, why);
+      let token: string;
+      try {
+        token = await this.host.reserve();
+      } catch (e) {
+        if (seq !== this.restartSeq) return;
+        if (e instanceof HostError && e.kind === "busy") return this.busy(release, e);
+        this.set({ kind: "failed", during: "restart", release, ...plain("restart", e) });
+        return;
+      }
+      if (seq !== this.restartSeq) {
+        await this.host.unreserve(token).catch(() => {});
+        return;
+      }
+      // No run or publish starts now. Nothing more is typed or done in the page either, and what
+      // it has is read once more: a box left as it froze may have written into a flow.
+      const unfreeze = this.pageOf.freeze();
+      this.unfreezePage = unfreeze;
+      const releasePage = () => {
+        if (this.unfreezePage === unfreeze) this.unfreezePage = null;
+        unfreeze();
+      };
+      const still = whyNot(this.pageOf.work());
+      if (still.length) {
+        releasePage();
+        await this.host.unreserve(token).catch(() => {});
+        if (seq !== this.restartSeq) return;
+        const latestRelease = this.ready ?? release;
+        const now = whyNot(this.pageOf.work());
+        if (now.length) return this.wait(latestRelease, now);
+        // The work that held us finished while we let go of the host's hold: retry immediately
+        // (up to a small cap so a flip-flopping page cannot spin forever).
+        attempts++;
+        if (attempts < 4) continue;
+        this.wait(latestRelease, still);
+        this.stopRetry = this.clock.later(RETRY_MS, () => void this.restart());
+        return;
+      }
+      const latestRelease = this.ready ?? release;
+      this.set({ kind: "restarting", release: latestRelease });
+      this.stopNext?.();
+      this.stopNext = null;
+      try {
+        await this.host.restart(token, true);
+      } catch (e) {
+        releasePage();
+        this.schedule();
+        if (e instanceof HostError && e.kind === "busy") return this.busy(latestRelease, e);
+        this.set({
+          kind: "failed",
+          during: "restart",
+          release: latestRelease,
+          ...plain("restart", e),
+        });
+      }
+      return;
+    }
+  }
+
+  /** The owner chose not to restart now: the update stays ready. */
+  cancelRestart(): void {
+    if (this.state.kind !== "waiting") return;
+    this.restartSeq++;
+    this.stopRetry?.();
+    this.stopRetry = null;
+    this.set({ kind: "ready", release: this.state.release });
+  }
+
+  /** Puts the note away; it comes back when something changes. Looking goes on. */
+  hide(): void {
+    this.snap = { ...this.snap, hidden: true };
+    for (const l of this.listeners) l();
+  }
+
+  /** Tries again what failed. */
+  async retry(): Promise<void> {
+    const { state } = this;
+    if (state.kind !== "failed") return;
+    if (state.during === "download" && state.release) return this.download(state.release);
+    if (state.during === "restart" && state.release) {
+      this.set({ kind: "ready", release: state.release });
+      return this.restart();
+    }
+    this.set({ kind: "idle" });
+    return this.check();
+  }
+}
+
+const sentence = (s: string) => {
+  const t = s.trim();
+  const first = t.charAt(0).toUpperCase() + t.slice(1);
+  return /[.!?]$/.test(first) ? first : `${first}.`;
+};
