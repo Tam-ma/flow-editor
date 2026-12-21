@@ -62,6 +62,7 @@
       "nsis": {
         "installMode": "currentUser",
         "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
         "headerImage": "installer/windows/header.bmp",
         "sidebarImage": "installer/windows/sidebar.bmp",
         "startMenuFolder": "Tamma",
@@ -69,6 +70,9 @@
         "languages": [
           "English"
         ],
+        "customLanguageFiles": {
+          "English": "installer/windows/English.nsh"
+        },
         "installerHooks": "installer/windows/hooks.nsh"
       }
     }

@@ -3,7 +3,12 @@
 - `windows/header.bmp` (150×57) and `windows/sidebar.bmp` (164×314): NSIS, 24-bit BMP. The header
   is at the top of every page between the first and the last; the sidebar is down the left of the
   first and the last pages, the installer's and the uninstaller's.
-- `windows/hooks.nsh`: what the installer does besides Tauri's own (`installerHooks`).
+- `windows/hooks.nsh`: what the installer does besides Tauri's own (`installerHooks`), and the
+  words of every page in place of NSIS's defaults, which are written for a program that changes
+  the whole computer. This one installs for one Windows user, with no administrator.
+- `windows/English.nsh`: Tauri's own words (the reinstall page, the uninstaller's box, its
+  messages), in the same plain words (`customLanguageFiles`). `test/installer-text.test.ts` checks
+  that every string Tauri reads is there, and that no default's words came back.
 - `macos/background.png` (660×400): the DMG window (660×428 with its title bar), with the app at (180, 190) and Applications at
   (480, 190), as `tauri.conf.json` places them. Their names are on the band, in a colour both
   black and white can be read on: Finder writes them in black over a picture, in dark mode too.

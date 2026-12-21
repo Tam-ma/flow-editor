@@ -71,9 +71,8 @@ try {
   Save-Window $w 'installer-folder'
   Next-Page $w
   Save-Window $w 'installer-shortcuts'
+  # The files go in faster than a picture is taken: no picture of the page while they do.
   Next-Page $w
-  # The files go fast: the page while they do is pictured at once.
-  Save-Window $w 'installer-progress'
   for ($i = 0; $i -lt 120 -and -not (Test-Path (Join-Path $env:LOCALAPPDATA 'Tamma Flow Editor\uninstall.exe')); $i++) {
     Start-Sleep -Milliseconds 500
   }
@@ -92,7 +91,6 @@ try {
   $u = Find-Window '*Tamma Flow Editor*Uninstall*'
   Save-Window $u 'uninstaller-confirm'
   Next-Page $u
-  Save-Window $u 'uninstaller-progress'
   Start-Sleep -Seconds 4
   Save-Window $u 'uninstaller-finish'
   Next-Page $u

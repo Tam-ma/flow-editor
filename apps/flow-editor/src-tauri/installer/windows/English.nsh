@@ -1,0 +1,33 @@
+; Tauri's own words in the installer and the uninstaller (`customLanguageFiles`), in place of its
+; English.nsh: the same strings, in plain words that are right for an install for one Windows user.
+; Each string Tauri's installer reads must be here, or its place is left empty: the test
+; apps/flow-editor/test/installer-text.test.ts holds the list. Not a handlebars template, so the
+; product's name is ${PRODUCTNAME}.
+LangString addOrReinstall ${LANG_ENGLISH} "Install it again"
+LangString alreadyInstalled ${LANG_ENGLISH} "Already installed"
+LangString alreadyInstalledLong ${LANG_ENGLISH} "${PRODUCTNAME} ${VERSION} is already installed for your Windows user. Choose what to do, then click Next."
+LangString appRunning ${LANG_ENGLISH} "${PRODUCTNAME} is open. Close it, then try again."
+LangString noPermissionToCloseApp ${LANG_ENGLISH} "${PRODUCTNAME} is open, and this installer can't close it. Close it, then try again."
+LangString appRunningOkKill ${LANG_ENGLISH} "${PRODUCTNAME} is open.$\nClick OK to close it. Changes it hasn't saved are lost."
+LangString chooseMaintenanceOption ${LANG_ENGLISH} "Choose what to do."
+LangString chooseHowToInstall ${LANG_ENGLISH} "Choose how to install ${PRODUCTNAME}."
+LangString createDesktop ${LANG_ENGLISH} "Put a shortcut on the desktop"
+LangString dontUninstall ${LANG_ENGLISH} "Install over it"
+LangString dontUninstallDowngrade ${LANG_ENGLISH} "Install over it (not allowed: this version is older)"
+LangString failedToKillApp ${LANG_ENGLISH} "This installer couldn't close ${PRODUCTNAME}. Close it, then try again."
+LangString installingWebview2 ${LANG_ENGLISH} "Installing WebView2, which the editor needs..."
+LangString newerVersionInstalled ${LANG_ENGLISH} "A newer version of ${PRODUCTNAME} is installed. To put this older one in its place, uninstall the newer one first. Choose what to do, then click Next."
+LangString older ${LANG_ENGLISH} "older"
+LangString olderOrUnknownVersionInstalled ${LANG_ENGLISH} "An $ExistingVersionKind version of ${PRODUCTNAME} is installed. It's best to uninstall it first. Choose what to do, then click Next."
+LangString silentDowngrades ${LANG_ENGLISH} "A newer version is installed, and this installer doesn't put an older one over it without asking. Run it without /S to choose.$\n"
+LangString unableToUninstall ${LANG_ENGLISH} "It couldn't be uninstalled."
+LangString uninstallApp ${LANG_ENGLISH} "Uninstall ${PRODUCTNAME}"
+LangString uninstallBeforeInstalling ${LANG_ENGLISH} "Uninstall it first"
+LangString unknown ${LANG_ENGLISH} "unknown"
+LangString webview2AbortError ${LANG_ENGLISH} "WebView2 couldn't be installed, and the editor can't run without it. Run this installer again."
+LangString webview2DownloadError ${LANG_ENGLISH} "WebView2 couldn't be downloaded: $Webview2DownloadResult"
+LangString webview2DownloadSuccess ${LANG_ENGLISH} "Downloaded WebView2's installer"
+LangString webview2Downloading ${LANG_ENGLISH} "Downloading WebView2's installer..."
+LangString webview2InstallError ${LANG_ENGLISH} "WebView2's installer failed with code $Webview2InstallExitCode"
+LangString webview2InstallSuccess ${LANG_ENGLISH} "Installed WebView2"
+LangString deleteAppData ${LANG_ENGLISH} "Also delete its settings, run notes and copy of the flows"

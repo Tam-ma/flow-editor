@@ -13,6 +13,50 @@
 ; install. So after each install the shell is told the exe changed, and asked to drop the icons
 ; it cached. Paths go to System::Call on the stack, never inside its format string.
 
+; The words of every page, in place of NSIS's defaults, which are written for a program that
+; changes the whole computer. This one installs for one Windows user and needs no administrator. MUI reads each of these when it
+; makes its language strings, and keeps a value that is defined already; this file is included
+; before it does. Tauri's own words (the reinstall page, "Delete the application data", the
+; messages) are in English.nsh (`customLanguageFiles`).
+
+; Welcome
+!define MUI_TEXT_WELCOME_INFO_TITLE "Install $(^NameDA)"
+!define MUI_TEXT_WELCOME_INFO_TEXT "This installs $(^NameDA) for your Windows user only. It doesn't need administrator rights.$\r$\n$\r$\nClick Next to continue."
+; The folder
+!define MUI_TEXT_DIRECTORY_TITLE "Choose a folder"
+!define MUI_TEXT_DIRECTORY_SUBTITLE "Where $(^NameDA) goes."
+!define MUI_DIRECTORYPAGE_TEXT_TOP "$(^NameDA) goes in this folder, in your own user's files. To use another folder, click Browse. Pick one your Windows user can write to: this installer asks for no administrator rights.$\r$\n$\r$\nClick Next to continue."
+!define MUI_DIRECTORYPAGE_TEXT_DESTINATION "Folder"
+; The Start menu
+!define MUI_TEXT_STARTMENU_TITLE "Start menu shortcut"
+!define MUI_TEXT_STARTMENU_SUBTITLE "Where the shortcut to $(^NameDA) goes in the Start menu."
+!define MUI_INNERTEXT_STARTMENU_TOP "The shortcut goes in this Start menu folder. Pick another, or type a new name. The desktop shortcut is a choice on the last page."
+!define MUI_INNERTEXT_STARTMENU_CHECKBOX "No Start menu shortcut"
+; Installing
+!define MUI_TEXT_INSTALLING_TITLE "Installing"
+!define MUI_TEXT_INSTALLING_SUBTITLE "Putting $(^NameDA) in place for your Windows user."
+!define MUI_TEXT_FINISH_TITLE "Installed"
+!define MUI_TEXT_FINISH_SUBTITLE "$(^NameDA) is installed. Click Next."
+!define MUI_TEXT_ABORT_TITLE "Not installed"
+!define MUI_TEXT_ABORT_SUBTITLE "$(^NameDA) was not installed. Show details says what went wrong."
+; The last page
+!define MUI_TEXT_FINISH_INFO_TITLE "$(^NameDA) is installed"
+!define MUI_TEXT_FINISH_INFO_TEXT "It is installed for your Windows user, and it updates itself when a new version is out.$\r$\n$\r$\nClick Finish to close this window."
+!define MUI_TEXT_FINISH_RUN "&Open $(^NameDA) now"
+!define MUI_TEXT_ABORTWARNING "Stop installing $(^Name)?"
+; Uninstalling
+!define MUI_UNTEXT_CONFIRM_TITLE "Uninstall $(^NameDA)"
+!define MUI_UNTEXT_CONFIRM_SUBTITLE "Remove $(^NameDA) from your Windows user."
+!define MUI_UNCONFIRMPAGE_TEXT_TOP "$(^NameDA) is removed from this folder. Ticking the box below also deletes its settings, its run notes and its copy of the flows: changes you haven't published are lost."
+!define MUI_UNCONFIRMPAGE_TEXT_LOCATION "Folder:"
+!define MUI_UNTEXT_UNINSTALLING_TITLE "Uninstalling"
+!define MUI_UNTEXT_UNINSTALLING_SUBTITLE "Removing $(^NameDA)."
+!define MUI_UNTEXT_FINISH_TITLE "Uninstalled"
+!define MUI_UNTEXT_FINISH_SUBTITLE "$(^NameDA) is removed. Click Close."
+!define MUI_UNTEXT_ABORT_TITLE "Not uninstalled"
+!define MUI_UNTEXT_ABORT_SUBTITLE "$(^NameDA) was not removed. Show details says what went wrong."
+!define MUI_UNTEXT_ABORTWARNING "Stop uninstalling $(^Name)?"
+
 !define FE_SHCNE_UPDATEITEM 0x00002000
 !define FE_SHCNE_ASSOCCHANGED 0x08000000
 !define FE_SHCNF_IDLIST 0x0000
