@@ -137,17 +137,19 @@ function toProblems() {
   list?.focus();
 }
 
-/** Each session's own key, for what is said of its saves: one flow's result never hides another's. */
+/** Each session's own key, so one open flow's save or base-read note never hides or clears another's. */
 const sessionKeys = new WeakMap<Session, string>();
 let sessionCount = 0;
-const saveAbout = (s: Session): string => {
+const sessionId = (s: Session): string => {
   let key = sessionKeys.get(s);
   if (!key) {
-    key = `save ${s.source} ${++sessionCount}`;
+    key = `${s.source} ${++sessionCount}`;
     sessionKeys.set(s, key);
   }
   return key;
 };
+const saveAbout = (s: Session): string => `save ${sessionId(s)}`;
+const baseAbout = (s: Session): string => `open ${sessionId(s)}`;
 const isSave = (n: Note) => n.about.startsWith("save ");
 
 /** What is kept of a source while another one is shown. */
@@ -584,16 +586,13 @@ export function App(props: {
       if (at !== epoch.current || context.current.listing !== listing || s.flowId !== id) return;
       s.versions = { of: listing, files };
       const base = files.find((f) => f.version === state.base);
-      const about = base ? `open ${s.source} ${id} ${base.version}` : `open ${s.source} ${id}`;
+      const about = baseAbout(s);
       // What it was measured from before is better than nothing.
       if (base && base.text === null)
         error(`Could not read ${id} ${base.version}: ${base.why}`, about);
       else {
         setNotes((all) => {
-          const next = dropNotes(
-            all,
-            (n) => n.about === about || n.about.startsWith(`open ${s.source} ${id} `),
-          );
+          const next = dropNotes(all, [about]);
           return next.length === all.length ? all : next;
         });
         const docs = (published: boolean) =>
@@ -1345,7 +1344,10 @@ export function App(props: {
         if (why === CHANGED) continue;
         if (why) error(why, "add");
         // Its changes go on in the new version; the file keeps what it has.
-        else if (s.store.getState().dirty) sessions.current.delete(s.path);
+        else if (s.store.getState().dirty) {
+          sessions.current.delete(s.path);
+          setNotes((all) => dropNotes(all, [baseAbout(s)]));
+        }
         return;
       }
     } catch (e) {
@@ -1441,8 +1443,8 @@ export function App(props: {
       }
       epoch.current++;
       openSeq.current++;
-      // Only the closed flows' saves are no longer said.
-      const gone = new Set(concerned.map(saveAbout));
+      // Only the closed flows' saves and base-read notes are no longer said.
+      const gone = new Set(concerned.flatMap((s) => [saveAbout(s), baseAbout(s)]));
       for (const s of concerned) sessions.current.delete(s.path);
       publishedTexts.current.clear();
       if (what === "flows") shown.current.clear();
@@ -1460,10 +1462,7 @@ export function App(props: {
         addNote(
           dropNotes(
             all,
-            (n) =>
-              gone.has(n.about) ||
-              n.about.startsWith("open ") ||
-              ["folder", "list", "open", "add"].includes(n.about),
+            (n) => gone.has(n.about) || ["folder", "list", "open", "add"].includes(n.about),
           ),
           {
             about: "folder",

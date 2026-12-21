@@ -149,6 +149,30 @@ describe("a reason for a version, from tamma-brain", () => {
     expect(m).toContain("tests_pass: step 'check' adds the Model turn call");
     expect(m).not.toContain("the Model turn call: step 'build' removed");
   });
+
+  it("preserves colons inside a playbook id prefix without breaking non-prefixed reasons containing ': '", () => {
+    const [packFinding, wfFinding] = versionIssues([
+      {
+        code: "bump-too-small",
+        pack: "sample-pack@1.0.1",
+        message:
+          "1.0.0 -> 1.0.1: needs a major bump (ops:provider_turn: stage 'build' removed; ops:tests_pass: stage 'foo: bar' adds provider_turn), got patch",
+      },
+      {
+        code: "bump-too-small",
+        pack: "sample-pack@1.0.1",
+        workflow: "ops:provider_turn",
+        message:
+          "1.0.0 -> 1.0.1: needs a minor bump (stage 'foo: bar' adds provider_turn), got patch",
+      },
+    ]);
+    expect(packFinding?.message).toContain("ops:provider_turn: step 'build' removed");
+    expect(packFinding?.message).toContain(
+      "ops:tests_pass: step 'foo: bar' adds the Model turn call",
+    );
+    expect(packFinding?.message).not.toContain("ops:the Model turn call");
+    expect(wfFinding?.message).toContain("step 'foo: bar' adds the Model turn call");
+  });
 });
 
 describe("two Lite problems that read alike", () => {

@@ -210,6 +210,7 @@ export function readTime(text: string, unit: TimeUnit, stored: StoredUnit): Read
 
 /** A decimal with its thousands marked: `90500` is "90,500". */
 const grouped = (text: string) => {
+  if (!/^-?\d+(?:\.\d+)?$/.test(text)) return text;
   const [int = "", frac] = text.split(".");
   const sign = int.startsWith("-") ? "-" : "";
   const raw = sign ? int.slice(1) : int;

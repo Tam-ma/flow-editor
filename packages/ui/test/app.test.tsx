@@ -562,6 +562,39 @@ describe("the rules in the folder", () => {
     });
   });
 
+  it("keeps one version's unreadable comparison failure when another version of the same flow opens", async () => {
+    const host = seeded();
+    host.published = null;
+    host.files.set(
+      `${FLOWS}/sample.repos.list/2.0.0.json`,
+      fixture("sample.repos.list/1.0.0.json").replace('"1.0.0"', '"2.0.0"'),
+    );
+    host.files.set(
+      `${FLOWS}/sample.repos.list/3.0.0.json`,
+      fixture("sample.repos.list/1.0.0.json").replace('"1.0.0"', '"3.0.0"'),
+    );
+    const realRead = host.readFlow.bind(host);
+    host.readFlow = async (source, id, version, file) => {
+      if (id === "sample.repos.list" && version === "2.0.0") {
+        throw new HostError("io", "unreadable 2.0.0");
+      }
+      return realRead(source, id, version, file);
+    };
+    await start(host);
+    await openFlow("sample.repos.list");
+    await waitFor(() =>
+      expect(screen.getByTestId("issues").textContent).toContain(
+        "Could not read sample.repos.list 2.0.0",
+      ),
+    );
+    // Opening 1.0.0 of the same flow (which has no earlier version) must not clear 3.0.0's failure.
+    fireEvent.change(screen.getByTestId("version-select"), { target: { value: "1.0.0" } });
+    await waitFor(() => expect(screen.getByTestId("flow-version").textContent).toBe("v1.0.0"));
+    expect(screen.getByTestId("issues").textContent).toContain(
+      "Could not read sample.repos.list 2.0.0",
+    );
+  });
+
   it.each([
     ["a $schema that is not a string", "shared-flow.schema.json", '{"$schema": 7}'],
     ["a reference to itself", "shared-flow.schema.json", '{"$ref": "#"}'],

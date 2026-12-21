@@ -107,7 +107,10 @@ const CALL_WORDS: Record<string, (value: string) => string> = {
  * playbook's id at the start of a pack-level reason stay as they are written.
  */
 const oneReasonInWords = (reason: string) => {
-  const [, prefix = "", body = reason] = /^([^\s:]+: )(.*)$/s.exec(reason) ?? [];
+  const space = reason.indexOf(" ");
+  const hasPrefix = space > 1 && reason[space - 1] === ":";
+  const prefix = hasPrefix ? reason.slice(0, space + 1) : "";
+  const body = hasPrefix ? reason.slice(space + 1) : reason;
   const worded = body
     .replace(/\bstage '/g, "step '")
     .replace(/\bworkflow '/g, "playbook '")
@@ -249,9 +252,11 @@ export function liteAdapter(
     },
     checkVersion(doc, shipped, ctx) {
       const at = index(doc);
-      return versionIssues(newVersion(doc, ctx.published ?? [shipped], ctx)).filter((i) =>
-        concerns(doc, i, at),
-      );
+      const isPrevious = ctx.measuredFrom === "previous";
+      const published = isPrevious ? undefined : (ctx.published ?? [shipped]);
+      return versionIssues(
+        newVersion(doc, published, ctx, isPrevious ? shipped : undefined),
+      ).filter((i) => concerns(doc, i, at));
     },
     validateWhole: (text, ctx) => inOrder([...broken, ...wholePack(text, ctx, which)]),
     readsVersion: (version) => parseLiteVersion(version) !== null,
@@ -366,11 +371,16 @@ export function validatePack(
   options: PackValidationOptions = {},
 ): LocatedIssue[] {
   const before = ctx.shipped === undefined ? null : liteAdapter(0).parse(ctx.shipped).doc;
-  const base = options.history ?? ctx.published ?? (before ? [before] : undefined);
+  const isPrevious = ctx.measuredFrom === "previous" && options.history === undefined;
+  const base = isPrevious
+    ? undefined
+    : (options.history ?? ctx.published ?? (before ? [before] : undefined));
   const doc = liteAdapter(0).parse(text).doc;
   return inOrder([
     ...packIssues(text, ctx),
-    ...versionIssues(newVersion(doc, base, ctx)).map(placeIn(text)),
+    ...versionIssues(newVersion(doc, base, ctx, isPrevious ? before : undefined)).map(
+      placeIn(text),
+    ),
   ]);
 }
 
@@ -379,11 +389,22 @@ function newVersion(
   doc: unknown,
   published: readonly unknown[] | undefined,
   ctx: ValidationContext,
+  previous?: unknown,
 ): VersionFinding[] {
   const own = packTag(doc);
-  const drafts = (published ? (ctx.unpublished ?? []) : []).filter((d) => {
+  const seen = new Set<string>();
+  const from =
+    published !== undefined || ctx.measuredFrom === "previous"
+      ? [...(ctx.unpublished ?? []), ...(previous ? [previous] : [])]
+      : [];
+  const drafts = from.filter((d) => {
     const { id, version } = packTag(d);
-    return id === own.id && version !== own.version;
+    if (id !== own.id || version === own.version) return false;
+    if (version !== undefined) {
+      if (seen.has(version)) return false;
+      seen.add(version);
+    }
+    return true;
   });
   // Last, so that what two of them share is found on this one.
   return checkPackSet([...drafts, doc], published, ctx.catalog)
