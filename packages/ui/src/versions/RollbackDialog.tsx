@@ -2,6 +2,7 @@ import { rollback, type Stamped } from "@flow-editor/core";
 import { useCallback, useMemo, useState } from "react";
 import { trapTab } from "../focus.ts";
 import { failure } from "../host.ts";
+import { useTyping } from "../typing.ts";
 import type { Subject } from "./scope.ts";
 import { listed } from "./words.ts";
 
@@ -20,6 +21,7 @@ export function RollbackDialog(props: {
   const { versions, catalog, part, files } = subject;
   const usual = `Goes back to ${to}`;
   const [note, setNote] = useState(usual);
+  useTyping(note !== usual, "The rollback's changelog note");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const make = useCallback(

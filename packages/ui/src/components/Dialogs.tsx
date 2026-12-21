@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { trapTab } from "../focus.ts";
+import { useTyping } from "../typing.ts";
 
 export interface Choice {
   label: string;
@@ -75,6 +76,7 @@ export function DuplicateDialog(props: {
 }) {
   const names = props.folders?.names ?? [];
   const [id, setId] = useState(`${props.currentId}-copy`);
+  useTyping(id !== `${props.currentId}-copy`, "The name of the copy");
   const [folder, setFolder] = useState(props.folders?.current ?? names[0]);
   const [error, setError] = useState<string | null>(null);
   return (
