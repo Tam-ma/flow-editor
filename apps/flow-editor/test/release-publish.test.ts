@@ -324,31 +324,41 @@ describe("fetchLatestReleaseTag", () => {
 });
 
 describe("assertOwnedWorkflowDraft", () => {
-  it("accepts a draft created by github-actions[bot] for the exact commit with the marker", () => {
-    expect(() => assertOwnedWorkflowDraft(makeDraft(), SHA)).not.toThrow();
+  it("accepts a draft created by github-actions[bot] for the exact tag and commit with the marker", () => {
+    expect(() => assertOwnedWorkflowDraft(makeDraft(), "v0.2.0", SHA)).not.toThrow();
+  });
+
+  it("rejects a draft retagged to a different tag_name even when author, commit, and marker match", () => {
+    expect(() =>
+      assertOwnedWorkflowDraft(makeDraft({ tag_name: "v0.9.9" }), "v0.2.0", SHA),
+    ).toThrow(/tag_name/i);
   });
 
   it("rejects a draft created by a human even when it carries the workflow marker", () => {
-    expect(() => assertOwnedWorkflowDraft(makeDraft({ author: { login: "alice" } }), SHA)).toThrow(
+    expect(() =>
+      assertOwnedWorkflowDraft(makeDraft({ author: { login: "alice" } }), "v0.2.0", SHA),
+    ).toThrow(/author/i);
+    expect(() => assertOwnedWorkflowDraft(makeDraft({ author: null }), "v0.2.0", SHA)).toThrow(
       /author/i,
     );
-    expect(() => assertOwnedWorkflowDraft(makeDraft({ author: null }), SHA)).toThrow(/author/i);
   });
 
   it("rejects a draft targeting a different commit SHA", () => {
-    expect(() => assertOwnedWorkflowDraft(makeDraft({ target_commitish: OTHER_SHA }), SHA)).toThrow(
-      /target_commitish/i,
-    );
+    expect(() =>
+      assertOwnedWorkflowDraft(makeDraft({ target_commitish: OTHER_SHA }), "v0.2.0", SHA),
+    ).toThrow(/target_commitish/i);
   });
 
   it("rejects a published release, a prerelease, or a draft missing the marker", () => {
-    expect(() => assertOwnedWorkflowDraft(makeDraft({ draft: false }), SHA)).toThrow(/draft/i);
-    expect(() => assertOwnedWorkflowDraft(makeDraft({ prerelease: true }), SHA)).toThrow(
+    expect(() => assertOwnedWorkflowDraft(makeDraft({ draft: false }), "v0.2.0", SHA)).toThrow(
+      /draft/i,
+    );
+    expect(() => assertOwnedWorkflowDraft(makeDraft({ prerelease: true }), "v0.2.0", SHA)).toThrow(
       /prerelease/i,
     );
-    expect(() => assertOwnedWorkflowDraft(makeDraft({ body: "no marker here" }), SHA)).toThrow(
-      /marker/i,
-    );
+    expect(() =>
+      assertOwnedWorkflowDraft(makeDraft({ body: "no marker here" }), "v0.2.0", SHA),
+    ).toThrow(/marker/i);
   });
 });
 
@@ -526,15 +536,131 @@ describe("publishRelease", () => {
     expect(state.log.some((e) => e.method === "PATCH")).toBe(false);
     expect(state.releases[0]?.draft).toBe(true);
   });
+
+  it("aborts if a resumed draft is retagged after discovery before deleting or uploading assets", async () => {
+    const { assetsDir, notesFile } = makeReleaseDir("v0.2.0");
+    const existing = makeDraft({
+      id: 95,
+      assets: [{ id: 601, name: "stale.bin", size: 5, state: "uploaded" }],
+    });
+    const { client, state } = makeMockGitHub({
+      tagSha: SHA,
+      existingReleases: [existing],
+      onRequest(method, url, st) {
+        if (method === "GET" && url.endsWith("/releases/95")) {
+          // Draft was retagged externally while keeping author, marker, and target_commitish.
+          st.releases[0]!.tag_name = "v0.9.9";
+        }
+      },
+    });
+
+    await expect(
+      publishRelease({
+        client,
+        tag: "v0.2.0",
+        expectedSha: SHA,
+        assetsDir,
+        notesFile,
+        pubkey: KEY.pub,
+      }),
+    ).rejects.toThrow(/tag_name/i);
+
+    expect(state.log.some((e) => ["POST", "DELETE", "PATCH"].includes(e.method))).toBe(false);
+  });
+
+  it("aborts without publishing if a draft asset is removed or replaced before final PATCH", async () => {
+    // Case A: an asset is removed right before the final pre-PATCH draft check.
+    {
+      const { assetsDir, notesFile } = makeReleaseDir("v0.2.0");
+      const { client, state } = makeMockGitHub({
+        tagSha: SHA,
+        latestResponse: () => jsonResponse(404, { message: "Not Found" }),
+        onRequest(method, url, st) {
+          if (method === "GET" && url.endsWith("/releases/latest")) {
+            st.releases[0]!.assets.pop();
+          }
+        },
+      });
+
+      await expect(
+        publishRelease({
+          client,
+          tag: "v0.2.0",
+          expectedSha: SHA,
+          assetsDir,
+          notesFile,
+          pubkey: KEY.pub,
+        }),
+      ).rejects.toThrow(/assets/i);
+
+      expect(state.log.some((e) => e.method === "PATCH")).toBe(false);
+      expect(state.releases[0]?.draft).toBe(true);
+    }
+
+    // Case B: an asset is replaced with a different ID (same name & size) before final PATCH.
+    {
+      const { assetsDir, notesFile } = makeReleaseDir("v0.2.0");
+      const { client, state } = makeMockGitHub({
+        tagSha: SHA,
+        latestResponse: () => jsonResponse(404, { message: "Not Found" }),
+        onRequest(method, url, st) {
+          if (method === "GET" && url.endsWith("/releases/latest")) {
+            const first = st.releases[0]!.assets[0]!;
+            st.releases[0]!.assets[0] = { ...first, id: first.id + 9999 };
+          }
+        },
+      });
+
+      await expect(
+        publishRelease({
+          client,
+          tag: "v0.2.0",
+          expectedSha: SHA,
+          assetsDir,
+          notesFile,
+          pubkey: KEY.pub,
+        }),
+      ).rejects.toThrow(/id/i);
+
+      expect(state.log.some((e) => e.method === "PATCH")).toBe(false);
+      expect(state.releases[0]?.draft).toBe(true);
+    }
+  });
+
+  it("aborts without publishing if the tag moves during /releases/latest lookup", async () => {
+    const { assetsDir, notesFile } = makeReleaseDir("v0.2.0");
+    const { client, state } = makeMockGitHub({
+      tagSha: SHA,
+      latestResponse: () => {
+        // Tag moves while /releases/latest is being resolved.
+        state.tagSha = OTHER_SHA;
+        return jsonResponse(200, { tag_name: "v0.1.0" });
+      },
+    });
+
+    await expect(
+      publishRelease({
+        client,
+        tag: "v0.2.0",
+        expectedSha: SHA,
+        assetsDir,
+        notesFile,
+        pubkey: KEY.pub,
+      }),
+    ).rejects.toThrow(OTHER_SHA);
+
+    expect(state.log.some((e) => e.method === "PATCH")).toBe(false);
+    expect(state.releases[0]?.draft).toBe(true);
+  });
 });
 
 describe("release.yml hardening", () => {
   const workflow = readFileSync(join(ROOT, ".github/workflows/release.yml"), "utf8");
 
-  it("serializes publish jobs across all tags with a shared concurrency group", () => {
+  it("serializes publish jobs across all tags with a shared FIFO concurrency queue", () => {
     const publishSection = workflow.slice(workflow.indexOf("\n  publish:"));
     expect(publishSection).toMatch(
-      /concurrency:\s*\n\s+group:\s*release-publish\s*\n\s+cancel-in-progress:\s*false/,
+      /concurrency:\s*\n\s+group:\s*release-publish\s*\n\s+cancel-in-progress:\s*false\s*\n\s+queue:\s*max/,
     );
   });
 
