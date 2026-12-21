@@ -38,7 +38,7 @@ describe("the Brain contract", () => {
   });
 
   it.each([
-    ["not JSON", "{", /not valid JSON/],
+    ["not JSON", "{", /^line 1, column 2 isn't valid JSON$/],
     ["no activities", '{"catalog_version":1,"engine_version":1,"engines":[]}', /activities/],
     [
       "another format",

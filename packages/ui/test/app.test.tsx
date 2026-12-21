@@ -449,7 +449,10 @@ describe("the rules in the folder", () => {
     const host = seeded();
     host.files.set(CATALOG, "{");
     await start(host);
-    expect(problems()).toMatch(/flow-catalog\.v1\.json.*not valid JSON/);
+    expect(problems()).toContain(
+      "Can't read flow-catalog.v1.json: line 1, column 2 isn't valid JSON.",
+    );
+    expect(screen.getByRole("button", { name: "Read again" })).toBeTruthy();
     expect(problems()).toContain("checked against the editor's own copy");
     await openFlow("sample.repos.list");
     expect(screen.getByTestId("issue-counts").textContent).toMatch(/^1 error/);

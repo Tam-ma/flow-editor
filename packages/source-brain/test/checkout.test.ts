@@ -91,4 +91,13 @@ describe("Brain's contract, from the files the app's host read", () => {
     expect(broken).toEqual([expect.objectContaining({ severity: "error" })]);
     expect(broken[0]?.message).toContain(name);
   });
+
+  it("says where a file that is not JSON goes wrong", () => {
+    const c = brainCheckoutContract(checkout(present(BRAIN_SCHEMA_PATH, "{")));
+    const adapter = createBrainAdapter(c.catalog, c.errors);
+    const issues = adapter.validateSource(adapter.parse(build).doc!, { catalog: c.catalog });
+    expect(issues.filter((i) => i.code === "contract").map((i) => i.message)).toEqual([
+      `Can't read ${BRAIN_SCHEMA_PATH}: line 1, column 2 isn't valid JSON. The editor's own copy is used.`,
+    ]);
+  });
 });

@@ -219,8 +219,8 @@ describe("a contract file that cannot be used", () => {
     });
   const cases: [what: string, file: string, content: string | Error, says: RegExp][] = [
     ["unreadable", CATALOG, new Error("permission denied"), /permission denied/],
-    ["not JSON", CATALOG, "{", /not valid JSON/],
-    ["not JSON", V1, "", /not valid JSON/],
+    ["not JSON", CATALOG, "{", /^line 1, column 2 isn't valid JSON$/],
+    ["not JSON", V1, "", /^line 1, column 1 isn't valid JSON$/],
     ["a repeated key", CATALOG, '{"source":"desktop","source":"desktop"}', /is written twice/],
     ["not an object", V2, "[]", /a JSON Schema is an object/],
     ["a schema that cannot be used", V1, '{"type":"strnig"}', /\/type/],
@@ -285,5 +285,8 @@ describe("a contract file that cannot be used", () => {
     expect(found).toHaveLength(1);
     expect(found[0]).toMatchObject({ code: "contract", severity: "error" });
     expect(found[0]?.message).toContain(name);
+    if (typeof content === "string" && content.length < 2) {
+      expect(found[0]?.message).toMatch(/^Can't read .+\.json: line 1, column \d+ isn't valid JSON\. The editor's own copy is used\.$/);
+    }
   });
 });

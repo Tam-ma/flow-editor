@@ -79,6 +79,11 @@ describe("Lite's contract, from the files the app's host read", () => {
       const { doc } = adapter.parse(packText["1.1.1"]);
       const issues = adapter.validateSource(doc!, { catalog: c.catalog });
       expect(issues.filter((i) => i.code === "contract")).toHaveLength(1);
+      if (bad.state === "present" && bad.text === "{") {
+        expect(issues.find((i) => i.code === "contract")?.message).toBe(
+          `Can't read ${LITE_CATALOG_PATH}: line 1, column 2 isn't valid JSON. The editor's own copy is used.`,
+        );
+      }
     }
   });
 
