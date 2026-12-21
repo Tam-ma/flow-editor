@@ -153,6 +153,7 @@ describe("the first start", () => {
     const card = (await screen.findByRole("heading", { name: "Flows from GitHub" })).parentElement!;
     expect(card.textContent).toContain("Sign in with GitHub to get the flows");
     expect(screen.queryByTestId("folder-state")).toBeNull();
+    expect(screen.getByTestId("flow-list").textContent).toBe("No flows yet.");
     // A developer can use their own folders: the settings open there, and nothing is picked yet.
     fireEvent.click(within(card).getByRole("button", { name: "Use your own folders…" }));
     const own = within(settings() as HTMLElement).getByTestId("own-folders") as HTMLDetailsElement;
