@@ -3,11 +3,13 @@ import type {
   Order,
   Picked,
   PickedRecording,
+  RunnerGet,
   RunnerHost,
   RunnerStatus,
   RunOutput,
   RunRequest,
   Started,
+  ToolsProgress,
 } from "@flow-editor/runner";
 import {
   type CheckoutOf,
@@ -64,6 +66,15 @@ const runner: RunnerHost = {
   openStandIns: () => call<{ path: string; text: string } | null>("open_stand_ins"),
   pickRunner: (source: SourceId) => call<boolean>("pick_runner", { source }),
   forgetRunner: (source: SourceId) => call<void>("forget_runner", { source }),
+  // The release the flows name, which GitHub's tooling downloads and keeps (src-tauri/src/github).
+  getRunner: async (source: SourceId, get: RunnerGet) => {
+    await call<unknown>("github_get_runner", { source, shown: get });
+  },
+  readRunner: (source: SourceId) => call<number | null>("github_runner_progress", { source }),
+  toolsEpoch: (source: SourceId) => call<number>("tools_epoch", { source }),
+  getTools: (source: SourceId, since: number) => call<void>("tools_start", { source, since }),
+  readTools: (source: SourceId) => call<ToolsProgress>("tools_read", { source }),
+  stopTools: (source: SourceId) => call<void>("tools_stop", { source }),
   reserveRun: () => call<number>("run_reserve"),
   startRun: (run: number, request: RunRequest) => call<Started>("run_start", { run, request }),
   readRun: (run: number) => call<RunOutput[]>("run_read", { run }),

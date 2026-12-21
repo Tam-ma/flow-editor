@@ -60,8 +60,14 @@ impl Checkouts {
         })
     }
 
+    /// The flows checkout chosen, if one is: its flows.json names each source's runner before the
+    /// app's own copy does.
+    fn flows(&self) -> Option<PathBuf> {
+        self.0.lock().unwrap().flows.clone()
+    }
+
     /// Where the source's flows are now, falling back to the app's own GitHub copy when no
-    /// developer flows folder is chosen.
+    /// developer folder is chosen.
     fn place_with(&self, source: &str, own_copy: Option<&Path>) -> Result<Place, HostError> {
         let (flows, product) = {
             let roots = self.0.lock().unwrap();
@@ -275,13 +281,22 @@ fn github_check_tools<R: Runtime>(
 fn github_get_runner<R: Runtime>(
     app: AppHandle<R>,
     github: State<'_, Arc<github::GitHub>>,
+    checkouts: State<'_, Checkouts>,
     source: String,
     shown: github::Shown,
 ) -> Result<Vec<github::tools::Fetched>, HostError> {
     let (config, data) = github_dirs(&app, &github)?;
+    // The flows the editor works from, as for the status and the launch.
+    let flows = github::flows_of(&data, checkouts.flows().as_deref());
     github
-        .get_runner(&config, &data, &source, &shown)
+        .get_runner(&config, &data, flows.as_deref(), &source, &shown)
         .map_err(io)
+}
+
+/// How many bytes of `source`'s runner have come, while it is being downloaded; null otherwise.
+#[tauri::command]
+fn github_runner_progress(github: State<'_, Arc<github::GitHub>>, source: String) -> Option<u64> {
+    github.runner_progress(&source)
 }
 
 /// The page is drawn and its settings are loaded. Writes the file `FLOW_EDITOR_READY_FILE` names,
@@ -615,6 +630,7 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             github_tools,
             github_check_tools,
             github_get_runner,
+            github_runner_progress,
             runner::runner_status,
             runner::pick_project,
             runner::pick_recording,
@@ -627,6 +643,10 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             runner::run_read,
             runner::run_order,
             runner::run_stop,
+            runner::tools::tools_start,
+            runner::tools::tools_read,
+            runner::tools::tools_stop,
+            runner::tools::tools_epoch,
             publish::commands::publish_info,
             publish::commands::publish_start,
             publish::commands::publish_unfinished,
@@ -661,15 +681,30 @@ pub fn run() {
         publisher.watch(dir);
         publisher.follow(publish::commands::follow());
     }
-    // Lite's runner, where an installer put it: beside the editor's program, and its Worker in the
-    // resources. A build for development has none there.
-    let programs = std::env::current_exe()
-        .ok()
-        .and_then(|p| Some(p.parent()?.to_owned()));
-    if let (Some(programs), Ok(resources)) = (programs, app.path().resource_dir()) {
-        let resources = resources.join("lite-runner");
-        app.state::<runner::Runner>().bundle_at(programs, resources);
+    // The Node Lite's runner runs on, where an installer put it in the resources. A build for
+    // development has none there, and uses the computer's.
+    if let Ok(resources) = app.path().resource_dir() {
+        let node = resources.join("lite-runner").join("node");
+        app.state::<runner::Runner>().node_at(node);
     }
+    // Lite's runner is the release the flows the editor works from name, as GitHub's tooling
+    // keeps it: a flows checkout chosen, else the app's own copy.
+    let handle = app.handle().clone();
+    app.state::<runner::Runner>()
+        .releases_from(Arc::new(move |source: &str, ask: github::Ask| {
+            let github = handle.state::<Arc<github::GitHub>>();
+            let chosen = handle.state::<Checkouts>().flows();
+            match github_dirs(&handle, &github) {
+                Ok((config, data)) => {
+                    let flows = github::flows_of(&data, chosen.as_deref());
+                    github.launch(&config, &data, flows.as_deref(), source, ask)
+                }
+                Err(e) => github::Launch::Failed {
+                    why: e.message,
+                    detail: None,
+                },
+            }
+        }));
     app.run(|app, event| {
         if let RunEvent::Exit = event {
             app.state::<runner::Runner>().stop();
@@ -790,10 +825,33 @@ mod ipc_tests {
             ("run_read", json!({ "run": 1 }), "missing"),
             ("run_order", order, "missing"),
             ("pick_runner", json!({ "source": "brain" }), "invalid"),
+            // Lite's runner is the release the flows name: no other program is asked for.
+            ("pick_runner", json!({ "source": "lite" }), "invalid"),
+            // Only Lite's runner has tools to get before its first run.
+            (
+                "tools_start",
+                json!({ "source": "desktop", "since": 0 }),
+                "invalid",
+            ),
+            ("tools_epoch", json!({ "source": "desktop" }), "invalid"),
+            ("tools_read", json!({ "source": "desktop" }), "invalid"),
+            ("tools_stop", json!({ "source": "desktop" }), "invalid"),
         ] {
             let e = invoke(&w, cmd, body).unwrap_err();
             assert_eq!(e["kind"], kind, "{cmd}: {e}");
         }
+        // Nothing is being got, so there is nothing to stop.
+        let stopped = invoke(&w, "tools_stop", json!({ "source": "lite" }));
+        assert_eq!(stopped, Ok(Value::Null));
+        // A start carries the count of stops the page began under. One from before a stop, as Tauri
+        // may run a queued start after a stop that came later, starts nothing and looks for nothing.
+        let count = invoke(&w, "tools_epoch", json!({ "source": "lite" }));
+        assert_eq!(count, Ok(json!(1)));
+        let late = invoke(&w, "tools_start", json!({ "source": "lite", "since": 0 }));
+        assert_eq!(late, Ok(Value::Null));
+        // One from after it goes on, and finds no runner here.
+        let now = json!({ "source": "lite", "since": 1 });
+        assert!(invoke(&w, "tools_start", now).is_err());
         assert_eq!(invoke(&w, "run_stop", json!({ "run": 1 })), Ok(Value::Null));
         // None of these gets as far as a program.
         let info = invoke(&w, "publish_info", json!({})).unwrap();
@@ -951,6 +1009,9 @@ mod ipc_tests {
         }
         assert_eq!(invoke(&w, "github_sign_out", json!({})), Ok(Value::Null));
         assert_eq!(invoke(&w, "github_tools", json!({})), Ok(json!([])));
+        // Nothing is being downloaded.
+        let none = invoke(&w, "github_runner_progress", json!({ "source": "lite" }));
+        assert_eq!(none, Ok(Value::Null));
     }
 
     #[test]

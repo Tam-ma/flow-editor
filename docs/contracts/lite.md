@@ -7,9 +7,10 @@ From the tamma-brain orchestrator, 2026-12-20. Its PRs, in order:
 - **P3, gateway and engine requirements:** https://github.com/Tam-ma/tamma-brain/pull/50, merged
   as `233f0da`.
 - **P4, offline workerd runner:** https://github.com/Tam-ma/tamma-brain/pull/51, merged as
-  `6388e1f`. The installers bring the release pinned, with each archive's SHA-256, in
-  `apps/flow-editor/lite-runner.json` (the first was `flow-runner-8caf437`), and CI runs it on
-  macOS and Windows. Before that
+  `6388e1f`. The editor downloads the release the flows name (`flows.json`'s `tooling`) and keeps
+  it; the installers bring only its Node. CI runs `flow-runner-db3f458`, the first whose archives bring
+  their own wrangler and the one the flows name, and the older `flow-runner-8caf437`, on macOS and
+  Windows. Before that
   the editor's runs were tested with `7aa3167`
   (https://github.com/Tam-ma/tamma-brain/pull/58: `run --packs`, gateway 0.3.0).
 - **Checks on a plain folder of packs:** https://github.com/Tam-ma/tamma-brain/pull/55, merged as
@@ -200,7 +201,9 @@ Worker in local workerd. It needs no app, account or network, and it never deplo
 out no action: it answers each request with a stub, a scripted receipt or a recorded one. It runs
 on macOS 13.5, Windows 11 and Linux (glibc 2.35) or later, and needs Node 22.12 or later, for
 wrangler. Each release `flow-runner-<commit>` has one archive per system, with the program, the
-Worker it starts and `COMMIT`, and `SHA256SUMS`. The Worker must be built first: a missing one, one of
+Worker it starts and `COMMIT`, and `SHA256SUMS`. From `db3f458` each archive also brings `wrangler/`
+(wrangler with that system's workerd and esbuild), and `--node <path>` runs it on that Node with no
+network; it cannot be combined with `--wrangler`. The Worker must be built first: a missing one, one of
 another version, or one older than its source is refused (exit code 2). wrangler gets an empty home
 folder and only the variables it needs, so no Cloudflare login reaches it; `--wrangler` names a
 program that is trusted.
@@ -221,7 +224,7 @@ tamma-brain-flows run replay  --events recorded.jsonl --definition my-pack.json
   - `--engine N`: a pack that declares or uses more is refused, with `WORKFLOW.NEEDS_GATEWAY` and
     `needs_engine` and `needs_gateway`. It does not bring back how an older engine behaved.
   - `--break <stage>` (or `playbook/stage`, repeatable), `--step`, `--control`.
-  - `--issue <file>`, `--max-steps N` (the run is cancelled after N stages, 500), `--worker <dir>`, `--wrangler <command>`,
+  - `--issue <file>`, `--max-steps N` (the run is cancelled after N stages, 500), `--worker <dir>`, `--wrangler <command>`, `--node <path>` (from `db3f458`),
     `--root <dir>`.
   - One its command does not use is refused, and so is one given twice, except `--break`.
 - **Exit codes:** 0 the run ended, whatever its outcome, or a replay found no difference; 1 the
