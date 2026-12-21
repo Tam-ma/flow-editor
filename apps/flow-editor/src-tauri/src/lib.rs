@@ -741,7 +741,12 @@ mod ipc_tests {
             // Lite's runner is the release the flows name: no other program is asked for.
             ("pick_runner", json!({ "source": "lite" }), "invalid"),
             // Only Lite's runner has tools to get before its first run.
-            ("tools_start", json!({ "source": "desktop" }), "invalid"),
+            (
+                "tools_start",
+                json!({ "source": "desktop", "since": 0 }),
+                "invalid",
+            ),
+            ("tools_epoch", json!({ "source": "desktop" }), "invalid"),
             ("tools_read", json!({ "source": "desktop" }), "invalid"),
             ("tools_stop", json!({ "source": "desktop" }), "invalid"),
         ] {
@@ -751,6 +756,15 @@ mod ipc_tests {
         // Nothing is being got, so there is nothing to stop.
         let stopped = invoke(&w, "tools_stop", json!({ "source": "lite" }));
         assert_eq!(stopped, Ok(Value::Null));
+        // A start carries the count of stops the page began under. One from before a stop, as Tauri
+        // may run a queued start after a stop that came later, starts nothing and looks for nothing.
+        let count = invoke(&w, "tools_epoch", json!({ "source": "lite" }));
+        assert_eq!(count, Ok(json!(1)));
+        let late = invoke(&w, "tools_start", json!({ "source": "lite", "since": 0 }));
+        assert_eq!(late, Ok(Value::Null));
+        // One from after it goes on, and finds no runner here.
+        let now = json!({ "source": "lite", "since": 1 });
+        assert!(invoke(&w, "tools_start", now).is_err());
         assert_eq!(invoke(&w, "run_stop", json!({ "run": 1 })), Ok(Value::Null));
         // None of these gets as far as a program.
         let info = invoke(&w, "publish_info", json!({})).unwrap();
