@@ -9,7 +9,8 @@ From the tamma-brain orchestrator, 2026-12-20. Its PRs, in order:
 - **P4, offline workerd runner:** https://github.com/Tam-ma/tamma-brain/pull/51, merged as
   `6388e1f`. The editor downloads the release the flows name (`flows.json`'s `tooling`) and keeps
   it; the installers bring only its Node. CI runs `flow-runner-db3f458`, the first whose archives bring
-  their own wrangler, on macOS and Windows. Before that
+  their own wrangler and the one the flows name, and the older `flow-runner-8caf437`, on macOS and
+  Windows. Before that
   the editor's runs were tested with `7aa3167`
   (https://github.com/Tam-ma/tamma-brain/pull/58: `run --packs`, gateway 0.3.0).
 - **Checks on a plain folder of packs:** https://github.com/Tam-ma/tamma-brain/pull/55, merged as

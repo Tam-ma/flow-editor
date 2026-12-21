@@ -1070,8 +1070,9 @@ in `src-tauri/src/runner/lite.rs`, and differs from Desktop's in what it needs:
   (`src-tauri/src/runner/tools.rs`): the panel says "Getting Lite's runner tools (once, about N MB)"
   with how far it has come, and a failure says so plainly, with Try again and npm's own words under
   Details. Whether a release needs it is read from the release (its `wrangler/`, and the wrangler
-  its program runs), not from a version number. Once no release in use is older, the module's doc
-  lists what to remove.
+  its program runs), not from a version number. Such a release still needs the network at the start
+  of each run: offline, its npx waits about 70 s for npm's registry before it uses what it has.
+  Once no release in use is older (the flows name `db3f458`), the module's doc lists what to remove.
 - **The pin** is `apps/flow-editor/lite-runner.json`: Node's version and the SHA-256 of each of its
   archives from nodejs.org, and the wrangler that older releases get, with about how much it is.
   `node apps/flow-editor/scripts/lite-runner.ts node <version>` pins another Node from nodejs.org's
@@ -1082,8 +1083,9 @@ in `src-tauri/src/runner/lite.rs`, and differs from Desktop's in what it needs:
   every system and on each. The installers check each is in the installed app, of that processor,
   the pinned version, that its `npx` runs with that Node when nothing else is on the PATH, and that
   no runner is in it. The editor checks each before it uses its Node. CI's `lite runner` job runs
-  the real test below with `flow-runner-db3f458`, which brings its own wrangler, on macOS and
-  Windows.
+  the real test below on macOS and Windows with two releases: `flow-runner-db3f458`, which the flows
+  name and which brings its own wrangler, and `flow-runner-8caf437`, older, whose wrangler the
+  editor gets first.
 - **The Worker** of a picked program must be built in its checkout. Whether it fits its source and
   the program is the runner's own check: it refuses at the start, with the command, and the panel
   shows that.

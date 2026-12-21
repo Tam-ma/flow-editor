@@ -38,6 +38,8 @@ import {
 
 const app = (path: string) => fileURLToPath(new URL(`../${path}`, import.meta.url));
 const repo = (path: string) => fileURLToPath(new URL(`../../../${path}`, import.meta.url));
+/** An expression of a GitHub workflow, as it is written there. */
+const gha = (expression: string) => `\${{ ${expression} }}`;
 
 const COMMIT = "abc1234def5678901234567890abcdef12345678";
 const sha = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex");
@@ -305,7 +307,7 @@ describe("the installers", () => {
       expect(entry, name).toContain(`--target ${triple} --bundles dmg`);
       expect(entry, name).toContain(`target/${triple}/release/bundle/dmg/*.dmg`);
     }
-    expect(installers).toContain("name: tamma-flow-editor-${{ matrix.name }}");
+    expect(installers).toContain(`name: tamma-flow-editor-${gha("matrix.name")}`);
   });
 
   it("bring no runner, check Node, and say how big each installer is", () => {
@@ -335,7 +337,7 @@ describe("the job that runs the real runner", () => {
 
   it("runs a release it names by its whole commit, unpacked as the editor keeps it", () => {
     const text = job();
-    expect(text).toContain("LITE_RELEASE: ${{ matrix.release.commit }}\n");
+    expect(text).toContain(`LITE_RELEASE: ${gha("matrix.release.commit")}\n`);
     expect(text).toContain('unpack --release "$LITE_RELEASE"');
     expect(text).toContain("FLOW_EDITOR_LITE_RELEASE=");
   });
@@ -350,8 +352,10 @@ describe("the job that runs the real runner", () => {
     expect(text).toMatch(
       /- commit: 8caf437077de09f30c3c34797c61b91f8dc4be0b\n\s+short: 8caf437\n\s+wrangler: gets\n/,
     );
-    expect(text).toContain("name: lite runner (${{ matrix.os }}, ${{ matrix.release.short }})");
-    expect(text).toContain("FLOW_EDITOR_LITE_WRANGLER: ${{ matrix.release.wrangler }}");
+    expect(text).toContain(
+      `name: lite runner (${gha("matrix.os")}, ${gha("matrix.release.short")})`,
+    );
+    expect(text).toContain(`FLOW_EDITOR_LITE_WRANGLER: ${gha("matrix.release.wrangler")}`);
     expect(text).toContain('test -f "$at/wrangler/node_modules/wrangler/bin/wrangler.js"');
     expect(text).toContain('test ! -e "$at/wrangler"');
   });

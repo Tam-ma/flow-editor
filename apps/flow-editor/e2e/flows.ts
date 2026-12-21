@@ -276,8 +276,8 @@ export const liteOffline: RunnerStatus = {
   needs: [],
 };
 
-/** An older release, flow-runner-8caf437, before its first run on this computer: npm has yet to get the wrangler it
- * runs, which the editor gets first. */
+/** An older release, flow-runner-8caf437, before its first run on this computer: npm has yet to
+ * get the wrangler it runs, which the editor gets first. */
 export const liteFirstRun = (): RunnerStatus => ({ ...liteOlder(), tools: { bytes: 80_000_000 } });
 
 const MB = 1_000_000;

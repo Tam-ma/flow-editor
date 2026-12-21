@@ -19,8 +19,8 @@ import { mismatch, playRun, type Recorded } from "./playedRun.ts";
 const APP = "/Applications/Tamma Flow Editor.app/Contents";
 /** Where the editor keeps the release the flows name: flow-runner-db3f458, which brings its own
  * wrangler, on a made-up computer. */
-const KEPT =
-  "/Users/owner/Library/Application Support/ma.tam.flow-editor/tooling/lite/runner/db3f458cf528c262adcd00e78d3bef94f92423a8.1/tamma-flow-runner-aarch64-apple-darwin";
+const DB3F458 = "db3f458cf528c262adcd00e78d3bef94f92423a8";
+const KEPT = `/Users/owner/Library/Application Support/ma.tam.flow-editor/tooling/lite/runner/${DB3F458}.1/tamma-flow-runner-aarch64-apple-darwin`;
 
 /** Lite's runner as the installed app finds it, for a test that plays what it wrote: the release
  * the flows name, with the Node that came with the editor. */
@@ -55,6 +55,24 @@ export const liteReady = (): Extract<RunnerStatus, { state: "ready" }> => ({
     validate: false,
   },
 });
+
+/** An older release, flow-runner-8caf437, kept the same way: it brings no wrangler, and its npx
+ * gets one on its first run on a computer, which the editor gets first. */
+export const liteOlder = (): Extract<RunnerStatus, { state: "ready" }> => {
+  const kept = KEPT.replace(DB3F458, "8caf437077de09f30c3c34797c61b91f8dc4be0b");
+  return {
+    ...liteReady(),
+    program: {
+      path: `${kept}/tamma-brain-flows`,
+      from: "release",
+      version: "8caf437, engine 3",
+      uses: [
+        { name: "Worker", path: `${kept}/lite-worker` },
+        { name: "Node", path: `${APP}/Resources/lite-runner/node` },
+      ],
+    },
+  };
+};
 
 interface Going {
   source: SourceId;

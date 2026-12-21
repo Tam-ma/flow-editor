@@ -2060,7 +2060,7 @@ exit 3"#,
             "../../../../../packages/source-lite/fixtures/packs/sample-pack/pack-1.1.1.json"
         );
         let mine = format!("tamma-flow-editor-run-{}-", std::process::id());
-        let first = std::cell::Cell::new(true);
+        let first = std::sync::atomic::AtomicBool::new(true);
         let begin = |ask: serde_json::Value, recording: Option<String>| {
             let runner = Runner::default();
             marks(&runner, &dir);
@@ -2104,8 +2104,13 @@ exit 3"#,
                     let package = crate::runner::tools::tools().package;
                     assert!(crate::runner::tools::runs_npx_of(&found.program, &package));
                     let got = get_tools_first(&runner, &found);
-                    if first.replace(false) && kind.as_deref() == Some("gets") {
-                        assert!(got, "an older release's first run on a new machine gets them");
+                    let was_first = first.swap(false, std::sync::atomic::Ordering::SeqCst);
+                    let new_machine = std::env::var_os("CI").is_some();
+                    if was_first && new_machine && kind.as_deref() == Some("gets") {
+                        assert!(
+                            got,
+                            "an older release's first run on a new machine gets them"
+                        );
                     }
                 }
             }
