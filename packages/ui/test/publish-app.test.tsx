@@ -377,6 +377,31 @@ describe("publishing a draft", () => {
     expect(host.publisher.calls).not.toContain("confirm 1");
   });
 
+  it("holds a restart into a new version from the yes until the host has the publish", async () => {
+    const host = withDraft();
+    host.release.reseed({ latest: { version: "0.2.0", notes: null } });
+    let go = () => {};
+    const start = host.publisher.start.bind(host.publisher);
+    host.publisher.start = async (checkout, request) => {
+      await new Promise<void>((r) => {
+        go = r;
+      });
+      return start(checkout, request);
+    };
+    await dialog(host);
+    await write();
+    click("publish-check");
+    await until("working");
+    // The draft and its note are gone; the host has no publish yet.
+    fireEvent.keyDown(screen.getByTestId("publish"), { key: "Escape" });
+    expect(screen.queryByTestId("publish")).toBe(null);
+    fireEvent.click(await screen.findByRole("button", { name: "Restart to update" }));
+    await screen.findByText(/A publish is being prepared\./);
+    expect(host.release.restarted).toEqual([]);
+    go();
+    await waitFor(() => expect(host.publisher.calls).toContain("start"));
+  });
+
   it("asks anew for another account, and shows what else has the files", async () => {
     const host = withDraft();
     host.publisher.switches = "another";
