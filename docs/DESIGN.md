@@ -1088,10 +1088,16 @@ in `src-tauri/src/runner/lite.rs`, and differs from Desktop's in what it needs:
   empty settings files of its own, whatever `npmrc` there is. They count as there only once the
   wrangler got has run (`--version`); what npx left that did not run is removed, to be got whole.
   A thread of the editor follows npx to its end and lets go of the lock then, whether the page
-  asks how it goes or not. Stopping the run while they are got stops it, and nothing starts after;
-  npx is stopped too (`tools_stop`), with all it started, and lets go of the lock and its home.
-  When they could not be got, the status is looked for again: if the release the flows name now
-  needs none, the run form is offered, and Try again does what that release needs. Whether a
+  asks how it goes or not. Getting them is part of starting the run: Cancel shows all the while,
+  and stops it, and nothing starts after; npx is stopped too (`tools_stop`), with all it started,
+  and lets go of the lock and its home. Start and stop are one on the host: a stop is counted under
+  the lock, and a start that began before it (still looking for the runner) starts nothing, while
+  the page tells the host to stop again once that start comes back. The page counts each source's
+  setup the same way: a stop, another checkout or another source ends it, and what it asked for
+  (the tools, Try again, the run after them) starts nothing then.
+  When they could not be got, the status is looked for again, only while that source is still the
+  one shown: if the release the flows name now needs none, the run form is offered, and Try again
+  does what that release needs. Whether a
   release needs them is read from the release (no `wrangler/` in it), never from its program.
   Such a release still needs the network at the start
   of each run: offline, its npx waits about 70 s for npm's registry before it uses what it has.

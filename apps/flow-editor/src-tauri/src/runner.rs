@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 use tauri::{AppHandle, Manager, Runtime, State};
@@ -694,6 +694,9 @@ pub struct Runner {
     releases: Mutex<Option<Releases>>,
     /// An older release's tools, while they are got.
     tools: Mutex<Option<tools::Getting>>,
+    /// How many times getting them was stopped: a start that began before the last stop starts
+    /// nothing. Changed and read only with `tools` held.
+    tools_stops: AtomicU64,
     /// npm's folder, in place of the one of the home folder: for a test.
     npm_cache: Mutex<Option<PathBuf>>,
     /// What each program said its version is when asked that way, while its files stay the same.

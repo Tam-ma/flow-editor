@@ -216,7 +216,12 @@ export class RunSession {
   private got: string | null = null;
   private readonly listeners = new Set<() => void>();
   /** Tries again what getting the tools held up, for that source. */
-  private afterTools: { source: SourceId; again: () => void } | null = null;
+  private afterTools: { source: SourceId; again: () => void; setup: number } | null = null;
+  /**
+   * Each source's setup, counted: a stop, or leaving the source, makes the next one. What was asked
+   * for in an earlier one (getting the tools, trying again, the run after them) starts nothing.
+   */
+  private readonly setups = new Map<SourceId, number>();
   private looks = 0;
   private count = 0;
   private active: Active | null = null;
@@ -252,6 +257,8 @@ export class RunSession {
     const at = ++this.looks;
     const { about } = this.state;
     if (about?.source !== source || about.product !== product) {
+      // Another source, or another checkout of it: the setup of the one left goes with it.
+      if (about) this.leaveSetup(about.source);
       this.set({ status: null, about: { source, product } });
     }
     let status: RunnerStatus;
@@ -505,10 +512,7 @@ export class RunSession {
    */
   async stop(source?: SourceId): Promise<void> {
     // Tools that could not be got are for the run that was asked for: not tried again for it.
-    if (this.afterTools && (source === undefined || this.afterTools.source === source)) {
-      this.afterTools = null;
-      this.set({ tools: null });
-    }
+    this.endSetup(source);
     const a = this.active;
     if (!a || (source !== undefined && a.source !== source)) return;
     a.cancelled = true;
@@ -620,25 +624,53 @@ export class RunSession {
    * Gets what an older release of the runner gets before its first run, saying how far it has
    * come: whether they are there now. When they are not, `again` is what "Try again" does.
    */
+  /** Which setup of `source` this is. */
+  private setupOf(source: SourceId): number {
+    const n = this.setups.get(source);
+    if (n !== undefined) return n;
+    this.setups.set(source, 0);
+    return 0;
+  }
+  /** The setup of `source`, or of every source, is over: a try again, waiting or on its way, is dropped. */
+  private endSetup(source?: SourceId): void {
+    if (source !== undefined) this.setups.set(source, this.setupOf(source) + 1);
+    else for (const [s, n] of this.setups) this.setups.set(s, n + 1);
+    if (this.afterTools && (source === undefined || this.afterTools.source === source)) {
+      this.afterTools = null;
+      this.set({ tools: null });
+    }
+  }
+  /** `source` is no longer shown: its setup ends, and tools being got for it are stopped. */
+  private leaveSetup(source: SourceId): void {
+    this.endSetup(source);
+    if (this.active?.source === source && this.state.tools?.state === "getting") {
+      this.stop(source).catch(() => {});
+    }
+  }
   private async getTools(a: Active, bytes: number, again: () => void): Promise<boolean> {
     const { getTools, readTools } = this.runner;
     if (!getTools || !readTools) return true;
     const { source } = a;
+    const setup = this.setupOf(source);
+    // Stopped, or the source left: nothing more of this setup.
+    const over = () => a.cancelled || this.setupOf(source) !== setup;
     this.afterTools = null;
     this.set({ tools: { state: "getting", bytes, done: 0, total: 0 }, error: null });
-    // Stopped meanwhile: nothing more of it, and nothing to try again.
     const given = () => {
       this.set({ tools: null });
       return false;
     };
     const failed = (details: string) => {
-      if (a.cancelled) return given();
-      this.afterTools = { source, again };
+      if (over()) return given();
+      this.afterTools = { source, again, setup };
       this.set({ tools: { state: "failed", bytes, details } });
-      // What the flows name now may need nothing got first: then that is what is offered.
+      // What the flows name now may need nothing got first: then that is what is offered. Only for
+      // the source still shown, and in the same setup.
+      if (this.state.about?.source !== source) return false;
       void this.look(source).then(() => {
+        if (this.afterTools?.setup !== setup || this.afterTools.source !== source) return;
         const now = this.statusOf(source);
-        if (this.afterTools && !(now?.state === "ready" && now.tools)) {
+        if (!(now?.state === "ready" && now.tools)) {
           this.afterTools = null;
           this.set({ tools: null });
         }
@@ -647,10 +679,16 @@ export class RunSession {
     };
     try {
       await getTools.call(this.runner, source);
+      // Stopped while the start was still on its way: the host started nothing then, and is told
+      // again all the same.
+      if (over()) {
+        await this.runner.stopTools?.(source).catch(() => {});
+        return given();
+      }
       for (;;) {
-        if (a.cancelled) return given();
+        if (over()) return given();
         const p = await readTools.call(this.runner, source);
-        if (a.cancelled) return given();
+        if (over()) return given();
         if (p.state === "failed") return failed(p.details);
         if (p.state === "ready") break;
         this.set({ tools: { state: "getting", bytes, done: p.done, total: p.total } });
@@ -659,24 +697,24 @@ export class RunSession {
       return failed(failure(e));
     }
     this.set({ tools: null });
+    if (over() || this.state.about?.source !== source) return false;
     await this.look(source);
-    return !a.cancelled;
+    return !over();
   }
-
-  /** Tries again to get the tools, and then to run as was asked. */
   toolsAgain(): void {
     const after = this.afterTools;
     this.afterTools = null;
     if (!after) return;
-    // As the release the flows name now needs: looked for first.
     this.set({ tools: null });
-    void this.look(after.source).then(after.again);
+    const { source, setup } = after;
+    const still = () => this.setupOf(source) === setup && this.state.about?.source === source;
+    if (!still()) return;
+    // As the release the flows name now needs: looked for first, and then only if this setup is
+    // still the one going.
+    void this.look(source).then(() => {
+      if (still()) after.again();
+    });
   }
-
-  /**
-   * Runs the flow, and follows it to its end. Does nothing while a run is going, or is being made
-   * ready: from the first, there is a run to stop.
-   */
   async start(opts: StartOptions): Promise<void> {
     if (this.active) return;
     let finished = () => {};
@@ -694,6 +732,8 @@ export class RunSession {
       }),
     };
     this.active = a;
+    // Being started from now on, its setup too: Cancel stops it.
+    this.set({ starting: true, error: null });
     try {
       const status = this.statusOf(opts.source);
       if (status?.state === "ready" && status.tools) {
@@ -701,7 +741,6 @@ export class RunSession {
         if (!(await this.getTools(a, status.tools.bytes, again))) return;
       }
       if (a.cancelled) return;
-      this.set({ starting: true, error: null });
       await this.runAll(a, opts);
     } catch (e) {
       if (!a.cancelled) this.fail(`The run did not start: ${failure(e)}`);

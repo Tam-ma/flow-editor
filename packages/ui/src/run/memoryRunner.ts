@@ -145,6 +145,14 @@ export class MemoryRunner implements RunnerHost {
   /** How many times the tools were asked for, and stopped. */
   toolsAsked = 0;
   toolsStopped = 0;
+  /** Whether npm is going, as the host has it: not once a stop came, even before its start was done. */
+  toolsGoing = false;
+  /** A start of the tools takes until then, as one still looking for the runner. */
+  toolsStartAfter: Promise<void> | null = null;
+  /** Looking for a runner takes until then. */
+  statusAfter: Promise<void> | null = null;
+  /** The host's mark of stops: a start that sees one come after it began starts nothing. */
+  private toolsStops = 0;
   /** The stand-in results saved, by file name. */
   readonly saved = new Map<string, string>();
   /** What was asked to run, and the lines sent to the runner, in order. */
@@ -172,6 +180,7 @@ export class MemoryRunner implements RunnerHost {
   constructor(readonly stepMs = 0) {}
 
   async runnerStatus(source: SourceId): Promise<RunnerStatus> {
+    if (this.statusAfter) await this.statusAfter;
     if (source === "desktop") return this.status;
     if (source === "lite" && this.lite) return this.lite.status;
     return { state: "missing", why: `Only the app can run ${source} flows, not this page.` };
@@ -233,11 +242,16 @@ export class MemoryRunner implements RunnerHost {
   async getTools(source: SourceId): Promise<void> {
     if (source !== "lite" || !this.lite) throw new HostError("invalid", "only Lite's");
     this.toolsAsked++;
+    const began = this.toolsStops;
+    if (this.toolsStartAfter) await this.toolsStartAfter;
+    if (this.toolsStops === began) this.toolsGoing = true;
   }
 
   async stopTools(source: SourceId): Promise<void> {
     if (source !== "lite" || !this.lite) throw new HostError("invalid", "only Lite's");
     this.toolsStopped++;
+    this.toolsStops++;
+    this.toolsGoing = false;
   }
 
   async readTools(source: SourceId): Promise<ToolsProgress> {

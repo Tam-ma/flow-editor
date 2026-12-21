@@ -17,9 +17,10 @@ use sha2::{Digest, Sha512};
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
-use tauri::{AppHandle, Runtime, State};
+use tauri::{AppHandle, Manager, Runtime, State};
 
 /// What the runner's npx gets: the package as the runner names it, about how much is downloaded
 /// (its packages and npm's word on them), and how much it is once unpacked, which is how far it
@@ -219,11 +220,22 @@ impl Runner {
     }
 
     /// Starts getting them, as the runner's npx would, unless they are there or being got.
-    pub(super) fn get_tools(&self, found: &Found) -> Result<(), HostError> {
+    /// Where getting them stands: what a start notes as it begins, before it looks for the runner.
+    pub(super) fn tools_epoch(&self) -> u64 {
+        let _held = self.tools.lock().unwrap();
+        self.tools_stops.load(Ordering::SeqCst)
+    }
+
+    /// Starts getting them, unless they are there or being got, or a stop came since `since`
+    /// ([`Runner::tools_epoch`] as the start began): a start and a stop are one or the other.
+    pub(super) fn get_tools(&self, found: &Found, since: u64) -> Result<(), HostError> {
         let Some(place) = &found.lite else {
             return Err(only_lite());
         };
         let mut getting = self.tools.lock().unwrap();
+        if self.tools_stops.load(Ordering::SeqCst) != since {
+            return Ok(());
+        }
         if getting
             .as_ref()
             .is_some_and(|g| g.end.0.lock().unwrap().is_none())
@@ -308,7 +320,9 @@ impl Runner {
 
     /// Stops getting them, as the editor ends.
     pub(super) fn stop_tools(&self) {
-        *self.tools.lock().unwrap() = None;
+        let mut getting = self.tools.lock().unwrap();
+        self.tools_stops.fetch_add(1, Ordering::SeqCst);
+        *getting = None;
     }
 }
 
@@ -396,8 +410,10 @@ pub(crate) async fn tools_start<R: Runtime>(
     app: AppHandle<R>,
     source: String,
 ) -> Result<(), HostError> {
+    // Noted before anything else: a stop that comes while the runner is looked for is seen.
+    let since = app.state::<Runner>().tools_epoch();
     super::blocking(app, move |runner, checkouts| {
-        runner.get_tools(&lite_found(runner, checkouts, &source)?)
+        runner.get_tools(&lite_found(runner, checkouts, &source)?, since)
     })
     .await
 }
