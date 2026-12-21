@@ -1,6 +1,7 @@
 import {
   bestUnit,
   exactIn,
+  fieldTitle,
   inexactIn,
   notExact,
   parseJson,
@@ -81,11 +82,23 @@ function useDraft<T>(
 }
 
 /**
+ * A name as a flow's JSON has it, such as `max_depth` or `stateJson`, in words, as its field is
+ * titled: "Max depth", "State", and a time by what it is, "Run time limit".
+ */
+export const nameWords = (name: string): string => fieldTitle(name);
+
+/** The tooltip on a title in words: the name the flow's JSON has, where it says something more. */
+export const tipOf = (name: string | undefined, label: string): string | undefined =>
+  name && name !== label ? name : undefined;
+
+/**
  * A labelled control. What is wrong with it (`error`) is said under it, so that fields side by side
  * stay level, and before its hint; both are tied to the control.
  */
 export function Field(props: {
   label: string;
+  /** The name the flow's JSON gives it: only in a tooltip on its title, as that is in words. */
+  name?: string | undefined;
   id: string;
   hint?: ReactNode;
   aside?: ReactNode;
@@ -102,7 +115,9 @@ export function Field(props: {
   return (
     <div className={wrong ? "field invalid" : "field"} data-testid={props.testId}>
       <div className="field-head">
-        <label htmlFor={props.id}>{props.label}</label>
+        <label htmlFor={props.id} title={tipOf(props.name, props.label)}>
+          {props.label}
+        </label>
         {props.aside}
       </div>
       <OwnNotes ids={[error, hint].filter(Boolean).join(" ")} invalid={Boolean(props.error)}>

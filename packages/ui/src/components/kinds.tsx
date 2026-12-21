@@ -2,7 +2,7 @@ import type { NodeKind } from "@flow-editor/core";
 
 /** How each kind of step looks: a short glyph and a description for the palette. */
 export const KIND_INFO: Record<NodeKind, { glyph: string; blurb: string }> = {
-  action: { glyph: "▶", blurb: "Run one catalog action" },
+  action: { glyph: "▶", blurb: "Run one action" },
   branch: { glyph: "◇", blurb: "Go one way or another on a condition" },
   parallel: { glyph: "⫴", blurb: "Run branches at once" },
   join: { glyph: "⋈", blurb: "Wait for parallel branches" },

@@ -133,17 +133,17 @@
     {
       "param": "max_steps",
       "max": 200,
-      "note": "assumed; confirm with #962"
+      "note": "The editor's guess, until Desktop says"
     },
     {
       "param": "deadline_ms",
       "max": 600000,
-      "note": "assumed; confirm with #962"
+      "note": "The editor's guess, until Desktop says"
     },
     {
       "param": "max_iterations",
       "max": 20,
-      "note": "assumed; confirm with #962"
+      "note": "The editor's guess, until Desktop says"
     }
   ],
   "engine": {

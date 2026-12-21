@@ -115,9 +115,9 @@ describe("a publish", () => {
 
   it("that the host does not take says why", async () => {
     const { host, s, state, start } = session();
-    host.start = () => Promise.reject(new Error("choose the flows checkout first"));
+    host.start = () => Promise.reject(new Error("choose the flows folder first"));
     await start();
-    expect(state()).toMatchObject({ state: "failed", message: "choose the flows checkout first" });
+    expect(state()).toMatchObject({ state: "failed", message: "choose the flows folder first" });
     expect(s.getState()?.telling).toBe(false);
   });
 });
@@ -370,7 +370,7 @@ describe("the versions to choose from", () => {
     // A source that has no copy of its own refuses, and says why.
     const bare = { ...sourceOf("lite"), bundled: [] };
     await expect(ask(bare, [pack])).rejects.toThrow(
-      "The review needs Lite's schema and catalog, and neither this computer's checkout nor the editor has them",
+      "The review needs Lite's schema and catalog, and neither the Lite folder on this computer nor the editor has them",
     );
     // Lite and Brain take both copies, or none: a checkout's own schema without its catalog is
     // not what the checks used, so the review gets the bundled pair too.

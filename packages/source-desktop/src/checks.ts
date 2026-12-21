@@ -115,8 +115,8 @@ export function idProblem(id: string, builtIn: readonly string[]): string | unde
   }
   if (FLOW_ID.test(id)) return undefined;
   return id.includes(".")
-    ? `"${id}" is not a flow id: lower-case words joined by dots, like project.x`
-    : `the id "${id}" needs a dot, as in project.x: Desktop loads no other flow`;
+    ? `"${id}" is not a flow id: lower-case words joined by dots, like "project.x"`
+    : `the id "${id}" needs a dot, as in "project.x": Desktop loads no other flow`;
 }
 
 /** The flow's id is one Desktop loads. An id that is not text is the schema's to refuse. */
@@ -139,14 +139,14 @@ const canTell = (feature: string) =>
 export function engineDoubt(catalog: ActionCatalog): string | undefined {
   const strange = Object.keys(catalog.engine?.features ?? {}).filter((f) => !canTell(f));
   if (!strange.length) return undefined;
-  return `the checkout's catalog lists engine features this editor does not know (${strange.sort().join(", ")}), so whether the flow says the engine it needs cannot be judged here: \`tamma flow check\` in that checkout decides`;
+  return `the Desktop folder lists engine features this editor does not know (${strange.sort().join(", ")}), so whether the flow says the engine it needs cannot be judged here: Desktop's own check of the flow decides`;
 }
 
 export function engineIssues(doc: object, catalog: ActionCatalog): Issue[] {
   const message = engineDoubt(catalog);
   if (message === undefined) return [];
   const pointer = obj((doc as Json).requires) ? "/requires/engine" : "";
-  return [{ code: "contract", severity: "warning", message, pointer }];
+  return [{ code: "contract", rule: "unknown-feature", severity: "warning", message, pointer }];
 }
 
 /** Every trigger is one that something fires. */
@@ -207,7 +207,7 @@ export function requiredFlowIssues(doc: object, known: ValidationContext["knownF
     issues.push(
       error(
         "requires-flows",
-        `step ${id ?? `#${i + 1}`} starts ${flow || "a flow with no name"}, which requires.flows does not list: add it there with a range, such as "^1.0"`,
+        `step ${id ?? `#${i + 1}`} starts ${flow || "a flow with no name"}, which is not among the flows the flow requires: add it there with a range, such as "^1.0"`,
         joinPointer("/stages", i, "params", "flow"),
         id,
       ),
@@ -217,7 +217,11 @@ export function requiredFlowIssues(doc: object, known: ValidationContext["knownF
     const at = joinPointer("/requires/flows", flow);
     if (!started.has(flow)) {
       issues.push(
-        error("requires-flows", `requires.flows lists ${flow}, but no step starts it`, at),
+        error(
+          "requires-flows",
+          `${flow} is among the flows the flow requires, but no step starts it`,
+          at,
+        ),
       );
     }
     // One of another shape is the schema's to refuse.
@@ -231,10 +235,10 @@ export function requiredFlowIssues(doc: object, known: ValidationContext["knownF
     if (!known) continue;
     const versions = known.get(flow);
     if (!versions) {
-      const message = `requires.flows lists ${flow}, which is not a known flow`;
+      const message = `${flow} is among the flows the flow requires, and is not a known flow`;
       issues.push(error("unknown-flow", message, at));
     } else if (!versions.some((v) => parseVersion(v) && inRange(v, range))) {
-      const message = `requires.flows takes ${flow} ${range}, but its versions are ${versions.join(", ")}`;
+      const message = `the flow requires ${flow} ${range}, but its versions are ${versions.join(", ")}`;
       issues.push(error("unsatisfied-range", message, at));
     }
   }
@@ -264,8 +268,11 @@ export function moreBumpFindings(
   const [old, next] = [flows(before.doc), flows(after.doc)];
   for (const id of new Set([...old.keys(), ...next.keys()])) {
     if (old.get(id) === next.get(id)) continue;
-    const what = !old.has(id) ? "was added" : !next.has(id) ? "was removed" : "has another range";
-    const reason = `${id} ${what} in requires.flows`;
+    const reason = !old.has(id)
+      ? `it now starts ${id}`
+      : !next.has(id)
+        ? `it no longer starts ${id}`
+        : `it starts other versions of ${id}`;
     out.push({ bump: "minor", reason, at: `flow/requires/flows/${id}` });
   }
   return out;

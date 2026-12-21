@@ -154,7 +154,7 @@ describe("requires", () => {
         i.pointer,
         i.message,
       ]);
-    const write = '{"engine": ">=3", "gateway": ">=0.2.0"} or higher (workflow paper-plane)';
+    const write = 'Engine ">=3" and Gateway ">=0.2.0", or higher';
     const missing = declare("", "", (p) => {
       p.workflows[0]!.title = "Another title";
       delete p.workflows[0]!.requires;
@@ -164,10 +164,10 @@ describe("requires", () => {
         "engine-too-low",
         "error",
         "/workflows/0/requires",
-        `requires-missing: a new version declares requires: ${write}`,
+        `playbook paper-plane is new, so it must say which engine and gateway it needs: ${write}`,
       ],
     ]);
-    const low = `requires-too-low: requires is lower than the features it uses need: ${write}`;
+    const low = `playbook paper-plane uses things that need a newer engine or gateway: write ${write}`;
     expect(at(declare(">=2", ">=0.2.0"))).toEqual([
       ["engine-too-low", "error", "/workflows/0/requires/engine", low],
     ]);
@@ -185,7 +185,7 @@ describe("requires", () => {
         ...(shipped ? { shipped } : {}),
       });
       expect(r.issues.map((i) => i.code)).toEqual(["engine-too-low"]);
-      expect(r.issues[0]?.message).toContain("requires-too-low");
+      expect(r.issues[0]?.rule).toBe("requires-too-low");
     }
   });
 
@@ -279,7 +279,8 @@ describe("requires in the editor", () => {
       ["requires.gateway", ">=0.1.0", ">=0.2.0", false],
     ]);
     const [engine, gateway] = ed.requirements?.(pack("1.1.1"), catalog) ?? [];
-    expect(engine?.why).toContain("field:WorkflowDef.requires");
+    expect(engine?.why).toContain("the Requires field");
+    expect(engine?.why).not.toMatch(/\w:\w/);
     expect(gateway?.why).toContain("engine 3");
     // A higher engine needs a gateway that has it.
     const cat = later(three);

@@ -57,7 +57,8 @@ function newStep(kind: NodeKind, id: string, catalog: ActionCatalog, runs?: stri
     case "action": {
       const action =
         runs === undefined ? catalog.actions[0] : catalog.actions.find((a) => a.id === runs);
-      if (runs !== undefined && !action) throw new Error(`${runs} is not in the catalog`);
+      if (runs !== undefined && !action)
+        throw new Error(`${runs} is not in the list of Desktop actions`);
       return action
         ? { ...base, action: action.id, params: defaultParams(action) }
         : { ...base, action: "", params: {} };

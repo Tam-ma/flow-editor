@@ -106,7 +106,7 @@ export function Callers(props: CallersProps) {
         const next = await updatedCaller(from, flows, id, behindNow, version);
         // What was read may be of another checkout by now.
         if (since() === "checkout") {
-          throw new Error(`the checkout was changed before ${id} could be`);
+          throw new Error(`the folder was changed before ${id} could be`);
         }
         const text = adapter.serialize(next.doc);
         const why = await props.onNew(text, `${stay ? id : "New version"}:`, { stay, since });
@@ -193,7 +193,7 @@ export function Callers(props: CallersProps) {
         <p className="v-lead">
           {unread.length
             ? `No call of ${part ?? flowId} was found, but not everything could be read.`
-            : `No flow here calls ${part ?? flowId}. The newest version of every source's flows was read, in the checkout and on its origin/main, and every text that is open.`}
+            : `No flow here calls ${part ?? flowId}. The newest version of every source's flows was read, in the folder and as published, and every text that is open.`}
         </p>
       )}
       {error ? (
@@ -220,7 +220,7 @@ export function Callers(props: CallersProps) {
                     {publishedWords(first.published)}
                   </span>
                 )}
-                {first.away ? <span className="v-tag warn">not in this checkout</span> : null}
+                {first.away ? <span className="v-tag warn">not in this folder</span> : null}
                 <span className="spacer" />
                 {mine.length && !why ? (
                   first.within ? (

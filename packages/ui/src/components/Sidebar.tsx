@@ -1,12 +1,9 @@
 import type { SourceId } from "@flow-editor/core";
 import { Fragment, type ReactNode, useState } from "react";
-import type { CheckoutOf, Listing, Mode, Settings } from "../host.ts";
 import type { FilePart, SourceDef } from "../sources.ts";
 import type { EditorStore } from "../store.ts";
 import { useEditorState } from "../useStore.ts";
-import { Checkouts } from "./Checkouts.tsx";
 import { KIND_INFO } from "./kinds.tsx";
-import { ModePick } from "./ModePick.tsx";
 
 export interface FlowListItem {
   id: string;
@@ -28,6 +25,10 @@ export interface PartAt {
   id: string;
   at: number;
 }
+
+/** A gear: the settings. */
+const GEAR =
+  "M6.9.8h2.2l.4 1.9 1.2.5 1.6-1.1 1.6 1.6-1.1 1.6.5 1.2 1.9.4v2.2l-1.9.4-.5 1.2 1.1 1.6-1.6 1.6-1.6-1.1-1.2.5-.4 1.9H6.9l-.4-1.9-1.2-.5-1.6 1.1-1.6-1.6 1.1-1.6-.5-1.2-1.9-.4V6.9l1.9-.4.5-1.2-1.1-1.6 1.6-1.6 1.6 1.1 1.2-.5ZM8 5.6a2.4 2.4 0 1 0 0 4.8 2.4 2.4 0 0 0 0-4.8Z";
 
 const cap = (word: string) => `${word.charAt(0).toUpperCase()}${word.slice(1)}`;
 
@@ -96,21 +97,21 @@ function FlowRow(props: {
 export function Sidebar(props: {
   sources: readonly SourceDef[];
   active: SourceId;
-  settings: Settings | null;
-  listing: Listing | null;
   flows: FlowListItem[];
   openId: string | null;
   openPart: number | null;
   words: SourceDef["words"];
-  /** What is wrong with the checkout itself. */
-  problems: string[];
+  /** A folder that is missing or cannot be read, in a word; a button to the settings but at first. */
+  folder: { word: string; first: boolean } | null;
+  /** The flows are read from a folder that was chosen; without one, none is named. */
+  chosen?: boolean;
   onSource: (id: SourceId) => void;
   loading: boolean;
   /** Nothing here can be used for now. */
   inert?: boolean;
-  onChangeCheckout: (what: CheckoutOf) => void;
-  mode: Mode;
-  onMode: (mode: Mode) => void;
+  onSettings: () => void;
+  /** Opens the settings at the developer's own folders. */
+  onFolders: () => void;
   onOpen: (id: string, part?: PartAt) => void;
   // biome-ignore lint/suspicious/noExplicitAny: any source's document
   store: EditorStore<any> | null;
@@ -128,7 +129,6 @@ export function Sidebar(props: {
       ),
   );
   const groups = [...new Set(shown.map((x) => x.group))].sort();
-  const active = props.sources.find((s) => s.id === props.active);
   return (
     <nav
       className="sidebar"
@@ -143,7 +143,19 @@ export function Sidebar(props: {
           ⟡
         </span>
         <span className="brand-name">Tamma Flow Editor</span>
-        <ModePick mode={props.mode} onMode={props.onMode} />
+        <button
+          type="button"
+          className="settings-button"
+          id="settings-button"
+          aria-label="Settings"
+          title="Settings: folders, engine and colours"
+          onClick={props.onSettings}
+          data-testid="settings"
+        >
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+            <path d={GEAR} fill="currentColor" fillRule="evenodd" />
+          </svg>
+        </button>
       </div>
       <div className="side-section">
         <h4>Sources</h4>
@@ -167,22 +179,26 @@ export function Sidebar(props: {
           ))}
         </ul>
       </div>
-      {active ? (
-        <Checkouts
-          source={active}
-          settings={props.settings}
-          listing={props.listing}
-          onChange={props.onChangeCheckout}
-        />
+      {props.folder ? (
+        props.folder.first ? (
+          <p className="folder-state" data-testid="folder-state">
+            {props.folder.word}
+          </p>
+        ) : (
+          <button
+            type="button"
+            className="folder-state"
+            onClick={props.onFolders}
+            title="Open the settings to choose the folder"
+            data-testid="folder-state"
+          >
+            {props.folder.word}
+          </button>
+        )
       ) : null}
       {props.actions}
       <div className="side-section flows-section">
         <h4>{cap(props.words.file)}s</h4>
-        {props.problems.map((p) => (
-          <div key={p} className="side-problem" role="alert">
-            {p}
-          </div>
-        ))}
         <input
           type="search"
           className="filter"
@@ -197,7 +213,9 @@ export function Sidebar(props: {
           ) : null}
           {!props.loading && shown.length === 0 ? (
             <li className="muted small pad">
-              {`No ${props.words.file}${props.flows.length ? " matches." : "s in this checkout."}`}
+              {props.folder
+                ? `No ${props.words.file}s to show yet.`
+                : `No ${props.words.file}${props.flows.length ? " matches." : props.chosen === false ? "s yet." : "s in this folder."}`}
             </li>
           ) : null}
           {groups.map((g) => (

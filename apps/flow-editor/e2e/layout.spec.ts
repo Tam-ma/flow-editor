@@ -1,11 +1,12 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { crowded, long, openFlow, seed, stages, wideLetters, wordy } from "./flows.ts";
+import { pickSetting } from "./settings.ts";
 
 const CONDITION = "steps.scan.output.count > 0";
 
 async function openSplit(page: Page, id = "sample.review") {
   await page.goto("/");
-  await page.getByTestId("engine").selectOption("2");
+  await pickSetting(page, "engine", "2");
   await page.getByTestId(`flow-${id}`).click();
   await expect(page.getByTestId("flow-id")).toHaveText(id);
   await page.getByTestId("tab-split").click();
@@ -358,7 +359,8 @@ test("a panned graph stays where it was put when the pane changes", async ({ pag
 test("a step picked in the list stays in sight when the pane changes", async ({ page }) => {
   await openSplit(page);
   await settled(page);
-  for (let i = 0; i < 4; i++) await page.getByRole("button", { name: "Zoom in" }).click();
+  // Zoomed in, but not so far that the step is wider than the pane of the smallest window.
+  for (let i = 0; i < 3; i++) await page.getByRole("button", { name: "Zoom in" }).click();
   await page.getByTestId("step-item-rejected").click();
   const inSight = async () => {
     const m = await settled(page);

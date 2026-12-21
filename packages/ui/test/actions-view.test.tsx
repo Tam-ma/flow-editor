@@ -19,6 +19,7 @@ import {
   workshop,
 } from "./actions-app.tsx";
 import { click, fillJsdom, json, open, openPart, saveButton, setTitle } from "./flows-app.tsx";
+import { clickSetting } from "./in-settings.ts";
 import { typeText, written } from "./versions-app.tsx";
 
 beforeAll(fillJsdom);
@@ -223,6 +224,65 @@ describe("Escape that only ends the composing of a character", () => {
   });
 });
 
+describe("the messages above the actions", () => {
+  it("lead to the problems list by leaving the actions, where that list is", async () => {
+    const host = await begin();
+    await open("sample.kite");
+    setTitle("Changed");
+    host.failNext.writeFlow = new Error("the disk is full");
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(document.body.textContent).toContain("Not saved, sample.kite"));
+    // Its changes need a higher version: a note with something to do, in the problems list.
+    await open("sample.shop");
+    setTitle("Changed too");
+    click("actions");
+    expect(view()).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /more below/ }));
+    expect(view()).toBeNull();
+    expect(document.activeElement?.id).toBe("problems");
+    expect(document.activeElement?.textContent).toContain("These changes need a higher version");
+  });
+});
+
+describe("the names on an action's page", () => {
+  it("are in words, with the name a flow uses in a tooltip, and the details say no catalog", async () => {
+    const tidy = {
+      id: "sample.paper.tidy",
+      title: "Tidy the shelf",
+      level: 60,
+      mutating: true,
+      group: { id: "paper", title: "Paper shop" },
+      callable: true,
+      inputs: {
+        type: "object",
+        additionalProperties: false,
+        required: ["shelf_id"],
+        properties: {
+          shelf_id: { type: "string" },
+          maxSheets: { type: "integer", title: "At most" },
+        },
+      },
+      outcomes: ["done"],
+      floors: [],
+    };
+    await begin(workshop({ files: { [CATALOG]: catalogText([...ACTIONS, tidy]) } }));
+    click("actions");
+    pick("sample.paper.tidy");
+    const names = [...document.querySelectorAll(".ap-list .ap-line")].map((l) => [
+      l.querySelector(".ap-name")?.textContent,
+      l.querySelector(".ap-name")?.getAttribute("title"),
+    ]);
+    const lines = [...document.querySelectorAll(".ap-list .ap-line")].map((l) => l.textContent);
+    expect(lines.join(" ")).not.toMatch(/shelf_id|maxSheets/);
+    expect(names).toEqual([
+      ["Shelf id", "shelf_id"],
+      ["At most", "maxSheets"],
+      ["Done", "done"],
+    ]);
+    expect(page()).not.toMatch(/catalog/i);
+  });
+});
+
 describe("the words for an approval level", () => {
   it("have no number, in the list and on the page; that is under Details", async () => {
     await begin();
@@ -266,6 +326,7 @@ describe("used by", () => {
   it("counts what is open and not saved, and opens the version that is named", async () => {
     await begin();
     await open("sample.shop");
+    setTitle("Changed too");
     click("actions");
     pick("sample.paper.fold");
     click("add-action");
@@ -454,7 +515,7 @@ describe("another list while the view is open", () => {
     click("actions");
     pick("sample.paper.fold");
     host.next.folder = other;
-    click("change-product");
+    clickSetting("change-product");
     await waitFor(() => expect(screen.getAllByTestId(/^action-step:/)).toHaveLength(1));
     expect(screen.queryByTestId("action-page")).toBeNull();
   });
@@ -496,6 +557,7 @@ describe("adding from the view", () => {
     expect(screen.getByTestId("why-not").textContent).toBe("Open a flow first, to add it to.");
     click("actions-close");
     await open("sample.shop");
+    setTitle("Changed too");
     click("actions");
     expect(button().disabled).toBe(true);
     expect(screen.getByTestId("why-not").textContent).toMatch(/published, and never changes/);

@@ -1,9 +1,10 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import type { RunnerStatus } from "@flow-editor/runner";
+import type { RunnerStatus, ToolsProgress } from "@flow-editor/runner";
 import { simulateRun } from "@flow-editor/runner/simulated";
 import { expect, type Page } from "@playwright/test";
-import { liteReady } from "../../../packages/ui/src/run/memoryRunner.ts";
+import { liteOlder, liteReady } from "../../../packages/ui/src/run/memoryRunner.ts";
+import { changeFolder, pickSetting } from "./settings.ts";
 
 const CHECKOUT = "/memory/tamma-desktop";
 
@@ -156,9 +157,9 @@ export async function seed(page: Page, ...flows: { id: string; version: string }
       ]),
     },
   );
-  await page.getByTestId("change-product").click();
+  await changeFolder(page, "product");
   for (const f of flows) await expect(page.getByTestId(`flow-${f.id}`)).toBeVisible();
-  await page.getByTestId("engine").selectOption("2");
+  await pickSetting(page, "engine", "2");
 }
 
 /** Makes what is published unknown, as when git cannot read origin/main, and lists again. */
@@ -170,8 +171,8 @@ export async function nobodyKnows(page: Page) {
     host.published = null;
     host.next.folder = root;
   }, "/memory/flows");
-  await page.getByTestId("change-flows").click();
-  await page.getByRole("button", { name: "Dismiss" }).click();
+  await changeFolder(page, "flows");
+  await page.getByRole("button", { name: "Put this message away" }).click();
 }
 
 export async function openFlow(page: Page, id: string) {
@@ -243,48 +244,63 @@ export const liteRun = (name: string) =>
     "utf8",
   );
 
-/** The runner that came with the editor, when part of it is gone: only that, and to try again. */
+/** A release of the runner, the version the flows name, that has none for this computer, as
+ * Lite's had none for Windows at first: only that, why under Details, and to try again. */
 export const liteNotAvailable: RunnerStatus = {
   state: "missing",
   why: "This version's runner isn't available.",
-  from: "editor",
-  needs: [
-    {
-      what: "Part of the editor is missing. Install the editor again.",
-      details:
-        "/Applications/Tamma Flow Editor.app/Contents/Resources/lite-runner/node/node is missing.",
-    },
-  ],
+  details: "Not available for this version on Windows.",
+  from: "release",
+  needs: [],
 };
 
-/**
- * What Lite's runner lacks in a developer folder, a tamma-brain checkout where nothing of it is
- * built yet: only there are the commands that build it shown, and the Node of the computer used.
- */
-export const liteNeeds: RunnerStatus = {
+/** The version the flows name, not on this computer yet: how big it is, to download once. */
+export const liteToGet: RunnerStatus = {
   state: "missing",
-  why: "Lite's runner cannot start yet:",
-  from: "checkout",
-  needs: [
-    {
-      what: "The runner, tamma-brain-flows, is not built.",
-      dir: "/Users/owner/code/tamma-brain",
-      commands: ["cargo build -p tamma-brain-flows"],
-    },
-    {
-      what: "The Lite Worker is not built: crates/tamma-brain-lite-worker/build is missing.",
-      dir: "/Users/owner/code/tamma-brain",
-      commands: [
-        "cargo install worker-build --version 0.9.0 --locked",
-        "rustup target add wasm32-unknown-unknown",
-        "(cd crates/tamma-brain-lite-worker && worker-build --release)",
-      ],
-    },
-    {
-      what: "Node 22.12 or newer, with npx, was not found. The runner starts its gateway with it.",
-      commands: ["brew install node"],
-    },
-  ],
+  why: "This version's runner is downloaded once, then kept on this computer.",
+  from: "release",
+  needs: [],
+  get: {
+    // flow-runner-db3f458, which brings its own wrangler: its archive for Apple silicon.
+    repository: "Tam-ma/tamma-brain",
+    commit: "db3f458cf528c262adcd00e78d3bef94f92423a8",
+    asset: 8,
+    size: 73_968_833,
+  },
+};
+
+/** Nothing kept, and no internet to get it with. */
+export const liteOffline: RunnerStatus = {
+  state: "missing",
+  why: "Lite test runs need the internet once to get this version's runner.",
+  from: "release",
+  needs: [],
+};
+
+/** An older release, flow-runner-8caf437, before its first run on this computer: npm has yet to
+ * get the wrangler it runs, which the editor gets first. */
+export const liteFirstRun = (): RunnerStatus => ({ ...liteOlder(), tools: { bytes: 80_000_000 } });
+
+const MB = 1_000_000;
+/** How far getting them has come. */
+export const toolsGetting: ToolsProgress = { state: "getting", done: 164 * MB, total: 410 * MB };
+/** What npm says when the registry cannot be reached, made up as it would say it. */
+export const toolsFailed: ToolsProgress = {
+  state: "failed",
+  details: [
+    "npm error code ENOTFOUND",
+    "npm error syscall getaddrinfo",
+    "npm error errno ENOTFOUND",
+    "npm error network request to https://registry.npmjs.org/wrangler failed, reason: getaddrinfo ENOTFOUND registry.npmjs.org",
+  ].join("\n"),
+};
+
+/** Flows whose flows.json names no Lite runner yet: nothing is run, and no other is offered. */
+export const liteNoneNamed: RunnerStatus = {
+  state: "missing",
+  why: "These flows don't name a Lite runner yet.",
+  from: "release",
+  needs: [],
 };
 
 /** The breakpoints that the recorded run `paused-aborted` was made with. */
@@ -318,10 +334,24 @@ export async function openLite(
     status = liteReady(),
     run = "",
     code = 0,
-  }: { status?: RunnerStatus; run?: string; code?: number },
+    tools,
+    release = {},
+  }: {
+    status?: RunnerStatus;
+    run?: string;
+    code?: number;
+    tools?: readonly ToolsProgress[];
+    /** How downloading the release goes: the bytes at each read; held at the last; or why not. */
+    release?: { downloads?: number[]; holdGet?: boolean; getFails?: string };
+  },
 ) {
   await page.goto("/");
-  const lite = { status, play: run ? { text: liteRun(run), code } : null };
+  const lite = {
+    status,
+    play: run ? { text: liteRun(run), code } : null,
+    ...(tools ? { tools: [...tools] } : {}),
+    ...release,
+  };
   await page.evaluate((to) => {
     const { __memoryHost: host } = window as unknown as { __memoryHost: { runner: object } };
     Object.assign(host.runner, { lite: to });

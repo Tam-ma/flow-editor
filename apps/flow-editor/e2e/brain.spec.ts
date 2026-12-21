@@ -1,6 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import { BRAIN, openBuild } from "./brain.ts";
 import { documentText, openFlow } from "./flows.ts";
+import { closeSettings, openSettings } from "./settings.ts";
 import { versionsPage } from "./versions.ts";
 
 const stored = (page: Page, file: string): Promise<string | null> =>
@@ -12,11 +13,13 @@ const stored = (page: Page, file: string): Promise<string | null> =>
     `${BRAIN}/${file}`,
   );
 
-test("opens a Brain flow, with the schema and catalog of the tamma checkout", async ({ page }) => {
+test("opens a Brain flow, with the schema and catalog of the tamma folder", async ({ page }) => {
   await openBuild(page);
-  await expect(page.getByTestId("place")).toHaveText("Flows from brain");
-  await expect(page.getByTestId("product-path")).toHaveText("/memory/tamma");
-  await expect(page.getByTestId("stub-banner")).toHaveCount(0);
+  const settings = await openSettings(page);
+  await expect(settings.getByTestId("place")).toHaveText("Brain flows are read from brain.");
+  await expect(settings.getByTestId("product-path")).toHaveText("/memory/tamma");
+  await expect(settings.getByTestId("own-copies")).toHaveCount(0);
+  await closeSettings(page);
   await expect(page.getByTestId("step-list").locator("li")).toHaveCount(13);
   await expect(page.getByTestId("node-Pick")).toBeVisible();
   await expect(page.getByTestId("issue-counts")).toHaveText("0 errors · 0 warnings");
@@ -26,10 +29,12 @@ test("edits a step, says what a cell would refuse, and saves that line only", as
   await openBuild(page);
   const before = (await stored(page, "sample-build/1.1.0.json"))!.split("\n");
   await page.getByTestId("step-item-Begin").click();
-  const steps = page.getByLabel("Steps before the run halts");
+  const steps = page.getByLabel("Steps before the run halts", { exact: true });
   await steps.fill("500");
   await expect(page.getByTestId("loosened-maxSteps")).toContainText("100");
-  await expect(page.getByRole("button", { name: /Issue loosened-floor/ })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /Problem: Outside the allowed limit/ }),
+  ).toBeVisible();
   await steps.fill("50");
   await expect(page.getByTestId("issue-counts")).toHaveText("0 errors · 0 warnings");
   await page.getByTestId("save").click();

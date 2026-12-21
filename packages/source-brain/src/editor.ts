@@ -9,6 +9,8 @@ import {
   adoptSource,
   cloneTracked as clone,
   END,
+  featureWords,
+  fieldTitle,
   type NodeKind,
   parseEngineRequirement,
   perDocument,
@@ -62,11 +64,21 @@ const KIND_ORDER: readonly NodeKind[] = [
   "outcome",
 ];
 
-/** Engine features in words: activities, and the inputs of activities that are older than them. */
-const usedIn = (features: readonly string[]) => {
-  const named = features.map((f) => f.slice(f.indexOf(":") + 1));
+/**
+ * Engine features in words: activities by their titles, and the inputs of activities that are
+ * older than them.
+ */
+const usedIn = (features: readonly string[], cat: ActionCatalog) => {
   const whole = new Set(features.filter((f) => f.startsWith("action:")).map((f) => f.slice(7)));
-  return named.filter((n) => whole.has(n) || !whole.has(n.slice(0, n.lastIndexOf("."))));
+  const title = (type: string) =>
+    [...cat.actions, ...(cat.notCallable ?? [])].find((a) => a.id === type)?.title ?? type;
+  return features.flatMap((f) => {
+    const n = f.slice(f.indexOf(":") + 1);
+    if (f.startsWith("action:")) return [`the ${title(n)} activity`];
+    if (!f.startsWith("input:")) return [featureWords(f, cat)];
+    const type = n.slice(0, n.lastIndexOf("."));
+    return whole.has(type) ? [] : [`${fieldTitle(n.slice(type.length + 1))} of ${title(type)}`];
+  });
 };
 
 /** Keys that would reach an object's prototype rather than one of its fields. */
@@ -404,7 +416,7 @@ export function brainEditor(catalog: ActionCatalog): SourceEditor<BrainFlow> {
     const now = view(next, s);
     if (field === "action" || (field === "type" && name === undefined)) {
       const entry = info.activities.get(String(value));
-      if (!entry) throw new Error(`${String(value)} is not in the activity catalog`);
+      if (!entry) throw new Error(`${String(value)} is not in the list of Brain activities`);
       s.type = entry.type;
       if (s.version !== entry.version) s.version = entry.version;
       return next;
@@ -442,7 +454,7 @@ export function brainEditor(catalog: ActionCatalog): SourceEditor<BrainFlow> {
         met: declared !== null && (least === undefined || declared >= least),
         why:
           need && least !== cat.engine?.baseline
-            ? `it uses ${usedIn(need.because).join(", ")}`
+            ? `it uses ${usedIn(need.because, cat).join(", ")}`
             : "the first engine has all it uses",
       },
     ];
@@ -498,8 +510,8 @@ export function brainEditor(catalog: ActionCatalog): SourceEditor<BrainFlow> {
     if (!entry) {
       throw new Error(
         runs === undefined
-          ? `the Brain catalog has no activity for a ${kind} step`
-          : `${runs} is not in the activity catalog`,
+          ? `the list of Brain activities has none for a ${kind} step`
+          : `${runs} is not in the list of Brain activities`,
       );
     }
     const literal = (name: string, value: unknown) => {
@@ -691,7 +703,7 @@ export function brainEditor(catalog: ActionCatalog): SourceEditor<BrainFlow> {
       const entry = info.activities.get(str(type) ?? "");
       return [
         { path: ["name"], label: "Name", control: { type: "text" } },
-        { path: ["action"], label: "Activity", control: { type: "action" }, required: true },
+        { path: ["action"], label: "Action", control: { type: "action" }, required: true },
         {
           path: ["params"],
           label: "Inputs",
