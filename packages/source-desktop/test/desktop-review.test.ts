@@ -286,3 +286,24 @@ describe("a whole number that the file writes as a decimal", () => {
     expect(depth(set(7)())).toBe("7");
   });
 });
+
+describe("the flows a flow starts, in a reason for its version", () => {
+  const shipped = made("1.0.0");
+  const among = { shipped: adapter.serialize(shipped), published: [shipped], unpublished: [] };
+  const reasons = (change: Change) =>
+    bumps(made("1.0.1", change), among)
+      .map((i) => i.message)
+      .join("\n");
+
+  it("say which flow it starts, and never the field's name", () => {
+    const starts = (flows: object) => (f: { requires: object }) =>
+      (f.requires = { ...f.requires, flows });
+    const added = reasons(starts({ "sample.child": "^1.0", "sample.other": "^1.0" }));
+    expect(added).toContain("it now starts sample.other");
+    expect(added).not.toContain("requires.flows");
+    expect(reasons(starts({}))).toContain("it no longer starts sample.child");
+    expect(reasons(starts({ "sample.child": "^1.2" }))).toContain(
+      "it starts other versions of sample.child",
+    );
+  });
+});

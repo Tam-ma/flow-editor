@@ -374,13 +374,16 @@ describe("inputs against the catalog", () => {
       "error bad-params /root/activities/0/maxStep",
       "error bad-params /root/activities/1/tasksJson",
     ]);
+    expect(found[0]?.message).toBe("step Begin has no input or output Max step");
+    expect(found[1]?.message).not.toMatch(/Sample\./);
   });
 
   it("refuses an output given where an input belongs", () => {
     const found = errors((d) => {
       step(d, "Begin").maxSteps = { typeName: "Int32", memoryReference: { id: "stateVariable" } };
     });
-    expect(found[0]?.message).toMatch(/is an input/);
+    expect(found[0]?.message).toMatch(/ of step Begin is an input/);
+    expect(found[0]?.message).not.toMatch(/maxSteps|Sample\./);
   });
 
   it.each([
@@ -412,6 +415,9 @@ describe("inputs against the catalog", () => {
       step(d, "Begin").maxSteps = literal("Double", 3);
     });
     expect(brief(found)).toEqual(["error bad-params /root/activities/0/maxSteps/typeName"]);
+    // In the words of the field's type list, of the step as the flow names it.
+    expect(found[0]?.message).toMatch(/ of step Begin is a whole number, not a number$/);
+    expect(found[0]?.message).not.toMatch(/maxSteps|Int32|Double|Sample\./);
   });
 
   it("refuses a variable the flow does not declare", () => {

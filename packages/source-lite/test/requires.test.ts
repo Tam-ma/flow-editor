@@ -279,7 +279,8 @@ describe("requires in the editor", () => {
       ["requires.gateway", ">=0.1.0", ">=0.2.0", false],
     ]);
     const [engine, gateway] = ed.requirements?.(pack("1.1.1"), catalog) ?? [];
-    expect(engine?.why).toContain("field:WorkflowDef.requires");
+    expect(engine?.why).toContain("the Requires field");
+    expect(engine?.why).not.toMatch(/\w:\w/);
     expect(gateway?.why).toContain("engine 3");
     // A higher engine needs a gateway that has it.
     const cat = later(three);

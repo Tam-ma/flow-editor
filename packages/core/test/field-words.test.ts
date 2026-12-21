@@ -6,6 +6,7 @@ import {
   checkFloors,
   checkSchema,
   END,
+  featureWords,
   fieldTitle,
   fieldValue,
   inFieldWords,
@@ -226,6 +227,36 @@ describe("a number in a problem", () => {
     expect(worded("must be >= 1000.5", "/limits/step_ttl_ms")).toBe(
       "must be at least 1.0005 seconds",
     );
+  });
+});
+
+describe("an engine feature, in words", () => {
+  const action = catalog.actions[0]!;
+  it.each([
+    ["field:WorkflowDef.changelog", "the Changelog field"],
+    ["field:ExactCall.provider_turn.allowed_tools", "the Allowed tools field"],
+    ["field:retry", "the Retry field"],
+    ["param:max_depth", "the Max depth parameter"],
+    ["kind:branch", "branch steps"],
+    ["stage_kind:fanout", "fanout steps"],
+    ["target:goto", "going to another step"],
+    ["target:complete", "ending the run as complete"],
+    ["delivery_action:open_pull_request", "the Open pull request delivery"],
+    ["template_var:issue.title", "the {{issue.title}} template value"],
+    ["event_field:flow_version", "the Flow version event field"],
+    ["format:2", "format 2"],
+    ["trigger:push", "the push trigger"],
+    [`action:${action.id}`, `the ${action.title} action`],
+    [`call:${action.id}`, `the ${action.title} call`],
+    ["action:not.there", "the not.there action"],
+    ["something:else", "something:else"],
+  ])("%s is %s", (feature, words) => {
+    expect(featureWords(feature, catalog)).toBe(words);
+  });
+
+  it("takes the title the source gives a kind of step", () => {
+    const kinds = (id: string) => (id === "fanout" ? "Fan-out" : undefined);
+    expect(featureWords("stage_kind:fanout", catalog, kinds)).toBe("fan-out steps");
   });
 });
 
