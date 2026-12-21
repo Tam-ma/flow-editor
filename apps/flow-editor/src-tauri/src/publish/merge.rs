@@ -233,6 +233,23 @@ impl Follow {
             None => Ok(PublishAuth::DefaultGh),
         }
     }
+
+    /// Re-verifies own-copy authorization right before a mutating remote action (pushing a branch
+    /// update, closing a PR, or merging), ensuring the app is still signed in as `expected`.
+    fn verify_own_copy_mutation(&self, expected: &str) -> Result<(), String> {
+        let auth = self.resolve_auth(true)?;
+        match auth {
+            PublishAuth::ApprovedGh { login } | PublishAuth::AppToken { login, .. }
+                if login == expected =>
+            {
+                Ok(())
+            }
+            PublishAuth::ApprovedGh { login } | PublishAuth::AppToken { login, .. } => Err(format!(
+                "{expected} said yes to it, and {login} is signed in to GitHub now"
+            )),
+            PublishAuth::DefaultGh => Ok(()),
+        }
+    }
 }
 
 /// The notes of the pull requests, a file for each, and nothing else that knows of them.
@@ -463,6 +480,10 @@ impl Merges {
                     "pull request #{pull} on GitHub was opened by {by}, from {}, and not by this                      app as {me}, so it is left as it is",
                     seen.branch
                 )));
+            }
+            // Re-verify app sign-in right before closing the PR so sign-out mid-check never closes it.
+            if own_copy {
+                follow.verify_own_copy_mutation(&me).map_err(invalid)?;
             }
             hub::close(shell, pull).map_err(failed)?;
         }
@@ -778,8 +799,15 @@ impl Look<'_> {
         if !copy.adds(&format!("{main}..{commit}"), &commit, &merge.want())? {
             return Ok(Some(ends(OTHERS)));
         }
+        // Re-verify app sign-in right before recording and pushing a branch update so sign-out
+        // during fetch/local-merge never pushes to GitHub.
+        if self.merge.own_copy {
+            if let Err(why) = self.follow.verify_own_copy_mutation(&self.merge.account) {
+                return Ok(Some(stops(why)));
+            }
+        }
         // Noted first: a push whose answer gets lost is known again by it.
-        merge.next = Some(commit.clone());
+        self.merge.next = Some(commit.clone());
         self.keep(false)?;
         let said = copy.add_to(&self.merge.branch, &commit)?;
         if !said.ok() {
@@ -816,7 +844,7 @@ impl Look<'_> {
         // Re-verify app sign-in right before telling GitHub to merge so signing out mid-look
         // never completes a merge.
         if self.merge.own_copy {
-            if let Err(why) = self.follow.resolve_auth(true) {
+            if let Err(why) = self.follow.verify_own_copy_mutation(&self.merge.account) {
                 return Ok(stops(why));
             }
         }
@@ -1428,6 +1456,302 @@ mod tests {
         assert!(
             !gh_log.exists(),
             "gh must NEVER be called when the app is signed out"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn sign_out_during_branch_update_fetch_prevents_push() {
+        let root = std::env::temp_dir().join(format!(
+            "flow-editor-merge-signout-push-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let bare = root.join("Tam-ma").join("flows.git");
+        let work = root.join("work");
+        let records_dir = root.join("records");
+        fs::create_dir_all(&bare).unwrap();
+        fs::create_dir_all(&work).unwrap();
+        fs::create_dir_all(&records_dir).unwrap();
+
+        git(&bare, &["init", "--bare", "--initial-branch=main"]);
+        git(&work, &["init", "--initial-branch=main"]);
+        git(&work, &["remote", "add", "origin", &bare.to_string_lossy()]);
+        fs::write(work.join("flows.json"), r#"{"layout_version":1}"#).unwrap();
+        git(&work, &["add", "flows.json"]);
+        git(&work, &["commit", "-m", "init"]);
+        git(&work, &["push", "origin", "main"]);
+
+        let branch = "flow/lite-sample-1.0.0";
+        let file = "lite/sample/1.0.0.json";
+        let content = r#"{"pack_id":"sample","version":"1.0.0"}"#;
+        git(&work, &["checkout", "-b", branch]);
+        fs::create_dir_all(work.join("lite/sample")).unwrap();
+        fs::write(work.join(file), content).unwrap();
+        git(&work, &["add", file]);
+        git(&work, &["commit", "-m", "add flow"]);
+        git(&work, &["push", "origin", branch]);
+        let head_sha = git(&work, &["rev-parse", "HEAD"]);
+
+        // Advance main so `Look::take_in` needs to create a merge commit and push to the branch.
+        git(&work, &["checkout", "main"]);
+        fs::write(work.join("README.md"), "moved main\n").unwrap();
+        git(&work, &["add", "README.md"]);
+        git(&work, &["commit", "-m", "advance main"]);
+        git(&work, &["push", "origin", "main"]);
+        let moved_main = git(&work, &["rev-parse", "HEAD"]);
+
+        let (merge, pr_body) = make_own_copy_merge(branch, &head_sha, file, content, "device-user");
+        let signed_in = Arc::new(AtomicBool::new(true));
+        let signed_in_srv = signed_in.clone();
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let stop_server = Arc::new(AtomicBool::new(false));
+        let stop_srv = stop_server.clone();
+        let head_srv = head_sha.clone();
+        let main_srv = moved_main.clone();
+        let branch_srv = branch.to_owned();
+        let body_srv = pr_body.clone();
+        let server = std::thread::spawn(move || {
+            listener.set_nonblocking(true).unwrap();
+            while !stop_srv.load(Ordering::Relaxed) {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    std::thread::sleep(Duration::from_millis(5));
+                    continue;
+                };
+                stream.set_nonblocking(false).unwrap();
+                let mut buf = [0u8; 8192];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let first = req.lines().next().unwrap_or("");
+                let resp_body = if first.starts_with("GET /user ") {
+                    // Simulate the user signing out right as `Look` moves into fetching `main`
+                    // to update the branch.
+                    signed_in_srv.store(false, Ordering::SeqCst);
+                    r#"{"login":"device-user","id":42}"#.to_owned()
+                } else if first.starts_with("POST /graphql ") {
+                    serde_json::json!({
+                        "data": {
+                            "repository": {
+                                "main": { "target": { "oid": main_srv } },
+                                "pullRequest": {
+                                    "state": "OPEN",
+                                    "isDraft": false,
+                                    "baseRefName": "main",
+                                    "headRefOid": head_srv,
+                                    "mergeStateStatus": "CLEAN",
+                                    "reviewDecision": null,
+                                    "author": { "login": "device-user" },
+                                    "headRefName": branch_srv,
+                                    "headRepository": { "nameWithOwner": "Tam-ma/flows" },
+                                    "isCrossRepository": false,
+                                    "body": body_srv,
+                                    "mergeCommit": null,
+                                    "reviewThreads": { "pageInfo": { "hasNextPage": false }, "nodes": [] },
+                                    "commits": { "nodes": [{ "commit": { "oid": head_srv, "statusCheckRollup": { "contexts": { "pageInfo": { "hasNextPage": false }, "nodes": [] } } } }] }
+                                }
+                            }
+                        }
+                    })
+                    .to_string()
+                } else {
+                    "{}".to_owned()
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    resp_body.len(),
+                    resp_body
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+
+        let git_path = Finder::system()
+            .find(&[Need::Git], &|_, _| Some("git version 2.40.0".into()))
+            .unwrap()
+            .get(Need::Git)
+            .clone();
+        let mut finder = Finder::default();
+        finder.given.insert(Need::Git, git_path);
+
+        let api_base = format!("http://{addr}");
+        let signed_in_auth = signed_in.clone();
+        let merges = Arc::new(Merges::default());
+        merges.keep_in(records_dir);
+        merges.add(&merge).unwrap();
+        merges.follow(Follow {
+            target: Target::at(&root.to_string_lossy()),
+            finder,
+            network: Duration::from_secs(10),
+            every: Duration::from_millis(20),
+            auth: Some(Arc::new(move |own_copy| {
+                assert!(own_copy);
+                if !signed_in_auth.load(Ordering::SeqCst) {
+                    return Err("sign in to GitHub before publishing".into());
+                }
+                Ok(PublishAuth::AppToken {
+                    login: "device-user".into(),
+                    token: Arc::new(|| Ok(Token::new("sample-device-token".into()).unwrap())),
+                    api_base: api_base.clone(),
+                })
+            })),
+        });
+
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let stage = loop {
+            let all = merges.all();
+            if let Some(m) = all.first() {
+                if matches!(m.stage, Stage::Stopped { .. })
+                    || matches!(&m.stage, Stage::Waiting { why: Some(w), .. } if w == NOT_STARTED)
+                {
+                    break m.stage.clone();
+                }
+            }
+            assert!(Instant::now() < deadline, "timed out: {:?}", merges.all());
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        merges.close();
+        merges.end(Duration::from_secs(5));
+        stop_server.store(true, Ordering::Relaxed);
+        server.join().unwrap();
+
+        // Must stop with sign-in-required and NEVER push a merge commit to the remote branch!
+        match stage {
+            Stage::Stopped { why, again } => {
+                assert!(again);
+                assert!(why.to_lowercase().contains("sign in"), "{why}");
+            }
+            other => panic!("expected Stopped after sign-out before push, got {other:?}"),
+        }
+        let remote_tip = git(&bare, &["rev-parse", &format!("refs/heads/{branch}")]);
+        assert_eq!(
+            remote_tip, head_sha,
+            "branch must NOT be pushed after sign-out"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn sign_out_before_close_pull_prevents_closing_pr() {
+        let root = std::env::temp_dir().join(format!(
+            "flow-editor-merge-signout-close-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let records_dir = root.join("records");
+        fs::create_dir_all(&records_dir).unwrap();
+        // Write a broken record for pull #7 so `close_pull_as` runs.
+        fs::write(records_dir.join("7.json"), b"{not valid json").unwrap();
+
+        let signed_in = Arc::new(AtomicBool::new(true));
+        let signed_in_srv = signed_in.clone();
+        let closed_called = Arc::new(AtomicBool::new(false));
+        let closed_srv = closed_called.clone();
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let stop_server = Arc::new(AtomicBool::new(false));
+        let stop_srv = stop_server.clone();
+        let server = std::thread::spawn(move || {
+            listener.set_nonblocking(true).unwrap();
+            while !stop_srv.load(Ordering::Relaxed) {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    std::thread::sleep(Duration::from_millis(5));
+                    continue;
+                };
+                stream.set_nonblocking(false).unwrap();
+                let mut buf = [0u8; 8192];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let first = req.lines().next().unwrap_or("");
+                let resp_body = if first.starts_with("PATCH /repos/Tam-ma/flows/pulls/7 ") {
+                    closed_srv.store(true, Ordering::SeqCst);
+                    r#"{"state":"closed"}"#.to_owned()
+                } else if first.starts_with("GET /user ") {
+                    // Simulate signing out right before `hub::close` runs.
+                    signed_in_srv.store(false, Ordering::SeqCst);
+                    r#"{"login":"device-user","id":42}"#.to_owned()
+                } else if first.starts_with("POST /graphql ") {
+                    serde_json::json!({
+                        "data": {
+                            "repository": {
+                                "main": { "target": { "oid": "0123456789abcdef0123456789abcdef01234567" } },
+                                "pullRequest": {
+                                    "state": "OPEN",
+                                    "isDraft": false,
+                                    "baseRefName": "main",
+                                    "headRefOid": "0123456789abcdef0123456789abcdef01234567",
+                                    "mergeStateStatus": "CLEAN",
+                                    "reviewDecision": null,
+                                    "author": { "login": "device-user" },
+                                    "headRefName": "flow/lite-sample-1.0.0",
+                                    "headRepository": { "nameWithOwner": "Tam-ma/flows" },
+                                    "isCrossRepository": false,
+                                    "body": "",
+                                    "mergeCommit": null,
+                                    "reviewThreads": { "pageInfo": { "hasNextPage": false }, "nodes": [] },
+                                    "commits": { "nodes": [] }
+                                }
+                            }
+                        }
+                    })
+                    .to_string()
+                } else {
+                    "{}".to_owned()
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    resp_body.len(),
+                    resp_body
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+
+        let git_path = Finder::system()
+            .find(&[Need::Git], &|_, _| Some("git version 2.40.0".into()))
+            .unwrap()
+            .get(Need::Git)
+            .clone();
+        let mut finder = Finder::default();
+        finder.given.insert(Need::Git, git_path);
+
+        let api_base = format!("http://{addr}");
+        let signed_in_auth = signed_in.clone();
+        let follow = Follow {
+            target: Target::at(&root.to_string_lossy()),
+            finder,
+            network: Duration::from_secs(10),
+            every: Duration::from_millis(20),
+            auth: Some(Arc::new(move |own_copy| {
+                assert!(own_copy);
+                if !signed_in_auth.load(Ordering::SeqCst) {
+                    return Err("sign in to GitHub before publishing".into());
+                }
+                Ok(PublishAuth::AppToken {
+                    login: "device-user".into(),
+                    token: Arc::new(|| Ok(Token::new("sample-device-token".into()).unwrap())),
+                    api_base: api_base.clone(),
+                })
+            })),
+        };
+
+        let merges = Merges::default();
+        merges.keep_in(records_dir.clone());
+        let res = merges.close_pull_as(&follow, 7, true);
+        stop_server.store(true, Ordering::Relaxed);
+        server.join().unwrap();
+
+        let err = res.expect_err("close_pull_as must fail after sign-out");
+        assert!(err.message.to_lowercase().contains("sign in"), "{err:?}");
+        assert!(
+            !closed_called.load(Ordering::SeqCst),
+            "PR must NOT be closed after sign-out"
+        );
+        assert!(
+            records_dir.join("7.json").exists(),
+            "record must remain when close was refused"
         );
         let _ = fs::remove_dir_all(&root);
     }

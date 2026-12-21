@@ -397,19 +397,33 @@ impl GitHub {
     }
 
     /// Auth for publishing from the app's own copy (never silently falls back to an unapproved
-    /// `gh` login).
+    /// `gh` login). Captures the auth/session epoch before any I/O and re-verifies it afterwards
+    /// so signing out while `verify_gh` is awaiting GitHub never returns stale credentials.
     pub fn publish_auth(&self, config: &Path) -> Result<PublishAuth, String> {
+        let my_epoch = self.op_state.lock().unwrap().epoch;
         let s = settings::load(config).unwrap_or_default();
         match settings::sign_in(&s) {
             None => Err("sign in to GitHub before publishing".into()),
             Some((SignedIn::Gh, login)) => {
-                self.verify_gh(&login, true)?;
+                self.verify_gh_at(&login, true, Some(my_epoch))?;
+                let same_epoch = self.op_state.lock().unwrap().epoch == my_epoch;
+                let same_sign_in = settings::sign_in(&settings::load(config).unwrap_or_default())
+                    == Some((SignedIn::Gh, login.clone()));
+                if !same_epoch || !same_sign_in {
+                    return Err("sign in to GitHub before publishing".into());
+                }
                 Ok(PublishAuth::ApprovedGh { login })
             }
             Some((SignedIn::App, login)) => {
                 self.keychain.get()?.ok_or_else(|| {
                     "the sign-in is not in the keychain any more: sign in again".to_owned()
                 })?;
+                let same_epoch = self.op_state.lock().unwrap().epoch == my_epoch;
+                let same_sign_in = settings::sign_in(&settings::load(config).unwrap_or_default())
+                    == Some((SignedIn::App, login.clone()));
+                if !same_epoch || !same_sign_in {
+                    return Err("sign in to GitHub before publishing".into());
+                }
                 let keychain = self.keychain.clone();
                 Ok(PublishAuth::AppToken {
                     login,
@@ -2605,6 +2619,71 @@ mod tests {
         assert_eq!(st.account, None);
         assert_eq!(st.copy, CopyState::None);
         assert_eq!(st.problem, None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sign_out_during_publish_auth_verify_gh_fails_cleanly() {
+        use std::os::unix::fs::PermissionsExt;
+        let (config, _data) = dirs("signout-during-publish-auth");
+        let root = config.parent().unwrap();
+        let entered = root.join("verify-entered");
+        let release = root.join("verify-release");
+        let gh = root.join("gh");
+
+        std::fs::write(
+            &gh,
+            format!(
+                "#!/bin/sh\n\
+                 if [ \"$1\" = \"api\" ]; then\n\
+                   touch '{}'\n\
+                   while [ ! -f '{}' ]; do sleep 0.02; done\n\
+                 fi\n\
+                 echo sample-owner\n",
+                entered.display(),
+                release.display(),
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let mut given = HashMap::new();
+        given.insert(
+            Need::Gh,
+            Tool {
+                program: gh,
+                first: vec![],
+            },
+        );
+        let finder = Finder {
+            dirs: vec![],
+            given,
+        };
+        let g = Arc::new(GitHub::new(Box::<secret::Memory>::default(), finder));
+        std::fs::write(&release, "go").unwrap();
+        g.sign_in_with_gh(&config, "sample-owner").unwrap();
+        std::fs::remove_file(&release).unwrap();
+        let _ = std::fs::remove_file(&entered);
+
+        let g_bg = g.clone();
+        let cfg_bg = config.clone();
+        let handle = std::thread::spawn(move || g_bg.publish_auth(&cfg_bg));
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !entered.exists() {
+            assert!(Instant::now() < deadline, "verify_gh never started");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        // Sign out while publish_auth()'s verify_gh() is awaiting GitHub.
+        g.sign_out(&config).unwrap();
+        std::fs::write(&release, "go").unwrap();
+
+        let res = handle.join().unwrap();
+        assert!(
+            res.is_err(),
+            "publish_auth must fail if sign_out ran during verify_gh"
+        );
     }
 
     #[test]
