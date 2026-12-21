@@ -20,7 +20,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Makes a folder that only this user can read, when it is not there.
 pub fn folder(dir: &Path) -> io::Result<()> {
@@ -66,6 +66,45 @@ pub fn write(file: &Path, text: &[u8]) -> io::Result<()> {
     done
 }
 
+/// A file that is locked for as long as this is there, also for other programs. The system lets go
+/// of it when the editor ends in any way.
+pub struct Lock(fs::File);
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        // A program that is just being started may have the file open for a moment longer.
+        let _ = self.0.unlock();
+    }
+}
+
+pub fn try_lock(dir: &Path, name: &str) -> io::Result<Option<Lock>> {
+    folder(dir)?;
+    let mut how = fs::File::options();
+    let file = how.create(true).truncate(false).write(true);
+    let file = file.open(dir.join(name))?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(Lock(file))),
+        Err(fs::TryLockError::WouldBlock) => Ok(None),
+        Err(fs::TryLockError::Error(e)) => Err(e),
+    }
+}
+
+/// Held by whoever reads a note of a folder to write it anew: for a moment.
+pub fn lock(dir: &Path) -> io::Result<Lock> {
+    let until = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Some(lock) = try_lock(dir, "notes.lock")? {
+            return Ok(lock);
+        }
+        if Instant::now() > until {
+            return Err(io::Error::other(
+                "another editor does not let go of the notes",
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// Removes what a crash left half written.
 pub fn tidy(dir: &Path) {
     let old = |e: &fs::DirEntry| {
@@ -104,7 +143,7 @@ pub fn is_hash(text: &str) -> bool {
 }
 
 /// The folder, the flow and the version in a file's path.
-fn parts(path: &str) -> Option<(&str, &str, &str)> {
+pub(super) fn parts(path: &str) -> Option<(&str, &str, &str)> {
     let (dir, name) = path.rsplit_once('/')?;
     let (folder, id) = dir.rsplit_once('/')?;
     let version = name.strip_suffix(".json")?;

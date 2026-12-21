@@ -275,6 +275,8 @@ export interface Issue {
 
 export const ISSUE_CODES = [
   "parse",
+  /** What the review before a publish found. */
+  "review",
   "schema",
   "duplicate-step",
   "unknown-action",

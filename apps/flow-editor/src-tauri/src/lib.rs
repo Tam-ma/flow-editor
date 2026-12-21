@@ -1,7 +1,7 @@
 //! The Tauri host of the flow editor. It only does what the page cannot: pick folders and
 //! files, read and write definitions, and keep the checkouts' paths in the app config folder. The
-//! programs it starts are git, to read what is published (see `published`), and the sources' own
-//! flow runners (see `runner`).
+//! programs it starts are git, to read what is published (see `published`), the sources' own flow
+//! runners (see `runner`), and what publishing needs (see `publish`).
 //!
 //! The host owns the checkouts' roots: the page names a definition by source, id and version,
 //! never by path, and every read and write stays inside its folder (see `place` and `flows`).
@@ -67,6 +67,22 @@ impl Checkouts {
             (roots.flows.clone(), roots.products.get(source).cloned())
         };
         place::of(source, flows.as_deref(), product.as_deref())
+    }
+
+    /// The flows checkout, when it is still the one the page means.
+    fn for_publishing(&self, checkout: &str) -> Result<PathBuf, HostError> {
+        let roots = self.0.lock().unwrap();
+        let flows = roots.flows.as_deref().ok_or_else(|| {
+            HostError::new(ErrorKind::NotACheckout, "choose the flows checkout first")
+        })?;
+        let root = Layout::open(flows)?.root;
+        if text(&root) != checkout {
+            return Err(HostError::new(
+                ErrorKind::CheckoutChanged,
+                format!("the flows checkout is now {}", root.display()),
+            ));
+        }
+        Ok(root)
     }
 
     /// The source's place, when it still has the file the page `opened`: the same checkout, and
@@ -406,13 +422,11 @@ fn write_flow(
     mode: WriteMode,
     folder: Option<String>,
     seen: Option<place::Seen>,
+    base: Option<String>,
 ) -> Result<FlowVersionFile, HostError> {
     let place = checkouts.bound(&source, &opened, folder.as_deref())?;
-    let folder = folder.as_deref();
-    match seen {
-        Some(seen) => place.write_as_seen(&id, &version, &text, mode, folder, &seen),
-        None => place.write(&id, &version, &text, mode, folder),
-    }
+    let (folder, seen, base) = (folder.as_deref(), seen.as_ref(), base.as_deref());
+    place.write_over(&id, &version, &text, mode, folder, seen, base)
 }
 
 // The dialogs block until the owner answers, so these run off the main thread (async).
@@ -494,10 +508,12 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             github::GitHub::default()
         }))
         .manage(runner::Runner::default())
+        .manage(publish::Publisher::default())
         // A page that loads, again or anew, follows no run.
         .on_page_load(|webview, load| {
             if load.event() == PageLoadEvent::Started {
                 webview.state::<runner::Runner>().stop();
+                webview.state::<publish::Publisher>().abandon();
             } else if let Some(w) = webview.get_webview_window(webview.label()) {
                 window::show(&w);
             }
@@ -550,7 +566,21 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             runner::run_start,
             runner::run_read,
             runner::run_order,
-            runner::run_stop
+            runner::run_stop,
+            publish::commands::publish_info,
+            publish::commands::publish_start,
+            publish::commands::publish_unfinished,
+            publish::commands::publish_finish,
+            publish::commands::publish_read,
+            publish::commands::publish_confirm,
+            publish::commands::publish_review,
+            publish::commands::publish_agents,
+            publish::commands::publish_merges,
+            publish::commands::publish_tell_merge,
+            publish::commands::publish_cancel,
+            publish::commands::publish_progress,
+            publish::commands::publish_deploy,
+            publish::commands::publish_open,
         ])
 }
 
@@ -567,6 +597,9 @@ pub fn run() {
         .expect("error while starting the flow editor");
     if let Ok(dir) = app.path().app_local_data_dir() {
         app.state::<runner::Runner>().watch(dir.join("runs"));
+        let publisher = app.state::<publish::Publisher>();
+        publisher.watch(dir);
+        publisher.follow(publish::commands::follow());
     }
     // Lite's runner, where an installer put it: beside the editor's program, and its Worker in the
     // resources. A build for development has none there.
@@ -580,6 +613,9 @@ pub fn run() {
     app.run(|app, event| {
         if let RunEvent::Exit = event {
             app.state::<runner::Runner>().stop();
+            // A pull request that is being opened is, or its branch would stay behind.
+            app.state::<publish::Publisher>()
+                .stop(std::time::Duration::from_secs(30));
         }
     });
 }
@@ -699,6 +735,58 @@ mod ipc_tests {
             assert_eq!(e["kind"], kind, "{cmd}: {e}");
         }
         assert_eq!(invoke(&w, "run_stop", json!({ "run": 1 })), Ok(Value::Null));
+        // None of these gets as far as a program.
+        let info = invoke(&w, "publish_info", json!({})).unwrap();
+        assert_eq!(info["repository"], "Tam-ma/flows");
+        let mut holds = info["holds"].as_array().unwrap().iter();
+        assert!(holds.any(|h| h["folder"] == "brain"), "{info}");
+        let commit = "main";
+        for (cmd, body, kind) in [
+            (
+                "publish_start",
+                json!({ "checkout": "/x", "request": { "summary": "x", "flows": [] } }),
+                "not-a-checkout",
+            ),
+            ("publish_read", json!({ "job": 1 }), "missing"),
+            (
+                "publish_confirm",
+                json!({ "job": 1, "ask": 1, "answers": { "kept": [], "skipped": null } }),
+                "missing",
+            ),
+            (
+                "publish_review",
+                json!({ "job": 1, "ask": 1, "agent": "claude" }),
+                "missing",
+            ),
+            (
+                "publish_tell_merge",
+                json!({ "pull": 1, "how": "stop" }),
+                "missing",
+            ),
+            ("publish_cancel", json!({ "job": 1 }), "missing"),
+            (
+                "publish_finish",
+                json!({ "commit": commit, "how": "remove" }),
+                "missing",
+            ),
+            (
+                "publish_progress",
+                json!({ "folder": "x", "id": "x", "version": "1.0.0", "file": "x/x/1.0.0.json" }),
+                "invalid",
+            ),
+            (
+                "publish_deploy",
+                json!({ "commit": commit, "have": null }),
+                "invalid",
+            ),
+        ] {
+            let e = invoke(&w, cmd, body).unwrap_err();
+            assert_eq!(e["kind"], kind, "{cmd}: {e}");
+        }
+        assert_eq!(invoke(&w, "publish_unfinished", json!({})), Ok(json!([])));
+        assert_eq!(invoke(&w, "publish_merges", json!({})), Ok(json!([])));
+        let e = invoke(&w, "publish_open", json!({ "what": "pull", "number": "x" })).unwrap_err();
+        assert!(e.to_string().contains("number"), "{e}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

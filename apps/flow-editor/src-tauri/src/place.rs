@@ -747,7 +747,26 @@ impl Place {
     }
 
     /// Writes a flow version's text, byte for byte, when [`Self::may_write`] lets it. That is
-    /// asked again just before the file changes, for a fetch may have come in between.
+    /// asked again just before the file changes, for a fetch may have come in between. With
+    /// `seen`, it is refused unless the flow's folder is still as it was then. A file is replaced
+    /// only while it has the text `base`, which the page read just before: nothing else is ever
+    /// written over. All of that is asked under the lock of the writes, right before the file
+    /// takes its place.
+    #[allow(clippy::too_many_arguments)]
+    pub fn write_over(
+        &self,
+        id: &str,
+        version: &str,
+        text: &str,
+        mode: WriteMode,
+        folder: Option<&str>,
+        seen: Option<&Seen>,
+        base: Option<&str>,
+    ) -> Result<FlowVersionFile, HostError> {
+        self.write_while(id, version, text, mode, folder, seen, base, &|| {})
+    }
+
+    /// The same for a new file, which has no text to replace.
     pub fn write(
         &self,
         id: &str,
@@ -756,25 +775,12 @@ impl Place {
         mode: WriteMode,
         folder: Option<&str>,
     ) -> Result<FlowVersionFile, HostError> {
-        self.write_while(id, version, text, mode, folder, None, &|| {})
+        self.write_while(id, version, text, mode, folder, None, None, &|| {})
     }
 
-    /// The same, refused unless the flow's folder is still as it was `seen`: that is asked just
-    /// before the file changes too.
-    pub fn write_as_seen(
-        &self,
-        id: &str,
-        version: &str,
-        text: &str,
-        mode: WriteMode,
-        folder: Option<&str>,
-        seen: &Seen,
-    ) -> Result<FlowVersionFile, HostError> {
-        self.write_while(id, version, text, mode, folder, Some(seen), &|| {})
-    }
-
-    /// Refuses when the flow's folder is not as it was `seen`.
-    fn is_as_seen(&self, id: &str, seen: &Seen) -> Result<(), HostError> {
+    /// Refuses when the flow's folder is not as it was `seen`. The file that is `replaced` must have
+    /// been read: what is written over is only ever the text that was seen.
+    fn is_as_seen(&self, id: &str, seen: &Seen, replaced: Option<&str>) -> Result<(), HostError> {
         let dir = match self.folders.iter().find(|f| self.has(f, id)) {
             Some(f) => f.path.join(id),
             None => PathBuf::new(),
@@ -791,7 +797,7 @@ impl Place {
             let was = seen.files.iter().find(|f| f.file == file);
             was.is_some_and(|f| match &f.text {
                 Some(text) => flows::read_file(&self.root, &path).is_ok_and(|t| t == *text),
-                None => true,
+                None => replaced != Some(&*file),
             })
         };
         if now.len() == seen.files.len()
@@ -816,9 +822,11 @@ impl Place {
         mode: WriteMode,
         folder: Option<&str>,
         seen: Option<&Seen>,
+        base: Option<&str>,
         meanwhile: &dyn Fn(),
     ) -> Result<FlowVersionFile, HostError> {
-        // One at a time: what one write finds in the folder stays true until it has written.
+        // One at a time: what one write finds in the folder stays true until it has written. Across
+        // editors too: see `flows::write_file`.
         static WRITING: Mutex<()> = Mutex::new(());
         let _one = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
         let w = Writing {
@@ -829,14 +837,31 @@ impl Place {
         };
         let first = self.on_main();
         self.may_write(&first, &w)?;
+        let replaced = (mode != WriteMode::Create).then(|| published::slashed(&w.file));
         let path = flows::write_file(&self.root, &w.file, text, mode, &|| {
             meanwhile();
-            seen.map_or(Ok(()), |s| self.is_as_seen(id, s))?;
+            seen.map_or(Ok(()), |s| self.is_as_seen(id, s, replaced.as_deref()))?;
             let now = published::revision(&self.root).ok();
-            if now.is_some() && now.as_ref() == first.as_ref().ok().map(|m| &m.revision) {
+            if now.is_none() || now.as_ref() != first.as_ref().ok().map(|m| &m.revision) {
+                self.may_write(&self.on_main(), &w)?;
+            }
+            // Last: what is replaced has the very text that was read.
+            if replaced.is_none() {
                 return Ok(());
             }
-            self.may_write(&self.on_main(), &w)
+            let Some(base) = base else {
+                return Err(HostError::new(
+                    ErrorKind::Invalid,
+                    format!("{id} {version} is replaced only while it has the text that was read"),
+                ));
+            };
+            if flows::read_file(&self.root, &w.file).ok().as_deref() != Some(base) {
+                return Err(HostError::new(
+                    ErrorKind::FolderChanged,
+                    format!("{id} {version} changed while it was saved"),
+                ));
+            }
+            Ok(())
         })?;
         Ok(FlowVersionFile {
             version: version.to_owned(),
@@ -923,8 +948,11 @@ mod tests {
         }
         fn temporary(&self) -> usize {
             let left = fs::read_dir(self.0.join(".flow-editor")).unwrap();
-            left.filter(|e| e.as_ref().unwrap().file_name() != ".gitignore")
-                .count()
+            // Besides what keeps git out of it, and the lock of the writes.
+            let kept = |e: &fs::DirEntry| {
+                ![".gitignore", "write.lock"].contains(&&*e.file_name().to_string_lossy())
+            };
+            left.filter(|e| kept(e.as_ref().unwrap())).count()
         }
         fn write(
             &self,
@@ -941,8 +969,22 @@ mod tests {
             seen: Option<&Seen>,
             meanwhile: &dyn Fn(),
         ) -> Result<FlowVersionFile, HostError> {
+            // What it replaces is what is there now, as the page reads it just before.
+            let base = fs::read_to_string(self.pack(version)).ok();
+            let base = base.filter(|_| mode != WriteMode::Create);
+            self.write_over(version, mode, seen, base.as_deref(), meanwhile)
+        }
+        fn write_over(
+            &self,
+            version: &str,
+            mode: WriteMode,
+            seen: Option<&Seen>,
+            base: Option<&str>,
+            meanwhile: &dyn Fn(),
+        ) -> Result<FlowVersionFile, HostError> {
             let place = of("lite", Some(&self.0), None).unwrap();
-            place.write_while("sample-pack", version, "mine", mode, None, seen, meanwhile)
+            let file = "sample-pack";
+            place.write_while(file, version, "mine", mode, None, seen, base, meanwhile)
         }
         /// The pack's folder as the page read it, with the text of each file that is not published.
         fn seen(&self) -> Seen {
@@ -1031,6 +1073,77 @@ mod tests {
         c.write_as_read("1.2.0", WriteMode::Create, Some(&seen), &|| {})
             .unwrap();
         assert_eq!(c.names(), ["1.0.0.json", "1.1.0.json", "1.2.0.json"]);
+    }
+
+    /// A text that was not read is no text that is the same: the file it is of is not replaced.
+    #[test]
+    fn replaces_only_a_file_whose_text_was_read() {
+        let c = Checkout::new("unread");
+        fs::write(c.pack("1.1.0"), "draft").unwrap();
+        let mut seen = c.seen();
+        for f in &mut seen.files {
+            if f.file.ends_with("1.1.0.json") {
+                f.text = None;
+            }
+        }
+        let changed = || fs::write(c.pack("1.1.0"), "other").unwrap();
+        let e = c.write_as_read("1.1.0", WriteMode::Replace, Some(&seen), &changed);
+        assert_eq!(e.unwrap_err().kind, ErrorKind::FolderChanged);
+        assert_eq!(fs::read_to_string(c.pack("1.1.0")).unwrap(), "other");
+    }
+
+    /// What is replaced is only ever the text that was read just before, whatever else was read:
+    /// that is asked under the lock, right before the file takes its place.
+    #[test]
+    fn replaces_a_file_only_while_it_has_the_text_that_was_read_last() {
+        let c = Checkout::new("base");
+        fs::write(c.pack("1.1.0"), "draft").unwrap();
+        let now = || fs::read_to_string(c.pack("1.1.0")).unwrap();
+        for mode in [WriteMode::Replace, WriteMode::ReplaceUnchecked] {
+            let changed = || fs::write(c.pack("1.1.0"), "other").unwrap();
+            let e = c.write_over("1.1.0", mode, None, Some("draft"), &changed);
+            assert_eq!(e.unwrap_err().kind, ErrorKind::FolderChanged);
+            assert_eq!(now(), "other");
+            // Nor is anything replaced that was not read.
+            assert!(c.write_over("1.1.0", mode, None, None, &|| {}).is_err());
+            assert_eq!(now(), "other");
+            fs::write(c.pack("1.1.0"), "draft").unwrap();
+        }
+        c.write_over("1.1.0", WriteMode::Replace, None, Some("draft"), &|| {})
+            .unwrap();
+        assert_eq!(now(), "mine");
+    }
+
+    /// Another editor's save waits for this one's to end, from the last question to the file in
+    /// its place: what one finds stays true until it has written.
+    #[test]
+    fn saves_one_at_a_time_also_across_editors() {
+        let c = Checkout::new("across");
+        fs::write(c.pack("1.1.0"), "draft").unwrap();
+        let aside = c.0.join(".flow-editor");
+        fs::create_dir_all(&aside).unwrap();
+        let held = fs::File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(aside.join("write.lock"))
+            .unwrap();
+        held.lock().unwrap();
+        let seen = c.seen();
+        std::thread::scope(|s| {
+            let writing =
+                s.spawn(|| c.write_as_read("1.1.0", WriteMode::Replace, Some(&seen), &|| {}));
+            // Long enough for a save of its own, which this is not.
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+            while !writing.is_finished() && std::time::Instant::now() < until {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            assert!(!writing.is_finished(), "it did not wait");
+            assert_eq!(fs::read_to_string(c.pack("1.1.0")).unwrap(), "draft");
+            held.unlock().unwrap();
+            writing.join().unwrap().unwrap();
+        });
+        assert_eq!(fs::read_to_string(c.pack("1.1.0")).unwrap(), "mine");
     }
 
     /// Anything but a version in a pack's folder fails every later check of the packs.
@@ -1156,7 +1269,7 @@ mod tests {
         fs::remove_dir_all(c.0.join("lite").join("other-pack")).unwrap();
         let fetch = || c.fetch();
         let create = WriteMode::Create;
-        let e = place.write_while("other-pack", "1.0.0", "x", create, None, None, &fetch);
+        let e = place.write_while("other-pack", "1.0.0", "x", create, None, None, None, &fetch);
         assert_eq!(e.unwrap_err().kind, ErrorKind::Published);
         assert!(!c.0.join("lite").join("other-pack").exists());
     }

@@ -17,6 +17,7 @@ import {
   settingsOf,
   type WriteMode,
 } from "./host.ts";
+import { MemoryPublisher } from "./publish/memoryPublisher.ts";
 import { MemoryRunner } from "./run/memoryRunner.ts";
 import { SOURCES, sourceOf } from "./sources.ts";
 
@@ -112,6 +113,7 @@ export interface MemoryHostSeed {
 export class MemoryHost implements Host {
   readonly kind = "memory" as const;
   readonly runner: MemoryRunner;
+  readonly publisher = new MemoryPublisher();
   readonly files = new Map<string, string>();
   /** The files on origin/main, by path; null when nobody can say what is published. */
   published: Set<string> | null;
@@ -334,13 +336,25 @@ export class MemoryHost implements Host {
     return null;
   }
 
-  /** Refuses when the flow's folder, or what is published, is not as it was read. */
-  private asSeen(place: Place, id: string, dir: string, seen: FolderSeen): void {
+  /**
+   * Refuses when the flow's folder, or what is published, is not as it was read. The file that is
+   * `replaced` must have been read: nothing is written over but the text that was seen.
+   */
+  private asSeen(
+    place: Place,
+    id: string,
+    dir: string,
+    seen: FolderSeen,
+    replaced: string | null,
+  ): void {
     const now = [...this.files].filter(([p]) => p.startsWith(dir) && this.inPlace(place, p));
     const was = new Map(seen.files.map((f) => [`${place.root}/${f.file}`, f.text]));
     const same =
       now.length === was.size &&
-      now.every(([path, text]) => was.has(path) && [null, text].includes(was.get(path) ?? null));
+      now.every(([path, text]) => {
+        const read = was.get(path) ?? null;
+        return was.has(path) && (read === null ? path !== replaced : read === text);
+      });
     const revision = this.published === null ? null : this.revision;
     if (!same || revision !== seen.revision) {
       throw new HostError("folder-changed", `the files of ${id} changed while it was saved`);
@@ -569,6 +583,7 @@ export class MemoryHost implements Host {
     mode: WriteMode,
     folder?: string,
     seen?: FolderSeen,
+    base?: string,
   ): Promise<FlowVersionFile> {
     return this.run("writeFlow", () => {
       const place = this.place(source);
@@ -590,7 +605,15 @@ export class MemoryHost implements Host {
       if (mode === "create" && this.files.has(path)) {
         throw new HostError("exists", `${path} already exists`);
       }
-      if (seen) this.asSeen(place, id, path.slice(0, path.lastIndexOf("/") + 1), seen);
+      const dir = path.slice(0, path.lastIndexOf("/") + 1);
+      if (seen) this.asSeen(place, id, dir, seen, mode === "create" ? null : path);
+      // What is replaced has the very text that was read just before.
+      if (mode !== "create" && base === undefined) {
+        throw new HostError("invalid", `${id} ${version} is replaced only with the text it has`);
+      }
+      if (mode !== "create" && this.files.get(path) !== base) {
+        throw new HostError("folder-changed", `${id} ${version} changed while it was saved`);
+      }
       this.files.set(path, text);
       return file;
     });

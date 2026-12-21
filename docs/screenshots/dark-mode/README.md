@@ -105,6 +105,27 @@ Every screen, dialog and state at 1440×900, with made-up flows. Runs are simula
 - [versions-change-picked.png](versions-change-picked.png): Versions: one change is picked, and its step is selected in the graph.
 - [versions-pack-compare.png](versions-pack-compare.png): Versions: two versions of a whole pack.
 - [versions-releases-unknown.png](versions-releases-unknown.png): Versions: which releases run a flow is not known for this source.
+- [publish-draft.png](publish-draft.png): Publish: what changed in plain words, and the coding agent that reviews it.
+- [publish-on-hold.png](publish-on-hold.png): Publish: the folder is on hold, and why.
+- [publish-callers.png](publish-callers.png): Publish: the callers a new major version leaves behind, and a new version of one made to go along.
+- [publish-unfinished.png](publish-unfinished.png): Publish: sent to GitHub and left without a pull request; take it back, or finish it.
+- [publish-no-agent.png](publish-no-agent.png): Publish: no coding agent is ready to review, and why each one is not.
+- [publish-checking.png](publish-checking.png): Publish: the flows repository's checks at work.
+- [publish-reviewing.png](publish-reviewing.png): Publish: the coding agent reads what changed.
+- [publish-refused.png](publish-refused.png): Publish: the checks found a problem, shown under its file.
+- [publish-clean.png](publish-clean.png): Publish: the review found nothing to fix; one yes sends it, and it is published by itself.
+- [publish-findings.png](publish-findings.png): Publish: what the review found, at its step; the one button leads to it.
+- [publish-anyway.png](publish-anyway.png): Publish: out as it is, with a reason for what must be fixed.
+- [publish-unreviewed.png](publish-unreviewed.png): Publish: nobody could review it; the agent's own words are under Details.
+- [publish-waiting.png](publish-waiting.png): Publish: on GitHub, waiting for the checks there; it goes on by itself.
+- [publish-held.png](publish-held.png): Publish: GitHub holds it for somebody there; the one button opens it.
+- [publish-stopped.png](publish-stopped.png): Publish: stopped, with why, and the one button that goes on.
+- [publish-deploying.png](publish-deploying.png): Published, and being deployed now.
+- [publish-deploy-failed.png](publish-deploy-failed.png): Published, and its deploy failed: why, and the one button to the run.
+- [publish-live.png](publish-live.png): Published, and live: Lite reads it, and the deploy that waits for the gateway ended well.
+- [publish-not-used.png](publish-not-used.png): Published, and the Desktop app doesn't use it yet: neither an error nor a wait.
+- [publish-not-used-brain.png](publish-not-used-brain.png): Published, and Brain's servers don't use it yet: it has no deploy of its own either.
+- [publish-use-unknown.png](publish-use-unknown.png): Published, and nobody can tell yet whether the product uses it.
 
 Not pictured:
 

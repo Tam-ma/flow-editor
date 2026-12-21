@@ -6,6 +6,7 @@ import type { Issue, IssueCode } from "./model.ts";
  */
 export const ISSUE_WORDS: Record<IssueCode, string> = {
   parse: "The JSON cannot be read",
+  review: "Found in the review before publishing",
   schema: "A field is missing or wrong",
   "duplicate-step": "The same name is used twice",
   "unknown-action": "Unknown action",

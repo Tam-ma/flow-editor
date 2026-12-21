@@ -300,6 +300,8 @@ fn goes_on_in_the_next_editor_from_a_note_without_any_flow_text() {
         .flatten()
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        // The note of what reviews found is beside them.
+        .filter(|p| p.file_stem().unwrap() != "findings")
         .collect();
     let [note] = &files[..] else {
         panic!("{files:?}")
@@ -707,10 +709,9 @@ fn keeps_the_first_note_until_the_next_one_is_there() {
     let w = World::new("no-note");
     w.noted(&w.publisher);
     let (job, plan) = w.asked();
-    // Nothing can be written where the merges are noted.
-    let _ = fs::remove_dir_all(w.dir.join("data/merges"));
-    fs::create_dir_all(w.dir.join("data")).unwrap();
-    fs::write(w.dir.join("data/merges"), "").unwrap();
+    // Nothing can be written where this merge is to be noted.
+    let note = w.dir.join("data/merges/7.json");
+    fs::create_dir_all(note.join("in-the-way")).unwrap();
     let state = w.yes(job, &plan);
     let State::Failed { message, .. } = &state else {
         panic!("{state:?}")
@@ -721,7 +722,7 @@ fn keeps_the_first_note_until_the_next_one_is_there() {
     );
     assert_eq!(w.publisher.unfinished().len(), 1);
     // Once it can be, the publish is finished with the pull request that is there.
-    fs::remove_file(w.dir.join("data/merges")).unwrap();
+    fs::remove_dir_all(&note).unwrap();
     let there = json!([{ "number": 7, "html_url": "https://github.com/Tam-ma/flows/pull/7", "head": { "sha": plan.commit } }]);
     fs::write(w.gh("pulls"), there.to_string()).unwrap();
     let job = w
@@ -852,4 +853,183 @@ fn takes_no_pull_request_for_its_own_that_somebody_else_opened() {
     };
     assert!(message.contains("/pull/9"), "{message}");
     assert!(w.publisher.merges().is_empty());
+}
+
+#[test]
+fn says_when_somebody_else_merged_other_files_and_not_that_it_is_published() {
+    let w = opened("merged-by-another");
+    // While the editor was closed, somebody put other files on the branch and merged it.
+    let main = w.hub(&["rev-parse", "refs/heads/main"]);
+    let other = w.hub(&[
+        "commit-tree",
+        "-p",
+        BRANCH,
+        "-m",
+        "other files",
+        &format!("{main}^{{tree}}"),
+    ]);
+    w.hub(&["update-ref", &format!("refs/heads/{BRANCH}"), &other]);
+    let merged = w.hub(&[
+        "commit-tree",
+        "-p",
+        &main,
+        "-p",
+        &other,
+        "-m",
+        "Merge pull request #7",
+        &format!("{other}^{{tree}}"),
+    ]);
+    w.hub(&["update-ref", "refs/heads/main", &merged]);
+    pull(
+        &w,
+        json!({ "state": "MERGED", "mergeCommit": { "oid": merged }, "headRefOid": other }),
+    );
+    w.publisher.follow(follow(&w));
+    let m = until(&w.publisher, |m| {
+        matches!(m.stage, Stage::Merged { .. } | Stage::Stopped { .. })
+    });
+    assert!(
+        matches!(&m.stage, Stage::Stopped { why, again: false } if why.contains("somebody else")),
+        "{m:?}"
+    );
+    assert_eq!(calls(&w, "/merge"), 0);
+}
+
+#[test]
+fn is_not_published_when_it_was_merged_into_another_branch() {
+    let w = opened("merged-elsewhere");
+    // Somebody pointed the pull request at another branch, and merged it there as it was.
+    let head = w.hub(&["rev-parse", BRANCH]);
+    let main = w.hub(&["rev-parse", "refs/heads/main"]);
+    let merged = w.hub(&[
+        "commit-tree",
+        "-p",
+        &main,
+        "-p",
+        &head,
+        "-m",
+        "Merge pull request #7",
+        &format!("{head}^{{tree}}"),
+    ]);
+    w.hub(&["update-ref", "refs/heads/other", &merged]);
+    pull(
+        &w,
+        json!({ "state": "MERGED", "baseRefName": "other", "mergeCommit": { "oid": merged } }),
+    );
+    w.publisher.follow(follow(&w));
+    let m = until(&w.publisher, |m| {
+        matches!(m.stage, Stage::Merged { .. } | Stage::Stopped { .. })
+    });
+    assert!(
+        matches!(&m.stage, Stage::Stopped { why, again: false } if why.contains("main")),
+        "{m:?}"
+    );
+}
+
+#[test]
+fn is_not_published_when_its_own_merge_went_into_another_branch() {
+    let w = opened("retargeted");
+    // Somebody points it at another branch right before the app merges it: GitHub says yes.
+    fs::write(w.gh("retargeted"), "").unwrap();
+    checks(&w, "*", json!([check("ok", PASSED)]));
+    w.publisher.follow(follow(&w));
+    let m = until(&w.publisher, |m| {
+        matches!(m.stage, Stage::Merged { .. } | Stage::Stopped { .. })
+    });
+    assert!(
+        matches!(&m.stage, Stage::Stopped { why, again: false } if why.contains("not into main")),
+        "{m:?}"
+    );
+    assert_eq!(calls(&w, "/merge"), 1);
+}
+
+/// Its record, damaged on this computer: all that is known of it is its number.
+fn damaged(name: &str) -> World {
+    let w = opened(name);
+    fs::write(note(&w), "{ damaged").unwrap();
+    let [m] = &w.publisher.merges()[..] else {
+        panic!()
+    };
+    assert!(m.commit.is_empty() && m.pull == 7, "{m:?}");
+    w
+}
+
+fn closes(w: &World) -> usize {
+    calls(w, "state=closed")
+}
+
+#[test]
+fn a_damaged_record_closes_its_open_pull_request_and_is_forgotten() {
+    let w = damaged("damaged-open");
+    assert_eq!(w.publisher.close_merge(&follow(&w), 7).unwrap(), None);
+    assert_eq!(closes(&w), 1);
+    assert!(w.publisher.merges().is_empty());
+}
+
+#[test]
+fn a_damaged_record_of_a_closed_pull_request_is_only_forgotten() {
+    let w = damaged("damaged-closed");
+    pull(&w, json!({ "state": "CLOSED" }));
+    assert_eq!(w.publisher.close_merge(&follow(&w), 7).unwrap(), None);
+    assert_eq!(closes(&w), 0);
+    assert!(w.publisher.merges().is_empty());
+}
+
+#[test]
+fn a_damaged_record_of_a_merged_pull_request_says_what_became_of_it() {
+    for (into, says) in [("main", "merged into main"), ("other", "not into main")] {
+        let w = damaged(&format!("damaged-merged-{into}"));
+        let head = w.hub(&["rev-parse", BRANCH]);
+        let main = w.hub(&["rev-parse", "refs/heads/main"]);
+        let tree = format!("{head}^{{tree}}");
+        let merged = w.hub(&[
+            "commit-tree",
+            "-p",
+            &main,
+            "-p",
+            &head,
+            "-m",
+            "Merge",
+            &tree,
+        ]);
+        w.hub(&["update-ref", &format!("refs/heads/{into}"), &merged]);
+        fs::write(w.gh("merged"), json!(merged).to_string()).unwrap();
+        pull(&w, json!({ "baseRefName": into }));
+        let said = w.publisher.close_merge(&follow(&w), 7).unwrap();
+        assert!(
+            said.as_deref().is_some_and(|s| s.contains(says)),
+            "{said:?}"
+        );
+        // Nothing to close: the record stays until it is forgotten.
+        assert_eq!(closes(&w), 0);
+        assert_eq!(w.publisher.merges().len(), 1);
+    }
+}
+
+#[test]
+fn a_damaged_record_is_kept_when_its_pull_request_cannot_be_closed() {
+    let w = damaged("damaged-refused");
+    fs::write(w.gh("refuses-close"), "").unwrap();
+    let e = w.publisher.close_merge(&follow(&w), 7).unwrap_err();
+    assert!(e.message.contains("HTTP 422"), "{e}");
+    assert_eq!(w.publisher.merges().len(), 1);
+}
+
+#[test]
+fn a_damaged_record_closes_nothing_that_is_not_its_own() {
+    let w = damaged("damaged-theirs");
+    // Another account opened the pull request of that number.
+    pull(&w, json!({ "author": { "login": "another" } }));
+    let e = w.publisher.close_merge(&follow(&w), 7).unwrap_err();
+    assert!(e.message.contains("another"), "{e}");
+    assert_eq!(closes(&w), 0);
+    assert_eq!(w.publisher.merges().len(), 1);
+}
+
+#[test]
+fn closes_only_what_a_damaged_record_is_of() {
+    let w = opened("whole-record");
+    assert!(w.publisher.close_merge(&follow(&w), 7).is_err());
+    assert_eq!(closes(&w), 0);
+    assert_eq!(w.publisher.merges().len(), 1);
 }

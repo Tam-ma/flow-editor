@@ -3,13 +3,14 @@ import type { SourceId } from "@flow-editor/core";
 import { LITE_CONTRACT_FILES } from "@flow-editor/source-lite";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { HostError } from "../src/host.ts";
 import type { MemoryHost } from "../src/memoryHost.ts";
 import { type PublishSource, requestOf, useChoices } from "../src/publish/candidates.ts";
 import type { MergeStage, PublishRequest, ReviewFinding } from "../src/publish/host.ts";
 import { cleanReview, MemoryPublisher } from "../src/publish/memoryPublisher.ts";
 import { answersOf } from "../src/publish/review.ts";
 import { EVERY_MS, PublishSession, useMerges, useProgress } from "../src/publish/session.ts";
-import { sourceOf } from "../src/sources.ts";
+import { type SourceDef, sourceOf } from "../src/sources.ts";
 import { flow, LOCAL, ROOT, seeded } from "./flows-app.tsx";
 
 afterEach(() => {
@@ -63,7 +64,9 @@ describe("a publish", () => {
     await s.confirm(YES);
     expect(state()).toMatchObject({ state: "confirm", plan: { ask: 2, moved: true } });
     await s.confirm(YES);
-    expect(state()).toMatchObject({ plan: { ask: 3, account: "another", was: "someone" } });
+    expect(state()).toMatchObject({
+      plan: { ask: 3, account: "another", was: "sample-publisher" },
+    });
     await s.confirm(YES);
     await until("opened");
   });
@@ -288,10 +291,10 @@ describe("the versions to choose from", () => {
     const entry = (id: string) => ({ id, title: id });
     const present = (name: string, value: unknown) =>
       ({ state: "present", name, text: JSON.stringify(value) }) as const;
-    const ask = (source: SourceId, texts: string[]) =>
+    const ask = (source: SourceId | SourceDef, texts: string[]) =>
       requestOf(
         host,
-        source,
+        typeof source === "string" ? sourceOf(source) : source,
         "finds it",
         texts.map((text) => ({ ...choice!, text, note: "Finds." })),
       );
@@ -305,7 +308,7 @@ describe("the versions to choose from", () => {
     ];
     const one = '{"steps":[{"action":"a.used"}]}';
     const request = await ask("desktop", [one]);
-    const { folder: _, problems: __, ...sent } = choice!;
+    const { folder: _, problems: __, title: ___, ...sent } = choice!;
     expect(request).toEqual({
       summary: "finds it",
       flows: [{ ...sent, text: one, note: "Finds." }],
@@ -335,12 +338,64 @@ describe("the versions to choose from", () => {
       [schema, "{}"],
       [catalog, '{"actions":[],"tiers":["fast"]}'],
     ]);
-    // One that cannot be read is left out, and so is one that is not there.
+    // One that cannot be read, or is not there, is the bundled copy that the checks used too.
+    const bundled = (name: string) => {
+      const f = sourceOf("lite").bundled.find((b) => b.name === name);
+      return f?.state === "present" ? (JSON.parse(f.text) as Record<string, unknown>) : undefined;
+    };
+    expect(bundled(schema)).toBeDefined();
+    const pack = '{"workflows":[{"stages":[{"tier":"fast"}]}]}';
+    const named = (await ask("lite", [pack])).reference;
     host.readContract = async () => [
       { state: "present", name: catalog, text: "{" },
       { state: "missing", name: schema },
     ];
-    expect((await ask("lite", ["{}"])).reference).toEqual([]);
+    const both = (await ask("lite", [pack])).reference;
+    expect(both.map(([name]) => name)).toEqual([`bundled/${schema}`, `bundled/${catalog}`]);
+    expect(JSON.parse(both[0]![1])).toEqual(bundled(schema));
+    // Only what the flows name of the bundled catalog, as of a checkout's.
+    const cut = JSON.parse(both[1]![1]) as { actions?: unknown[] };
+    expect(cut.actions?.length ?? 0).toBeLessThan(
+      (bundled(catalog)?.actions as unknown[] | undefined)?.length ?? 1,
+    );
+    expect(named).toHaveLength(2);
+    // Without a checkout of the source, the same.
+    host.readContract = async () => {
+      throw new HostError("not-a-checkout", "choose a lite checkout first");
+    };
+    expect((await ask("lite", [pack])).reference.map(([name]) => name)).toEqual([
+      `bundled/${schema}`,
+      `bundled/${catalog}`,
+    ]);
+    // A source that has no copy of its own refuses, and says why.
+    const bare = { ...sourceOf("lite"), bundled: [] };
+    await expect(ask(bare, [pack])).rejects.toThrow(
+      "The review needs Lite's schema and catalog, and neither the Lite folder on this computer nor the editor has them",
+    );
+    // Lite and Brain take both copies, or none: a checkout's own schema without its catalog is
+    // not what the checks used, so the review gets the bundled pair too.
+    host.readContract = async () => [
+      present(schema, { title: "own" }),
+      { state: "missing", name: catalog },
+    ];
+    expect((await ask("lite", [pack])).reference.map(([name]) => name)).toEqual([
+      `bundled/${schema}`,
+      `bundled/${catalog}`,
+    ]);
+    // Desktop takes each file where it is.
+    host.readContract = async () => [
+      present("shared-flow.schema.json", { title: "own" }),
+      { state: "missing", name: "flow-catalog.v1.json" },
+    ];
+    expect(await names("desktop", [one])).toEqual([
+      "shared-flow.schema.json",
+      "bundled/flow-catalog.v1.json",
+    ]);
+    // Any other failure to read stops it.
+    host.readContract = async () => {
+      throw new HostError("io", "disk on fire");
+    };
+    await expect(ask("lite", [pack])).rejects.toThrow("disk on fire");
   });
 
   it("are not ready with changes that are not saved, or when nobody can say what is published", async () => {
