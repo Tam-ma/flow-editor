@@ -1,4 +1,12 @@
-import { boundText, fieldTitle, fieldValue, inFieldWords } from "./field-words.ts";
+import {
+  boundText,
+  fieldTitle,
+  fieldValue,
+  inFieldWords,
+  type Limited,
+  labelOf,
+  limitedText,
+} from "./field-words.ts";
 import { actionOf, reachable } from "./graph.ts";
 import { joinPointer } from "./locate.ts";
 import type { ActionCatalog, Floor, FlowGraph, FlowNode, Issue } from "./model.ts";
@@ -124,12 +132,13 @@ export function checkBound(
   f: Floor,
   value: unknown,
   pointer: string,
-  what: string,
+  what: string | Limited,
   n?: FlowNode,
 ): Issue | null {
   if (value === RUNTIME) return null; // the code floor still applies at run time
-  // The words of a field begin the sentence.
-  what = what.charAt(0).toUpperCase() + what.slice(1);
+  // Where, then the field: "Step Begin: Steps before the run halts".
+  const head = limitedText(what);
+  const note = typeof what === "string" ? undefined : what.note;
   const said = (n: number) => fieldValue(f.param, n);
   const base = {
     code: "loosened-floor" as const,
@@ -145,47 +154,51 @@ export function checkBound(
     f.minBytes !== undefined ||
     f.maxBytes !== undefined ||
     f.chars !== undefined;
+  const over = (has: string, limit: string, least = false) =>
+    fail(`${head} ${has}. The ${least ? "least" : "most"} the app allows is ${limit}.`);
   if (items) {
-    if (!Array.isArray(value)) return fail(`${what} must be a list, as its length is limited`);
+    if (!Array.isArray(value)) return fail(`${head} must be a list, as its length is limited.`);
     if (f.maxItems !== undefined && value.length > f.maxItems)
-      return fail(`${what} has ${plural(value.length, "item")}; at most ${f.maxItems} are allowed`);
+      return over(`has ${plural(value.length, "item")}`, String(f.maxItems));
     if (f.minItems !== undefined && value.length < f.minItems)
-      return fail(`${what} has ${plural(value.length, "item")}; at least ${f.minItems} are needed`);
+      return over(`has ${plural(value.length, "item")}`, String(f.minItems), true);
     return null;
   }
   if (text) {
-    if (typeof value !== "string") return fail(`${what} must be text, as its length is limited`);
+    if (typeof value !== "string") return fail(`${head} must be text, as its length is limited.`);
     const chars = [...value].length;
     if (f.maxChars !== undefined && chars > f.maxChars)
-      return fail(
-        `${what} has ${plural(chars, "character")}; at most ${f.maxChars} characters are allowed`,
-      );
+      return over(`has ${plural(chars, "character")}`, plural(f.maxChars, "character"));
     if (f.minChars !== undefined && chars < f.minChars)
-      return fail(
-        `${what} has ${plural(chars, "character")}; at least ${plural(f.minChars, "character")} are needed`,
-      );
+      return over(`has ${plural(chars, "character")}`, plural(f.minChars, "character"), true);
     const bytes = new TextEncoder().encode(value).length;
     if (f.maxBytes !== undefined && bytes > f.maxBytes)
-      return fail(
-        `${what} is ${plural(bytes, "byte")} long; at most ${f.maxBytes} bytes are allowed`,
-      );
+      return over(`is ${plural(bytes, "byte")} long`, plural(f.maxBytes, "byte"));
     if (f.minBytes !== undefined && bytes < f.minBytes)
-      return fail(
-        `${what} is ${plural(bytes, "byte")} long; at least ${plural(f.minBytes, "byte")} are needed`,
-      );
+      return over(`is ${plural(bytes, "byte")} long`, plural(f.minBytes, "byte"), true);
     if (f.chars !== undefined) {
       const ok = charTest(f.chars);
       const bad = [...value].find((c) => !ok(c));
       if (bad !== undefined)
-        return fail(`${what} has ${JSON.stringify(bad)}; only these are allowed: ${f.chars}`);
+        return fail(`${head} has ${JSON.stringify(bad)}. Only these are allowed: ${f.chars}.`);
     }
     return null;
   }
   if (typeof value !== "number" || Number.isNaN(value)) {
-    return fail(`${what} must be a number, as it is limited`);
+    return fail(`${head} must be a number, as it is limited.`);
   }
-  const wrong = boundText(f, value, timeIn(f.param));
-  return wrong ? fail(`${what}, ${said(value)}, ${wrong}`) : null;
+  const limit = boundText(f, value, timeIn(f.param), note);
+  return limit ? fail(`${head} is ${said(value)}. ${limit}.`) : null;
+}
+
+/** The titles an action's inputs have in its schema, by name. */
+function titlesOf(schema: unknown): Record<string, string> {
+  const props = isObject(schema) && isObject(schema.properties) ? schema.properties : {};
+  const out: Record<string, string> = {};
+  for (const [name, s] of Object.entries(props)) {
+    if (isObject(s) && typeof s.title === "string") out[name] = s.title;
+  }
+  return out;
 }
 
 const paramsPointer = (n: FlowNode) => n.paramsPointer ?? joinPointer(n.pointer, "params");
@@ -213,7 +226,7 @@ export function checkFloors(g: FlowGraph, catalog: ActionCatalog): Issue[] {
         loopFloor,
         n.maxIterations,
         joinPointer(n.pointer, "max_iterations"),
-        `${fieldTitle("max_iterations")} of loop ${n.id}`,
+        { of: `step ${n.id}`, field: fieldTitle("max_iterations") },
         n,
       );
       if (issue) issues.push(issue);
@@ -232,13 +245,14 @@ export function checkFloors(g: FlowGraph, catalog: ActionCatalog): Issue[] {
     const action = n.kind === "action" ? actionOf(catalog, n.action) : undefined;
     if (!action || resolved.missing.length || !isObject(resolved.value)) continue;
     const values = resolved.value;
+    const titles = titlesOf(action.inputs);
     for (const f of action.floors) {
       if (!Object.hasOwn(values, f.param)) continue;
       const issue = checkBound(
         f,
         values[f.param],
         joinPointer(paramsPointer(n), f.param),
-        `${fieldTitle(f.param)} of step ${n.id}`,
+        { of: `step ${n.id}`, field: labelOf(f.param, titles[f.param]) },
         n,
       );
       if (issue) issues.push(issue);

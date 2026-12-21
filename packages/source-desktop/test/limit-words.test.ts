@@ -15,7 +15,7 @@ describe("a Desktop limit problem", () => {
     const doc = JSON.parse(listing) as DesktopDoc;
     const params = (doc.stages[0] as unknown as { params: Record<string, unknown> }).params;
     params.max_depth = 9;
-    params.deadline_ms = 1;
+    params.max_entries = 60_000;
     const text = desktopAdapter.serialize(doc);
     const limits = validateText(desktopAdapter, text, { catalog: desktopCatalog }).issues.filter(
       (i) => i.code === "loosened-floor",

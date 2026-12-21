@@ -8,6 +8,7 @@ import {
   type Issue,
   inFieldWords,
   joinPointer,
+  limitedText,
   parseJson,
   pointerSegments,
   timeIn,
@@ -491,7 +492,9 @@ function checkBounded(
   at: string,
   id: string,
 ): Issue[] {
-  const what = `${titled(input)} of step ${id}`;
+  const field = titled(input);
+  // "Step Begin: Steps before the run halts", as every limit problem starts.
+  const what = limitedText({ of: `step ${id}`, field });
   const end = (n: number | undefined) => (n === undefined ? "?" : fieldValue(input.name, n));
   const range = `${end(floor.min)} to ${end(floor.max)}${floor.note ? ` (${floor.note})` : ""}`;
   const there = `${at}/expression/value`;
@@ -508,22 +511,25 @@ function checkBounded(
     return [issue("loosened-floor", message, at, id)];
   }
   const named = (n: number, name: string) => {
+    const head = limitedText({ of: `step ${id}`, field: name });
     // It is read before it is compared, also one so low that it would mean the default.
     if (n < INT32_MIN || n > INT32_MAX) {
-      const message = `${name} must be a number the cell can read, from ${INT32_MIN} to ${INT32_MAX}`;
+      const message = `${head} must be a number the cell can read, from ${INT32_MIN} to ${INT32_MAX}`;
       return [issue("bad-params", message, there, id)];
     }
-    const found = checkBound(floor, n, there, name);
-    if (!found) return [];
-    const message = floor.note ? `${found.message} (${floor.note})` : found.message;
-    return [{ ...found, message, nodeId: id }];
+    const found = checkBound(floor, n, there, {
+      of: `step ${id}`,
+      field: name,
+      ...(floor.note ? { note: floor.note } : {}),
+    });
+    return found ? [{ ...found, nodeId: id }] : [];
   };
   if (numeric) {
     const written =
       writtenNumber(obj(value.expression) ?? {}, "value") ??
       (typeof held.value === "string" ? held.value : "");
     return PLAIN.test(written)
-      ? named(Number(written), what)
+      ? named(Number(written), field)
       : [issue("bad-params", `${what} must be a whole number, written plainly`, there, id)];
   }
   // Text: a JSON object of numbers, each held to the bound.
@@ -536,7 +542,7 @@ function checkBounded(
     const message = `${what} must be a JSON object of whole numbers, written plainly`;
     return [issue("bad-params", message, there, id)];
   }
-  return names.flatMap((k) => named(each[k] as number, `${what} for ${k}`));
+  return names.flatMap((k) => named(each[k] as number, `${field} for ${k}`));
 }
 
 /** The names of number types Elsa knows for a variable. It has none for a byte. */

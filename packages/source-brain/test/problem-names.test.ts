@@ -110,7 +110,7 @@ describe("every Brain problem", () => {
   it("says each limit as the place, the field and its value, then the limit", () => {
     const doc = changed(build, (d) => {
       input(d, "Begin", "maxSteps").expression = { type: "Literal", value: 500 };
-      input(d, "Begin", "maxRounds").expression = { type: "Literal", value: 0 };
+      input(d, "Begin", "maxProbes").expression = { type: "Literal", value: 6 };
       input(d, "Begin", "retriesJson").expression = {
         type: "Literal",
         value: '{"compile":9,"test":1}',

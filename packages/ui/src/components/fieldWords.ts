@@ -20,7 +20,7 @@ export const WORDS = {
       : "This is not a whole number, so it is not written.",
   tooLarge: "This is too large, so it is not written.",
   longerThan: (limit: string, time: string) =>
-    `This may not be longer than the ${limit} (${time}), which holds for every part of a run.`,
+    `The most it can be is the ${limit}, ${time}, which holds for every part of a run.`,
   notExact: "This is too large to be written exactly, so it is not written.",
   stillIs: (time: string) =>
     `It is still ${time}, which this unit cannot show exactly: type a time to change it.`,

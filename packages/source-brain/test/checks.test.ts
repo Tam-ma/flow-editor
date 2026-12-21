@@ -453,15 +453,15 @@ describe("safety bounds", () => {
       /^Step Begin: Steps before the run halts is 101\. The most the app allows is 100\.$/,
     ],
     ["maxSteps", 0, /is 0\. The least the app allows is 1\.$/],
-    ["maxSteps", "500", /allows, 100/],
-    ["maxRounds", 11, /^Max rounds .*allows, 10/],
-    ["maxProbes", 6, /allows, 5/],
+    ["maxSteps", "500", /allows is 100\.$/],
+    ["maxRounds", 11, /^Step Begin: Max rounds is 11\. The most the app allows is 10/],
+    ["maxProbes", 6, /allows is 5/],
     [
       "waitSeconds",
       30,
-      /^Wait of step Begin, 30 seconds, .*needs, 1 minute.*0 or less means no timeout/,
+      /^Step Begin: Wait is 30 seconds\. The least the app allows is 1 minute \(0 or less means no timeout\)\.$/,
     ],
-    ["retriesJson", '{"compile":6}', /^Retries of step Begin for compile, 6, .*allows, 5/],
+    ["retriesJson", '{"compile":6}', /^Step Begin: Retries for compile is 6\. .*allows is 5/],
   ])("refuses to loosen %s = %j", (name, value, why) => {
     const found = set(name, value);
     expect(brief(found)).toEqual([
@@ -564,7 +564,7 @@ describe("safety bounds", () => {
     const found = after(from);
     expect(brief(found)).toEqual(["error loosened-floor /root/activities/0/maxSteps/expression"]);
     expect(found[0]?.message).toMatch(
-      /^Steps before the run halts of step Begin.*1 to 100.*variable/,
+      /^Step Begin: Steps before the run halts.*1 to 100.*variable/,
     );
     const text = after((d) => {
       step(d, "Begin").retriesJson = {

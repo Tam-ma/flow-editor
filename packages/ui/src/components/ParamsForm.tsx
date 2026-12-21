@@ -1,5 +1,4 @@
 import {
-  amountText,
   boundText,
   type CatalogAction,
   controlOf,
@@ -67,9 +66,9 @@ export function floorText(f: Floor, time?: StoredUnit): string {
  */
 export function loosens(f: Floor, value: unknown, time?: StoredUnit): string | null {
   if (value === undefined) return null;
-  if (typeof value !== "number") return "This must be a number: the app limits it";
-  const wrong = boundText(f, value, time);
-  return wrong ? `${amountText(value, time)} ${wrong}` : null;
+  if (typeof value !== "number") return "This must be a number, as it is limited.";
+  const limit = boundText(f, value, time);
+  return limit ? `${limit}.` : null;
 }
 
 /**

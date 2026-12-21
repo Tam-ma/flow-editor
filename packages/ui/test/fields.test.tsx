@@ -1240,7 +1240,7 @@ describe("what the review found again", () => {
     set("Step time limit", "3", at);
     const step = field("Step time limit", at);
     expect(step.getAttribute("aria-invalid")).toBe("true");
-    expect(said(step)).toContain("The most it can be is the run time limit, 2 hours.");
+    expect(said(step)).toContain("The most it can be is the run time limit, 2 hours");
   });
 
   it("sends the focus to Add after Remove all, which is a step of its own to undo", () => {

@@ -45,20 +45,56 @@ export const outcomeWords = (name: string): string =>
 export const fieldValue = (name: string, value: number): string => amountText(value, timeIn(name));
 
 /**
- * What a number does wrong against a limit, in words that follow its name or the value
- * ("is above what the app allows, 2 days"), or null when it keeps to it. The same under a field
- * and in a problem.
+ * What a limit allows, when a number does not keep to it ("The most the app allows is 2 days"), or
+ * null when it does. The same under a field and, after the field and its value, in a problem.
  */
-export function boundText(f: Floor, value: number, unit?: StoredUnit): string | null {
+export function boundText(
+  f: Floor,
+  value: number,
+  unit?: StoredUnit,
+  note?: string,
+): string | null {
   if (value === 0 && f.zero === "unbounded") return null;
   if (f.unset !== undefined && value < f.unset.below) return null;
   const said = (n: number) => amountText(n, unit);
-  if (f.max !== undefined && value > f.max) return `is above what the app allows, ${said(f.max)}`;
+  const noted = note ? ` (${note})` : "";
+  if (f.max !== undefined && value > f.max)
+    return `The most the app allows is ${said(f.max)}${noted}`;
   if (f.min !== undefined && value < f.min) {
-    const zero = f.zero === "unbounded" ? " (0 means no limit)" : "";
-    return `is below what the app needs, ${said(f.min)}${zero}`;
+    const zero = f.zero === "unbounded" ? " (0 means no limit)" : noted;
+    return `The least the app allows is ${said(f.min)}${zero}`;
   }
   return null;
+}
+
+/**
+ * What every limit problem looks like: where it is, if anywhere but the flow ("Step Begin: "), the
+ * field and its value, then the limit ("Steps before the run halts is 500. The most the app allows
+ * is 100.").
+ */
+export const LIMIT_SENTENCE =
+  /^(?:[A-Z][^:]*: )?[A-Z][^]*? (?:is|has) [^]+?\. The (?:most|least) (?:the app allows|it can be) is [^]+?\.$/;
+
+/** Where a limited value is, and its field: "step Begin" and "Retries for compile". */
+export interface Limited {
+  of?: string;
+  field: string;
+  /** What the limit means, said after it. */
+  note?: string;
+}
+
+const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** The start of a limit problem: "Step Begin: Retries for compile". */
+export function limitedText(what: string | Limited): string {
+  const { of, field } = typeof what === "string" ? { of: undefined, field: what } : what;
+  return `${of ? `${capital(of)}: ` : ""}${capital(field)}`;
+}
+
+/** A field's title as its field shows it: the schema's own, a time by its own words. */
+export function labelOf(name: string, title?: string): string {
+  if (title === undefined) return fieldTitle(name);
+  return timeIn(name) ? timeTitle(title) : title;
 }
 
 /**
