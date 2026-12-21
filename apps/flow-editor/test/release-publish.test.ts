@@ -682,6 +682,107 @@ describe("publishRelease", () => {
       expect(state.releases[0]?.draft).toBe(true);
     }
   });
+
+  it("aborts immediately when an upload response returns a mismatched digest even if later GETs look valid", async () => {
+    const { assetsDir, notesFile } = makeReleaseDir("v0.2.0");
+    const { client: baseClient, state } = makeMockGitHub({
+      tagSha: SHA,
+      latestResponse: () => jsonResponse(404, { message: "Not Found" }),
+    });
+    let uploadPosts = 0;
+    const client: GitHubClient = {
+      ...baseClient,
+      fetch: async (input, init) => {
+        const res = await baseClient.fetch(input, init);
+        const url = typeof input === "string" ? input : input.toString();
+        const method = (init?.method ?? "GET").toUpperCase();
+        if (method === "POST" && url.includes("/assets?name=") && res.status === 201) {
+          uploadPosts++;
+          if (uploadPosts === 1) {
+            // Return a mismatched digest in the POST upload response while mock state keeps the valid digest.
+            const asset = (await res.json()) as Record<string, unknown>;
+            return jsonResponse(201, { ...asset, digest: `sha256:${"0".repeat(64)}` });
+          }
+        }
+        return res;
+      },
+    };
+
+    await expect(
+      publishRelease({
+        client,
+        tag: "v0.2.0",
+        expectedSha: SHA,
+        assetsDir,
+        notesFile,
+        pubkey: KEY.pub,
+      }),
+    ).rejects.toThrow(/digest/i);
+
+    expect(uploadPosts).toBe(1);
+    expect(state.log.some((e) => e.method === "PATCH")).toBe(false);
+    expect(state.releases[0]?.draft).toBe(true);
+  });
+
+  it("aborts if an asset digest observed on an intermediate step-6 GET disappears before step 7 or 9", async () => {
+    const { assetsDir, notesFile } = makeReleaseDir("v0.2.0");
+    const { client: baseClient, state } = makeMockGitHub({
+      tagSha: SHA,
+      latestResponse: () => jsonResponse(404, { message: "Not Found" }),
+    });
+    let firstAssetDigest: string | null = null;
+    let draftGetsWithFirstAsset = 0;
+    const client: GitHubClient = {
+      ...baseClient,
+      fetch: async (input, init) => {
+        const res = await baseClient.fetch(input, init);
+        const url = typeof input === "string" ? input : input.toString();
+        const method = (init?.method ?? "GET").toUpperCase();
+        if (method === "POST" && url.includes("/assets?name=") && res.status === 201) {
+          // Upload response omits digest.
+          const asset = (await res.json()) as Record<string, unknown>;
+          if (firstAssetDigest === null && typeof asset.digest === "string") {
+            firstAssetDigest = asset.digest;
+          }
+          return jsonResponse(201, { ...asset, digest: null });
+        }
+        if (
+          method === "GET" &&
+          /\/releases\/\d+$/.test(new URL(url).pathname) &&
+          res.status === 200
+        ) {
+          const rel = (await res.json()) as GitHubRelease;
+          if (rel.assets.length > 0) {
+            draftGetsWithFirstAsset++;
+            // First intermediate step-6 GET returns the valid digest for asset 0;
+            // later GETs (step 7 / step 9) drop it to null!
+            const assets = rel.assets.map((a, idx) =>
+              idx === 0
+                ? { ...a, digest: draftGetsWithFirstAsset === 1 ? firstAssetDigest : null }
+                : { ...a, digest: null },
+            );
+            return jsonResponse(200, { ...rel, assets });
+          }
+          return jsonResponse(200, rel);
+        }
+        return res;
+      },
+    };
+
+    await expect(
+      publishRelease({
+        client,
+        tag: "v0.2.0",
+        expectedSha: SHA,
+        assetsDir,
+        notesFile,
+        pubkey: KEY.pub,
+      }),
+    ).rejects.toThrow(/digest/i);
+
+    expect(state.log.some((e) => e.method === "PATCH")).toBe(false);
+    expect(state.releases[0]?.draft).toBe(true);
+  });
 });
 
 describe("release.yml hardening", () => {
