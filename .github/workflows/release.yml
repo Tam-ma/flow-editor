@@ -19,6 +19,7 @@ on:
     paths:
       - .github/workflows/release.yml
       - apps/flow-editor/scripts/release-manifest.ts
+      - apps/flow-editor/scripts/release-publish.ts
       - apps/flow-editor/src-tauri/tauri.release.conf.json
       - apps/flow-editor/src-tauri/tauri.lite-runner.conf.json
       - apps/flow-editor/lite-runner.json
@@ -41,6 +42,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.sha }}
+          fetch-depth: ${{ github.event_name == 'push' && 0 || 1 }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -49,11 +51,26 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           REF_NAME: ${{ github.ref_name }}
+          COMMIT_SHA: ${{ github.sha }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           case "$EVENT" in
-            pull_request) tag="v$(node -p 'require("./apps/flow-editor/src-tauri/tauri.conf.json").version')" ;;
-            *) tag="$REF_NAME" ;;
+            pull_request)
+              tag="v$(node -p 'require("./apps/flow-editor/src-tauri/tauri.conf.json").version')"
+              ;;
+            *)
+              tag="$REF_NAME"
+              # Only commits merged to the default branch (origin/main) may enter the signing job.
+              auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')
+              git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
+                fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+              unset auth
+              if ! git merge-base --is-ancestor "$COMMIT_SHA" origin/main; then
+                echo "::error::Tag $tag ($COMMIT_SHA) is not on origin/main: only merged commits on main may be released"
+                exit 1
+              fi
+              ;;
           esac
           node apps/flow-editor/scripts/release-manifest.ts check "$tag"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
@@ -297,12 +314,16 @@ jobs:
           retention-days: 7
 
   # Made as a draft with every file, checked as uploaded, then published at once: latest.json
-  # never points at a file that is not there yet. Only from a pushed tag. It never touches a
+  # never points at a file that is not there yet. Only from a pushed tag. Publications serialize
+  # across all tags so an older tag can never overwrite a newer Latest. It never touches a
   # release it did not make: one published already, a prerelease, or a draft of someone's.
   publish:
     name: publish the release
     needs: [version, feed]
     if: ${{ !cancelled() && github.event_name == 'push' && needs.feed.result == 'success' }}
+    concurrency:
+      group: release-publish
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -320,41 +341,7 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.version.outputs.tag }}
-          MARK: "<!-- a draft of the release workflow (release.yml) -->"
+          EXPECTED_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          repo=$GITHUB_REPOSITORY
-          # The tag still names the commit that was built.
-          tagged=$(gh api "repos/$repo/commits/$TAG" --jq .sha)
-          if [ "$tagged" != "$GITHUB_SHA" ]; then
-            echo "::error::$TAG now names $tagged, and $GITHUB_SHA was built: nothing is published"
-            exit 1
-          fi
-
-          # A release of the tag already: only a draft this workflow made is taken up again.
-          found=$(gh api --paginate "repos/$repo/releases?per_page=100" \
-            --jq '.[] | select(.tag_name == env.TAG) | [.draft, .prerelease, ((.body // "") | contains(env.MARK))] | @tsv')
-          if [ -z "$found" ]; then
-            { cat notes.md; echo; echo "$MARK"; } > body.md
-            gh release create "$TAG" assets/* --repo "$repo" --draft --verify-tag \
-              --title "Tamma Flow Editor $TAG" --notes-file body.md
-          elif [ "$found" = "$(printf 'true\tfalse\ttrue')" ]; then
-            echo "taking up this workflow's draft of $TAG"
-            gh release upload "$TAG" assets/* --repo "$repo" --clobber
-          else
-            echo "::error::$TAG has a release this workflow cannot take up (draft, prerelease, made by it: $found): nothing is published"
-            exit 1
-          fi
-
-          # What the release has is checked as it will be published: every file and no other,
-          # each as summed, each update signed by the key the editor trusts.
-          mkdir uploaded
-          gh release download "$TAG" --repo "$repo" --dir uploaded
-          node apps/flow-editor/scripts/release-manifest.ts verify uploaded "$TAG"
-          cmp uploaded/SHA256SUMS.txt assets/SHA256SUMS.txt
-
-          # Latest only over an older release: an older version never takes it.
-          current=$(gh api "repos/$repo/releases/latest" --jq .tag_name 2>/dev/null || true)
-          latest=$(node apps/flow-editor/scripts/release-manifest.ts latest "$TAG" "$current")
-          echo "the latest release is ${current:-none}; $TAG is Latest: $latest"
-          gh release edit "$TAG" --repo "$repo" --draft=false --latest="$latest"
+          node apps/flow-editor/scripts/release-publish.ts assets "$TAG" notes.md "$EXPECTED_SHA"
