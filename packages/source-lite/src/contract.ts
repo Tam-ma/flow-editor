@@ -1,4 +1,9 @@
-import type { ActionCatalog, CatalogAction, Floor } from "@flow-editor/core";
+import {
+  type ActionCatalog,
+  type CatalogAction,
+  type Floor,
+  featureWords,
+} from "@flow-editor/core";
 import catalogJson from "../contract/lite-catalog.json" with { type: "json" };
 import schemaJson from "../contract/lite-pack.schema.json" with { type: "json" };
 import { LITE_RELEASE_SCHEMA, type LiteBuild, type LiteRelease } from "./releases.ts";
@@ -257,4 +262,16 @@ export const pinnedCatalog: LiteActionCatalog = liteCatalog(pinnedContract);
 /** The Lite data of a catalog, falling back to the pinned contract's for a plain one. */
 export function liteInfo(catalog: ActionCatalog): LiteActionCatalog["lite"] {
   return (catalog as Partial<LiteActionCatalog>).lite ?? pinnedCatalog.lite;
+}
+
+/**
+ * A feature of Lite's engine table in words, with the catalog's titles for its calls and its kinds
+ * of steps: "the Model turn call", "fan-out steps", "the Changelog field".
+ */
+export function liteFeatureWords(feature: string, catalog: ActionCatalog): string {
+  const info = liteInfo(catalog);
+  const call = feature.startsWith("call:") ? feature.slice(5) : undefined;
+  const title = call === undefined ? undefined : info.calls.find((c) => c.id === call)?.title;
+  if (title) return `the ${title} call`;
+  return featureWords(feature, catalog, (id) => info.stageKinds.find((k) => k.id === id)?.title);
 }

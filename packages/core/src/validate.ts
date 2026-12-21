@@ -6,6 +6,7 @@ import {
   printParseErrorCode,
 } from "jsonc-parser";
 import { TOO_DEEP, tooDeepAt } from "./depth.ts";
+import { fieldTitle } from "./field-words.ts";
 import { checkFloors, checkParams } from "./floors.ts";
 import { checkGraph } from "./graph.ts";
 import { locate, type Position, positionAt } from "./locate.ts";
@@ -78,6 +79,8 @@ export function validateText<Doc>(
             canonical: canonicalSource(adapter.canonical(shipped.doc)),
           },
           ctx.catalog,
+          [],
+          ctx.measuredFrom,
         ),
       );
     }
@@ -123,15 +126,56 @@ export function parseJson(text: string): { value: unknown; issues: Issue[] } {
   return { value, issues: duplicateKeys(body, bom) };
 }
 
+const NOT_JSON = /^(?:Can't read .+: )?(line \d+, column \d+ isn't valid JSON)\.?$/;
+
+/** Why a text is not JSON, by where it goes wrong: "line 2, column 3 isn't valid JSON". */
+function notJsonAt(text: string, issue: Issue): string {
+  const { line, column } = positionAt(text, issue.offset ?? 0);
+  return issue.message.startsWith("not valid JSON")
+    ? `line ${line}, column ${column} isn't valid JSON`
+    : `${issue.message} at line ${line}, column ${column}`;
+}
+
 /** The value of a JSON text. An error says what is wrong and where, and nothing of the text. */
 export function jsonOf(text: string): unknown {
   const { value, issues } = parseJson(text);
   const [first] = issues;
-  if (value === undefined && first) {
-    const { line, column } = positionAt(text, first.offset ?? 0);
-    throw new Error(`${first.message} at line ${line}, column ${column}`);
-  }
+  if (value === undefined && first) throw new Error(notJsonAt(text, first));
   return value;
+}
+
+/** JSON from a file, or why it cannot be read: where it is not JSON, or a key it repeats. */
+export function readJson(text: string): { value: unknown } | { error: string } {
+  const { value, issues } = parseJson(text);
+  const [first] = issues;
+  if (!first) return { value };
+  return { error: value === undefined ? notJsonAt(text, first) : first.message };
+}
+
+/** Where a file is not JSON, from why it cannot be read; undefined when that is not why. */
+export const notJsonWhere = (why: string): string | undefined => NOT_JSON.exec(why)?.[1];
+
+/** A file that cannot be read as JSON, in a sentence; undefined when that is not why. */
+export const cantRead = (file: string, why: string): string | undefined => {
+  const where = notJsonWhere(why);
+  return where ? `Can't read ${file}: ${where}.` : undefined;
+};
+
+/**
+ * A file of a source's folder that cannot be used: an error of every flow, as what was checked is
+ * not what the source checks. `copied` says the editor's own copy stands in for it; a file the
+ * editor has no copy of is only left out.
+ */
+export function contractIssue(file: string, folder: string, why: string, copied = true): Issue {
+  const read = cantRead(file, why);
+  return {
+    code: "contract",
+    severity: "error",
+    message: read
+      ? `${read}${copied ? " The editor's own copy is used." : ""}`
+      : `${file} in the ${folder} folder cannot be used${copied ? ", so the editor's own copy is used" : ""}: ${why}`,
+    pointer: "",
+  };
 }
 
 function duplicateKeys(body: string, shift: number): Issue[] {
@@ -154,7 +198,7 @@ function duplicateKeys(body: string, shift: number): Issue[] {
             issues.push({
               code: "parse",
               severity: "error",
-              message: `key "${key.value}" appears twice in one object: only the last one counts`,
+              message: `${fieldTitle(key.value)} is written twice in one place: only the last one counts`,
               offset: key.offset + shift,
             });
           }
@@ -189,7 +233,7 @@ function engineGate(
       issue: {
         code: "needs-newer-engine",
         severity: "warning",
-        message: `no running engine is known for this source, so requires.engine ${written} is not checked`,
+        message: `nobody can say which engine runs this, so whether it has engine ${written} is not checked`,
         pointer,
       },
     };
@@ -200,7 +244,7 @@ function engineGate(
     issue: {
       code: "needs-newer-engine",
       severity: "error",
-      message: `${graph.id} ${graph.version} needs engine >=${needs}; this engine is ${running}`,
+      message: `${graph.id} ${graph.version} needs engine ${needs} or newer, and it is checked for engine ${running}`,
       pointer,
     },
   };
@@ -213,7 +257,7 @@ function versionRange(graph: FlowGraph): Issue[] {
     {
       code: "version-bump",
       severity: "error",
-      message: `version ${graph.version} has a number above ${U32_MAX}, which the runtime cannot read`,
+      message: `version ${graph.version} has a number above ${U32_MAX}, which is too large to be read`,
       pointer: "/version",
     },
   ];

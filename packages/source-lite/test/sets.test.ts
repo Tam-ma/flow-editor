@@ -86,14 +86,14 @@ describe("checking packs together", () => {
     const [a, b] = validatePacks([{ text: packText["1.1.1"] }, { text: other }], { catalog });
     expect(a).toEqual([]);
     expect(b?.map((i) => [i.code, i.pointer])).toEqual([["version-bump", "/workflows/0/version"]]);
-    expect(b?.[0]?.message).toContain("workflow-version-reused");
+    expect(b?.[0]?.rule).toBe("workflow-version-reused");
     expect(b?.[0]?.line).toBeGreaterThan(1);
   });
 
   it("does not guess that a lone pack is new when nothing says what was published", () => {
     expect(validatePacks([{ text: packText["1.0.0"] }], { catalog })).toEqual([[]]);
     const known = validatePacks([{ text: packText["1.0.0"] }], { catalog }, { base: [] });
-    expect(known[0]?.filter((i) => i.message.startsWith("range-missing"))).toHaveLength(3);
-    expect(known[0]?.filter((i) => i.message.startsWith("changelog-missing"))).toHaveLength(5);
+    expect(known[0]?.filter((i) => i.rule === "range-missing")).toHaveLength(3);
+    expect(known[0]?.filter((i) => i.rule === "changelog-missing")).toHaveLength(5);
   });
 });

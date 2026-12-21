@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { nameWords, tipOf } from "../components/controls.tsx";
 import { plural } from "../versions/words.ts";
 import { type ActionEntry, missingWords, NO_STEP } from "./entries.ts";
 import type { Usage, UsedIn } from "./usage.ts";
@@ -86,7 +87,7 @@ export function ActionPage(props: {
               {e.inputs.map((i) => (
                 <li key={i.name}>
                   <div className="ap-line">
-                    <span className="mono ap-name">{i.name}</span>
+                    <Name name={i.name} label={i.label} />
                     <span className="ap-takes">
                       {i.required === undefined ? "" : i.required ? "needed, " : "optional, "}
                       {i.takes}
@@ -112,7 +113,7 @@ export function ActionPage(props: {
             {e.limits.map((l) => (
               <li key={l.name}>
                 <div className="ap-line">
-                  <span className="mono ap-name">{l.name}</span>
+                  <Name name={l.name} />
                   <span className="ap-takes">{l.text}</span>
                 </div>
               </li>
@@ -180,11 +181,23 @@ export function ActionPage(props: {
             </Fact>
           ))}
         </dl>
-        <h4>As the catalog has it</h4>
+        <h4>As the list of actions has it</h4>
         {/* biome-ignore lint/a11y/noNoninteractiveTabindex: so that the keys can scroll it */}
         <pre tabIndex={0}>{JSON.stringify(e.raw, null, 2)}</pre>
       </details>
     </div>
+  );
+}
+
+/** A name in words, with the one a flow uses in a tooltip on it. */
+function Name(props: { name: string; label?: string | undefined }) {
+  const words = props.label ?? nameWords(props.name);
+  return (
+    <span className="ap-named">
+      <span className="ap-name" title={tipOf(props.name, words)}>
+        {words}
+      </span>
+    </span>
   );
 }
 
@@ -212,7 +225,7 @@ function Named(props: { list: { name: string; beside?: string; meaning?: string 
       {props.list.map((x) => (
         <li key={x.name}>
           <div className="ap-line">
-            <span className="mono ap-name">{x.name}</span>
+            <Name name={x.name} />
             {x.beside ? <span className="ap-takes">{x.beside}</span> : null}
           </div>
           {x.meaning ? <div className="ap-about">{x.meaning}</div> : null}

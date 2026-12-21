@@ -88,7 +88,7 @@ export async function requestOf(
   );
   if (!reference) {
     throw new Error(
-      `The review needs ${source.displayName}'s schema and catalog, and neither this computer's checkout nor the editor has them. Choose a ${source.displayName} checkout that has them.`,
+      `The review needs ${source.displayName}'s schema and catalog, and neither the ${source.displayName} folder on this computer nor the editor has them. Choose a ${source.displayName} folder that has them.`,
     );
   }
   return {

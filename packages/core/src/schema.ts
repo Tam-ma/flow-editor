@@ -598,21 +598,21 @@ function messages(keyword: string, schema: Json, value: unknown): string[] {
     case "multipleOf":
       return [`must be multiple of ${s}`];
     case "minLength":
-      return [`must NOT have fewer than ${s} characters`];
+      return [`must have at least ${s} characters`];
     case "maxLength":
-      return [`must NOT have more than ${s} characters`];
+      return [`must have at most ${s} characters`];
     case "minItems":
-      return [`must NOT have fewer than ${s} items`];
+      return [`must have at least ${s} items`];
     case "maxItems":
-      return [`must NOT have more than ${s} items`];
+      return [`must have at most ${s} items`];
     case "minProperties":
-      return [`must NOT have fewer than ${s} properties`];
+      return [`must have at least ${s} fields`];
     case "maxProperties":
-      return [`must NOT have more than ${s} properties`];
+      return [`must have at most ${s} fields`];
     case "pattern":
-      return [`must match pattern "${s}"`];
+      return [`does not have the form ${s}`];
     case "format":
-      return [`must match format "${s}"`];
+      return [`must be a valid ${s}`];
     case "uniqueItems":
       return duplicates(value as unknown[], schema.items);
     case "contains":
@@ -622,13 +622,13 @@ function messages(keyword: string, schema: Json, value: unknown): string[] {
       return [`must contain at least ${schema.minContains ?? 1}${max} valid item(s)`];
     }
     case "propertyNames":
-      return ["property name must be valid"];
+      return ["has a field whose name is not allowed"];
     case "not":
-      return ["must NOT be valid"];
+      return ["has a shape that is ruled out here"];
     case "anyOf":
-      return ["must match a schema in anyOf"];
+      return ["has none of the shapes allowed here"];
     case "oneOf":
-      return ["must match exactly one schema in oneOf"];
+      return ["has none of the shapes allowed here, or more than one"];
     default:
       return [`does not match ${keyword}`];
   }
@@ -723,27 +723,27 @@ function findings(c: Compiled, value: unknown, units: OutputUnit[], holes: strin
           say(`unknown field "${path.at(-1)}"`);
           return;
         case "unevaluatedProperties":
-          say("must NOT have unevaluated properties");
+          say("has a field that is not known here");
           return;
         case "items":
         case "additionalItems": {
           const { node } = holder(c, before.keywordLocation);
           const tuple = before.keyword === "items" ? node.prefixItems : node.items;
           if (!Array.isArray(tuple)) break;
-          say(`must NOT have more than ${tuple.length} items`);
+          say(`must have at most ${tuple.length} items`);
           return;
         }
         case "unevaluatedItems":
           // One unit per item: the first is where the items that were looked at end.
           if (ended.has(before.instanceLocation)) return;
           ended.add(before.instanceLocation);
-          say(`must NOT have more than ${path.at(-1)} items`);
+          say(`must have at most ${path.at(-1)} items`);
           return;
         case "propertyNames":
-          say("boolean schema is false");
+          say("is not allowed here");
           return;
       }
-      say("boolean schema is false", path);
+      say("is not allowed here", path);
       return;
     }
     if (CONTAINERS.has(u.keyword)) return;
@@ -753,7 +753,7 @@ function findings(c: Compiled, value: unknown, units: OutputUnit[], holes: strin
       out.push({
         keyword: "if",
         path: at,
-        message: `must match "${u.error.includes('"then"') ? "then" : "else"}" schema`,
+        message: "does not go with the other fields here",
       });
       return;
     }
@@ -815,7 +815,7 @@ export function checkSchema(
 ): Issue[] {
   const c = compiled(schema);
   if (c.problems.length) {
-    const message = `could not check this schema: ${listed(c.problems)}`;
+    const message = `could not be checked, as the rules for it are wrong: ${listed(c.problems)}`;
     return [{ code, severity: "error", message, pointer: base }];
   }
   let all: Finding[];
@@ -825,10 +825,10 @@ export function checkSchema(
     const holes = unknown.map((p) => p.split("/").slice(1).map(decodeToken));
     all = findings(c, value, result.errors, holes);
     if (!all.length && !holes.length)
-      all = [{ keyword: "", path: [], message: "does not match the schema" }];
+      all = [{ keyword: "", path: [], message: "does not have the shape it must have" }];
   } catch (e) {
     const why = e instanceof Error ? e.message : String(e);
-    const message = `could not be checked against its schema: ${why}`;
+    const message = `could not be checked: ${why}`;
     return [{ code, severity: "error", message, pointer: base }];
   }
   const specific = all.filter((f) => !WRAPPERS.has(f.keyword));
@@ -836,7 +836,8 @@ export function checkSchema(
   const issues: Issue[] = [];
   for (const f of specific.length ? specific : all) {
     const pointer = base + f.path.map((t) => `/${encodeToken(t)}`).join("");
-    const key = `${pointer}\u0000${f.message}`;
+    // Alike in words is not the same problem: each rule says its own.
+    const key = `${pointer}\u0000${f.keyword}\u0000${f.message}`;
     if (seen.has(key)) continue;
     seen.add(key);
     issues.push({ code, severity: "error", message: f.message, pointer });

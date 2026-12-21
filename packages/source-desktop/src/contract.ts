@@ -2,6 +2,7 @@ import {
   type ActionCatalog,
   type ContractFile,
   floorOf,
+  type OwnCopy,
   readCatalog,
   readSchema,
 } from "@flow-editor/core";
@@ -71,32 +72,21 @@ export interface DesktopContractFiles {
   /** What of a flow may be used here. */
   offers: Offers;
   catalog: ActionCatalog;
-  /** Which bundled copies stand in for files the checkout does not have. */
-  stubNote?: string;
+  /** The editor's own copies in use, as the folder does not have the file or cannot use it. */
+  ownCopies: OwnCopy[];
   errors: ContractError[];
 }
 
-/** Where each bundled copy comes from, for the note that names it. */
-const BUNDLED: Record<keyof typeof DESKTOP_CONTRACT_FILES, string> = {
-  schemaV1: "using a copy of #947's",
-  schemaV2: "using a stub until #962",
-  catalog: "using a stub until #962",
+/** What each file holds, and the format of flow it matters to. */
+const HOLDS: Record<keyof typeof DESKTOP_CONTRACT_FILES, Omit<OwnCopy, "file">> = {
+  schemaV1: { what: "the rules for flows of format 1", format: 1 },
+  schemaV2: { what: "the rules for flows of format 2", format: 2 },
+  catalog: { what: "the list of actions a flow can use" },
 };
-
-/** Names the files a checkout does not have, each with what the editor uses in its place. */
-function noteFor(missing: (keyof typeof DESKTOP_CONTRACT_FILES)[]): string {
-  const byUse = new Map<string, string[]>();
-  for (const part of missing) {
-    const use = BUNDLED[part];
-    byUse.set(use, [...(byUse.get(use) ?? []), DESKTOP_CONTRACT_FILES[part]]);
-  }
-  const parts = [...byUse].map(([use, names]) => `${names.join(" and ")} (${use})`);
-  return `Not in this checkout: ${parts.join(", ")}.`;
-}
 
 /**
  * The contract of a checkout, from its files as the host read them. A file it does not have is
- * replaced by the bundled copy and named in the note. A file it has but that cannot be used is
+ * replaced by the bundled copy and named among its own copies. A file it has but that cannot be used is
  * an error, with the bundled copy only keeping the views working.
  */
 export function readContractFiles(files: readonly ContractFile[]): DesktopContractFiles {
@@ -151,6 +141,12 @@ export function readContractFiles(files: readonly ContractFile[]): DesktopContra
     offers,
     catalog,
     errors,
-    ...(missing.length ? { stubNote: noteFor(missing) } : {}),
+    ownCopies: (Object.keys(DESKTOP_CONTRACT_FILES) as (keyof typeof DESKTOP_CONTRACT_FILES)[])
+      .filter((part) => missing.includes(part) || !usable(part))
+      .map((part) => ({
+        file: DESKTOP_CONTRACT_FILES[part],
+        ...HOLDS[part],
+        ...(missing.includes(part) ? { missing: true as const } : { unusable: true as const }),
+      })),
   };
 }

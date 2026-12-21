@@ -17,6 +17,7 @@ import {
   setTitle,
   start,
 } from "./flows-app.tsx";
+import { clickSetting } from "./in-settings.ts";
 
 beforeAll(fillJsdom);
 afterEach(cleanup);
@@ -95,7 +96,7 @@ it("asks before a field still being typed in is dropped with the checkout", asyn
   await open("sample.common");
   const go = hold(host, "checkCheckout");
   host.next.folder = ROOT;
-  click("change-flows");
+  clickSetting("change-flows");
   await act(async () => {});
   type(box(), "mine");
   await go();

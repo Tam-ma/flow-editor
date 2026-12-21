@@ -1,8 +1,10 @@
 import {
+  boundText,
   type CatalogAction,
   controlOf,
   type Floor,
   type FlowGraph,
+  fieldTitle,
   floorOf,
   inputFields,
   jsonTextControl,
@@ -58,20 +60,15 @@ export function floorText(f: Floor, time?: StoredUnit): string {
   return parts.join(" and ");
 }
 
-/** Why a value loosens a floor, or null when it keeps to it. A time's is said in words. */
+/**
+ * Why a value is outside its limit, or null when it keeps to it: in the words and units of the
+ * problem the checks find for it.
+ */
 export function loosens(f: Floor, value: unknown, time?: StoredUnit): string | null {
   if (value === undefined) return null;
-  if (value === 0 && f.zero === "unbounded") return null;
-  if (typeof value === "number" && f.unset && value < f.unset.below) return null;
-  if (typeof value !== "number") return "a code floor applies: this must be a number";
-  const say = (n: number) => (time ? timeText(n, time) : fmt(n));
-  if (f.max !== undefined && value > f.max) {
-    return `${say(value)} loosens the code floor: the ceiling is ${say(f.max)}`;
-  }
-  if (f.min !== undefined && value < f.min) {
-    return `${say(value)} loosens the code floor: the floor is ${say(f.min)}`;
-  }
-  return null;
+  if (typeof value !== "number") return "This must be a number, as it is limited.";
+  const limit = boundText(f, value, time);
+  return limit ? `${limit}.` : null;
 }
 
 /**
@@ -95,7 +92,7 @@ export function FloorNote(props: { name: string; floor: Floor | undefined; time?
     <span
       className="ceiling"
       data-testid={`ceiling-${props.name}`}
-      title={props.floor.note ?? "code floor"}
+      title={props.floor.note ?? "The limit the app keeps"}
     >
       {text}
     </span>
@@ -123,16 +120,17 @@ const defaultText = (fallback: unknown, time?: TimeControl) =>
 /** Whether a plain control says itself that it is not set, and what it then has. */
 const saysUnset = (schema: Schema) => Array.isArray(schema.enum) || schema.type !== "array";
 
-/** What is said under an input: what is wrong or special first, then its own words. */
-function hintOf(name: string, schema: Schema, first?: ReactNode): ReactNode {
+/**
+ * What is said under an input: what is wrong or special first, then its own words. The name the
+ * file gives it is in a tooltip on its title, which is in words.
+ */
+function hintOf(schema: Schema, first?: ReactNode): ReactNode {
   const about = typeof schema.description === "string" ? schema.description : undefined;
-  const titled = typeof schema.title === "string";
-  if (!first && !about && !titled) return undefined;
+  if (!first && !(about && about !== schema.title)) return undefined;
   return (
     <>
       {first ? <div>{first}</div> : null}
       {about && about !== schema.title ? <div>{about}</div> : null}
-      {titled ? <div className="mono">{name}</div> : null}
     </>
   );
 }
@@ -388,7 +386,7 @@ export function ParamsForm(props: {
         const schema = properties[name] ?? {};
         const floor = floorOf(props.action, name);
         const time = timeOf(name, schema, floor);
-        const titled = typeof schema.title === "string" ? schema.title : name;
+        const titled = typeof schema.title === "string" ? schema.title : fieldTitle(name);
         // A time's unit is beside its value, so its name says nothing of it.
         const label = time ? timeTitle(titled) : titled;
         if (isRef(raw)) {
@@ -399,7 +397,8 @@ export function ParamsForm(props: {
               key={name}
               id={id}
               label={label}
-              hint={hintOf(name, schema)}
+              name={name}
+              hint={hintOf(schema)}
               invalid={!p}
               error={floor ? loosens(floor, resolved, time?.unit) : undefined}
               errorTestId={`loosened-${name}`}
@@ -435,6 +434,7 @@ export function ParamsForm(props: {
               key={name}
               id={id}
               label={label}
+              name={name}
               error={issue?.message}
               aside={
                 <button
@@ -446,7 +446,7 @@ export function ParamsForm(props: {
                   Write it out
                 </button>
               }
-              hint={hintOf(name, schema)}
+              hint={hintOf(schema)}
             >
               <select
                 id={id}
@@ -481,7 +481,7 @@ export function ParamsForm(props: {
             <button
               type="button"
               className="link"
-              aria-label={`remove ${name}`}
+              aria-label={`remove ${label}`}
               onClick={() => props.onChange(name, undefined)}
             >
               Remove
@@ -504,7 +504,6 @@ export function ParamsForm(props: {
         );
         const fallback = obj(schema)?.default;
         const hint = hintOf(
-          name,
           schema,
           raw === undefined && required.has(name) ? (
             <span className="warn-text">required: not set</span>
@@ -529,6 +528,7 @@ export function ParamsForm(props: {
               key={name}
               id={id}
               label={label}
+              name={name}
               control={control}
               value={raw}
               written={written}
@@ -546,6 +546,7 @@ export function ParamsForm(props: {
             key={name}
             id={id}
             label={label}
+            name={name}
             aside={aside}
             hint={hint}
             error={why}
@@ -568,19 +569,19 @@ export function ParamsForm(props: {
       {extra.map((name) => (
         <div key={name} className="field invalid">
           <div className="field-head">
-            <span className="mono">{name}</span>
+            <span title={name}>{fieldTitle(name)}</span>
             <button
               type="button"
               className="link"
               onClick={() => props.onChange(name, undefined)}
-              aria-label={`remove ${name}`}
+              aria-label={`remove ${fieldTitle(name)}`}
             >
               Remove
             </button>
           </div>
           <JsonInput
             id={`${base}-x-${name}`}
-            label={name}
+            label={fieldTitle(name)}
             value={props.params[name]}
             onChange={(v) => props.onChange(name, v)}
           />

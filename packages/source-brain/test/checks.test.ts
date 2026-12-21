@@ -374,13 +374,16 @@ describe("inputs against the catalog", () => {
       "error bad-params /root/activities/0/maxStep",
       "error bad-params /root/activities/1/tasksJson",
     ]);
+    expect(found[0]?.message).toBe("step Begin has no input or output Max step");
+    expect(found[1]?.message).not.toMatch(/Sample\./);
   });
 
   it("refuses an output given where an input belongs", () => {
     const found = errors((d) => {
       step(d, "Begin").maxSteps = { typeName: "Int32", memoryReference: { id: "stateVariable" } };
     });
-    expect(found[0]?.message).toMatch(/is an input/);
+    expect(found[0]?.message).toMatch(/ of step Begin is an input/);
+    expect(found[0]?.message).not.toMatch(/maxSteps|Sample\./);
   });
 
   it.each([
@@ -412,6 +415,9 @@ describe("inputs against the catalog", () => {
       step(d, "Begin").maxSteps = literal("Double", 3);
     });
     expect(brief(found)).toEqual(["error bad-params /root/activities/0/maxSteps/typeName"]);
+    // In the words of the field's type list, of the step as the flow names it.
+    expect(found[0]?.message).toMatch(/ of step Begin is a whole number, not a number$/);
+    expect(found[0]?.message).not.toMatch(/maxSteps|Int32|Double|Sample\./);
   });
 
   it("refuses a variable the flow does not declare", () => {
@@ -447,13 +453,21 @@ describe("safety bounds", () => {
   });
 
   it.each([
-    ["maxSteps", 101, /ceiling of 100/],
-    ["maxSteps", 0, /floor of 1/],
-    ["maxSteps", "500", /ceiling of 100/],
-    ["maxRounds", 11, /ceiling of 10/],
-    ["maxProbes", 6, /ceiling of 5/],
-    ["waitSeconds", 30, /floor of 60.*0 or less means no timeout/],
-    ["retriesJson", '{"compile":6}', /compile.*ceiling of 5/],
+    [
+      "maxSteps",
+      101,
+      /^Step Begin: Steps before the run halts is 101\. The most the app allows is 100\.$/,
+    ],
+    ["maxSteps", 0, /is 0\. The least the app allows is 1\.$/],
+    ["maxSteps", "500", /allows is 100\.$/],
+    ["maxRounds", 11, /^Step Begin: Max rounds is 11\. The most the app allows is 10/],
+    ["maxProbes", 6, /allows is 5/],
+    [
+      "waitSeconds",
+      30,
+      /^Step Begin: Wait is 30 seconds\. The least the app allows is 1 minute \(0 or less means no timeout\)\.$/,
+    ],
+    ["retriesJson", '{"compile":6}', /^Step Begin: Retries for compile is 6\. .*allows is 5/],
   ])("refuses to loosen %s = %j", (name, value, why) => {
     const found = set(name, value);
     expect(brief(found)).toEqual([
@@ -555,7 +569,9 @@ describe("safety bounds", () => {
     };
     const found = after(from);
     expect(brief(found)).toEqual(["error loosened-floor /root/activities/0/maxSteps/expression"]);
-    expect(found[0]?.message).toMatch(/Begin's maxSteps.*1 to 100.*variable/);
+    expect(found[0]?.message).toMatch(
+      /^Step Begin: Steps before the run halts.*1 to 100.*variable/,
+    );
     const text = after((d) => {
       step(d, "Begin").retriesJson = {
         typeName: "String",
@@ -594,7 +610,7 @@ describe("an input that comes from a variable", () => {
     const found = after(dry("perhaps"));
     expect(brief(found)).toEqual([`error bad-params ${variable}`]);
     expect(found[0]?.nodeId).toBe("Begin");
-    expect(found[0]?.message).toMatch(/Begin's dryRun.*dry/);
+    expect(found[0]?.message).toMatch(/^Dry run of step Begin.*dry/);
   });
 
   it("finds a first value Elsa reads as 0", () => {

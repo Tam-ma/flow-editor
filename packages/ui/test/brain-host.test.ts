@@ -57,7 +57,7 @@ describe("Brain's flows and tooling", () => {
   it("are checked against the bundled contract without one", async () => {
     const c = brain.contract!([]);
     expect(c.catalog.origin).toBe("stub");
-    expect(c.stubNote).toContain("bundled copies");
+    expect(c.ownCopies?.map((o) => o.file)).toEqual(brain.contractFiles);
   });
 
   it("say their id, version and name", () => {

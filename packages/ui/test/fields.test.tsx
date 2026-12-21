@@ -307,12 +307,12 @@ describe("the fields of a Desktop flow", () => {
     const asked = vi.fn(async () => takes);
     const { now } = show(desktop, "listing", undefined, asked);
     const at = group("Parameters");
-    const depth = await within(at).findByLabelText("depth");
+    const depth = await within(at).findByLabelText("Depth");
     expect(asked).toHaveBeenCalledWith("sample.repos.list", "^1");
     expect(at.textContent).toContain("How deep to look.");
     fireEvent.change(depth, { target: { value: "4" } });
     pick("Say nothing", "yes", at);
-    press("+ Add item", group("names", at));
+    press("+ Add item", group("Names", at));
     expect(call(now()).params).toEqual({ depth: 4, quiet: true, names: [""] });
   });
 
@@ -320,9 +320,9 @@ describe("the fields of a Desktop flow", () => {
     const change = edited((d) => (call(d).params = { old: [1] }));
     const { now } = show(desktop, "listing", change, async () => takes);
     const at = group("Parameters");
-    await within(at).findByLabelText("depth");
+    await within(at).findByLabelText("Depth");
     expect(at.textContent).toContain("not an input of sample.repos.list");
-    press("remove old", at);
+    press("remove Old", at);
     expect(call(now()).params).toEqual({});
   });
 
@@ -343,11 +343,11 @@ describe("the fields of a Desktop flow", () => {
     set("new parameter", "since", at);
     press("Add", at);
     expect(call(now()).params).toEqual({ since: "" });
-    const since = group("since", at);
-    set("what since is", "number", since);
-    set("since", "7", since);
+    const since = group("Since", at);
+    set("what Since is", "number", since);
+    set("Since", "7", since);
     expect(call(now()).params).toEqual({ since: 7 });
-    press("remove since", at);
+    press("remove Since", at);
     expect(call(now()).params).toEqual({});
   });
 
@@ -490,7 +490,7 @@ describe("the fields of a Brain flow", () => {
     const { now } = show(brainFlow, "WriteDocs");
     const at = () => field("Task").closest<HTMLElement>(".field")!;
     expect(at().textContent).toContain("The text is not JSON.");
-    expect(at().textContent).toContain("The catalog does not say what this JSON holds");
+    expect(at().textContent).toContain("Nothing says what this JSON holds");
     set("Task", '{"a": 1}');
     expect(at().textContent).not.toContain("The text is not JSON.");
     expect(activity(now(), "WriteDocs").taskJson.expression.value).toBe('{"a": 1}');
@@ -593,7 +593,7 @@ describe("a value alone", () => {
       },
       { type: "a", both: "1", only: "2", odd: [3] },
     );
-    expect(JSON.parse(field("odd").value)).toEqual([3]);
+    expect(JSON.parse(field("Odd").value)).toEqual([3]);
     set("Kind", "b");
     expect(last()).toEqual({ type: "b", new: "", both: "1", odd: [3] });
   });
@@ -662,7 +662,8 @@ describe("a time", () => {
     ]);
     const run = field("Run time limit", at).closest(".field")!;
     expect(run.textContent).toContain("1 minute to 2 days");
-    expect(run.textContent).toContain("run_ttl_ms");
+    expect(run.textContent).not.toContain("run_ttl_ms");
+    expect(run.querySelector("label")?.getAttribute("title")).toBe("run_ttl_ms");
     expect(run.textContent).toContain("0 means no limit");
     expect(field("Step time limit", at).closest(".field")!.textContent).toContain(
       "10 seconds to 2 days",
@@ -750,9 +751,9 @@ describe("a time", () => {
     expect(limit(now()).run_ttl_ms).toBe(259_200_000);
     const box = field("Run time limit", at);
     expect(screen.getByTestId("loosened-run_ttl_ms").textContent).toBe(
-      "3 days loosens the code floor: the ceiling is 2 days",
+      "The most the app allows is 2 days.",
     );
-    expect(said(box)).toContain("the ceiling is 2 days");
+    expect(said(box)).toContain("The most the app allows is 2 days.");
     set("Run time limit", "0", at);
     expect(limit(now()).run_ttl_ms).toBe(0);
     expect(screen.queryByTestId("loosened-run_ttl_ms")).toBeNull();
@@ -853,11 +854,11 @@ describe("what is wrong with a field", () => {
       "scan",
       edited((d) => (d.stages[0].params.max_depth = 2)),
     );
-    set("max_depth", "9");
-    const box = field("max_depth");
+    set("Max depth", "9");
+    const box = field("Max depth");
     const wrong = screen.getByTestId("loosened-max_depth");
     expect(after(box, wrong)).toBe(true);
-    expect(said(box)).toContain("ceiling is 6");
+    expect(said(box)).toContain("The most the app allows is 6.");
   });
 });
 
@@ -1066,9 +1067,9 @@ describe("what a step gives the flow it calls", () => {
   it("says what is not given, and the default it then has", async () => {
     show(desktop, "listing", undefined, async () => takes);
     const at = group("Parameters");
-    await within(at).findByLabelText("dry_run");
-    expect(picked("dry_run", at)).toBe("not set (uses default: yes)");
-    expect(field("folder", at).placeholder).toBe("not set");
+    await within(at).findByLabelText("Dry run");
+    expect(picked("Dry run", at)).toBe("not set (uses default: yes)");
+    expect(field("Folder", at).placeholder).toBe("not set");
   });
 
   it("says it once: in the control when it can, else under it", async () => {
@@ -1077,34 +1078,34 @@ describe("what a step gives the flow it calls", () => {
       tags: { type: "array", items: { type: "string" }, default: ["a"] },
     }));
     const at = group("Parameters");
-    await within(at).findByLabelText("dry_run");
+    await within(at).findByLabelText("Dry run");
     const said = (name: string) => field(name, at).closest(".field")!.textContent ?? "";
-    expect(said("dry_run").split("uses default").length).toBe(2);
-    expect(said("folder")).not.toContain("not set");
-    expect(said("tags")).toContain('not set (uses default: ["a"])');
+    expect(said("Dry run").split("uses default").length).toBe(2);
+    expect(said("Folder")).not.toContain("not set");
+    expect(said("Tags")).toContain('not set (uses default: ["a"])');
   });
 
   it("gives a yes or a no, and takes it away again on its own", async () => {
     const { now } = show(desktop, "listing", undefined, async () => takes);
     const at = group("Parameters");
-    await within(at).findByLabelText("dry_run");
-    pick("dry_run", "no", at);
+    await within(at).findByLabelText("Dry run");
+    pick("Dry run", "no", at);
     expect(call(now()).params).toEqual({ dry_run: false });
-    pick("dry_run", "yes", at);
+    pick("Dry run", "yes", at);
     expect(call(now()).params).toEqual({ dry_run: true });
-    press("remove dry_run", at);
+    press("remove Dry run", at);
     expect(call(now()).params ?? {}).toEqual({});
   });
 
   it("gives an empty text, which only Remove takes away", async () => {
     const { now } = show(desktop, "listing", undefined, async () => takes);
     const at = group("Parameters");
-    await within(at).findByLabelText("folder");
-    set("folder", "x", at);
-    set("folder", "", at);
-    fireEvent.blur(field("folder", at));
+    await within(at).findByLabelText("Folder");
+    set("Folder", "x", at);
+    set("Folder", "", at);
+    fireEvent.blur(field("Folder", at));
     expect(call(now()).params).toEqual({ folder: "" });
-    press("remove folder", at);
+    press("remove Folder", at);
     expect(call(now()).params ?? {}).toEqual({});
   });
 });
@@ -1175,7 +1176,7 @@ describe("what the review found again", () => {
     const { now, was } = show(brainFlow, "RunTask", dotted);
     expect(was).not.toBe(brainFlow.text);
     const before = activity(JSON.parse(was), "RunTask");
-    press("remove question.extra", group("Outputs"));
+    press("remove Question extra", group("Outputs"));
     const after = activity(now(), "RunTask");
     expect(after).not.toHaveProperty(["question.extra"]);
     expect(after.resultJson).toEqual(before.resultJson);
@@ -1216,9 +1217,9 @@ describe("what the review found again", () => {
     });
     show(desktop, "listing", given, async () => takes);
     const at = group("Parameters");
-    await within(at).findByLabelText("folder");
-    expect(field("folder", at).placeholder).not.toContain("backup");
-    expect(field("folder", at).closest(".field")!.textContent).not.toContain("backup");
+    await within(at).findByLabelText("Folder");
+    expect(field("Folder", at).placeholder).not.toContain("backup");
+    expect(field("Folder", at).closest(".field")!.textContent).not.toContain("backup");
     expect(field("Wait", at).placeholder).toBe("not set (uses default: 1 minute)");
   });
 
@@ -1240,7 +1241,7 @@ describe("what the review found again", () => {
     set("Step time limit", "3", at);
     const step = field("Step time limit", at);
     expect(step.getAttribute("aria-invalid")).toBe("true");
-    expect(said(step)).toContain("longer than the run time limit (2 hours)");
+    expect(said(step)).toContain("The most it can be is the run time limit, 2 hours");
   });
 
   it("sends the focus to Add after Remove all, which is a step of its own to undo", () => {
@@ -1253,5 +1254,43 @@ describe("what the review found again", () => {
     expect(document.activeElement).toBe(within(at()).getByRole("button", { name: "+ Add call" }));
     act(() => store.undo());
     expect(card(now()).exact_calls).toEqual([]);
+  });
+});
+
+describe("the names a flow's file gives its fields", () => {
+  /** The words on the page that are not the JSON, nor said only when pointed at. */
+  const shown = () => {
+    const copy = document.body.cloneNode(true) as HTMLElement;
+    for (const e of copy.querySelectorAll("pre, textarea, .cm-editor")) e.remove();
+    return copy.textContent ?? "";
+  };
+  /** The file's name of each titled field, from the tooltip on its title. */
+  const tooltips = () =>
+    [...document.querySelectorAll("label[title], legend[title]")].map((e) => [
+      e.textContent,
+      e.getAttribute("title"),
+    ]);
+  const cases: [string, Made, string, string[]][] = [
+    ["Desktop", desktop, "scan", ["max_depth", "max_entries", "skip_case", "deadline_ms"]],
+    ["Lite", { ...lite, adapter: liteAdapter(0, pinnedCatalog) }, "fold", ["max_turns"]],
+    ["Brain", brainFlow, "Begin", ["maxProbes", "retriesJson"]],
+    ["Brain outputs", brainFlow, "Record", ["resultJson", "stateJson", "nextStateJson"]],
+  ];
+  it.each(cases)("are under the titles, in a tooltip only: %s", (_, made, step, names) => {
+    show(made, step);
+    const tips = tooltips();
+    for (const name of names) {
+      expect(shown()).not.toContain(name);
+      expect(tips.map(([, t]) => t)).toContain(name);
+    }
+    // A title is in words, never the name it stands for.
+    for (const [words, name] of tips) expect(words).not.toBe(name);
+    expect(document.querySelector(".raw-name")).toBeNull();
+  });
+
+  it("and a flow's limits the same", () => {
+    show(desktop, null);
+    expect(shown()).not.toContain("max_steps");
+    expect(tooltips()).toContainEqual(["Max steps", "max_steps"]);
   });
 });

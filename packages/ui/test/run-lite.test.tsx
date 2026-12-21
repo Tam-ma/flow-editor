@@ -168,7 +168,7 @@ describe("running a Lite flow", () => {
     expect((await screen.findByTestId("forget-runner")).textContent).toBe("Use the editor's own");
     cleanup();
     await open({ state: "missing", why, picked, instead: "checkout" });
-    expect((await screen.findByTestId("forget-runner")).textContent).toBe("Use the checkout's");
+    expect((await screen.findByTestId("forget-runner")).textContent).toBe("Use the folder's");
   });
 
   it("runs the playbook, pauses, steps and aborts, as its runner wrote it", async () => {

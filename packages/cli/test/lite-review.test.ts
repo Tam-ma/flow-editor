@@ -43,7 +43,7 @@ describe("what was published", () => {
       ["--base", "HEAD"],
     ]) {
       const r = cli([...LITE, ...against, file], root);
-      expect(r.out, against[0]).toContain("mutated: ");
+      expect(r.out, against[0]).toContain("(mutated)");
       expect(r.code, against[0]).toBe(1);
     }
   });
@@ -58,8 +58,8 @@ describe("what was published", () => {
     });
     const r = cli([...LITE, "--base", "HEAD", join(root, at)], root);
     expect(r.code).toBe(1);
-    expect(count(r.out, "range-missing: ")).toBe(3);
-    expect(count(r.out, "changelog-missing: ")).toBe(5);
+    expect(count(r.out, "(range-missing)")).toBe(3);
+    expect(count(r.out, "(changelog-missing)")).toBe(5);
   });
 
   it("refuses a new version below a published one, even when only the new file is given", () => {
@@ -71,7 +71,7 @@ describe("what was published", () => {
     });
     for (const given of [join(packs, "pack-1.0.5.json"), packs]) {
       const r = cli([...LITE, "--base", "HEAD", given], root);
-      expect(r.out).toContain("older-than-published: 1.0.5 is not newer than the published 1.1.1");
+      expect(r.out).toContain("version 1.0.5 is not newer than the published 1.1.1");
       expect(r.code).toBe(1);
     }
   });
@@ -87,7 +87,7 @@ describe("what was published", () => {
       }),
     });
     const r = cli([...LITE, "--base", "HEAD", join(root, at)], root);
-    expect(r.out).toContain("workflow-version-reused: ");
+    expect(r.out).toContain("(workflow-version-reused)");
   });
 
   it("sees two files with one version, and two contents for one workflow version", () => {
@@ -97,7 +97,7 @@ describe("what was published", () => {
       "b/pack-1.1.1.json": read("pack-1.1.1.json"),
     });
     const twice = cli([...LITE, "."], dir);
-    expect(twice.out).toMatch(/b.pack-1\.1\.1\.json:3:\d+: error \[version-bump\] duplicate: /);
+    expect(twice.out).toMatch(/b.pack-1\.1\.1\.json:3:\d+: error \[version-bump\] .*\(duplicate\)/);
     expect(twice.code).toBe(1);
     put(dir, {
       "b/pack-1.1.1.json": edit("pack-1.1.1.json", (p) => {
@@ -143,7 +143,7 @@ describe("a --base that cannot be read", () => {
     const r = cli([...LITE, "--base", "HEAD", join(root, "drafts")], root);
     expect(r.err).toBe("");
     // New, so held to the rules for new versions: its second workflow has no changelog.
-    expect(r.out).toContain("changelog-missing: ");
+    expect(r.out).toContain("(changelog-missing)");
   });
 
   it("looks only in the pack's own folder when packs are not kept under packs/", () => {

@@ -254,7 +254,7 @@ fn built(
 fn desktop_program(checkout: &Path, target_dir: Option<OsString>) -> Result<PathBuf, String> {
     built(checkout, target_dir, "tamma").map_err(|why| {
         why.unwrap_or_else(|| {
-            "The checkout's `tamma` is not built. Run `cargo build -p tamma-cli` in it, or choose the program.".into()
+            "The Desktop folder's `tamma` program is not built. Run `cargo build -p tamma-cli` in it, or choose the program.".into()
         })
     })
 }
@@ -886,14 +886,14 @@ impl Runner {
                 None => checkout.clone(),
             };
             let root = root.ok_or_else(|| {
-                let what = "The program is in no tamma-brain checkout, which also has the Lite Worker it runs. Choose that checkout too.";
+                let what = "The program is in no tamma-brain folder, which also has the Lite Worker it runs. Choose that folder too.";
                 Need::of(what.into())
             });
             let place = root.and_then(|root| Ok((lite::worker(&root)?, root)));
             let program = program.and_then(|p| match self.version(Asks::Lite, &p) {
                 Ok(version) => Ok((p, version)),
                 Err(why) => Err(Need::of(format!(
-                    "{why} Update the tamma-brain checkout and build it again."
+                    "{why} Update the tamma-brain folder and build it again."
                 ))),
             });
             // A developer folder runs with the computer's Node.
@@ -1592,7 +1592,7 @@ pub(super) mod tests {
         fs::remove_dir_all(checkout.join("target")).unwrap();
         symlink(&outside, checkout.join("target")).unwrap();
         let e = desktop_program(&checkout, None).unwrap_err();
-        assert!(e.contains("outside the checkout"), "{e}");
+        assert!(e.contains("outside the folder"), "{e}");
         let _ = fs::remove_dir_all(&dir);
     }
 

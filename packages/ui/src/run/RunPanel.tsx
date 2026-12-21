@@ -1,4 +1,11 @@
-import type { ActionCatalog, SourceId } from "@flow-editor/core";
+import {
+  type ActionCatalog,
+  amountText,
+  fieldTitle,
+  outcomeWords,
+  type SourceId,
+  timeIn,
+} from "@flow-editor/core";
 import {
   clientOf,
   differs,
@@ -14,6 +21,8 @@ import {
   type StageRun,
 } from "@flow-editor/runner";
 import { Fragment, type ReactNode, useEffect, useId, useState } from "react";
+import { tipOf } from "../components/controls.tsx";
+import { engineLabel } from "../engines.ts";
 import type { Host } from "../host.ts";
 import type { EditorStore } from "../store.ts";
 import { useEditorState } from "../useStore.ts";
@@ -33,7 +42,7 @@ import { misfit, useRunSession } from "./useRunSession.ts";
 const MODES: Record<RunMode, { name: string; says: string }> = {
   "dry-run": {
     name: "Dry run",
-    says: "Against a project you choose, with every action stubbed: nothing is changed.",
+    says: "Against a project you choose, with no action done for real: nothing is changed.",
   },
   sandbox: {
     name: "Sandbox",
@@ -89,6 +98,18 @@ export const runsAs = (source: SourceId, flow: Pick<OpenFlow, "flowId" | "part">
   clientOf(source).flowId(flow.flowId, flow.part);
 
 /** Runs the flow that is open, and shows the runs of this session. */
+
+/** Where a runner says a step's outcome came from, in words; one not known here as it says. */
+const FROM_WORDS: Record<string, string> = {
+  stub: "stand-in result",
+  recorded: "as recorded",
+  control: "stopped from here",
+  limit: "a limit was reached",
+  scripted: "as set for this run",
+  children: "from the playbooks it started",
+};
+const fromWords = (from: string) => FROM_WORDS[from] ?? from;
+
 export function RunPanel(props: RunPanelProps) {
   const { session, source, flow } = props;
   const s = useRunSession(session);
@@ -212,7 +233,7 @@ function RunnerNote(props: {
         ) : null}
         {status.state === "missing" && status.picked !== undefined ? (
           <button type="button" onClick={() => onPick("checkout")} data-testid="forget-runner">
-            {status.instead === "editor" ? "Use the editor's own" : "Use the checkout's"}
+            {status.instead === "editor" ? "Use the editor's own" : "Use the folder's"}
           </button>
         ) : null}
       </div>
@@ -383,7 +404,7 @@ function RunForm(
                 ? `. ${count(recorded.malformed, "line")} of it cannot be read.`
                 : ""}
               {pinned !== undefined && !flow.versions.includes(pinned)
-                ? ` Version ${pinned} is not in this checkout.`
+                ? ` Version ${pinned} is not in this folder.`
                 : ""}
             </p>
           ) : null}
@@ -436,7 +457,7 @@ function RunForm(
           >
             {props.engines.map((e) => (
               <option key={e.version} value={e.version}>
-                {e.version} · {e.note}
+                {engineLabel(e)}
               </option>
             ))}
           </select>
@@ -719,7 +740,10 @@ function RunView(props: {
         ) : null}
         {state.status === "finished" && state.outcome ? (
           <div className="run-outcome">
-            Ended <span className="mono">{state.outcome}</span>
+            Ended{" "}
+            <span title={tipOf(state.outcome, outcomeWords(state.outcome))}>
+              {outcomeWords(state.outcome)}
+            </span>
           </div>
         ) : null}
         {state.why ? (
@@ -874,8 +898,14 @@ function Steps(props: { state: RunState; flowId: string; store: AnyStore }) {
                   {s.undeclared ? <span className="tag undeclared">not declared</span> : null}
                 </span>
                 <span className={`run-end ${s.status}`}>
-                  {s.outcome ?? sign.says}
-                  {s.from ? <span className="muted small"> · {s.from}</span> : null}
+                  {s.outcome ? (
+                    <span title={tipOf(s.outcome, outcomeWords(s.outcome))}>
+                      {outcomeWords(s.outcome)}
+                    </span>
+                  ) : (
+                    sign.says
+                  )}
+                  {s.from ? <span className="muted small"> · {fromWords(s.from)}</span> : null}
                 </span>
               </button>
               {isOpen ? <StepDetail stage={s} /> : null}
@@ -931,6 +961,50 @@ function Json(props: { value: unknown }) {
   );
 }
 
+const LINE = 120;
+
+/** A value in a line: a text as it is, a time in its unit, and what holds more as its JSON. */
+function lineOf(v: unknown, name?: string): ReactNode {
+  if (typeof v === "string") return v === "" ? <span className="muted">empty</span> : v;
+  if (typeof v === "number") {
+    const unit = name ? timeIn(name) : undefined;
+    return unit ? amountText(v, unit) : String(v);
+  }
+  if (typeof v === "boolean") return String(v);
+  if (v === null || v === undefined) return <span className="muted">nothing</span>;
+  const text = JSON.stringify(v) ?? "";
+  return <code className="mono">{text.length > LINE ? `${text.slice(0, LINE)}…` : text}</code>;
+}
+
+/**
+ * What a step took or gave: each by its title, with the name the file gives it in a tooltip, and
+ * all of it as JSON a click away.
+ */
+function Values(props: { value: unknown; label: string }) {
+  const v = props.value;
+  const o =
+    v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
+  if (!o) return <Json value={v} />;
+  const names = Object.keys(o);
+  if (!names.length) return <p className="muted small">None</p>;
+  return (
+    <>
+      <dl className="run-values">
+        {names.map((name) => (
+          <div key={name}>
+            <dt title={tipOf(name, fieldTitle(name))}>{fieldTitle(name)}</dt>
+            <dd>{lineOf(o[name], name)}</dd>
+          </div>
+        ))}
+      </dl>
+      <details className="run-raw">
+        <summary>{props.label} as JSON</summary>
+        <Json value={o} />
+      </details>
+    </>
+  );
+}
+
 function StepDetail(props: { stage: StageRun }) {
   const { stage: s } = props;
   return (
@@ -947,7 +1021,7 @@ function StepDetail(props: { stage: StageRun }) {
         </p>
       ) : null}
       <h4>Inputs</h4>
-      <Json value={s.inputs} />
+      <Values value={s.inputs} label="Inputs" />
       {s.wait ? (
         <>
           <h4>Asked</h4>
@@ -963,7 +1037,7 @@ function StepDetail(props: { stage: StageRun }) {
       {s.status === "finished" ? (
         <>
           <h4>Outputs</h4>
-          <Json value={s.outputs} />
+          <Values value={s.outputs} label="Outputs" />
         </>
       ) : null}
     </div>
@@ -1214,7 +1288,7 @@ function LogRow(props: { entry: LogEntry }) {
         <li>
           <details>
             <summary>
-              <span className="mono">{e.type}</span>{" "}
+              <code className="mono">{e.type}</code>{" "}
               <span className="muted">{about.join(" · ")}</span>
               {e.known ? null : <span className="tag new">unknown type</span>}
               {e.type === "stub.undeclared" ? (

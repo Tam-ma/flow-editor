@@ -225,7 +225,7 @@ export function readBrainCatalog(text: string): { catalog: BrainCatalogFile } | 
     const newest = Math.max(a.since_engine, ...a.inputs.map((i) => i.since_engine));
     if (newest > catalog.engine_version) {
       wrong.push(
-        `${a.type} needs engine ${newest}, above the catalog's own engine ${catalog.engine_version}`,
+        `${a.type} needs engine ${newest}, above the engine its list of activities is for (${catalog.engine_version})`,
       );
     }
     wrong.push(...floorProblems(floorsOf(a), (p) => `the bound on ${p} of ${a.type}`));

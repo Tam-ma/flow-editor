@@ -769,7 +769,8 @@ fn published_is_unknown_outside_git_and_without_origin_main() {
     let t = TempDir::new();
     let root = flows_checkout(&t, &layout());
     put(&root.join("lite/sample-pack/1.0.0.json"), "old");
-    unknown(&root, "git");
+    // In the editor's own words, whatever git says on this system.
+    unknown(&root, "cannot be read with git");
 
     let t = TempDir::new();
     let root = flows_checkout(&t, &layout());
@@ -777,7 +778,7 @@ fn published_is_unknown_outside_git_and_without_origin_main() {
     git(&root, &["init", "-q"]);
     git(&root, &["add", "-A"]);
     git(&root, &["commit", "-q", "-m", "x"]);
-    unknown(&root, "origin/main");
+    unknown(&root, "git cannot read what is published");
 }
 
 /// The origin/main of some other repository around the folder says nothing about these flows.

@@ -211,6 +211,11 @@ describe("Elsa's number of a file the app saves", () => {
     await waitFor(() => expect(note()).toContain("Not saved"));
     expect(note()).toContain("keeps changing");
     expect(n).toBeLessThan(10);
+    // It is this flow's failure: saving it at last says so in its place.
+    host.writeFlow = write;
+    click("save");
+    await waitFor(() => expect(note()).toContain("Saved sample-build"));
+    expect(document.body.textContent).not.toContain("keeps changing");
   });
 
   it("is put right when the file is saved again in its place", async () => {

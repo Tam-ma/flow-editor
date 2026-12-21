@@ -964,7 +964,7 @@ mod tests {
         fs::create_dir_all(built.parent().unwrap()).unwrap();
         std::os::unix::fs::symlink(&outside, &built).unwrap();
         let need = worker(&co).unwrap_err();
-        assert!(need.what.contains("outside the checkout"), "{}", need.what);
+        assert!(need.what.contains("outside the folder"), "{}", need.what);
         assert!(need.commands.is_empty());
         let _ = fs::remove_dir_all(&dir);
     }
@@ -1255,13 +1255,13 @@ mod tests {
         fs::copy(&program, &alone).unwrap();
         runner.adopt(&json!({ "runners": { "lite": alone } }));
         let (_, needs, picked) = missing(find(&runner, no_checkout()));
-        assert!(needs[0].what.contains("in no tamma-brain checkout"));
+        assert!(needs[0].what.contains("in no tamma-brain folder"));
         assert_eq!(picked, Some(text(&alone)));
         // Nor does it take the Worker of the checkout chosen for the flows: it may be of another
         // version of the runner.
         let (_, needs, _) = missing(find(&runner, Ok(co.clone())));
         assert!(
-            needs[0].what.contains("in no tamma-brain checkout"),
+            needs[0].what.contains("in no tamma-brain folder"),
             "{needs:?}"
         );
         let _ = fs::remove_dir_all(&dir);

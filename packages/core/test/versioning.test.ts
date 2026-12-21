@@ -99,7 +99,7 @@ describe("checkVersion", () => {
     );
     expect(issue?.code).toBe("version-bump");
     expect(issue?.severity).toBe("error");
-    expect(issue?.message).toContain("major");
+    expect(issue?.detail).toContain("major");
     expect(issue?.message).toContain("2.0.0");
     expect(issue?.pointer).toBe("/version");
   });

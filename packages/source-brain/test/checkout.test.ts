@@ -28,7 +28,7 @@ describe("Brain's contract, from the files the app's host read", () => {
   it("is the checkout's schema and catalog", () => {
     const c = brainCheckoutContract(checkout());
     expect(c.errors).toEqual([]);
-    expect(c.stubNote).toBeUndefined();
+    expect(c.ownCopies).toEqual([]);
     expect(c.catalog.origin).toBe("exported");
     expect(brainInfo(c.catalog).activities.has("Sample.PickActivity")).toBe(true);
     const { doc } = createBrainAdapter(c.catalog, c.errors).parse(build);
@@ -39,13 +39,15 @@ describe("Brain's contract, from the files the app's host read", () => {
   it("uses the bundled pair when one is missing, and says which and what that leaves out", () => {
     const none = brainCheckoutContract([]);
     expect(none.catalog.origin).toBe("stub");
-    expect(none.stubNote).toContain(BRAIN_SCHEMA_PATH);
-    expect(none.stubNote).toContain(BRAIN_CATALOG_PATH);
-    expect(none.stubNote).toContain("only the shared activities");
+    expect(none.ownCopies?.map((o) => o.file)).toEqual([BRAIN_SCHEMA_PATH, BRAIN_CATALOG_PATH]);
+    expect(none.ownCopies?.[1]?.what).toContain("only the shared ones");
     const one = brainCheckoutContract(checkout({ state: "missing", name: BRAIN_CATALOG_PATH }));
     expect(one.catalog.origin).toBe("stub");
-    expect(one.stubNote).toContain(BRAIN_CATALOG_PATH);
-    expect(one.stubNote).not.toContain(BRAIN_SCHEMA_PATH);
+    // Both are in use; the one missing is marked.
+    expect(one.ownCopies?.map((o) => [o.file, o.missing ?? false])).toEqual([
+      [BRAIN_SCHEMA_PATH, false],
+      [BRAIN_CATALOG_PATH, true],
+    ]);
     expect(one.errors).toEqual([]);
   });
 
@@ -81,12 +83,35 @@ describe("Brain's contract, from the files the app's host read", () => {
   ])("names %s when it cannot be used, on every flow too", (name, bad) => {
     const c = brainCheckoutContract(checkout(bad));
     expect(c.errors.map((e) => e.file)).toEqual([name]);
-    expect(c.stubNote).toBeUndefined();
+    // Both copies stand in: the one it cannot use, and its partner.
+    expect(c.ownCopies.map((o) => o.file)).toEqual([BRAIN_SCHEMA_PATH, BRAIN_CATALOG_PATH]);
+    expect(c.ownCopies.find((o) => o.file === name)).toMatchObject({ unusable: true });
+    expect(c.ownCopies.filter((o) => o.missing || o.unusable)).toHaveLength(1);
     expect(c.catalog.origin).toBe("stub");
     const adapter = createBrainAdapter(c.catalog, c.errors);
     const issues = adapter.validateSource(adapter.parse(build).doc!, { catalog: c.catalog });
     const broken = issues.filter((i) => i.code === "contract");
     expect(broken).toEqual([expect.objectContaining({ severity: "error" })]);
     expect(broken[0]?.message).toContain(name);
+  });
+
+  it("names both copies in use when one file is broken and its partner is fine", () => {
+    const c = brainCheckoutContract(checkout(present(BRAIN_SCHEMA_PATH, "{")));
+    expect(c.ownCopies).toEqual([
+      { file: BRAIN_SCHEMA_PATH, what: "the rules for Brain flows", unusable: true },
+      {
+        file: BRAIN_CATALOG_PATH,
+        what: "the list of activities a flow can use; the editor's own copy has only the shared ones",
+      },
+    ]);
+  });
+
+  it("says where a file that is not JSON goes wrong", () => {
+    const c = brainCheckoutContract(checkout(present(BRAIN_SCHEMA_PATH, "{")));
+    const adapter = createBrainAdapter(c.catalog, c.errors);
+    const issues = adapter.validateSource(adapter.parse(build).doc!, { catalog: c.catalog });
+    expect(issues.filter((i) => i.code === "contract").map((i) => i.message)).toEqual([
+      `Can't read ${BRAIN_SCHEMA_PATH}: line 1, column 2 isn't valid JSON. The editor's own copy is used.`,
+    ]);
   });
 });

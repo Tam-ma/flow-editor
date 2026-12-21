@@ -4,6 +4,7 @@ import type { RunnerStatus } from "@flow-editor/runner";
 import { simulateRun } from "@flow-editor/runner/simulated";
 import { expect, type Page } from "@playwright/test";
 import { liteReady } from "../../../packages/ui/src/run/memoryRunner.ts";
+import { changeFolder, pickSetting } from "./settings.ts";
 
 const CHECKOUT = "/memory/tamma-desktop";
 
@@ -156,9 +157,9 @@ export async function seed(page: Page, ...flows: { id: string; version: string }
       ]),
     },
   );
-  await page.getByTestId("change-product").click();
+  await changeFolder(page, "product");
   for (const f of flows) await expect(page.getByTestId(`flow-${f.id}`)).toBeVisible();
-  await page.getByTestId("engine").selectOption("2");
+  await pickSetting(page, "engine", "2");
 }
 
 /** Makes what is published unknown, as when git cannot read origin/main, and lists again. */
@@ -170,8 +171,8 @@ export async function nobodyKnows(page: Page) {
     host.published = null;
     host.next.folder = root;
   }, "/memory/flows");
-  await page.getByTestId("change-flows").click();
-  await page.getByRole("button", { name: "Dismiss" }).click();
+  await changeFolder(page, "flows");
+  await page.getByRole("button", { name: "Put this message away" }).click();
 }
 
 export async function openFlow(page: Page, id: string) {
