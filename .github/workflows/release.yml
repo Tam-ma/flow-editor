@@ -324,6 +324,7 @@ jobs:
     concurrency:
       group: release-publish
       cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -100,14 +100,20 @@ async function apiJson<T>(
 }
 
 /**
- * Validates that an existing release is a draft owned by this workflow for `expectedSha`.
- * Throws with a specific reason if any ownership or state invariant does not hold.
+ * Validates that an existing release is a draft owned by this workflow for `expectedTag` and
+ * `expectedSha`. Throws with a specific reason if any ownership or state invariant does not hold.
  */
 export function assertOwnedWorkflowDraft(
   release: GitHubRelease,
+  expectedTag: string,
   expectedSha: string,
   marker = WORKFLOW_DRAFT_MARKER,
 ): void {
+  if (release.tag_name !== expectedTag) {
+    throw new Error(
+      `release ${release.id} tag_name is "${release.tag_name}", expected "${expectedTag}"`,
+    );
+  }
   if (!release.draft) {
     throw new Error(`release ${release.id} (${release.tag_name}) is not a draft`);
   }
@@ -313,6 +319,50 @@ export interface PublishOptions {
   marker?: string;
 }
 
+function assertDraftAssetsMatch(
+  release: GitHubRelease,
+  expectedFiles: readonly string[],
+  localFiles: ReadonlyMap<string, { bytes: Buffer; sha256: string }>,
+  uploadedAssets: ReadonlyMap<string, ReleaseAsset>,
+): Map<string, ReleaseAsset> {
+  if (release.assets.length !== expectedFiles.length) {
+    throw new Error(
+      `draft release ${release.id} has ${release.assets.length} assets, expected ${expectedFiles.length}`,
+    );
+  }
+  const byName = new Map(release.assets.map((a) => [a.name, a]));
+  if (byName.size !== expectedFiles.length) {
+    throw new Error(`draft release ${release.id} has duplicate asset names`);
+  }
+  for (const name of expectedFiles) {
+    const asset = byName.get(name);
+    if (!asset) {
+      throw new Error(`draft release ${release.id} is missing uploaded asset ${name}`);
+    }
+    const expectedAsset = uploadedAssets.get(name);
+    if (!expectedAsset || asset.id !== expectedAsset.id) {
+      throw new Error(
+        `draft release ${release.id} asset ${name} has id ${asset.id}, expected ${expectedAsset?.id ?? "(none)"}`,
+      );
+    }
+    if (asset.state !== "uploaded") {
+      throw new Error(`uploaded asset ${name} has state "${asset.state}", expected "uploaded"`);
+    }
+    const local = localFiles.get(name)!;
+    if (asset.size !== local.bytes.length) {
+      throw new Error(
+        `uploaded asset ${name} has size ${asset.size}, expected ${local.bytes.length}`,
+      );
+    }
+    if (asset.digest && asset.digest !== `sha256:${local.sha256}`) {
+      throw new Error(
+        `uploaded asset ${name} has digest ${asset.digest}, expected sha256:${local.sha256}`,
+      );
+    }
+  }
+  return byName;
+}
+
 /**
  * Publishes a verified release for `tag` at `expectedSha`:
  * 1. Validates the local asset directory against `pubkey` and `SHA256SUMS.txt`.
@@ -321,9 +371,10 @@ export interface PublishOptions {
  *    verified workflow-owned draft, clearing any stale draft assets by ID.
  * 4. Re-verifies `refs/tags/<tag>` and draft state before every upload (never `--clobber`).
  * 5. Downloads every uploaded asset by ID, verifies sizes/digests/manifest/signatures.
- * 6. Re-verifies `refs/tags/<tag>` and draft state, computes `make_latest` strictly from
- *    `/releases/latest` (404 -> `"true"`, 200 -> semver comparison, error -> abort), and patches
- *    the release to `draft: false`.
+ * 6. Computes `make_latest` strictly from `/releases/latest` (404 -> `"true"`, 200 -> semver
+ *    comparison, error -> abort).
+ * 7. Re-verifies `refs/tags/<tag>`, draft ownership/tag_name, and the exact uploaded asset list
+ *    (IDs, names, sizes, digests, count) immediately before patching the release to `draft: false`.
  */
 export async function publishRelease(
   options: PublishOptions,
@@ -351,7 +402,7 @@ export async function publishRelease(
   let release: GitHubRelease;
   if (existing.length === 1) {
     release = existing[0]!;
-    assertOwnedWorkflowDraft(release, expectedSha, marker);
+    assertOwnedWorkflowDraft(release, tag, expectedSha, marker);
   } else {
     const notes = readFileSync(notesFile, "utf8").trimEnd();
     release = await apiJson<GitHubRelease>(client, "POST", `/repos/${client.repo}/releases`, {
@@ -362,17 +413,17 @@ export async function publishRelease(
       draft: true,
       prerelease: false,
     });
-    assertOwnedWorkflowDraft(release, expectedSha, marker);
+    assertOwnedWorkflowDraft(release, tag, expectedSha, marker);
   }
 
   const releaseId = release.id;
 
   // 4. Clear any stale assets from a resumed draft after re-verifying draft ownership/state.
   release = await getReleaseById(client, releaseId);
-  assertOwnedWorkflowDraft(release, expectedSha, marker);
+  assertOwnedWorkflowDraft(release, tag, expectedSha, marker);
   for (const stale of release.assets) {
     release = await getReleaseById(client, releaseId);
-    assertOwnedWorkflowDraft(release, expectedSha, marker);
+    assertOwnedWorkflowDraft(release, tag, expectedSha, marker);
     await deleteAssetById(client, stale.id);
   }
 
@@ -380,43 +431,19 @@ export async function publishRelease(
   await verifyTagPointsToSha(client, tag, expectedSha);
 
   // 6. Upload every verified file without --clobber, checking draft state before each upload.
+  const uploadedAssets = new Map<string, ReleaseAsset>();
   for (const name of [...RELEASE_FILES].sort()) {
     release = await getReleaseById(client, releaseId);
-    assertOwnedWorkflowDraft(release, expectedSha, marker);
+    assertOwnedWorkflowDraft(release, tag, expectedSha, marker);
     const local = localFiles.get(name)!;
-    await uploadAsset(client, releaseId, name, local.bytes);
+    const uploaded = await uploadAsset(client, releaseId, name, local.bytes);
+    uploadedAssets.set(name, uploaded);
   }
 
   // 7. Verify uploaded assets on the draft release match our manifest byte-for-byte.
   release = await getReleaseById(client, releaseId);
-  assertOwnedWorkflowDraft(release, expectedSha, marker);
-
-  if (release.assets.length !== expectedFiles.length) {
-    throw new Error(
-      `draft release ${releaseId} has ${release.assets.length} assets, expected ${expectedFiles.length}`,
-    );
-  }
-  const uploadedByName = new Map(release.assets.map((a) => [a.name, a]));
-  for (const name of expectedFiles) {
-    const uploaded = uploadedByName.get(name);
-    if (!uploaded) {
-      throw new Error(`draft release ${releaseId} is missing uploaded asset ${name}`);
-    }
-    if (uploaded.state !== "uploaded") {
-      throw new Error(`uploaded asset ${name} has state "${uploaded.state}", expected "uploaded"`);
-    }
-    const local = localFiles.get(name)!;
-    if (uploaded.size !== local.bytes.length) {
-      throw new Error(
-        `uploaded asset ${name} has size ${uploaded.size}, expected ${local.bytes.length}`,
-      );
-    }
-    if (uploaded.digest && uploaded.digest !== `sha256:${local.sha256}`) {
-      throw new Error(
-        `uploaded asset ${name} has digest ${uploaded.digest}, expected sha256:${local.sha256}`,
-      );
-    }
-  }
+  assertOwnedWorkflowDraft(release, tag, expectedSha, marker);
+  const uploadedByName = assertDraftAssetsMatch(release, expectedFiles, localFiles, uploadedAssets);
 
   const downloadedDir = mkdtempSync(join(tmpdir(), "fe-verify-upload-"));
   try {
@@ -434,15 +461,19 @@ export async function publishRelease(
     rmSync(downloadedDir, { recursive: true, force: true });
   }
 
-  // 8. Re-verify tag SHA and draft state immediately before publishing.
-  await verifyTagPointsToSha(client, tag, expectedSha);
-  release = await getReleaseById(client, releaseId);
-  assertOwnedWorkflowDraft(release, expectedSha, marker);
-
-  // 9. Determine Latest strictly from /releases/latest (404 = first release, errors fail loudly).
+  // 8. Determine Latest strictly from /releases/latest (404 = first release, errors fail loudly)
+  // before the final pre-publish verification so a tag move or draft mutation during this lookup
+  // still aborts publication.
   const currentLatest = await fetchLatestReleaseTag(client);
   const makeLatest: "true" | "false" =
     currentLatest === null || marksLatest(tag, currentLatest) ? "true" : "false";
+
+  // 9. Re-verify tag SHA, draft ownership/tag_name, and exact uploaded asset set immediately
+  // before publishing.
+  await verifyTagPointsToSha(client, tag, expectedSha);
+  release = await getReleaseById(client, releaseId);
+  assertOwnedWorkflowDraft(release, tag, expectedSha, marker);
+  assertDraftAssetsMatch(release, expectedFiles, localFiles, uploadedAssets);
 
   // 10. Publish by numeric release ID.
   await apiJson<GitHubRelease>(client, "PATCH", `/repos/${client.repo}/releases/${releaseId}`, {
