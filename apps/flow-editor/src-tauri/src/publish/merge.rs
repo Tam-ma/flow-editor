@@ -329,6 +329,8 @@ struct Now {
     /// There is a thread that goes on with them, when no other editor does.
     followed: bool,
     over: bool,
+    /// The editor is about to restart into a new version: no pull request is looked at.
+    held: bool,
 }
 
 /// The pull requests this app has opened and not yet forgotten.
@@ -454,13 +456,8 @@ impl Merges {
 
     fn look_at(&self, records: &Records, pull: u64, follow: &Follow) {
         let stop = Arc::<Stop>::default();
-        {
-            let mut now = self.0.lock().unwrap();
-            if now.over {
-                return;
-            }
-            // From here on a stop finds it, and its note is read after that.
-            now.at = Some((pull, stop.clone()));
+        if !self.begin(pull, &stop) {
+            return;
         }
         if let Ok(Some(was)) = records.text(pull) {
             let merge = Records::of(pull, &was);
@@ -477,6 +474,51 @@ impl Merges {
         }
         self.0.lock().unwrap().at = None;
         self.1.notify_all();
+    }
+
+    /// Takes a pull request to look at, unless no more are, or the editor is about to restart.
+    fn begin(&self, pull: u64, stop: &Arc<Stop>) -> bool {
+        let mut now = self.0.lock().unwrap();
+        if now.over || now.held {
+            return false;
+        }
+        // From here on a stop finds it, and its note is read after that.
+        now.at = Some((pull, stop.clone()));
+        true
+    }
+
+    /// Whether a pull request is being looked at: a step with GitHub, a merge among them.
+    pub fn is_busy(&self) -> bool {
+        self.0.lock().unwrap().at.is_some()
+    }
+
+    /// Holds off the looks for a restart into a new version: refused while one is under way;
+    /// from then on none starts, until [`Merges::let_go`]. Those that wait are on the disk, and
+    /// the new version goes on with them.
+    pub fn hold(&self) -> Result<(), &'static str> {
+        let mut now = self.0.lock().unwrap();
+        if now.at.is_some() {
+            return Err("a pull request is being merged");
+        }
+        now.held = true;
+        Ok(())
+    }
+
+    /// The looks go on: the restart did not happen.
+    pub fn let_go(&self) {
+        self.0.lock().unwrap().held = false;
+        self.1.notify_all();
+    }
+
+    /// As the thread that follows them does: takes a pull request to look at, and is done.
+    #[cfg(test)]
+    pub(super) fn looks_at(&self, pull: u64) -> bool {
+        self.begin(pull, &Arc::default())
+    }
+
+    #[cfg(test)]
+    pub(super) fn looked(&self) {
+        self.0.lock().unwrap().at = None;
     }
 
     /// Starts nothing more, and stops what can be stopped.
