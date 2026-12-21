@@ -13,6 +13,7 @@ pub mod legacy;
 pub mod place;
 pub mod publish;
 pub mod published;
+pub mod release;
 pub mod runner;
 pub mod settings;
 pub mod window;
@@ -625,7 +626,9 @@ async fn export_file<R: Runtime>(
 pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
     builder
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Checkouts::default())
+        .manage(release::Pending::default())
         // The tests' own: a keychain in memory and folders of their own, never the owner's.
         .manage(Arc::new(if cfg!(test) {
             github::GitHub::for_tests()
@@ -633,12 +636,14 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             github::GitHub::default()
         }))
         .manage(runner::Runner::default())
+        // What a restart into a new version asks, too: whether a publish or its merge is under way.
         .manage(publish::Publisher::default())
-        // A page that loads, again or anew, follows no run.
+        // A page that loads, again or anew, follows no run, and holds nothing for a restart.
         .on_page_load(|webview, load| {
             if load.event() == PageLoadEvent::Started {
                 webview.state::<runner::Runner>().stop();
                 webview.state::<publish::Publisher>().abandon();
+                release::forget(webview.app_handle());
             } else if let Some(w) = webview.get_webview_window(webview.label()) {
                 window::show(&w);
             }
@@ -713,6 +718,15 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             publish::commands::publish_progress,
             publish::commands::publish_deploy,
             publish::commands::publish_open,
+            release::release_version,
+            release::release_installed,
+            release::release_check,
+            release::release_download,
+            release::release_reserve,
+            release::release_unreserve,
+            release::release_restart,
+            release::release_first_run,
+            release::release_saw_first_run
         ])
 }
 

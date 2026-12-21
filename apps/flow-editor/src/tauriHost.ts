@@ -35,6 +35,8 @@ import {
   type PublishPlan,
   type PublishRequest,
   type PublishState,
+  type Release,
+  type ReleaseHost,
   type ReviewAgent,
   type ReviewAnswers,
   type RunnerShown,
@@ -43,7 +45,7 @@ import {
   settingsOf,
   type WriteMode,
 } from "@flow-editor/ui";
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 
 /** A Rust command; its `HostError` (`{ kind, message }`) becomes a {@link HostError}. */
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
@@ -80,6 +82,24 @@ const runner: RunnerHost = {
   readRun: (run: number) => call<RunOutput[]>("run_read", { run }),
   sendOrder: (run: number, order: Order) => call<string>("run_order", { run, order }),
   stopRun: (run: number) => call<void>("run_stop", { run }),
+};
+
+/** The editor's own updates (src-tauri/src/release.rs). */
+const release: ReleaseHost = {
+  system: /Windows/i.test(navigator.userAgent) ? "windows" : "macos",
+  version: () => call<string>("release_version"),
+  installed: () => call<boolean>("release_installed"),
+  check: () => call<Release | null>("release_check"),
+  download: (progress) => {
+    const channel = new Channel<number | null>();
+    channel.onmessage = progress;
+    return call<void>("release_download", { progress: channel });
+  },
+  reserve: () => call<string>("release_reserve"),
+  restart: (token, nothingUnsaved) => call<void>("release_restart", { token, nothingUnsaved }),
+  unreserve: (token) => call<void>("release_unreserve", { token }),
+  firstRun: () => call<boolean>("release_first_run"),
+  sawFirstRun: () => call<void>("release_saw_first_run"),
 };
 
 /** Publishing, which the host does step by step (src-tauri/src/publish). */
@@ -155,6 +175,7 @@ function makeGitHub(): GitHubHost {
 export class TauriHost implements Host {
   readonly kind = "tauri" as const;
   readonly runner = runner;
+  readonly release = release;
   readonly publisher = publisher;
   readonly github: GitHubHost = makeGitHub();
 

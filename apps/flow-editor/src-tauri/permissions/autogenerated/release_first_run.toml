@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-release-first-run"
+description = "Enables the release_first_run command without any pre-configured scope."
+commands.allow = ["release_first_run"]
+
+[[permission]]
+identifier = "deny-release-first-run"
+description = "Denies the release_first_run command without any pre-configured scope."
+commands.deny = ["release_first_run"]
