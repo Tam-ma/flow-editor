@@ -209,7 +209,7 @@ jobs:
           read -ra args <<< "$ARGS"
           pnpm tauri build --target "$TARGET" "${args[@]}" \
             --config src-tauri/tauri.lite-runner.conf.json \
-            --config src-tauri/tauri.release.conf.json "${trust[@]}" -- --locked
+            --config src-tauri/tauri.release.conf.json ${trust[@]+"${trust[@]}"} -- --locked
 
       - name: name the files as the release has them
         env:
@@ -299,8 +299,8 @@ jobs:
           set -euo pipefail
           key=()
           if [ "$EVENT" = pull_request ]; then key=("$RUNNER_TEMP/throwaway/throwaway.key.pub"); fi
-          node apps/flow-editor/scripts/release-manifest.ts feed assets "$TAG" notes.md "${key[@]}"
-          node apps/flow-editor/scripts/release-manifest.ts verify assets "$TAG" "${key[@]}"
+          node apps/flow-editor/scripts/release-manifest.ts feed assets "$TAG" notes.md ${key[@]+"${key[@]}"}
+          node apps/flow-editor/scripts/release-manifest.ts verify assets "$TAG" ${key[@]+"${key[@]}"}
           ls -l assets
           cat assets/latest.json
 
