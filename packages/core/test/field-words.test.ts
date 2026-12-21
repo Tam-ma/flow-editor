@@ -7,6 +7,7 @@ import {
   fieldTitle,
   fieldValue,
   inFieldWords,
+  LIMIT_SENTENCE,
   namesShown,
   rawWords,
 } from "../src/index.ts";
@@ -41,9 +42,12 @@ describe("the words for a field in a problem", () => {
 
   it("are the same under a field as in the problem", () => {
     const f = { param: "step_ttl_ms", min: 10_000 };
-    expect(boundText(f, -1500, "ms")).toBe("is below what the app needs, 10 seconds");
+    expect(boundText(f, -1500, "ms")).toBe("The least the app allows is 10 seconds");
     expect(checkBound(f, -1500, "/x", "Step time limit")?.message).toBe(
-      `Step time limit, -1.5 seconds, ${boundText(f, -1500, "ms")}`,
+      `Step time limit is -1.5 seconds. ${boundText(f, -1500, "ms")}.`,
+    );
+    expect(boundText({ param: "n", min: 1, zero: "unbounded" }, -1)).toBe(
+      "The least the app allows is 1 (0 means no limit)",
     );
     expect(boundText({ param: "n", max: 6 }, 6)).toBeNull();
     expect(boundText({ param: "n", min: 1, zero: "unbounded" }, 0)).toBeNull();
@@ -52,15 +56,35 @@ describe("the words for a field in a problem", () => {
   it("say what the app allows, in the field's words and units", () => {
     const f = { param: "wait_ttl_ms", max: 172_800_000 };
     const issue = checkBound(f, 259_200_000, "/limits/wait_ttl_ms", fieldTitle(f.param));
-    expect(issue?.message).toBe("Wait time limit, 3 days, is above what the app allows, 2 days");
-    const low = checkBound({ param: "deadline_ms", min: 60_000 }, 1000, "/x", "Deadline");
-    expect(low?.message).toBe("Deadline, 1 second, is below what the app needs, 1 minute");
+    expect(issue?.message).toBe("Wait time limit is 3 days. The most the app allows is 2 days.");
+    const low = checkBound({ param: "deadline_ms", min: 60_000 }, 1000, "/x", {
+      of: "step look",
+      field: "Deadline",
+    });
+    expect(low?.message).toBe(
+      "Step look: Deadline is 1 second. The least the app allows is 1 minute.",
+    );
+    const noted = checkBound({ param: "n", max: 5 }, 9, "/x", {
+      of: "step Begin",
+      field: "Retries for compile",
+      note: "each stage's retry count",
+    });
+    expect(noted?.message).toBe(
+      "Step Begin: Retries for compile is 9. The most the app allows is 5 (each stage's retry count).",
+    );
+    const many = checkBound({ param: "tools", maxItems: 2 }, ["a", "b", "c"], "/x", {
+      of: "step fold, call 1",
+      field: "Allowed tools",
+    });
+    expect(many?.message).toBe(
+      "Step fold, call 1: Allowed tools has 3 items. The most the app allows is 2.",
+    );
   });
 
   it("name the step a value is of", () => {
     const g = graph([node("find", { params: { max_depth: 7 } })], [next("find", END)]);
     expect(checkFloors(g, catalog)[0]?.message).toBe(
-      "Max depth of step find, 7, is above what the app allows, 6",
+      "Step find: Max depth is 7. The most the app allows is 6.",
     );
   });
 
@@ -155,5 +179,23 @@ describe("a problem the schema finds, in the field's words", () => {
   it("leaves every other problem as it is", () => {
     const other = { code: "unknown-target" as const, severity: "error" as const, message: "x" };
     expect(inFieldWords(other)).toBe(other);
+  });
+});
+
+describe("the shape of a limit problem", () => {
+  it("is the place, the field and its value, then the limit", () => {
+    for (const ok of [
+      "Step Begin: Steps before the run halts is 500. The most the app allows is 100.",
+      "Step Begin: Retries for compile is 9. The most the app allows is 5 (each stage's retry count).",
+      "Wait time limit is 3 days. The most it can be is the run time limit, 2 hours.",
+      "Step look: Deadline is 0.5 seconds. The least the app allows is 1 minute.",
+      "The pack: Playbooks has 11 items. The most the app allows is 10.",
+    ])
+      expect(ok).toMatch(LIMIT_SENTENCE);
+    for (const wrong of [
+      "Max depth of step find, 7, is above what the app allows, 6",
+      "Wait time limit, 3 days, is longer than the run time limit, 2 hours",
+    ])
+      expect(wrong).not.toMatch(LIMIT_SENTENCE);
   });
 });

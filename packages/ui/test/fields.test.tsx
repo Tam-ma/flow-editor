@@ -750,9 +750,9 @@ describe("a time", () => {
     expect(limit(now()).run_ttl_ms).toBe(259_200_000);
     const box = field("Run time limit", at);
     expect(screen.getByTestId("loosened-run_ttl_ms").textContent).toBe(
-      "3 days is above what the app allows, 2 days",
+      "The most the app allows is 2 days.",
     );
-    expect(said(box)).toContain("is above what the app allows, 2 days");
+    expect(said(box)).toContain("The most the app allows is 2 days.");
     set("Run time limit", "0", at);
     expect(limit(now()).run_ttl_ms).toBe(0);
     expect(screen.queryByTestId("loosened-run_ttl_ms")).toBeNull();
@@ -857,7 +857,7 @@ describe("what is wrong with a field", () => {
     const box = field("Max depth");
     const wrong = screen.getByTestId("loosened-max_depth");
     expect(after(box, wrong)).toBe(true);
-    expect(said(box)).toContain("is above what the app allows, 6");
+    expect(said(box)).toContain("The most the app allows is 6.");
   });
 });
 
@@ -1240,7 +1240,7 @@ describe("what the review found again", () => {
     set("Step time limit", "3", at);
     const step = field("Step time limit", at);
     expect(step.getAttribute("aria-invalid")).toBe("true");
-    expect(said(step)).toContain("longer than the run time limit (2 hours)");
+    expect(said(step)).toContain("The most it can be is the run time limit, 2 hours.");
   });
 
   it("sends the focus to Add after Remove all, which is a step of its own to undo", () => {

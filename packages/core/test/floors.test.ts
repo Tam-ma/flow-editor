@@ -14,7 +14,7 @@ describe("checkFloors", () => {
     expect(rest).toEqual([]);
     expect(issue?.code).toBe("loosened-floor");
     expect(issue?.severity).toBe("error");
-    expect(issue?.message).toBe("Max depth of step f, 7, is above what the app allows, 6");
+    expect(issue?.message).toBe("Step f: Max depth is 7. The most the app allows is 6.");
     expect(issue?.pointer).toBe("/stages/f/params/max_depth");
   });
 

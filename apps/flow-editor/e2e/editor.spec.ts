@@ -100,7 +100,7 @@ test("loosening a floor shows at the field, on the step and in the issues", asyn
   await page.getByTestId("node-scan").click();
   await page.getByLabel("Max depth").fill("9");
   await expect(page.getByTestId("loosened-max_depth")).toContainText(
-    "is above what the app allows, 6",
+    "The most the app allows is 6.",
   );
   await expect(page.getByTestId("flag-scan")).toBeVisible();
   const issue = page.getByRole("button", { name: /Problem: Outside the allowed limit/ });

@@ -151,7 +151,7 @@ describe("the step inspector", () => {
     expect(screen.queryByTestId("loosened-max_depth")).toBeNull();
     fireEvent.change(screen.getByLabelText("Max depth"), { target: { value: "9" } });
     expect(screen.getByTestId("loosened-max_depth").textContent).toMatch(
-      /is above what the app allows, 6$/,
+      /^The most the app allows is 6\.$/,
     );
   });
 

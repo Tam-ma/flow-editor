@@ -1,4 +1,4 @@
-import { rawWords } from "@flow-editor/core";
+import { LIMIT_SENTENCE, rawWords } from "@flow-editor/core";
 import { describe, expect, it } from "vitest";
 import { liteCatalog, pinnedContract, validatePack } from "../src/index.ts";
 import { changed, text } from "./helpers.ts";
@@ -14,9 +14,9 @@ describe("a limit problem", () => {
       limits.run_ttl_ms = 7_200_000;
       limits.wait_ttl_ms = 259_200_000;
     }).map((i) => i.message);
-    expect(messages).toContain("Wait time limit, 3 days, is above what the app allows, 2 days");
+    expect(messages).toContain("Wait time limit is 3 days. The most the app allows is 2 days.");
     expect(messages).toContain(
-      "Wait time limit, 3 days, is longer than the run time limit, 2 hours",
+      "Wait time limit is 3 days. The most it can be is the run time limit, 2 hours.",
     );
   });
 
@@ -40,5 +40,12 @@ describe("a limit problem", () => {
     });
     expect(found.length).toBeGreaterThanOrEqual(10);
     for (const i of found) expect(rawWords(i.message), i.message).toEqual([]);
+    // Each says where, the field and its value, then the limit.
+    const limits = found.filter((i) => i.code === "loosened-floor");
+    expect(limits.length).toBeGreaterThanOrEqual(8);
+    for (const i of limits) expect(i.message).toMatch(LIMIT_SENTENCE);
+    expect(found.map((i) => i.message)).toContain(
+      "Step measure: Max retries is 11. The most the app allows is 10.",
+    );
   });
 });

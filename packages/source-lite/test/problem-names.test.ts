@@ -77,7 +77,7 @@ const more: Record<string, [change: (p: LitePack) => void, says: string]> = {
       limits.run_ttl_ms = 999;
       limits.step_ttl_ms = 1;
     },
-    "Step time limit, 0.001 seconds, is below what the app needs, 10 seconds",
+    "Step time limit is 0.001 seconds. The least the app allows is 10 seconds.",
   ],
   "a protocol below what a kind needs": [
     (p) => {

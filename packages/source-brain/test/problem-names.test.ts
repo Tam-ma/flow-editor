@@ -1,7 +1,7 @@
 // Every problem the Brain checks find speaks of a field by its title and of a time in its unit:
 // the names and numbers the file has are for the details. Run over every file the agreement with
 // Tamma has, and over a change that brings out each of the other problems.
-import { type Issue, namesShown, validateText } from "@flow-editor/core";
+import { type Issue, LIMIT_SENTENCE, namesShown, validateText } from "@flow-editor/core";
 import { describe, expect, it } from "vitest";
 import type { BrainFlow } from "../src/index.ts";
 import { cases } from "./agreement/cases.ts";
@@ -69,7 +69,7 @@ const more: Record<string, [change: (d: BrainFlow) => void, says: string]> = {
     (d) => {
       input(d, "Begin", "maxSteps").expression = { type: "Literal", value: 100_000 };
     },
-    "Steps before the run halts of step Begin, 100,000, is above what the app allows, 100",
+    "Step Begin: Steps before the run halts is 100,000. The most the app allows is 100.",
   ],
   "an option Elsa cannot read": [
     (d) => {
@@ -106,4 +106,24 @@ describe("every Brain problem", () => {
       expect(said(issues, doc)).toEqual([]);
     });
   }
+
+  it("says each limit as the place, the field and its value, then the limit", () => {
+    const doc = changed(build, (d) => {
+      input(d, "Begin", "maxSteps").expression = { type: "Literal", value: 500 };
+      input(d, "Begin", "maxRounds").expression = { type: "Literal", value: 0 };
+      input(d, "Begin", "retriesJson").expression = {
+        type: "Literal",
+        value: '{"compile":9,"test":1}',
+      };
+    });
+    const limits = issuesOf(doc).filter((i) => i.code === "loosened-floor");
+    expect(limits.length).toBeGreaterThanOrEqual(3);
+    for (const i of limits) expect(i.message).toMatch(LIMIT_SENTENCE);
+    expect(limits.map((i) => i.message)).toEqual(
+      expect.arrayContaining([
+        "Step Begin: Steps before the run halts is 500. The most the app allows is 100.",
+        "Step Begin: Retries for compile is 9. The most the app allows is 5 (each stage's retry count).",
+      ]),
+    );
+  });
 });

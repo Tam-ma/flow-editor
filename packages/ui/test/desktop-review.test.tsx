@@ -200,7 +200,7 @@ describe("saving what Desktop refuses", () => {
     fireEvent.click(within(row as HTMLElement).getByRole("button", { name: /go back/i }));
     const dialog = await screen.findByRole("dialog");
     expect(dialog.textContent).toMatch(
-      /cannot go back.*Max depth of step scan, 9, is above what the app allows, 6/,
+      /cannot go back.*Step scan: Max depth is 9\. The most the app allows is 6\./,
     );
     expect(within(dialog).getByRole("button", { name: /Make/ })).toHaveProperty("disabled", true);
     expect(h.files).toEqual(before);

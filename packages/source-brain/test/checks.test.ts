@@ -450,9 +450,9 @@ describe("safety bounds", () => {
     [
       "maxSteps",
       101,
-      /^Steps before the run halts of step Begin, 101, is above what the app allows, 100/,
+      /^Step Begin: Steps before the run halts is 101\. The most the app allows is 100\.$/,
     ],
-    ["maxSteps", 0, /0, is below what the app needs, 1/],
+    ["maxSteps", 0, /is 0\. The least the app allows is 1\.$/],
     ["maxSteps", "500", /allows, 100/],
     ["maxRounds", 11, /^Max rounds .*allows, 10/],
     ["maxProbes", 6, /allows, 5/],
