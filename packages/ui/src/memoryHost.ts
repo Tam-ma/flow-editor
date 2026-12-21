@@ -572,6 +572,7 @@ export class MemoryHost implements Host {
     mode: WriteMode,
     folder?: string,
     seen?: FolderSeen,
+    base?: string,
   ): Promise<FlowVersionFile> {
     return this.run("writeFlow", () => {
       const place = this.place(source);
@@ -595,6 +596,13 @@ export class MemoryHost implements Host {
       }
       const dir = path.slice(0, path.lastIndexOf("/") + 1);
       if (seen) this.asSeen(place, id, dir, seen, mode === "create" ? null : path);
+      // What is replaced has the very text that was read just before.
+      if (mode !== "create" && base === undefined) {
+        throw new HostError("invalid", `${id} ${version} is replaced only with the text it has`);
+      }
+      if (mode !== "create" && this.files.get(path) !== base) {
+        throw new HostError("folder-changed", `${id} ${version} changed while it was saved`);
+      }
       this.files.set(path, text);
       return file;
     });

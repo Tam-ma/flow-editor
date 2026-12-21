@@ -654,10 +654,12 @@ impl Send<'_> {
                 self.job.step(Step::Open);
                 return self.take_back().map(|()| Done::Removed);
             }
-            self.job.still(&self.plan)?;
             self.job.stop.too_late()?;
             self.job.step(Step::Open);
         }
+        // Another editor may have found something in these files while the branch was sent, or
+        // while the person was asked again: then the branch is left, to be taken back.
+        self.job.still(&self.plan)?;
         let Plan {
             title,
             body,

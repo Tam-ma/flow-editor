@@ -1,5 +1,5 @@
 /** After the yes: on its way, live, or what holds it. */
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Host } from "../host.ts";
 import type { PublishMerge } from "./host.ts";
 import { ProgressView, reachOf } from "./ProgressView.tsx";
@@ -151,28 +151,10 @@ export function Merging(props: {
       Close
     </button>
   );
-  // A record that cannot be read says nothing that could be published again: it can be forgotten.
+  // A record that cannot be read says nothing that could be published again: it can be forgotten,
+  // and its pull request closed.
   if (merge.stage === "stopped" && !merge.commit) {
-    return (
-      <>
-        <div className="error-note" role="alert" data-testid="stopped">
-          <strong>The record of this publish on this computer is damaged,</strong> so it is not
-          merged by itself. Its pull request may still be open on GitHub.
-        </div>
-        <Details>
-          <p>{sentence(merge.why)}</p>
-          <button type="button" className="link" onClick={onGitHub}>
-            #{pull}
-          </button>
-        </Details>
-        <div className="dialog-actions">
-          {close}
-          <button type="button" className="primary" onClick={() => tell("forget")}>
-            Forget this record
-          </button>
-        </div>
-      </>
-    );
+    return <Damaged host={host} session={session} merge={merge} onClose={onClose} />;
   }
   if (merge.stage === "stopped") {
     return (
@@ -230,6 +212,87 @@ export function Merging(props: {
         ) : (
           <button type="button" className="primary" onClick={onClose}>
             Close
+          </button>
+        )}
+      </div>
+    </>
+  );
+}
+
+/**
+ * A record of a publish that cannot be read. With the number of its pull request, forgetting it
+ * closes that on GitHub, when it is still open; one that was merged is not closed, and what became
+ * of it is said. Without the number, the open pull requests can be looked at.
+ */
+function Damaged(props: {
+  host: Host;
+  session: PublishSession;
+  merge: PublishMerge;
+  onClose: () => void;
+}) {
+  const { host, session, merge, onClose } = props;
+  const { pull } = merge;
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState<string | null>(null);
+  const [refused, setRefused] = useState<string | null>(null);
+  const forget = () => void session.tellMerge(pull, "forget");
+  const closeIt = async () => {
+    setBusy(true);
+    setRefused(null);
+    const done = await session.closeMerge(pull);
+    setBusy(false);
+    setSaid(done.said);
+    setRefused(done.refused);
+  };
+  const page = (what: "pull" | "pulls") => () =>
+    void host.publisher.open(what, what === "pull" ? pull : 0).catch(() => {});
+  // Closing it is what is left to do, until GitHub says it was merged, or it has no number.
+  const closes = !!pull && said === null;
+  return (
+    <>
+      <div className="error-note" role="alert" data-testid="stopped">
+        <strong>The record of this publish on this computer is damaged,</strong> so it is not merged
+        by itself.{" "}
+        {closes
+          ? "Forgetting it closes its pull request on GitHub, if that is still open."
+          : pull
+            ? null
+            : "Which pull request it was is not known here."}
+      </div>
+      {said ? (
+        <p role="status" data-testid="close-said">
+          {said}
+        </p>
+      ) : null}
+      {refused ? (
+        <div className="error-note" role="alert" data-testid="close-refused">
+          The pull request could not be closed, so the record is kept.
+          <Details>{sentence(refused)}</Details>
+        </div>
+      ) : null}
+      <p>
+        {pull ? (
+          <button type="button" className="link" onClick={page("pull")}>
+            Open pull request #{pull}
+          </button>
+        ) : (
+          <button type="button" className="link" onClick={page("pulls")}>
+            See the open pull requests
+          </button>
+        )}
+      </p>
+      <Details>{merge.stage === "stopped" ? <p>{sentence(merge.why)}</p> : null}</Details>
+      <div className="dialog-actions">
+        <button type="button" onClick={onClose}>
+          Close
+        </button>
+        {closes ? (
+          <button type="button" className="primary" disabled={busy} onClick={() => void closeIt()}>
+            Forget and close the pull request
+          </button>
+        ) : (
+          <button type="button" className="primary" onClick={forget}>
+            Forget this record
           </button>
         )}
       </div>

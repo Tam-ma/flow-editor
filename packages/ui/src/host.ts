@@ -204,6 +204,8 @@ export interface Host {
    * file the flow was opened from, or was to be made as: the host refuses the write when that is
    * in another checkout or folder now. The host still makes the path. With `seen`, it refuses too
    * (`folder-changed`) unless the flow's folder is as it was read when the file takes its place.
+   * A file is replaced only with `base`, the text it had when it was read just before: when it has
+   * another one as it would take its place, that is `folder-changed` too.
    */
   writeFlow(
     source: SourceId,
@@ -214,6 +216,7 @@ export interface Host {
     mode: WriteMode,
     folder?: string,
     seen?: FolderSeen,
+    base?: string,
   ): Promise<FlowVersionFile>;
   /** Asks for a folder; null when the owner cancels. */
   pickFolder(): Promise<string | null>;

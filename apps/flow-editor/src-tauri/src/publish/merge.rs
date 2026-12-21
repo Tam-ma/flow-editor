@@ -387,6 +387,58 @@ impl Merges {
         fs::remove_file(records.file(pull)).map_err(crate::io)
     }
 
+    /// A record that cannot be read is forgotten, and its pull request closed on GitHub when it is
+    /// still open, and was opened as the account that is signed in: nothing else is closed. One
+    /// that was merged is not closed, and the record stays: what became of it is said instead.
+    /// When it cannot be closed, the record stays too.
+    pub fn close_pull(&self, follow: &Follow, pull: u64) -> Result<Option<String>, HostError> {
+        let records = self.records().ok_or_else(unknown)?;
+        let was = {
+            let _one = records.lock().map_err(crate::io)?;
+            let text = records.text(pull).map_err(crate::io)?.ok_or_else(unknown)?;
+            if read::<Merge>(&text).is_some_and(|m| m.is_whole(pull)) {
+                return Err(invalid(
+                    "its record can be read: it is stopped, or merged, as any other",
+                ));
+            }
+            text
+        };
+        let failed = super::progress::failed;
+        let Follow {
+            target,
+            finder,
+            network,
+            ..
+        } = follow;
+        let needs = [Need::Git, Need::Gh];
+        let stop = Arc::default();
+        let shell = Shell::open(finder, &needs, target.protocol, *network, None, stop);
+        let shell = &shell.map_err(failed)?;
+        let seen = hub::request(shell, pull).map_err(failed)?;
+        if let Some(merged) = &seen.merged {
+            return Ok(Some(
+                merged_as(shell, target, &seen, merged).map_err(failed)?,
+            ));
+        }
+        if seen.state == "OPEN" {
+            let me = hub::account(shell).map_err(failed)?.login;
+            let by = seen.author.as_deref().unwrap_or("somebody");
+            if by != me || seen.from != FLOWS || !seen.branch.starts_with("flow/") {
+                return Err(invalid(format!(
+                    "pull request #{pull} on GitHub was opened by {by}, from {}, and not by this                      app as {me}, so it is left as it is",
+                    seen.branch
+                )));
+            }
+            hub::close(shell, pull).map_err(failed)?;
+        }
+        // The very record that was read: another editor may have done something with it.
+        let _one = records.lock().map_err(crate::io)?;
+        if records.text(pull).map_err(crate::io)?.as_deref() == Some(&*was) {
+            fs::remove_file(records.file(pull)).map_err(crate::io)?;
+        }
+        Ok(None)
+    }
+
     /// Goes on with all of them, on a thread of its own, until [`Merges::close`]; or waits to do so
     /// for as long as another editor does.
     pub fn follow(self: &Arc<Self>, follow: Follow) {
@@ -756,6 +808,41 @@ impl Look<'_> {
             ))
         })
     }
+}
+
+/// What became of a pull request that was merged, when its record cannot say what was reviewed:
+/// where it went, and whether main has it. Its files cannot be told from those of another.
+fn merged_as(shell: &Shell, target: &Target, seen: &Request, merged: &str) -> Result<String, End> {
+    if seen.base != "main" {
+        return Ok(format!(
+            "It was merged on GitHub into {}, not into main, so it is not published.",
+            seen.base
+        ));
+    }
+    let copy = Copy::new(
+        shell,
+        shell.files.dir.join("flows"),
+        FLOWS,
+        target.url(FLOWS),
+        &[],
+    )?;
+    let main = copy.main(false)?;
+    if !copy
+        .git("git", &["rev-list", &main])?
+        .lines()
+        .any(|c| c == merged)
+    {
+        return Ok(
+            "GitHub says it was merged, and main does not have that merge, so it is not \
+                   published."
+                .into(),
+        );
+    }
+    Ok(
+        "It was merged into main on GitHub. What was reviewed is not known on this computer any \
+        more, so whether it is what you published cannot be told here: look at it on GitHub."
+            .into(),
+    )
 }
 
 /// What only a person can do something about.

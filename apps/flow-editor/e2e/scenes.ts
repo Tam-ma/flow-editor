@@ -1191,7 +1191,7 @@ export const SCENES: Scene[] = [
   },
   {
     name: "publish-finish-stale",
-    says: "Publish: left without a pull request, and something was found in it since the yes; take it back, and publish it again with a new review.",
+    says: "Publish: left without a pull request, and something was found in it after it was approved; take it back and publish it again with a new review.",
     go: async (page) => {
       await asked(page, { leaves: true });
       await page.getByTestId("publish-yes").click();
@@ -1222,7 +1222,7 @@ export const SCENES: Scene[] = [
   },
   {
     name: "publish-merge-damaged",
-    says: "Publish: the record of a publish on this computer is damaged; it can only be forgotten.",
+    says: "Publish: the record of a publish on this computer is damaged; forgetting it closes its pull request, which it links to.",
     go: async (page) => {
       await sent(page, [WAITING]);
       // The record is found damaged: all it still says is its pull request.
@@ -1235,7 +1235,9 @@ export const SCENES: Scene[] = [
         },
         stages: [{ stage: "stopped", why, again: false }],
       });
-      await expect(page.getByRole("button", { name: "Forget this record" })).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "Forget and close the pull request" }),
+      ).toBeVisible();
     },
   },
   {

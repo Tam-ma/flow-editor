@@ -530,6 +530,7 @@ impl Past {
         let _one = left::lock(&dir).map_err(failed)?;
         let file = dir.join(NOTE);
         self.damages = damages(&dir).map_err(failed)?;
+        let mut damaged = false;
         self.kept = match fs::read(&file) {
             Ok(text) => {
                 let kept = left::read::<Vec<Old>>(&text);
@@ -543,7 +544,9 @@ impl Past {
                         left::write(&dir.join(DAMAGES), count.as_bytes()).map_err(failed)?;
                         self.damages += 1;
                         set_aside(&file).map_err(failed)?;
-                        return Err(DAMAGED.into());
+                        // What is found now is noted all the same, in a note of its own.
+                        damaged = true;
+                        vec![]
                     }
                 }
             }
@@ -551,6 +554,10 @@ impl Past {
             Err(e) => return Err(failed(e)),
         };
         let out = change(self);
+        if damaged {
+            // This was no review of what was lost: one is still needed.
+            self.clearing = false;
+        }
         if !self.kept.iter().all(Old::fits) {
             return Err(
                 "what the review found cannot be noted on this computer: review again".into(),
@@ -562,6 +569,9 @@ impl Past {
             fs::remove_file(dir.join(NEEDED))
                 .or_else(gone)
                 .map_err(failed)?;
+        }
+        if damaged {
+            return Err(DAMAGED.into());
         }
         Ok(out)
     }

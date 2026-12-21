@@ -674,8 +674,9 @@ for the sign-in itself.
   the findings and the hashes of the files are in it, never a flow's text, and a finding of the
   whole file has no place rather than an empty one. A note that cannot be read is set aside under a
   name of its own (`findings.damaged-1`, `-2`, …, none written over), and `findings.damages`
-  counts how many times that happened. What the agent found is shown all the same, and nothing goes
-  out with that review, whatever reason is given: only a review again can say what was lost. Until
+  counts how many times that happened. What the agent found is shown all the same, and noted in a
+  new note, so that a later review that finds nothing does not let it go without a reason; and
+  nothing goes out with that review, whatever reason is given: only a review again can say what was lost. Until
   one is done, `findings.review-needed` says so; both are written and removed only under the lock.
   What would not read back is never written.
 - What must be fixed is known by its file, its place and its words, and by the contents it was
@@ -683,7 +684,8 @@ for the sign-in itself.
   Before a yes is taken, the note is read again under the lock: when another review has found
   something in these very contents since, or the note was damaged since that review, the person is
   asked again, and so after every yes that comes once the branch is sent, as when another account
-  signed in meanwhile. Finishing a publish that was left asks the same before its pull request is
+  signed in meanwhile; and once more right before the pull request is opened, for another editor
+  may have noted something while the branch was sent. Then the branch is left, to be taken back. Finishing a publish that was left asks the same before its pull request is
   opened, and when it is stale it ends at the review, and the window says to take it back and
   publish it again with a new review. When the pull request opens, only what that review showed is
   forgotten, and only for the contents that were sent: found in other contents too, it stays with
@@ -732,7 +734,13 @@ time, under a lock that other programs heed too, and one editor of all goes on w
 it ends, and then another one. It reads the record again before each thing it sends, so a stop in
 one editor counts in all. A record has the number of its format and is checked whole when it is read:
 every file with its folder and the version before it, every hash and commit. One that is damaged or
-from another version of the app is shown as stopped, and the pull request is left as it is. The note
+from another version of the app is shown as stopped, with a link to its pull request; forgetting it
+closes that pull request on GitHub first. GitHub is asked about it then: one that is open, and was
+opened by this app as the account signed in now (from a `flow/` branch of the flows repository), is
+closed, and the record forgotten; one that is closed already is only forgotten; one that was
+merged is not closed, and the window says where it was merged and whether main has it, which is all
+that can be told without the record; the record stays until it is forgotten. When closing fails,
+the record stays, and the window says so, with GitHub's words under Details. The note
 of the publish goes only once the record of the merge is on the disk.
 
 What a person or a rule holds, such as an open conversation, is named and left to them. Nothing is
@@ -807,9 +815,10 @@ changelog field, and the note was read from just that field of just that flow or
 note starts as that field and stays it: writing in either changes both, as one undo step. Nothing
 is saved by itself. When the open flow has changes, the one button is "Save and check it": it saves
 as Save does, which never replaces a file that another program saved since it was opened here: it
-reads the file again first, and saves nothing when that read fails; and the host writes over it only
-while it still has that very text, one save at a time also across editors, under a lock in the
-checkout's `.flow-editor` folder. Then it
+reads the file again first, and saves nothing when that read fails; and the host writes over a file,
+in any way of replacing it, only while it still has that very text, which the page sends with each
+replace, whatever else could be read; that is asked under a lock in the checkout's `.flow-editor`
+folder, one save at a time also across editors, right before the file takes its place. Then it
 reads the list and the files again (when they cannot be read, it says so, and it can be asked
 again), and checks the version the save made, only when what it read
 is what was saved, also when the save gave the flow another id. Closing the window while it saves

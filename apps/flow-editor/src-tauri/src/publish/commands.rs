@@ -155,6 +155,8 @@ pub enum MergeOrder {
     Stop,
     Resume,
     Forget,
+    /// A record that cannot be read: its pull request is closed, and it is forgotten.
+    Close,
 }
 
 #[tauri::command]
@@ -162,13 +164,14 @@ pub async fn publish_tell_merge<R: Runtime>(
     app: AppHandle<R>,
     pull: u64,
     how: MergeOrder,
-) -> Result<(), HostError> {
+) -> Result<Option<String>, HostError> {
     blocking(move || {
         let publisher = app.state::<Publisher>();
         match how {
-            MergeOrder::Stop => publisher.stop_merge(pull),
-            MergeOrder::Resume => publisher.resume_merge(pull),
-            MergeOrder::Forget => publisher.forget_merge(pull),
+            MergeOrder::Stop => publisher.stop_merge(pull).map(|()| None),
+            MergeOrder::Resume => publisher.resume_merge(pull).map(|()| None),
+            MergeOrder::Forget => publisher.forget_merge(pull).map(|()| None),
+            MergeOrder::Close => publisher.close_merge(&follow(), pull),
         }
     })
     .await
@@ -200,6 +203,8 @@ pub async fn publish_deploy(commit: String, have: Option<String>) -> Result<Depl
 pub enum Page {
     Pull,
     Run,
+    /// The open pull requests: the number is not used.
+    Pulls,
 }
 
 /// Shows a pull request or a deploy run of the flows repository in the browser.
@@ -207,11 +212,11 @@ pub enum Page {
 pub async fn publish_open(what: Page, number: u64) -> Result<(), HostError> {
     blocking(move || {
         let number = number.to_string();
-        let kind = match what {
-            Page::Pull => "pr",
-            Page::Run => "run",
+        let args = match what {
+            Page::Pull => vec!["pr", "view", &number, "-R", FLOWS, "--web"],
+            Page::Run => vec!["run", "view", &number, "-R", FLOWS, "--web"],
+            Page::Pulls => vec!["pr", "list", "-R", FLOWS, "--web"],
         };
-        let args = [kind, "view", &number, "-R", FLOWS, "--web"];
         let said = shell(&Finder::system())?.gh(&args, SHORT).map_err(failed)?;
         if said.ok() {
             Ok(())

@@ -747,7 +747,26 @@ impl Place {
     }
 
     /// Writes a flow version's text, byte for byte, when [`Self::may_write`] lets it. That is
-    /// asked again just before the file changes, for a fetch may have come in between.
+    /// asked again just before the file changes, for a fetch may have come in between. With
+    /// `seen`, it is refused unless the flow's folder is still as it was then. A file is replaced
+    /// only while it has the text `base`, which the page read just before: nothing else is ever
+    /// written over. All of that is asked under the lock of the writes, right before the file
+    /// takes its place.
+    #[allow(clippy::too_many_arguments)]
+    pub fn write_over(
+        &self,
+        id: &str,
+        version: &str,
+        text: &str,
+        mode: WriteMode,
+        folder: Option<&str>,
+        seen: Option<&Seen>,
+        base: Option<&str>,
+    ) -> Result<FlowVersionFile, HostError> {
+        self.write_while(id, version, text, mode, folder, seen, base, &|| {})
+    }
+
+    /// The same for a new file, which has no text to replace.
     pub fn write(
         &self,
         id: &str,
@@ -756,21 +775,7 @@ impl Place {
         mode: WriteMode,
         folder: Option<&str>,
     ) -> Result<FlowVersionFile, HostError> {
-        self.write_while(id, version, text, mode, folder, None, &|| {})
-    }
-
-    /// The same, refused unless the flow's folder is still as it was `seen`: that is asked just
-    /// before the file changes too.
-    pub fn write_as_seen(
-        &self,
-        id: &str,
-        version: &str,
-        text: &str,
-        mode: WriteMode,
-        folder: Option<&str>,
-        seen: &Seen,
-    ) -> Result<FlowVersionFile, HostError> {
-        self.write_while(id, version, text, mode, folder, Some(seen), &|| {})
+        self.write_while(id, version, text, mode, folder, None, None, &|| {})
     }
 
     /// Refuses when the flow's folder is not as it was `seen`. The file that is `replaced` must have
@@ -817,6 +822,7 @@ impl Place {
         mode: WriteMode,
         folder: Option<&str>,
         seen: Option<&Seen>,
+        base: Option<&str>,
         meanwhile: &dyn Fn(),
     ) -> Result<FlowVersionFile, HostError> {
         // One at a time: what one write finds in the folder stays true until it has written. Across
@@ -836,10 +842,26 @@ impl Place {
             meanwhile();
             seen.map_or(Ok(()), |s| self.is_as_seen(id, s, replaced.as_deref()))?;
             let now = published::revision(&self.root).ok();
-            if now.is_some() && now.as_ref() == first.as_ref().ok().map(|m| &m.revision) {
+            if now.is_none() || now.as_ref() != first.as_ref().ok().map(|m| &m.revision) {
+                self.may_write(&self.on_main(), &w)?;
+            }
+            // Last: what is replaced has the very text that was read.
+            if replaced.is_none() {
                 return Ok(());
             }
-            self.may_write(&self.on_main(), &w)
+            let Some(base) = base else {
+                return Err(HostError::new(
+                    ErrorKind::Invalid,
+                    format!("{id} {version} is replaced only while it has the text that was read"),
+                ));
+            };
+            if flows::read_file(&self.root, &w.file).ok().as_deref() != Some(base) {
+                return Err(HostError::new(
+                    ErrorKind::FolderChanged,
+                    format!("{id} {version} changed while it was saved"),
+                ));
+            }
+            Ok(())
         })?;
         Ok(FlowVersionFile {
             version: version.to_owned(),
@@ -1247,7 +1269,7 @@ mod tests {
         fs::remove_dir_all(c.0.join("lite").join("other-pack")).unwrap();
         let fetch = || c.fetch();
         let create = WriteMode::Create;
-        let e = place.write_while("other-pack", "1.0.0", "x", create, None, None, &fetch);
+        let e = place.write_while("other-pack", "1.0.0", "x", create, None, None, None, &fetch);
         assert_eq!(e.unwrap_err().kind, ErrorKind::Published);
         assert!(!c.0.join("lite").join("other-pack").exists());
     }

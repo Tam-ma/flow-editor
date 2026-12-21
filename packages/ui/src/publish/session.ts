@@ -134,6 +134,22 @@ export class PublishSession {
     return refused;
   }
 
+  /**
+   * Closes the pull request of a record that cannot be read, and forgets the record: what GitHub
+   * said of one that was merged instead, or why it could not be closed.
+   */
+  async closeMerge(pull: number): Promise<{ said: string | null; refused: string | null }> {
+    let said: string | null = null;
+    let refused: string | null = null;
+    try {
+      said = await this.host.tellMerge(pull, "close");
+    } catch (e) {
+      refused = failure(e);
+    }
+    await this.lookAtMerges();
+    return { said, refused };
+  }
+
   private set(change: Partial<PublishJob & { id: number | null }>) {
     if (!this.job) return;
     this.job = { ...this.job, ...change };

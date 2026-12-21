@@ -841,11 +841,14 @@ mod tests {
         text: &str,
         mode: WriteMode,
     ) -> Result<PathBuf, HostError> {
-        Ok(PathBuf::from(
-            place(source, root)?
-                .write(id, version, text, mode, None)?
-                .path,
-        ))
+        let place = place(source, root)?;
+        // What it replaces is what is there now, as the page reads it just before.
+        let base = match mode {
+            WriteMode::Create => None,
+            _ => place.read(id, version).ok(),
+        };
+        let written = place.write_over(id, version, text, mode, None, None, base.as_deref())?;
+        Ok(PathBuf::from(written.path))
     }
 
     #[test]

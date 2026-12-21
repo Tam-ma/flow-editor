@@ -444,6 +444,12 @@ impl Publisher {
         self.merges.forget(pull)
     }
 
+    /// Closes the pull request of a record that cannot be read, and forgets the record; or says
+    /// what became of one that was merged.
+    pub fn close_merge(&self, follow: &Follow, pull: u64) -> Result<Option<String>, HostError> {
+        self.merges.close_pull(follow, pull)
+    }
+
     /// Starts to publish. Its number is what the rest is asked with.
     pub fn start(&self, setup: Setup, request: Request) -> Result<u32, HostError> {
         let flows = flows_of(&setup.flows, &request)?;

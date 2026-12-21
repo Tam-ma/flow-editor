@@ -401,8 +401,8 @@ function Unfinished(props: {
     <div data-testid="unfinished">
       {stale ? (
         <p data-testid="unfinished-stale">
-          {names} was sent to GitHub but not finished, and something was found in it since it was
-          said yes to. Take it back, and publish it again with a new review.
+          {names} was sent to GitHub but not finished. Something was found in it after it was
+          approved. Take it back and publish it again with a new review.
         </p>
       ) : (
         <p>{names} was sent to GitHub but not finished.</p>

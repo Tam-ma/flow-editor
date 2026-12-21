@@ -404,13 +404,11 @@ fn write_flow(
     mode: WriteMode,
     folder: Option<String>,
     seen: Option<place::Seen>,
+    base: Option<String>,
 ) -> Result<FlowVersionFile, HostError> {
     let place = checkouts.bound(&source, &opened, folder.as_deref())?;
-    let folder = folder.as_deref();
-    match seen {
-        Some(seen) => place.write_as_seen(&id, &version, &text, mode, folder, &seen),
-        None => place.write(&id, &version, &text, mode, folder),
-    }
+    let (folder, seen, base) = (folder.as_deref(), seen.as_ref(), base.as_deref());
+    place.write_over(&id, &version, &text, mode, folder, seen, base)
 }
 
 // The dialogs block until the owner answers, so these run off the main thread (async).

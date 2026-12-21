@@ -196,15 +196,25 @@ export class MemoryPublisher implements PublishHost {
     return [this.merge];
   }
 
-  async tellMerge(pull: number, how: MergeOrder): Promise<void> {
+  /** What closing the pull request of a damaged record comes to: what GitHub said, or done. */
+  closes: { said: string | null } | { refused: string } = { said: null };
+
+  async tellMerge(pull: number, how: MergeOrder): Promise<string | null> {
     this.calls.push(`${how} ${pull}`);
     if (this.merge?.pull !== pull) throw new Error("that is not known");
+    if (how === "close") {
+      if (this.merge.commit) throw new Error("its record can be read: it is stopped, or merged");
+      if ("refused" in this.closes) throw new Error(this.closes.refused);
+      if (this.closes.said === null) this.merge = null;
+      return this.closes.said;
+    }
     if (how === "forget") this.merge = null;
     else if (how === "resume") {
       this.stages = [{ stage: "waiting", why: null, blocked: false, checks: [] }];
     } else if (this.merge.stage === "merging") {
       throw new Error("GitHub is merging it: it cannot be stopped any more");
     } else this.stages = [{ stage: "stopped", why: "You stopped it.", again: true }];
+    return null;
   }
 
   async confirm(_job: number, ask: number, answers: ReviewAnswers): Promise<void> {
@@ -287,7 +297,7 @@ export class MemoryPublisher implements PublishHost {
     return { run, report: `${run?.id}/${run?.run_attempt}` === have ? null : report };
   }
 
-  async open(what: "pull" | "run", number: number): Promise<void> {
+  async open(what: "pull" | "run" | "pulls", number: number): Promise<void> {
     this.calls.push(`open ${what} ${number}`);
   }
 }

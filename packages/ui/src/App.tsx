@@ -961,10 +961,11 @@ export function App(props: {
       // What is replaced is what this editor saved or opened last: nobody else's. It is read again
       // now, and the host writes over nothing but that very text.
       let seen = checked.seen;
+      let base: string | undefined;
       if (!(moved || state.isNew)) {
-        let base: string;
+        let read: string;
         try {
-          base = await host.readFlow(s.source, s.flowId, s.version, s.file);
+          read = await host.readFlow(s.source, s.flowId, s.version, s.file);
         } catch (e) {
           if (at !== epoch.current) return;
           error(
@@ -973,7 +974,8 @@ export function App(props: {
           return;
         }
         if (at !== epoch.current) return;
-        if (!s.store.hasSaved(base)) {
+        base = read;
+        if (!s.store.hasSaved(read)) {
           error(
             `Not saved: ${to.id} ${to.version} was saved by another program since it was opened here. Your changes are still here: export them, and open the flow again to see the other ones`,
           );
@@ -981,7 +983,7 @@ export function App(props: {
         }
         seen = seen && {
           ...seen,
-          files: seen.files.map((f) => (f.file === s.file ? { ...f, text: base } : f)),
+          files: seen.files.map((f) => (f.file === s.file ? { ...f, text: read } : f)),
         };
       }
       const again = async () => {
@@ -1001,6 +1003,7 @@ export function App(props: {
             mode,
             s.folder,
             seen,
+            base,
           );
         } finally {
           delete s.writing;

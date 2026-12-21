@@ -77,7 +77,8 @@ const publisher: PublishHost = {
   review: (job: number, ask: number, agent: string) =>
     call<void>("publish_review", { job, ask, agent }),
   merges: () => call<PublishMerge[]>("publish_merges"),
-  tellMerge: (pull: number, how: MergeOrder) => call<void>("publish_tell_merge", { pull, how }),
+  tellMerge: (pull: number, how: MergeOrder) =>
+    call<string | null>("publish_tell_merge", { pull, how }),
   cancel: (job: number) => call<void>("publish_cancel", { job }),
   unfinished: () => call<PublishPlan[]>("publish_unfinished"),
   finish: (commit: string, how: "open" | "remove") =>
@@ -86,7 +87,8 @@ const publisher: PublishHost = {
     call<unknown>("publish_progress", { folder, id, version, file }),
   deploy: (commit: string, have: string | null) =>
     call<DeployAnswer>("publish_deploy", { commit, have }),
-  open: (what: "pull" | "run", number: number) => call<void>("publish_open", { what, number }),
+  open: (what: "pull" | "run" | "pulls", number: number) =>
+    call<void>("publish_open", { what, number }),
 };
 
 /** The host inside the app: every call is a Rust command (src-tauri/src/lib.rs). */
@@ -154,8 +156,9 @@ export class TauriHost implements Host {
     mode: WriteMode,
     folder?: string,
     seen?: FolderSeen,
+    base?: string,
   ): Promise<FlowVersionFile> {
-    return call("write_flow", { source, opened, id, version, text, mode, folder, seen });
+    return call("write_flow", { source, opened, id, version, text, mode, folder, seen, base });
   }
 
   pickFolder(): Promise<string | null> {
