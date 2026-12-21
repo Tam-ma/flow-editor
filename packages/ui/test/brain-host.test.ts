@@ -96,7 +96,18 @@ describe("Brain's flows and tooling", () => {
       version: "1.1.0",
       file: "brain/sample-build/1.1.0.json",
     };
-    await host.writeFlow("brain", opened, "sample-build", "1.1.0", saved, "replace");
+    const was = await host.readFlow("brain", "sample-build", "1.1.0");
+    await host.writeFlow(
+      "brain",
+      opened,
+      "sample-build",
+      "1.1.0",
+      saved,
+      "replace",
+      undefined,
+      undefined,
+      was,
+    );
     expect(await host.readFlow("brain", "sample-build", "1.1.0")).toBe(saved);
     const old = { ...opened, version: "1.0.0", file: "brain/sample-build/1.0.0.json" };
     const refused = host.writeFlow("brain", old, "sample-build", "1.0.0", saved, "replace");

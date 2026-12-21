@@ -32,6 +32,11 @@ export interface PublishRules {
   problems(c: Candidate): string[];
   /** The changelog note the file has, or an empty text. */
   note(c: Candidate): string;
+  /**
+   * The one changelog field the note is the text of: the flow's own (null), or that of the
+   * playbook with this id. Undefined when it is no one field's, as when several playbooks changed.
+   */
+  noteFrom(c: Candidate): string | null | undefined;
 }
 
 export function rulesOf(source: SourceDef, contract: SourceContract): PublishRules {
@@ -39,6 +44,29 @@ export function rulesOf(source: SourceDef, contract: SourceContract): PublishRul
   const adapter = contract.adapter(0);
   const { versions } = adapter;
   if (!versions) throw new Error(`the versions of ${source.displayName} are not known`);
+  /** The note, and the one field it is the text of. */
+  const noted = (c: Candidate): { text: string; from?: string | null } => {
+    const { doc } = adapter.parse(c.text);
+    if (doc === null) return { text: "" };
+    const before = c.published.flatMap((f) => (f.doc === null ? [] : [f.doc]));
+    const noteIn = (d: unknown, part?: string) =>
+      (versions.head(d, catalog, part)?.note ?? "").trim();
+    if (!versions.parts) {
+      const base = newestFile(versions, c.published);
+      const note = noteIn(doc);
+      // One that was not changed tells of the version before this one.
+      return base?.doc && noteIn(base.doc) === note ? { text: "" } : { text: note, from: null };
+    }
+    const notes = versions.parts(doc).flatMap((part) => {
+      const version = versions.versionOf(doc, part);
+      const known = before.some((d) => versions.versionOf(d, part) === version);
+      const text = known ? "" : noteIn(doc, part);
+      return text ? [{ part, text }] : [];
+    });
+    const [only] = notes;
+    if (only && notes.length === 1) return { text: only.text, from: only.part };
+    return { text: notes.map((n) => `- ${n.part}: ${n.text}`).join("\n") };
+  };
   const rules: PublishRules = {
     problems(c) {
       const { published } = c;
@@ -82,28 +110,8 @@ export function rulesOf(source: SourceDef, contract: SourceContract): PublishRul
       if (takes && !rules.note(c)) out.push("it has no changelog note of its own");
       return out;
     },
-    note(c) {
-      const { doc } = adapter.parse(c.text);
-      if (doc === null) return "";
-      const before = c.published.flatMap((f) => (f.doc === null ? [] : [f.doc]));
-      const noteIn = (d: unknown, part?: string) =>
-        (versions.head(d, catalog, part)?.note ?? "").trim();
-      if (!versions.parts) {
-        const base = newestFile(versions, c.published);
-        const note = noteIn(doc);
-        // One that was not changed tells of the version before this one.
-        return base?.doc && noteIn(base.doc) === note ? "" : note;
-      }
-      const notes = versions.parts(doc).flatMap((part) => {
-        const version = versions.versionOf(doc, part);
-        const known = before.some((d) => versions.versionOf(d, part) === version);
-        const text = known ? "" : noteIn(doc, part);
-        return text ? [{ part, text }] : [];
-      });
-      const [only] = notes;
-      if (only && notes.length === 1) return only.text;
-      return notes.map((n) => `- ${n.part}: ${n.text}`).join("\n");
-    },
+    note: (c) => noted(c).text,
+    noteFrom: (c) => noted(c).from,
   };
   return rules;
 }
