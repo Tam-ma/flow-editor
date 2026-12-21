@@ -955,8 +955,8 @@ Each source's rules and runner come from the repository and commit that `flows.j
   every file, only once all of them check after that start. Brain's and Lite's runners are found
   the same way, each in the repository its `flows.json` entry names; the archive is
   `tamma-flow-runner-<system>.tar.gz`, and its whole folder is kept. A release with no archive for
-  this computer (older Lite releases have no Windows one) shows "not available for this version",
-  a plain state, not an error.
+  this computer (older Lite releases have no Windows one) shows "not available for this version on
+  Windows" (or on a Mac with Apple silicon, an Intel Mac, Linux), a plain state, not an error.
 - **Versions.** Each version is a folder of its own; `<commit>.current` names the one in use, and a
   new one replaces it in one step. A run holds its version with a lease: a shared lock of the
   system's own on `<version>.lease`, so that it holds across every instance of the app. A launch

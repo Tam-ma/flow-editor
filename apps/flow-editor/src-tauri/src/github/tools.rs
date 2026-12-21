@@ -1176,6 +1176,17 @@ fn tagged(api: &dyn Api, t: &Tooling) -> Result<Option<String>, ApiError> {
 
 /// The release of `t`'s runner, for `system`: what it is, and how big, without downloading it.
 /// Its tag must be on `t`'s commit itself.
+/// A system as the page names it.
+pub(crate) fn computer(system: &str) -> &'static str {
+    match system {
+        "aarch64-apple-darwin" => "a Mac with Apple silicon",
+        "x86_64-apple-darwin" => "an Intel Mac",
+        "x86_64-pc-windows-msvc" => "Windows",
+        "x86_64-unknown-linux-gnu" => "Linux",
+        _ => "this computer",
+    }
+}
+
 pub fn release(api: &dyn Api, t: &Tooling, system: &str) -> Result<Release, Failure> {
     let at = format!("{}/releases/tags/{}", repo_at(t), encoded(&t.tag()));
     let bytes = match get_bytes(api, &at, JSON, MOST_JSON) {
@@ -1211,7 +1222,8 @@ pub fn release(api: &dyn Api, t: &Tooling, system: &str) -> Result<Release, Fail
         (None, _) => {
             // Older releases were not built for every system: that is no error.
             return Err(Failure::Unpublished(format!(
-                "not available for this version on this computer ({system})"
+                "not available for this version on {}",
+                computer(system)
             )));
         }
         (_, None) => {
@@ -2376,17 +2388,23 @@ pub mod tests {
         let e = release(&api, &t, "x86_64-pc-windows-msvc").unwrap_err();
         assert_eq!(
             e,
-            Failure::Unpublished(
-                "not available for this version on this computer (x86_64-pc-windows-msvc)".into()
-            )
+            Failure::Unpublished("not available for this version on Windows".into())
         );
         assert_eq!(
             FetchedState::from(e),
             FetchedState::Unpublished {
-                why: "not available for this version on this computer (x86_64-pc-windows-msvc)"
-                    .into()
+                why: "not available for this version on Windows".into()
             }
         );
+    }
+
+    #[test]
+    fn each_system_has_a_plain_name() {
+        assert_eq!(computer("aarch64-apple-darwin"), "a Mac with Apple silicon");
+        assert_eq!(computer("x86_64-apple-darwin"), "an Intel Mac");
+        assert_eq!(computer("x86_64-pc-windows-msvc"), "Windows");
+        assert_eq!(computer("x86_64-unknown-linux-gnu"), "Linux");
+        assert_eq!(computer("riscv64-unknown-linux-gnu"), "this computer");
     }
 
     #[test]

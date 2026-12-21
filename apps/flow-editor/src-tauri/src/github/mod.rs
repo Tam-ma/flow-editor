@@ -1466,7 +1466,10 @@ mod tests {
         assert_eq!(
             *state_of(&list, "lite", "runner"),
             FetchedState::Unpublished {
-                why: format!("not available for this version on this computer ({system})")
+                why: format!(
+                    "not available for this version on {}",
+                    tools::computer(system)
+                )
             }
         );
     }
