@@ -332,8 +332,8 @@ export class Updates {
 
   /** What a restart would lose, as the page has it now. A restart waiting for it goes on. */
   setWork(work: Work): void {
-    const key = (w: Work) =>
-      JSON.stringify([w.unsaved, w.running, w.typing ?? [], w.standIns ?? []]);
+    // Every reason, as it is said: a change to any of them is a change.
+    const key = (w: Work) => whyNot(w).join("\n");
     const same = key(work) === key(this.work);
     this.work = work;
     if (same) return;
