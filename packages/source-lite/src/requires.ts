@@ -3,7 +3,7 @@
  * the check that its `requires` says so (tamma-brain `crates/tamma-brain-flows/src/requires.rs`).
  */
 import { type ActionCatalog, type Issue, joinPointer, type Requirement } from "@flow-editor/core";
-import { liteInfo } from "./contract.ts";
+import { liteFeatureWords, liteInfo } from "./contract.ts";
 import { workflowFeatures } from "./graph.ts";
 import { gatewayFor } from "./releases.ts";
 import { compareLiteVersions, parseLiteVersion } from "./semver.ts";
@@ -169,7 +169,7 @@ export function requirementsOf(w: unknown, catalog: ActionCatalog): Requirement[
       ...declared("engine"),
       minimum: `>=${least.engine}`,
       met: engine >= least.engine,
-      why: `it uses ${least.because.join(", ")}`,
+      why: `it uses ${least.because.map((f) => liteFeatureWords(f, catalog)).join(", ")}`,
     },
     {
       path: ["requires", "gateway"],

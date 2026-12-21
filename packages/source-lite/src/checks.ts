@@ -12,7 +12,7 @@ import {
   outcomeWords,
   type ValidationContext,
 } from "@flow-editor/core";
-import { liteInfo, stageFloors } from "./contract.ts";
+import { liteFeatureWords, liteInfo, stageFloors } from "./contract.ts";
 import { featuresOf, heldToKind, templateVars } from "./graph.ts";
 import { checkDeclared } from "./requires.ts";
 import { liteSatisfies, parseLiteRange, parseLiteVersion } from "./semver.ts";
@@ -474,7 +474,7 @@ function checkWorkflow(
       issues.push({
         code: "needs-newer-engine",
         severity: "error",
-        message: `playbook ${name} uses ${over.join(", ")}, which engine ${running} cannot run (it needs engine ${Math.max(...over.map((f) => table[f] as number))})`,
+        message: `playbook ${name} uses ${over.map((f) => liteFeatureWords(f, ctx.catalog)).join(", ")}, which engine ${running} cannot run (it needs engine ${Math.max(...over.map((f) => table[f] as number))})`,
         pointer: used.get(over[0] as string) as string,
       });
     }

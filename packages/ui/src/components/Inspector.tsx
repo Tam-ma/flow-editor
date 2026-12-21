@@ -3,6 +3,7 @@ import {
   actionOf,
   type CatalogAction,
   type FlowGraph,
+  featureWords,
   issueNodeId,
   issueWords,
   type LocatedIssue,
@@ -1206,11 +1207,13 @@ function FlowPanel(
 
       <Field
         id={`${base}-engine`}
-        label="requires.engine"
+        label="Engine"
+        name="requires.engine"
         hint={
           need ? (
             <span data-testid="engine-needed">
-              needs &gt;={need.version} ({need.because.join(", ")})
+              needs &gt;={need.version} (it uses{" "}
+              {need.because.map((f) => featureWords(f, catalog)).join(", ")})
             </span>
           ) : undefined
         }

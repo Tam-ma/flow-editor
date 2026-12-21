@@ -430,6 +430,19 @@ function checkBranches(w: World): Issue[] {
 }
 
 /** A type name without its assembly and namespace, and without the mark of one that may be empty. */
+/** A type of value as the field's list of types says it, in a sentence. */
+const TYPE_WORDS: Record<string, string> = {
+  String: "text",
+  Boolean: "yes or no",
+  Int32: "a whole number",
+  Int64: "a large whole number",
+  Double: "a number",
+  Decimal: "an exact decimal number",
+  Object: "any type",
+};
+
+const typeWords = (type: string) => TYPE_WORDS[shortType(type)] ?? shortType(type);
+
 function shortType(type: string): string {
   const name = type.split(",")[0]!.trim();
   return plainType(name.slice(name.lastIndexOf(".") + 1));
@@ -622,8 +635,8 @@ function checkValues(
         issue(
           "bad-params",
           other
-            ? `${titled(input ?? output ?? { name })} of ${entry.type} is ${other}, so it ${input ? "takes an expression" : "goes to a variable"}`
-            : `${entry.type} has no input or output ${fieldTitle(name)}`,
+            ? `${titled(input ?? output ?? { name })} of step ${id} is ${other}, so it ${input ? "takes an expression" : "goes to a variable"}`
+            : `step ${id} has no input or output ${fieldTitle(name)}`,
           at,
           id,
         ),
@@ -634,7 +647,7 @@ function checkValues(
       issues.push(
         issue(
           "bad-params",
-          `${name} of ${entry.type} is ${known.type}, not ${value.typeName}`,
+          `${titled(known)} of step ${id} is ${typeWords(known.type)}, not ${typeWords(str(value.typeName) ?? "")}`,
           `${at}/typeName`,
           id,
         ),

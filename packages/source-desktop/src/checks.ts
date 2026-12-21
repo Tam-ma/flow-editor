@@ -268,8 +268,11 @@ export function moreBumpFindings(
   const [old, next] = [flows(before.doc), flows(after.doc)];
   for (const id of new Set([...old.keys(), ...next.keys()])) {
     if (old.get(id) === next.get(id)) continue;
-    const what = !old.has(id) ? "was added" : !next.has(id) ? "was removed" : "has another range";
-    const reason = `${id} ${what} in requires.flows`;
+    const reason = !old.has(id)
+      ? `it now starts ${id}`
+      : !next.has(id)
+        ? `it no longer starts ${id}`
+        : `it starts other versions of ${id}`;
     out.push({ bump: "minor", reason, at: `flow/requires/flows/${id}` });
   }
   return out;

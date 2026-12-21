@@ -9,6 +9,8 @@ import {
   adoptSource,
   cloneTracked as clone,
   END,
+  featureWords,
+  fieldTitle,
   type NodeKind,
   parseEngineRequirement,
   perDocument,
@@ -62,11 +64,21 @@ const KIND_ORDER: readonly NodeKind[] = [
   "outcome",
 ];
 
-/** Engine features in words: activities, and the inputs of activities that are older than them. */
-const usedIn = (features: readonly string[]) => {
-  const named = features.map((f) => f.slice(f.indexOf(":") + 1));
+/**
+ * Engine features in words: activities by their titles, and the inputs of activities that are
+ * older than them.
+ */
+const usedIn = (features: readonly string[], cat: ActionCatalog) => {
   const whole = new Set(features.filter((f) => f.startsWith("action:")).map((f) => f.slice(7)));
-  return named.filter((n) => whole.has(n) || !whole.has(n.slice(0, n.lastIndexOf("."))));
+  const title = (type: string) =>
+    [...cat.actions, ...(cat.notCallable ?? [])].find((a) => a.id === type)?.title ?? type;
+  return features.flatMap((f) => {
+    const n = f.slice(f.indexOf(":") + 1);
+    if (f.startsWith("action:")) return [`the ${title(n)} activity`];
+    if (!f.startsWith("input:")) return [featureWords(f, cat)];
+    const type = n.slice(0, n.lastIndexOf("."));
+    return whole.has(type) ? [] : [`${fieldTitle(n.slice(type.length + 1))} of ${title(type)}`];
+  });
 };
 
 /** Keys that would reach an object's prototype rather than one of its fields. */
@@ -442,7 +454,7 @@ export function brainEditor(catalog: ActionCatalog): SourceEditor<BrainFlow> {
         met: declared !== null && (least === undefined || declared >= least),
         why:
           need && least !== cat.engine?.baseline
-            ? `it uses ${usedIn(need.because).join(", ")}`
+            ? `it uses ${usedIn(need.because, cat).join(", ")}`
             : "the first engine has all it uses",
       },
     ];

@@ -3,7 +3,7 @@
  * field shows them. The name and number the file has are for the details.
  */
 
-import type { Floor, Issue } from "./model.ts";
+import type { ActionCatalog, Floor, Issue } from "./model.ts";
 import { exactIn, type StoredUnit, timeIn, timeText, timeTitle } from "./times.ts";
 import { NAME_MAX, sentenceOf, wordsOf } from "./words.ts";
 
@@ -65,6 +65,60 @@ export function exactAmount(text: string, unit?: StoredUnit): string | undefined
 /** An outcome as words: `depth_limit` is "depth limit"; an outcome the file names is not changed otherwise. */
 export const outcomeWords = (name: string): string =>
   name.length > NAME_MAX ? name : name.replace(/_+/g, " ").trim() || name;
+
+/** Where a step goes, for each route an engine has. */
+const TARGETS: Record<string, string> = {
+  goto: "going to another step",
+  complete: "ending the run as complete",
+  halt: "halting the run",
+  escalate: "handing the run to a person",
+  retry: "trying a step again",
+};
+
+/**
+ * A feature of an engine's table (`field:WorkflowDef.changelog`, `kind:branch`) in words: "the
+ * Changelog field", "branch steps". An action or a call goes by the catalog's title, and a kind of
+ * step by `kindTitle`, else by the title of the catalog's action of that id (as Lite's catalog
+ * lists its kinds of steps). A feature of a kind not known here is as the table has it.
+ */
+export function featureWords(
+  feature: string,
+  catalog?: Pick<ActionCatalog, "actions" | "triggers">,
+  kindTitle?: (id: string) => string | undefined,
+): string {
+  const at = feature.indexOf(":");
+  const [kind, id] = [feature.slice(0, at), feature.slice(at + 1)];
+  if (at < 0 || !id) return feature;
+  const last = id.slice(id.lastIndexOf(".") + 1);
+  const action = () => catalog?.actions.find((a) => a.id === id)?.title;
+  switch (kind) {
+    case "field":
+      return `the ${fieldTitle(last)} field`;
+    case "param":
+      return `the ${fieldTitle(last)} parameter`;
+    case "kind":
+    case "stage_kind":
+      return `${(kindTitle?.(id) ?? action() ?? id).toLowerCase()} steps`;
+    case "target":
+      return TARGETS[id] ?? `the ${id} route`;
+    case "action":
+      return `the ${action() ?? id} action`;
+    case "call":
+      return `the ${action() ?? fieldTitle(id)} call`;
+    case "delivery_action":
+      return `the ${fieldTitle(id)} delivery`;
+    case "template_var":
+      return `the {{${id}}} template value`;
+    case "event_field":
+      return `the ${fieldTitle(id)} event field`;
+    case "format":
+      return `format ${id}`;
+    case "trigger":
+      return `the ${catalog?.triggers?.find((t) => t.id === id)?.title ?? id} trigger`;
+    default:
+      return feature;
+  }
+}
 
 /** A value of a field, by its name: a time when the name says it is one. */
 export const fieldValue = (name: string, value: number): string => amountText(value, timeIn(name));

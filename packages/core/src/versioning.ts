@@ -1,3 +1,4 @@
+import { featureWords } from "./field-words.ts";
 import { typeWord } from "./fields.ts";
 import { flowOutcomes, whyNotCallable } from "./graph.ts";
 import type { ActionCatalog, FlowGraph, FlowNode, Issue } from "./model.ts";
@@ -297,7 +298,10 @@ export function engineNeeds(g: FlowGraph, catalog: ActionCatalog): Need[] {
   if (!engine && declared === null) return [];
   const uses = requiredEngine(g, catalog);
   const least = Math.max(uses?.version ?? 0, engine?.baseline ?? 0, declared ?? 0);
-  const because = uses && uses.because.length <= 3 ? ` (it uses ${uses.because.join(", ")})` : "";
+  const because =
+    uses && uses.because.length <= 3
+      ? ` (it uses ${uses.because.map((f) => featureWords(f, catalog)).join(", ")})`
+      : "";
   const kinds = supportedKinds(catalog);
   const strange = g.nodes.find(
     (n) =>
@@ -363,6 +367,7 @@ export function checkEngine(g: FlowGraph, catalog: ActionCatalog): Issue[] {
   const need = requiredEngine(g, catalog);
   if (!need) return issues;
   const pointer = g.requires?.pointer ?? "";
+  const uses = need.because.map((f) => featureWords(f, catalog)).join(", ");
   const written = g.requires?.engine;
   const declared =
     written === undefined ? engine.baseline : parseEngineRequirement(written, engine);
@@ -379,8 +384,8 @@ export function checkEngine(g: FlowGraph, catalog: ActionCatalog): Issue[] {
       severity: "error",
       message:
         written === undefined
-          ? `the flow must say that it needs engine ">=${need.version}", as it uses ${need.because.join(", ")}`
-          : `the flow says it needs engine ${written}, but it uses ${need.because.join(", ")}, which need engine ${need.version}`,
+          ? `the flow must say that it needs engine ">=${need.version}", as it uses ${uses}`
+          : `the flow says it needs engine ${written}, but it uses ${uses}, which need engine ${need.version}`,
       pointer,
     });
   }
