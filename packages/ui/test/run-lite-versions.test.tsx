@@ -65,7 +65,7 @@ async function going() {
 describe("a Lite run that is going", () => {
   it("says in words where each step's outcome came from", async () => {
     await going();
-    const run = textOf(screen.getByTestId("run"));
+    const run = document.body.textContent ?? "";
     expect(run).toContain("· stand-in result");
     expect(run).not.toMatch(/\bstub\b/);
   });

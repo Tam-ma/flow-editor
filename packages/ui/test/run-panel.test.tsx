@@ -223,7 +223,7 @@ describe("the Run panel", () => {
     // Version 1.3.0 wants more than 5; and then the person says no.
     expect(screen.getByTestId("ran-any-1").textContent).toContain("case 1");
     expect(screen.getByTestId("ran-ask-1").textContent).toContain("rejected");
-    expect(screen.getByTestId("ran-ask-1").textContent).toContain("scripted");
+    expect(screen.getByTestId("ran-ask-1").textContent).toContain("as set for this run");
 
     click("run-back");
     // The form is as it was left.

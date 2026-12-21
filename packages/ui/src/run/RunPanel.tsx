@@ -91,6 +91,18 @@ export const runsAs = (source: SourceId, flow: Pick<OpenFlow, "flowId" | "part">
   clientOf(source).flowId(flow.flowId, flow.part);
 
 /** Runs the flow that is open, and shows the runs of this session. */
+
+/** Where a runner says a step's outcome came from, in words; one not known here as it says. */
+const FROM_WORDS: Record<string, string> = {
+  stub: "stand-in result",
+  recorded: "as recorded",
+  control: "stopped from here",
+  limit: "a limit was reached",
+  scripted: "as set for this run",
+  children: "from the playbooks it started",
+};
+const fromWords = (from: string) => FROM_WORDS[from] ?? from;
+
 export function RunPanel(props: RunPanelProps) {
   const { session, source, flow } = props;
   const s = useRunSession(session);
@@ -886,7 +898,12 @@ function Steps(props: { state: RunState; flowId: string; store: AnyStore }) {
                   ) : (
                     sign.says
                   )}
-                  {s.from ? <span className="muted small"> · {s.from}</span> : null}
+                  {s.from ? (
+                    <span className="muted small" title={tipOf(s.from, fromWords(s.from))}>
+                      {" "}
+                      · {fromWords(s.from)}
+                    </span>
+                  ) : null}
                 </span>
               </button>
               {isOpen ? <StepDetail stage={s} /> : null}
