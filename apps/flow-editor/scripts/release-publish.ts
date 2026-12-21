@@ -354,9 +354,16 @@ function assertDraftAssetsMatch(
         `uploaded asset ${name} has size ${asset.size}, expected ${local.bytes.length}`,
       );
     }
-    if (asset.digest && asset.digest !== `sha256:${local.sha256}`) {
+    const expectedDigest = `sha256:${local.sha256}`;
+    if (asset.digest) {
+      if (asset.digest !== expectedDigest) {
+        throw new Error(
+          `uploaded asset ${name} has digest ${asset.digest}, expected ${expectedDigest}`,
+        );
+      }
+    } else if (expectedAsset.digest) {
       throw new Error(
-        `uploaded asset ${name} has digest ${asset.digest}, expected sha256:${local.sha256}`,
+        `uploaded asset ${name} lost its previously verified digest (expected ${expectedDigest})`,
       );
     }
   }
@@ -444,6 +451,14 @@ export async function publishRelease(
   release = await getReleaseById(client, releaseId);
   assertOwnedWorkflowDraft(release, tag, expectedSha, marker);
   const uploadedByName = assertDraftAssetsMatch(release, expectedFiles, localFiles, uploadedAssets);
+  // Preserve any digest observed on upload or on the verified GET refresh for the final pre-PATCH check.
+  const verifiedAssets = new Map<string, ReleaseAsset>(
+    expectedFiles.map((name) => {
+      const fromUpload = uploadedAssets.get(name)!;
+      const fromRefresh = uploadedByName.get(name)!;
+      return [name, { ...fromRefresh, digest: fromRefresh.digest || fromUpload.digest || null }];
+    }),
+  );
 
   const downloadedDir = mkdtempSync(join(tmpdir(), "fe-verify-upload-"));
   try {
@@ -473,7 +488,7 @@ export async function publishRelease(
   await verifyTagPointsToSha(client, tag, expectedSha);
   release = await getReleaseById(client, releaseId);
   assertOwnedWorkflowDraft(release, tag, expectedSha, marker);
-  assertDraftAssetsMatch(release, expectedFiles, localFiles, uploadedAssets);
+  assertDraftAssetsMatch(release, expectedFiles, localFiles, verifiedAssets);
 
   // 10. Publish by numeric release ID.
   await apiJson<GitHubRelease>(client, "PATCH", `/repos/${client.repo}/releases/${releaseId}`, {

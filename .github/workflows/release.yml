@@ -164,8 +164,9 @@ jobs:
           workspaces: apps/flow-editor/src-tauri
           key: release-${{ matrix.name }}
       - run: pnpm install --frozen-lockfile
-      # Each build brings Lite's runner and Node of its own processor, each checked by its SHA-256.
-      - name: bring Lite's runner and its Node, as pinned
+      # Each build brings the Node that Lite's runner runs on, of its own processor, checked by its
+      # SHA-256. The runner itself is not bundled: the editor downloads the release the flows name.
+      - name: bring the Node Lite's runner runs on, as pinned
         working-directory: apps/flow-editor
         env:
           TARGET: ${{ matrix.target }}
