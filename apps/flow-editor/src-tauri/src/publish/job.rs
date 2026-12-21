@@ -144,6 +144,23 @@ impl Job {
         }
     }
 
+    /// What was said yes to after the branch was sent is still all that is known of these files:
+    /// no other editor found more in them since, and nothing that was found was damaged. Else it
+    /// ends where the review is, and is left to be taken back.
+    fn still(&self, plan: &Plan) -> Result<(), End> {
+        if self
+            .past
+            .lock()
+            .unwrap()
+            .again(&plan.review, None)
+            .is_some()
+        {
+            self.step(Step::Review);
+            return Err(STALE.into());
+        }
+        Ok(())
+    }
+
     /// Shows the plan and waits for the answer.
     fn ask(&self, plan: &Plan) -> Result<Reply, End> {
         let mut now = self.progress.lock().unwrap();
@@ -217,14 +234,16 @@ impl Job {
             let checks = work.bench.check()?;
             work.unchanged()?;
             let before = work.bench.before(&base)?;
-            let mut reviewed = |agent: Option<&str>| {
+            // `anew`: the answer from before is no review of what is known now.
+            let mut reviewed = |agent: Option<&str>, anew: bool| {
                 self.step(Step::Review);
                 let before: Vec<_> = before.iter().map(|b| b.as_ref().map(|b| &*b.1)).collect();
                 let about = (&before[..], &request.reference[..]);
-                let found = review::review(&shell, &setup.finder, agent, flows, about, &mut last)?;
-                Ok::<_, End>(self.past.lock().unwrap().with(found, flows))
+                let (found, asked) =
+                    review::review(&shell, &setup.finder, agent, flows, about, &mut last, anew)?;
+                Ok::<_, End>(self.past.lock().unwrap().with(found, flows, asked))
             };
-            let review = reviewed(agent.as_deref())?;
+            let review = reviewed(agent.as_deref(), false)?;
             let mut author = Author::new(&name, &account);
             let files: BTreeSet<&str> = flows.iter().map(|f| &*f.chosen.file).collect();
             let mut plan = Plan {
@@ -263,12 +282,20 @@ impl Job {
                 let answers = match self.ask(&plan)? {
                     Reply::Yes(answers) => answers,
                     Reply::Review(other) => {
-                        plan.review = reviewed(Some(&other))?;
+                        // What was found before could not be read: only a new review will do.
+                        let anew = plan.review.history.is_some();
+                        plan.review = reviewed(Some(&other), anew)?;
                         plan.body = words.with(&plan.review, &Answers::default());
                         agent = Some(other);
                         continue;
                     }
                 };
+                // Another editor may have found something in these files meanwhile.
+                if let Some(review) = self.past.lock().unwrap().again(&plan.review, Some(flows)) {
+                    plan.review = review;
+                    plan.body = words.with(&plan.review, &Answers::default());
+                    continue;
+                }
                 unedited(setup, flows)?;
                 if work.bench.copy.main(false)? != base {
                     break None;
@@ -373,6 +400,7 @@ impl Job {
             Finish::Open => {
                 // A no leaves it as it was: noted, and to be finished another time.
                 self.ask(&send.plan)?;
+                self.still(&send.plan)?;
                 self.stop.too_late()?;
                 match there {
                     // It is there already, and is only to be merged.
@@ -402,6 +430,10 @@ fn unedited(setup: &Setup, flows: &[Flow]) -> Result<(), End> {
     }
     Ok(())
 }
+
+const STALE: &str = "something was found in these files since it was said yes to, or what was \
+                     found was damaged on this computer. Take it back, and publish it again, with \
+                     a new review";
 
 fn not_ours(pull: &Pull) -> String {
     format!(
@@ -559,7 +591,10 @@ impl Send<'_> {
                 pull.number
             )
         })?;
-        self.job.past.lock().unwrap().forget(&plan.files);
+        if let Err(why) = self.job.past.lock().unwrap().forget(&plan.review) {
+            // What was found comes back with the next publish of these files.
+            self.job.said(&why);
+        }
         self.notes.drop(&plan.commit);
         Ok(Done::Opened { pull, already })
     }
@@ -622,6 +657,9 @@ impl Send<'_> {
             self.job.stop.too_late()?;
             self.job.step(Step::Open);
         }
+        // Another editor may have found something in these files while the branch was sent, or
+        // while the person was asked again: then the branch is left, to be taken back.
+        self.job.still(&self.plan)?;
         let Plan {
             title,
             body,

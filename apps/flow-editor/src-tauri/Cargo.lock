@@ -3132,11 +3132,13 @@ dependencies = [
 name = "tamma-flow-editor"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "keyring",
  "libc",
  "serde",
  "serde_json",
  "sha2",
+ "tar",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",

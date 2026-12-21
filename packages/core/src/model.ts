@@ -270,6 +270,8 @@ export interface Issue {
 
 export type IssueCode =
   | "parse"
+  /** What the review before a publish found. */
+  | "review"
   | "schema"
   | "duplicate-step"
   | "unknown-action"

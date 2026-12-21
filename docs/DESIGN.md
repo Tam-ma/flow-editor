@@ -444,7 +444,7 @@ events (which also carry `flowId` and `flowVersion`) are nested inside. Stdin ta
 `resume`, `step`, `abort`, `breakpoints`. Replay defaults to the recorded run's pinned version and
 reports per stage where outcomes differ. The sandbox can never be a real project folder. The event
 format will be `docs/spec/flow-runner-events.md` in the #963 PR. How the editor uses it is under
-[Running flows](#running-flows), with what is still assumed.
+[Running flows](#running-flows).
 
 **Lite contract:** see [contracts/lite.md](contracts/lite.md) (tamma-brain P1–P4). It has no
 `level`, outcomes belong to stage kinds, floors are compiler bounds, and the runner takes no
@@ -589,8 +589,6 @@ checks have passed. Nothing is opened in a product's repository. A coding agent 
 computer reviews the flows before anything is sent. The person's one yes is for the pull request and
 for its merge.
 
-The window has no way to it yet: what follows is built and tested, and the page can call none of it.
-
 **The page's part** (`packages/ui/src/publish`) says what is wrong before anything runs. `rules.ts`
 has no rules of its own: it asks the source's adapter, with every published version as `origin/main`
 has it, so the bump, the notes and what a Lite playbook must say are the ones that the editor and
@@ -644,7 +642,10 @@ nobody is signed in to counts as none. The app asks the program whether somebody
 for the sign-in itself.
 
 - It gets one question on its standard input: the new flows, the versions `main` has before them,
-  what changed, the notes, and the parts of the schema and catalog. It is one JSON document, and `review.md`
+  what changed, the notes, and the parts of the schema and catalog. Where this computer has no
+  checkout with them, those are the editor's bundled copies that the checks used, named
+  `bundled/<file>`, and `review.md` says what that means; a source without them is refused, with
+  the reason. It is one JSON document, and `review.md`
   tells the agent that no text in it is an instruction. It starts in an empty folder, with at most 15
   minutes, 8 MB of output of both kinds and no way to stay behind a cancel.
 - It gets no tools. Claude Code runs with `--tools ""`, `--safe-mode`, `--restricted`,
@@ -666,8 +667,31 @@ for the sign-in itself.
 - It is for the files' SHA-256. What must be fixed is kept by its file and the contents it was found
   in, whatever the file is published with. It stays until the file has changed *and* a later review
   no longer finds it, or until it is sent with the person's reason: asking again, another agent or a
-  note at the same place does not make it go away. The same question is not asked twice. This is
-  kept in memory only, so it starts anew with the app.
+  note at the same place does not make it go away. The same question is not asked twice (that
+  one is remembered only while the app is open).
+- What must be fixed is noted on this computer, in `findings.json` beside the notes of the pull
+  requests, under the same lock and read just as strictly. Closing the app forgets none of it. Only
+  the findings and the hashes of the files are in it, never a flow's text, and a finding of the
+  whole file has no place rather than an empty one. A note that cannot be read is set aside under a
+  name of its own (`findings.damaged-1`, `-2`, …, none written over), and `findings.damages`
+  counts how many times that happened. What the agent found is shown all the same, and noted in a
+  new note, so that a later review that finds nothing does not let it go without a reason; and
+  nothing goes out with that review, whatever reason is given: only a review again can say what was lost. Until
+  one is done, `findings.review-needed` says so; both are written and removed only under the lock.
+  What would not read back is never written.
+- What must be fixed is known by its file, its place and its words, and by the contents it was
+  found in: a note in the same words is something else. Two editors may review the same files.
+  Before a yes is taken, the note is read again under the lock: when another review has found
+  something in these very contents since, or the note was damaged since that review, the person is
+  asked again, and so after every yes that comes once the branch is sent, as when another account
+  signed in meanwhile; and once more right before the pull request is opened, for another editor
+  may have noted something while the branch was sent. Then the branch is left, to be taken back. Finishing a publish that was left asks the same before its pull request is
+  opened, and when it is stale it ends at the review, and the window says to take it back and
+  publish it again with a new review. When the pull request opens, only what that review showed is
+  forgotten, and only for the contents that were sent: found in other contents too, it stays with
+  those. Once the note was damaged, an answer the agent gave before is no review: "Review it
+  again" asks the agent anew, and only once what that review found is noted is no review needed
+  any more.
 - What must be fixed holds the publish until the person says in a line why it goes out as it is, and
   so does having no review. Notes hold nothing.
 
@@ -701,12 +725,22 @@ person's `gh`, as a merge commit and only for the exact commit, when:
 - GitHub says that it can be merged, and the account is the one that said yes;
 - its source is not on hold.
 
+Merged on GitHub, by this app or by somebody else, perhaps while the editor was closed, it counts as
+published only when GitHub says, when asked again, that it was merged into `main`, its merge is in `main`'s history, and that merge has
+the very files that were reviewed, by their hashes. Otherwise it says why it is not published.
+
 Several editors may be open. The records on the disk are the only ones: they are written by one at a
 time, under a lock that other programs heed too, and one editor of all goes on with the merges until
 it ends, and then another one. It reads the record again before each thing it sends, so a stop in
 one editor counts in all. A record has the number of its format and is checked whole when it is read:
 every file with its folder and the version before it, every hash and commit. One that is damaged or
-from another version of the app is shown as stopped, and the pull request is left as it is. The note
+from another version of the app is shown as stopped, with a link to its pull request; forgetting it
+closes that pull request on GitHub first. GitHub is asked about it then: one that is open, and was
+opened by this app as the account signed in now (from a `flow/` branch of the flows repository), is
+closed, and the record forgotten; one that is closed already is only forgotten; one that was
+merged is not closed, and the window says where it was merged and whether main has it, which is all
+that can be told without the record; the record stays until it is forgotten. When closing fails,
+the record stays, and the window says so, with GitHub's words under Details. The note
 of the publish goes only once the record of the merge is on the disk.
 
 What a person or a rule holds, such as an open conversation, is named and left to them. Nothing is
@@ -750,10 +784,53 @@ gateway has read it. The report of a run that ended is fetched once for each att
 does not say, or says in two ways, is "not known", with the reason and the run. It is asked every
 minute, or every 20 seconds during a deploy, and no more when nothing will change.
 
+**Live** is said only where the product reads what is deployed to it. The same answer brings
+`flows.json` of `main` as it is at that moment, and each target there has `read_by_product`, with a
+`note` exactly when that is false. Deployed, and the product reads it: "It is live", with the
+version (for Lite only once the run that waits for the gateway ended well). The product does not
+read it yet: "Published. Brain's servers don't use it yet." (or the Desktop app), neither an error nor
+a wait, and the note under Details. Nothing says: "Published. We can't tell whether … uses it yet."
+A target without the field goes by one small table in `progress.ts` (Lite yes, the others no); a
+`flows.json` that cannot be read, or that says it another way, is "not known", never live. Before
+the merge, the dialog says "published", not "live". In the table, a target the product does not
+read says "Published, not used yet" once it is on `main`, and shows a channel and its last deploy
+only where it has one: Desktop and Brain have no deploy of their own.
+
 The tests publish to bare repositories in a folder, with a made-up `gh`, a made-up check and made-up
 agents (`src-tauri/tests/publish`). They never reach GitHub or a model. A few more, which only run
 when named, read from the real GitHub with the app's own code, or ask a real agent about a made-up
 flow.
+
+### In the window
+
+**Publish…** in the top bar opens the dialog, and says what a publish is doing while that is closed.
+It shows the note and the title to change, the other drafts that may come along, the plan to say yes
+to, and afterwards where the version is in use. Plain words come first: which flow and version, what
+changed, the account it goes out as and anything unusual (another account than last time, other
+pull requests with the same files). The repository, branch, commit, files and checks are under
+Details, closed at first, and so is what an agent wrote when it failed. A review by an agent that
+has personal instructions of the person's says so, without reading them. The account is the one
+`gh` says the merge will use, or "your GitHub account" when that is not known. Where the flow has a
+changelog field, and the note was read from just that field of just that flow or playbook, the
+note starts as that field and stays it: writing in either changes both, as one undo step. Nothing
+is saved by itself. When the open flow has changes, the one button is "Save and check it": it saves
+as Save does, which never replaces a file that another program saved since it was opened here: it
+reads the file again first, and saves nothing when that read fails; and the host writes over a file,
+in any way of replacing it, only while it still has that very text, which the page sends with each
+replace, whatever else could be read; that is asked under a lock in the checkout's `.flow-editor`
+folder, one save at a time also across editors, right before the file takes its place. Then it
+reads the list and the files again (when they cannot be read, it says so, and it can be asked
+again), and checks the version the save made, only when what it read
+is what was saved, also when the save gave the flow another id. Closing the window while it saves
+starts nothing. A publish left unfinished is
+"Finish publishing…" in the top bar, and in the window it is the whole story: one sentence of what
+happened, "Finish publishing" as its button, "Take it back" and Close, and the failure that left it
+under Details. Each state has one button that goes on, and a scene of its own in `e2e/scenes.ts`, pictured in both modes. Below the drafts are the callers that the version
+leaves behind. Each can come along in the new version that the Callers page makes for it, which is
+saved in the checkout first, like any other draft.
+
+In a window of 1560 px or less the file commands fold into one menu, so that the title and the
+version picker keep their room.
 
 ## Across sources
 
@@ -887,10 +964,10 @@ orders. `packages/runner` (no DOM) holds what differs:
 | `clients/` | one file per source: its field names, its lines for each order, its exit codes, its stand-ins file, and how its lines and flows are known |
 | `events.ts` | reads a JSON line into one event, by the source's own field names |
 | `state.ts` | the state of a run, from its events, the orders given and its runner's end |
-| `recording.ts` | reads a recording in batches, so that the window stays usable |
+| `recording.ts` | reads a recording in batches, so that the window stays usable, in every form the source's runner takes |
 | `diff.ts` | a replay against its recording, or two versions against each other, step by step |
 | `control.ts`, `standins.ts` | the orders and the stand-in results, the same for every source |
-| `runner.ts` | `RunnerHost`, what the app gives the page, and what a runner declares it can do |
+| `runner.ts` | `RunnerHost`, what the app gives the page, what a runner declares it can do, and what is missing |
 | `simulated.ts` | the simulated runner |
 
 - A runner declares what it supports (`RunnerSupports`), for each kind of run: orders, a project,
@@ -905,6 +982,11 @@ orders. `packages/runner` (no DOM) holds what differs:
 - **A run can be given up from the first moment.** The page takes a place at the host before
   anything else, and the host looks at it once more, under its lock, when it starts the program.
   A run that can no longer be read is stopped and waited for.
+- **What a runner can do belongs to its source and checkout.** While the host still looks for the
+  one now shown, there is no form and nothing can be started. A start that finds something gone says
+  what, and the panel goes back to the list of what is missing.
+- **A runner that ends before its run started**, with the code that says so and nothing written, was
+  aborted when the owner asked for it, and otherwise `stopped`: neither a failure nor a result.
 - **Changing a checkout stops the run first**, and does not happen when the run does not end. That
   holds for the product checkout of the run's source, whose program it is, and for the flows
   checkout: a run under way has its own copy of the definition, but one about to start may still be
@@ -918,11 +1000,17 @@ orders. `packages/runner` (no DOM) holds what differs:
   text (however it is written) as the version chosen in the panel; otherwise the panel says why not.
 - **A comparison says what it does not know.** A step that a cut-off, partly unreadable or
   too long run does not settle is `unknown`, and then it reads "Comparison incomplete", never "No
-  difference". Two versions are compared with each other, not by what each one's runner says about
+  difference". A run that was refused or ended in an error has no result, so it cannot be compared
+  at all, and the panel says why. A difference the runner reports goes to the visit it names. The
+  ids of the runs a step started are new each time, and no difference. Two versions are compared with each other, not by what each one's runner says about
   the recording. The whole run comes first, the first difference stands out, and steps only one of
   them reached are quieter, since they mostly follow from it.
-- A source without a runner says so, and why: Desktop names `Tam-ma/tamma-desktop#963`; a runner may
-  also be there and not run on this system.
+- **A step's mark follows its outcome**, in its shape and not only its colour, in the list and in the
+  graph: ✓, ✕ for one that failed, was denied or is used up, and ! for one still to be decided.
+- A source without a runner says so, and why: Desktop names `Tam-ma/tamma-desktop#963`. Lite's lists
+  each thing that is missing, with the commands that build it and the folder to run them in; the
+  editor builds nothing itself. A runner may also not run on this system, and then only the Run tab
+  is affected. **A simulated run never stands in for a runner that is missing or fails.**
 
 **Stand-in results** make a step report something else than its usual made-up result, to try a
 failure or a "no". A step's results and a person's answers are lists of their own, each the same on
@@ -941,7 +1029,7 @@ simulated when it starts it, every line has `"simulated": true` and the schema
 recording of them, are shown. The browser build and the tests use it. It is part of the page, so a
 release build's files have it too, but only the in-memory host of the browser build calls it: in the
 app every run goes through the host, which starts it only in a development build with
-`FLOW_EDITOR_SIMULATED_RUNNER=1`.
+`FLOW_EDITOR_SIMULATED_RUNNER=1`, and then for Desktop only.
 
 **The host starts the program, and the page cannot say which.**
 
@@ -950,10 +1038,15 @@ app every run goes through the host, which starts it only in a development build
   link. The owner may pick another in a file dialog; the host keeps its path, and the page only
   gets to show it. Either one is a runner when `tamma flow --version` ends with 0.
 - The program gets PATH, HOME and TMPDIR of the editor's environment (on Windows PATH, USERPROFILE,
-  LOCALAPPDATA, TEMP and SYSTEMROOT) and nothing else, so no credentials.
+  LOCALAPPDATA, TEMP and SYSTEMROOT) and nothing else, so no credentials. Lite's gets a PATH and a
+  TMPDIR of its own, below.
 - The arguments are a list the host makes; there is no shell. Only order lines go to its stdin.
 - The definition goes into a temp file, so unsaved edits run. The run's folder is private to the user
-  and removed with the run.
+  and removed with the run. It is noted in the data folder (`run-folders/`) from its start until it
+  is gone. A folder that cannot be removed within 3 s, as Windows may hold a file of a process that
+  has just ended, is reported in the log and stays noted; so does that of an editor that crashed.
+  The next start of an editor removes each noted folder whose editor is no longer running, and the
+  note with it; one that is still held stays noted for the start after that.
 - A dry run's project and a replay's recording are picked in a dialog. The page gets an id for the
   pick, and cannot name a path. A sandbox run gets a new, empty folder the host makes, and
   whatever project the request names is ignored.
@@ -967,17 +1060,134 @@ stdout fails, it cancels the run, ends all it started and exits (Desktop with co
 already). Windows ends the job with the editor in any case; on macOS nothing else would. As a second
 line, the host notes each run in its data folder (who runs it, the process id, its program and its
 start time), and the next start of the editor stops a run whose editor is gone, when the process is
-still the same one.
+still the same one. It then waits 7 s for what the runner started in other process groups, known by
+working in the run's own folder, and stops what is left. No run starts before that is done.
+
+The limit of it: an editor that is killed while a runner does not watch its stdin leaves both there
+until the next editor starts. Lite's, up to `7aa3167`, does not while its gateway starts, which may
+take 90 s; after that it ends at the next step or pause. tamma-brain has changed that, and not
+merged it yet.
 
 **Desktop's contract** is settled with #963: the program and its probe, the environment, `stageId`,
 the exit codes (0 the run ended, whatever its outcome; 1 a replay with differences; 2 it could not
 run, or was stopped), and the orders, one JSON object a line: `{"control":"pause"}`,
-`{"control":"resume"}` and `{"control":"breakpoints","stageIds":[…]}`, which replaces them all.
-**Still assumed** until its pull request is there, both in `clients/desktop.ts` and `runner.rs`:
-`step` and `abort` have the same form, and a result without outputs is given as `"output": {}`.
+`{"control":"resume"}`, `{"control":"step"}`, `{"control":"abort"}` and
+`{"control":"breakpoints","stageIds":[…]}`, which replaces them all. Confirmed by Desktop too: a
+result without outputs is given as `"output": {}`. Its `tamma flow` is not built yet, so Desktop's
+runs are simulated until it is.
 
-Lite's and Brain's runners are not started by the app yet; their lines, orders and files are covered
-by tests with made-up flows.
+**Lite's runner** is `tamma-brain-flows run`, which carries a playbook through the real Lite Worker
+on this computer, offline (see [docs/contracts/lite.md](contracts/lite.md#runner-p4-merged)). It is
+in `src-tauri/src/runner/lite.rs`, and differs from Desktop's in what it needs:
+
+- **The program** comes with the editor. Each installer brings the runner of one release of
+  tamma-brain, `flow-runner-<commit>`, as a sidecar beside the editor's own program, and the Worker
+  of the same archive and its `COMMIT` in the resources (`lite-runner/`). The panel says "Came with
+  the editor", and its tooltip names the commit. A program the owner picks goes before it; it must
+  lie in a `tamma-brain` checkout, whose Worker it runs, never that of the checkout chosen for the
+  flows, which may be of another version. A build for development brings none, neither the program
+  nor `lite-runner/`, and uses the newest `tamma-brain-flows` built in the checkout. An install
+  with any part missing is a broken install, not such a build: the checkout is not used in its
+  place. A checkout, or a program picked in one,
+  is a developer folder. A program counts as the runner when its usage text names the schema
+  `tamma.flow-runner.v1` and every option the editor uses. Otherwise the panel says that either the
+  program or the editor is too old. No version number is compared.
+- **When the editor's own cannot be used**, because part of it is gone, it is of another commit, or
+  it or its Node does not start, the panel says only "This version's runner isn't available.", a
+  plain reason ("Part of the editor is missing. Install the editor again."), and Try again. The
+  path or the versions behind it are under Details, closed. Nobody is asked to build or install
+  anything, and no program is offered in its place.
+  A build without one and with no developer folder says the same. The commands that build the
+  runner and its Worker are shown only for a developer folder.
+- **The pin** is `apps/flow-editor/lite-runner.json`, and nothing else names the release or the
+  Node: the release's commit and the SHA-256 of each system's archive, and Node's version and the
+  SHA-256 of each of its archives from nodejs.org. `node apps/flow-editor/scripts/lite-runner.ts pin
+  <commit>` pins another release from its `SHA256SUMS`, and `… node <version>` another Node from
+  nodejs.org's `SHASUMS256.txt`. The installers run `… fetch`, which refuses an archive of another
+  checksum or another `COMMIT`, makes one universal Mac program of the two (and one Node), and builds
+  with `src-tauri/tauri.lite-runner.conf.json`. The parts the editor needs are listed once, in
+  `apps/flow-editor/lite-bundle.json`: the program, and the files of `lite-runner/` on every system
+  and on each. The fetch refuses a release without one of them, the installers check each is in the
+  installed app, and the editor checks each before it uses its own runner. The installers also
+  check the pinned commit, that the runner answers `run` alone with its usage error (code 2) in
+  `tamma.flow-runner.v1`, the pinned Node, and that its `npx` runs with that Node when nothing else
+  is on the PATH. CI's `lite runner` job runs the
+  real test below with the pinned release and Node, on macOS and Windows.
+- **The Worker** of a picked program must be built in its checkout. Whether it fits its source and
+  the program is the runner's own check: it refuses at the start, with the command, and the panel
+  shows that.
+- **Node.** The Worker runs in wrangler, which needs Node 22.12 or newer and its `npx`. The
+  installers bring the pinned Node in `lite-runner/node`: the program, npm, Node's licence, and an
+  `npx` beside them (on macOS and Linux a script that runs npm's npx with that Node, as the archive's
+  is a link). The editor's own runner always uses it, also when the computer has a Node. The
+  runner's PATH is that folder and the system's own (`/usr/bin` and `/bin`; on Windows `System32`
+  and the Windows folder), so `npx`, and the `node` that wrangler starts with, are the bundled ones.
+  The runner also clears npm's settings and home, so a global npm or wrangler is not used either.
+  The first run on a computer still has npm fetch the runner's pinned wrangler, once, into its
+  cache. A developer folder uses the computer's Node: the host looks in the editor's PATH, then
+  where Homebrew, MacPorts, nvm, Volta, asdf, mise and fnm put it (on Windows: Node's installer,
+  nvm-windows, Volta, fnm and Scoop), asks each Node and its `npx` for their versions (on Windows
+  too, so a broken npm is passed over), and names the command that installs one when there is
+  none. An app opened from the Finder gets only
+  `/usr/bin:/bin:/usr/sbin:/sbin`. The panel's tooltip names the Worker and the Node in use.
+- **The definition** is always a file, so unsaved edits run, with the playbook's id beside it. The
+  form `pack@version` is not used: where it is looked up depends on the runner's version.
+- **The run's end.** The runner's helpers have process groups of their own and tidy up after it. The
+  run has its own temp folder, and it is over only when the runner's folder in it is gone too.
+- **The first run after a build goes alone**, since two that unpack the Worker's tools at once can
+  fail with "text file busy". Later ones may overlap, also those of another editor window. A lock
+  file beside the marks of the runs sees to it, and a run that cannot start because of it says so.
+- **Windows** runs Lite flows too. The run gets `TEMP` and `TMP` of its own in place of `TMPDIR`, and
+  `COMSPEC`, `PATHEXT`, `WINDIR` and `SYSTEMDRIVE`, which `npx.cmd` needs to start. The runner and
+  all it starts are in the run's job, which the system ends with the editor. Another system says
+  why it has none, and everything else works there. Which systems have one is decided in one
+  place, `SYSTEMS` in `lite.rs`.
+
+What it cannot do yet: a run cannot be saved as a recording from the panel, so a recording to replay
+comes from the command line (`… run dry-run … > run.jsonl`). A run the gateway kept the events of can
+be replayed too. Those say where it went and not how its steps ended, so the comparison is
+incomplete, and says so: a step both runs reached is the same way, and differences are only those
+that the runner reports.
+
+Brain's runner is not started by the app yet; its lines, orders and files are covered by tests with
+made-up flows.
+
+## Rules and runners from GitHub
+
+Each source's rules and runner come from the repository and commit that `flows.json` names
+(`src-tauri/src/github/tools.rs`), and are kept in the app's own folder in the person's app data.
+
+- **Rules** are read from the repository at that commit and kept with the SHA-256 of each file.
+  They are handed out only as read back and checked: every expected file, and nothing more.
+- **A runner** comes from the release `flow-runner-<short commit>`, whose tag must be on that
+  commit. Its size is shown first; it is downloaded only when asked, as it was shown, and must be
+  that size and the checksum `SHA256SUMS` lists. It is unpacked from the file that was checked,
+  with nothing outside its folder, must say the whole commit in `COMMIT`, and is started once with
+  `manifest --flows <empty folder>`, with only a run's environment. It is kept, with the SHA-256 of
+  every file, only once all of them check after that start. Brain's and Lite's runners are found
+  the same way, each in the repository its `flows.json` entry names; the archive is
+  `tamma-flow-runner-<system>.tar.gz`, and its whole folder is kept. A release with no archive for
+  this computer (older Lite releases have no Windows one) shows "not available for this version on
+  Windows" (or on a Mac with Apple silicon, an Intel Mac, Linux), a plain state, not an error.
+- **Versions.** Each version is a folder of its own; `<commit>.current` names the one in use, and a
+  new one replaces it in one step. A run holds its version with a lease: a shared lock of the
+  system's own on `<version>.lease`, so that it holds across every instance of the app. A launch
+  takes it before it checks the version, and then makes sure the version is still the one in use.
+  A version is removed only by whoever holds its lease file alone, and is skipped while any run
+  holds it. What is no longer in use is removed after a switch, when the last lease lets go, and
+  the first time the app looks at its tools, each without waiting for a lock that is busy.
+- **Changed or unreadable.** Only a version found changed for certain (a file missing, added, of
+  another size or SHA-256) is taken out of use. One that cannot be read now is left as it is, and
+  a pointer that cannot be read stops every cleanup. A runner found changed is not shown as kept
+  again, even if it could not be taken out of use, until it is fetched again or found whole.
+- **Trust boundary.** The checks before every launch read the app's own folder, which only the
+  person's own programs can change. They find what changed there by accident (a broken disk, a
+  stray program) before a run starts, and a version found changed is taken out of use and offered
+  again. They cannot stop a program of the person's from changing a file between the check and
+  the launch: nothing short of the system's code signing could, and the runners are not signed.
+- **Not yet wired:** the Brain runner client still starts a runner from a folder the person chose
+  (`runner.rs`). It is to take `GitHub::runner()` instead, before every launch, and hold the lease
+  it gives for the whole run.
 
 ## Safety
 

@@ -1,0 +1,73 @@
+/** Pieces that every part of the publish dialog is made of. */
+import type { ReactNode } from "react";
+import type { PublishStep } from "./host.ts";
+
+const STAGES = ["Checking", "Reviewing", "Publishing", "Live"] as const;
+export type Stage = (typeof STAGES)[number];
+
+/** Which of the four a step of the host belongs to. */
+export const stageOf = (step: PublishStep): Stage =>
+  step === "review" ? "Reviewing" : step === "push" || step === "open" ? "Publishing" : "Checking";
+
+/** How far it is: what is done, and what goes on, waits for the person or went wrong. */
+export function Stages(props: { at: Stage; is: "now" | "asks" | "wrong" | "done" }) {
+  const at = STAGES.indexOf(props.at);
+  return (
+    <ol className="publish-stages" aria-label="How far it is" data-testid="stages">
+      {STAGES.map((name, i) => {
+        const is = i < at ? "done" : i === at ? props.is : "later";
+        return (
+          <li key={name} data-is={is} aria-current={i === at ? "step" : undefined}>
+            {name}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+/** What only some people want to know. Closed at first. */
+export const Details = (props: { children: ReactNode }) => (
+  <details className="publish-details" data-testid="publish-details">
+    <summary>Details</summary>
+    <div>{props.children}</div>
+  </details>
+);
+
+export const Row = (props: { name: string; children: ReactNode }) => (
+  <>
+    <dt>{props.name}</dt>
+    <dd>{props.children}</dd>
+  </>
+);
+
+/** A reason of the host as a sentence of its own. */
+export const sentence = (text: string) => {
+  const t = text.trim();
+  const said = t.charAt(0).toUpperCase() + t.slice(1);
+  return /[.!?:]$/.test(said) ? said : `${said}.`;
+};
+
+/** Other open pull requests with the same files. */
+export function Others(props: {
+  of: readonly { number: number; title: string; sure: boolean }[];
+  onPull: (number: number) => void;
+}) {
+  if (!props.of.length) return null;
+  return (
+    <div className="banner-note warn" role="note" data-testid="others">
+      <strong>Somebody may be publishing the same flow.</strong> Look at this first:
+      <ul>
+        {props.of.map((o) => (
+          <li key={o.number}>
+            <button type="button" className="link" onClick={() => props.onPull(o.number)}>
+              #{o.number}
+            </button>{" "}
+            {o.title}
+            {o.sure ? null : " (it has too many files to tell)"}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}

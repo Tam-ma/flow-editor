@@ -177,7 +177,8 @@ test.describe("the measuring catches what is planted", () => {
     expect(hidden.map((f) => f.what)).toContain("text");
     const dead = ".toolbar button { background: none !important; border-color: gray !important }";
     const { still } = await planted(page, dead, () => hovered(page));
-    expect(still.join()).toContain("Duplicate…");
+    // At 1440 px the file commands are folded into the File menu, the button the pointer is on.
+    expect(still.join()).toContain(`"File"`);
     const plain = ".tab.active:hover { background: none !important }";
     const { lost } = await planted(page, plain, () => hovered(page));
     expect(lost.join()).toContain("Graph");

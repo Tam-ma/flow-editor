@@ -129,7 +129,20 @@ describe("the in-memory host", () => {
     await h.loadSettings();
     expect(await h.readFlow("desktop", "project.b", "2.0.0")).toBe("{\r\n}\r\n");
     const b = from("project.b", "2.0.0");
-    await h.writeFlow("desktop", b, "project.b", "2.0.0", '{\n  "a": 1\n}\n', "replace");
+    // A file is replaced only with the text it has, as it was read.
+    const was = await h.readFlow("desktop", "project.b", "2.0.0");
+    const text = '{\n  "a": 1\n}\n';
+    await h.writeFlow(
+      "desktop",
+      b,
+      "project.b",
+      "2.0.0",
+      text,
+      "replace",
+      undefined,
+      undefined,
+      was,
+    );
     expect(await h.readFlow("desktop", "project.b", "2.0.0")).toBe('{\n  "a": 1\n}\n');
     const { path, file } = await h.writeFlow(
       "desktop",
@@ -282,7 +295,7 @@ describe("the in-memory host's flows checkout", () => {
     const [entry] = (await h.listFlows("lite")).flows;
     expect(entry?.versions[0]?.published).toBe(true);
     expect(entry?.ahead).toEqual(["1.1.0"]);
-    const write = (host: MemoryHost, mode: "replace" | "replace-unchecked") =>
+    const write = async (host: MemoryHost, mode: "replace" | "replace-unchecked") =>
       host.writeFlow(
         "lite",
         from("sample-pack", "1.0.0", "/f", "tiers/lite"),
@@ -290,6 +303,9 @@ describe("the in-memory host's flows checkout", () => {
         "1.0.0",
         "x",
         mode,
+        undefined,
+        undefined,
+        await host.readFlow("lite", "sample-pack", "1.0.0"),
       );
     expect((await failure(write(h, "replace"))).kind).toBe("published");
     expect((await failure(write(h, "replace-unchecked"))).kind).toBe("published");
