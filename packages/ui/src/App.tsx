@@ -248,6 +248,14 @@ const isEditable = (t: EventTarget | null) => {
   );
 };
 
+/** Whether an inspector field currently has uncommitted or focused edits. */
+function hasUncommittedInspectorInput(): boolean {
+  if (typeof document === "undefined") return false;
+  if (document.querySelector(".inspector [data-uncommitted='true']")) return true;
+  const active = document.activeElement;
+  return active instanceof HTMLElement && !!active.closest(".inspector") && isEditable(active);
+}
+
 /** Whether an event is in a field whose text is its own, not the flow's. */
 const ownText = (t: EventTarget | null) =>
   isEditable(t) && !!(t as HTMLElement).closest(".run-panel, .sidebar, .action-list");
@@ -471,13 +479,18 @@ export function App(props: {
     runner: null,
   });
   const ghGen = useRef(0);
+  /** Monotonic sequence for status-producing GitHub operations so stale checks never overwrite newer results. */
+  const ghStatusSeq = useRef(0);
   const ghDisposed = useRef(false);
   const checkGen = useRef<number | null>(null);
   const updatingRef = useRef(false);
   const pollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copyPollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const autoChecked = useRef(false);
   const ownFoldersRef = useRef(ownFolders);
   ownFoldersRef.current = ownFolders;
+  const openPathRef = useRef(openPath);
+  openPathRef.current = openPath;
   /** The problems list of the open flow: whether the head of it, with the messages, is in view. */
   const [problemsSeen, setProblemsSeen] = useState<"seen" | "away" | undefined>(undefined);
   /** The settings open at the developer's own folders. */
@@ -649,22 +662,60 @@ export function App(props: {
     }
   }, []);
 
-  const cancelGitHubWork = useCallback(() => {
-    ghGen.current++;
-    checkGen.current = null;
-    stopGitHubPolling();
-    setDeviceCode(null);
-    setSignInError(null);
-    setGhBusy((b) => ({ ...b, signIn: false, check: false, signOut: false }));
-  }, [stopGitHubPolling]);
+  const stopCopyPolling = useCallback(() => {
+    if (copyPollTimer.current !== null) {
+      clearTimeout(copyPollTimer.current);
+      copyPollTimer.current = null;
+    }
+  }, []);
+
+  const applyGitHubStatus = useCallback((seq: number, st: GitHubStatus): boolean => {
+    if (ghDisposed.current || seq < ghStatusSeq.current) return false;
+    setGitHub(st);
+    return true;
+  }, []);
+
+  /** Refreshes listings and drops clean cached sessions while preserving dirty or actively edited ones. */
+  const invalidateCopySessions = useCallback(() => {
+    if (ghDisposed.current || ownFoldersRef.current) return;
+    const keepOpen = hasUncommittedInspectorInput() ? openPathRef.current : null;
+    epoch.current++;
+    publishedTexts.current.clear();
+    shown.current.clear();
+    for (const [path, s] of [...sessions.current.entries()]) {
+      if (!s.store.getState().dirty && path !== keepOpen) {
+        sessions.current.delete(path);
+      }
+    }
+    setOpenPath((cur) => (cur && sessions.current.has(cur) ? cur : null));
+    setListTick((n) => n + 1);
+  }, []);
+
+  const cancelGitHubWork = useCallback(
+    (opts: { cancelHostSignIn?: boolean } = {}) => {
+      ghGen.current++;
+      ghStatusSeq.current++;
+      checkGen.current = null;
+      stopGitHubPolling();
+      stopCopyPolling();
+      setDeviceCode(null);
+      setSignInError(null);
+      setGhBusy((b) => ({ ...b, signIn: false, check: false, signOut: false }));
+      if (opts.cancelHostSignIn) {
+        void host.github?.cancelSignIn?.().catch(() => {});
+      }
+    },
+    [host.github, stopGitHubPolling, stopCopyPolling],
+  );
 
   const runGitHubCheck = useCallback(
     async (gen: number, opts: { silent?: boolean } = {}) => {
       const gh = host.github;
-      if (!gh || checkGen.current === gen) return;
+      if (!gh || checkGen.current === gen || updatingRef.current) return;
       checkGen.current = gen;
+      const seq = ++ghStatusSeq.current;
       setGhBusy((b) => ({ ...b, check: true }));
-      const live = () => !ghDisposed.current && ghGen.current === gen;
+      const live = () => !ghDisposed.current && ghGen.current === gen && seq >= ghStatusSeq.current;
       try {
         await gh.check();
         if (!live()) return;
@@ -682,15 +733,14 @@ export function App(props: {
             st = { ...st, fetched };
           }
         }
-        setGitHub(st);
-        if (st.copy.state === "ready" && !ownFoldersRef.current) {
+        if (applyGitHubStatus(seq, st) && st.copy.state === "ready" && !ownFoldersRef.current) {
           setListTick((n) => n + 1);
         }
       } catch (e) {
         if (!live()) return;
         const st = await gh.status().catch(() => null);
         if (!live()) return;
-        if (st) setGitHub(st);
+        if (st) applyGitHubStatus(seq, st);
         if (!opts.silent && st?.copy.state === "ready" && st.reach === "online") {
           error(`Could not check for changes: ${failure(e)}`, "github");
         }
@@ -701,7 +751,7 @@ export function App(props: {
         }
       }
     },
-    [host.github, error],
+    [host.github, error, applyGitHubStatus],
   );
 
   // Load initial GitHub status and subscribe to host updates when supported.
@@ -714,10 +764,11 @@ export function App(props: {
       return;
     }
     const gen = ++ghGen.current;
+    const seq = ++ghStatusSeq.current;
     void gh.status().then(
       (st) => {
         if (ghDisposed.current || ghGen.current !== gen) return;
-        setGitHub(st);
+        if (!applyGitHubStatus(seq, st)) return;
         if (
           gh.autoCheck &&
           !autoChecked.current &&
@@ -736,26 +787,73 @@ export function App(props: {
       },
     );
     const unwatch = gh.watch?.((st) => {
-      if (!ghDisposed.current) setGitHub(st);
+      if (!ghDisposed.current) {
+        ghStatusSeq.current++;
+        setGitHub(st);
+      }
     });
     return () => {
       ghDisposed.current = true;
       ghGen.current++;
+      ghStatusSeq.current++;
       checkGen.current = null;
       stopGitHubPolling();
+      stopCopyPolling();
       unwatch?.();
     };
-  }, [host.github, error, runGitHubCheck, stopGitHubPolling]);
+  }, [host.github, error, runGitHubCheck, stopGitHubPolling, stopCopyPolling, applyGitHubStatus]);
+
+  // If the host has no push subscription (e.g., Tauri) and a legitimate signed-in clone is in
+  // progress, poll status until copying completes so the UI can never get stuck on Copying.
+  useEffect(() => {
+    stopCopyPolling();
+    const gh = host.github;
+    if (!gh || gh.watch || ownFolders || !github?.account || github.copy.state !== "copying") {
+      return;
+    }
+    const gen = ghGen.current;
+    const pollEvery = gh.pollMs ?? 1500;
+    const poll = async () => {
+      if (ghDisposed.current || ghGen.current !== gen || ownFoldersRef.current) return;
+      const seq = ++ghStatusSeq.current;
+      try {
+        const st = await gh.status();
+        if (ghDisposed.current || ghGen.current !== gen) return;
+        applyGitHubStatus(seq, st);
+        if (!st.account || st.copy.state !== "copying") {
+          if (st.copy.state === "ready" && !ownFoldersRef.current) {
+            setListTick((n) => n + 1);
+          }
+          return;
+        }
+      } catch {
+        // Keep polling while copying is in progress.
+      }
+      if (!ghDisposed.current && ghGen.current === gen) {
+        copyPollTimer.current = setTimeout(() => void poll(), pollEvery);
+      }
+    };
+    copyPollTimer.current = setTimeout(() => void poll(), pollEvery);
+    return stopCopyPolling;
+  }, [
+    host.github,
+    ownFolders,
+    github?.account,
+    github?.copy.state,
+    stopCopyPolling,
+    applyGitHubStatus,
+  ]);
 
   const githubActions: GitHubActions = useMemo(() => {
     const gh = host.github;
     const refreshStatus = async () => {
       if (!gh) return;
       const gen = ghGen.current;
+      const seq = ++ghStatusSeq.current;
       try {
-        const st = await gh.status();
+        const st = await gh.status({ refresh: true });
         if (!ghDisposed.current && ghGen.current === gen) {
-          setGitHub(st);
+          applyGitHubStatus(seq, st);
           setSignInError(null);
         }
       } catch (e) {
@@ -764,12 +862,25 @@ export function App(props: {
         }
       }
     };
+    const openVerification = async (url: string) => {
+      if (!url.startsWith("https://github.com/login/device")) return;
+      try {
+        if (gh?.openVerification) {
+          await gh.openVerification(url);
+        } else {
+          window.open(url, "_blank", "noopener,noreferrer");
+        }
+      } catch (e) {
+        setSignInError(failure(e));
+      }
+    };
     const signInWithGh = async (login: string) => {
       if (!gh) return;
       stopGitHubPolling();
       setDeviceCode(null);
       setSignInError(null);
       const gen = ++ghGen.current;
+      const seq = ++ghStatusSeq.current;
       checkGen.current = null;
       setGhBusy((b) => ({ ...b, signIn: true, check: false }));
       try {
@@ -777,7 +888,7 @@ export function App(props: {
         if (ghDisposed.current || ghGen.current !== gen) return;
         const st = await gh.status();
         if (ghDisposed.current || ghGen.current !== gen) return;
-        setGitHub(st);
+        applyGitHubStatus(seq, st);
         if (st.account && !ownFoldersRef.current) {
           if (st.copy.state !== "ready") {
             void runGitHubCheck(gen, { silent: true });
@@ -789,7 +900,7 @@ export function App(props: {
         if (ghDisposed.current || ghGen.current !== gen) return;
         setSignInError(failure(e));
         const st = await gh.status().catch(() => null);
-        if (!ghDisposed.current && ghGen.current === gen && st) setGitHub(st);
+        if (!ghDisposed.current && ghGen.current === gen && st) applyGitHubStatus(seq, st);
       } finally {
         if (!ghDisposed.current && ghGen.current === gen) {
           setGhBusy((b) => ({ ...b, signIn: false }));
@@ -801,6 +912,7 @@ export function App(props: {
       stopGitHubPolling();
       setSignInError(null);
       const gen = ++ghGen.current;
+      ghStatusSeq.current++;
       checkGen.current = null;
       setGhBusy((b) => ({ ...b, signIn: true, check: false }));
       try {
@@ -811,10 +923,11 @@ export function App(props: {
         const pollEvery = gh.pollMs ?? 1500;
         const poll = async () => {
           if (ghDisposed.current || ghGen.current !== gen) return;
+          const seq = ++ghStatusSeq.current;
           try {
             const st = await gh.status();
             if (ghDisposed.current || ghGen.current !== gen) return;
-            setGitHub(st);
+            applyGitHubStatus(seq, st);
             const si = st.signIn;
             if (si && si.attempt === started.attempt) {
               if (si.state === "done") {
@@ -859,13 +972,14 @@ export function App(props: {
       if (!gh) return;
       cancelGitHubWork();
       const gen = ghGen.current;
+      const seq = ++ghStatusSeq.current;
       setGhBusy((b) => ({ ...b, signOut: true }));
       try {
         await gh.signOut();
         if (ghDisposed.current || ghGen.current !== gen) return;
         const st = await gh.status();
         if (ghDisposed.current || ghGen.current !== gen) return;
-        setGitHub(st);
+        applyGitHubStatus(seq, st);
       } catch (e) {
         if (!ghDisposed.current && ghGen.current === gen) {
           error(`Could not sign out: ${failure(e)}`, "github");
@@ -883,29 +997,26 @@ export function App(props: {
     const update = async () => {
       if (!gh || updatingRef.current) return;
       const gen = ghGen.current;
+      // Supersede any in-flight background check so its stale status can never overwrite Update.
+      const seq = ++ghStatusSeq.current;
+      checkGen.current = null;
       updatingRef.current = true;
-      setGhBusy((b) => ({ ...b, update: true }));
+      setGhBusy((b) => ({ ...b, update: true, check: false }));
       try {
         await gh.update();
+        // Disk was mutated by update(): immediately refresh listings and drop clean non-editing
+        // sessions BEFORE awaiting checkTools(), so signing out mid-checkTools never leaves stale
+        // flows on screen.
+        invalidateCopySessions();
         if (ghDisposed.current || ghGen.current !== gen) return;
-        let st = await gh.status();
+        const st = await gh.status();
         if (ghDisposed.current || ghGen.current !== gen) return;
+        applyGitHubStatus(seq, st);
         if (st.account && st.reach === "online") {
           const fetched = await gh.checkTools().catch(() => st.fetched);
           if (ghDisposed.current || ghGen.current !== gen) return;
-          st = { ...st, fetched };
-        }
-        setGitHub(st);
-        if (!ownFoldersRef.current) {
-          // Drop clean cached sessions so updated files are read fresh; keep unsaved drafts safe.
-          epoch.current++;
-          publishedTexts.current.clear();
-          shown.current.clear();
-          for (const [path, s] of [...sessions.current.entries()]) {
-            if (!s.store.getState().dirty) sessions.current.delete(path);
-          }
-          setOpenPath((cur) => (cur && sessions.current.has(cur) ? cur : null));
-          setListTick((n) => n + 1);
+          applyGitHubStatus(seq, { ...st, fetched });
+          if (!ownFoldersRef.current) setListTick((n) => n + 1);
         }
       } catch (e) {
         if (!ghDisposed.current && ghGen.current === gen) {
@@ -941,6 +1052,7 @@ export function App(props: {
     return {
       signInWithGh,
       startSignIn,
+      openVerification,
       signOut,
       check,
       refreshStatus,
@@ -958,6 +1070,8 @@ export function App(props: {
     stopGitHubPolling,
     cancelGitHubWork,
     runGitHubCheck,
+    applyGitHubStatus,
+    invalidateCopySessions,
     error,
   ]);
 
@@ -980,7 +1094,8 @@ export function App(props: {
     openSettings(false);
   }, [github, ask, githubActions, openSettings]);
 
-  const canReadFlows = chosenAny || (!!host.github && github?.copy.state === "ready");
+  const canReadFlows =
+    chosenAny || (!!host.github && !ownFolders && github?.copy.state === "ready");
 
   const refresh = useCallback(async () => {
     const at = epoch.current;
@@ -1815,8 +1930,9 @@ export function App(props: {
       }
       epoch.current++;
       openSeq.current++;
-      // Switching to a developer folder cancels any in-flight GitHub clone/fetch/poll.
-      cancelGitHubWork();
+      // Switching to a developer folder cancels any in-flight GitHub clone/fetch/poll and stops
+      // any Rust device-code authorization so it never persists credentials silently.
+      cancelGitHubWork({ cancelHostSignIn: true });
       // Only the closed flows' saves and base-read notes are no longer said.
       const gone = new Set(concerned.flatMap((s) => [saveAbout(s), baseAbout(s)]));
       for (const s of concerned) sessions.current.delete(s.path);
@@ -2229,8 +2345,8 @@ export function App(props: {
           : contract?.errors.length
             ? { word: `${source.displayName} folder unreadable`, first: false }
             : null;
-  /** Whether the flows come from the app's own GitHub copy (no developer flows folder set). */
-  const usingGitHubCopy = !!host.github && !settings?.flows && github !== null;
+  /** Whether the flows come from the app's own GitHub copy (strictly no developer folders set). */
+  const usingGitHubCopy = !!host.github && !ownFolders && github !== null;
   const ghCopyMessage =
     usingGitHubCopy && github.copy.state === "ready"
       ? copyMessage(github, () => setDetailsOpen(true), askSignInFromSidebar)

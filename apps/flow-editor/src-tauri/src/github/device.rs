@@ -22,6 +22,55 @@ pub fn client_id() -> Option<&'static str> {
         .filter(|id| !id.is_empty())
 }
 
+/// Whether `url` is a GitHub device verification URL that is safe to open in the system browser.
+/// Strictly requires `https://github.com/login/device` with no userinfo, whitespace, control
+/// characters, or shell metacharacters.
+pub fn valid_verification_url(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://github.com/login/device") else {
+        return false;
+    };
+    if rest.is_empty() {
+        return true;
+    }
+    let ok_start = rest.starts_with('/') || rest.starts_with('?');
+    ok_start
+        && rest.len() <= 256
+        && rest
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'?' | b'&' | b'=' | b'-' | b'_' | b'.'))
+}
+
+/// Opens a validated GitHub device verification URL in the system browser without a shell.
+pub fn open_verification(url: &str) -> Result<(), String> {
+    if !valid_verification_url(url) {
+        return Err("that is not a GitHub sign-in address".to_owned());
+    }
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("open");
+        c.arg(url);
+        c
+    };
+    #[cfg(target_os = "windows")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("rundll32");
+        c.args(["url.dll,FileProtocolHandler", url]);
+        c
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut cmd = {
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(url);
+        c
+    };
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(drop)
+        .map_err(|_| "the browser could not be opened: open the address yourself".to_owned())
+}
+
 /// A sign-in begun: what the person is shown, and what the app asks GitHub with.
 #[derive(Debug)]
 pub struct Started {
@@ -58,7 +107,7 @@ pub fn started_of(answer: &Value) -> Result<Started, String> {
         text("user_code"),
         text("verification_uri"),
     ) {
-        (Some(device_code), Some(code), Some(url)) if url.starts_with("https://github.com/") => {
+        (Some(device_code), Some(code), Some(url)) if valid_verification_url(&url) => {
             Ok(Started {
                 shown: Shown { code, url },
                 device_code,
@@ -222,6 +271,26 @@ mod tests {
         }))
         .unwrap_err();
         assert_eq!(e, "GitHub gave no code to enter");
+    }
+
+    #[test]
+    fn valid_verification_url_only_accepts_github_device_urls() {
+        assert!(valid_verification_url("https://github.com/login/device"));
+        assert!(valid_verification_url(
+            "https://github.com/login/device?user_code=WDJB-MJHT"
+        ));
+        for bad in [
+            "http://github.com/login/device",
+            "https://github.com/other",
+            "https://github.com/login/device-evil",
+            "https://github.com/login/device?x=1&y=$(whoami)",
+            "https://user@github.com/login/device",
+            "https://example.invalid/login/device",
+            "https://github.com/login/device\nopen",
+        ] {
+            assert!(!valid_verification_url(bad), "{bad}");
+            assert!(open_verification(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

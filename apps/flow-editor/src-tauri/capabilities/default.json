@@ -52,6 +52,8 @@
     "allow-github-status",
     "allow-github-sign-in-with-gh",
     "allow-github-start-sign-in",
+    "allow-github-cancel-sign-in",
+    "allow-github-open-verification",
     "allow-github-sign-out",
     "allow-github-check",
     "allow-github-update",

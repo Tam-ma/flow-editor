@@ -159,6 +159,30 @@ pub struct Request {
     pub reference: Vec<(String, String)>,
 }
 
+/// How publishing authenticates with GitHub and git.
+#[derive(Clone, Default)]
+pub enum PublishAuth {
+    /// Developer folder mode: authenticates through the person's `gh` CLI.
+    #[default]
+    DefaultGh,
+    /// App's own GitHub copy signed in via `gh`: refuses if `gh` switched to another account.
+    ApprovedGh { login: String },
+    /// App's own GitHub copy signed in via device code (OAuth token kept in keychain).
+    AppToken {
+        login: String,
+        /// Reads the token on demand; never stored in plain text or logged.
+        token: Arc<dyn Fn() -> Result<crate::github::secret::Token, String> + Send + Sync>,
+        /// Base URL for GitHub's API (`https://api.github.com` in production; local server in tests).
+        api_base: String,
+    },
+}
+
+impl PublishAuth {
+    pub fn uses_gh(&self) -> bool {
+        !matches!(self, PublishAuth::AppToken { .. })
+    }
+}
+
 /// Where everything is.
 pub struct Setup {
     pub target: Target,
@@ -167,6 +191,8 @@ pub struct Setup {
     pub flows: PathBuf,
     /// How long one thing over the network may take.
     pub network: Duration,
+    /// How git and GitHub API calls authenticate.
+    pub auth: PublishAuth,
 }
 
 /// A version to publish, with its folder of `flows.json`.

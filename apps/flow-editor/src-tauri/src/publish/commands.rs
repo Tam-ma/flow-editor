@@ -6,7 +6,7 @@ use super::progress::{ask, deploy, failed, shell, Deploy};
 use super::review::Answers;
 use super::shell::{LONG, SHORT};
 use super::tools::Finder;
-use super::{Finish, Plan, Publisher, Request, Setup, State, Target, FLOWS, HOLDS};
+use super::{Finish, Plan, PublishAuth, Publisher, Request, Setup, State, Target, FLOWS, HOLDS};
 use crate::flows::{ErrorKind, HostError};
 use crate::io;
 use serde::{Deserialize, Serialize};
@@ -16,12 +16,13 @@ use std::time::Duration;
 use tauri::{AppHandle, Manager, Runtime};
 
 /// Publishing to the real repository, from this checkout of it.
-fn setup(flows: PathBuf) -> Setup {
+fn setup(flows: PathBuf, auth: PublishAuth) -> Setup {
     Setup {
         target: Target::github(),
         finder: Finder::system(),
         flows,
         network: LONG,
+        auth,
     }
 }
 
@@ -32,7 +33,7 @@ pub fn follow() -> Follow {
         finder,
         network,
         ..
-    } = setup(PathBuf::new());
+    } = setup(PathBuf::new(), PublishAuth::DefaultGh);
     Follow {
         target,
         finder,
@@ -86,12 +87,23 @@ pub async fn publish_start<R: Runtime>(
     request: Request,
 ) -> Result<u32, HostError> {
     blocking(move || {
+        let checkouts = app.state::<crate::Checkouts>();
         let github = app.state::<std::sync::Arc<crate::github::GitHub>>();
-        let copy = crate::own_copy(&app, &github);
-        let flows = app
-            .state::<crate::Checkouts>()
-            .for_publishing_with(&checkout, copy.as_deref())?;
-        app.state::<Publisher>().start(setup(flows), request)
+        let (flows, auth) = if checkouts.has_developer_folders() {
+            (
+                checkouts.for_publishing_with(&checkout, None)?,
+                PublishAuth::DefaultGh,
+            )
+        } else {
+            let copy = crate::own_copy(&app, &github);
+            let flows = checkouts.for_publishing_with(&checkout, copy.as_deref())?;
+            let (config, _) = crate::github_dirs(&app, &github)?;
+            let auth = github
+                .publish_auth(&config)
+                .map_err(|e| HostError::new(ErrorKind::Invalid, e))?;
+            (flows, auth)
+        };
+        app.state::<Publisher>().start(setup(flows, auth), request)
     })
     .await
 }
@@ -110,8 +122,21 @@ pub async fn publish_finish<R: Runtime>(
 ) -> Result<u32, HostError> {
     // It needs no checkout: all there is to send is on GitHub or noted.
     blocking(move || {
-        let setup = setup(PathBuf::new());
-        app.state::<Publisher>().finish(setup, &commit, how)
+        let publisher = app.state::<Publisher>();
+        let checkouts = app.state::<crate::Checkouts>();
+        let auth = if checkouts.has_developer_folders()
+            || !publisher.unfinished().iter().any(|p| p.commit == commit)
+        {
+            PublishAuth::DefaultGh
+        } else {
+            let github = app.state::<std::sync::Arc<crate::github::GitHub>>();
+            let (config, _) = crate::github_dirs(&app, &github)?;
+            github
+                .publish_auth(&config)
+                .map_err(|e| HostError::new(ErrorKind::Invalid, e))?
+        };
+        let setup = setup(PathBuf::new(), auth);
+        publisher.finish(setup, &commit, how)
     })
     .await
 }

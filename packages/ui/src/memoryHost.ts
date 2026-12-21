@@ -233,12 +233,16 @@ export class MemoryHost implements Host {
     return root;
   }
 
+  private hasDeveloperFolders(): boolean {
+    return Boolean(this.settings.flows || Object.values(this.settings.checkouts).some(Boolean));
+  }
+
   private root(source: SourceId): string {
     const root = this.roots.get(source);
     const lost = this.lost.get(source);
     if (lost !== undefined) throw new HostError("missing", lost);
     if (!root) {
-      const fetched = this.copyContracts[source];
+      const fetched = !this.hasDeveloperFolders() ? this.copyContracts[source] : undefined;
       if (fetched) return trimSlashes(fetched);
       throw new HostError(
         "not-a-checkout",
@@ -279,7 +283,8 @@ export class MemoryHost implements Host {
       product && path
         ? { root: product, kind: "old", source, folders: [{ name: null, path }], others: [] }
         : null;
-    const flowsRoot = this.settings.flows ?? this.copyRoot;
+    const flowsRoot =
+      this.settings.flows ?? (!this.hasDeveloperFolders() ? this.copyRoot : undefined);
     if (!flowsRoot) {
       if (old) return old;
       throw new HostError("not-a-checkout", "choose the flows folder first");

@@ -116,9 +116,9 @@ function makeGitHub(): GitHubHost {
   let lastChecked: string | undefined;
   return {
     autoCheck: true,
-    async status(): Promise<GitHubStatus> {
+    async status(opts?: { refresh?: boolean }): Promise<GitHubStatus> {
       const [raw, fetched] = await Promise.all([
-        call<RawGitHubStatus>("github_status"),
+        call<RawGitHubStatus>("github_status", opts?.refresh ? { refresh: true } : undefined),
         call<Fetched[]>("github_tools"),
       ]);
       const copy =
@@ -134,6 +134,8 @@ function makeGitHub(): GitHubHost {
     },
     signInWithGh: (login: string) => call<void>("github_sign_in_with_gh", { login }),
     startSignIn: () => call<SignInStarted>("github_start_sign_in"),
+    cancelSignIn: () => call<void>("github_cancel_sign_in"),
+    openVerification: (url: string) => call<void>("github_open_verification", { url }),
     async signOut() {
       await call<void>("github_sign_out");
     },

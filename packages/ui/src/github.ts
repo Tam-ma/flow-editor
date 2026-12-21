@@ -100,16 +100,20 @@ export interface GitHubStatus {
 export interface GitHubHost {
   /** Whether to check for changes automatically on startup when signed in with a ready copy. */
   readonly autoCheck?: boolean;
-  /** Polling interval in ms while waiting for device-code approval (defaults to 1500). */
+  /** Polling interval in ms while waiting for device-code approval or copying (defaults to 1500). */
   readonly pollMs?: number;
-  /** Current status and cached tooling without contacting GitHub. */
-  status(): Promise<GitHubStatus>;
+  /** Current status and cached tooling without contacting GitHub (`refresh: true` re-probes `gh`). */
+  status(opts?: { refresh?: boolean }): Promise<GitHubStatus>;
   /** Optional push subscription for status changes; returns an unsubscribe call. */
   watch?(on: (status: GitHubStatus) => void): () => void;
   /** Uses the `gh` sign-in of `login`, only after the person agreed to that account. */
   signInWithGh(login: string): Promise<void>;
   /** Starts the app's own device-code sign-in; the host keeps the token in the keychain once approved. */
   startSignIn(): Promise<SignInStarted>;
+  /** Cancels any device-code sign-in under way so it never persists credentials or account state. */
+  cancelSignIn?(): Promise<void>;
+  /** Opens a validated GitHub device verification URL in the system browser. */
+  openVerification?(url: string): Promise<void>;
   /** Signs out, removing the app's token from the keychain and forgetting the account. */
   signOut(): Promise<void>;
   /** Makes the copy on first run, or fetches new changes from GitHub. */
@@ -290,7 +294,7 @@ export class MemoryGitHub implements GitHubHost {
     for (const w of this.watchers) w(next);
   }
 
-  async status() {
+  async status(_opts?: { refresh?: boolean }) {
     return this.current;
   }
 
@@ -329,6 +333,13 @@ export class MemoryGitHub implements GitHubHost {
       signIn: { attempt, state: "waiting" },
     });
     return { attempt, code: "WDJB-MJHT", url: "https://github.com/login/device" };
+  }
+
+  async cancelSignIn() {
+    this.attempt++;
+    if (this.current.signIn) {
+      this.setStatus({ ...this.current, signIn: null });
+    }
   }
 
   async signOut() {

@@ -214,20 +214,12 @@ impl Copy {
         }
     }
 
-    fn shell(&self, auth: &Auth) -> Result<Shell, Failed> {
+    fn shell(&self, auth: &Auth, stop: Arc<Stop>) -> Result<Shell, Failed> {
         let needs: &[Need] = match auth {
             Auth::Gh => &[Need::Git, Need::Gh],
             _ => &[Need::Git],
         };
-        Shell::open(
-            &self.finder,
-            needs,
-            self.protocol,
-            LONG,
-            None,
-            Arc::new(Stop::default()),
-        )
-        .map_err(ended)
+        Shell::open(&self.finder, needs, self.protocol, LONG, None, stop).map_err(ended)
     }
 
     /// Runs git, with the sign-in given for the app's address alone.
@@ -238,7 +230,18 @@ impl Copy {
         auth: &Auth,
         at_most: Duration,
     ) -> Result<String, Failed> {
-        let shell = self.shell(auth)?;
+        self.git_stop(at, args, auth, at_most, Arc::new(Stop::default()))
+    }
+
+    fn git_stop(
+        &self,
+        at: &Path,
+        args: &[&str],
+        auth: &Auth,
+        at_most: Duration,
+        stop: Arc<Stop>,
+    ) -> Result<String, Failed> {
+        let shell = self.shell(auth, stop)?;
         let helper = match auth {
             Auth::Gh => Some(gh_helper(&shell.tools.get(Need::Gh).program)),
             Auth::App => {
@@ -265,6 +268,11 @@ impl Copy {
     /// Makes the copy: cloned into a folder of this attempt's own, and moved there whole, so that
     /// a clone cut short, or another at the same time, leaves nothing that looks like a copy.
     pub fn clone_from(&self, auth: &Auth) -> Result<(), Failed> {
+        self.clone_from_with(auth, Arc::new(Stop::default()))
+    }
+
+    /// Like [`Copy::clone_from`], stopping when `stop` is asked to stop.
+    pub fn clone_from_with(&self, auth: &Auth, stop: Arc<Stop>) -> Result<(), Failed> {
         let _lock = Lock::take(&self.dir)?;
         if self.exists() {
             return Ok(());
@@ -275,7 +283,7 @@ impl Copy {
             .ok_or_else(|| Failed::here("the copy has no folder to be in"))?;
         let partial = staging(parent);
         let target = partial.to_string_lossy().into_owned();
-        let cloned = self.git(
+        let cloned = self.git_stop(
             parent,
             &[
                 "clone",
@@ -289,10 +297,15 @@ impl Copy {
             ],
             auth,
             LONG,
+            stop.clone(),
         );
         if let Err(e) = cloned {
             let _ = fs::remove_dir_all(&partial);
             return Err(e);
+        }
+        if stop.asked() {
+            let _ = fs::remove_dir_all(&partial);
+            return Err(Failed::here("it was stopped"));
         }
         if fs::symlink_metadata(&self.dir).is_ok() {
             // An empty folder left from before; anything else stays, and the clone does not.
@@ -312,9 +325,14 @@ impl Copy {
 
     /// Asks GitHub for its changes, from the app's address; the copy's own files stay as they are.
     pub fn fetch(&self, auth: &Auth) -> Result<(), Failed> {
+        self.fetch_with(auth, Arc::new(Stop::default()))
+    }
+
+    /// Like [`Copy::fetch`], stopping when `stop` is asked to stop.
+    pub fn fetch_with(&self, auth: &Auth, stop: Arc<Stop>) -> Result<(), Failed> {
         let _lock = Lock::take(&self.dir)?;
         self.made()?;
-        self.git(
+        self.git_stop(
             &self.dir,
             &[
                 "fetch",
@@ -325,6 +343,7 @@ impl Copy {
             ],
             auth,
             LONG,
+            stop,
         )
         .map(drop)
     }

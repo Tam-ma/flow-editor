@@ -57,6 +57,19 @@ describe("TauriHost GitHub wiring", () => {
 
   it("invokes all real Rust GitHub commands with the expected parameter shapes", async () => {
     invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "github_status") {
+        return {
+          account: null,
+          ghLogin: "sample-owner",
+          appSignIn: false,
+          repository: "sample-org/flows",
+          copy: { state: "none" },
+          reach: "online",
+          place: "/data/flows",
+          problem: null,
+          signIn: null,
+        };
+      }
       if (cmd === "github_start_sign_in") {
         return { attempt: 7, code: "WDJB-MJHT", url: "https://github.com/login/device" };
       }
@@ -98,5 +111,16 @@ describe("TauriHost GitHub wiring", () => {
 
     await host.github.signOut();
     expect(invokeMock).toHaveBeenCalledWith("github_sign_out", undefined);
+
+    await host.github.cancelSignIn?.();
+    expect(invokeMock).toHaveBeenCalledWith("github_cancel_sign_in", undefined);
+
+    await host.github.openVerification?.("https://github.com/login/device");
+    expect(invokeMock).toHaveBeenCalledWith("github_open_verification", {
+      url: "https://github.com/login/device",
+    });
+
+    await host.github.status({ refresh: true });
+    expect(invokeMock).toHaveBeenCalledWith("github_status", { refresh: true });
   });
 });

@@ -30,6 +30,8 @@ export interface GitHubActions {
   signInWithGh: (login: string) => Promise<void>;
   /** Starts the device-code flow (only when `status.appSignIn` is true). */
   startSignIn: () => Promise<void>;
+  /** Opens a validated GitHub device verification URL in the system browser. */
+  openVerification: (url: string) => Promise<void>;
   /** Signs out of GitHub (leaves `gh` alone and keeps the cached copy readable). */
   signOut: () => Promise<void>;
   /** Clones on first run or fetches new changes from GitHub. */
@@ -55,12 +57,15 @@ export interface GitHubActions {
 }
 
 /** The device-code block shared by the gate screen and Settings. */
-function DeviceCodeCard(props: { code: SignInStarted }) {
+function DeviceCodeCard(props: { code: SignInStarted; onOpen: (url: string) => Promise<void> }) {
   const { code } = props;
   const [copied, setCopied] = useState(false);
   return (
     <section className="gate-choice" aria-labelledby="code-q" data-testid="device-code">
       <h2 id="code-q">Enter this code on GitHub</h2>
+      <p className="muted small">
+        Open <code data-testid="device-url">{code.url}</code> and enter this code:
+      </p>
       <p className="gate-code mono">{code.code}</p>
       <div className="gate-actions">
         <button
@@ -78,7 +83,7 @@ function DeviceCodeCard(props: { code: SignInStarted }) {
           type="button"
           className="primary"
           onClick={() => {
-            if (safeGitHubUrl(code.url)) window.open(code.url, "_blank", "noopener,noreferrer");
+            if (safeGitHubUrl(code.url)) void props.onOpen(code.url);
           }}
         >
           Open GitHub
@@ -101,8 +106,8 @@ export function GateScreen(props: {
   const { status, actions } = props;
   let body: ReactNode;
   if (
-    status.copy.state === "copying" ||
-    (status.account && actions.busy.check && status.copy.state === "none")
+    status.account !== null &&
+    (status.copy.state === "copying" || (actions.busy.check && status.copy.state === "none"))
   ) {
     body = (
       <Copying
@@ -177,7 +182,7 @@ function SignIn(props: { status: GitHubStatus; actions: GitHubActions }) {
       ) : null}
       {status.appSignIn ? (
         code ? (
-          <DeviceCodeCard code={code} />
+          <DeviceCodeCard code={code} onOpen={actions.openVerification} />
         ) : (
           <div className="gate-actions start">
             <button
@@ -210,9 +215,9 @@ function SignIn(props: { status: GitHubStatus; actions: GitHubActions }) {
           </div>
         </div>
       ) : null}
-      {actions.signInError ? (
+      {actions.signInError || (!status.account && status.problem) ? (
         <p className="error-note" role="alert">
-          {actions.signInError}
+          {actions.signInError ?? asSentence(status.problem!)}
         </p>
       ) : null}
     </>
@@ -384,7 +389,9 @@ export function copyMessage(
       level: "warn",
       testId: "github-note",
       brief: "Signed out of GitHub",
-      text: "You are signed out. You can still read and edit the flows on this computer; sign in to get new changes and to publish.",
+      text: status.problem
+        ? `${asSentence(status.problem)} You can still read and edit the flows on this computer.`
+        : "You are signed out. You can still read and edit the flows on this computer; sign in to get new changes and to publish.",
       action: { label: "Sign in", run: onSignIn },
     };
   }
@@ -499,7 +506,7 @@ export function GitHubSettingsSection(props: {
           ) : null}
           {status.appSignIn ? (
             actions.deviceCode ? (
-              <DeviceCodeCard code={actions.deviceCode} />
+              <DeviceCodeCard code={actions.deviceCode} onOpen={actions.openVerification} />
             ) : (
               <div className="github-actions">
                 <button
@@ -520,9 +527,9 @@ export function GitHubSettingsSection(props: {
               then try again.
             </p>
           ) : null}
-          {actions.signInError ? (
+          {actions.signInError || status.problem ? (
             <p className="error-note small" role="alert">
-              {actions.signInError}
+              {actions.signInError ?? asSentence(status.problem!)}
             </p>
           ) : null}
         </div>

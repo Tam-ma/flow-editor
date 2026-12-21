@@ -479,3 +479,264 @@ describe("GitHub copy race safety and developer folder switching", () => {
     expect(row.textContent).toContain("Ready to download");
   });
 });
+
+describe("Codex P1 regressions", () => {
+  it("#3: shows plain mismatch message and treats gh account switch as signed out", async () => {
+    const base = githubSeed("signed-out");
+    const gh = new MemoryGitHub({
+      ...base,
+      account: null,
+      ghLogin: "account-b",
+      problem:
+        "the GitHub command-line tool is signed in as account-b now, not account-a: approve account-b or switch gh back to account-a",
+    });
+    render(<App host={makeGitHubHost(gh)} initialTab="json" />);
+    await screen.findByTestId("flow-sample.review");
+    expect(screen.getByTestId("copy-words").textContent).toBe("Signed out");
+    expect(screen.getByTestId("github-note").textContent).toContain("account-b");
+    expect(screen.getByTestId("github-note").textContent).toContain("account-a");
+  });
+
+  it("#4: displays verification URL plainly and uses host openVerification instead of window.open", async () => {
+    const gh = new MemoryGitHub("first-run-code");
+    const openVerification = vi.fn(async () => {});
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+    const custom: GitHubHost = {
+      status: (opts) => gh.status(opts),
+      watch: (on) => gh.watch(on),
+      signInWithGh: (login) => gh.signInWithGh(login),
+      startSignIn: () => gh.startSignIn(),
+      signOut: () => gh.signOut(),
+      check: () => gh.check(),
+      update: () => gh.update(),
+      tools: () => gh.tools(),
+      checkTools: () => gh.checkTools(),
+      openVerification,
+    };
+
+    render(<App host={makeGitHubHost(custom)} initialTab="json" />);
+    fireEvent.click(await screen.findByTestId("sign-in-code"));
+    const urlEl = await screen.findByTestId("device-url");
+    expect(urlEl.textContent).toBe("https://github.com/login/device");
+
+    fireEvent.click(screen.getByRole("button", { name: "Open GitHub" }));
+    await waitFor(() =>
+      expect(openVerification).toHaveBeenCalledWith("https://github.com/login/device"),
+    );
+    expect(openSpy).not.toHaveBeenCalled();
+  });
+
+  it("#5: Check again passes refresh: true to detect newly completed gh auth login", async () => {
+    let loggedIn = false;
+    const base = githubSeed("first-run");
+    const status = vi.fn(async (opts?: { refresh?: boolean }) => {
+      if (opts?.refresh) loggedIn = true;
+      return { ...base, ghLogin: loggedIn ? "fresh-user" : null, appSignIn: false };
+    });
+    const gh: GitHubHost = {
+      status,
+      signInWithGh: vi.fn(async () => {}),
+      startSignIn: vi.fn(async () => ({
+        attempt: 1,
+        code: "A",
+        url: "https://github.com/login/device",
+      })),
+      signOut: vi.fn(async () => {}),
+      check: vi.fn(async () => {}),
+      update: vi.fn(async () => {}),
+      tools: vi.fn(async () => []),
+      checkTools: vi.fn(async () => []),
+    };
+
+    render(<App host={makeGitHubHost(gh)} initialTab="json" />);
+    await screen.findByRole("button", { name: "Check again" });
+    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(status).toHaveBeenCalledWith({ refresh: true }));
+    await screen.findByTestId("use-gh");
+    expect(screen.getByTestId("use-gh").textContent).toContain("fresh-user");
+  });
+
+  it("#6: never shows Copying when signed out and polls copying until ready when watch is absent", async () => {
+    // Part A: account === null + copy.state === "copying" must show Sign in, not Copying.
+    const stuck = githubSeed("copying");
+    const ghA = new MemoryGitHub({ ...stuck, account: null });
+    const r1 = render(<App host={makeGitHubHost(ghA)} initialTab="json" />);
+    const gate = await screen.findByTestId("gate");
+    expect(gate.textContent).toContain("Sign in to GitHub");
+    expect(screen.queryByTestId("copy-progress")).toBeNull();
+    r1.unmount();
+
+    // Part B: signed-in copying without watch polls status() until ready and opens the editor.
+    let polls = 0;
+    const ghB: GitHubHost = {
+      pollMs: 15,
+      status: vi.fn(async () => {
+        polls++;
+        return polls >= 2 ? githubSeed("up-to-date") : githubSeed("copying");
+      }),
+      signInWithGh: vi.fn(async () => {}),
+      startSignIn: vi.fn(async () => ({
+        attempt: 1,
+        code: "A",
+        url: "https://github.com/login/device",
+      })),
+      signOut: vi.fn(async () => {}),
+      check: vi.fn(async () => {}),
+      update: vi.fn(async () => {}),
+      tools: vi.fn(async () => []),
+      checkTools: vi.fn(async () => []),
+    };
+    render(<App host={makeGitHubHost(ghB)} initialTab="json" />);
+    await screen.findByTestId("copy-progress");
+    await screen.findByTestId("copy-status");
+    expect(screen.getByTestId("copy-words").textContent).toBe("Up to date");
+  });
+
+  it("#7: switching to developer folders during device-code sign-in cancels Rust sign-in", async () => {
+    const gh = new MemoryGitHub("first-run-code");
+    const cancelSignIn = vi.fn(async () => {});
+    const custom: GitHubHost = {
+      pollMs: 25,
+      status: (opts) => gh.status(opts),
+      signInWithGh: (login) => gh.signInWithGh(login),
+      startSignIn: () => gh.startSignIn(),
+      cancelSignIn,
+      signOut: () => gh.signOut(),
+      check: () => gh.check(),
+      update: () => gh.update(),
+      tools: () => gh.tools(),
+      checkTools: () => gh.checkTools(),
+    };
+    const host = makeGitHubHost(custom);
+    host.next.folder = DEV_FLOWS;
+
+    render(<App host={host} initialTab="json" />);
+    fireEvent.click(await screen.findByTestId("sign-in-code"));
+    await screen.findByTestId("device-code");
+
+    fireEvent.click(screen.getByTestId("gate-settings"));
+    const own = screen.getByTestId("own-folders") as HTMLDetailsElement;
+    fireEvent.click(own.querySelector("summary")!);
+    fireEvent.click(within(own).getByTestId("change-flows"));
+    await screen.findByTestId("flow-sample.dev.only");
+    expect(cancelSignIn).toHaveBeenCalled();
+  });
+
+  it("#8: signing out after update mutates disk but before checkTools finishes still refreshes listings", async () => {
+    const toolsGate = deferred<Fetched[]>();
+    const gh = new MemoryGitHub("behind");
+    const host = makeGitHubHost(gh);
+    const origUpdate = gh.update.bind(gh);
+    vi.spyOn(gh, "update").mockImplementation(async () => {
+      host.files.set(
+        `${COPY_ROOT}/local/sample.after.update/1.0.0.json`,
+        fixture("sample.repos.list/1.0.0.json").replace("sample.repos.list", "sample.after.update"),
+      );
+      await origUpdate();
+    });
+    vi.spyOn(gh, "checkTools").mockImplementation(() => toolsGate.promise);
+
+    render(<App host={host} initialTab="json" />);
+    await screen.findByTestId("flow-sample.review");
+    fireEvent.click(screen.getByTestId("update"));
+
+    // Sign out immediately while checkTools is still pending.
+    await waitFor(() => expect(gh.checkTools).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(screen.getByTestId("github-sign-out"));
+    await waitFor(() => expect(screen.getByTestId("copy-words").textContent).toBe("Signed out"));
+
+    // Even before checkTools settles, the updated disk listing MUST have refreshed.
+    await screen.findByTestId("flow-sample.after.update");
+    toolsGate.resolve([]);
+  });
+
+  it("#9: Update does not discard uncommitted step ID input in an open clean unpublished flow", async () => {
+    const updateGate = deferred();
+    const gh = new MemoryGitHub("behind");
+    const draftPath = `${COPY_ROOT}/local/sample.draft/1.0.0.json`;
+    const draftJson = fixture("sample.repos.list/1.0.0.json").replace(
+      "sample.repos.list",
+      "sample.draft",
+    );
+    const host = makeGitHubHost(gh, { [draftPath]: draftJson });
+    const origUpdate = gh.update.bind(gh);
+    vi.spyOn(gh, "update").mockImplementation(async () => {
+      await updateGate.promise;
+      await origUpdate();
+    });
+
+    render(<App host={host} initialTab="json" />);
+    const draftBtn = await screen.findByTestId("flow-sample.draft");
+    fireEvent.click(draftBtn);
+    await waitFor(() => expect(screen.getByTestId("flow-id").textContent).toBe("sample.draft"));
+
+    // Select step `scan` so the Step ID IdInput is shown in the inspector.
+    fireEvent.click(screen.getByTestId("step-item-scan"));
+    const idInput = (await screen.findByLabelText("Id")) as HTMLInputElement;
+    expect(idInput.value).toBe("scan");
+
+    // Start Update, then type into Step ID without blurring while Update finishes.
+    fireEvent.click(screen.getByTestId("update"));
+    idInput.focus();
+    fireEvent.change(idInput, { target: { value: "scan_renamed" } });
+    expect(idInput.value).toBe("scan_renamed");
+
+    updateGate.resolve();
+    await waitFor(() => expect(screen.getByTestId("copy-words").textContent).toBe("Up to date"));
+
+    // The session must remain open and the uncommitted step ID draft must NOT be lost!
+    const stillThere = screen.getByLabelText("Id") as HTMLInputElement;
+    expect(stillThere.value).toBe("scan_renamed");
+    fireEvent.blur(stillThere);
+    await waitFor(() => expect(screen.getByTestId("step-item-scan_renamed")).toBeTruthy());
+  });
+
+  it("#10: a slow automatic check resolving after Update completes does not overwrite Up to date", async () => {
+    const checkToolsGate = deferred<Fetched[]>();
+    const behindStatus = githubSeed("behind");
+    const upToDateStatus = githubSeed("up-to-date");
+    let current = behindStatus;
+    let checkCalls = 0;
+
+    const gh: GitHubHost = {
+      autoCheck: true,
+      status: vi.fn(async () => current),
+      signInWithGh: vi.fn(async () => {}),
+      startSignIn: vi.fn(async () => ({
+        attempt: 1,
+        code: "A",
+        url: "https://github.com/login/device",
+      })),
+      signOut: vi.fn(async () => {}),
+      check: vi.fn(async () => {
+        checkCalls++;
+      }),
+      update: vi.fn(async () => {
+        current = upToDateStatus;
+      }),
+      tools: vi.fn(async () => current.fetched),
+      checkTools: vi.fn(async () => {
+        // First checkTools is from the startup autoCheck: hold it!
+        if (checkCalls === 1 && current === behindStatus) {
+          return checkToolsGate.promise;
+        }
+        return current.fetched;
+      }),
+    };
+
+    render(<App host={makeGitHubHost(gh)} initialTab="json" />);
+    await screen.findByTestId("flow-sample.review");
+    await waitFor(() => expect(gh.checkTools).toHaveBeenCalledTimes(1));
+    expect(screen.getByTestId("copy-words").textContent).toBe("3 new changes");
+
+    // User clicks Update while startup autoCheck is still awaiting checkTools.
+    fireEvent.click(screen.getByTestId("update"));
+    await waitFor(() => expect(screen.getByTestId("copy-words").textContent).toBe("Up to date"));
+
+    // Now the stale startup check's checkTools finally resolves: must NOT revert to "3 new changes"!
+    checkToolsGate.resolve(behindStatus.fetched);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(screen.getByTestId("copy-words").textContent).toBe("Up to date");
+  });
+});
