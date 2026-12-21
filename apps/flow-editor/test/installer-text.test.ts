@@ -102,4 +102,35 @@ describe("the Start menu folder a person picks", () => {
       /If\} \$UpdateMode <> 1\n(?:.*\n)*?\s+DeleteRegValue HKCU "\$\{MUI_STARTMENUPAGE_Application_REGISTRY_KEY\}" "\$\{MUI_STARTMENUPAGE_Application_REGISTRY_VALUENAME\}"\n(?:.*\n)*?\s+\$\{EndIf\}/,
     );
   });
+
+  it("removes the old Start menu shortcut when a reinstall or upgrade changes the folder", () => {
+    const preIdx = hooks.indexOf("!macro NSIS_HOOK_PREINSTALL");
+    expect(preIdx).toBeGreaterThanOrEqual(0);
+    const pre = hooks.slice(preIdx, hooks.indexOf("!macroend", preIdx));
+    expect(pre).toMatch(
+      /ReadRegStr \$FE_PrevStartMenuFolder HKCU "\$\{MUI_STARTMENUPAGE_Application_REGISTRY_KEY\}" "\$\{MUI_STARTMENUPAGE_Application_REGISTRY_VALUENAME\}"/,
+    );
+
+    const postIdx = hooks.indexOf("!macro NSIS_HOOK_POSTINSTALL");
+    expect(postIdx).toBeGreaterThanOrEqual(0);
+    const post = hooks.slice(postIdx, hooks.indexOf("!macroend", postIdx));
+    // Guard against empty/missing previous folder and unchanged folder.
+    expect(post).toMatch(/\$FE_PrevStartMenuFolder != ""/);
+    expect(post).toMatch(/\$FE_PrevStartMenuFolder != \$AppStartMenuFolder/);
+    // Verify shortcut target before deleting, and only non-recursively RMDir the old folder.
+    expect(post).toMatch(
+      /!insertmacro IsShortcutTarget "\$SMPROGRAMS\\\$FE_PrevStartMenuFolder\\\$\{PRODUCTNAME\}\.lnk" "\$INSTDIR\\\$\{MAINBINARYNAME\}\.exe"/,
+    );
+    expect(post).toMatch(
+      /!insertmacro UnpinShortcut "\$SMPROGRAMS\\\$FE_PrevStartMenuFolder\\\$\{PRODUCTNAME\}\.lnk"/,
+    );
+    expect(post).toMatch(/Delete "\$SMPROGRAMS\\\$FE_PrevStartMenuFolder\\\$\{PRODUCTNAME\}\.lnk"/);
+    expect(post).toMatch(/RMDir "\$SMPROGRAMS\\\$FE_PrevStartMenuFolder"/);
+    expect(post).not.toMatch(/RMDir\s+\/r/i);
+  });
+
+  it("is checked in CI for a reinstall that moves the Start menu folder", () => {
+    const workflow = read("../../.github/workflows/installers.yml");
+    expect(workflow).toContain("Moved tools");
+  });
 });
