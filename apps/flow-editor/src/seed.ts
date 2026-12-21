@@ -1,9 +1,12 @@
-import { MemoryHost } from "@flow-editor/ui";
+import { type GitHubSeed, MemoryHost } from "@flow-editor/ui";
 import brainCatalog from "../../../packages/source-brain/fixtures/checkout/apps/tamma-elsa/flows/brain/catalog/activity-catalog.json?raw";
 import brainSchema from "../../../packages/source-brain/fixtures/checkout/apps/tamma-elsa/flows/brain/schema/brain-flow.schema.json?raw";
 import brainBuild100 from "../../../packages/source-brain/fixtures/flows/sample-build/1.0.0.json?raw";
 import brainBuild from "../../../packages/source-brain/fixtures/flows/sample-build/1.1.0.json?raw";
 import brainCheck from "../../../packages/source-brain/fixtures/flows/sample-check/1.0.0.json?raw";
+import desktopCatalog from "../../../packages/source-desktop/contract/action-catalog.stub.json?raw";
+import desktopV2 from "../../../packages/source-desktop/contract/flow-definition.v2.stub.schema.json?raw";
+import desktopV1 from "../../../packages/source-desktop/contract/shared-flow.schema.v1.json?raw";
 import discover from "../../../packages/source-desktop/fixtures/flows/sample.repos.list/1.0.0.json?raw";
 import sample from "../../../packages/source-desktop/fixtures/flows/sample.review/1.2.0.json?raw";
 import pack100 from "../../../packages/source-lite/fixtures/packs/sample-pack/pack.json?raw";
@@ -57,6 +60,44 @@ export function seededHost(): MemoryHost {
       ...brain.files,
     },
     published: [`${PACK}/1.0.0.json`, `${PACK}/1.1.0.json`, ...(brain.published ?? [])],
+  });
+}
+
+/**
+ * The same made-up flows in the app's own copy from GitHub, in one of the states that copy can be
+ * in. Developer folders stay unset so the window uses the app's own copy and fetched rules.
+ */
+export function githubHost(state: GitHubSeed): MemoryHost {
+  const brain = brainSeed(MEMORY_FLOWS, (file) => BRAIN[file] ?? "");
+  return new MemoryHost({
+    stepMs: 80,
+    github: state,
+    settings: { checkouts: {} },
+    copyRoot: MEMORY_FLOWS,
+    copyContracts: { desktop: MEMORY_CHECKOUT, brain: TAMMA },
+    files: {
+      // Desktop's rules, as fetched: made-up, like the rest.
+      [`${OLD}/shared-flow.schema.json`]: desktopV1,
+      [`${OLD}/flow-definition.v2.schema.json`]: desktopV2,
+      [`${OLD}/flow-catalog.v1.json`]: JSON.stringify({
+        ...JSON.parse(desktopCatalog),
+        definitionFormat: 2,
+      }),
+      [`${MEMORY_FLOWS}/flows.json`]: `${JSON.stringify(LAYOUT, null, 2)}\n`,
+      [`${MEMORY_FLOWS}/local/sample.repos.list/1.0.0.json`]: discover,
+      [`${MEMORY_FLOWS}/shared/sample.review/1.2.0.json`]: sample,
+      [`${PACK}/1.0.0.json`]: pack100,
+      [`${PACK}/1.1.0.json`]: pack110,
+      [`${PACK}/1.1.1.json`]: pack111,
+      ...brain.files,
+    },
+    published: [
+      `${MEMORY_FLOWS}/local/sample.repos.list/1.0.0.json`,
+      `${MEMORY_FLOWS}/shared/sample.review/1.2.0.json`,
+      `${PACK}/1.0.0.json`,
+      `${PACK}/1.1.0.json`,
+      ...(brain.published ?? []),
+    ],
   });
 }
 

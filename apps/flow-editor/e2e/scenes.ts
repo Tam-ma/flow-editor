@@ -1452,6 +1452,7 @@ export const SCENES: Scene[] = [
   },
   ...ACTION_SCENES,
   ...LITE_SCENES(),
+  ...GITHUB_SCENES(),
 ];
 
 /** Lite's runs, each played from what its real runner wrote for the made-up pack. */
@@ -1595,6 +1596,118 @@ function LITE_SCENES(): Scene[] {
       },
     ] satisfies Scene[]
   ).map((s) => ({ ...s, folder: "lite-runner" }));
+}
+
+/** The app's own copy of the flows from GitHub, in a made-up state (`?github=`). */
+async function fromGitHub(page: Page, state: string) {
+  await page.goto(`/?github=${state}`);
+}
+
+/** The window with the copy made, and the sidebar's flows listed. */
+async function withCopy(page: Page, state: string) {
+  await fromGitHub(page, state);
+  await expect(page.getByTestId("copy-status")).toBeVisible();
+  await expect(page.getByTestId("flow-sample.review")).toBeVisible();
+}
+
+function GITHUB_SCENES(): Scene[] {
+  return [
+    {
+      name: "github-sign-in",
+      says: "The first start: use the GitHub sign-in this computer already has?",
+      go: async (page) => {
+        await fromGitHub(page, "first-run");
+        await expect(page.getByTestId("use-gh")).toBeVisible();
+      },
+    },
+    {
+      name: "github-sign-in-code",
+      says: "The first start, in a build with its own GitHub sign-in: the code to enter on GitHub.",
+      go: async (page) => {
+        await fromGitHub(page, "first-run-code");
+        await page.getByTestId("sign-in-code").click();
+        await expect(page.getByTestId("device-code")).toBeVisible();
+      },
+    },
+    {
+      name: "github-copying",
+      says: "The flows are being copied from GitHub for the first time.",
+      go: async (page) => {
+        await fromGitHub(page, "copying");
+        await expect(page.getByTestId("copy-progress")).toBeVisible();
+      },
+    },
+    {
+      name: "github-up-to-date",
+      says: "The window once the copy is made: no folders in the sidebar, and a small Up to date.",
+      go: async (page) => {
+        await withCopy(page, "up-to-date");
+        await pickSetting(page, "engine", "2");
+        await openFlow(page, "sample.review");
+      },
+    },
+    {
+      name: "github-behind",
+      says: "GitHub has 3 changes the copy does not have yet: Update gets them.",
+      go: (page) => withCopy(page, "behind"),
+    },
+    {
+      name: "github-offline",
+      says: "GitHub cannot be reached: the copy can still be read and edited.",
+      go: (page) => withCopy(page, "offline"),
+    },
+    {
+      name: "github-no-access",
+      says: "The account signed in cannot open the flows on GitHub.",
+      go: async (page) => {
+        await fromGitHub(page, "no-access");
+        await expect(page.getByTestId("gate")).toContainText("No access");
+      },
+    },
+    {
+      name: "github-signed-out",
+      says: "Signed out: the copy can still be read, and Sign in is beside the state.",
+      go: (page) => withCopy(page, "signed-out"),
+    },
+    {
+      name: "github-settings",
+      says: "Settings: the account, where the copy is, and folders for developers.",
+      go: async (page) => {
+        await withCopy(page, "up-to-date");
+        await openSettings(page);
+        await dialog(page, "For developers");
+      },
+      still: true,
+    },
+    {
+      name: "github-details",
+      says: "Details: the copy's commit, and the version of every source's rules and runner.",
+      go: async (page) => {
+        await withCopy(page, "up-to-date");
+        await page.getByTestId("copy-status").getByRole("button", { name: "Details" }).click();
+        await dialog(page, "Rules and runners");
+      },
+      still: true,
+    },
+    {
+      name: "github-fetch-failed",
+      says: "Lite's rules could not be downloaded: the copy from before is used, and the window says so.",
+      go: async (page) => {
+        await withCopy(page, "fetch-failed");
+        await expect(page.getByTestId("github-note")).toBeVisible();
+      },
+    },
+    {
+      name: "github-fetch-failed-details",
+      says: "Details of rules whose download was not the file expected, with their checksum.",
+      go: async (page) => {
+        await withCopy(page, "fetch-failed");
+        await page.getByTestId("copy-status").getByRole("button", { name: "Details" }).click();
+        await dialog(page, "was not the file expected");
+      },
+      still: true,
+    },
+  ];
 }
 
 /** The lists that a system draws itself when they open, and a page cannot be seen with open. */

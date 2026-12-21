@@ -5,14 +5,16 @@ use super::block::Block;
 use super::check::sha256;
 use super::shell::{End, Said, Shell, SHORT};
 use super::tools::Need;
-use super::{Other, Plan, Pull, FLOWS};
+use super::{Other, Plan, PublishAuth, Pull, FLOWS};
 use crate::flows::semver;
+use crate::github::copy::{app_helper_for, credential_config, gh_helper};
 use crate::published::is_revision;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
+use std::time::Duration;
 
 pub const MAIN: &str = "refs/remotes/origin/main";
 
@@ -70,10 +72,23 @@ impl<'a> Copy<'a> {
                 return Err(format!("git would {does} {real} instead of {}", self.url).into());
             }
         }
-        let gh = self.shell.tools.get(Need::Gh).program.to_string_lossy();
-        let gh = gh.replace('\\', "/").replace('\'', r"'\''");
-        let helper = format!("!'{gh}' auth git-credential");
-        let sign_in = [("credential.helper", ""), ("credential.helper", &*helper)];
+        let helper = match &self.shell.auth {
+            PublishAuth::AppToken { .. } if self.shell.protocol == "https" => {
+                let me = std::env::current_exe().map_err(|e| End::from(e.to_string()))?;
+                let h = app_helper_for(&me, &self.url)
+                    .ok_or_else(|| End::from(format!("cannot authenticate to {}", self.url)))?;
+                Some(h)
+            }
+            PublishAuth::AppToken { .. } => None,
+            PublishAuth::DefaultGh | PublishAuth::ApprovedGh { .. } => {
+                Some(gh_helper(&self.shell.tools.get(Need::Gh).program))
+            }
+        };
+        let pairs = credential_config(&self.url, helper.as_deref());
+        let sign_in: Vec<(&str, &str)> = pairs
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
         let at_most = self.shell.network;
         self.shell.git_with(&self.dir, args, at_most, &sign_in)
     }
@@ -264,10 +279,98 @@ impl Account {
     }
 }
 
-/// Who is signed in now. `gh` keeps the token, and says only the name.
+/// Sends a GitHub API request with the app's keychain OAuth token. Never logs the token, and
+/// refuses redirects so the token is never sent to another host.
+fn token_api(
+    token_fn: &dyn Fn() -> Result<crate::github::secret::Token, String>,
+    api_base: &str,
+    method: &str,
+    path: &str,
+    body: Option<&Value>,
+    at_most: Duration,
+) -> Result<Value, End> {
+    let token = token_fn().map_err(End::from)?;
+    let url = format!("{}/{}", api_base.trim_end_matches('/'), path.trim_start_matches('/'));
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(at_most))
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .build()
+        .into();
+    let bearer = format!("Bearer {}", token.reveal());
+    let answer = match method {
+        "GET" => agent
+            .get(&url)
+            .header("Accept", "application/vnd.github+json")
+            .header("Authorization", &bearer)
+            .header("User-Agent", "tamma-flow-editor")
+            .call(),
+        "POST" => agent
+            .post(&url)
+            .header("Accept", "application/vnd.github+json")
+            .header("Authorization", &bearer)
+            .header("User-Agent", "tamma-flow-editor")
+            .send_json(body.unwrap_or(&Value::Null)),
+        "PATCH" => agent
+            .patch(&url)
+            .header("Accept", "application/vnd.github+json")
+            .header("Authorization", &bearer)
+            .header("User-Agent", "tamma-flow-editor")
+            .send_json(body.unwrap_or(&Value::Null)),
+        "PUT" => agent
+            .put(&url)
+            .header("Accept", "application/vnd.github+json")
+            .header("Authorization", &bearer)
+            .header("User-Agent", "tamma-flow-editor")
+            .send_json(body.unwrap_or(&Value::Null)),
+        _ => return Err("unsupported GitHub request".into()),
+    };
+    let mut answer = answer.map_err(|_| End::from("GitHub cannot be reached"))?;
+    let status = answer.status().as_u16();
+    let text = answer
+        .body_mut()
+        .read_to_string()
+        .unwrap_or_default();
+    if status == 401 {
+        return Err("the GitHub sign-in is no longer accepted: sign in again".into());
+    }
+    if !(200..300).contains(&status) {
+        let msg = serde_json::from_str::<Value>(&text)
+            .ok()
+            .and_then(|v| v["message"].as_str().map(str::to_owned));
+        return Err(match msg {
+            Some(m) if !m.is_empty() => format!("GitHub answered (HTTP {status}): {m}").into(),
+            _ => format!("GitHub answered (HTTP {status})").into(),
+        });
+    }
+    serde_json::from_str(&text).map_err(|_| End::from("GitHub's answer could not be read"))
+}
+
+/// Who is signed in now. `gh` keeps its token, or the app reads its own from the keychain.
 pub fn account(shell: &Shell) -> Result<Account, End> {
+    if let PublishAuth::AppToken {
+        token, api_base, ..
+    } = &shell.auth
+    {
+        let user = token_api(token.as_ref(), api_base, "GET", "user", None, SHORT)?;
+        let login = user["login"].as_str().map(str::to_owned);
+        let id = user["id"].as_u64();
+        return match (login, id) {
+            (Some(login), Some(id)) => Ok(Account { login, id }),
+            _ => Err("GitHub did not say which account is signed in".into()),
+        };
+    }
     let said = shell.gh(&["api", "user", "--jq", "{login, id}"], SHORT)?;
     if let (true, Ok(account)) = (said.ok(), serde_json::from_str::<Account>(&said.out)) {
+        if let PublishAuth::ApprovedGh { login } = &shell.auth {
+            if account.login != *login {
+                return Err(format!(
+                    "the GitHub command-line tool is signed in as {} now, not {login}: approve {} or switch gh back to {login}",
+                    account.login, account.login
+                )
+                .into());
+            }
+        }
         return Ok(account);
     }
     let signed_out = said.code == Some(4) || said.err.iter().any(|l| l.contains("auth login"));
@@ -288,12 +391,25 @@ pub fn sign_in(shell: &Shell) -> Result<Account, End> {
         push: bool,
     }
     let at = format!("repos/{FLOWS}");
-    let only = "{name: .full_name, push: (.permissions.push // false)}";
-    let said = shell.gh(&["api", &at, "--jq", only], SHORT)?;
-    let repository = serde_json::from_str::<Repository>(&said.out)
-        .ok()
-        .filter(|_| said.ok())
-        .ok_or_else(|| format!("{login} cannot see {FLOWS}: {}", said.why()))?;
+    let repository = if let PublishAuth::AppToken {
+        token, api_base, ..
+    } = &shell.auth
+    {
+        let v = token_api(token.as_ref(), api_base, "GET", &at, None, SHORT)?;
+        let name = v["full_name"]
+            .as_str()
+            .ok_or_else(|| End::from(format!("{login} cannot see {FLOWS}")))?
+            .to_owned();
+        let push = v["permissions"]["push"].as_bool().unwrap_or(false);
+        Repository { name, push }
+    } else {
+        let only = "{name: .full_name, push: (.permissions.push // false)}";
+        let said = shell.gh(&["api", &at, "--jq", only], SHORT)?;
+        serde_json::from_str::<Repository>(&said.out)
+            .ok()
+            .filter(|_| said.ok())
+            .ok_or_else(|| format!("{login} cannot see {FLOWS}: {}", said.why()))?
+    };
     if repository.name != FLOWS {
         return Err(format!("{FLOWS} is {} now", repository.name).into());
     }
@@ -333,6 +449,33 @@ impl Opened {
 pub fn pull(shell: &Shell, branch: &str) -> Result<Option<Opened>, End> {
     let owner = FLOWS.split('/').next().unwrap_or_default();
     let at = format!("repos/{FLOWS}/pulls?state=open&base=main&head={owner}:{branch}");
+    if let PublishAuth::AppToken {
+        token, api_base, ..
+    } = &shell.auth
+    {
+        let arr = token_api(token.as_ref(), api_base, "GET", &at, None, SHORT)?;
+        let Some(first) = arr.as_array().and_then(|a| a.first()) else {
+            return Ok(None);
+        };
+        let pull = Pull {
+            number: first["number"]
+                .as_u64()
+                .ok_or_else(|| End::from("GitHub's answer could not be read"))?,
+            url: first["html_url"]
+                .as_str()
+                .ok_or_else(|| End::from("GitHub's answer could not be read"))?
+                .to_owned(),
+        };
+        return Ok(Some(Opened {
+            pull,
+            head: first["head"]["sha"].as_str().unwrap_or_default().to_owned(),
+            author: first["user"]["login"].as_str().map(str::to_owned),
+            from: first["head"]["repo"]["full_name"]
+                .as_str()
+                .map(str::to_owned),
+            body: first["body"].as_str().map(str::to_owned),
+        }));
+    }
     let only = "map({number, html_url, head: .head.sha, author: .user.login, \
                 from: .head.repo.full_name, body})";
     let said = shell.gh(&["api", &at, "--jq", only], SHORT)?;
@@ -347,9 +490,25 @@ pub fn pull(shell: &Shell, branch: &str) -> Result<Option<Opened>, End> {
 pub fn open(shell: &Shell, title: &str, body: &str, branch: &str) -> Result<Pull, End> {
     let request =
         serde_json::json!({ "title": title, "body": body, "head": branch, "base": "main" });
+    let at = format!("repos/{FLOWS}/pulls");
+    if let PublishAuth::AppToken {
+        token, api_base, ..
+    } = &shell.auth
+    {
+        let v = token_api(
+            token.as_ref(),
+            api_base,
+            "POST",
+            &at,
+            Some(&request),
+            shell.network.min(SHORT),
+        )?;
+        return serde_json::from_value::<Pull>(v)
+            .map_err(|_| End::from("GitHub's answer could not be read"));
+    }
     let file = shell.files.dir.join("pull-request.json");
     fs::write(&file, request.to_string()).map_err(|e| e.to_string())?;
-    let (at, file) = (format!("repos/{FLOWS}/pulls"), file.to_string_lossy());
+    let file = file.to_string_lossy();
     let args = ["api", "--method", "POST", &at, "--input", &file];
     let only = ["--jq", "{number, html_url}"];
     let said = shell.gh(&[&args[..], &only[..]].concat(), shell.network.min(SHORT))?;
@@ -376,22 +535,37 @@ pub fn open_ones(fields: &str) -> String {
 pub fn others(shell: &Shell, files: &BTreeSet<&str>, ours: Option<u64>) -> Result<Vec<Other>, End> {
     let (owner, name) = FLOWS.split_once('/').unwrap_or_default();
     let open = open_ones(&format!("number title {FILES}"));
-    let query = format!(
-        "query=query($after: String) {{ repository(owner: \"{owner}\", name: \"{name}\") {{ {open} }} }}"
+    let raw_query = format!(
+        "query($after: String) {{ repository(owner: \"{owner}\", name: \"{name}\") {{ {open} }} }}"
     );
+    let query = format!("query={raw_query}");
     let mut out = vec![];
     let mut after = None::<String>;
     loop {
-        let mut args = vec!["api", "graphql", "-f", &query];
-        let at = after.as_ref().map(|a| format!("after={a}"));
-        if let Some(at) = &at {
-            args.extend(["-f", at]);
-        }
-        let said = shell.gh(&args, SHORT)?;
-        let answer: Value = serde_json::from_str(&said.out).unwrap_or_default();
+        let answer: Value = if let PublishAuth::AppToken {
+            token, api_base, ..
+        } = &shell.auth
+        {
+            let body = serde_json::json!({
+                "query": raw_query,
+                "variables": { "after": after },
+            });
+            token_api(token.as_ref(), api_base, "POST", "graphql", Some(&body), SHORT)?
+        } else {
+            let mut args = vec!["api", "graphql", "-f", &query];
+            let at = after.as_ref().map(|a| format!("after={a}"));
+            if let Some(at) = &at {
+                args.extend(["-f", at]);
+            }
+            let said = shell.gh(&args, SHORT)?;
+            if !said.ok() {
+                return Err(format!("GitHub does not say what else is open: {}", said.why()).into());
+            }
+            serde_json::from_str(&said.out).unwrap_or_default()
+        };
         let open = &answer["data"]["repository"]["open"];
-        let (Some(nodes), true) = (open["nodes"].as_array(), said.ok()) else {
-            return Err(format!("GitHub does not say what else is open: {}", said.why()).into());
+        let Some(nodes) = open["nodes"].as_array() else {
+            return Err("GitHub does not say what else is open".into());
         };
         for n in nodes {
             let paths = n["files"]["nodes"].as_array();
@@ -502,24 +676,39 @@ fn check(node: &Value) -> Check {
 /// How a pull request stands.
 pub fn request(shell: &Shell, number: u64) -> Result<Request, End> {
     let (owner, name) = FLOWS.split_once('/').unwrap_or_default();
-    let query = format!(
-        "query=query {{ repository(owner: \"{owner}\", name: \"{name}\") {{ \
+    let raw_query = format!(
+        "query {{ repository(owner: \"{owner}\", name: \"{name}\") {{ \
          main: ref(qualifiedName: \"refs/heads/main\") {{ target {{ oid }} }} \
          pullRequest(number: {number}) {{ {REQUEST} }} }} }}"
     );
-    let said = shell.gh(&["api", "graphql", "-f", &query], SHORT)?;
-    let answer: Value = serde_json::from_str(&said.out).unwrap_or_default();
+    let (answer, why): (Value, String) = if let PublishAuth::AppToken {
+        token, api_base, ..
+    } = &shell.auth
+    {
+        let body = serde_json::json!({ "query": raw_query });
+        let v = token_api(token.as_ref(), api_base, "POST", "graphql", Some(&body), SHORT)?;
+        (v, "unexpected answer".into())
+    } else {
+        let query = format!("query={raw_query}");
+        let said = shell.gh(&["api", "graphql", "-f", &query], SHORT)?;
+        if !said.ok() {
+            return Err(format!("GitHub does not answer: {}", said.why()).into());
+        }
+        (
+            serde_json::from_str(&said.out).unwrap_or_default(),
+            said.why(),
+        )
+    };
     let repository = &answer["data"]["repository"];
     let pull = &repository["pullRequest"];
     let text = |v: &Value| v.as_str().map(str::to_owned);
-    let (Some(state), Some(base), Some(head), Some(main), true) = (
+    let (Some(state), Some(base), Some(head), Some(main)) = (
         text(&pull["state"]),
         text(&pull["baseRefName"]),
         text(&pull["headRefOid"]),
         text(&repository["main"]["target"]["oid"]),
-        said.ok(),
     ) else {
-        return Err(format!("GitHub does not answer: {}", said.why()).into());
+        return Err(format!("GitHub does not answer: {why}").into());
     };
     let last = &pull["commits"]["nodes"][0]["commit"];
     let contexts = &last["statusCheckRollup"]["contexts"];
@@ -564,10 +753,23 @@ pub struct Required {
 /// The rules of main, or why they cannot be read.
 pub fn required(shell: &Shell) -> Result<Result<Required, String>, End> {
     let at = format!("repos/{FLOWS}/rules/branches/main?per_page=100");
-    let said = shell.gh(&["api", &at], SHORT)?;
-    let rules: Option<Vec<Value>> = serde_json::from_str(&said.out).ok();
-    let Some(rules) = rules.filter(|_| said.ok()) else {
-        return Ok(Err(said.why()));
+    let rules: Vec<Value> = if let PublishAuth::AppToken {
+        token, api_base, ..
+    } = &shell.auth
+    {
+        match token_api(token.as_ref(), api_base, "GET", &at, None, SHORT) {
+            Ok(Value::Array(arr)) => arr,
+            Ok(_) => return Ok(Err("GitHub's answer could not be read".into())),
+            Err(End::Failed(f)) => return Ok(Err(f.message)),
+            Err(End::Cancelled) => return Err(End::Cancelled),
+        }
+    } else {
+        let said = shell.gh(&["api", &at], SHORT)?;
+        let rules: Option<Vec<Value>> = serde_json::from_str(&said.out).ok();
+        let Some(rules) = rules.filter(|_| said.ok()) else {
+            return Ok(Err(said.why()));
+        };
+        rules
     };
     let mut out = Required::default();
     for rule in rules {
@@ -597,10 +799,25 @@ pub fn required(shell: &Shell) -> Result<Result<Required, String>, End> {
 /// Whether one of these rulesets is in force, and the person signed in cannot get round it.
 pub fn binds(shell: &Shell, rulesets: &[u64]) -> Result<bool, End> {
     for id in rulesets {
-        let said = shell.gh(&["api", &format!("repos/{FLOWS}/rulesets/{id}")], SHORT)?;
-        let rules: Value = serde_json::from_str(&said.out).unwrap_or_default();
+        let at = format!("repos/{FLOWS}/rulesets/{id}");
+        let rules: Value = if let PublishAuth::AppToken {
+            token, api_base, ..
+        } = &shell.auth
+        {
+            match token_api(token.as_ref(), api_base, "GET", &at, None, SHORT) {
+                Ok(v) => v,
+                Err(End::Cancelled) => return Err(End::Cancelled),
+                Err(End::Failed(_)) => continue,
+            }
+        } else {
+            let said = shell.gh(&["api", &at], SHORT)?;
+            if !said.ok() {
+                continue;
+            }
+            serde_json::from_str(&said.out).unwrap_or_default()
+        };
         let never = rules["current_user_can_bypass"] == "never";
-        if said.ok() && rules["enforcement"] == "active" && never {
+        if rules["enforcement"] == "active" && never {
             return Ok(true);
         }
     }
@@ -613,6 +830,27 @@ pub fn binds(shell: &Shell, rulesets: &[u64]) -> Result<bool, End> {
 /// Closes a pull request without a merge.
 pub fn close(shell: &Shell, number: u64) -> Result<(), End> {
     let at = format!("repos/{FLOWS}/pulls/{number}");
+    if let PublishAuth::AppToken {
+        token, api_base, ..
+    } = &shell.auth
+    {
+        let body = serde_json::json!({ "state": "closed" });
+        return token_api(
+            token.as_ref(),
+            api_base,
+            "PATCH",
+            &at,
+            Some(&body),
+            shell.network.min(SHORT),
+        )
+        .map(drop)
+        .map_err(|e| match e {
+            End::Failed(f) => {
+                format!("pull request #{number} could not be closed: {}", f.message).into()
+            }
+            End::Cancelled => End::Cancelled,
+        });
+    }
     let args = ["api", "--method", "PATCH", &at, "-f", "state=closed"];
     let said = shell.gh(&args, shell.network.min(SHORT))?;
     if said.ok() {
@@ -629,10 +867,35 @@ pub fn merge(
     files: &[&str],
 ) -> Result<String, End> {
     let at = format!("repos/{FLOWS}/pulls/{number}/merge");
-    let sha = format!("sha={commit}");
     let owner = FLOWS.split('/').next().unwrap_or_default();
-    let title = format!("commit_title=Merge pull request #{number} from {owner}/{branch}");
-    let message = format!("commit_message=Publishes {}", files.join(", "));
+    let commit_title = format!("Merge pull request #{number} from {owner}/{branch}");
+    let commit_message = format!("Publishes {}", files.join(", "));
+    if let PublishAuth::AppToken {
+        token, api_base, ..
+    } = &shell.auth
+    {
+        let body = serde_json::json!({
+            "sha": commit,
+            "merge_method": "merge",
+            "commit_title": commit_title,
+            "commit_message": commit_message,
+        });
+        let answer = token_api(
+            token.as_ref(),
+            api_base,
+            "PUT",
+            &at,
+            Some(&body),
+            shell.network.min(SHORT),
+        )?;
+        return match (answer["merged"].as_bool(), answer["sha"].as_str()) {
+            (Some(true), Some(merged)) if is_revision(merged) => Ok(merged.into()),
+            _ => Err("GitHub did not merge it".into()),
+        };
+    }
+    let sha = format!("sha={commit}");
+    let title = format!("commit_title={commit_title}");
+    let message = format!("commit_message={commit_message}");
     let args = [
         "api",
         "--method",
@@ -659,6 +922,99 @@ pub fn merge(
 mod tests {
     use super::*;
     use crate::publish::tools::Finder;
+    use std::sync::Arc;
+
+    #[test]
+    fn app_token_auth_queries_github_api_without_gh() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            for _ in 0..5 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]);
+                assert!(
+                    req.contains("Authorization: Bearer sample-device-token")
+                        || req.contains("authorization: Bearer sample-device-token"),
+                    "missing bearer header: {req}"
+                );
+                let line = req.lines().next().unwrap_or("");
+                let body = if line.starts_with("GET /user ") {
+                    r#"{"login":"device-user","id":42}"#
+                } else if line.starts_with("GET /repos/Tam-ma/flows ") {
+                    r#"{"full_name":"Tam-ma/flows","permissions":{"push":true}}"#
+                } else if line.starts_with("GET /repos/Tam-ma/flows/pulls?") {
+                    r#"[]"#
+                } else if line.starts_with("POST /repos/Tam-ma/flows/pulls ") {
+                    r#"{"number":12,"html_url":"https://github.com/Tam-ma/flows/pull/12"}"#
+                } else if line.starts_with("POST /graphql ") {
+                    r#"{"data":{"repository":{"open":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}"#
+                } else {
+                    "{}"
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                stream.write_all(resp.as_bytes()).unwrap();
+            }
+        });
+        let auth = PublishAuth::AppToken {
+            login: "device-user".into(),
+            token: Arc::new(|| {
+                Ok(crate::github::secret::Token::new("sample-device-token".into()).unwrap())
+            }),
+            api_base: format!("http://{addr}"),
+        };
+        // No `gh` in Finder at all — only git is needed!
+        let shell = Shell::open(&Finder::default(), &[], "none", SHORT, None, Default::default())
+            .unwrap()
+            .with_auth(auth);
+        let acc = sign_in(&shell).unwrap();
+        assert_eq!(acc.login, "device-user");
+        assert!(pull(&shell, "flow/lite-sample-1.0.0").unwrap().is_none());
+        let opened = open(&shell, "Title", "Body", "flow/lite-sample-1.0.0").unwrap();
+        assert_eq!(opened.number, 12);
+        let other = others(&shell, &BTreeSet::from(["lite/a/1.0.0.json"]), None).unwrap();
+        assert!(other.is_empty());
+        server.join().unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn approved_gh_refuses_when_gh_switched_accounts() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("flow-editor-hub-gh-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let gh = dir.join("gh");
+        fs::write(&gh, "#!/bin/sh\necho '{\"login\":\"account-b\",\"id\":2}'\n").unwrap();
+        fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+        let mut finder = Finder::default();
+        finder.given.insert(
+            Need::Gh,
+            crate::publish::tools::Tool {
+                program: gh,
+                first: vec![],
+            },
+        );
+        let shell = Shell::open(&finder, &[Need::Gh], "none", SHORT, None, Default::default())
+            .unwrap()
+            .with_auth(PublishAuth::ApprovedGh {
+                login: "account-a".into(),
+            });
+        let err = account(&shell).unwrap_err();
+        let msg = match err {
+            End::Failed(f) => f.message,
+            End::Cancelled => panic!("unexpected cancel"),
+        };
+        assert!(msg.contains("account-b") && msg.contains("account-a"), "{msg}");
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     /// For a look at the real thing, by hand: it only reads, and says only how much there is.
     #[test]

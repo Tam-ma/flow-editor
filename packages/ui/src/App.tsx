@@ -33,6 +33,13 @@ import {
   type Question,
   QuestionDialog,
 } from "./components/Dialogs.tsx";
+import {
+  CopyStatus,
+  copyMessage,
+  DetailsDialog,
+  GateScreen,
+  type GitHubActions,
+} from "./components/GitHub.tsx";
 import { GraphView, ZoomControls } from "./components/GraphView.tsx";
 import { Inspector } from "./components/Inspector.tsx";
 import { IssuesPanel, partOf } from "./components/IssuesPanel.tsx";
@@ -45,6 +52,7 @@ import { versionMessages } from "./components/VersionNotes.tsx";
 import type { EngineChoice } from "./engines.ts";
 import { leaveField, useFocusBack, useFocusInView, writeField } from "./focus.ts";
 import type { View } from "./geometry.ts";
+import type { GitHubStatus, RunnerShown, SignInStarted } from "./github.ts";
 import {
   type CheckoutOf,
   compareSemver,
@@ -243,6 +251,14 @@ const isEditable = (t: EventTarget | null) => {
   );
 };
 
+/** Whether an inspector field currently has uncommitted or focused edits. */
+function hasUncommittedInspectorInput(): boolean {
+  if (typeof document === "undefined") return false;
+  if (document.querySelector(".inspector [data-uncommitted='true']")) return true;
+  const active = document.activeElement;
+  return active instanceof HTMLElement && !!active.closest(".inspector") && isEditable(active);
+}
+
 /** Whether an event is in a field whose text is its own, not the flow's. */
 const ownText = (t: EventTarget | null) =>
   isEditable(t) && !!(t as HTMLElement).closest(".run-panel, .sidebar, .action-list");
@@ -397,6 +413,8 @@ export function App(props: {
    * folders; the flows otherwise come from GitHub, in the editor's own copy.
    */
   const ownFolders = !!(settings?.flows || Object.values(settings?.checkouts ?? {}).some(Boolean));
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
   /**
    * While the checkout is being changed: nothing can be edited, opened or saved from before the
    * unsaved changes are counted, and no flow is shown once the host is asked to switch (`to`).
@@ -475,6 +493,32 @@ export function App(props: {
   const [dialog, setDialog] = useState<ReactNode>(null);
   /** The settings are open: folders, engine, colours and about. */
   const [settingsOpen, setSettingsOpen] = useState(false);
+  /** Details of the app's own copy from GitHub and fetched rules/runners. */
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  /** The sign-in and the app's own copy from GitHub; null until loaded or absent. */
+  const [github, setGitHub] = useState<GitHubStatus | null>(null);
+  const [deviceCode, setDeviceCode] = useState<SignInStarted | null>(null);
+  const [signInError, setSignInError] = useState<string | null>(null);
+  const [ghBusy, setGhBusy] = useState<GitHubActions["busy"]>({
+    signIn: false,
+    check: false,
+    update: false,
+    signOut: false,
+    runner: null,
+  });
+  const ghGen = useRef(0);
+  /** Monotonic sequence for status-producing GitHub operations so stale checks never overwrite newer results. */
+  const ghStatusSeq = useRef(0);
+  const ghDisposed = useRef(false);
+  const checkGen = useRef<number | null>(null);
+  const updatingRef = useRef(false);
+  const pollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copyPollTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const autoChecked = useRef(false);
+  const ownFoldersRef = useRef(ownFolders);
+  ownFoldersRef.current = ownFolders;
+  const openPathRef = useRef(openPath);
+  openPathRef.current = openPath;
   /** The problems list of the open flow: whether the head of it, with the messages, is in view. */
   const [problemsSeen, setProblemsSeen] = useState<"seen" | "away" | undefined>(undefined);
   /** The settings open at the developer's own folders. */
@@ -534,6 +578,7 @@ export function App(props: {
     dupOpen ||
     dialog !== null ||
     settingsOpen ||
+    detailsOpen ||
     publishing ||
     release.warning !== null;
   useFocusBack(asking, "main");
@@ -690,11 +735,453 @@ export function App(props: {
     [reader, error],
   );
 
+  const stopGitHubPolling = useCallback(() => {
+    if (pollTimer.current !== null) {
+      clearTimeout(pollTimer.current);
+      pollTimer.current = null;
+    }
+  }, []);
+
+  const stopCopyPolling = useCallback(() => {
+    if (copyPollTimer.current !== null) {
+      clearTimeout(copyPollTimer.current);
+      copyPollTimer.current = null;
+    }
+  }, []);
+
+  const applyGitHubStatus = useCallback((seq: number, st: GitHubStatus): boolean => {
+    if (ghDisposed.current || seq < ghStatusSeq.current) return false;
+    setGitHub(st);
+    return true;
+  }, []);
+
+  /** Refreshes listings and drops clean cached sessions while preserving dirty or actively edited ones. */
+  const invalidateCopySessions = useCallback(() => {
+    if (ghDisposed.current || ownFoldersRef.current) return;
+    const keepOpen = hasUncommittedInspectorInput() ? openPathRef.current : null;
+    epoch.current++;
+    publishedTexts.current.clear();
+    shown.current.clear();
+    for (const [path, s] of [...sessions.current.entries()]) {
+      if (!s.store.getState().dirty && path !== keepOpen) {
+        sessions.current.delete(path);
+      }
+    }
+    setOpenPath((cur) => (cur && sessions.current.has(cur) ? cur : null));
+    setListTick((n) => n + 1);
+  }, []);
+
+  const cancelGitHubWork = useCallback(
+    (opts: { cancelHostSignIn?: boolean } = {}) => {
+      ghGen.current++;
+      ghStatusSeq.current++;
+      checkGen.current = null;
+      stopGitHubPolling();
+      stopCopyPolling();
+      setDeviceCode(null);
+      setSignInError(null);
+      setGhBusy((b) => ({ ...b, signIn: false, check: false, signOut: false }));
+      if (opts.cancelHostSignIn) {
+        void host.github?.cancelSignIn?.().catch(() => {});
+      }
+    },
+    [host.github, stopGitHubPolling, stopCopyPolling],
+  );
+
+  const runGitHubCheck = useCallback(
+    async (gen: number, opts: { silent?: boolean } = {}) => {
+      const gh = host.github;
+      if (!gh || checkGen.current === gen || updatingRef.current) return;
+      checkGen.current = gen;
+      const seq = ++ghStatusSeq.current;
+      setGhBusy((b) => ({ ...b, check: true }));
+      const live = () => !ghDisposed.current && ghGen.current === gen && seq >= ghStatusSeq.current;
+      try {
+        await gh.check();
+        if (!live()) return;
+        let st = await gh.status();
+        if (!live()) return;
+        if (st.account && st.copy.state === "ready" && st.reach === "online") {
+          try {
+            const fetched = await gh.checkTools();
+            if (!live()) return;
+            st = { ...st, fetched };
+          } catch {
+            // Tool failures are already represented in `gh.tools()` / `st.fetched`.
+            const fetched = await gh.tools().catch(() => st.fetched);
+            if (!live()) return;
+            st = { ...st, fetched };
+          }
+        }
+        if (applyGitHubStatus(seq, st) && st.copy.state === "ready" && !ownFoldersRef.current) {
+          setListTick((n) => n + 1);
+        }
+      } catch (e) {
+        if (!live()) return;
+        const st = await gh.status().catch(() => null);
+        if (!live()) return;
+        if (st) applyGitHubStatus(seq, st);
+        if (!opts.silent && st?.copy.state === "ready" && st.reach === "online") {
+          error(`Could not check for changes: ${failure(e)}`, "github");
+        }
+      } finally {
+        if (checkGen.current === gen) {
+          checkGen.current = null;
+          if (!ghDisposed.current) setGhBusy((b) => ({ ...b, check: false }));
+        }
+      }
+    },
+    [host.github, error, applyGitHubStatus],
+  );
+
+  // Load initial GitHub status and subscribe to host updates when supported.
+  useEffect(() => {
+    ghDisposed.current = false;
+    autoChecked.current = false;
+    const gh = host.github;
+    if (!gh) {
+      setGitHub(null);
+      return;
+    }
+    const gen = ++ghGen.current;
+    const seq = ++ghStatusSeq.current;
+    void gh.status().then(
+      (st) => {
+        if (ghDisposed.current || ghGen.current !== gen) return;
+        if (!applyGitHubStatus(seq, st)) return;
+        if (
+          gh.autoCheck &&
+          !autoChecked.current &&
+          !ownFoldersRef.current &&
+          st.account &&
+          st.reach !== "no-access"
+        ) {
+          autoChecked.current = true;
+          void runGitHubCheck(gen, { silent: true });
+        }
+      },
+      (e) => {
+        if (!ghDisposed.current && ghGen.current === gen) {
+          error(`Could not ask about GitHub: ${failure(e)}`, "github");
+        }
+      },
+    );
+    const unwatch = gh.watch?.((st) => {
+      if (!ghDisposed.current) {
+        ghStatusSeq.current++;
+        setGitHub(st);
+      }
+    });
+    return () => {
+      ghDisposed.current = true;
+      ghGen.current++;
+      ghStatusSeq.current++;
+      checkGen.current = null;
+      stopGitHubPolling();
+      stopCopyPolling();
+      unwatch?.();
+    };
+  }, [host.github, error, runGitHubCheck, stopGitHubPolling, stopCopyPolling, applyGitHubStatus]);
+
+  // If the host has no push subscription (e.g., Tauri) and a legitimate signed-in clone is in
+  // progress, poll status until copying completes so the UI can never get stuck on Copying.
+  useEffect(() => {
+    stopCopyPolling();
+    const gh = host.github;
+    if (!gh || gh.watch || ownFolders || !github?.account || github.copy.state !== "copying") {
+      return;
+    }
+    const gen = ghGen.current;
+    const pollEvery = gh.pollMs ?? 1500;
+    const poll = async () => {
+      if (ghDisposed.current || ghGen.current !== gen || ownFoldersRef.current) return;
+      const seq = ++ghStatusSeq.current;
+      try {
+        const st = await gh.status();
+        if (ghDisposed.current || ghGen.current !== gen) return;
+        applyGitHubStatus(seq, st);
+        if (!st.account || st.copy.state !== "copying") {
+          if (st.copy.state === "ready" && !ownFoldersRef.current) {
+            setListTick((n) => n + 1);
+          }
+          return;
+        }
+      } catch {
+        // Keep polling while copying is in progress.
+      }
+      if (!ghDisposed.current && ghGen.current === gen) {
+        copyPollTimer.current = setTimeout(() => void poll(), pollEvery);
+      }
+    };
+    copyPollTimer.current = setTimeout(() => void poll(), pollEvery);
+    return stopCopyPolling;
+  }, [
+    host.github,
+    ownFolders,
+    github?.account,
+    github?.copy.state,
+    stopCopyPolling,
+    applyGitHubStatus,
+  ]);
+
+  const githubActions: GitHubActions = useMemo(() => {
+    const gh = host.github;
+    const refreshStatus = async () => {
+      if (!gh) return;
+      const gen = ghGen.current;
+      const seq = ++ghStatusSeq.current;
+      try {
+        const st = await gh.status({ refresh: true });
+        if (!ghDisposed.current && ghGen.current === gen) {
+          applyGitHubStatus(seq, st);
+          setSignInError(null);
+        }
+      } catch (e) {
+        if (!ghDisposed.current && ghGen.current === gen) {
+          setSignInError(failure(e));
+        }
+      }
+    };
+    const openVerification = async (url: string) => {
+      if (!url.startsWith("https://github.com/login/device")) return;
+      try {
+        if (gh?.openVerification) {
+          await gh.openVerification(url);
+        } else {
+          window.open(url, "_blank", "noopener,noreferrer");
+        }
+      } catch (e) {
+        setSignInError(failure(e));
+      }
+    };
+    const signInWithGh = async (login: string) => {
+      if (!gh) return;
+      stopGitHubPolling();
+      setDeviceCode(null);
+      setSignInError(null);
+      const gen = ++ghGen.current;
+      const seq = ++ghStatusSeq.current;
+      checkGen.current = null;
+      setGhBusy((b) => ({ ...b, signIn: true, check: false }));
+      try {
+        await gh.signInWithGh(login);
+        if (ghDisposed.current || ghGen.current !== gen) return;
+        const st = await gh.status();
+        if (ghDisposed.current || ghGen.current !== gen) return;
+        applyGitHubStatus(seq, st);
+        if (st.account && !ownFoldersRef.current) {
+          if (st.copy.state !== "ready") {
+            void runGitHubCheck(gen, { silent: true });
+          } else if (gh.autoCheck) {
+            void runGitHubCheck(gen, { silent: true });
+          }
+        }
+      } catch (e) {
+        if (ghDisposed.current || ghGen.current !== gen) return;
+        setSignInError(failure(e));
+        const st = await gh.status().catch(() => null);
+        if (!ghDisposed.current && ghGen.current === gen && st) applyGitHubStatus(seq, st);
+      } finally {
+        if (!ghDisposed.current && ghGen.current === gen) {
+          setGhBusy((b) => ({ ...b, signIn: false }));
+        }
+      }
+    };
+    const startSignIn = async () => {
+      if (!gh) return;
+      stopGitHubPolling();
+      setSignInError(null);
+      const gen = ++ghGen.current;
+      ghStatusSeq.current++;
+      checkGen.current = null;
+      setGhBusy((b) => ({ ...b, signIn: true, check: false }));
+      try {
+        const started = await gh.startSignIn();
+        if (ghDisposed.current || ghGen.current !== gen) return;
+        setDeviceCode(started);
+        setGhBusy((b) => ({ ...b, signIn: false }));
+        const pollEvery = gh.pollMs ?? 1500;
+        const poll = async () => {
+          if (ghDisposed.current || ghGen.current !== gen) return;
+          const seq = ++ghStatusSeq.current;
+          try {
+            const st = await gh.status();
+            if (ghDisposed.current || ghGen.current !== gen) return;
+            applyGitHubStatus(seq, st);
+            const si = st.signIn;
+            if (si && si.attempt === started.attempt) {
+              if (si.state === "done") {
+                stopGitHubPolling();
+                setDeviceCode(null);
+                if (st.account && !ownFoldersRef.current) {
+                  void runGitHubCheck(gen, { silent: true });
+                }
+                return;
+              }
+              if (si.state === "failed") {
+                stopGitHubPolling();
+                setDeviceCode(null);
+                setSignInError(si.why);
+                return;
+              }
+            } else if (st.account) {
+              stopGitHubPolling();
+              setDeviceCode(null);
+              if (!ownFoldersRef.current) void runGitHubCheck(gen, { silent: true });
+              return;
+            } else if (!si || si.attempt !== started.attempt) {
+              stopGitHubPolling();
+              setDeviceCode(null);
+              return;
+            }
+          } catch {
+            // Keep polling while online/transient status read fails.
+          }
+          if (!ghDisposed.current && ghGen.current === gen) {
+            pollTimer.current = setTimeout(() => void poll(), pollEvery);
+          }
+        };
+        pollTimer.current = setTimeout(() => void poll(), pollEvery);
+      } catch (e) {
+        if (ghDisposed.current || ghGen.current !== gen) return;
+        setSignInError(failure(e));
+        setGhBusy((b) => ({ ...b, signIn: false }));
+      }
+    };
+    const signOut = async () => {
+      if (!gh) return;
+      cancelGitHubWork();
+      const gen = ghGen.current;
+      const seq = ++ghStatusSeq.current;
+      setGhBusy((b) => ({ ...b, signOut: true }));
+      try {
+        await gh.signOut();
+        if (ghDisposed.current || ghGen.current !== gen) return;
+        const st = await gh.status();
+        if (ghDisposed.current || ghGen.current !== gen) return;
+        applyGitHubStatus(seq, st);
+      } catch (e) {
+        if (!ghDisposed.current && ghGen.current === gen) {
+          error(`Could not sign out: ${failure(e)}`, "github");
+        }
+      } finally {
+        if (!ghDisposed.current && ghGen.current === gen) {
+          setGhBusy((b) => ({ ...b, signOut: false }));
+        }
+      }
+    };
+    const check = async () => {
+      if (!gh) return;
+      await runGitHubCheck(ghGen.current);
+    };
+    const update = async () => {
+      if (!gh || updatingRef.current) return;
+      const gen = ghGen.current;
+      // Supersede any in-flight background check so its stale status can never overwrite Update.
+      const seq = ++ghStatusSeq.current;
+      checkGen.current = null;
+      updatingRef.current = true;
+      setGhBusy((b) => ({ ...b, update: true, check: false }));
+      try {
+        await gh.update();
+        // Disk was mutated by update(): immediately refresh listings and drop clean non-editing
+        // sessions BEFORE awaiting checkTools(), so signing out mid-checkTools never leaves stale
+        // flows on screen.
+        invalidateCopySessions();
+        if (ghDisposed.current || ghGen.current !== gen) return;
+        const st = await gh.status();
+        if (ghDisposed.current || ghGen.current !== gen) return;
+        applyGitHubStatus(seq, st);
+        if (st.account && st.reach === "online") {
+          const fetched = await gh.checkTools().catch(() => st.fetched);
+          if (ghDisposed.current || ghGen.current !== gen) return;
+          applyGitHubStatus(seq, { ...st, fetched });
+          if (!ownFoldersRef.current) setListTick((n) => n + 1);
+        }
+      } catch (e) {
+        if (!ghDisposed.current && ghGen.current === gen) {
+          error(failure(e), "github");
+        }
+      } finally {
+        updatingRef.current = false;
+        if (!ghDisposed.current) setGhBusy((b) => ({ ...b, update: false }));
+      }
+    };
+    const getRunner = gh?.getRunner
+      ? async (src: SourceId, shownRunner: RunnerShown) => {
+          const gen = ghGen.current;
+          setGhBusy((b) => ({ ...b, runner: src }));
+          try {
+            const fetched = await gh.getRunner!(src, shownRunner);
+            if (!ghDisposed.current && ghGen.current === gen) {
+              setGitHub((cur) => (cur ? { ...cur, fetched } : cur));
+            }
+          } catch (e) {
+            if (!ghDisposed.current && ghGen.current === gen) {
+              error(failure(e), "github");
+              const fetched = await gh.tools().catch(() => null);
+              if (!ghDisposed.current && ghGen.current === gen && fetched) {
+                setGitHub((cur) => (cur ? { ...cur, fetched } : cur));
+              }
+            }
+          } finally {
+            if (!ghDisposed.current) setGhBusy((b) => ({ ...b, runner: null }));
+          }
+        }
+      : undefined;
+    return {
+      signInWithGh,
+      startSignIn,
+      openVerification,
+      signOut,
+      check,
+      refreshStatus,
+      update,
+      ...(getRunner ? { getRunner } : {}),
+      deviceCode,
+      signInError,
+      busy: ghBusy,
+    };
+  }, [
+    host.github,
+    deviceCode,
+    signInError,
+    ghBusy,
+    stopGitHubPolling,
+    cancelGitHubWork,
+    runGitHubCheck,
+    applyGitHubStatus,
+    invalidateCopySessions,
+    error,
+  ]);
+
+  const askSignInFromSidebar = useCallback(() => {
+    if (!github) return;
+    if (github.ghLogin && !github.appSignIn) {
+      const login = github.ghLogin;
+      void ask(
+        "Sign in to GitHub",
+        `You are signed in to GitHub on this computer as ${login}. Use that?`,
+        [
+          { label: "Not now", value: "no" },
+          { label: `Yes, use ${login}`, value: "yes", first: true },
+        ],
+      ).then((answer) => {
+        if (answer === "yes") void githubActions.signInWithGh(login);
+      });
+      return;
+    }
+    openSettings(false);
+  }, [github, ask, githubActions, openSettings]);
+
+  const canReadFlows =
+    chosenAny || (!!host.github && !ownFolders && github?.copy.state === "ready");
+
   const refresh = useCallback(async () => {
     const at = epoch.current;
     const seq = ++refreshSeq.current;
     const live = () => at === epoch.current && seq === refreshSeq.current;
-    if (!chosenAny) {
+    if (!canReadFlows) {
       setListing(null);
       setListError(null);
       setLoading(false);
@@ -735,7 +1222,7 @@ export function App(props: {
     } finally {
       if (live()) setLoading(false);
     }
-  }, [host, source, sourceId, chosenAny]);
+  }, [host, source, sourceId, canReadFlows]);
 
   useEffect(() => {
     host.loadSettings().then(setSettings, (e) => {
@@ -1505,11 +1992,25 @@ export function App(props: {
   const switchTo = useCallback(
     async (what: CheckoutOf, folder: string, root: string) => {
       // A save under way belongs to this checkout: it ends first, and may leave nothing unsaved.
-      // Another product checkout concerns its own source; the flows checkout, every one.
+      // Another product checkout concerns its own source; the flows checkout — or transitioning
+      // between GitHub-copy mode and developer own-folders mode — concerns every source.
       await Promise.all([...sessions.current.values()].map((s) => s.saving));
       leaveField();
+      const hasDevFolders = (s: Settings | null) =>
+        !!(s?.flows || Object.values(s?.checkouts ?? {}).some(Boolean));
+      const hadOwn = ownFoldersRef.current;
+      const cur = settingsRef.current;
+      const willHaveOwn = (() => {
+        if (folder) return true;
+        if (!cur) return false;
+        const nextFlows = what === "flows" ? undefined : cur.flows;
+        const nextCheckouts = { ...cur.checkouts };
+        if (what !== "flows") delete nextCheckouts[what];
+        return !!(nextFlows || Object.values(nextCheckouts).some(Boolean));
+      })();
+      const affectsAll = what === "flows" || (!!host.github && hadOwn !== willHaveOwn);
       const concerned = [...sessions.current.values()].filter(
-        (s) => what === "flows" || s.source === what,
+        (s) => affectsAll || s.source === what,
       );
       const dirty = concerned.filter((s) => s.store.getState().dirty);
       if (dirty.length) {
@@ -1525,10 +2026,10 @@ export function App(props: {
         if (answer !== "drop") return;
       }
       // A run's program is its source's product checkout's; its flow closes with the flows
-      // checkout, and one about to start may still be read from there. Another source's product
-      // checkout has no part in it.
+      // checkout or a mode transition, and one about to start may still be read from there.
+      // Another source's product checkout within developer mode has no part in it.
       try {
-        await runs.stop(what === "flows" ? undefined : what);
+        await runs.stop(affectsAll ? undefined : what);
       } catch (e) {
         error(`Not switched: the run that is going did not stop: ${failure(e)}`, "folder");
         return;
@@ -1543,11 +2044,16 @@ export function App(props: {
       }
       epoch.current++;
       openSeq.current++;
+      // Switching to a developer folder cancels any in-flight GitHub clone/fetch/poll and stops
+      // any Rust device-code authorization so it never persists credentials silently.
+      cancelGitHubWork({ cancelHostSignIn: true });
+      const clearAll = affectsAll || (!!host.github && hadOwn !== hasDevFolders(next));
+      const closing = clearAll ? [...sessions.current.values()] : concerned;
       // Only the closed flows' saves and base-read notes are no longer said.
-      const gone = new Set(concerned.flatMap((s) => [saveAbout(s), baseAbout(s)]));
-      for (const s of concerned) sessions.current.delete(s.path);
+      const gone = new Set(closing.flatMap((s) => [saveAbout(s), baseAbout(s)]));
+      for (const s of closing) sessions.current.delete(s.path);
       publishedTexts.current.clear();
-      if (what === "flows") shown.current.clear();
+      if (clearAll) shown.current.clear();
       else shown.current.delete(what);
       setOpenPath(null);
       setListing(null);
@@ -1572,7 +2078,7 @@ export function App(props: {
         ),
       );
     },
-    [host, runs, ask, error],
+    [host, runs, ask, error, cancelGitHubWork],
   );
 
   const changeCheckout = useCallback(
@@ -1956,8 +2462,16 @@ export function App(props: {
           : contract?.errors.length
             ? { word: `${source.displayName} folder unreadable`, first: false }
             : null;
+  /** Whether the flows come from the app's own GitHub copy (strictly no developer folders set). */
+  const usingGitHubCopy = !!host.github && !ownFolders && github !== null;
+  const ghCopyMessage =
+    usingGitHubCopy && github.copy.state === "ready"
+      ? copyMessage(github, () => setDetailsOpen(true), askSignInFromSidebar)
+      : null;
+
   /** All the window has to say now: the most serious shows above the work. */
   const messages: Message[] = [
+    ...(ghCopyMessage ? [ghCopyMessage] : []),
     ...(ownFolders && contract?.lost
       ? [
           {
@@ -2109,6 +2623,84 @@ export function App(props: {
     setBrowsing(false);
   };
 
+  const settingsDialog = settingsOpen ? (
+    <SettingsDialog
+      source={source}
+      folders={atFolders}
+      settings={settings}
+      listing={listing}
+      ownCopies={ownCopies}
+      noFolder={contract?.noFolder ?? false}
+      lost={contract?.lost}
+      engines={engines}
+      engine={engine}
+      onEngine={setChosen}
+      mode={mode ?? "system"}
+      onMode={pickMode}
+      onChange={(what) => {
+        // The folder is picked in the system's own dialog; what comes of it shows in the window.
+        setSettingsOpen(false);
+        void changeCheckout(what);
+      }}
+      busy={!!switching}
+      updates={release.updates}
+      onWarning={() => {
+        setSettingsOpen(false);
+        release.showWarning();
+      }}
+      {...(host.github && github
+        ? {
+            github: {
+              status: github,
+              actions: githubActions,
+              onDetails: () => {
+                setSettingsOpen(false);
+                setDetailsOpen(true);
+              },
+            },
+          }
+        : {})}
+      inert={question !== null}
+      onClose={() => setSettingsOpen(false)}
+    />
+  ) : null;
+
+  const detailsDialog =
+    detailsOpen && host.github && github ? (
+      <DetailsDialog
+        status={github}
+        actions={githubActions}
+        onClose={() => setDetailsOpen(false)}
+      />
+    ) : null;
+
+  // Before the app's own copy is ready (and no developer folder is chosen), show the gate screen.
+  if (host.github && github && !ownFolders && github.copy.state !== "ready") {
+    return (
+      <div className="app gate-app" data-host={host.kind}>
+        <GateScreen
+          status={github}
+          actions={githubActions}
+          inert={asking}
+          onSettings={() => openSettings(false)}
+        />
+        {settingsDialog}
+        {detailsDialog}
+        {question ? <QuestionDialog key={question.id} question={question} /> : null}
+        {release.warning && host.release ? (
+          <FirstRunNote
+            system={host.release.system}
+            onClose={release.closeWarning}
+            onAbout={() => {
+              release.closeWarning();
+              openSettings(false);
+            }}
+          />
+        ) : null}
+      </div>
+    );
+  }
+
   return (
     <div className={panels.sidebar ? "app" : "app no-sidebar"} data-host={host.kind}>
       <Sidebar
@@ -2116,7 +2708,7 @@ export function App(props: {
         sources={SOURCES}
         active={sourceId}
         folder={folderWord}
-        chosen={chosenAny}
+        chosen={canReadFlows}
         flows={flowItems}
         openId={open?.flowId ?? null}
         openPart={open?.part ?? null}
@@ -2128,6 +2720,16 @@ export function App(props: {
         onOpen={openFlow}
         store={store}
         hidden={!panels.sidebar}
+        copy={
+          usingGitHubCopy && github.copy.state === "ready" ? (
+            <CopyStatus
+              status={github}
+              actions={githubActions}
+              onDetails={() => setDetailsOpen(true)}
+              onSignIn={askSignInFromSidebar}
+            />
+          ) : undefined
+        }
         actions={
           <ActionsRow
             source={sourceId}
@@ -2254,7 +2856,7 @@ export function App(props: {
                       {`Choose a ${source.words.file} on the left to see its graph and JSON. They are read from ${listing?.place.folders.join(" and ")}.`}
                     </p>
                   </div>
-                ) : !chosenAny && settings ? (
+                ) : !canReadFlows && settings && !host.github ? (
                   <div className="empty-card" data-testid="flows-from-github">
                     <h2>Flows from GitHub</h2>
                     {/* Sign-in and the editor's own copy of the flows go here. */}
@@ -2402,35 +3004,8 @@ export function App(props: {
           }}
         />
       ) : null}
-      {settingsOpen ? (
-        <SettingsDialog
-          source={source}
-          folders={atFolders}
-          settings={settings}
-          listing={listing}
-          ownCopies={ownCopies}
-          noFolder={contract?.noFolder ?? false}
-          lost={contract?.lost}
-          engines={engines}
-          engine={engine}
-          onEngine={setChosen}
-          mode={mode ?? "system"}
-          onMode={pickMode}
-          onChange={(what) => {
-            // The folder is picked in the system's own dialog; what comes of it shows in the window.
-            setSettingsOpen(false);
-            void changeCheckout(what);
-          }}
-          busy={!!switching}
-          updates={release.updates}
-          onWarning={() => {
-            setSettingsOpen(false);
-            release.showWarning();
-          }}
-          inert={question !== null}
-          onClose={() => setSettingsOpen(false)}
-        />
-      ) : null}
+      {settingsDialog}
+      {detailsDialog}
       {publishing ? (
         <PublishDialog
           host={host}

@@ -2,7 +2,7 @@
 //! cancelled.
 
 use super::tools::{Finder, Need, Tool, Tools, ENVIRONMENT};
-use super::Failure;
+use super::{Failure, PublishAuth};
 use crate::flows::HostError;
 use crate::runner::process::{Limits, Output, Process, Spec, LIMITS};
 use crate::runner::Files;
@@ -153,6 +153,8 @@ pub struct Shell {
     pub tools: Tools,
     /// The protocols git may use.
     pub protocol: &'static str,
+    /// How git and GitHub API calls authenticate.
+    pub auth: PublishAuth,
 }
 
 pub struct Run<'a> {
@@ -230,6 +232,7 @@ impl Shell {
             stop,
             tools: Tools::none(finder),
             protocol,
+            auth: PublishAuth::DefaultGh,
         };
         let found = finder.find(needs, &|tool, args| shell.answer(tool, args));
         if shell.stop.asked() {
@@ -241,6 +244,12 @@ impl Shell {
             ..Failure::default()
         })?;
         Ok(shell)
+    }
+
+    /// Sets how git and GitHub API calls authenticate for this shell.
+    pub fn with_auth(mut self, auth: PublishAuth) -> Self {
+        self.auth = auth;
+        self
     }
 
     pub fn run(&self, tool: &Tool, args: &[&OsStr], run: &Run) -> Result<Said, End> {

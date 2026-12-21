@@ -54,6 +54,8 @@ const COMMANDS: &[&str] = &[
     "github_status",
     "github_sign_in_with_gh",
     "github_start_sign_in",
+    "github_cancel_sign_in",
+    "github_open_verification",
     "github_sign_out",
     "github_check",
     "github_update",

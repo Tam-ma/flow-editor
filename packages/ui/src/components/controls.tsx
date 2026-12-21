@@ -622,6 +622,7 @@ export function IdInput(props: {
       {...notes}
       list={props.list}
       data-until-left
+      data-uncommitted={draft !== props.value ? "true" : undefined}
       value={draft}
       spellCheck={false}
       onChange={(e) => setDraft(e.target.value)}

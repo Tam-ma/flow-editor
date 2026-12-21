@@ -19,8 +19,11 @@ use std::fs;
 use std::path::PathBuf;
 
 /// The programs the flows need.
-fn needs(flows: &[Flow]) -> Vec<Need> {
-    let mut all = vec![Need::Git, Need::Gh, Need::Python, Need::Node];
+fn needs(flows: &[Flow], uses_gh: bool) -> Vec<Need> {
+    let mut all = vec![Need::Git, Need::Python, Need::Node];
+    if uses_gh {
+        all.push(Need::Gh);
+    }
     for (folder, need) in [("brain", Need::Dotnet), ("lite", Need::Cargo)] {
         if flows.iter().any(|f| f.folder == folder) {
             all.push(need);
@@ -186,7 +189,10 @@ impl Job {
 
     fn shell(&self, setup: &Setup, needs: &[Need], marks: Option<PathBuf>) -> Result<Shell, End> {
         let (protocol, stop) = (setup.target.protocol, self.stop.clone());
-        Shell::open(&setup.finder, needs, protocol, setup.network, marks, stop)
+        Ok(
+            Shell::open(&setup.finder, needs, protocol, setup.network, marks, stop)?
+                .with_auth(setup.auth.clone()),
+        )
     }
 
     pub(super) fn publish(
@@ -197,7 +203,7 @@ impl Job {
         marks: Option<PathBuf>,
         notes: &Notes,
     ) -> Result<Done, End> {
-        let shell = self.shell(setup, &needs(flows), marks)?;
+        let shell = self.shell(setup, &needs(flows, setup.auth.uses_gh()), marks)?;
         self.step(Step::SignIn);
         let name = whose(&shell, setup)?;
         let mut account = hub::sign_in(&shell)?;
@@ -273,6 +279,7 @@ impl Job {
                 moved: tries > 0,
                 pushed: false,
                 broken: None,
+                own_copy: setup.auth.is_own_copy(),
                 folder: shell.files.dir.clone(),
             };
             // What was checked is what main has now, or it is checked again; and who said yes is
@@ -340,7 +347,12 @@ impl Job {
         if let (Some(why), Finish::Open) = (held, how) {
             return Err(why.into());
         }
-        let shell = self.shell(setup, &[Need::Git, Need::Gh], marks)?;
+        let finish_needs: &[Need] = if setup.auth.uses_gh() {
+            &[Need::Git, Need::Gh]
+        } else {
+            &[Need::Git]
+        };
+        let shell = self.shell(setup, finish_needs, marks)?;
         self.step(Step::SignIn);
         plan.account = hub::sign_in(&shell)?.login;
         (plan.was, plan.moved, plan.pushed) = (None, false, true);

@@ -1,5 +1,6 @@
 import type { ContractFile, SourceId } from "@flow-editor/core";
 import { parseLiteVersion } from "@flow-editor/source-lite";
+import { type GitHubHost, type GitHubSeed, MemoryGitHub } from "./github.ts";
 import {
   type CheckoutOf,
   compareSemver,
@@ -103,6 +104,12 @@ export interface MemoryHostSeed {
   published?: readonly string[] | null;
   /** Their text there, by path: the file's own when not given. */
   publishedTexts?: Record<string, string>;
+  /** The app's own copy from GitHub, in a made-up state or with a custom host. */
+  github?: GitHubSeed | GitHubHost;
+  /** Folder of the app's own copy, used when no developer flows folder is chosen. */
+  copyRoot?: string;
+  /** Folders of fetched rules per source, used when no developer product folder is chosen. */
+  copyContracts?: Partial<Record<SourceId, string>>;
   /** The made-up updater: this version, the system, and what a check finds. */
   release?: MemoryReleaseSeed;
 }
@@ -118,6 +125,7 @@ export class MemoryHost implements Host {
   readonly runner: MemoryRunner;
   readonly release: MemoryRelease;
   readonly publisher = new MemoryPublisher();
+  readonly github?: GitHubHost;
   readonly files = new Map<string, string>();
   /** The files on origin/main, by path; null when nobody can say what is published. */
   published: Set<string> | null;
@@ -132,6 +140,10 @@ export class MemoryHost implements Host {
   private readonly roots = new Map<SourceId, string>();
   /** The folders kept in the settings that cannot be opened now, and why. */
   private readonly lost = new Map<SourceId, string>();
+  /** The app's own copy folder, when GitHub copy mode is active. */
+  private readonly copyRoot?: string;
+  /** Fetched contract roots per source, used when no developer folder is chosen. */
+  private readonly copyContracts: Partial<Record<SourceId, string>>;
   readonly next: { folder?: string | null; importFile?: ImportedFile | null } = {};
   readonly failNext: Partial<Record<MemoryOp, Error>> = {};
   /** Every operation called, in order. */
@@ -144,6 +156,11 @@ export class MemoryHost implements Host {
   constructor(seed: MemoryHostSeed = {}) {
     this.runner = new MemoryRunner(seed.stepMs);
     this.release = new MemoryRelease(seed.release);
+    if (seed.github) {
+      this.github = typeof seed.github === "string" ? new MemoryGitHub(seed.github) : seed.github;
+    }
+    this.copyRoot = seed.copyRoot;
+    this.copyContracts = seed.copyContracts ?? {};
     this.settings = settingsOf(structuredClone(seed.settings));
     for (const [p, t] of Object.entries(seed.files ?? {})) this.files.set(p, t);
     this.published = seed.published === null ? null : new Set(seed.published ?? []);
@@ -221,15 +238,22 @@ export class MemoryHost implements Host {
     return root;
   }
 
+  private hasDeveloperFolders(): boolean {
+    return Boolean(this.settings.flows || Object.values(this.settings.checkouts).some(Boolean));
+  }
+
   private root(source: SourceId): string {
     const root = this.roots.get(source);
     const lost = this.lost.get(source);
     if (lost !== undefined) throw new HostError("missing", lost);
-    if (!root)
+    if (!root) {
+      const fetched = !this.hasDeveloperFolders() ? this.copyContracts[source] : undefined;
+      if (fetched) return trimSlashes(fetched);
       throw new HostError(
         "not-a-checkout",
         `choose the ${sourceOf(source).displayName} folder first`,
       );
+    }
     return root;
   }
 
@@ -264,11 +288,13 @@ export class MemoryHost implements Host {
       product && path
         ? { root: product, kind: "old", source, folders: [{ name: null, path }], others: [] }
         : null;
-    if (!this.settings.flows) {
+    const flowsRoot =
+      this.settings.flows ?? (!this.hasDeveloperFolders() ? this.copyRoot : undefined);
+    if (!flowsRoot) {
       if (old) return old;
       throw new HostError("not-a-checkout", "choose the flows folder first");
     }
-    const { root, folders } = this.layout(this.settings.flows);
+    const { root, folders } = this.layout(flowsRoot);
     const all = [...folders].map(([name, path]) => ({ name, path }));
     const mine = FOLDERS[source];
     const place: Place = {

@@ -14,8 +14,12 @@ import type {
 import {
   type CheckoutOf,
   type DeployAnswer,
+  type Fetched,
   type FlowVersionFile,
   type FolderSeen,
+  formatCheckedTime,
+  type GitHubHost,
+  type GitHubStatus,
   type Host,
   HostError,
   type HostErrorKind,
@@ -35,7 +39,9 @@ import {
   type ReleaseHost,
   type ReviewAgent,
   type ReviewAnswers,
+  type RunnerShown,
   type Settings,
+  type SignInStarted,
   settingsOf,
   type WriteMode,
 } from "@flow-editor/ui";
@@ -122,12 +128,56 @@ const publisher: PublishHost = {
     call<void>("publish_open", { what, number }),
 };
 
+/** Raw status returned by Rust `github_status` (never includes tokens). */
+type RawGitHubStatus = Omit<GitHubStatus, "fetched" | "checked">;
+
+/** GitHub sign-in and the app's own copy (src-tauri/src/github). Never receives or logs tokens. */
+function makeGitHub(): GitHubHost {
+  let lastChecked: string | undefined;
+  return {
+    autoCheck: true,
+    async status(opts?: { refresh?: boolean }): Promise<GitHubStatus> {
+      const [raw, fetched] = await Promise.all([
+        call<RawGitHubStatus>("github_status", opts?.refresh ? { refresh: true } : undefined),
+        call<Fetched[]>("github_tools"),
+      ]);
+      const copy =
+        raw.copy.state === "ready" && lastChecked
+          ? { ...raw.copy, checked: lastChecked }
+          : raw.copy;
+      return {
+        ...raw,
+        copy,
+        ...(lastChecked ? { checked: lastChecked } : {}),
+        fetched,
+      };
+    },
+    signInWithGh: (login: string) => call<void>("github_sign_in_with_gh", { login }),
+    startSignIn: () => call<SignInStarted>("github_start_sign_in"),
+    cancelSignIn: () => call<void>("github_cancel_sign_in"),
+    openVerification: (url: string) => call<void>("github_open_verification", { url }),
+    async signOut() {
+      await call<void>("github_sign_out");
+    },
+    async check() {
+      await call<void>("github_check");
+      lastChecked = formatCheckedTime();
+    },
+    update: () => call<void>("github_update"),
+    tools: () => call<Fetched[]>("github_tools"),
+    checkTools: () => call<Fetched[]>("github_check_tools"),
+    getRunner: (source: SourceId, shown: RunnerShown) =>
+      call<Fetched[]>("github_get_runner", { source, shown }),
+  };
+}
+
 /** The host inside the app: every call is a Rust command (src-tauri/src/lib.rs). */
 export class TauriHost implements Host {
   readonly kind = "tauri" as const;
   readonly runner = runner;
   readonly release = release;
   readonly publisher = publisher;
+  readonly github: GitHubHost = makeGitHub();
 
   /** Tells the host the window is drawn, which the installer check in CI waits for. */
   ready(): Promise<void> {
