@@ -1816,6 +1816,7 @@ export function App(props: {
         sources={SOURCES}
         active={sourceId}
         folder={folderWord}
+        chosen={chosenAny}
         flows={flowItems}
         openId={open?.flowId ?? null}
         openPart={open?.part ?? null}

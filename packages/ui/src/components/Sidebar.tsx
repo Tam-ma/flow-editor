@@ -103,6 +103,8 @@ export function Sidebar(props: {
   words: SourceDef["words"];
   /** A folder that is missing or cannot be read, in a word; a button to the settings but at first. */
   folder: { word: string; first: boolean } | null;
+  /** The flows are read from a folder that was chosen; without one, none is named. */
+  chosen?: boolean;
   onSource: (id: SourceId) => void;
   loading: boolean;
   /** Nothing here can be used for now. */
@@ -213,7 +215,7 @@ export function Sidebar(props: {
             <li className="muted small pad">
               {props.folder
                 ? `No ${props.words.file}s to show yet.`
-                : `No ${props.words.file}${props.flows.length ? " matches." : "s in this folder."}`}
+                : `No ${props.words.file}${props.flows.length ? " matches." : props.chosen === false ? "s yet." : "s in this folder."}`}
             </li>
           ) : null}
           {groups.map((g) => (
