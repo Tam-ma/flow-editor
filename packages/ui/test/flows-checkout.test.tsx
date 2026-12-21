@@ -323,13 +323,14 @@ describe("changing the source", () => {
 });
 
 describe("choosing the flows folder", () => {
-  it("asks for it when nothing is chosen, and opens both sources from it", async () => {
+  it("is a developer's choice when nothing is chosen, and opens both sources from it", async () => {
     const host = seeded({ settings: { checkouts: {} } });
     render(<App host={host} />);
-    await waitFor(() => expect(screen.getByText("Choose your flows folder")).toBeTruthy());
-    expect(screen.getByTestId("folder-state").textContent).toBe("No flows folder");
+    await waitFor(() => expect(screen.getByText("Flows from GitHub")).toBeTruthy());
+    expect(screen.queryByTestId("folder-state")).toBeNull();
     host.next.folder = ROOT;
-    click("choose-flows");
+    fireEvent.click(screen.getByRole("button", { name: "Use your own folders…" }));
+    click("change-flows");
     await screen.findByTestId("flow-sample.one");
     expect(screen.queryByTestId("folder-state")).toBeNull();
     const own = () => inSettings((d) => within(d).queryByTestId("own-copies")?.textContent ?? "");

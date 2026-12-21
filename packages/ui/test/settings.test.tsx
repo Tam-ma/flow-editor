@@ -67,9 +67,23 @@ describe("the settings", () => {
     expect(screen.queryByTestId("engine")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     const dialog = settings() as HTMLElement;
-    expect(within(dialog).getByTestId("product-path").textContent).toBe(ROOT);
-    expect(within(dialog).getByTestId("change-flows")).toBeTruthy();
-    expect(within(dialog).getByTestId("change-product")).toBeTruthy();
+    // The flows come from GitHub; the folders are for developers, out of the way.
+    const github = within(dialog).getByRole("region", { name: "Flows from GitHub" });
+    expect(github.textContent).toContain("Sign in with GitHub to get the flows");
+    expect(within(github).queryAllByRole("button")).toEqual([]);
+    expect(within(github).queryAllByRole("textbox")).toEqual([]);
+    const own = within(dialog).getByTestId("own-folders") as HTMLDetailsElement;
+    expect(own.open).toBe(false);
+    expect(own.querySelector("summary")?.textContent).toBe("For developers: use your own folders");
+    expect(within(own).getByTestId("product-path").textContent).toBe(ROOT);
+    expect(within(own).getByTestId("change-flows")).toBeTruthy();
+    expect(within(own).getByTestId("change-product")).toBeTruthy();
+    // The other sources' folders too.
+    expect(within(own).getByTestId("change-lite")).toBeTruthy();
+    expect(within(own).getByTestId("change-brain")).toBeTruthy();
+    expect(dialog.querySelectorAll("[data-testid^=change-]").length).toBe(
+      own.querySelectorAll("[data-testid^=change-]").length,
+    );
     expect(within(dialog).getByTestId("mode")).toBeTruthy();
     const engine = within(dialog).getByTestId("engine") as HTMLSelectElement;
     expect([...engine.options].map((o) => o.textContent)).toContain("Engine 1, in use today");
@@ -133,14 +147,19 @@ describe("the settings", () => {
 });
 
 describe("the first start", () => {
-  it("has one clear button to choose the flows folder", async () => {
+  it("says the flows come from GitHub, picks no folder, and says nothing of folders", async () => {
     const host = seeded({ checkouts: {} });
     render(<App host={host} />);
-    const card = await screen.findByRole("heading", { name: "Choose your flows folder" });
-    expect(card).toBeTruthy();
-    expect(screen.getByTestId("folder-state").textContent).toBe("No flows folder");
+    const card = (await screen.findByRole("heading", { name: "Flows from GitHub" })).parentElement!;
+    expect(card.textContent).toContain("Sign in with GitHub to get the flows");
+    expect(screen.queryByTestId("folder-state")).toBeNull();
+    // A developer can use their own folders: the settings open there, and nothing is picked yet.
+    fireEvent.click(within(card).getByRole("button", { name: "Use your own folders…" }));
+    const own = within(settings() as HTMLElement).getByTestId("own-folders") as HTMLDetailsElement;
+    expect(own.open).toBe(true);
+    expect(host.calls).not.toContain("pickFolder");
     host.next.folder = ROOT;
-    fireEvent.click(screen.getByTestId("choose-flows"));
+    fireEvent.click(within(own).getByTestId("change-flows"));
     await waitFor(() => expect(host.calls).toContain("pickFolder"));
   });
 });
@@ -175,7 +194,19 @@ describe("the sidebar", () => {
     const state = await screen.findByTestId("folder-state");
     expect(state.textContent).toBe("Desktop folder unreadable");
     fireEvent.click(state);
-    expect(settings()).toBeTruthy();
+    // The settings open at the folders, where it is put right.
+    const own = within(settings() as HTMLElement).getByTestId("own-folders") as HTMLDetailsElement;
+    expect(own.open).toBe(true);
+  });
+
+  it("says nothing of folders when none is chosen: they are for developers", async () => {
+    const host = seeded({ checkouts: {} });
+    host.failNext.readContract = new HostError("io", "disk on fire");
+    render(<App host={host} />);
+    await screen.findByRole("heading", { name: "Flows from GitHub" });
+    expect(screen.queryByTestId("folder-state")).toBeNull();
+    expect(screen.queryByTestId("contract-error")).toBeNull();
+    expect(screen.queryByTestId("folder-lost")).toBeNull();
   });
 
   it("says so when the flows cannot be listed, and offers the settings", async () => {
