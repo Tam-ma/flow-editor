@@ -338,6 +338,10 @@ pub struct Publisher {
     notes: Mutex<Notes>,
     merges: Arc<Merges>,
     past: Arc<Mutex<Past>>,
+    /// The editor is about to restart into a new version: nothing is published. Read and
+    /// written with `job` held, so a publish starts before the hold, and is seen by it, or is
+    /// refused after.
+    held: std::sync::atomic::AtomicBool,
 }
 
 fn invalid(message: impl Into<String>) -> HostError {
@@ -516,6 +520,12 @@ impl Publisher {
         work: impl FnOnce(&Job) -> Result<job::Done, shell::End> + Send + 'static,
     ) -> Result<u32, HostError> {
         let mut now = self.job.lock().unwrap();
+        if self.held.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(HostError::new(
+                ErrorKind::Busy,
+                "the editor is restarting to update",
+            ));
+        }
         if now.as_ref().is_some_and(|j| !j.is_over()) {
             return Err(HostError::new(
                 ErrorKind::Busy,
@@ -617,6 +627,33 @@ impl Publisher {
             .end(until.saturating_duration_since(Instant::now()));
     }
 
+    /// Whether a publish is under way, or a pull request it opened is being looked at (merged,
+    /// among others): the editor is not restarted over either.
+    pub fn is_busy(&self) -> bool {
+        let job = self.job.lock().unwrap();
+        job.as_ref().is_some_and(|j| !j.is_over()) || self.merges.is_busy()
+    }
+
+    /// Holds off publishes and merges for a restart into a new version: refused while one is
+    /// under way, the merge that follows a publish on its own thread among them; from then on
+    /// none starts, until [`Publisher::let_go`].
+    pub fn hold(&self) -> Result<(), &'static str> {
+        let job = self.job.lock().unwrap();
+        if job.as_ref().is_some_and(|j| !j.is_over()) {
+            return Err("a publish is under way");
+        }
+        self.merges.hold()?;
+        self.held.store(true, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+
+    /// Publishes and merges may start again: the restart did not happen.
+    pub fn let_go(&self) {
+        let _job = self.job.lock().unwrap();
+        self.held.store(false, std::sync::atomic::Ordering::SeqCst);
+        self.merges.let_go();
+    }
+
     /// Cancels what is under way and can be, and waits for nothing: the page goes away.
     pub fn abandon(&self) {
         if let Some(job) = self.job.lock().unwrap().clone() {
@@ -710,6 +747,56 @@ mod unit_tests {
             hold("brain").is_some(),
             "count Elsa's `version` against main at publish time first: see docs/DESIGN.md#publish"
         );
+    }
+
+    fn ends(publisher: &Publisher) {
+        let until = Instant::now() + Duration::from_secs(10);
+        while publisher.is_busy() {
+            assert!(Instant::now() < until, "the publish never ended");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn a_restart_holds_off_publishes_and_waits_for_one_under_way() {
+        let publisher = Publisher::default();
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        publisher
+            .launch(move |_| {
+                let _ = wait.recv();
+                Ok(job::Done::Removed)
+            })
+            .unwrap();
+        assert_eq!(publisher.hold(), Err("a publish is under way"));
+        go.send(()).unwrap();
+        ends(&publisher);
+        assert_eq!(publisher.hold(), Ok(()));
+        let refused = publisher.launch(|_| Ok(job::Done::Removed)).unwrap_err();
+        assert_eq!(
+            (refused.kind, &*refused.message),
+            (ErrorKind::Busy, "the editor is restarting to update")
+        );
+        publisher.let_go();
+        publisher.launch(|_| Ok(job::Done::Removed)).unwrap();
+        ends(&publisher);
+    }
+
+    #[test]
+    fn the_merge_that_follows_a_publish_holds_the_restart_after_the_publish_ended() {
+        let publisher = Publisher::default();
+        // The publish opened its pull request and ended; the thread that follows it took it up.
+        publisher.launch(|_| Ok(job::Done::Removed)).unwrap();
+        ends(&publisher);
+        assert!(publisher.merges.looks_at(7));
+        assert!(publisher.is_busy());
+        assert_eq!(publisher.hold(), Err("a pull request is being merged"));
+        publisher.merges.looked();
+        assert!(!publisher.is_busy());
+        assert_eq!(publisher.hold(), Ok(()));
+        // Held: the thread takes up no pull request until the restart is given up.
+        assert!(!publisher.merges.looks_at(7));
+        publisher.let_go();
+        assert!(publisher.merges.looks_at(7));
     }
 
     #[test]

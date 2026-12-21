@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 use tauri::{AppHandle, Manager, Runtime, State};
@@ -704,6 +704,9 @@ pub struct Runner {
     /// Where each run is noted for the next editor, once it is known.
     #[cfg_attr(not(unix), allow(dead_code))]
     marks: Mutex<Option<PathBuf>>,
+    /// The editor is about to restart into a new version: no run starts. Read and written with
+    /// `active` held, so a run starts before the hold, and is seen by it, or is refused after.
+    held: AtomicBool,
     /// Stops what a dead editor left. No run starts before it is done: its gateway may still be
     /// installing what another needs.
     sweep: Mutex<Option<std::thread::JoinHandle<()>>>,
@@ -1010,6 +1013,12 @@ impl Runner {
     /// has given it up.
     fn reserve(&self) -> Result<u32, HostError> {
         let mut active = self.active.lock().unwrap();
+        if self.held.load(Ordering::SeqCst) {
+            return Err(HostError::new(
+                ErrorKind::Busy,
+                "the editor is restarting to update",
+            ));
+        }
         if let Some((_, Place::Going { process, .. })) = &*active {
             if !process.is_over() {
                 return Err(HostError::new(
@@ -1245,6 +1254,29 @@ impl Runner {
         Ok(())
     }
 
+    /// Whether a run is going, or has its place taken to start.
+    pub fn is_going(&self) -> bool {
+        let active = self.active.lock().unwrap();
+        busy(&active)
+    }
+
+    /// Holds off runs for a restart into a new version: refused while one is going or about to
+    /// start; from then on none starts, until [`Runner::let_go`].
+    pub fn hold(&self) -> Result<(), &'static str> {
+        let active = self.active.lock().unwrap();
+        if busy(&active) {
+            return Err("a run is going");
+        }
+        self.held.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+
+    /// Runs may start again: the restart did not happen.
+    pub fn let_go(&self) {
+        let _active = self.active.lock().unwrap();
+        self.held.store(false, Ordering::SeqCst);
+    }
+
     /// Stops what is running, with all it started: the window closes or the app ends.
     pub fn stop(&self) {
         self.stop_tools();
@@ -1252,6 +1284,15 @@ impl Runner {
         if let Some(run) = run {
             let _ = self.stop_run(run);
         }
+    }
+}
+
+/// A place taken for a run, or a run whose process has not ended.
+fn busy(active: &Option<(u32, Place)>) -> bool {
+    match active {
+        None => false,
+        Some((_, Place::Going { process, .. })) => !process.is_over(),
+        Some((_, _)) => true,
     }
 }
 
@@ -1543,6 +1584,27 @@ pub(crate) async fn run_order<R: Runtime>(
 #[tauri::command]
 pub(crate) async fn run_stop<R: Runtime>(app: AppHandle<R>, run: u32) -> Result<(), HostError> {
     blocking(app, move |runner, _| runner.stop_run(run)).await
+}
+
+#[cfg(test)]
+mod hold_tests {
+    use super::*;
+
+    #[test]
+    fn a_restart_holds_off_runs_and_waits_for_one_about_to_start() {
+        let runner = Runner::default();
+        let run = runner.reserve().unwrap();
+        assert_eq!(runner.hold(), Err("a run is going"));
+        runner.stop_run(run).unwrap();
+        assert_eq!(runner.hold(), Ok(()));
+        let refused = runner.reserve().unwrap_err();
+        assert_eq!(
+            (refused.kind, &*refused.message),
+            (ErrorKind::Busy, "the editor is restarting to update")
+        );
+        runner.let_go();
+        runner.reserve().unwrap();
+    }
 }
 
 #[cfg(test)]
