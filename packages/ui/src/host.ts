@@ -1,6 +1,7 @@
 import type { ContractFile, SourceId } from "@flow-editor/core";
 import type { RunnerHost } from "@flow-editor/runner";
 import { compareLiteVersions, parseLiteVersion } from "@flow-editor/source-lite";
+import type { GitHubHost } from "./github.ts";
 import type { PublishHost } from "./publish/host.ts";
 import type { ReleaseHost } from "./updates/model.ts";
 
@@ -174,6 +175,8 @@ export interface Host {
   readonly release?: ReleaseHost;
   /** Publishes flows to the flows repository. */
   readonly publisher: PublishHost;
+  /** The sign-in and the app's own copy of the flows on GitHub, where the host keeps one. */
+  readonly github?: GitHubHost;
   /** The settings; the checkouts kept in them are the ones in use. */
   loadSettings(): Promise<Settings>;
   /** The folder as that checkout would be kept, if it is one; changes nothing. */

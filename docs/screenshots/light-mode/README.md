@@ -139,6 +139,18 @@ Every screen, dialog and state at 1440×900, with made-up flows. Runs are simula
 - [publish-not-used.png](publish-not-used.png): Published, and the Desktop app doesn't use it yet: neither an error nor a wait.
 - [publish-not-used-brain.png](publish-not-used-brain.png): Published, and Brain's servers don't use it yet: it has no deploy of its own either.
 - [publish-use-unknown.png](publish-use-unknown.png): Published, and nobody can tell yet whether the product uses it.
+- [github-sign-in.png](github-sign-in.png): The first start: use the GitHub sign-in this computer already has?
+- [github-sign-in-code.png](github-sign-in-code.png): The first start, in a build with its own GitHub sign-in: the code to enter on GitHub.
+- [github-copying.png](github-copying.png): The flows are being copied from GitHub for the first time.
+- [github-up-to-date.png](github-up-to-date.png): The window once the copy is made: no folders in the sidebar, and a small Up to date.
+- [github-behind.png](github-behind.png): GitHub has 3 changes the copy does not have yet: Update gets them.
+- [github-offline.png](github-offline.png): GitHub cannot be reached: the copy can still be read and edited.
+- [github-no-access.png](github-no-access.png): The account signed in cannot open the flows on GitHub.
+- [github-signed-out.png](github-signed-out.png): Signed out: the copy can still be read, and Sign in is beside the state.
+- [github-settings.png](github-settings.png): Settings: the account, where the copy is, and folders for developers.
+- [github-details.png](github-details.png): Details: the copy's commit, and the version of every source's rules and runner.
+- [github-fetch-failed.png](github-fetch-failed.png): Lite's rules could not be downloaded: the copy from before is used, and the window says so.
+- [github-fetch-failed-details.png](github-fetch-failed-details.png): Details of rules whose download was not the file expected, with their checksum.
 
 Not pictured:
 

@@ -847,6 +847,7 @@ fn asks_the_real_repository_and_sends_nothing() {
         finder,
         flows,
         network: Duration::from_secs(120),
+        auth: Default::default(),
     };
     let request = Request {
         summary: "a made-up change".into(),

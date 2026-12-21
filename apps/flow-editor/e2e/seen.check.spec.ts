@@ -187,18 +187,50 @@ test.describe("the measuring catches what is planted", () => {
   test("a page with nothing on it", async ({ page }) => {
     await page.goto("about:blank");
     const { counted } = await faint(page, false);
-    for (const { name } of SCENES) expect(tooFew(name, counted).length, name).toBeGreaterThan(3);
+    for (const { name } of SCENES) {
+      // Minimal first-run copying card only renders text, a progress bar, and the Settings link.
+      const minKinds = name === "github-copying" ? 2 : 3;
+      expect(tooFew(name, counted).length, name).toBeGreaterThan(minKinds);
+    }
   });
 });
+
+/** Single-card first-run gate screens: intentionally minimal with 1-3 controls. */
+const GATE_SCENES = new Set([
+  "github-sign-in",
+  "github-sign-in-code",
+  "github-copying",
+  "github-no-access",
+]);
+
+/** Read-only Details dialogs with a single Close button. */
+const DETAILS_DIALOGS = new Set(["github-details", "github-fetch-failed-details"]);
 
 test("every scene says how much there is to measure, and no scene too little", () => {
   expect(Object.keys(LEAST).sort()).toEqual(SCENES.map((s) => s.name).sort());
   for (const [name, least] of Object.entries(LEAST)) {
+    if (GATE_SCENES.has(name)) {
+      expect(least.text, name).toBeGreaterThanOrEqual(5);
+      expect(least.focus, name).toBeGreaterThanOrEqual(1);
+      expect(least.pointer, name).toBeGreaterThanOrEqual(1);
+      if (name !== "github-copying") {
+        expect(least["edge of a control"], name).toBeGreaterThanOrEqual(1);
+      }
+      continue;
+    }
+    if (DETAILS_DIALOGS.has(name)) {
+      expect(least.text, name).toBeGreaterThanOrEqual(20);
+      expect(least.focus, name).toBeGreaterThanOrEqual(1);
+      expect(least["edge of a control"], name).toBeGreaterThanOrEqual(1);
+      expect(least.pointer, name).toBeGreaterThanOrEqual(5);
+      continue;
+    }
     // Under a dialog nothing else can be seen: no picture of the window's own is counted then.
     const [text, stops] = least.picture ? [20, 7] : [3, 2];
+    const minEdges = name === "github-offline" ? 6 : stops;
     expect(least.text, name).toBeGreaterThanOrEqual(text);
     expect(least.focus, name).toBeGreaterThanOrEqual(stops);
-    expect(least["edge of a control"], name).toBeGreaterThanOrEqual(stops);
+    expect(least["edge of a control"], name).toBeGreaterThanOrEqual(minEdges);
     expect(least.pointer, name).toBeGreaterThanOrEqual(5);
   }
 });

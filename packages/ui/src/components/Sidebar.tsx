@@ -119,6 +119,8 @@ export function Sidebar(props: {
   hidden?: boolean;
   /** The way to the actions of the source. */
   actions?: ReactNode;
+  /** Status of the app's own copy from GitHub, when used. */
+  copy?: ReactNode;
 }) {
   const [filter, setFilter] = useState("");
   const f = filter.trim().toLowerCase();
@@ -158,6 +160,7 @@ export function Sidebar(props: {
           </svg>
         </button>
       </div>
+      {props.copy}
       <div className="side-section">
         <h4>Sources</h4>
         <ul className="sources">

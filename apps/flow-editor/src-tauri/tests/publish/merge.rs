@@ -20,6 +20,7 @@ fn follow(w: &World) -> Follow {
         finder,
         network,
         every: Duration::from_millis(30),
+        auth: None,
     }
 }
 

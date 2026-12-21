@@ -1,43 +1,54 @@
 //! What the page may ask of the publisher.
 
 use super::agent::Agent;
-use super::merge::{Follow, Merge};
+use super::merge::{AuthResolver, Follow, Merge};
 use super::progress::{ask, deploy, failed, shell, Deploy};
 use super::review::Answers;
 use super::shell::{LONG, SHORT};
 use super::tools::Finder;
-use super::{Finish, Plan, Publisher, Request, Setup, State, Target, FLOWS, HOLDS};
+use super::{Finish, Plan, PublishAuth, Publisher, Request, Setup, State, Target, FLOWS, HOLDS};
 use crate::flows::{ErrorKind, HostError};
 use crate::io;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 use tauri::{AppHandle, Manager, Runtime};
 
 /// Publishing to the real repository, from this checkout of it.
-fn setup(flows: PathBuf) -> Setup {
+fn setup(flows: PathBuf, auth: PublishAuth) -> Setup {
     Setup {
         target: Target::github(),
         finder: Finder::system(),
         flows,
         network: LONG,
+        auth,
     }
 }
 
 /// How what was published is brought into main while the app is open.
-pub fn follow() -> Follow {
+pub fn follow<R: Runtime>(app: AppHandle<R>) -> Follow {
     let Setup {
         target,
         finder,
         network,
         ..
-    } = setup(PathBuf::new());
+    } = setup(PathBuf::new(), PublishAuth::DefaultGh);
+    let auth: AuthResolver = Arc::new(move |own_copy| {
+        if !own_copy {
+            return Ok(PublishAuth::DefaultGh);
+        }
+        let github = app.state::<Arc<crate::github::GitHub>>();
+        let (config, _) = crate::github_dirs(&app, &github).map_err(|e| e.message)?;
+        github.publish_auth(&config)
+    });
     Follow {
         target,
         finder,
         network,
         every: Duration::from_secs(20),
+        auth: Some(auth),
     }
 }
 
@@ -86,8 +97,23 @@ pub async fn publish_start<R: Runtime>(
     request: Request,
 ) -> Result<u32, HostError> {
     blocking(move || {
-        let flows = app.state::<crate::Checkouts>().for_publishing(&checkout)?;
-        app.state::<Publisher>().start(setup(flows), request)
+        let checkouts = app.state::<crate::Checkouts>();
+        let github = app.state::<std::sync::Arc<crate::github::GitHub>>();
+        let (flows, auth) = if checkouts.has_developer_folders() {
+            (
+                checkouts.for_publishing_with(&checkout, None)?,
+                PublishAuth::DefaultGh,
+            )
+        } else {
+            let copy = crate::own_copy(&app, &github);
+            let flows = checkouts.for_publishing_with(&checkout, copy.as_deref())?;
+            let (config, _) = crate::github_dirs(&app, &github)?;
+            let auth = github
+                .publish_auth(&config)
+                .map_err(|e| HostError::new(ErrorKind::Invalid, e))?;
+            (flows, auth)
+        };
+        app.state::<Publisher>().start(setup(flows, auth), request)
     })
     .await
 }
@@ -106,8 +132,21 @@ pub async fn publish_finish<R: Runtime>(
 ) -> Result<u32, HostError> {
     // It needs no checkout: all there is to send is on GitHub or noted.
     blocking(move || {
-        let setup = setup(PathBuf::new());
-        app.state::<Publisher>().finish(setup, &commit, how)
+        let publisher = app.state::<Publisher>();
+        let checkouts = app.state::<crate::Checkouts>();
+        let pending = publisher.unfinished().into_iter().find(|p| p.commit == commit);
+        let auth = match pending {
+            Some(ref p) if p.own_copy || !checkouts.has_developer_folders() => {
+                let github = app.state::<std::sync::Arc<crate::github::GitHub>>();
+                let (config, _) = crate::github_dirs(&app, &github)?;
+                github
+                    .publish_auth(&config)
+                    .map_err(|e| HostError::new(ErrorKind::Invalid, e))?
+            }
+            _ => PublishAuth::DefaultGh,
+        };
+        let setup = setup(PathBuf::new(), auth);
+        publisher.finish(setup, &commit, how)
     })
     .await
 }
@@ -171,7 +210,10 @@ pub async fn publish_tell_merge<R: Runtime>(
             MergeOrder::Stop => publisher.stop_merge(pull).map(|()| None),
             MergeOrder::Resume => publisher.resume_merge(pull).map(|()| None),
             MergeOrder::Forget => publisher.forget_merge(pull).map(|()| None),
-            MergeOrder::Close => publisher.close_merge(&follow(), pull),
+            MergeOrder::Close => {
+                let own_copy = !app.state::<crate::Checkouts>().has_developer_folders();
+                publisher.close_merge_as(&follow(app.clone()), pull, own_copy)
+            }
         }
     })
     .await

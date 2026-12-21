@@ -279,6 +279,7 @@ impl World {
             finder,
             flows: self.checkout(),
             network: Duration::from_secs(60),
+            auth: Default::default(),
         }
     }
 

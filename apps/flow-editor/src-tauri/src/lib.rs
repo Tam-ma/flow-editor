@@ -46,6 +46,14 @@ struct Roots {
 struct Checkouts(Mutex<Roots>);
 
 impl Checkouts {
+    /// Whether any developer folder override (flows or any product folder, even if currently lost)
+    /// is configured. When true, the editor is strictly in developer-folders mode and never falls
+    /// back to the app's own GitHub copy or its fetched rules.
+    pub(crate) fn has_developer_folders(&self) -> bool {
+        let roots = self.0.lock().unwrap();
+        roots.flows.is_some() || !roots.products.is_empty() || !roots.lost.is_empty()
+    }
+
     /// The checkout of the source's own repository: its schema, catalog and runner, never its
     /// flows (but for `legacy`).
     fn product_checkout(&self, source: &str) -> Result<PathBuf, HostError> {
@@ -67,19 +75,35 @@ impl Checkouts {
         self.0.lock().unwrap().flows.clone()
     }
 
-    /// Where the source's flows are now.
-    fn place(&self, source: &str) -> Result<Place, HostError> {
-        let (flows, product) = {
+    /// Where the source's flows are now, falling back to the app's own GitHub copy ONLY when no
+    /// developer folder is configured.
+    fn place_with(&self, source: &str, own_copy: Option<&Path>) -> Result<Place, HostError> {
+        let (flows, product, dev) = {
             let roots = self.0.lock().unwrap();
-            (roots.flows.clone(), roots.products.get(source).cloned())
+            let dev =
+                roots.flows.is_some() || !roots.products.is_empty() || !roots.lost.is_empty();
+            (roots.flows.clone(), roots.products.get(source).cloned(), dev)
         };
-        place::of(source, flows.as_deref(), product.as_deref())
+        let fallback = (!dev).then_some(own_copy).flatten();
+        place::of(source, flows.as_deref().or(fallback), product.as_deref())
     }
 
-    /// The flows checkout, when it is still the one the page means.
-    fn for_publishing(&self, checkout: &str) -> Result<PathBuf, HostError> {
+    #[cfg(test)]
+    fn place(&self, source: &str) -> Result<Place, HostError> {
+        self.place_with(source, None)
+    }
+
+    /// The flows checkout, when it is still the one the page means. Falls back to the app's own
+    /// GitHub copy ONLY when no developer folder is configured.
+    fn for_publishing_with(
+        &self,
+        checkout: &str,
+        own_copy: Option<&Path>,
+    ) -> Result<PathBuf, HostError> {
         let roots = self.0.lock().unwrap();
-        let flows = roots.flows.as_deref().ok_or_else(|| {
+        let dev = roots.flows.is_some() || !roots.products.is_empty() || !roots.lost.is_empty();
+        let fallback = (!dev).then_some(own_copy).flatten();
+        let flows = roots.flows.as_deref().or(fallback).ok_or_else(|| {
             HostError::new(ErrorKind::NotACheckout, "choose the flows checkout first")
         })?;
         let root = Layout::open(flows)?.root;
@@ -95,15 +119,26 @@ impl Checkouts {
     /// The source's place, when it still has the file the page `opened`: the same checkout, and
     /// the same folder of it. The page only names what it means: the path written to is always
     /// made from the root kept here.
+    fn bound_with(
+        &self,
+        source: &str,
+        opened: &Opened,
+        folder: Option<&str>,
+        own_copy: Option<&Path>,
+    ) -> Result<Place, HostError> {
+        let place = self.place_with(source, own_copy)?;
+        place.still_has(opened, folder)?;
+        Ok(place)
+    }
+
+    #[cfg(test)]
     fn bound(
         &self,
         source: &str,
         opened: &Opened,
         folder: Option<&str>,
     ) -> Result<Place, HostError> {
-        let place = self.place(source)?;
-        place.still_has(opened, folder)?;
-        Ok(place)
+        self.bound_with(source, opened, folder, None)
     }
 }
 
@@ -179,9 +214,26 @@ fn github_dirs<R: Runtime>(
 fn github_status<R: Runtime>(
     app: AppHandle<R>,
     github: State<'_, Arc<github::GitHub>>,
+    refresh: Option<bool>,
 ) -> Result<github::Status, HostError> {
+    if refresh.unwrap_or(false) {
+        github.refresh_gh();
+    }
     let (config, data) = github_dirs(&app, &github)?;
     Ok(github.status(&config, &data))
+}
+
+/// Cancels any device-code sign-in under way so it never persists credentials or account state.
+#[tauri::command(async)]
+fn github_cancel_sign_in(github: State<'_, Arc<github::GitHub>>) -> Result<(), HostError> {
+    github.cancel_sign_in();
+    Ok(())
+}
+
+/// Opens a validated GitHub device verification URL in the system browser.
+#[tauri::command(async)]
+fn github_open_verification(url: String) -> Result<(), HostError> {
+    github::device::open_verification(&url).map_err(|e| HostError::new(ErrorKind::Invalid, e))
 }
 
 /// The person said yes to using the GitHub command-line tool's sign-in, of the account `login`
@@ -256,6 +308,16 @@ fn github_check_tools<R: Runtime>(
     github.check_tools(&config, &data).map_err(io)
 }
 
+/// The flows folder used to resolve fetched runners: a developer flows folder if one was chosen,
+/// or the app's own GitHub copy ONLY when no developer folder is configured at all.
+fn flows_for_tooling(checkouts: &Checkouts, data: &Path) -> Option<PathBuf> {
+    if checkouts.has_developer_folders() {
+        checkouts.flows()
+    } else {
+        github::flows_of(data, None)
+    }
+}
+
 /// Downloads `source`'s runner, when a run needs it: the one the page showed (`shown`).
 #[tauri::command(async)]
 fn github_get_runner<R: Runtime>(
@@ -267,7 +329,7 @@ fn github_get_runner<R: Runtime>(
 ) -> Result<Vec<github::tools::Fetched>, HostError> {
     let (config, data) = github_dirs(&app, &github)?;
     // The flows the editor works from, as for the status and the launch.
-    let flows = github::flows_of(&data, checkouts.flows().as_deref());
+    let flows = flows_for_tooling(&checkouts, &data);
     github
         .get_runner(&config, &data, flows.as_deref(), &source, &shown)
         .map_err(io)
@@ -356,48 +418,90 @@ fn save_mode<R: Runtime>(app: AppHandle<R>, mode: settings::Mode) -> Result<(), 
     settings::save_mode(&config_dir(&app)?, mode).map_err(io)
 }
 
+/// The app's own copy of the flows repository when it has been cloned.
+pub(crate) fn own_copy<R: Runtime>(app: &AppHandle<R>, github: &github::GitHub) -> Option<PathBuf> {
+    let (_, data) = github_dirs(app, github).ok()?;
+    let copy = github::copy::Copy::new(github::copy_dir(&data), github::url());
+    copy.exists().then_some(copy.dir)
+}
+
 /// The source's contract files (schemas and catalog) by their fixed names, from its product
-/// checkout. Reads only.
+/// checkout, or from the rules fetched for the app's own copy ONLY when no developer folder is
+/// configured. Reads only.
 #[tauri::command(async)]
-fn read_contract(
+fn read_contract<R: Runtime>(
+    app: AppHandle<R>,
     checkouts: State<Checkouts>,
+    github: State<'_, Arc<github::GitHub>>,
     source: String,
 ) -> Result<Vec<flows::ContractFile>, HostError> {
-    flows::read_contract(&source, &checkouts.product_checkout(&source)?)
+    read_contract_for(&checkouts, &source, || {
+        let (_, data) = github_dirs(&app, &github).ok()?;
+        github.rules(&data, &source)
+    })
+}
+
+fn read_contract_for(
+    checkouts: &Checkouts,
+    source: &str,
+    github_rules: impl FnOnce() -> Option<Vec<flows::ContractFile>>,
+) -> Result<Vec<flows::ContractFile>, HostError> {
+    match checkouts.product_checkout(source) {
+        Ok(root) => flows::read_contract(source, &root),
+        Err(e) if e.kind == ErrorKind::NotACheckout && !checkouts.has_developer_folders() => {
+            if let Some(files) = github_rules() {
+                return Ok(files);
+            }
+            Err(e)
+        }
+        Err(e) => Err(e),
+    }
 }
 
 // Those that ask git run off the main thread: it may have to wait for it.
 
 /// The source's flows, where they are, and which versions are published.
 #[tauri::command(async)]
-fn list_flows(checkouts: State<Checkouts>, source: String) -> Result<place::Listing, HostError> {
-    checkouts.place(&source)?.list()
+fn list_flows<R: Runtime>(
+    app: AppHandle<R>,
+    checkouts: State<Checkouts>,
+    github: State<'_, Arc<github::GitHub>>,
+    source: String,
+) -> Result<place::Listing, HostError> {
+    let copy = own_copy(&app, &github);
+    checkouts.place_with(&source, copy.as_deref())?.list()
 }
 
 /// Where a flow version is, or would be: in `folder` of `flows.json`, when the flow is new.
 #[tauri::command(async)]
-fn flow_path(
+fn flow_path<R: Runtime>(
+    app: AppHandle<R>,
     checkouts: State<Checkouts>,
+    github: State<'_, Arc<github::GitHub>>,
     source: String,
     id: String,
     version: String,
     folder: Option<String>,
 ) -> Result<FlowVersionFile, HostError> {
+    let copy = own_copy(&app, &github);
     checkouts
-        .place(&source)?
+        .place_with(&source, copy.as_deref())?
         .path(&id, &version, folder.as_deref())
 }
 
 /// A flow version's text; refused when it is not `file` now, the one a listing named.
 #[tauri::command(async)]
-fn read_flow(
+fn read_flow<R: Runtime>(
+    app: AppHandle<R>,
     checkouts: State<Checkouts>,
+    github: State<'_, Arc<github::GitHub>>,
     source: String,
     id: String,
     version: String,
     file: Option<String>,
 ) -> Result<String, HostError> {
-    let place = checkouts.place(&source)?;
+    let copy = own_copy(&app, &github);
+    let place = checkouts.place_with(&source, copy.as_deref())?;
     if let Some(file) = file {
         let opened = Opened {
             checkout: text(&place.root),
@@ -412,15 +516,18 @@ fn read_flow(
 
 /// A published version's text, at the commit a listing named.
 #[tauri::command(async)]
-fn read_published(
+fn read_published<R: Runtime>(
+    app: AppHandle<R>,
     checkouts: State<Checkouts>,
+    github: State<'_, Arc<github::GitHub>>,
     source: String,
     id: String,
     version: String,
     revision: String,
 ) -> Result<String, HostError> {
+    let copy = own_copy(&app, &github);
     checkouts
-        .place(&source)?
+        .place_with(&source, copy.as_deref())?
         .read_published(&id, &version, &revision)
 }
 
@@ -428,8 +535,10 @@ fn read_published(
 /// that is another file now, and when the version is published.
 #[tauri::command(async)]
 #[allow(clippy::too_many_arguments)]
-fn write_flow(
+fn write_flow<R: Runtime>(
+    app: AppHandle<R>,
     checkouts: State<Checkouts>,
+    github: State<'_, Arc<github::GitHub>>,
     source: String,
     opened: Opened,
     id: String,
@@ -440,7 +549,8 @@ fn write_flow(
     seen: Option<place::Seen>,
     base: Option<String>,
 ) -> Result<FlowVersionFile, HostError> {
-    let place = checkouts.bound(&source, &opened, folder.as_deref())?;
+    let copy = own_copy(&app, &github);
+    let place = checkouts.bound_with(&source, &opened, folder.as_deref(), copy.as_deref())?;
     let (folder, seen, base) = (folder.as_deref(), seen.as_ref(), base.as_deref());
     place.write_over(&id, &version, &text, mode, folder, seen, base)
 }
@@ -569,6 +679,8 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             github_status,
             github_sign_in_with_gh,
             github_start_sign_in,
+            github_cancel_sign_in,
+            github_open_verification,
             github_sign_out,
             github_check,
             github_update,
@@ -633,7 +745,7 @@ pub fn run() {
         app.state::<runner::Runner>().watch(dir.join("runs"));
         let publisher = app.state::<publish::Publisher>();
         publisher.watch(dir);
-        publisher.follow(publish::commands::follow());
+        publisher.follow(publish::commands::follow(app.handle().clone()));
     }
     // The Node Lite's runner runs on, where an installer put it in the resources. A build for
     // development has none there, and uses the computer's.
@@ -642,15 +754,16 @@ pub fn run() {
         app.state::<runner::Runner>().node_at(node);
     }
     // Lite's runner is the release the flows the editor works from name, as GitHub's tooling
-    // keeps it: a flows checkout chosen, else the app's own copy.
+    // keeps it: a developer flows checkout if chosen, or the app's own copy ONLY when no developer
+    // folder is configured.
     let handle = app.handle().clone();
     app.state::<runner::Runner>()
         .releases_from(Arc::new(move |source: &str, ask: github::Ask| {
             let github = handle.state::<Arc<github::GitHub>>();
-            let chosen = handle.state::<Checkouts>().flows();
+            let checkouts = handle.state::<Checkouts>();
             match github_dirs(&handle, &github) {
                 Ok((config, data)) => {
-                    let flows = github::flows_of(&data, chosen.as_deref());
+                    let flows = flows_for_tooling(&checkouts, &data);
                     github.launch(&config, &data, flows.as_deref(), source, ask)
                 }
                 Err(e) => github::Launch::Failed {
@@ -962,10 +1075,128 @@ mod ipc_tests {
             assert!(!e.to_string().contains("not allowed"), "{cmd}: {e}");
         }
         assert_eq!(invoke(&w, "github_sign_out", json!({})), Ok(Value::Null));
+        assert_eq!(
+            invoke(&w, "github_cancel_sign_in", json!({})),
+            Ok(Value::Null)
+        );
+        let bad = invoke(
+            &w,
+            "github_open_verification",
+            json!({ "url": "https://example.invalid/login/device" }),
+        )
+        .unwrap_err();
+        assert_eq!(bad["kind"], "invalid", "{bad}");
         assert_eq!(invoke(&w, "github_tools", json!({})), Ok(json!([])));
         // Nothing is being downloaded.
         let none = invoke(&w, "github_runner_progress", json!({ "source": "lite" }));
         assert_eq!(none, Ok(Value::Null));
+    }
+
+    #[test]
+    fn own_copy_is_used_only_when_no_developer_folder_is_chosen() {
+        let dir = std::env::temp_dir().join(format!("flow-editor-own-copy-{}", std::process::id()));
+        let copy = dir.join("copy");
+        let dev = dir.join("dev");
+        let dev_desktop = dir.join("dev-desktop");
+        let layout = json!({ "layout_version": 1, "sources": { "local": { "path": "local" } } });
+        for root in [&copy, &dev] {
+            std::fs::create_dir_all(root.join("local")).unwrap();
+            std::fs::write(root.join("flows.json"), layout.to_string()).unwrap();
+        }
+        std::fs::create_dir_all(dev_desktop.join("crates/tamma-workflows/flows")).unwrap();
+
+        // No developer folders: uses GitHub own copy and fetched rules.
+        let checkouts = Checkouts::default();
+        assert!(!checkouts.has_developer_folders());
+        let p = checkouts.place_with("desktop", Some(&copy)).unwrap();
+        assert_eq!(p.root, std::fs::canonicalize(&copy).unwrap());
+        let fetched_rules = vec![flows::ContractFile::Missing {
+            name: "flow-catalog.v1.json".into(),
+        }];
+        assert!(read_contract_for(&checkouts, "desktop", || Some(fetched_rules.clone())).is_ok());
+
+        // Case 1: Desktop-only developer folder + populated GitHub copy -> MUST read Desktop's
+        // legacy folder, NEVER fall back to GitHub copy for flows or publishing.
+        let desktop_only = Checkouts::default();
+        desktop_only.0.lock().unwrap().products.insert(
+            "desktop".into(),
+            flows::open_checkout("desktop", &dev_desktop).unwrap(),
+        );
+        assert!(desktop_only.has_developer_folders());
+        let p = desktop_only.place_with("desktop", Some(&copy)).unwrap();
+        assert_eq!(p.root, std::fs::canonicalize(&dev_desktop).unwrap());
+        let copy_str = text(&std::fs::canonicalize(&copy).unwrap());
+        assert_eq!(
+            desktop_only
+                .for_publishing_with(&copy_str, Some(&copy))
+                .unwrap_err()
+                .kind,
+            ErrorKind::NotACheckout
+        );
+
+        // Case 2: Flows-only developer folder + populated GitHub copy -> MUST NOT silently apply
+        // GitHub copy's fetched rules.
+        let flows_only = Checkouts::default();
+        flows_only.0.lock().unwrap().flows = Some(dev.clone());
+        assert!(flows_only.has_developer_folders());
+        let p = flows_only.place_with("desktop", Some(&copy)).unwrap();
+        assert_eq!(p.root, std::fs::canonicalize(&dev).unwrap());
+        assert_eq!(
+            read_contract_for(&flows_only, "desktop", || Some(fetched_rules))
+                .unwrap_err()
+                .kind,
+            ErrorKind::NotACheckout
+        );
+
+        // Case 3: Lite-only developer folder + populated GitHub copy -> MUST NOT fall back to the
+        // GitHub copy's flows.json or fetched runner.
+        let data = dir.join("app-data");
+        let gh_copy = github::copy_dir(&data);
+        std::fs::create_dir_all(&gh_copy).unwrap();
+        std::fs::write(
+            gh_copy.join("flows.json"),
+            json!({
+                "layout_version": 1,
+                "sources": {
+                    "lite": {
+                        "path": "lite",
+                        "tooling": {
+                            "repository": "Tam-ma/tamma-lite",
+                            "released": "0123456789abcdef0123456789abcdef01234567"
+                        }
+                    }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let dev_lite = dir.join("dev-lite");
+        std::fs::create_dir_all(dev_lite.join("crates/tamma-brain-core/packs")).unwrap();
+        let lite_only = Checkouts::default();
+        lite_only.0.lock().unwrap().products.insert(
+            "lite".into(),
+            flows::open_checkout("lite", &dev_lite).unwrap(),
+        );
+        assert!(lite_only.has_developer_folders());
+        assert_eq!(flows_for_tooling(&lite_only, &data), None);
+        let gh = github::GitHub::for_tests();
+        let config = dir.join("config");
+        assert!(matches!(
+            gh.launch(
+                &config,
+                &data,
+                flows_for_tooling(&lite_only, &data).as_deref(),
+                "lite",
+                github::Ask::Named
+            ),
+            github::Launch::NoFlows
+        ));
+        // With no developer folders, the GitHub copy IS used for runner resolution.
+        assert_eq!(flows_for_tooling(&checkouts, &data), Some(gh_copy));
+        // With a developer flows folder, that flows folder IS used.
+        assert_eq!(flows_for_tooling(&flows_only, &data), Some(dev));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
