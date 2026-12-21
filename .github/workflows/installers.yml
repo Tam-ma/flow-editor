@@ -264,14 +264,29 @@ jobs:
           using System.Runtime.InteropServices;
           using System.Text;
           public static class ReinstallWin {
+            public const uint WM_SETTEXT = 0x000C;
+            public const uint WM_GETTEXT = 0x000D;
+            public const uint WM_GETTEXTLENGTH = 0x000E;
+            public const uint SMTO_ABORTIFHUNG = 0x0002;
             public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
             [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
             [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr parent, EnumWindowsProc cb, IntPtr lParam);
             [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr h, StringBuilder sb, int max);
-            [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder sb, int max);
-            [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr wParam, string lParam);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessageTimeout(IntPtr h, uint msg, IntPtr wParam, IntPtr lParam, uint flags, uint timeout, out IntPtr result);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessageTimeout(IntPtr h, uint msg, IntPtr wParam, StringBuilder lParam, uint flags, uint timeout, out IntPtr result);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessageTimeout(IntPtr h, uint msg, IntPtr wParam, string lParam, uint flags, uint timeout, out IntPtr result);
             [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr h, int id);
             [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr h);
+            public static string ReadControlText(IntPtr h) {
+              IntPtr len;
+              if (SendMessageTimeout(h, WM_GETTEXTLENGTH, IntPtr.Zero, IntPtr.Zero, SMTO_ABORTIFHUNG, 2000, out len) == IntPtr.Zero) return "";
+              int n = len.ToInt32();
+              if (n <= 0) return "";
+              var sb = new StringBuilder(n + 1);
+              IntPtr copied;
+              if (SendMessageTimeout(h, WM_GETTEXT, new IntPtr(sb.Capacity), sb, SMTO_ABORTIFHUNG, 2000, out copied) == IntPtr.Zero) return "";
+              return sb.ToString();
+            }
           }
           '@
           $setup = @(Get-ChildItem $env:FILES)[0].FullName
@@ -296,15 +311,12 @@ jobs:
             Start-Sleep -Milliseconds 600
           }
           function Find-EditWithText([IntPtr] $Parent, [string] $Expected) {
-            $found = [IntPtr]::Zero
             $cb = [ReinstallWin+EnumWindowsProc]{
               param($h, $lp)
               $cls = New-Object System.Text.StringBuilder 64
               [ReinstallWin]::GetClassName($h, $cls, $cls.Capacity) | Out-Null
               if ($cls.ToString() -eq 'Edit') {
-                $txt = New-Object System.Text.StringBuilder 256
-                [ReinstallWin]::GetWindowText($h, $txt, $txt.Capacity) | Out-Null
-                if ($txt.ToString() -eq $Expected) {
+                if ([ReinstallWin]::ReadControlText($h) -eq $Expected) {
                   $script:matchedEdit = $h
                   return $false
                 }
@@ -343,7 +355,8 @@ jobs:
               Start-Sleep -Milliseconds 250
             }
             if ($edit -eq [IntPtr]::Zero) { throw "Start menu folder edit box with 'Flow tools' never appeared" }
-            [ReinstallWin]::SendMessage($edit, 0x000C, [IntPtr]::Zero, 'Moved tools') | Out-Null
+            $setRes = [IntPtr]::Zero
+            [ReinstallWin]::SendMessageTimeout($edit, [ReinstallWin]::WM_SETTEXT, [IntPtr]::Zero, 'Moved tools', [ReinstallWin]::SMTO_ABORTIFHUNG, 2000, [ref]$setRes) | Out-Null
             Next-WizardPage $w
             # Wait for the new shortcut to be written and the Next button (ID 1) to re-enable.
             $movedLnk = Join-Path $moved 'Tamma Flow Editor.lnk'
