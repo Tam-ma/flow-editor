@@ -60,7 +60,7 @@ describe("a checkout's schema that cannot be used", () => {
       expect.objectContaining({
         code: "schema",
         severity: "error",
-        message: expect.stringContaining("could not check this schema"),
+        message: expect.stringContaining("could not be checked, as the rules for it are wrong"),
       }),
     );
   });

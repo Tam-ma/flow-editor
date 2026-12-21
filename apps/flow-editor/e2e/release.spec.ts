@@ -1,6 +1,13 @@
 import { expect, test } from "@playwright/test";
 import { openFlow } from "./flows.ts";
-import { NEXT, openSettings, releaseBusy, releaseSays, restarts } from "./release.ts";
+import {
+  NEXT,
+  openSettings,
+  releaseBusy,
+  releaseSays,
+  restarts,
+  settingsDialog,
+} from "./release.ts";
 
 test("a version found when the editor opens is downloaded, and installs on a restart", async ({
   page,
@@ -73,7 +80,7 @@ test("Settings › About checks when asked, and says what it found", async ({ pa
   await expect(about).toContainText("Version 0.2.0 is ready.");
   await expect(about).toContainText(NEXT.notes);
   await page.keyboard.press("Escape");
-  await expect(page.getByTestId("settings")).toBeHidden();
+  await expect(settingsDialog(page)).toBeHidden();
 });
 
 test("the note on the system's warning shows the first time, and again from Settings", async ({

@@ -132,9 +132,7 @@ describe("packs in a flows checkout", () => {
     });
     const r = cli([...LITE, "--flows", lite], root);
     expect(r.code).toBe(1);
-    expect(r.out).toMatch(
-      /1\.2\.0\.json:\d+:\d+: error \[path-mismatch\] path: .*sample-pack\/1\.1\.0/,
-    );
+    expect(r.out).toMatch(/1\.2\.0\.json:\d+:\d+: error \[path-mismatch\] .*sample-pack\/1\.1\.0/);
     expect(r.out).toContain("sample-pack/.hidden: error [path-mismatch] not a <version>.json file");
     expect(r.out).toContain("stray.json: error [path-mismatch] a pack belongs in");
     const report = JSON.parse(cli([...LITE, "--flows", lite, "--json"], root).out);

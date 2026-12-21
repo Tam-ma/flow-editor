@@ -42,16 +42,20 @@ describe("checkBound", () => {
     const many = checkBound(f, ["a", "b", "c"], at, "spawn");
     expect(many?.code).toBe("loosened-floor");
     expect(many?.message).toContain("3 items");
-    expect(many?.message).toContain("at most 2");
-    expect(checkBound(f, [], at, "spawn")?.message).toContain("at least 1");
+    expect(many?.message).toContain("The most the app allows is 2.");
+    expect(checkBound(f, [], at, "spawn")?.message).toContain("The least the app allows is 1.");
     expect(checkBound(f, "a", at, "spawn")?.message).toContain("must be a list");
   });
 
   it("counts the characters of text, and its bytes where the bound is in bytes", () => {
     const f: Floor = { param: "template", minChars: 1, maxChars: 3 };
     expect(checkBound(f, "abc", at, "template")).toBeNull();
-    expect(checkBound(f, "", at, "template")?.message).toContain("at least 1 character");
-    expect(checkBound(f, "abcd", at, "template")?.message).toContain("at most 3 characters");
+    expect(checkBound(f, "", at, "template")?.message).toContain(
+      "The least the app allows is 1 character.",
+    );
+    expect(checkBound(f, "abcd", at, "template")?.message).toContain(
+      "The most the app allows is 3 characters.",
+    );
     // Characters as people count them, not UTF-16 units.
     expect(checkBound(f, "a😀c", at, "template")).toBeNull();
     const bytes: Floor = { param: "label", minBytes: 1, maxBytes: 4 };

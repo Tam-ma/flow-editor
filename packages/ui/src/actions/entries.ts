@@ -16,6 +16,7 @@ import {
   kindOf,
 } from "@flow-editor/source-brain";
 import type { LiteActionCatalog } from "@flow-editor/source-lite";
+import { nameWords } from "../components/controls.tsx";
 import { effectWords, floorWords, inputWords, levelNumber, levelWords } from "./words.ts";
 
 /** How a flow can use an action: as a step, inside a step, or not at all. */
@@ -23,6 +24,8 @@ export type Use = "step" | "inside" | "none";
 
 export interface InputFact {
   name: string;
+  /** Its name in words, where the source gives one. */
+  label?: string;
   /** What it takes, in words. */
   takes: string;
   /** Undefined when the source does not say which inputs it needs. */
@@ -108,6 +111,7 @@ function inputsOf(
       name,
       takes: inputWords(field),
       required: required.includes(name),
+      ...(typeof field.title === "string" && field.title.trim() ? { label: field.title } : {}),
       ...(typeof field.description === "string" ? { description: field.description } : {}),
       ...(limit ? { limit } : {}),
     };
@@ -129,7 +133,9 @@ const limitsOf = (floors: readonly Floor[], own: (f: Floor) => boolean) =>
     .map((f) => ({ name: f.param, text: floorWords(f) }));
 
 const notes = (floors: readonly Floor[]): [string, string][] =>
-  floors.flatMap((f) => (f.note ? [[`Note on ${f.param}`, f.note] as [string, string]] : []));
+  floors.flatMap((f) =>
+    f.note ? [[`Note on ${nameWords(f.param)}`, f.note] as [string, string]] : [],
+  );
 
 function desktopEntry(a: CatalogAction, catalog: ActionCatalog): ActionEntry {
   const inputs = inputsOf(a.inputs, (name) => {
@@ -164,7 +170,9 @@ function desktopEntry(a: CatalogAction, catalog: ActionCatalog): ActionEntry {
       ...(a.matrix_action ? [["Approval as for", a.matrix_action] as [string, string]] : []),
       ...(a.level !== undefined ? [["Approval", levelNumber(a.level)] as [string, string]] : []),
       ...(a.group ? [["Group", a.group.id] as [string, string]] : []),
-      ...(since !== undefined ? [["Since engine", String(since)] as [string, string]] : []),
+      ...(since !== undefined
+        ? [["First engine that has it", String(since)] as [string, string]]
+        : []),
       ...notes(a.floors),
     ],
     raw: a,
@@ -224,7 +232,11 @@ function liteEntries(catalog: LiteActionCatalog): ActionEntry[] {
         ["approval level", false],
         ["whether it changes things", false],
       ]),
-      details: [["Id", k.id], ["Lowest client protocol", String(k.min_protocol)], ...notes(floors)],
+      details: [
+        ["Id", k.id],
+        ["Oldest Lite it works with", `protocol ${k.min_protocol}`],
+        ...notes(floors),
+      ],
       raw: k,
     };
   });
@@ -306,9 +318,9 @@ function brainEntry(a: BrainActivityEntry, catalog: BrainActionCatalog): ActionE
       ["what its outcomes mean", !a.outcomes.length],
     ]),
     details: [
-      ["Type", a.type],
-      ["Version", String(a.version)],
-      ["Since engine", String(a.since_engine)],
+      ["Id", a.type],
+      ["Version of the activity", String(a.version)],
+      ["First engine that has it", String(a.since_engine)],
       ...notes(floors),
     ],
     raw: a,

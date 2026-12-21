@@ -4,7 +4,7 @@ export const WORDS = {
   raw: "No field can show this value, so it is here as text. It stays as it is until you change it.",
   badJson: "This is not JSON yet, so it is not written.",
   badJsonText: "The text is not JSON.",
-  jsonText: "The catalog does not say what this JSON holds, so it is edited as text.",
+  jsonText: "Nothing says what this JSON holds, so it is edited as text.",
   sameName: (name: string) => `"${name}" is there already.`,
   tooFew: (n: number, noun: string) =>
     n === 1 ? `It needs at least one ${noun}.` : `It needs at least ${n} ${noun}s.`,
@@ -20,7 +20,7 @@ export const WORDS = {
       : "This is not a whole number, so it is not written.",
   tooLarge: "This is too large, so it is not written.",
   longerThan: (limit: string, time: string) =>
-    `This may not be longer than the ${limit} (${time}), which holds for every part of a run.`,
+    `The most it can be is the ${limit}, ${time}, which holds for every part of a run.`,
   notExact: "This is too large to be written exactly, so it is not written.",
   stillIs: (time: string) =>
     `It is still ${time}, which this unit cannot show exactly: type a time to change it.`,

@@ -1,3 +1,4 @@
+import { outcomeWords } from "./field-words.ts";
 import { joinPointer } from "./locate.ts";
 import {
   type ActionCatalog,
@@ -29,7 +30,7 @@ const TRIGGER = "trigger:";
 /** Why no step can run an action that is not among the catalog's `actions`. */
 export function whyNotCallable(catalog: ActionCatalog, id: string): string {
   const other = catalog.notCallable?.find((a) => a.id === id);
-  if (!other) return "is not in the action catalog";
+  if (!other) return "is not in the list of actions";
   return `a flow cannot call: ${other.not_callable_reason || "no flow step does this yet"}`;
 }
 
@@ -268,7 +269,7 @@ export function checkGraph(
             issues.push({
               code: "unknown-outcome",
               severity: "error",
-              message: `step ${n.id} routes outcome ${o}, which ${action.id} never produces (it produces ${action.outcomes.join(", ")})`,
+              message: `step ${n.id} routes outcome ${outcomeWords(o)}, which ${action.id} never gives (it gives ${action.outcomes.map(outcomeWords).join(", ")})`,
               ...at(n),
             });
           }
@@ -314,7 +315,7 @@ export function checkGraph(
     issues.push({
       code: "unbounded-cycle",
       severity: "error",
-      message: `steps ${comp.join(" → ")} can repeat with no bound: put the repeat inside a loop step`,
+      message: `steps ${comp.join(" → ")} can repeat without a limit: put them inside a loop step`,
       ...at(first),
     });
   }
@@ -374,7 +375,7 @@ function checkCall(
       {
         code: "unsatisfied-range",
         severity: "error",
-        message: `step ${n.id} pins "${n.calleeRange}", which is not a version range`,
+        message: `step ${n.id} asks for version "${n.calleeRange}", which is not a range of versions, such as ^1.2`,
         ...at(n, { pointer: joinPointer(n.pointer, "range") }),
       },
     ];
@@ -398,7 +399,7 @@ function checkCall(
         {
           code: "unsatisfied-range",
           severity: "error",
-          message: `step ${n.id} pins ${n.callee}@${range}, but its versions are ${versions.join(", ")}`,
+          message: `step ${n.id} asks for ${n.callee} ${range}, but its versions are ${versions.join(", ")}`,
           ...at(n, { pointer: joinPointer(n.pointer, "range") }),
         },
       ];

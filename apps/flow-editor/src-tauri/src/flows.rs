@@ -108,7 +108,7 @@ pub enum ErrorKind {
     PublishedUnknown,
     /// The flow's folder is not as the page read it: its versions have to be counted again.
     FolderChanged,
-    /// The path leads outside the checkout, or through a link (a symlink or junction).
+    /// The path leads outside the folder, or through a link (a symlink or junction).
     Outside,
     /// A run is still going.
     Busy,
@@ -177,7 +177,7 @@ pub fn open_checkout(source: &str, folder: &Path) -> Result<PathBuf, HostError> 
         return Err(HostError::new(
             ErrorKind::NotACheckout,
             format!(
-                "{} is not a checkout: it has no {} folder",
+                "{} is not the right folder: it has no {} folder",
                 root.display(),
                 marker.join("/")
             ),
@@ -195,7 +195,7 @@ fn inside(root: &Path, path: &Path) -> Result<PathBuf, HostError> {
     } else {
         Err(HostError::new(
             ErrorKind::Outside,
-            format!("{} leads outside the checkout", path.display()),
+            format!("{} leads outside the folder", path.display()),
         ))
     }
 }
@@ -211,7 +211,7 @@ pub fn no_link(root: &Path, path: &Path) -> Result<PathBuf, HostError> {
     Err(HostError::new(
         ErrorKind::Outside,
         format!(
-            "{} is a link, or is named {} in the checkout",
+            "{} is a link, or is named {} in the folder",
             path.display(),
             real.display()
         ),
@@ -1247,7 +1247,7 @@ mod tests {
         let ContractFile::Unreadable { message, .. } = &files[2] else {
             panic!("{files:?}");
         };
-        assert!(message.contains("outside the checkout"), "{message}");
+        assert!(message.contains("outside the folder"), "{message}");
         // A link to nothing is there, and broken.
         assert!(matches!(&files[0], ContractFile::Unreadable { .. }));
 

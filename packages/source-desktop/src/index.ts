@@ -7,15 +7,19 @@ import {
   checkSchema,
   checkVersion,
   compareVersions,
+  contractIssue,
   END,
   type FlowEdge,
   type FlowGraph,
   type FlowNode,
   type FlowParam,
+  fieldTitle,
   type Issue,
+  inFieldWords,
   joinPointer,
   type NodeKind,
   nextVersion,
+  type OwnCopy,
   parseJson,
   parseVersion,
   type SourceAdapter,
@@ -317,7 +321,7 @@ function checkPath(doc: DesktopDoc, file: string | undefined): Issue[] {
     issues.push({
       code: "path-mismatch",
       severity: "error",
-      message: `the file is in folder ${at.id}, but the definition's id is ${shown(doc.id)}: Desktop refuses it`,
+      message: `the file is in folder ${at.id}, but the flow's id is ${shown(doc.id)}: Desktop refuses it`,
       pointer: "/id",
     });
   }
@@ -325,7 +329,7 @@ function checkPath(doc: DesktopDoc, file: string | undefined): Issue[] {
     issues.push({
       code: "path-mismatch",
       severity: "error",
-      message: `the file is named ${at.name}, but the definition's version is ${shown(doc.version)}: a definition is saved as <version>.json, or Desktop refuses it`,
+      message: `the file is named ${at.name}, but the flow's version is ${shown(doc.version)}: the file must have the name of its version, or Desktop refuses it`,
       pointer: "/version",
     });
   }
@@ -351,7 +355,9 @@ function validateSource(
     });
   } else {
     // What is wrong with the id is said in plain words already.
-    const found = checkSchema(schema, doc).filter((i) => !wrongId.length || i.pointer !== "/id");
+    const found = checkSchema(schema, doc)
+      .filter((i) => !wrongId.length || i.pointer !== "/id")
+      .map(inFieldWords);
     issues.push(...found, ...numberIssues(doc, schema, ctx.catalog));
   }
   issues.push(...fieldIssues(doc, offers), ...engineIssues(doc, ctx.catalog));
@@ -363,12 +369,14 @@ function validateSource(
       if (!s || !needsFormat2(s)) return;
       const what =
         s.kind === "action"
-          ? V2_FIELDS.filter((f) => f in s).join(", ")
+          ? `the fields ${V2_FIELDS.filter((f) => f in s)
+              .map(fieldTitle)
+              .join(", ")}`
           : `a ${str(s.kind) ?? "non-action"} step`;
       issues.push({
         code: "format",
         severity: "error",
-        message: `step ${stageId(s, i)} uses a format-2 feature (${what}): ${format2 ? 'set "format": 2, which needs Desktop #962' : NO_FORMAT_2}`,
+        message: `step ${stageId(s, i)} uses ${what}, which only a flow in format 2 can: ${format2 ? "set Format to 2, which needs Desktop #962" : NO_FORMAT_2}`,
         pointer: `/stages/${i}`,
         nodeId: stageId(s, i),
       });
@@ -416,14 +424,7 @@ export function desktopAdapterFor(
   errors: readonly ContractError[] = [],
   offers: Offers = ALL_OFFERED,
 ): SourceAdapter<DesktopDoc> {
-  const broken = errors.map(
-    (e): Issue => ({
-      code: "contract",
-      severity: "error",
-      message: `the checkout's ${e.file} cannot be used, so this is checked against the editor's own copy: ${e.message}`,
-      pointer: "",
-    }),
-  );
+  const broken = errors.map((e) => contractIssue(e.file, "Desktop", e.message));
   const adapter: SourceAdapter<DesktopDoc> = {
     source: "desktop",
     displayName: "Desktop",
@@ -439,7 +440,7 @@ export function desktopAdapterFor(
             {
               code: "parse",
               severity: "error",
-              message: "a flow definition is a JSON object",
+              message: "a flow is a JSON object: it starts with { and ends with }",
               pointer: "",
             },
           ],
@@ -456,7 +457,7 @@ export function desktopAdapterFor(
     validateSource: (doc, ctx) => [...broken, ...validateSource(doc, { schemas, offers }, ctx)],
     checkVersion(doc, shipped, ctx) {
       const [now, was] = [asVersioned(doc), asVersioned(shipped)];
-      return checkVersion(now, was, ctx.catalog, moreBumpFindings(was, now));
+      return checkVersion(now, was, ctx.catalog, moreBumpFindings(was, now), ctx.measuredFrom);
     },
     checkDrafts: (doc, shipped, ctx) => draftIssues(doc, shipped, ctx),
     canonical,
@@ -541,8 +542,8 @@ export const desktopAdapter = desktopAdapterFor(desktopSchemas);
 export interface DesktopContract {
   adapter: SourceAdapter<DesktopDoc>;
   catalog: ActionCatalog;
-  /** Which bundled copies stand in for files the checkout does not have. */
-  stubNote?: string;
+  /** The files the folder does not have, for which the editor's own copies are used. */
+  ownCopies: OwnCopy[];
   /** The files it has that cannot be used. */
   errors: ContractError[];
 }

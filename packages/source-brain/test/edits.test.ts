@@ -472,7 +472,7 @@ describe("the flow itself", () => {
       '"type": "Sample.SummaryActivity"',
     );
     expect(needs(summary)).toMatchObject([
-      { minimum: ">=2", met: false, why: "it uses Sample.SummaryActivity" },
+      { minimum: ">=2", met: false, why: "it uses the Summary activity" },
     ]);
     expect(needs(summary.replace('"engine": ">=1"', '"engine": ">=1.1"'))).toMatchObject([
       { declared: ">=1.1", met: true },

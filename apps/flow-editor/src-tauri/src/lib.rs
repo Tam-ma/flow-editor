@@ -36,6 +36,9 @@ struct Roots {
     flows: Option<PathBuf>,
     /// Each source's product checkout, canonical, as `flows::open_checkout` returned it.
     products: HashMap<String, PathBuf>,
+    /// The product checkouts kept in the settings that cannot be opened now, and why: never
+    /// taken for ones that were not chosen.
+    lost: HashMap<String, String>,
 }
 
 /// The checkouts in use.
@@ -47,12 +50,21 @@ impl Checkouts {
     /// flows (but for `legacy`).
     fn product_checkout(&self, source: &str) -> Result<PathBuf, HostError> {
         let roots = self.0.lock().unwrap();
+        if let Some(why) = roots.lost.get(source) {
+            return Err(HostError::new(ErrorKind::Missing, why.clone()));
+        }
         roots.products.get(source).cloned().ok_or_else(|| {
             HostError::new(
                 ErrorKind::NotACheckout,
-                format!("choose a {source} checkout first"),
+                format!("choose the {} folder first", display_name(source)),
             )
         })
+    }
+
+    /// The flows checkout chosen, if one is: its flows.json names each source's runner before the
+    /// app's own copy does.
+    fn flows(&self) -> Option<PathBuf> {
+        self.0.lock().unwrap().flows.clone()
     }
 
     /// Where the source's flows are now.
@@ -113,12 +125,23 @@ fn adopt(checkouts: &Checkouts, settings: &mut serde_json::Value) {
         .get_mut("checkouts")
         .and_then(|c| c.as_object_mut());
     for (source, folder) in kept.into_iter().flatten() {
-        let root = folder
-            .as_str()
-            .and_then(|f| flows::open_checkout(source, Path::new(f)).ok());
-        if let Some(root) = root {
-            *folder = serde_json::Value::String(text(&root));
-            roots.products.insert(source.clone(), root);
+        let Some(path) = folder.as_str().filter(|f| !f.is_empty()).map(PathBuf::from) else {
+            continue;
+        };
+        match flows::open_checkout(source, &path) {
+            Ok(root) => {
+                *folder = serde_json::Value::String(text(&root));
+                roots.products.insert(source.clone(), root);
+            }
+            Err(e) => {
+                let why = format!(
+                    "The {} folder {} cannot be opened: {}",
+                    display_name(source),
+                    text(&path),
+                    e.message
+                );
+                roots.lost.insert(source.clone(), why);
+            }
         }
     }
     *checkouts.0.lock().unwrap() = roots;
@@ -238,13 +261,22 @@ fn github_check_tools<R: Runtime>(
 fn github_get_runner<R: Runtime>(
     app: AppHandle<R>,
     github: State<'_, Arc<github::GitHub>>,
+    checkouts: State<'_, Checkouts>,
     source: String,
     shown: github::Shown,
 ) -> Result<Vec<github::tools::Fetched>, HostError> {
     let (config, data) = github_dirs(&app, &github)?;
+    // The flows the editor works from, as for the status and the launch.
+    let flows = github::flows_of(&data, checkouts.flows().as_deref());
     github
-        .get_runner(&config, &data, &source, &shown)
+        .get_runner(&config, &data, flows.as_deref(), &source, &shown)
         .map_err(io)
+}
+
+/// How many bytes of `source`'s runner have come, while it is being downloaded; null otherwise.
+#[tauri::command]
+fn github_runner_progress(github: State<'_, Arc<github::GitHub>>, source: String) -> Option<u64> {
+    github.runner_progress(&source)
 }
 
 /// The page is drawn and its settings are loaded. Writes the file `FLOW_EDITOR_READY_FILE` names,
@@ -304,6 +336,7 @@ fn set_checkout<R: Runtime>(
     if what == FLOWS {
         roots.flows = Some(root);
     } else {
+        roots.lost.remove(&what);
         roots.products.insert(what, root);
     }
     Ok(s)
@@ -419,7 +452,7 @@ async fn pick_folder<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>, Ho
     let picked = app
         .dialog()
         .file()
-        .set_title("Choose a checkout")
+        .set_title("Choose a folder")
         .blocking_pick_folder();
     picked
         .map(|p| {
@@ -542,6 +575,7 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             github_tools,
             github_check_tools,
             github_get_runner,
+            github_runner_progress,
             runner::runner_status,
             runner::pick_project,
             runner::pick_recording,
@@ -554,6 +588,10 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             runner::run_read,
             runner::run_order,
             runner::run_stop,
+            runner::tools::tools_start,
+            runner::tools::tools_read,
+            runner::tools::tools_stop,
+            runner::tools::tools_epoch,
             publish::commands::publish_info,
             publish::commands::publish_start,
             publish::commands::publish_unfinished,
@@ -597,15 +635,30 @@ pub fn run() {
         publisher.watch(dir);
         publisher.follow(publish::commands::follow());
     }
-    // Lite's runner, where an installer put it: beside the editor's program, and its Worker in the
-    // resources. A build for development has none there.
-    let programs = std::env::current_exe()
-        .ok()
-        .and_then(|p| Some(p.parent()?.to_owned()));
-    if let (Some(programs), Ok(resources)) = (programs, app.path().resource_dir()) {
-        let resources = resources.join("lite-runner");
-        app.state::<runner::Runner>().bundle_at(programs, resources);
+    // The Node Lite's runner runs on, where an installer put it in the resources. A build for
+    // development has none there, and uses the computer's.
+    if let Ok(resources) = app.path().resource_dir() {
+        let node = resources.join("lite-runner").join("node");
+        app.state::<runner::Runner>().node_at(node);
     }
+    // Lite's runner is the release the flows the editor works from name, as GitHub's tooling
+    // keeps it: a flows checkout chosen, else the app's own copy.
+    let handle = app.handle().clone();
+    app.state::<runner::Runner>()
+        .releases_from(Arc::new(move |source: &str, ask: github::Ask| {
+            let github = handle.state::<Arc<github::GitHub>>();
+            let chosen = handle.state::<Checkouts>().flows();
+            match github_dirs(&handle, &github) {
+                Ok((config, data)) => {
+                    let flows = github::flows_of(&data, chosen.as_deref());
+                    github.launch(&config, &data, flows.as_deref(), source, ask)
+                }
+                Err(e) => github::Launch::Failed {
+                    why: e.message,
+                    detail: None,
+                },
+            }
+        }));
     app.run(|app, event| {
         if let RunEvent::Exit = event {
             app.state::<runner::Runner>().stop();
@@ -614,6 +667,14 @@ pub fn run() {
                 .stop(std::time::Duration::from_secs(30));
         }
     });
+}
+
+/// A source's name as the window shows it.
+fn display_name(source: &str) -> String {
+    let mut c = source.chars();
+    c.next()
+        .map(|f| f.to_uppercase().chain(c).collect())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -718,10 +779,33 @@ mod ipc_tests {
             ("run_read", json!({ "run": 1 }), "missing"),
             ("run_order", order, "missing"),
             ("pick_runner", json!({ "source": "brain" }), "invalid"),
+            // Lite's runner is the release the flows name: no other program is asked for.
+            ("pick_runner", json!({ "source": "lite" }), "invalid"),
+            // Only Lite's runner has tools to get before its first run.
+            (
+                "tools_start",
+                json!({ "source": "desktop", "since": 0 }),
+                "invalid",
+            ),
+            ("tools_epoch", json!({ "source": "desktop" }), "invalid"),
+            ("tools_read", json!({ "source": "desktop" }), "invalid"),
+            ("tools_stop", json!({ "source": "desktop" }), "invalid"),
         ] {
             let e = invoke(&w, cmd, body).unwrap_err();
             assert_eq!(e["kind"], kind, "{cmd}: {e}");
         }
+        // Nothing is being got, so there is nothing to stop.
+        let stopped = invoke(&w, "tools_stop", json!({ "source": "lite" }));
+        assert_eq!(stopped, Ok(Value::Null));
+        // A start carries the count of stops the page began under. One from before a stop, as Tauri
+        // may run a queued start after a stop that came later, starts nothing and looks for nothing.
+        let count = invoke(&w, "tools_epoch", json!({ "source": "lite" }));
+        assert_eq!(count, Ok(json!(1)));
+        let late = invoke(&w, "tools_start", json!({ "source": "lite", "since": 0 }));
+        assert_eq!(late, Ok(Value::Null));
+        // One from after it goes on, and finds no runner here.
+        let now = json!({ "source": "lite", "since": 1 });
+        assert!(invoke(&w, "tools_start", now).is_err());
         assert_eq!(invoke(&w, "run_stop", json!({ "run": 1 })), Ok(Value::Null));
         // None of these gets as far as a program.
         let info = invoke(&w, "publish_info", json!({})).unwrap();
@@ -834,7 +918,12 @@ mod ipc_tests {
         assert_eq!(s["checkouts"]["lite"], "/nowhere");
         // The checkout from before there was a flows checkout is Desktop's product checkout now.
         assert!(checkouts.product_checkout("desktop").is_ok());
-        assert!(checkouts.product_checkout("lite").is_err());
+        // One kept that cannot be opened is not taken for one never chosen.
+        let e = checkouts.product_checkout("lite").unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Missing);
+        assert!(e.message.contains("/nowhere"), "{e}");
+        let e = checkouts.product_checkout("brain").unwrap_err();
+        assert_eq!(e.kind, ErrorKind::NotACheckout);
 
         // A flows checkout that is gone stays the one chosen, and says what is wrong.
         let mut s = json!({ "flows": dir.join("gone"), "checkouts": { "desktop": dir } });
@@ -874,6 +963,9 @@ mod ipc_tests {
         }
         assert_eq!(invoke(&w, "github_sign_out", json!({})), Ok(Value::Null));
         assert_eq!(invoke(&w, "github_tools", json!({})), Ok(json!([])));
+        // Nothing is being downloaded.
+        let none = invoke(&w, "github_runner_progress", json!({ "source": "lite" }));
+        assert_eq!(none, Ok(Value::Null));
     }
 
     #[test]

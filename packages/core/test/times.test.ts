@@ -207,6 +207,12 @@ describe("a time control", () => {
     expect(startOf(limit)).toBe(60_000);
     expect(startOf({ type: "time", unit: "s" })).toBe(0);
   });
+
+  it("does not insert commas into scientific notation in timeText", () => {
+    expect(timeText(1e-7, "ms")).toBe("1e-7 ms");
+    expect(timeText(1e21, "ms")).toBe("1e+21 ms");
+    expect(timeText(-1e-7, "s")).toBe("-1e-7 seconds");
+  });
 });
 
 describe("the words for a type", () => {

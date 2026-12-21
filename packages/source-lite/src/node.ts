@@ -92,7 +92,7 @@ export function readLiteContract(checkout: string): LiteContract {
   if (!build) {
     problems.push({
       file: "Cargo.toml",
-      message: `the gateway version of this checkout (the version of ${GATEWAY_CRATE}) cannot be read, so the gateway a playbook needs cannot be checked`,
+      message: `the gateway version of this Lite folder (the version of ${GATEWAY_CRATE}) cannot be read, so the gateway a playbook needs cannot be checked`,
     });
   }
   return {

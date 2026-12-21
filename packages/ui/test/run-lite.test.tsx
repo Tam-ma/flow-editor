@@ -2,10 +2,10 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { RunnerStatus } from "@flow-editor/runner";
+import type { RunnerStatus, ToolsProgress } from "@flow-editor/runner";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { liteReady } from "../src/run/memoryRunner.ts";
+import { liteOlder, liteReady } from "../src/run/memoryRunner.ts";
 import { click, fillJsdom, lite, openPart, seeded } from "./flows-app.tsx";
 
 beforeAll(fillJsdom);
@@ -17,9 +17,14 @@ const recorded = (name: string) =>
   readFileSync(join(here, `../../runner/fixtures/lite/${name}.jsonl`), "utf8");
 
 /** The Run panel with a playbook of the made-up pack open. */
-async function open(status: RunnerStatus, play = { text: "", code: 0 }) {
+async function open(
+  status: RunnerStatus,
+  play = { text: "", code: 0 },
+  tools?: readonly ToolsProgress[],
+  release: { downloads?: number[]; holdGet?: boolean; getFails?: string } = {},
+) {
   const host = seeded();
-  host.runner.lite = { status, play };
+  host.runner.lite = { status, play, ...(tools ? { tools: [...tools] } : {}), ...release };
   await lite(host);
   await openPart("paper-plane");
   click("side-run");
@@ -51,38 +56,34 @@ async function asSandbox() {
 }
 
 describe("running a Lite flow", () => {
-  it("says all that its runner lacks, with the commands that build it", async () => {
-    await open({
+  it("says plainly that the flows name no runner yet, runs nothing, and offers no other", async () => {
+    const host = await open({
       state: "missing",
-      why: "Lite's runner cannot start yet:",
-      needs: [
-        {
-          what: "The Lite Worker is not built.",
-          dir: "/co/tamma-brain",
-          commands: ["cargo install worker-build", "(cd worker && worker-build --release)"],
-        },
-        { what: "Node 22.12 or newer was not found." },
-      ],
+      why: "These flows don't name a Lite runner yet.",
+      from: "release",
+      needs: [],
     });
     const note = await screen.findByTestId("no-runner");
-    expect(note.textContent).toContain("Lite's runner cannot start yet");
-    expect(screen.getAllByTestId("runner-need")).toHaveLength(2);
-    expect(screen.getAllByTestId("runner-need")[0]?.textContent).toContain("/co/tamma-brain");
-    expect(note.querySelector("pre")?.textContent).toBe(
-      "cargo install worker-build\n(cd worker && worker-build --release)",
-    );
-    expect(screen.getByTestId("pick-runner")).toBeTruthy();
-    expect(text("look-again")).toBe("Look again");
-    // Nothing is run in its place.
+    expect(note.textContent).toContain("These flows don't name a Lite runner yet.");
+    expect(note.querySelector("details")).toBeNull();
+    expect(note.querySelector("pre")).toBeNull();
+    // Nothing is run in its place, and no program is asked for.
+    expect(screen.queryByTestId("pick-runner")).toBeNull();
     expect(screen.queryByTestId("run")).toBeNull();
     expect(screen.queryByTestId("simulated")).toBeNull();
+    expect(text("look-again")).toBe("Try again");
+    // Once they name one, it is got.
+    if (!host.runner.lite) throw new Error("it is");
+    host.runner.lite.status = liteReady();
+    click("look-again");
+    expect((await screen.findByTestId("run-program")).textContent).toBe("From its release");
   });
 
-  it("says only that this version's runner isn't available when it is the editor's own, and tries again", async () => {
+  it("says only that this version's runner isn't available when part of the editor is missing, and tries again", async () => {
     const host = await open({
       state: "missing",
       why: "This version's runner isn't available.",
-      from: "editor",
+      from: "release",
       needs: [
         {
           what: "Part of the editor is missing. Install the editor again.",
@@ -110,7 +111,27 @@ describe("running a Lite flow", () => {
     if (!host.runner.lite) throw new Error("it is");
     host.runner.lite.status = liteReady();
     click("look-again");
-    expect((await screen.findByTestId("run-program")).textContent).toBe("Came with the editor");
+    expect((await screen.findByTestId("run-program")).textContent).toBe("From its release");
+  });
+
+  it("says plainly that a release has no runner for this computer, with why under Details", async () => {
+    await open({
+      state: "missing",
+      why: "This version's runner isn't available.",
+      details: "Not available for this version on Windows.",
+      from: "release",
+      needs: [],
+    });
+    const note = await screen.findByTestId("no-runner");
+    const details = note.querySelector("details");
+    expect(details?.open).toBe(false);
+    expect(details?.textContent).toContain("Not available for this version on Windows.");
+    const shown = note.cloneNode(true) as HTMLElement;
+    shown.querySelector("details")?.remove();
+    expect(shown.textContent).toContain("This version's runner isn't available.");
+    expect(shown.textContent).not.toContain("Windows");
+    expect(text("look-again")).toBe("Try again");
+    expect(screen.queryByTestId("pick-runner")).toBeNull();
   });
 
   it("is unavailable on another system, with the reason, and the flow can still be edited", async () => {
@@ -140,35 +161,17 @@ describe("running a Lite flow", () => {
     );
   });
 
-  it("names the runner that came with the editor, and another can still be chosen", async () => {
+  it("names the runner of the release the flows name, and no other can be chosen", async () => {
     await open(liteReady());
     const program = await screen.findByTestId("run-program");
-    expect(program.textContent).toBe("Came with the editor");
-    expect(program.title.split("\n").slice(0, 2)).toEqual([
-      "/Applications/Tamma Flow Editor.app/Contents/MacOS/tamma-brain-flows",
-      "engine 3",
-    ]);
+    expect(program.textContent).toBe("From its release");
+    const [path, version] = program.title.split("\n");
+    expect(path).toMatch(
+      /\/tooling\/lite\/runner\/db3f458cf528c262adcd00e78d3bef94f92423a8\.1\/.*\/tamma-brain-flows$/,
+    );
+    expect(version).toBe("db3f458, engine 3");
     expect(screen.queryByTestId("forget-runner")).toBeNull();
-    expect(text("pick-runner")).toBe("Change…");
-  });
-
-  it("names a program chosen in its place by its path, and can let go of it", async () => {
-    const ready = liteReady();
-    if (ready.state !== "ready" || !ready.program) throw new Error("it is");
-    const path = "/Users/owner/code/tamma-brain/target/release/tamma-brain-flows";
-    await open({ ...ready, program: { ...ready.program, path, from: "picked" } });
-    expect((await screen.findByTestId("run-program")).textContent).toBe(path);
-    expect(screen.getByTestId("forget-runner").title).toBe("Stop using the program you chose");
-  });
-
-  it("goes back to the editor's own when a chosen program is no runner", async () => {
-    const picked = "/Users/owner/bin/old";
-    const why = `${picked} cannot run flows.`;
-    await open({ state: "missing", why, picked, instead: "editor" });
-    expect((await screen.findByTestId("forget-runner")).textContent).toBe("Use the editor's own");
-    cleanup();
-    await open({ state: "missing", why, picked, instead: "checkout" });
-    expect((await screen.findByTestId("forget-runner")).textContent).toBe("Use the checkout's");
+    expect(screen.queryByTestId("pick-runner")).toBeNull();
   });
 
   it("runs the playbook, pauses, steps and aborts, as its runner wrote it", async () => {
@@ -320,15 +323,255 @@ describe("running a Lite flow", () => {
   it("a runner that is gone by the time of the run is said to be, and nothing is made up", async () => {
     const host = await open(liteReady());
     await screen.findByTestId("run");
-    const needs = [{ what: "The Lite Worker is not built.", commands: ["worker-build --release"] }];
-    const gone = { state: "missing", why: "Lite's runner cannot start yet:", needs } as const;
+    const needs = [{ what: "Part of the editor is missing. Install the editor again." }];
+    const gone = {
+      state: "missing",
+      why: "This version's runner isn't available.",
+      from: "release",
+      needs,
+    } as const;
     host.runner.lite = { status: gone, play: null };
     click("run");
-    await waitFor(() => expect(text("run-error")).toContain("The Lite Worker is not built."));
-    // What it lacks now is listed, with the commands, as before any run.
-    await waitFor(() => expect(text("no-runner")).toContain("worker-build --release"));
+    await waitFor(() => expect(text("run-error")).toContain("Part of the editor is missing."));
+    // What it lacks now is listed, as before any run.
+    await waitFor(() => expect(text("no-runner")).toContain("Install the editor again."));
     expect(screen.queryByTestId("run")).toBeNull();
     expect(screen.queryByTestId("simulated")).toBeNull();
     expect(screen.queryByTestId("run-item")).toBeNull();
+  });
+});
+
+describe("getting the runner of the version the flows name", () => {
+  const get = {
+    // flow-runner-db3f458, which brings its own wrangler: its archive for Apple silicon.
+    repository: "Tam-ma/tamma-brain",
+    commit: "db3f458cf528c262adcd00e78d3bef94f92423a8",
+    asset: 8,
+    size: 73_968_833,
+  };
+  const toGet: RunnerStatus = {
+    state: "missing",
+    why: "This version's runner is downloaded once, then kept on this computer.",
+    from: "release",
+    needs: [],
+    get,
+  };
+
+  it("is downloaded as soon as the Run tab opens, saying its size and how far, and then it runs", async () => {
+    const host = await open(toGet, { text: recorded("dry-run"), code: 0 }, undefined, {
+      downloads: [0, 30_000_000, 30_000_000, 73_968_833],
+    });
+    // Nothing to ask: it starts by itself, for what the status offered, and nothing else.
+    const getting = await screen.findByTestId("runner-getting");
+    expect(getting.textContent).toContain("Getting this version's runner, once, 74 MB");
+    expect(screen.queryByTestId("get-runner")).toBeNull();
+    expect(screen.queryByTestId("get-again")).toBeNull();
+    expect(host.runner.got).toEqual([{ source: "lite", get }]);
+    const bar = await screen.findByRole("progressbar");
+    expect(bar.getAttribute("max")).toBe(String(73_968_833));
+    await waitFor(() => expect(bar.getAttribute("value")).toBe(String(30_000_000)), {
+      timeout: 3000,
+    });
+    expect(getting.textContent).toContain("41%");
+    expect(screen.queryByTestId("run")).toBeNull();
+    expect((await screen.findByTestId("run-program")).textContent).toBe("From its release");
+    expect(screen.queryByTestId("runner-getting")).toBeNull();
+    expect(host.runner.got).toHaveLength(1);
+    click("run");
+    await waitFor(() => expect(status()).toBe("Finished"), { timeout: 3000 });
+  });
+
+  it("shows the size its release gives, whatever it is", async () => {
+    await open({ ...toGet, get: { ...get, size: 4_321_000 } }, undefined, undefined, {
+      downloads: [0],
+      holdGet: true,
+    });
+    expect((await screen.findByTestId("runner-getting")).textContent).toContain(
+      "Getting this version's runner, once, 4.3 MB",
+    );
+  });
+
+  it("says plainly when it could not be downloaded, tries no more by itself, and tries again when asked", async () => {
+    const host = await open(toGet, { text: recorded("dry-run"), code: 0 }, undefined, {
+      getFails: "could not be downloaded: Permission denied (os error 13)",
+    });
+    const note = await screen.findByTestId("no-runner");
+    await waitFor(() =>
+      expect(note.textContent).toContain("This version's runner could not be downloaded."),
+    );
+    // What the computer said, only under Details.
+    const details = note.querySelector("details");
+    expect(details?.open).toBe(false);
+    expect(details?.textContent).toContain("Permission denied (os error 13)");
+    const shown = note.cloneNode(true) as HTMLElement;
+    shown.querySelector("details")?.remove();
+    expect(shown.textContent).not.toContain("os error");
+    expect(text("get-again")).toBe("Try again");
+    expect(screen.queryByTestId("runner-getting")).toBeNull();
+    expect(screen.queryByTestId("run")).toBeNull();
+    // Looking again finds the same release to get, and does not download it again by itself.
+    click("side-inspector");
+    click("side-run");
+    await screen.findByTestId("get-again");
+    expect(host.runner.got).toHaveLength(1);
+    // Meanwhile the flows name another archive: trying again asks for what there is now.
+    if (!host.runner.lite) throw new Error("it is");
+    const now = { ...get, asset: 9, size: 70_000_000 };
+    host.runner.lite.getFails = undefined;
+    host.runner.lite.status = { ...toGet, get: now };
+    click("get-again");
+    expect((await screen.findByTestId("run-program")).textContent).toBe("From its release");
+    expect(host.runner.got).toEqual([
+      { source: "lite", get },
+      { source: "lite", get: now },
+    ]);
+  });
+
+  it("needs the internet once: says so, and when tried again downloads it by itself", async () => {
+    const host = await open({
+      state: "missing",
+      why: "Lite test runs need the internet once to get this version's runner.",
+      from: "release",
+      needs: [],
+    });
+    const note = await screen.findByTestId("no-runner");
+    expect(note.textContent).toContain(
+      "Lite test runs need the internet once to get this version's runner.",
+    );
+    expect(note.querySelector("details")).toBeNull();
+    expect(screen.queryByTestId("runner-getting")).toBeNull();
+    expect(screen.queryByTestId("pick-runner")).toBeNull();
+    expect(text("look-again")).toBe("Try again");
+    if (!host.runner.lite) throw new Error("it is");
+    host.runner.lite.status = toGet;
+    click("look-again");
+    expect((await screen.findByTestId("run-program")).textContent).toBe("From its release");
+    expect(host.runner.got).toEqual([{ source: "lite", get }]);
+  });
+});
+
+describe("the tools that an older release of Lite's runner gets on its first run", () => {
+  // flow-runner-8caf437, before releases brought their own wrangler.
+  const first = (): RunnerStatus => ({ ...liteOlder(), tools: { bytes: 80_000_000 } });
+  const MB = 1_000_000;
+
+  it("are got before the first run, saying how much and how far, and then it runs", async () => {
+    const host = await open(first(), { text: recorded("dry-run"), code: 0 }, [
+      { state: "getting", done: 0, total: 400 * MB },
+      { state: "getting", done: 160 * MB, total: 400 * MB },
+      { state: "getting", done: 160 * MB, total: 400 * MB },
+      { state: "ready" },
+    ]);
+    await screen.findByTestId("run");
+    const [path, version] = screen.getByTestId("run-program").title.split("\n");
+    expect(path).toContain("/8caf437077de09f30c3c34797c61b91f8dc4be0b.1/");
+    expect(version).toBe("8caf437, engine 3");
+    click("run");
+    const tools = await screen.findByTestId("lite-tools");
+    expect(tools.textContent).toContain("Getting Lite's runner tools (once, about 80 MB)");
+    const bar = await screen.findByRole("progressbar");
+    await waitFor(() => expect(bar.getAttribute("value")).toBe(String(160 * MB)), {
+      timeout: 3000,
+    });
+    expect(bar.getAttribute("max")).toBe(String(400 * MB));
+    // About: what is there is measured against what it was said to be.
+    expect(tools.textContent).toContain("about 40%");
+    // Then the run, as asked for, with nothing more to get.
+    await waitFor(() => expect(status()).toBe("Finished"), { timeout: 3000 });
+    expect(screen.queryByTestId("lite-tools")).toBeNull();
+    expect(host.runner.toolsAsked).toBe(1);
+    expect(host.runner.requests).toHaveLength(1);
+    const now = await host.runner.runnerStatus("lite");
+    expect(now.state === "ready" && now.tools).toBeFalsy();
+  });
+
+  it("says plainly when they could not be got, with npm's words under Details, and tries again", async () => {
+    const npm =
+      "npm error code ENOTFOUND\nnpm error network request to https://registry.npmjs.org/wrangler failed";
+    const host = await open(first(), { text: recorded("dry-run"), code: 0 }, [
+      { state: "getting", done: 0, total: 400 * MB },
+      { state: "failed", details: npm },
+    ]);
+    await screen.findByTestId("run");
+    click("run");
+    const failed = await screen.findByTestId("lite-tools-failed", {}, { timeout: 3000 });
+    expect(failed.textContent).toContain("Lite's runner tools could not be downloaded.");
+    const details = failed.querySelector("details");
+    expect(details?.open).toBe(false);
+    expect(details?.querySelector("summary")?.textContent).toBe("Details");
+    expect(details?.textContent).toContain("ENOTFOUND");
+    const shown = failed.cloneNode(true) as HTMLElement;
+    shown.querySelector("details")?.remove();
+    expect(shown.textContent).not.toContain("npm error");
+    // Nothing ran.
+    expect(host.runner.requests).toHaveLength(0);
+    expect(screen.queryByTestId("run-status")).toBeNull();
+
+    host.runner.lite = {
+      ...(host.runner.lite as NonNullable<typeof host.runner.lite>),
+      tools: [{ state: "ready" }],
+    };
+    click("tools-again");
+    await waitFor(() => expect(status()).toBe("Finished"), { timeout: 3000 });
+    expect(host.runner.toolsAsked).toBe(2);
+    expect(screen.queryByTestId("lite-tools-failed")).toBeNull();
+  });
+
+  it("can be stopped while they are got, and then nothing runs", async () => {
+    const host = await open(first(), { text: recorded("dry-run"), code: 0 }, [
+      { state: "getting", done: 0, total: 400 * MB },
+    ]);
+    await screen.findByTestId("run");
+    click("run");
+    await screen.findByTestId("lite-tools");
+    expect(text("cancel-start")).toBe("Cancel");
+    click("cancel-start");
+    await waitFor(() => expect(screen.queryByTestId("lite-tools")).toBeNull());
+    expect(host.runner.toolsStopped).toBe(1);
+    expect(host.runner.requests).toHaveLength(0);
+    expect(screen.queryByTestId("run-status")).toBeNull();
+    expect(screen.queryByTestId("cancel-start")).toBeNull();
+  });
+
+  it("are stopped when another source is chosen while the Inspector shows, and then nothing runs", async () => {
+    const host = await open(first(), { text: recorded("dry-run"), code: 0 }, [
+      { state: "getting", done: 0, total: 400 * MB },
+    ]);
+    await screen.findByTestId("run");
+    click("run");
+    await screen.findByTestId("lite-tools");
+    click("side-inspector");
+    click("source-desktop");
+    await waitFor(() => expect(host.runner.toolsStopped).toBe(1));
+    // Had they gone on, they would be there now.
+    if (host.runner.lite) host.runner.lite.tools = [{ state: "ready" }];
+    await new Promise((r) => setTimeout(r, 200));
+    expect(host.runner.requests).toHaveLength(0);
+  });
+
+  it("never say they are all there before they are checked, nor more than all", async () => {
+    await open(first(), { text: recorded("dry-run"), code: 0 }, [
+      { state: "getting", done: 399.9 * MB, total: 400 * MB },
+      { state: "getting", done: 399.9 * MB, total: 400 * MB },
+      { state: "getting", done: 450 * MB, total: 400 * MB },
+    ]);
+    await screen.findByTestId("run");
+    click("run");
+    const tools = await screen.findByTestId("lite-tools");
+    const bar = await screen.findByRole("progressbar");
+    await waitFor(() => expect(tools.textContent).toContain("about 99%"), { timeout: 3000 });
+    expect(tools.textContent).not.toContain("100%");
+    // Past what was said: how far is not known, and not made up.
+    await waitFor(() => expect(bar.hasAttribute("value")).toBe(false), { timeout: 3000 });
+    expect(tools.textContent).not.toMatch(/\d%/);
+    expect(tools.textContent).toContain("Getting Lite's runner tools (once, about 80 MB)");
+  });
+
+  it("are not got again once they are there", async () => {
+    const host = await open(liteReady(), { text: recorded("dry-run"), code: 0 });
+    await screen.findByTestId("run");
+    click("run");
+    await waitFor(() => expect(status()).toBe("Finished"), { timeout: 3000 });
+    expect(host.runner.toolsAsked).toBe(0);
   });
 });

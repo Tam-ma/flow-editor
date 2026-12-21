@@ -1,6 +1,5 @@
 {
   "bundle": {
-    "externalBin": ["binaries/tamma-brain-flows"],
     "resources": { "lite-runner/": "lite-runner/" }
   }
 }

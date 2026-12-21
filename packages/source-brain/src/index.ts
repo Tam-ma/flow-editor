@@ -3,6 +3,7 @@ import {
   adoptSource,
   applyStyle,
   cloneTracked,
+  contractIssue,
   type Issue,
   type LocatedIssue,
   locate,
@@ -68,14 +69,7 @@ export function createBrainAdapter(
   errors: readonly { file: string; message: string }[] = [],
 ): SourceAdapter<BrainFlow> {
   // What was checked is not what Tamma checks, whatever else is found.
-  const broken = errors.map(
-    (e): Issue => ({
-      code: "contract",
-      severity: "error",
-      message: `the checkout's ${e.file} cannot be used: ${e.message}`,
-      pointer: "",
-    }),
-  );
+  const broken = errors.map((e) => contractIssue(e.file, "Brain", e.message));
   return {
     source: "brain",
     displayName: "Brain",
@@ -97,7 +91,8 @@ export function createBrainAdapter(
     validateSource: (doc, ctx) => [...broken, ...checkFlow(doc, ctx)],
     canonical: contentOf,
     readsVersion: (version) => parseBrainVersion(version) !== null,
-    checkVersion: (doc, shipped, ctx) => checkAgainst(doc, shipped, ctx.published),
+    checkVersion: (doc, shipped, ctx) =>
+      checkAgainst(doc, shipped, ctx.published, ctx.measuredFrom),
     requiredBump: (before, after) => brainBump(before, after),
     editor: brainEditor(catalog),
     versions: brainVersions,

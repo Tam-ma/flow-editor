@@ -11,6 +11,7 @@ import {
   seed,
   setNext,
 } from "./flows.ts";
+import { pickSetting } from "./settings.ts";
 import { onlyThere, openSheet, openTidy, versionsPage } from "./versions.ts";
 
 /**
@@ -27,8 +28,8 @@ const SMALLEST = { width: 1100, height: 680 };
 
 async function open(page: Page, id: string, engine = 1) {
   await page.goto("/");
-  // The format-2 sample needs the assumed engine 2.
-  await page.getByTestId("engine").selectOption(String(engine));
+  // The format-2 sample needs engine 2, which is not released yet.
+  await pickSetting(page, "engine", String(engine));
   await page.getByTestId(`flow-${id}`).click();
   await expect(page.getByTestId("flow-id")).toHaveText(id);
 }
@@ -82,7 +83,7 @@ for (const size of [...SIZES, SMALLEST]) {
     }) => {
       await seed(page, long);
       await openFlow(page, long.id);
-      await page.getByRole("button", { name: "Dismiss" }).click();
+      await page.getByRole("button", { name: "Put this message away" }).click();
       await page.getByTestId("node-step_04").hover();
       await expect(page.getByRole("tooltip")).toBeVisible();
       const { width, height } = size;
@@ -96,7 +97,7 @@ for (const size of [...SIZES, SMALLEST]) {
     test("a branch with 14 cases", async ({ page }) => {
       await seed(page, crowded);
       await openFlow(page, crowded.id);
-      await page.getByRole("button", { name: "Dismiss" }).click();
+      await page.getByRole("button", { name: "Put this message away" }).click();
       await shot(page, "crowded-branch", "layout-polish");
     });
   });
@@ -112,7 +113,7 @@ for (const size of SIZES) {
       await openFlow(page, "sample.review");
       await page.getByTestId("version-select").selectOption("1.2.0");
       await expect(page.getByTestId("flow-version")).toHaveText("v1.2.0");
-      await page.getByRole("button", { name: "Dismiss" }).click();
+      await page.getByRole("button", { name: "Put this message away" }).click();
       await openRunPanel(page);
     };
 
@@ -186,7 +187,7 @@ for (const size of SIZES) {
         };
         host.runner.status = {
           state: "missing",
-          why: "This Desktop checkout has no flow runner yet. Flows can be edited and checked, but not run.",
+          why: "This Desktop folder has no flow runner yet. Flows can be edited and checked, but not run.",
           issue: "Tam-ma/tamma-desktop#963",
         };
       });
@@ -293,7 +294,7 @@ for (const size of [...SIZES, SMALLEST]) {
     test("a run that is going, with all panels open and beside a comparison", async ({ page }) => {
       await seed(page, changedReview);
       await openFlow(page, "sample.review");
-      await page.getByRole("button", { name: "Dismiss" }).click();
+      await page.getByRole("button", { name: "Put this message away" }).click();
       await openRunPanel(page);
       await page.getByTestId("mode-sandbox").click();
       await page.getByTestId("run-steps").click();

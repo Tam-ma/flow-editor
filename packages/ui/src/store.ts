@@ -120,6 +120,8 @@ export class EditorStore<Doc = unknown> {
   private catalog: ActionCatalog;
   private knownFlows: ReadonlyMap<string, readonly string[]> | undefined;
   private shipped: string | undefined;
+  /** What {@link shipped} is: the published version, or only the one before. */
+  private from: "published" | "previous" = "published";
   private published: readonly unknown[] = [];
   private unpublished: readonly unknown[] = [];
   private shippedRead: { text: string; doc: Doc | null } | null = null;
@@ -221,6 +223,7 @@ export class EditorStore<Doc = unknown> {
       catalog: this.catalog,
       ...(this.knownFlows ? { knownFlows: this.knownFlows } : {}),
       ...(this.shipped !== undefined ? { shipped: this.shipped } : {}),
+      ...(this.from === "previous" ? { measuredFrom: this.from } : {}),
       ...(this.published.length ? { published: this.published } : {}),
       ...(this.unpublished.length ? { unpublished: this.unpublished } : {}),
       ...(this.engine !== undefined ? { engine: this.engine } : {}),
@@ -564,17 +567,20 @@ export class EditorStore<Doc = unknown> {
     text: string | undefined,
     published: readonly unknown[] = [],
     unpublished: readonly unknown[] = [],
+    from: "published" | "previous" = "published",
   ): void {
     const same = (a: readonly unknown[], b: readonly unknown[]) =>
       a.length === b.length && a.every((d, i) => d === b[i]);
     if (
       text === this.shipped &&
+      from === this.from &&
       same(published, this.published) &&
       same(unpublished, this.unpublished)
     ) {
       return;
     }
     this.shipped = text;
+    this.from = from;
     this.published = published;
     this.unpublished = unpublished;
     this.rederive();

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { FlowGraph, LocatedIssue } from "@flow-editor/core";
+import { type FlowGraph, ISSUE_WORDS, type LocatedIssue, RULE_WORDS } from "@flow-editor/core";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { IssuesPanel } from "../src/components/IssuesPanel.tsx";
@@ -39,21 +39,48 @@ const issues: LocatedIssue[] = [
 afterEach(cleanup);
 
 describe("the issues panel", () => {
-  it("lists every issue with its code, step and place", () => {
+  it("lists every problem in plain words, with its step and place", () => {
     render(<IssuesPanel issues={issues} graph={graph} stale={false} onPick={() => {}} />);
-    const rows = screen.getAllByRole("button", { name: /issue/i });
+    expect(screen.getByRole("region", { name: "Problems" })).toBeTruthy();
+    const rows = screen.getAllByRole("button", { name: /problem/i });
     expect(rows).toHaveLength(3);
-    expect(rows[0]?.textContent).toMatch(/loosened-floor/);
+    expect(rows[0]?.textContent).toContain(ISSUE_WORDS["loosened-floor"]);
+    expect(rows[0]?.getAttribute("aria-label")).toContain(ISSUE_WORDS["loosened-floor"]);
     expect(rows[0]?.textContent).toMatch(/scan/);
     expect(rows[0]?.textContent).toMatch(/21:22/);
     expect(rows[1]?.textContent).toMatch(/scan/);
     expect(screen.getByTestId("issue-counts").textContent).toMatch(/2 errors.*1 warning/);
   });
 
+  it("shows the codes only under Details", () => {
+    const rule: LocatedIssue = {
+      ...issues[1]!,
+      code: "version-bump",
+      rule: "needless-bump",
+      detail: "the checker said: same text as 1.0.0",
+    };
+    render(
+      <IssuesPanel issues={[...issues, rule]} graph={graph} stale={false} onPick={() => {}} />,
+    );
+    const list = screen.getByTestId("issues");
+    for (const code of ["loosened-floor", "schema", "engine-too-low", "needless-bump"]) {
+      expect(list.textContent).not.toContain(code);
+    }
+    expect(list.textContent).toContain(RULE_WORDS["needless-bump"]);
+    expect(list.textContent).not.toContain("the checker said");
+    const details = screen.getByRole("button", { name: "Details" });
+    expect(details.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(details);
+    expect(details.getAttribute("aria-pressed")).toBe("true");
+    expect(list.textContent).toContain("loosened-floor");
+    expect(list.textContent).toContain("needless-bump");
+    expect(list.textContent).toContain("the checker said: same text as 1.0.0");
+  });
+
   it("picks an issue when clicked", () => {
     const onPick = vi.fn();
     render(<IssuesPanel issues={issues} graph={graph} stale={false} onPick={onPick} />);
-    fireEvent.click(screen.getAllByRole("button", { name: /issue/i })[1] as HTMLElement);
+    fireEvent.click(screen.getAllByRole("button", { name: /problem/i })[1] as HTMLElement);
     expect(onPick).toHaveBeenCalledWith(issues[1]);
   });
 
@@ -72,7 +99,7 @@ describe("the issues panel", () => {
         onPick={() => {}}
       />,
     );
-    const rows = screen.getAllByRole("button", { name: /issue/i });
+    const rows = screen.getAllByRole("button", { name: /problem/i });
     expect(rows[0]?.textContent).toContain("tenth-play");
     expect(rows[0]?.getAttribute("aria-label")).toContain("in tenth-play");
     expect(rows[1]?.textContent).toContain("first-play");
@@ -81,7 +108,7 @@ describe("the issues panel", () => {
 
   it("says when there is nothing to fix", () => {
     render(<IssuesPanel issues={[]} graph={graph} stale={false} onPick={() => {}} />);
-    expect(screen.getByText(/no issues/i)).toBeTruthy();
+    expect(screen.getByText(/no problems/i)).toBeTruthy();
     expect(screen.getByTestId("issue-counts").textContent).toMatch(/0 errors/);
   });
 

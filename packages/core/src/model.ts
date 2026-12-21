@@ -261,46 +261,54 @@ export interface Issue {
   /** Where in the text, when no pointer applies (a parse error). */
   offset?: number;
   severity: Severity;
+  /** What is wrong, as a sentence for the person. */
   message: string;
+  /** The source's own name for the rule, when it has one; see `RULE_WORDS`. */
+  rule?: string;
+  /** What a tool or a check of the source said itself, where that is not for everyone. */
+  detail?: string;
   /** The step it is about. */
   nodeId?: string;
   /** JSON pointer into the source document. */
   pointer?: string;
 }
 
-export type IssueCode =
-  | "parse"
+export const ISSUE_CODES = [
+  "parse",
   /** What the review before a publish found. */
-  | "review"
-  | "schema"
-  | "duplicate-step"
-  | "unknown-action"
-  | "unknown-target"
-  | "unreachable"
-  | "dead-end"
-  | "no-entry"
-  | "missing-outcome"
-  | "unknown-outcome"
-  | "unbounded-loop"
-  | "unbounded-cycle"
-  | "invalid-loop"
-  | "unjoined-parallel"
-  | "loosened-floor"
-  | "bad-params"
-  | "role-not-allowed"
-  | "unknown-flow"
-  | "unknown-trigger"
-  | "requires-flows"
-  | "version-bump"
-  | "unknown-param"
-  | "unsatisfied-range"
-  | "engine-too-low"
-  | "unsupported-kind"
-  | "needs-newer-engine"
-  | "path-mismatch"
-  | "built-in-id"
-  | "contract"
-  | "format";
+  "review",
+  "schema",
+  "duplicate-step",
+  "unknown-action",
+  "unknown-target",
+  "unreachable",
+  "dead-end",
+  "no-entry",
+  "missing-outcome",
+  "unknown-outcome",
+  "unbounded-loop",
+  "unbounded-cycle",
+  "invalid-loop",
+  "unjoined-parallel",
+  "loosened-floor",
+  "bad-params",
+  "role-not-allowed",
+  "unknown-flow",
+  "unknown-trigger",
+  "requires-flows",
+  "version-bump",
+  "unknown-param",
+  "unsatisfied-range",
+  "engine-too-low",
+  "unsupported-kind",
+  "needs-newer-engine",
+  "path-mismatch",
+  "built-in-id",
+  "contract",
+  "format",
+] as const;
+
+export type IssueCode = (typeof ISSUE_CODES)[number];
 
 /**
  * A file of a source's contract (a definition schema, the action catalog) as the host found it
@@ -310,6 +318,26 @@ export type ContractFile =
   | { state: "present"; name: string; text: string }
   | { state: "missing"; name: string }
   | { state: "unreadable"; name: string; message: string };
+
+/**
+ * A file of a product's folder that the editor uses its own copy of, as the folder has none. The
+ * flows are then checked by that copy, which the product may not agree with.
+ */
+export interface OwnCopy {
+  /** The file's name in the product's folder. */
+  file: string;
+  /** What it holds, in plain words. */
+  what: string;
+  /** The format of flow it matters to; to every flow when left out. */
+  format?: number;
+  /**
+   * The folder does not have it. Without this or {@link unusable}, the folder's own file is passed
+   * over all the same, as the copies are used together.
+   */
+  missing?: true;
+  /** The folder has it, but it cannot be used. */
+  unusable?: true;
+}
 
 /** Everything a check may look at besides the document itself. */
 export interface ValidationContext {
@@ -321,6 +349,11 @@ export interface ValidationContext {
   pastEngine?: boolean;
   /** The shipped (main branch) text of the same flow, for the version rules. */
   shipped?: string;
+  /**
+   * What `shipped` is: the published version (when left out), or only the one before this, as
+   * nothing says what is published. The problems call it so.
+   */
+  measuredFrom?: "published" | "previous";
   /**
    * Every published version of the flow there is, when they are known, `shipped` among them: for
    * rules that look further back than the last one. Empty when there is none, so it is new.
