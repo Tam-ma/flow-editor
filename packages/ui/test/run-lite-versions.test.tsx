@@ -63,6 +63,13 @@ async function going() {
 }
 
 describe("a Lite run that is going", () => {
+  it("says in words where each step's outcome came from", async () => {
+    await going();
+    const run = textOf(screen.getByTestId("run"));
+    expect(run).toContain("· stand-in result");
+    expect(run).not.toMatch(/\bstub\b/);
+  });
+
   it("is named in the Versions view with its playbook and version, and stopped there", async () => {
     const host = await going();
     await versions();
