@@ -17,9 +17,10 @@ import { HostError } from "../host.ts";
 import { mismatch, playRun, type Recorded } from "./playedRun.ts";
 
 const APP = "/Applications/Tamma Flow Editor.app/Contents";
-/** Where the editor keeps the release the flows name, made up. */
+/** Where the editor keeps the release the flows name: flow-runner-db3f458, which brings its own
+ * wrangler, on a made-up computer. */
 const KEPT =
-  "/Users/owner/Library/Application Support/ma.tam.flow-editor/tooling/lite/runner/0123456789abcdef0123456789abcdef01234567.1/tamma-flow-runner-aarch64-apple-darwin";
+  "/Users/owner/Library/Application Support/ma.tam.flow-editor/tooling/lite/runner/db3f458cf528c262adcd00e78d3bef94f92423a8.1/tamma-flow-runner-aarch64-apple-darwin";
 
 /** Lite's runner as the installed app finds it, for a test that plays what it wrote: the release
  * the flows name, with the Node that came with the editor. */
@@ -29,7 +30,7 @@ export const liteReady = (): Extract<RunnerStatus, { state: "ready" }> => ({
   program: {
     path: `${KEPT}/tamma-brain-flows`,
     from: "release",
-    version: "0123456, engine 3",
+    version: "db3f458, engine 3",
     uses: [
       { name: "Worker", path: `${KEPT}/lite-worker` },
       { name: "Node", path: `${APP}/Resources/lite-runner/node` },

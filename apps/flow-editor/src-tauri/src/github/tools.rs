@@ -3906,7 +3906,11 @@ pub mod tests {
         eprintln!("{} is {} bytes", r.archive.name, r.archive.size);
         let began = std::time::Instant::now();
         let (program, sha) = run_fetch(&api, &root, "lite", &t, system, &starts).unwrap();
-        eprintln!("kept {} ({sha}) in {:?}", program.display(), began.elapsed());
+        eprintln!(
+            "kept {} ({sha}) in {:?}",
+            program.display(),
+            began.elapsed()
+        );
         assert_eq!(program.file_stem().unwrap(), LITE_PROGRAM);
         let released = crate::runner::lite::released(&program);
         assert!(released.wrangler, "it brings its own wrangler");

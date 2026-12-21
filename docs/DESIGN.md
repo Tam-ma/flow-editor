@@ -1082,7 +1082,8 @@ in `src-tauri/src/runner/lite.rs`, and differs from Desktop's in what it needs:
   every system and on each. The installers check each is in the installed app, of that processor,
   the pinned version, that its `npx` runs with that Node when nothing else is on the PATH, and that
   no runner is in it. The editor checks each before it uses its Node. CI's `lite runner` job runs
-  the real test below with a release that has an archive for every system, on macOS and Windows.
+  the real test below with `flow-runner-db3f458`, which brings its own wrangler, on macOS and
+  Windows.
 - **The Worker** of a picked program must be built in its checkout. Whether it fits its source and
   the program is the runner's own check: it refuses at the start, with the command, and the panel
   shows that.
