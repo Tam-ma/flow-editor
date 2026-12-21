@@ -192,8 +192,10 @@ describe("the inspector of a Brain flow", () => {
       textOf(screen.getByLabelText(name).closest(".field")!.querySelector(".field-hint > div"));
     expect(said("Max probes")).toBe("below 0 means the default");
     expect(said("Wait")).toBe("0 or less means no timeout");
-    // Nothing but its name in the file.
-    expect(said(STEPS)).toBe("maxSteps");
+    // Nothing more: its name in the file is only in a tooltip on its title.
+    expect(said(STEPS)).toBe("");
+    const label = screen.getByLabelText(STEPS).closest(".field")!.querySelector("label");
+    expect(label?.getAttribute("title")).toBe("maxSteps");
   });
 
   it("shows another kind of expression as it is", () => {

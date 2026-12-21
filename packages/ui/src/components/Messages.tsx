@@ -1,4 +1,4 @@
-import { listed, type Message, ordered } from "../messages.ts";
+import { briefOf, listed, type Message, ordered, problemsOf } from "../messages.ts";
 
 const ROLE = { error: "alert", warn: "status", ok: "status", info: "note" } as const;
 
@@ -31,8 +31,33 @@ function Doing(props: { message: Message }) {
   );
 }
 
-/** The most serious message, above the work; the others are in the problems list below. */
-export function MessageBar(props: { messages: readonly Message[]; onMore: () => void }) {
+/**
+ * The most serious message, above the work; the others are in the problems list below. With the
+ * problems list there (`panel`), every problem is in it: nothing above the work says it again while
+ * the list is seen, and one short line points to it while it is scrolled away.
+ */
+export function MessageBar(props: {
+  messages: readonly Message[];
+  onMore: () => void;
+  panel?: "seen" | "away" | undefined;
+}) {
+  const problems = props.panel ? problemsOf(props.messages) : [];
+  const [worst] = problems;
+  if (worst) {
+    if (props.panel === "seen") return null;
+    const more = problems.length - 1;
+    return (
+      <div className={`banner message brief ${worst.level}`} role="status" data-testid="brief">
+        <span className="message-text">
+          {briefOf(worst)}
+          {more ? ` · ${more} more in Problems` : ""}
+        </span>
+        <button type="button" className="link more" onClick={props.onMore}>
+          Show in Problems
+        </button>
+      </div>
+    );
+  }
   const [first] = ordered(props.messages);
   if (!first) return null;
   const rest = listed(props.messages);
@@ -53,12 +78,14 @@ export function MessageBar(props: { messages: readonly Message[]; onMore: () => 
   );
 }
 
-/** The problems after the first message, as rows of the problems list. */
-export function MessageRows(props: { messages: readonly Message[] }) {
-  return listed(props.messages).map((m) => (
+/** The problems after the first message, or every problem (`all`), as rows of the problems list. */
+export function MessageRows(props: { messages: readonly Message[]; all?: boolean }) {
+  return (props.all ? problemsOf(props.messages) : listed(props.messages)).map((m) => (
     <li key={m.key} className={`message-row ${m.level}`} data-testid={m.testId}>
       <span className={`sev ${m.level}`} aria-hidden />
-      <span className="message-text">{m.text}</span>
+      <span className="message-text" role={ROLE[m.level]}>
+        {m.text}
+      </span>
       <span className="message-do">
         <Doing message={m} />
       </span>

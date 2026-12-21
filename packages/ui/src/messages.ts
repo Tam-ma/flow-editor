@@ -1,3 +1,4 @@
+import type { IssueCode } from "@flow-editor/core";
 import type { ReactNode } from "react";
 
 // What the window has to say, one message at a time: the most serious above the work, and the
@@ -18,6 +19,10 @@ export interface Message {
   action?: { label: string; run: () => void; disabled?: boolean; testId?: string };
   /** It can be put away; without this, it goes when what it says no longer holds. */
   onClose?: () => void;
+  /** What it is about, in a few words, for the one line above the work that points to it. */
+  brief?: string;
+  /** The problems of the open flow it says already, which the list then leaves out. */
+  covers?: IssueCode;
 }
 
 /** The most serious first; of those alike, the one given first. */
@@ -34,6 +39,18 @@ export const ordered = (all: readonly Message[]): Message[] =>
  */
 export const isProblem = (m: Message): boolean =>
   m.level === "error" || m.level === "warn" || (m.level === "info" && m.action !== undefined);
+
+/** Every problem, the most serious first: the problems list has them all when it is there. */
+export const problemsOf = (all: readonly Message[]): Message[] => ordered(all).filter(isProblem);
+
+/** A message in a few words: its own, or the first sentence of what it says. */
+export function briefOf(m: Message): string {
+  if (m.brief) return m.brief;
+  const text = typeof m.text === "string" ? m.text : "";
+  const first = text.split(/(?<=[.:])\s/)[0]?.replace(/[.:]$/, "") ?? "";
+  if (first && first.length <= 80) return first;
+  return m.level === "error" ? "Something went wrong" : "Something needs you";
+}
 
 /**
  * The messages after the first for the problems list. A note that is no problem shows above the

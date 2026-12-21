@@ -434,6 +434,8 @@ export function App(props: {
   const [dialog, setDialog] = useState<ReactNode>(null);
   /** The settings are open: folders, engine and colours. */
   const [settingsOpen, setSettingsOpen] = useState(false);
+  /** The problems list of the open flow: whether the head of it, with the messages, is in view. */
+  const [problemsSeen, setProblemsSeen] = useState<"seen" | "away" | undefined>(undefined);
   /** The settings open at the developer's own folders. */
   const [atFolders, setAtFolders] = useState(false);
   const openSettings = useCallback((folders = false) => {
@@ -1679,6 +1681,7 @@ export function App(props: {
             key: "contract",
             level: "error" as const,
             testId: "folder-lost",
+            brief: `The ${source.displayName} folder cannot be opened`,
             text: `${contract.lost.replace(/\.$/, "")}. Until it can, flows are checked against the editor's own copies of its files, and ${source.displayName} may refuse what passes here.`,
             action: { label: "Open settings", run: () => openSettings(true) },
           },
@@ -1690,6 +1693,11 @@ export function App(props: {
             key: "contract",
             level: "error" as const,
             testId: "contract-error",
+            covers: "contract" as const,
+            brief:
+              contract.errors.length > 1
+                ? `${contract.errors.length} files of the ${source.displayName} folder cannot be used`
+                : `${notJsonWhere(contract.errors[0]?.message ?? "") ? "Can't read" : "Can't use"} ${contract.errors[0]?.file}`,
             text: (
               <>
                 {contract.errors.map((e) => (
@@ -1854,7 +1862,7 @@ export function App(props: {
           onPanel={togglePanel}
           noInspector={unseen}
         />
-        <MessageBar messages={said} onMore={toMore} />
+        <MessageBar messages={said} onMore={toMore} panel={browsing ? undefined : problemsSeen} />
         <div
           className={
             !inspecting ? "workspace no-inspector" : running ? "workspace run" : "workspace"
@@ -1883,6 +1891,7 @@ export function App(props: {
                     />
                   }
                   messages={said}
+                  onProblemsSeen={setProblemsSeen}
                   checkedFor={
                     engine === catalog.engine?.current
                       ? undefined
@@ -2131,6 +2140,8 @@ function Center(props: {
   checkedFor?: EngineChoice;
   /** The run that is going, for where the Run panel is not there. */
   going: ReactNode;
+  /** Whether the head of the problems list is in view, or there at all. */
+  onProblemsSeen: (seen: "seen" | "away" | undefined) => void;
 }) {
   const { store, tab, setTab } = props;
   const state = useEditorState(store);
@@ -2218,6 +2229,7 @@ function Center(props: {
             parts={props.parts}
             messages={props.messages}
             checkedFor={props.checkedFor}
+            onSeen={props.onProblemsSeen}
             onPick={(issue) => {
               const at = partOf(props.parts, issue);
               if (at >= 0) props.onPart(at);

@@ -80,7 +80,7 @@ describe("messages", () => {
     const issue = (code: "contract" | "schema") => ({
       code,
       severity: "error" as const,
-      message: code === "contract" ? "Can't read a.json, again" : "Owner is missing",
+      message: code === "contract" ? "Can't read a.json, said twice" : "Owner is missing",
       pointer: "",
       line: 1,
       column: 1,
@@ -95,7 +95,7 @@ describe("messages", () => {
       />,
     );
     const panel = screen.getByTestId("issues");
-    expect(panel.textContent).not.toContain("again");
+    expect(panel.textContent).not.toContain("said twice");
     expect(panel.textContent).toContain("Owner is missing");
     expect(within(panel).getByTestId("contract-error").textContent).toContain("Can't read a.json");
     expect(screen.getByTestId("issue-counts").textContent).toBe("2 errors · 0 warnings");
@@ -111,7 +111,9 @@ describe("messages", () => {
     const rules: Message = { ...(messages[2] as Message), brief: "Can't read a.json" };
     render(<MessageBar messages={[rules, messages[0] as Message]} onMore={onMore} panel="away" />);
     const bar = screen.getByTestId("brief");
-    expect(bar.textContent).toBe("Can't read a.json · 1 more in Problems");
+    expect(bar.querySelector(".message-text")?.textContent).toBe(
+      "Can't read a.json · 1 more in Problems",
+    );
     expect(within(bar).queryByRole("button", { name: "Read again" })).toBeNull();
     fireEvent.click(within(bar).getByRole("button", { name: "Show in Problems" }));
     expect(onMore).toHaveBeenCalled();
@@ -142,7 +144,8 @@ describe("messages", () => {
     );
     const panel = screen.getByTestId("issues");
     expect(panel.className).toBe("issues messages-only");
-    expect(screen.getByTestId("issue-counts").textContent).toBe("1 error · 3 warnings");
+    // The first is a row too: nothing above the work says it while the list is there.
+    expect(screen.getByTestId("issue-counts").textContent).toBe("2 errors · 3 warnings");
     expect(screen.queryByText("No problems: every check passes.")).toBeNull();
   });
 

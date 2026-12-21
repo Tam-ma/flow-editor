@@ -1,7 +1,7 @@
 import { type FlowGraph, issueNodeId, issueWords, type LocatedIssue } from "@flow-editor/core";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { type EngineChoice, engineLabel } from "../engines.ts";
-import { listed, type Message } from "../messages.ts";
+import { type Message, problemsOf } from "../messages.ts";
 import type { FilePart } from "../sources.ts";
 import { MessageRows, PROBLEMS } from "./Messages.tsx";
 
@@ -28,28 +28,54 @@ export function IssuesPanel(props: {
   stale: boolean;
   /** The flows the file holds, when it holds several: each issue says which one it is in. */
   parts?: readonly FilePart[];
-  /** What the window has to say: the first is above the work, the others head the list. */
+  /** What the window has to say: every problem of it heads the list. */
   messages?: readonly Message[];
   /** The engine the problems are found for, when it is not the one in use today. */
   checkedFor?: EngineChoice;
   onPick: (issue: LocatedIssue) => void;
   /** Out of reach, behind a panel that is open over it. */
   inert?: boolean;
+  /**
+   * Whether the head of the list, where the messages are, is in view: "away" once it is scrolled
+   * out of it, and nothing once the list is gone.
+   */
+  onSeen?: (seen: "seen" | "away" | undefined) => void;
 }) {
-  const rows = listed(props.messages ?? []);
+  const rows = problemsOf(props.messages ?? []);
   const said = rows.length > 0;
+  // What a message says already is not said again by a row of the flow's own.
+  const covered = new Set(rows.flatMap((m) => (m.covers ? [m.covers] : [])));
+  const issues = covered.size ? props.issues.filter((i) => !covered.has(i.code)) : props.issues;
+  const list = useRef<HTMLUListElement>(null);
+  const { onSeen } = props;
+  // Before it is painted, so nothing above the work shows for a moment what the list says.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the head of the list is watched anew when it changes
+  useLayoutEffect(() => {
+    if (!onSeen) return;
+    const head = list.current?.firstElementChild;
+    if (!head || typeof IntersectionObserver === "undefined") {
+      onSeen("seen");
+      return () => onSeen(undefined);
+    }
+    const seen = new IntersectionObserver(([e]) => onSeen(e?.isIntersecting ? "seen" : "away"));
+    seen.observe(head);
+    return () => {
+      seen.disconnect();
+      onSeen(undefined);
+    };
+  }, [onSeen, said, rows[0]?.key]);
   /** The codes are shown: what a tool, or a person asking about it, calls each problem. */
   const [details, setDetails] = useState(false);
   // Every row counts, the messages' too.
   const errors =
-    props.issues.filter((i) => i.severity === "error").length +
+    issues.filter((i) => i.severity === "error").length +
     rows.filter((m) => m.level === "error").length;
   const warnings =
-    props.issues.filter((i) => i.severity === "warning").length +
+    issues.filter((i) => i.severity === "warning").length +
     rows.filter((m) => m.level === "warn").length;
   return (
     <section
-      className={props.issues.length ? "issues" : said ? "issues messages-only" : "issues none"}
+      className={issues.length ? "issues" : said ? "issues messages-only" : "issues none"}
       aria-label="Problems"
       data-testid="issues"
       id={PROBLEMS}
@@ -71,7 +97,7 @@ export function IssuesPanel(props: {
             The JSON does not parse: the graph shows the last version that parsed.
           </span>
         ) : null}
-        {props.issues.length ? (
+        {issues.length ? (
           <button
             type="button"
             className="link details-toggle"
@@ -83,12 +109,12 @@ export function IssuesPanel(props: {
           </button>
         ) : null}
       </header>
-      {props.issues.length === 0 && !said ? (
+      {issues.length === 0 && !said ? (
         <div className="issues-empty">No problems: every check passes.</div>
       ) : (
-        <ul className="issue-list">
-          {said ? <MessageRows messages={props.messages ?? []} /> : null}
-          {props.issues.map((issue, n) => {
+        <ul className="issue-list" ref={list}>
+          {said ? <MessageRows messages={props.messages ?? []} all /> : null}
+          {issues.map((issue, n) => {
             const node = issueNodeId(issue, props.graph);
             const part = props.parts?.[partOf(props.parts, issue)]?.id;
             const place = issue.line !== undefined ? `${issue.line}:${issue.column ?? 1}` : "";
