@@ -1,2 +1,6 @@
 /target/
 /gen/schemas
+# Lite runner fetched for an installer: scripts/lite-runner.ts fetch
+/binaries/
+/lite-runner/
+/.lite-runner-*/

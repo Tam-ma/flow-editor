@@ -372,9 +372,8 @@ export function App(props: {
     running,
   );
   // Whether there is a runner depends on the checkout, and it may have been built meanwhile.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: another checkout may have another
   useEffect(() => {
-    if (running) void runs.look(sourceId);
+    if (running) void runs.look(sourceId, product);
   }, [running, runs, sourceId, product]);
   /** Bumped when the checkout changes: answers asked for before then are dropped. */
   const epoch = useRef(0);

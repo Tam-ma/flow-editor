@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { isOver } from "@flow-editor/runner";
 import { describe, expect, it } from "vitest";
-import { MemoryRunner } from "../src/run/memoryRunner.ts";
+import { liteReady, MemoryRunner } from "../src/run/memoryRunner.ts";
 import {
   comparisonOf,
   hasEnded,
@@ -22,7 +22,7 @@ const review = readFileSync(
 const setup = async () => {
   const runner = new MemoryRunner();
   const session = new RunSession(runner);
-  await session.look("desktop");
+  await session.look("desktop", "/m/desktop");
   return { runner, session };
 };
 
@@ -276,7 +276,7 @@ describe("a run session", () => {
     const done = session.start(sandbox({ step: true }));
     await paused(session);
     runner.status = { state: "missing", why: "another checkout" };
-    await session.look("desktop");
+    await session.look("desktop", "/m/desktop");
     session.order("abort");
     await done;
     expect(state(session).status).toBe("aborted");
@@ -284,6 +284,8 @@ describe("a run session", () => {
 
   it("names the flow of the file to a runner whose files hold several", async () => {
     const { runner, session } = await setup();
+    runner.lite = { status: liteReady(), play: { text: "", code: 0 } };
+    await session.look("lite", "/m/desktop");
     await session.start(
       sandbox({ source: "lite", flowId: "sample_pack/greet", workflow: "greet" }),
     );
@@ -322,10 +324,53 @@ describe("a run session", () => {
     expect(session.getState().runs[0]!.id).toBeGreaterThan(session.getState().runs[1]!.id);
   });
 
+  it("has no runner until the answer for this source and its checkout is in", async () => {
+    const { runner, session } = await setup();
+    const ask = runner.runnerStatus.bind(runner);
+    let answer = () => {};
+    const late = new Promise<void>((r) => {
+      answer = r;
+    });
+    runner.runnerStatus = async (source) => {
+      await late;
+      return ask(source);
+    };
+    const looked = session.look("desktop", "/m/other");
+    expect(session.getState().status).toBeNull();
+    await session.start(sandbox({ product: "/m/other" }));
+    expect(session.getState().error).toContain("no runner for that");
+    expect(runner.requests).toHaveLength(0);
+    answer();
+    await looked;
+    // What was found is another checkout's.
+    await session.start(sandbox());
+    expect(runner.requests).toHaveLength(0);
+    await session.start(sandbox({ product: "/m/other" }));
+    expect(runner.requests).toHaveLength(1);
+  });
+
+  it("a program picked for a source that was left since says nothing of the one shown", async () => {
+    const { runner, session } = await setup();
+    runner.lite = { status: { state: "missing", why: "Not built." }, play: null };
+    await session.look("lite", "/m/lite");
+    let pick = (_: boolean) => {};
+    runner.pickRunner = () =>
+      new Promise((r) => {
+        pick = r;
+      });
+    const picked = session.pickRunner("lite");
+    await session.look("desktop", "/m/desktop");
+    pick(true);
+    await picked;
+    expect(session.getState().status?.state).toBe("ready");
+    await session.start(sandbox());
+    expect(runner.requests).toHaveLength(1);
+  });
+
   it("looks for the runner again when asked", async () => {
     const { runner, session } = await setup();
     runner.status = { state: "missing", why: "none here", issue: "x#1" };
-    await session.look("desktop");
+    await session.look("desktop", "/m/desktop");
     expect(session.getState().status).toMatchObject({ state: "missing" });
   });
 });
@@ -384,7 +429,7 @@ describe("a replay", () => {
       ...runner.status,
       supports: { ...supports, modes: { ...supports.modes, replay } },
     };
-    await session.look("desktop");
+    await session.look("desktop", "/m/desktop");
     runner.next.recording = { path: "/runs/a.jsonl", text: await recorded() };
     await session.pickRecording("desktop");
     const versions = [
