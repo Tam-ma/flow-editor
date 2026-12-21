@@ -191,7 +191,7 @@ describe("a text with line breaks, in a field that usually has one line", () => 
     const { store, was } = show(desktop, "scan", (d) => {
       stage(d, "scan").params.roots = roots;
     });
-    const field = screen.getByLabelText("roots") as HTMLTextAreaElement;
+    const field = screen.getByLabelText("Roots") as HTMLTextAreaElement;
     expect(JSON.parse(field.value)).toEqual(roots);
     await userEvent.click(field);
     await userEvent.tab();

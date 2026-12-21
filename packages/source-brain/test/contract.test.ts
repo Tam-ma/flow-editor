@@ -38,7 +38,7 @@ describe("the Brain contract", () => {
   });
 
   it.each([
-    ["not JSON", "{", /not valid JSON/],
+    ["not JSON", "{", /^the activity catalog: line 1, column 2 isn't valid JSON$/],
     ["no activities", '{"catalog_version":1,"engine_version":1,"engines":[]}', /activities/],
     [
       "another format",
@@ -171,6 +171,16 @@ describe("the words of the catalog", () => {
 
   it.each(["description", "display_name"] as const)("refuses a %s that is not a text", (key) => {
     expect(readBrainCatalog(odd(key))).toEqual({ error: expect.stringMatching(key) });
+  });
+
+  it("says which file is missing apart from which copies are in use: both of the pair", () => {
+    const files = sourceFiles().filter((f) => !f.name.endsWith("brain-flow.schema.json"));
+    const read = brainCheckoutContract(files);
+    expect(read.ownCopies.map((c) => [c.file.split("/").pop(), c.missing ?? false])).toEqual([
+      ["brain-flow.schema.json", true],
+      ["activity-catalog.json", false],
+    ]);
+    expect(read.ownCopies[1]?.what).toContain("only the shared ones");
   });
 
   it("falls back on the copy here, rather than fail later", () => {

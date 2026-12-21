@@ -100,11 +100,18 @@ refused). Changing a checkout checks the folder first, and the paths are kept in
 folder. The page may call only the app's own commands (an app manifest in `build.rs`
 and `capabilities/default.json`).
 
-There are two kinds of checkout to choose, both in the sidebar:
+There are two kinds of folder to choose, both in **Settings** (the gear in the sidebar, or
+⌘/Ctrl+,), with the engine flows are checked for and the colours:
 
 - **Flows**, once for every source: the repository with a `flows.json`, where the definitions are.
-- **One for each product** (`tamma-desktop`, `tamma-brain`, `tamma`), only for its schema,
-  catalog and runner. Without one, the bundled copies are used, and a banner says so.
+  At the first start, the window has one button to choose it.
+- **One for each product** (`tamma-desktop`, `tamma-brain`, `tamma`), only for its schema, catalog and
+  runner. Without one, the bundled copies are used; Settings names those the open flow is checked
+  by. The sidebar says in a word when a folder is missing or cannot be read.
+
+The window shows one message at a time above the work, the most serious first; the others head the
+problems list. Problems have plain names; the code of each, which the command line prints, is under
+**Details**. The names are one table for every source, `ISSUE_WORDS` in `packages/core/src/words.ts`.
 
 A version that is on the checkout's `origin/main` is published, and never changes: the app shows it
 read-only and offers **New version**, with the smallest version its changes allow. When git cannot

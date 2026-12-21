@@ -112,7 +112,7 @@ it("holds the first version of a pack to the version rules, when nothing is publ
     liteAdapter(0, catalog).validateWhole!(body, {
       catalog,
       ...(published ? { published } : {}),
-    }).map((i) => i.message);
+    }).map((i) => i.rule);
   expect(said([]).join()).toContain("changelog-missing");
   // Nobody said so.
   expect(said().join()).not.toContain("changelog-missing");

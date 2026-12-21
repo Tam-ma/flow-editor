@@ -20,6 +20,41 @@ function message(e: ErrorObject): string {
       return `must be one of ${(p.allowedValues as unknown[]).map((v) => JSON.stringify(v)).join(", ")}`;
     case "const":
       return `must be ${JSON.stringify(p.allowedValue)}`;
+    case "anyOf":
+      return "has none of the shapes allowed here";
+    case "oneOf":
+      return "has none of the shapes allowed here, or more than one";
+    case "pattern":
+      return `does not have the form ${p.pattern}`;
+    case "format":
+      return `must be a valid ${p.format}`;
+    case "minLength":
+      return `must have at least ${p.limit} characters`;
+    case "maxLength":
+      return `must have at most ${p.limit} characters`;
+    case "minItems":
+      return `must have at least ${p.limit} items`;
+    case "maxItems":
+    case "items":
+    case "additionalItems":
+    case "unevaluatedItems":
+      return p.limit === undefined && p.len === undefined
+        ? (e.message ?? e.keyword)
+        : `must have at most ${p.limit ?? p.len} items`;
+    case "minProperties":
+      return `must have at least ${p.limit} fields`;
+    case "maxProperties":
+      return `must have at most ${p.limit} fields`;
+    case "propertyNames":
+      return "has a field whose name is not allowed";
+    case "not":
+      return "has a shape that is ruled out here";
+    case "unevaluatedProperties":
+      return "has a field that is not known here";
+    case "false schema":
+      return "is not allowed here";
+    case "if":
+      return "does not go with the other fields here";
     default:
       return e.message ?? e.keyword;
   }

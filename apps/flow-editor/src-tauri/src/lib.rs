@@ -35,6 +35,9 @@ struct Roots {
     flows: Option<PathBuf>,
     /// Each source's product checkout, canonical, as `flows::open_checkout` returned it.
     products: HashMap<String, PathBuf>,
+    /// The product checkouts kept in the settings that cannot be opened now, and why: never
+    /// taken for ones that were not chosen.
+    lost: HashMap<String, String>,
 }
 
 /// The checkouts in use.
@@ -46,10 +49,13 @@ impl Checkouts {
     /// flows (but for `legacy`).
     fn product_checkout(&self, source: &str) -> Result<PathBuf, HostError> {
         let roots = self.0.lock().unwrap();
+        if let Some(why) = roots.lost.get(source) {
+            return Err(HostError::new(ErrorKind::Missing, why.clone()));
+        }
         roots.products.get(source).cloned().ok_or_else(|| {
             HostError::new(
                 ErrorKind::NotACheckout,
-                format!("choose a {source} checkout first"),
+                format!("choose the {} folder first", display_name(source)),
             )
         })
     }
@@ -118,12 +124,23 @@ fn adopt(checkouts: &Checkouts, settings: &mut serde_json::Value) {
         .get_mut("checkouts")
         .and_then(|c| c.as_object_mut());
     for (source, folder) in kept.into_iter().flatten() {
-        let root = folder
-            .as_str()
-            .and_then(|f| flows::open_checkout(source, Path::new(f)).ok());
-        if let Some(root) = root {
-            *folder = serde_json::Value::String(text(&root));
-            roots.products.insert(source.clone(), root);
+        let Some(path) = folder.as_str().filter(|f| !f.is_empty()).map(PathBuf::from) else {
+            continue;
+        };
+        match flows::open_checkout(source, &path) {
+            Ok(root) => {
+                *folder = serde_json::Value::String(text(&root));
+                roots.products.insert(source.clone(), root);
+            }
+            Err(e) => {
+                let why = format!(
+                    "The {} folder {} cannot be opened: {}",
+                    display_name(source),
+                    text(&path),
+                    e.message
+                );
+                roots.lost.insert(source.clone(), why);
+            }
         }
     }
     *checkouts.0.lock().unwrap() = roots;
@@ -318,6 +335,7 @@ fn set_checkout<R: Runtime>(
     if what == FLOWS {
         roots.flows = Some(root);
     } else {
+        roots.lost.remove(&what);
         roots.products.insert(what, root);
     }
     Ok(s)
@@ -433,7 +451,7 @@ async fn pick_folder<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>, Ho
     let picked = app
         .dialog()
         .file()
-        .set_title("Choose a checkout")
+        .set_title("Choose a folder")
         .blocking_pick_folder();
     picked
         .map(|p| {
@@ -635,6 +653,14 @@ pub fn run() {
                 .stop(std::time::Duration::from_secs(30));
         }
     });
+}
+
+/// A source's name as the window shows it.
+fn display_name(source: &str) -> String {
+    let mut c = source.chars();
+    c.next()
+        .map(|f| f.to_uppercase().chain(c).collect())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -878,7 +904,12 @@ mod ipc_tests {
         assert_eq!(s["checkouts"]["lite"], "/nowhere");
         // The checkout from before there was a flows checkout is Desktop's product checkout now.
         assert!(checkouts.product_checkout("desktop").is_ok());
-        assert!(checkouts.product_checkout("lite").is_err());
+        // One kept that cannot be opened is not taken for one never chosen.
+        let e = checkouts.product_checkout("lite").unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Missing);
+        assert!(e.message.contains("/nowhere"), "{e}");
+        let e = checkouts.product_checkout("brain").unwrap_err();
+        assert_eq!(e.kind, ErrorKind::NotACheckout);
 
         // A flows checkout that is gone stays the one chosen, and says what is wrong.
         let mut s = json!({ "flows": dir.join("gone"), "checkouts": { "desktop": dir } });

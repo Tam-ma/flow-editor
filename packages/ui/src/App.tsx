@@ -1,15 +1,18 @@
 import {
   type ActionCatalog,
   type ContractFile,
+  type Issue,
   locate,
   maxSatisfying,
   type NodeKind,
+  notJsonWhere,
   type SourceId,
   type Stamped,
   supportedKinds,
 } from "@flow-editor/core";
 import { ReactFlowProvider } from "@xyflow/react";
 import {
+  Fragment,
   type ReactNode,
   useCallback,
   useEffect,
@@ -34,9 +37,12 @@ import { GraphView, ZoomControls } from "./components/GraphView.tsx";
 import { Inspector } from "./components/Inspector.tsx";
 import { IssuesPanel, partOf } from "./components/IssuesPanel.tsx";
 import { JsonView } from "./components/JsonView.tsx";
+import { MessageBar, MessageList, PROBLEMS } from "./components/Messages.tsx";
+import { SettingsDialog } from "./components/SettingsDialog.tsx";
 import { type FlowListItem, type PartAt, Sidebar } from "./components/Sidebar.tsx";
 import { TopBar, type VersionChoice } from "./components/TopBar.tsx";
-import { VersionNotes } from "./components/VersionNotes.tsx";
+import { versionMessages } from "./components/VersionNotes.tsx";
+import type { EngineChoice } from "./engines.ts";
 import { leaveField, useFocusBack, useFocusInView, writeField } from "./focus.ts";
 import type { View } from "./geometry.ts";
 import {
@@ -55,6 +61,7 @@ import {
   type WriteMode,
 } from "./host.ts";
 import { isShortcut } from "./keys.ts";
+import { addNote, dropNotes, type Message, type Note } from "./messages.ts";
 import { useMode } from "./mode.ts";
 import type { ReviewFinding } from "./publish/host.ts";
 import { PublishDialog, publishLabel } from "./publish/PublishDialog.tsx";
@@ -76,7 +83,7 @@ import {
 } from "./sources.ts";
 import { EditorStore, sameText } from "./store.ts";
 import { leftToFix } from "./unfinished.ts";
-import { useEditorState } from "./useStore.ts";
+import { useEditorState, useStoreError } from "./useStore.ts";
 import {
   contentOf,
   type OpenText,
@@ -123,10 +130,27 @@ interface Session {
 /** A text that is open and not saved, with the file it is the text of. */
 type Draft = OpenText & { path: string };
 
-interface Note {
-  kind: "ok" | "warn" | "error";
-  text: string;
+/** To the list of problems below the work. */
+function toProblems() {
+  const list = document.getElementById(PROBLEMS);
+  list?.scrollIntoView?.({ block: "nearest" });
+  list?.focus();
 }
+
+/** Each session's own key, so one open flow's save or base-read note never hides or clears another's. */
+const sessionKeys = new WeakMap<Session, string>();
+let sessionCount = 0;
+const sessionId = (s: Session): string => {
+  let key = sessionKeys.get(s);
+  if (!key) {
+    key = `${s.source} ${++sessionCount}`;
+    sessionKeys.set(s, key);
+  }
+  return key;
+};
+const saveAbout = (s: Session): string => `save ${sessionId(s)}`;
+const baseAbout = (s: Session): string => `open ${sessionId(s)}`;
+const isSave = (n: Note) => n.about.startsWith("save ");
 
 /** What is kept of a source while another one is shown. */
 interface Shown {
@@ -167,7 +191,7 @@ export function enginesOf(catalog: ActionCatalog): { version: number; note: stri
     .sort((a, b) => a - b)
     .map((version) => ({
       version,
-      note: version === current ? "current" : version > current ? "assumed" : "older",
+      note: version === current ? "in use today" : version > current ? "not released yet" : "older",
     }));
 }
 
@@ -190,12 +214,12 @@ async function contractOf(host: Host, source: SourceDef): Promise<SourceContract
     if (e instanceof HostError && e.kind === "not-a-checkout") {
       // No product checkout, so no file of it.
       const bundled = source.contract?.([]);
-      return bundled
-        ? {
-            ...bundled,
-            stubNote: `No ${source.displayName} checkout is chosen, so these flows are checked against the editor's bundled copies of its schema and catalog.`,
-          }
-        : null;
+      return bundled ? { ...bundled, noFolder: true } : null;
+    }
+    if (e instanceof HostError && e.kind === "missing") {
+      // One was chosen, and cannot be opened now: no file of it either, and that is a problem.
+      const bundled = source.contract?.([]);
+      return bundled ? { ...bundled, lost: e.message } : null;
     }
     const message = failure(e);
     const files = source.contractFiles.map(
@@ -322,7 +346,9 @@ export function App(props: {
   const [runs] = useState(() => new RunSession(host.runner));
   /** What the panel beside the graph shows. */
   const [side, setSide] = useState<"inspector" | "run">("inspector");
-  const [note, setNote] = useState<Note | null>(null);
+  const [notes, setNotes] = useState<Note[]>([]);
+  /** Why the flows could not be listed, until they are: it cannot be put away. */
+  const [listError, setListError] = useState<string | null>(null);
   const [dupOpen, setDupOpen] = useState(false);
   /** What is asked, one after another: two saves may both have to ask. */
   const [questions, setQuestions] = useState<Question[]>([]);
@@ -340,6 +366,11 @@ export function App(props: {
   const checkout = listing?.place.checkout;
   /** Whether any checkout is chosen that may hold the source's flows. */
   const chosenAny = !!(settings?.flows || settings?.checkouts[sourceId]);
+  /**
+   * A developer's own folders are in use: one is chosen. Only then does the window say anything of
+   * folders; the flows otherwise come from GitHub, in the editor's own copy.
+   */
+  const ownFolders = !!(settings?.flows || Object.values(settings?.checkouts ?? {}).some(Boolean));
   /**
    * While the checkout is being changed: nothing can be edited, opened or saved from before the
    * unsaved changes are counted, and no flow is shown once the host is asked to switch (`to`).
@@ -399,7 +430,13 @@ export function App(props: {
   /** The open flows of the source shown. */
   const mine = () => [...sessions.current.values()].filter((s) => s.source === sourceId);
 
-  const error = useCallback((text: string) => setNote({ kind: "error", text }), []);
+  /** Says what came of something done; it takes the place of what was said of the same work. */
+  const say = useCallback(
+    (about: string, level: Note["level"], text: string) =>
+      setNotes((all) => addNote(all, { about, level, text })),
+    [],
+  );
+  const error = useCallback((text: string, about = "work") => say(about, "error", text), [say]);
 
   const [publisher] = useState(() => new PublishSession(host.publisher));
   const publishJob = usePublishJob(publisher);
@@ -410,9 +447,27 @@ export function App(props: {
   const [publishing, setPublishing] = useState(false);
   /** A dialog of the Versions view. */
   const [dialog, setDialog] = useState<ReactNode>(null);
-  const asking = question !== null || dupOpen || dialog !== null || publishing;
+  /** The settings are open: folders, engine and colours. */
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  /** The problems list of the open flow: whether the head of it, with the messages, is in view. */
+  const [problemsSeen, setProblemsSeen] = useState<"seen" | "away" | undefined>(undefined);
+  /** The settings open at the developer's own folders. */
+  const [atFolders, setAtFolders] = useState(false);
+  const openSettings = useCallback((folders = false) => {
+    setAtFolders(folders);
+    setSettingsOpen(true);
+  }, []);
+  const asking = question !== null || dupOpen || dialog !== null || settingsOpen || publishing;
   useFocusBack(asking, "main");
   useFocusBack(browsing, "main");
+  /** The problems list is to be gone to, when the actions are left for it. */
+  const goToProblems = useRef(false);
+  // After the focus has come back from the actions.
+  useEffect(() => {
+    if (!goToProblems.current || browsing) return;
+    goToProblems.current = false;
+    toProblems();
+  });
   useFocusInView();
   const askSeq = useRef(0);
   const ask = useCallback(
@@ -483,7 +538,7 @@ export function App(props: {
       const known = knownOf(s.source);
       const adapter = known?.contract.adapter(s.part);
       if (!known || !adapter?.versions) {
-        throw new Error("the schema and catalog have not been read yet");
+        throw new Error("the rules in the folder have not been read yet");
       }
       const { contract } = known;
       // Read now: the list shown may be from before another save, or before a file came in.
@@ -531,12 +586,23 @@ export function App(props: {
       if (at !== epoch.current || context.current.listing !== listing || s.flowId !== id) return;
       s.versions = { of: listing, files };
       const base = files.find((f) => f.version === state.base);
+      const about = baseAbout(s);
       // What it was measured from before is better than nothing.
-      if (base && base.text === null) error(`Could not read ${id} ${base.version}: ${base.why}`);
+      if (base && base.text === null)
+        error(`Could not read ${id} ${base.version}: ${base.why}`, about);
       else {
+        setNotes((all) => {
+          const next = dropNotes(all, [about]);
+          return next.length === all.length ? all : next;
+        });
         const docs = (published: boolean) =>
           files.flatMap((f) => (f.published === published && f.doc !== null ? [f.doc] : []));
-        s.store.setShipped(base?.text ?? undefined, docs(true), docs(false));
+        s.store.setShipped(
+          base?.text ?? undefined,
+          docs(true),
+          docs(false),
+          listing.published.known ? "published" : "previous",
+        );
       }
       const own = files.find((f) => f.version === s.version);
       const { text = null } = (state.published && !isNew && own) || {};
@@ -552,6 +618,7 @@ export function App(props: {
     const live = () => at === epoch.current && seq === refreshSeq.current;
     if (!chosenAny) {
       setListing(null);
+      setListError(null);
       setLoading(false);
       return;
     }
@@ -567,6 +634,7 @@ export function App(props: {
       await adopt();
       if (!live()) return;
       setListing(list);
+      setListError(null);
       const t: Record<string, Heading> = {};
       await Promise.all(
         list.flows.map(async (e) => {
@@ -585,16 +653,16 @@ export function App(props: {
       if (live()) setHeadings(t);
     } catch (e) {
       await adopt();
-      if (live()) error(`Could not list flows: ${failure(e)}`);
+      if (live()) setListError(`Could not list flows: ${failure(e)}`);
     } finally {
       if (live()) setLoading(false);
     }
-  }, [host, source, sourceId, chosenAny, error]);
+  }, [host, source, sourceId, chosenAny]);
 
   useEffect(() => {
     host.loadSettings().then(setSettings, (e) => {
       setUnread(true);
-      error(`Could not load settings: ${failure(e)}`);
+      error(`Could not load settings: ${failure(e)}`, "settings");
     });
   }, [host, error]);
 
@@ -646,7 +714,10 @@ export function App(props: {
     setHeadings(was?.headings ?? {});
     setOpenPath(was?.openPath ?? null);
     setChosen(null);
-    setNote(null);
+    // What was said of the source left behind no longer holds; of saving and settings, it does.
+    setNotes((all) => dropNotes(all, (n) => !isSave(n) && n.about !== "settings"));
+    // Its own listing is read next, and says whether that fails.
+    setListError(null);
   };
 
   /** Opens a session: of the drafts of its flow, it is now the one seen last. */
@@ -718,7 +789,7 @@ export function App(props: {
         const found = part ? placeOf(parts, part) : 0;
         if (found >= 0) return found;
         const text = `${flowId} ${version} has no ${def.words.part ?? "flow"} ${part?.id}`;
-        setNote({ kind: "warn", text });
+        say("open", "warn", text);
         return 0;
       };
       if (shipped !== undefined && sessions.current.get(path)?.store.hasSaved(shipped) === false) {
@@ -738,10 +809,10 @@ export function App(props: {
         if (shipped !== undefined) path = own;
         else {
           if (e instanceof HostError && (e.kind === "missing" || e.kind === "checkout-changed")) {
-            error(`${flowId} ${version} is no longer in the checkout`);
+            error(`${flowId} ${version} is no longer in the folder`, "open");
             setListTick((n) => n + 1);
           } else {
-            error(`Could not read ${flowId} ${version}: ${failure(e)}`);
+            error(`Could not read ${flowId} ${version}: ${failure(e)}`, "open");
           }
           return null;
         }
@@ -778,7 +849,7 @@ export function App(props: {
       show(s);
       return s;
     },
-    [host, sourceId, newStore, show, showPart, place, error],
+    [host, sourceId, newStore, show, showPart, place, error, say],
   );
 
   /** The session a flow of the list stands for: the one shown, or else its unsaved one seen last. */
@@ -886,7 +957,7 @@ export function App(props: {
           f.doc === null && f.version !== to.version ? [`${f.version} could not be read`] : [],
         );
       } catch (e) {
-        error(`Not saved: ${failure(e)}`);
+        error(`Not saved, ${s.flowId} ${s.version}: ${failure(e)}`, saveAbout(s));
         return "refused";
       }
       if (at !== epoch.current) return { unread };
@@ -915,7 +986,8 @@ export function App(props: {
       const done = s.store.edit((now) => raiseOf(versions, now, s, again)?.doc ?? now, {
         always: true,
       });
-      if (!done) error(`Not saved: ${s.store.getState().error}`);
+      if (!done)
+        error(`Not saved, ${s.flowId} ${s.version}: ${s.store.getState().error}`, saveAbout(s));
       return done ? "raised" : "refused";
     },
     [amongFor, ask, error],
@@ -937,7 +1009,7 @@ export function App(props: {
       try {
         point = s.store.savePoint();
       } catch (e) {
-        error(`Not saved: ${failure(e)}`);
+        error(`Not saved, ${s.flowId} ${s.version}: ${failure(e)}`, saveAbout(s));
         return;
       }
       const { id, version } = headOf(def, point.text);
@@ -947,13 +1019,16 @@ export function App(props: {
         (x) => x !== s && x.source === s.source && isFor(x, to.id, to.version),
       );
       if (moved && isOpen) {
-        error(`Not saved: ${to.id} ${to.version} is open too. Give this one another version`);
+        error(
+          `Not saved, ${s.flowId} ${s.version}: ${to.id} ${to.version} is open too. Give this one another version`,
+          saveAbout(s),
+        );
         return;
       }
       // A new file is refused for what any other way of making one is; the one there is kept.
       const refused = moved || state.isNew ? refusalOf(point.text, s.part) : undefined;
       if (refused !== undefined) {
-        error(`Not saved: ${refused}`);
+        error(`Not saved, ${s.flowId} ${s.version}: ${refused}`, saveAbout(s));
         return;
       }
       const checked = await checkVersion(s, to);
@@ -971,6 +1046,7 @@ export function App(props: {
           if (at !== epoch.current) return;
           error(
             `Not saved: ${to.id} ${to.version} could not be read again, so it is not known whether another program changed it. Your changes are still here: try again (${failure(e)})`,
+            saveAbout(s),
           );
           return;
         }
@@ -979,6 +1055,7 @@ export function App(props: {
         if (!s.store.hasSaved(read)) {
           error(
             `Not saved: ${to.id} ${to.version} was saved by another program since it was opened here. Your changes are still here: export them, and open the flow again to see the other ones`,
+            saveAbout(s),
           );
           return;
         }
@@ -989,7 +1066,10 @@ export function App(props: {
       }
       const again = async () => {
         if (times > 0) return saveNow(s, times - 1);
-        error(`Not saved: the folder of ${to.id} keeps changing. Try again when it is still`);
+        error(
+          `Not saved, ${s.flowId} ${s.version}: its folder keeps changing. Try again when it is still`,
+          saveAbout(s),
+        );
       };
       const opened = { checkout: s.checkout, id: s.flowId, version: s.version, file: s.file };
       const write = async (mode: WriteMode) => {
@@ -1024,7 +1104,7 @@ export function App(props: {
             kind === "checkout-changed"
               ? ". Your changes are still here: export them, and open the flow again"
               : "";
-          error(`Not saved: ${failure(e)}${keep}`);
+          error(`Not saved, ${s.flowId} ${s.version}: ${failure(e)}${keep}`, saveAbout(s));
           return;
         }
         const answer = await ask(
@@ -1042,11 +1122,14 @@ export function App(props: {
             const raised = await nextVersionOf(s);
             if (at !== epoch.current) return;
             if (!s.store.edit((doc) => raised(doc).doc)) {
-              error(`Not saved: ${s.store.getState().error}`);
+              error(
+                `Not saved, ${s.flowId} ${s.version}: ${s.store.getState().error}`,
+                saveAbout(s),
+              );
               return;
             }
           } catch (why) {
-            error(`Not saved: ${failure(why)}`);
+            error(`Not saved, ${s.flowId} ${s.version}: ${failure(why)}`, saveAbout(s));
             return;
           }
           return saveNow(s);
@@ -1057,7 +1140,7 @@ export function App(props: {
         } catch (why) {
           if (at !== epoch.current) return;
           if (why instanceof HostError && why.kind === "folder-changed") return again();
-          error(`Not saved: ${failure(why)}`);
+          error(`Not saved, ${s.flowId} ${s.version}: ${failure(why)}`, saveAbout(s));
           return;
         }
       }
@@ -1094,16 +1177,16 @@ export function App(props: {
           : `Saved ${to.id} ${to.version}`;
       const doubt =
         context.current.sourceId === s.source && context.current.contract?.errors.length
-          ? "not checked: this checkout's contract cannot be used"
+          ? "not checked: the rules in the folder cannot be read"
           : checked.unread.length
             ? `but whether that version is enough is not certain: ${listed(checked.unread)}`
             : null;
       const left = leftToFix(s.source, s.store.getState(), point.text);
       const text = `${doubt ? `${what}, ${doubt}` : what}${left ? `. ${left}` : ""}`;
-      setNote({ kind: doubt || left ? "warn" : "ok", text });
+      say(saveAbout(s), doubt || left ? "warn" : "ok", text);
       setListTick((n) => n + 1);
     },
-    [host, ask, error, nextVersionOf, checkVersion, knownOf, refusalOf],
+    [host, ask, error, say, nextVersionOf, checkVersion, knownOf, refusalOf],
   );
 
   /** The last save of each flow, of any of its versions. */
@@ -1167,7 +1250,7 @@ export function App(props: {
         const why =
           moved === "source"
             ? "another source is shown now"
-            : `the checkout ${locked.current ? "is being" : "was"} changed`;
+            : `the folder ${locked.current ? "is being" : "was"} changed`;
         return `${label} ${why}, so nothing was opened`;
       };
       const over = gone();
@@ -1188,7 +1271,7 @@ export function App(props: {
       const folder =
         opts.folder ?? (there?.versions.length ? undefined : (there?.folder ?? undefined));
       if (there?.versions.some((v) => v.version === version)) {
-        return `${id} ${version} is already in the checkout: give it another id or version first`;
+        return `${id} ${version} is already in the folder: give it another id or version first`;
       }
       let file: FlowVersionFile;
       try {
@@ -1203,7 +1286,7 @@ export function App(props: {
       const { path } = file;
       if (sessions.current.has(path)) return `${id} ${version} is already open`;
       const st = newStore(path, part);
-      if (!st) return `${label}: the checkout's schema and catalog have not been read yet`;
+      if (!st) return `${label}: the rules in the folder have not been read yet`;
       st.open({ path, text, isNew: true });
       const s: Session = {
         source: sourceId,
@@ -1222,16 +1305,15 @@ export function App(props: {
       void place(s);
       if (opts.stay) return null;
       if (since()) {
-        const text = `${label} ${id} ${version} is open and not saved: it is in the list`;
-        setNote({ kind: "ok", text });
+        say("add", "ok", `${label} ${id} ${version} is open and not saved: it is in the list`);
         return null;
       }
       openSeq.current++;
       show(s);
-      setNote({ kind: "ok", text: `${label} ${id} ${version}: save to write it to the checkout` });
+      say("add", "ok", `${label} ${id} ${version}: save to write it to the folder`);
       return null;
     },
-    [host, newStore, place, show, sinceNow, source, sourceId, refusalOf],
+    [host, newStore, place, show, sinceNow, source, sourceId, say, refusalOf],
   );
 
   /**
@@ -1250,7 +1332,7 @@ export function App(props: {
         leaveField();
         const { doc, stale, text } = s.store.getState();
         if (doc === null || stale) {
-          error("No new version: the JSON does not parse");
+          error("No new version: the JSON does not parse", "add");
           return;
         }
         const why = await addNew(s.store.serialize(raised(doc).doc), "New version:", {
@@ -1262,13 +1344,16 @@ export function App(props: {
           },
         });
         if (why === CHANGED) continue;
-        if (why) error(why);
+        if (why) error(why, "add");
         // Its changes go on in the new version; the file keeps what it has.
-        else if (s.store.getState().dirty) sessions.current.delete(s.path);
+        else if (s.store.getState().dirty) {
+          sessions.current.delete(s.path);
+          setNotes((all) => dropNotes(all, [baseAbout(s)]));
+        }
         return;
       }
     } catch (e) {
-      error(`No new version: ${failure(e)}`);
+      error(`No new version: ${failure(e)}`, "add");
     }
   }, [open, addNew, nextVersionOf, sinceNow, error]);
 
@@ -1277,13 +1362,13 @@ export function App(props: {
     try {
       file = await host.importFile();
     } catch (e) {
-      error(`Not imported: ${failure(e)}`);
+      error(`Not imported: ${failure(e)}`, "add");
       return;
     }
     if (!file) return;
     const refused = refusalOf(file.text);
     if (refused !== undefined) {
-      error(`Not imported: ${refused}`);
+      error(`Not imported: ${refused}`, "add");
       return;
     }
     const { id } = headOf(source, file.text);
@@ -1302,7 +1387,7 @@ export function App(props: {
       folder = answer;
     }
     const why = await addNew(file.text, "Imported", folder ? { folder } : {});
-    if (why) error(why);
+    if (why) error(why, "add");
   }, [host, addNew, error, ask, source, listing, entries, refusalOf]);
 
   const doExport = useCallback(async () => {
@@ -1312,11 +1397,11 @@ export function App(props: {
         `${open.flowId}-${open.version}.json`,
         open.store.fileText(),
       );
-      if (where) setNote({ kind: "ok", text: `Exported to ${where}` });
+      if (where) say("export", "ok", `Exported to ${where}`);
     } catch (e) {
-      error(`Not exported: ${failure(e)}`);
+      error(`Not exported: ${failure(e)}`, "export");
     }
-  }, [open, host, error]);
+  }, [open, host, error, say]);
 
   /** Switches to the folder at `root` while nothing can change; whether it did. */
   const switchTo = useCallback(
@@ -1347,7 +1432,7 @@ export function App(props: {
       try {
         await runs.stop(what === "flows" ? undefined : what);
       } catch (e) {
-        error(`Not switched: the run that is going did not stop: ${failure(e)}`);
+        error(`Not switched: the run that is going did not stop: ${failure(e)}`, "folder");
         return;
       }
       setSwitching({ to: root });
@@ -1355,11 +1440,13 @@ export function App(props: {
       try {
         next = await host.setCheckout(what, folder);
       } catch (e) {
-        error(`Not switched: ${failure(e)}`);
+        error(`Not switched: ${failure(e)}`, "folder");
         return;
       }
       epoch.current++;
       openSeq.current++;
+      // Only the closed flows' saves and base-read notes are no longer said.
+      const gone = new Set(concerned.flatMap((s) => [saveAbout(s), baseAbout(s)]));
       for (const s of concerned) sessions.current.delete(s.path);
       publishedTexts.current.clear();
       if (what === "flows") shown.current.clear();
@@ -1372,7 +1459,20 @@ export function App(props: {
       setSettings(next);
       setListTick((n) => n + 1);
       const name = SOURCES.find((x) => x.id === what)?.displayName ?? "Flows";
-      setNote({ kind: "ok", text: `${name} checkout: ${root}` });
+      // What was said of the folder before no longer holds.
+      setNotes((all) =>
+        addNote(
+          dropNotes(
+            all,
+            (n) => gone.has(n.about) || ["folder", "list", "open", "add"].includes(n.about),
+          ),
+          {
+            about: "folder",
+            level: "ok",
+            text: `${name} folder: ${root}`,
+          },
+        ),
+      );
     },
     [host, runs, ask, error],
   );
@@ -1384,7 +1484,7 @@ export function App(props: {
       try {
         folder = await host.pickFolder();
       } catch (e) {
-        error(`Could not choose a folder: ${failure(e)}`);
+        error(`Could not choose a folder: ${failure(e)}`, "folder");
         return;
       }
       if (!folder) return;
@@ -1393,7 +1493,7 @@ export function App(props: {
       try {
         root = await host.checkCheckout(what, folder);
       } catch (e) {
-        error(`Not switched: ${failure(e)}`);
+        error(`Not switched: ${failure(e)}`, "folder");
         return;
       }
       if (locked.current) return;
@@ -1417,7 +1517,9 @@ export function App(props: {
         document.getElementById(`${panel}-toggle`)?.focus();
       }
       setChosenPanels(next);
-      host.savePanels(next).catch((e) => error(`The panels are not remembered: ${failure(e)}`));
+      host
+        .savePanels(next)
+        .catch((e) => error(`The panels are not remembered: ${failure(e)}`, "settings"));
     },
     [host, panels, error],
   );
@@ -1425,7 +1527,9 @@ export function App(props: {
   const pickMode = useCallback(
     (next: Mode) => {
       setChosenMode(next);
-      host.saveMode(next).catch((e) => error(`The colours are not remembered: ${failure(e)}`));
+      host
+        .saveMode(next)
+        .catch((e) => error(`The colours are not remembered: ${failure(e)}`, "settings"));
     },
     [host, error],
   );
@@ -1433,6 +1537,11 @@ export function App(props: {
   // Keyboard: the side panels, with or without a flow open.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (isShortcut(e) && e.key === ",") {
+        e.preventDefault();
+        if (!asking) openSettings();
+        return;
+      }
       if (!isShortcut(e) || e.key.toLowerCase() !== "b") return;
       // Also from the JSON editor, which must not act on the key itself.
       e.preventDefault();
@@ -1442,7 +1551,7 @@ export function App(props: {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [togglePanel, unseen, asking]);
+  }, [togglePanel, unseen, asking, openSettings]);
 
   // Keyboard: undo, redo, save, delete the selected step. From the moment a flow is drawn: a later
   // effect would let a key pressed at once act on the flow that was here before.
@@ -1726,25 +1835,198 @@ export function App(props: {
     if (gone) showPart(gone, last);
   }, [gone, last, showPart]);
 
+  const storeError = useStoreError(store);
+  /** The editor's own copies that what is open is checked by, only when own folders is on. */
+  const ownCopies = (() => {
+    const doc = now?.doc;
+    if (!ownFolders || !contract || !open || doc === null || doc === undefined) return [];
+    const by = [...source.judgedBy.schemas(doc), source.judgedBy.catalog];
+    return contract.ownCopies.filter((c) => by.includes(c.file));
+  })();
+  /** The flows of the folder could not be listed. */
+  const listFailed = listError !== null;
+  /** A folder that is missing or cannot be read, in a word for the sidebar. */
+  const folderWord = !ownFolders
+    ? null
+    : !chosenAny
+      ? { word: "No flows folder", first: true }
+      : contract?.lost
+        ? { word: `${source.displayName} folder cannot be opened`, first: false }
+        : listFailed
+          ? { word: "Flows folder unreadable", first: false }
+          : contract?.errors.length
+            ? { word: `${source.displayName} folder unreadable`, first: false }
+            : null;
+  /** All the window has to say now: the most serious shows above the work. */
+  const messages: Message[] = [
+    ...(ownFolders && contract?.lost
+      ? [
+          {
+            key: "contract",
+            level: "error" as const,
+            testId: "folder-lost",
+            brief: `The ${source.displayName} folder cannot be opened`,
+            text: `${contract.lost.replace(/\.$/, "")}. Until it can, flows are checked against the editor's own copies of its files, and ${source.displayName} may refuse what passes here.`,
+            action: { label: "Open settings", run: () => openSettings(true) },
+          },
+        ]
+      : []),
+    ...(ownFolders && contract?.errors.length
+      ? [
+          {
+            key: "contract",
+            level: "error" as const,
+            testId: "contract-error",
+            covers: (i: Issue) =>
+              i.code === "contract" &&
+              i.severity === "error" &&
+              !i.rule &&
+              contract.errors.some((e) => i.message.includes(e.file)),
+            brief:
+              contract.errors.length > 1
+                ? `${contract.errors.length} files of the ${source.displayName} folder cannot be used`
+                : `${notJsonWhere(contract.errors[0]?.message ?? "") ? "Can't read" : "Can't use"} ${contract.errors[0]?.file}`,
+            text: (
+              <>
+                {contract.errors.map((e) => (
+                  <span key={e.file} className="contract-file">
+                    {notJsonWhere(e.message) ? (
+                      <>
+                        Can't read <code>{e.file}</code>: {notJsonWhere(e.message)}.
+                      </>
+                    ) : (
+                      <>
+                        <code>{e.file}</code> in the {source.displayName} folder cannot be used:{" "}
+                        {e.message}
+                      </>
+                    )}
+                  </span>
+                ))}
+                <span className="contract-file">
+                  {contract.ownCopies.length ? (
+                    <>
+                      Until it is fixed, flows are checked against the editor's own{" "}
+                      {contract.ownCopies.length === 1 ? "copy" : "copies"} of{" "}
+                      {contract.ownCopies.map((c, i) => (
+                        <Fragment key={c.file}>
+                          {i ? (i === contract.ownCopies.length - 1 ? " and " : ", ") : null}
+                          <code>{c.file}</code>
+                        </Fragment>
+                      ))}
+                      .
+                    </>
+                  ) : (
+                    "Until it is fixed, what it holds is left out of the checks."
+                  )}{" "}
+                  {source.displayName} may refuse what passes here.
+                </span>
+              </>
+            ),
+            action: {
+              label: "Read again",
+              run: () => setListTick((n) => n + 1),
+              disabled: loading,
+            },
+          },
+        ]
+      : []),
+    ...(listError !== null
+      ? [
+          {
+            key: "list",
+            level: "error" as const,
+            testId: "list-error",
+            text: listError,
+            action: {
+              label: "Read again",
+              run: () => setListTick((n) => n + 1),
+              disabled: loading,
+            },
+          },
+        ]
+      : []),
+    ...(listing?.problems ?? []).map(
+      (text, i): Message => ({ key: `place ${i}`, level: "warn", testId: "place-problem", text }),
+    ),
+    ...(storeError && store
+      ? [
+          {
+            key: "store",
+            level: "error" as const,
+            testId: "store-error",
+            text: storeError,
+            onClose: () => store.clearError(),
+          },
+        ]
+      : []),
+    ...notes.map(
+      (n, i): Message => ({
+        key: `note ${n.about}`,
+        level: n.level,
+        testId: i === notes.length - 1 ? "note" : "earlier-note",
+        text: n.text,
+        onClose: () => setNotes((all) => all.filter((x) => x !== n)),
+      }),
+    ),
+    ...(open && state
+      ? versionMessages({
+          id: open.flowId,
+          version: open.version,
+          state: isNew ? { ...state, published: false } : state,
+          dirty: now?.dirty ?? false,
+          differs: open.differs ?? false,
+          taken,
+          why: listing?.published.why ?? null,
+          ahead: entry?.ahead ?? [],
+          raise,
+          onNewVersion: () => void newVersion(),
+          onOpen: openChoice,
+          onRaise: () => {
+            if (raise) open.store.edit(() => raise.doc, { always: true });
+          },
+        })
+      : []),
+    ...(target?.moved
+      ? [
+          {
+            key: "moved",
+            level: "info" as const,
+            testId: "new-version-note",
+            text:
+              target.id === open?.flowId
+                ? `The version is now ${target.version}: saving writes a new file, ${target.version}.json, and leaves ${open?.version}.json as it is.`
+                : `The id is now ${target.id}: saving writes a new file for ${target.id} ${target.version} and leaves ${open?.flowId} as it is.`,
+          },
+        ]
+      : []),
+  ];
+  /** What is said above the work and below it: the actions are not about a folder's rules. */
+  const said = browsing ? messages.filter((m) => m.key !== "contract") : messages;
+  /** To the messages that are not above the work: the actions are left, as the list is not there. */
+  const toMore = () => {
+    if (!browsing) return toProblems();
+    // Once the work is back, and the focus with it.
+    goToProblems.current = true;
+    setBrowsing(false);
+  };
+
   return (
     <div className={panels.sidebar ? "app" : "app no-sidebar"} data-host={host.kind}>
       <Sidebar
         inert={!!switching || asking}
         sources={SOURCES}
         active={sourceId}
-        settings={settings}
-        listing={listing}
+        folder={folderWord}
+        chosen={chosenAny}
         flows={flowItems}
         openId={open?.flowId ?? null}
         openPart={open?.part ?? null}
         words={source.words}
-        problems={listing?.problems ?? []}
         onSource={showSource}
         loading={loading}
-        onChangeCheckout={(what) => void changeCheckout(what)}
+        onSettings={() => openSettings()}
+        onFolders={() => openSettings(true)}
         onOpen={openFlow}
-        mode={mode ?? "system"}
-        onMode={pickMode}
         store={store}
         hidden={!panels.sidebar}
         actions={
@@ -1787,79 +2069,11 @@ export function App(props: {
             merges,
           )}
           canImport={!!checkout && !switching}
-          engines={engines}
-          engine={engine}
-          onEngine={setChosen}
           panels={panels}
           onPanel={togglePanel}
           noInspector={unseen}
         />
-        {contract?.errors.length && !browsing ? (
-          <div className="banner contract-error" role="alert" data-testid="contract-error">
-            <strong>Contract error</strong>
-            <span>
-              {contract.errors.map((e) => (
-                <span key={e.file} className="contract-file">
-                  <code>{e.file}</code> in this checkout cannot be used: {e.message}
-                </span>
-              ))}
-              <span className="contract-file">
-                Until it is fixed, flows are checked against the editor's own copy of{" "}
-                {contract.errors.length === 1 ? "that file" : "those files"}. {source.displayName}{" "}
-                may refuse what passes here.
-              </span>
-            </span>
-            <button type="button" onClick={() => setListTick((n) => n + 1)} disabled={loading}>
-              Read again
-            </button>
-          </div>
-        ) : null}
-        {contract?.stubNote && !browsing ? (
-          <div className="banner stub" role="note" data-testid="stub-banner">
-            <strong>Stub contract</strong>
-            <span>{contract.stubNote}</span>
-          </div>
-        ) : null}
-        {open && state ? (
-          <VersionNotes
-            id={open.flowId}
-            version={open.version}
-            state={isNew ? { ...state, published: false } : state}
-            dirty={now?.dirty ?? false}
-            differs={open.differs ?? false}
-            taken={taken}
-            why={listing?.published.why ?? null}
-            ahead={entry?.ahead ?? []}
-            raise={raise}
-            onNewVersion={() => void newVersion()}
-            onOpen={openChoice}
-            onRaise={() => {
-              if (raise) open.store.edit(() => raise.doc, { always: true });
-            }}
-          />
-        ) : null}
-        {target?.moved ? (
-          <div className="banner info" role="note" data-testid="new-version-note">
-            <span>
-              {target.id === open?.flowId
-                ? `The version is now ${target.version}: saving writes a new file, ${target.version}.json, and leaves ${open?.version}.json as it is.`
-                : `The id is now ${target.id}: saving writes a new file for ${target.id} ${target.version} and leaves ${open?.flowId} as it is.`}
-            </span>
-          </div>
-        ) : null}
-        {note ? (
-          <div className={`banner note ${note.kind}`} role="status" data-testid="note">
-            <span>{note.text}</span>
-            <button
-              type="button"
-              className="link"
-              onClick={() => setNote(null)}
-              aria-label="Dismiss"
-            >
-              ×
-            </button>
-          </div>
-        ) : null}
+        <MessageBar messages={said} onMore={toMore} panel={browsing ? undefined : problemsSeen} />
         <div
           className={
             !inspecting ? "workspace no-inspector" : running ? "workspace run" : "workspace"
@@ -1887,6 +2101,13 @@ export function App(props: {
                       }}
                     />
                   }
+                  messages={said}
+                  onProblemsSeen={setProblemsSeen}
+                  checkedFor={
+                    engine === catalog.engine?.current
+                      ? undefined
+                      : engines.find((e) => e.version === engine)
+                  }
                   versions={
                     open && contract && listing ? (
                       <VersionsView
@@ -1903,7 +2124,7 @@ export function App(props: {
                         onOpen={openChoice}
                         sinceNow={sinceNow}
                         onNew={addNew}
-                        onNote={(kind, text) => setNote({ kind, text })}
+                        onNote={(kind, text) => say("versions", kind, text)}
                       />
                     ) : null
                   }
@@ -1915,14 +2136,44 @@ export function App(props: {
               </div>
             ) : (
               <div className="center-empty">
-                <div className="empty-card">
-                  <h2>{checkout ? `Pick a ${source.words.file}` : "Choose the flows checkout"}</h2>
-                  <p className="muted">
-                    {checkout
-                      ? `Choose a ${source.words.file} on the left to see its graph and JSON. Definitions live in ${listing?.place.folders.join(" and ")}.`
-                      : "Pick the folder of the flows repository: it has a flows.json."}
-                  </p>
-                </div>
+                {listFailed ? (
+                  <div className="empty-card" data-testid="unlisted">
+                    <h2>No flows to show</h2>
+                    <p className="muted">
+                      The flows folder cannot be read now. Choose another in the settings, or fix it
+                      and choose it again.
+                    </p>
+                    <button type="button" onClick={() => openSettings(true)}>
+                      Open settings
+                    </button>
+                  </div>
+                ) : checkout ? (
+                  <div className="empty-card">
+                    <h2>{`Pick a ${source.words.file}`}</h2>
+                    <p className="muted">
+                      {`Choose a ${source.words.file} on the left to see its graph and JSON. They are read from ${listing?.place.folders.join(" and ")}.`}
+                    </p>
+                  </div>
+                ) : !chosenAny && settings ? (
+                  <div className="empty-card" data-testid="flows-from-github">
+                    <h2>Flows from GitHub</h2>
+                    {/* Sign-in and the editor's own copy of the flows go here. */}
+                    <p className="muted">
+                      Sign in with GitHub to get the flows. The editor keeps its own copy of them.
+                    </p>
+                    <button
+                      type="button"
+                      className="link"
+                      onClick={() => openSettings(true)}
+                      data-testid="own-folders-open"
+                    >
+                      Use your own folders…
+                    </button>
+                  </div>
+                ) : (
+                  <div />
+                )}
+                <MessageList messages={said} />
               </div>
             )}
           </div>
@@ -2051,6 +2302,30 @@ export function App(props: {
           }}
         />
       ) : null}
+      {settingsOpen ? (
+        <SettingsDialog
+          source={source}
+          folders={atFolders}
+          settings={settings}
+          listing={listing}
+          ownCopies={ownCopies}
+          noFolder={contract?.noFolder ?? false}
+          lost={contract?.lost}
+          engines={engines}
+          engine={engine}
+          onEngine={setChosen}
+          mode={mode ?? "system"}
+          onMode={pickMode}
+          onChange={(what) => {
+            // The folder is picked in the system's own dialog; what comes of it shows in the window.
+            setSettingsOpen(false);
+            void changeCheckout(what);
+          }}
+          busy={!!switching}
+          inert={question !== null}
+          onClose={() => setSettingsOpen(false)}
+        />
+      ) : null}
       {publishing ? (
         <PublishDialog
           host={host}
@@ -2081,8 +2356,14 @@ function Center(props: {
   kinds: NodeKind[];
   catalog: ActionCatalog;
   versions: ReactNode;
+  /** What the window has to say: the first is above the work, the others in the problems list. */
+  messages: readonly Message[];
+  /** The engine flows are checked for, when it is not the one in use today. */
+  checkedFor?: EngineChoice;
   /** The run that is going, for where the Run panel is not there. */
   going: ReactNode;
+  /** Whether the head of the problems list is in view, or there at all. */
+  onProblemsSeen: (seen: "seen" | "away" | undefined) => void;
 }) {
   const { store, tab, setTab } = props;
   const state = useEditorState(store);
@@ -2143,21 +2424,11 @@ function Center(props: {
           />
         )}
       </div>
-      {state.error ? (
-        <div className="error-bar" role="alert">
-          {state.error}
-          <button
-            type="button"
-            className="link"
-            onClick={() => store.clearError()}
-            aria-label="Dismiss"
-          >
-            ×
-          </button>
-        </div>
-      ) : null}
       {tab === "versions" ? (
-        props.versions
+        <>
+          {props.versions}
+          <MessageList messages={props.messages} />
+        </>
       ) : (
         <>
           <div className={`views ${tab}`} inert={adding}>
@@ -2178,6 +2449,9 @@ function Center(props: {
             graph={state.graph}
             stale={state.stale}
             parts={props.parts}
+            messages={props.messages}
+            checkedFor={props.checkedFor}
+            onSeen={props.onProblemsSeen}
             onPick={(issue) => {
               const at = partOf(props.parts, issue);
               if (at >= 0) props.onPart(at);

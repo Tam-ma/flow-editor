@@ -1,12 +1,14 @@
 export * from "./catalog.ts";
 export * from "./depth.ts";
 export * from "./editor.ts";
+export * from "./field-words.ts";
 export * from "./fields.ts";
 export * from "./floors.ts";
 export * from "./flows-layout.ts";
 export * from "./graph.ts";
 export * from "./locate.ts";
 export * from "./model.ts";
+export * from "./problem-words.ts";
 export * from "./schema.ts";
 export * from "./semver.ts";
 export {

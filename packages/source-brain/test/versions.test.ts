@@ -186,7 +186,7 @@ describe("a set of flow files", () => {
   it("wants a larger bump, and says which and why", () => {
     const r = checkFlowSet([entry(build), entry(at("1.0.1", 2, () => {}, build11))]);
     expect(codes(r)).toEqual(["1 bump-too-small"]);
-    expect(r[0]?.message).toMatch(/1\.0\.0 -> 1\.0\.1: needs a minor bump.*Summarise/);
+    expect(r[0]?.message).toMatch(/1\.0\.0 -> 1\.0\.1: needs version 1\.1\.0 or higher.*Summarise/);
   });
 
   it("refuses a new version with nothing new", () => {
@@ -265,7 +265,7 @@ describe("the version rules in the editor", () => {
       }),
     );
     expect(brief(found)).toEqual(["error version-bump /customProperties/tamma:flowVersion"]);
-    expect(found[0]?.message).toMatch(/patch bump/);
+    expect(found[0]?.message).toMatch(/needs version 1\.0\.1 or higher/);
     expect(
       shippedIssues(
         at("1.0.1", 2, (d) => {

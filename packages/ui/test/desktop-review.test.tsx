@@ -144,7 +144,7 @@ describe("saving what Desktop refuses", () => {
     await typeText(written({ ...json(h, WIP), ...change }));
     fireEvent.click(saveButton());
     await waitFor(() => expect(error()).toMatch(why));
-    expect(error()).toMatch(/^Not saved: /);
+    expect(error()).toMatch(/^Not saved, sample\.wip 1\.0\.0: /);
     expect(h.files).toEqual(before);
   });
 
@@ -174,7 +174,7 @@ describe("saving what Desktop refuses", () => {
     doc.stages.pop();
     await typeText(written(doc));
     fireEvent.click(saveButton());
-    await waitFor(() => expect(error()).toMatch(/^Not saved: .*no version after 4294967295/));
+    await waitFor(() => expect(error()).toMatch(/^Not saved, .*no version after 4294967295/));
     expect(h.files).toEqual(before);
   });
 
@@ -199,7 +199,9 @@ describe("saving what Desktop refuses", () => {
     const row = (await screen.findByTestId("history")).querySelector('[data-version="1.0.0"]');
     fireEvent.click(within(row as HTMLElement).getByRole("button", { name: /go back/i }));
     const dialog = await screen.findByRole("dialog");
-    expect(dialog.textContent).toMatch(/cannot go back.*max_depth is 9/);
+    expect(dialog.textContent).toMatch(
+      /cannot go back.*Step scan: Max depth is 9\. The most the app allows is 6\./,
+    );
     expect(within(dialog).getByRole("button", { name: /Make/ })).toHaveProperty("disabled", true);
     expect(h.files).toEqual(before);
   });

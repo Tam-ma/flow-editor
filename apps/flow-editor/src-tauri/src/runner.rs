@@ -267,7 +267,7 @@ fn built(
 fn desktop_program(checkout: &Path, target_dir: Option<OsString>) -> Result<PathBuf, String> {
     built(checkout, target_dir, "tamma").map_err(|why| {
         why.unwrap_or_else(|| {
-            "The checkout's `tamma` is not built. Run `cargo build -p tamma-cli` in it, or choose the program.".into()
+            "The Desktop folder's `tamma` program is not built. Run `cargo build -p tamma-cli` in it, or choose the program.".into()
         })
     })
 }
@@ -1659,7 +1659,7 @@ pub(super) mod tests {
         fs::remove_dir_all(checkout.join("target")).unwrap();
         symlink(&outside, checkout.join("target")).unwrap();
         let e = desktop_program(&checkout, None).unwrap_err();
-        assert!(e.contains("outside the checkout"), "{e}");
+        assert!(e.contains("outside the folder"), "{e}");
         let _ = fs::remove_dir_all(&dir);
     }
 

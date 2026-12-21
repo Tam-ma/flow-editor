@@ -38,40 +38,38 @@ describe("the contract files", () => {
 });
 
 describe("a checkout without contract files", () => {
-  it("is checked against the bundled copies, each named in the note", () => {
+  it("is checked against the editor's own copies, each named with what it holds", () => {
     const c = desktopContract(files());
     expect(c.catalog).toBe(desktopCatalog);
     expect(c.errors).toEqual([]);
-    expect(c.stubNote).toBe(
-      "Not in this checkout: shared-flow.schema.json (using a copy of #947's), flow-definition.v2.schema.json and flow-catalog.v1.json (using a stub until #962).",
-    );
+    expect(c.ownCopies).toEqual([
+      { file: V1, what: "the rules for flows of format 1", format: 1, missing: true },
+      { file: V2, what: "the rules for flows of format 2", format: 2, missing: true },
+      { file: CATALOG, what: "the list of actions a flow can use", missing: true },
+    ]);
     expect(issues(c)).toEqual([]);
   });
 
   it("names only what is missing", () => {
     const c = desktopContract(files({ [V2]: v2, [CATALOG]: catalog }));
-    expect(c.stubNote).toBe(
-      "Not in this checkout: shared-flow.schema.json (using a copy of #947's).",
-    );
+    expect(c.ownCopies?.map((o) => o.file)).toEqual([V1]);
   });
 
-  it("names a stand-in for format 2 only when that can be used", () => {
-    const note = (definitionFormat: number) =>
+  it("names its own copy for format 2 only when that can be used", () => {
+    const copies = (definitionFormat: number) =>
       desktopContract(
         files({
           [V1]: v1,
           [CATALOG]: JSON.stringify({ ...JSON.parse(catalog), definitionFormat }),
         }),
-      ).stubNote;
-    expect(note(1)).toBeUndefined();
-    expect(note(2)).toBe(
-      "Not in this checkout: flow-definition.v2.schema.json (using a stub until #962).",
-    );
+      ).ownCopies.map((o) => o.file);
+    expect(copies(1)).toEqual([]);
+    expect(copies(2)).toEqual([V2]);
   });
 
-  it("has no note once nothing is missing", () => {
+  it("uses none of its own once nothing is missing", () => {
     const c = desktopContract(files({ [V1]: v1, [V2]: v2, [CATALOG]: catalog }));
-    expect(c.stubNote).toBeUndefined();
+    expect(c.ownCopies).toEqual([]);
     expect(c.errors).toEqual([]);
   });
 });
@@ -82,7 +80,7 @@ describe("a checkout with contract files", () => {
     schema.required.push("owner");
     const c = desktopContract(files({ [V1]: `\ufeff${JSON.stringify(schema)}` }));
     expect(c.errors).toEqual([]);
-    expect(issues(c).map((i) => i.message)).toEqual(['missing field "owner"']);
+    expect(issues(c).map((i) => i.message)).toEqual(["Owner is missing"]);
   });
 
   it("uses each format's own schema", () => {
@@ -93,7 +91,7 @@ describe("a checkout with contract files", () => {
     const doc = JSON.parse(listing);
     const text = JSON.stringify({ ...doc, format: 2, requires: { engine: ">=2" } });
     const found = validateText(c.adapter, text, { catalog: c.catalog, engine: 2 }).issues;
-    expect(found.map((i) => i.message)).toContain('missing field "owner"');
+    expect(found.map((i) => i.message)).toContain("Owner is missing");
   });
 
   it("uses the checkout's catalog", () => {
@@ -201,8 +199,8 @@ describe("a run-time parameter", () => {
     step.params.nonsense = true;
     expect(check().map((i) => i.message)).toEqual(
       expect.arrayContaining([
-        `step ${step.stage_id}: must be array`,
-        `step ${step.stage_id}: unknown field "nonsense"`,
+        `step ${step.stage_id}: must be a list`,
+        `step ${step.stage_id}: Nonsense is not a field here`,
       ]),
     );
   });
@@ -221,9 +219,9 @@ describe("a contract file that cannot be used", () => {
     });
   const cases: [what: string, file: string, content: string | Error, says: RegExp][] = [
     ["unreadable", CATALOG, new Error("permission denied"), /permission denied/],
-    ["not JSON", CATALOG, "{", /not valid JSON/],
-    ["not JSON", V1, "", /not valid JSON/],
-    ["a repeated key", CATALOG, '{"source":"desktop","source":"desktop"}', /appears twice/],
+    ["not JSON", CATALOG, "{", /^line 1, column 2 isn't valid JSON$/],
+    ["not JSON", V1, "", /^line 1, column 1 isn't valid JSON$/],
+    ["a repeated key", CATALOG, '{"source":"desktop","source":"desktop"}', /is written twice/],
     ["not an object", V2, "[]", /a JSON Schema is an object/],
     ["a schema that cannot be used", V1, '{"type":"strnig"}', /\/type/],
     ["an empty catalog", CATALOG, "{}", /missing field "actions"/],
@@ -281,11 +279,18 @@ describe("a contract file that cannot be used", () => {
     expect(c.errors).toHaveLength(1);
     expect(c.errors[0]?.file).toBe(name);
     expect(c.errors[0]?.message).toMatch(says);
-    // It is there, so it is not one of the files the checkout does not have.
-    expect(c.stubNote).not.toContain(name);
+    // It is there, so the checkout does have it; the editor's own copy stands in all the same.
+    const copy = c.ownCopies?.find((o) => o.file === name);
+    expect(copy).toMatchObject({ unusable: true });
+    expect(copy?.missing).toBeUndefined();
     const found = issues(c);
     expect(found).toHaveLength(1);
     expect(found[0]).toMatchObject({ code: "contract", severity: "error" });
     expect(found[0]?.message).toContain(name);
+    if (typeof content === "string" && content.length < 2) {
+      expect(found[0]?.message).toMatch(
+        /^Can't read .+\.json: line 1, column \d+ isn't valid JSON\. The editor's own copy is used\.$/,
+      );
+    }
   });
 });

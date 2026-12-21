@@ -43,7 +43,7 @@ describe("a Lite pack", () => {
       });
       return packRules.problems(c).join("\n");
     };
-    expect(without("requires")).toContain('{"engine": ">=3", "gateway": ">=0.2.0"}');
+    expect(without("requires")).toContain('Engine ">=3" and Gateway ">=0.2.0"');
     expect(without("changelog")).toContain("changelog note");
   });
 
@@ -53,8 +53,8 @@ describe("a Lite pack", () => {
     });
     const said = packRules.problems({ ...plain, published: [] });
     for (const id of ["paper-plane", "quick-card"]) {
-      for (const what of ["requires", "changelog note"]) {
-        expect(said.some((p) => p.includes(`workflow ${id}`) && p.includes(what))).toBe(true);
+      for (const what of ["which engine", "changelog note"]) {
+        expect(said.some((p) => p.includes(`playbook ${id}`) && p.includes(what))).toBe(true);
       }
     }
   });
@@ -70,7 +70,7 @@ describe("a Lite pack", () => {
     doc.workflows[1] = { ...back, version: "7.0.0", changelog: "Is back" };
     const published = [OLD[0]!, shipped("1.1.0", JSON.stringify(without))];
     const said = packRules.problems({ version: "1.2.0", text: JSON.stringify(doc), published });
-    expect(said.join("\n")).toContain("unchanged since");
+    expect(said.join("\n")).toContain("nothing changed in playbook quick-card");
   });
 
   it("names each changed playbook when there are several notes", () => {
@@ -102,7 +102,7 @@ describe("any version", () => {
     const doc = JSON.parse(renamed.text);
     doc.stages[0].stage_id = "renamed-step";
     const said = flowRules.problems({ ...renamed, text: JSON.stringify(doc) });
-    expect(said.join("\n")).toContain("major");
+    expect(said.join("\n")).toContain("needs version 2.0.0 or higher");
   });
 
   it("is not measured against a published one that cannot be read", () => {

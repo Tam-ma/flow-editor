@@ -251,7 +251,13 @@ describe("engine", () => {
     expect(errors(issues).map((i) => [i.code, i.pointer])).toEqual([
       ["needs-newer-engine", "/workflows/0/changelog"],
     ]);
-    expect(issues[0]?.message).toContain("field:WorkflowDef.changelog");
+    // The real baseline, with an older engine picked: the feature in words.
+    expect(catalog.engine?.baseline).toBe(1);
+    expect(issues[0]?.message).toMatch(
+      /^playbook .+ uses the Changelog field, which engine 1 cannot run \(it needs engine 2\)$/,
+    );
+    const two = validatePack(packText["1.1.1"], { catalog, engine: 2 });
+    expect(errors(two)).toEqual([]);
     expect(validatePack(packText["1.1.0"], { catalog, engine: 1 })).toEqual([]);
   });
 
@@ -347,7 +353,7 @@ describe("validation", () => {
       );
       const adapter = liteAdapter(0, catalog, [{ file: "x.json", message: "torn" }]);
       const issues = adapter.validateWhole!(t, { catalog, shipped: packText["1.1.1"] });
-      expect(issues.some((i) => /needs a patch bump.*quick-card/.test(i.message))).toBe(true);
+      expect(issues.some((i) => /needs a patch bump.*quick-card/.test(i.detail ?? ""))).toBe(true);
       expect(issues.filter((i) => i.code === "contract")).toHaveLength(1);
     });
   });

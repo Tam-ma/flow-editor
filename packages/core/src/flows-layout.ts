@@ -45,7 +45,7 @@ export function flowsLayout(text: string): Map<FlowsFolder, string> {
     const path = obj(sources[name])?.path;
     if (typeof path !== "string") throw refuse(`names no folder for ${name}`);
     if (!path.split("/").every(isFolderName)) {
-      throw refuse(`puts ${name} in a folder that is not one inside the checkout`);
+      throw refuse(`puts ${name} in a folder that is not one inside the flows folder`);
     }
     out.set(name, path);
   }

@@ -83,7 +83,7 @@ export function rulesOf(source: SourceDef, contract: SourceContract): PublishRul
         if (f.doc === null) out.push(`${f.version} is published, and cannot be read: ${f.why}`);
       }
       for (const e of contract.errors) {
-        out.push(`${e.file} of the ${source.displayName} checkout cannot be used: ${e.message}`);
+        out.push(`${e.file} in the ${source.displayName} folder cannot be used: ${e.message}`);
       }
       const base = newestFile(versions, published) as Shipped | undefined;
       const ctx = {

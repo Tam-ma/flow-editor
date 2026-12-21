@@ -14,7 +14,7 @@ The whole window at 1440×900. Desktop's actions, Brain's activities and every f
 - [in-add-step.png](in-add-step.png): The same list where a step is added, under the other kinds of step.
 - [published-flow.png](published-flow.png): A published version is open: nothing can be added to it, and why.
 - [no-flow.png](no-flow.png): No flow is open: the list can be read all the same.
-- [lite.png](lite.png): Lite: its stage kinds, and the actions a stage can run.
-- [brain.png](brain.png): Brain: its activities, by category.
+- [lite.png](lite.png): Lite: its kinds of step, and the actions a step can run.
+- [brain.png](brain.png): Brain: its actions, by category.
 - [list-missing.png](list-missing.png): The folder has no list: the one the editor came with, and a line that says so.
 - [list-unreadable.png](list-unreadable.png): Empty: the folder has a list that cannot be read.

@@ -1,6 +1,7 @@
 import {
   type ActionCatalog,
   type ContractFile,
+  type OwnCopy,
   readValue,
   type SourceAdapter,
   type SourceId,
@@ -35,8 +36,15 @@ export interface SourceContract {
   // biome-ignore lint/suspicious/noExplicitAny: each source has its own document type
   adapter(part: number): SourceAdapter<any>;
   catalog: ActionCatalog;
-  /** Names the bundled copies that stand in for files the checkout does not have. */
-  stubNote?: string;
+  /** The files the product's folder does not have, for which the editor's own copies are used. */
+  ownCopies: OwnCopy[];
+  /** No folder of the product is chosen: every file is the editor's own copy. */
+  noFolder?: boolean;
+  /**
+   * The folder of the product that was chosen cannot be opened now, and why: every file is the
+   * editor's own copy until it can.
+   */
+  lost?: string;
   /** The contract files in the checkout that cannot be used, and why. */
   errors: { file: string; message: string }[];
 }
@@ -145,13 +153,8 @@ export const SOURCES: readonly SourceDef[] = [
     judgedBy: { schemas: () => [LITE_SCHEMA_PATH], catalog: LITE_CATALOG_PATH },
     bundledTogether: true,
     contract(files) {
-      const { catalog, errors, stubNote } = liteCheckoutContract(files);
-      return {
-        adapter: (part) => liteAdapter(part, catalog, errors),
-        catalog,
-        errors,
-        ...(stubNote ? { stubNote } : {}),
-      };
+      const { catalog, errors, ownCopies } = liteCheckoutContract(files);
+      return { adapter: (part) => liteAdapter(part, catalog, errors), catalog, errors, ownCopies };
     },
     head(doc) {
       const o = obj(doc);

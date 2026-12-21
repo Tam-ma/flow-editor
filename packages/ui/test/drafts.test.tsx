@@ -21,7 +21,7 @@ import {
   setTitle,
   start,
 } from "./flows-app.tsx";
-
+import { clickSetting, settingText } from "./in-settings.ts";
 import { typeText } from "./versions-app.tsx";
 
 beforeAll(fillJsdom);
@@ -179,8 +179,8 @@ describe("questions that come together", () => {
     await waitFor(() => expect(saveButton().disabled).toBe(true));
     host.files.set("/other/flows.json", LAYOUT);
     host.next.folder = "/other";
-    click("change-flows");
-    await waitFor(() => expect(screen.getByTestId("flows-path").textContent).toBe("/other"));
+    clickSetting("change-flows");
+    await waitFor(() => expect(settingText("flows-path")).toBe("/other"));
   });
 });
 
@@ -408,5 +408,28 @@ describe("a question", () => {
     fireEvent.click(button);
     fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(document.activeElement).toBe(button));
+  });
+});
+
+describe("the version a flow is measured from", () => {
+  const more = () => {
+    const f = JSON.parse(flow("sample.one", "1.0.1"));
+    f.stages.push({ ...f.stages[0], stage_id: "more" });
+    return JSON.stringify(f, null, 2);
+  };
+
+  it("is the previous one, not a published one, when nothing says what is published", async () => {
+    await start(seeded({ published: null, files: { [`${LOCAL}/1.0.1.json`]: more() } }));
+    await open("sample.one");
+    await waitFor(() => expect(document.body.textContent).toContain("(now 1.0.1, previous 1.0.0)"));
+    expect(document.body.textContent).not.toMatch(/published 1\.0\.0/);
+  });
+
+  it("is the published one when that is known", async () => {
+    await start(seeded({ files: { [`${LOCAL}/1.0.1.json`]: more() } }));
+    await open("sample.one");
+    await waitFor(() =>
+      expect(document.body.textContent).toContain("(now 1.0.1, published 1.0.0)"),
+    );
   });
 });

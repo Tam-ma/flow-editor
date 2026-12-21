@@ -36,6 +36,7 @@ import { validateBrain } from "./brain.ts";
 import { defaultExec, type Exec, UsageError } from "./exec.ts";
 import { type PackFolder, packFolderOf, readPacks, refuseMoved } from "./packs.ts";
 import { type Place, placeOf, publishedFiles } from "./published.ts";
+import { said } from "./said.ts";
 import { runTammaBrain, type ToolFinding } from "./tamma.ts";
 
 export type { ExecResult } from "./exec.ts";
@@ -299,7 +300,19 @@ function validate(argv: string[], io: CliIO): number {
     const contract = desktopOf(resolve(io.cwd, checkout));
     chosen = { ...chosen, adapter: contract.adapter as SourceAdapter<unknown> };
     catalog = contract.catalog;
-    contractNote = contract.stubNote;
+    const own = (which: (o: (typeof contract.ownCopies)[number]) => unknown) =>
+      contract.ownCopies.filter(which).map((o) => o.file);
+    const said = [
+      own((o) => o.missing).length
+        ? `Not in this checkout: ${own((o) => o.missing).join(" and ")}.`
+        : "",
+      own((o) => o.unusable).length
+        ? `Not usable in this checkout: ${own((o) => o.unusable).join(" and ")}.`
+        : "",
+    ].filter(Boolean);
+    contractNote = said.length
+      ? `${said.join(" ")} The editor's own copies are used in their place.`
+      : undefined;
   } else if (source === "desktop") {
     contractNote =
       "Checked against the editor's bundled copies of Desktop's schemas and catalog: give --checkout <tamma-desktop> for what a checkout has.";
@@ -397,6 +410,7 @@ function validate(argv: string[], io: CliIO): number {
         ...ctx,
         file: x.place ?? x.file,
         ...(prev ? { shipped: prev.text } : {}),
+        ...(!baseline && prev ? { measuredFrom: "previous" as const } : {}),
       }).issues;
     });
   }
@@ -474,7 +488,9 @@ function validate(argv: string[], io: CliIO): number {
     for (const r of report) {
       if (r.issues.length === 0 && !r.tammaBrain?.length) io.out(`ok  ${r.file}`);
       for (const i of r.issues) {
-        io.out(`${r.file}:${i.line ?? 1}:${i.column ?? 1}: ${i.severity} [${i.code}] ${i.message}`);
+        io.out(
+          `${r.file}:${i.line ?? 1}:${i.column ?? 1}: ${i.severity} [${i.code}] ${i.message}${said(i)}`,
+        );
       }
       for (const f of r.tammaBrain ?? []) {
         const wf = f.workflow ? ` (workflow ${f.workflow})` : "";
