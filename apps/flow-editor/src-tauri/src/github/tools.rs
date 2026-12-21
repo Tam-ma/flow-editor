@@ -782,6 +782,7 @@ impl Lease {
             file: Some(file),
             parent: dir.parent().unwrap().to_owned(),
             commit: "held-by-a-test".into(),
+            dir: dir.to_owned(),
         }
     }
 }
