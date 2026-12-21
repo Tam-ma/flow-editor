@@ -1166,7 +1166,7 @@ function LITE_SCENES(): Scene[] {
       },
       {
         name: "lite-run-not-available",
-        says: "When the runner that came with the editor is not whole: only that, and to try again.",
+        says: "When the runner that came with the editor is not whole: a plain reason, with the path under Details, and to try again.",
         go: async (page) => {
           await openLite(page, { status: liteNotAvailable });
           await expect(page.getByTestId("look-again")).toHaveText("Try again");
