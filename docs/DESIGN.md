@@ -1042,11 +1042,20 @@ on this computer, offline (see [docs/contracts/lite.md](contracts/lite.md#runner
 in `src-tauri/src/runner/lite.rs`, and differs from Desktop's in what it needs:
 
 - **The program** is that of the release the flows name: `flows.json`'s `tooling` for Lite gives
-  the repository and the release, `flow-runner-<commit>`. The editor downloads its archive for this
-  system from GitHub with the tooling of `src-tauri/src/github` (`GitHub::launch`, over
-  `GitHub::runner()`), checks it against the release's `SHA256SUMS` and its `COMMIT`, and keeps it
-  in the data folder, so later runs need no network. A run holds a lease on its version until it
-  ends, so the version is not removed under it. The panel says "From its release", and its tooltip
+  the repository and the release, `flow-runner-<commit>`. The flows are those the editor works
+  from: a flows checkout a developer chose, else the app's own copy (`github::flows_of`), the same
+  for the status, the download and the launch. With neither, as on a new install before the
+  sign-in, the panel says "Sign in with GitHub to get the flows.", and no checkout is used in its
+  place; a `flows.json` that cannot be read says "The flows' flows.json cannot be read." with why
+  under Details. The editor downloads the archive for this system from GitHub with the tooling of
+  `src-tauri/src/github` (`GitHub::launch`, over `GitHub::runner()`), checks it against the
+  release's `SHA256SUMS` and its `COMMIT`, and that it is whole: its Worker, and when it brings a
+  `wrangler/`, the wrangler version its `package.json` names, `bin/wrangler.js` and this system's
+  workerd (`lite::release_layout`). It keeps it in the data folder, so later runs need no network.
+  The status checks a kept version by its files' names and sizes alone, so its program is run (to
+  ask its version) only once every file of it is checked and the version held, as for a start. A
+  run holds a lease on its version until its runner ends, also when it crashes or the editor
+  closes, so the version is not removed under it. The panel says "From its release", and its tooltip
   names the commit and the engine. A program the owner picks goes before it (Settings' developer
   section); it must lie in a `tamma-brain` checkout, whose Worker it runs, never that of the
   checkout chosen for the flows, which may be of another version. When the flows name no release,
@@ -1060,8 +1069,10 @@ in `src-tauri/src/runner/lite.rs`, and differs from Desktop's in what it needs:
   (`github_runner_progress` counts the bytes as they are written). It downloads the archive
   the release listed when the tab looked, and nothing else: #35 refuses one that changed since. With no network and nothing kept: "Lite test runs need the internet
   once to get this version's runner.", and Try again. A download that fails says "This version's
-  runner could not be downloaded:" and why, in a sentence, with Try again, and is not tried again
-  by itself, also when the tab is opened again. A release with no archive for this system (those
+  runner could not be downloaded." with what the computer said under Details, closed, and Try
+  again, and is not tried again by itself, also when the tab is opened again. Try again looks first,
+  and downloads what the flows name then, never an offer from before. The bar stops at 99% until
+  the download is checked. A release with no archive for this system (those
   before tamma-brain#61 have none for Windows) says only "This version's runner isn't available.",
   with the reason under Details, closed, and Try again. Nobody is asked to build or install
   anything, and no program is offered in its place. The commands that build the runner and its
@@ -1071,9 +1082,15 @@ in `src-tauri/src/runner/lite.rs`, and differs from Desktop's in what it needs:
   wrangler@<version>`, which npm downloads on its first run on a computer, about 80 MB, without a
   word. For those the editor gets it first, as npx would, into npm's cache
   (`src-tauri/src/runner/tools.rs`): the panel says "Getting Lite's runner tools (once, about N MB)"
-  with how far it has come, and a failure says so plainly, with Try again and npm's own words under
-  Details. Whether a release needs it is read from the release (its `wrangler/`, and the wrangler
-  its program runs), not from a version number. Such a release still needs the network at the start
+  with about how far this attempt has come (what was there before is not counted; never 100%
+  before it is checked, and no number once past what was expected), and a failure says so
+  plainly, with Try again and npm's own words under Details. npm gets only its own registry and
+  empty settings files of its own, whatever `npmrc` there is. They count as there only once the
+  wrangler got has run (`--version`); what npx left that did not run is removed, to be got whole.
+  A thread of the editor follows npx to its end and lets go of the lock then, whether the page
+  asks how it goes or not. Stopping the run while they are got stops it, and nothing starts after.
+  Whether a release needs them is read from the release (no `wrangler/` in it), never from its
+  program, and a developer folder never does: its runner gets what it runs itself. Such a release still needs the network at the start
   of each run: offline, its npx waits about 70 s for npm's registry before it uses what it has.
   Once no release in use is older (the flows name `db3f458`), the module's doc lists what to remove.
 - **The pin** is `apps/flow-editor/lite-runner.json`: Node's version and the SHA-256 of each of its

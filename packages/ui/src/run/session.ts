@@ -138,7 +138,7 @@ export interface RunSessionState {
   error: string | null;
   /** The release the flows name being downloaded: its size, and how many bytes have come. */
   gettingRunner: { size: number; done: number } | null;
-  /** Why downloading it failed, until it is tried again. */
+  /** What the computer said when downloading it failed, for the details, until it is tried again. */
   runnerFailed: string | null;
   /** What an older release gets before its first run, while it is got, or why it could not be. */
   tools: ToolsState | null;
@@ -211,8 +211,8 @@ export class RunSession {
   /** The release whose download failed: it is not tried again until asked. */
   private refused: string | null = null;
   private readonly listeners = new Set<() => void>();
-  /** Tries again what getting the tools held up. */
-  private afterTools: (() => void) | null = null;
+  /** Tries again what getting the tools held up, for that source. */
+  private afterTools: { source: SourceId; again: () => void } | null = null;
   private looks = 0;
   private count = 0;
   private active: Active | null = null;
@@ -499,6 +499,11 @@ export class RunSession {
    * that source.
    */
   async stop(source?: SourceId): Promise<void> {
+    // Tools that could not be got are for the run that was asked for: not tried again for it.
+    if (this.afterTools && (source === undefined || this.afterTools.source === source)) {
+      this.afterTools = null;
+      this.set({ tools: null });
+    }
     const a = this.active;
     if (!a || (source !== undefined && a.source !== source)) return;
     a.cancelled = true;
@@ -580,30 +585,49 @@ export class RunSession {
     } catch (e) {
       over = true;
       this.refused = keyOf(get);
-      this.set({ runnerFailed: `This version's runner could not be downloaded: ${failure(e)}` });
+      this.set({ runnerFailed: failure(e) });
     } finally {
       this.set({ gettingRunner: null });
     }
   }
 
   /**
+   * "Try again" after a download failed: what the flows name now is looked for first, and that is
+   * downloaded, never what was offered before.
+   */
+  async getRunnerAgain(source: SourceId): Promise<void> {
+    this.refused = null;
+    this.set({ runnerFailed: null });
+    await this.look(source);
+  }
+
+  /**
    * Gets what an older release of the runner gets before its first run, saying how far it has
    * come: whether they are there now. When they are not, `again` is what "Try again" does.
    */
-  private async getTools(source: SourceId, bytes: number, again: () => void): Promise<boolean> {
+  private async getTools(a: Active, bytes: number, again: () => void): Promise<boolean> {
     const { getTools, readTools } = this.runner;
     if (!getTools || !readTools) return true;
+    const { source } = a;
     this.afterTools = null;
     this.set({ tools: { state: "getting", bytes, done: 0, total: 0 }, error: null });
+    // Stopped meanwhile: nothing more of it, and nothing to try again.
+    const given = () => {
+      this.set({ tools: null });
+      return false;
+    };
     const failed = (details: string) => {
-      this.afterTools = again;
+      if (a.cancelled) return given();
+      this.afterTools = { source, again };
       this.set({ tools: { state: "failed", bytes, details } });
       return false;
     };
     try {
       await getTools.call(this.runner, source);
       for (;;) {
+        if (a.cancelled) return given();
         const p = await readTools.call(this.runner, source);
+        if (a.cancelled) return given();
         if (p.state === "failed") return failed(p.details);
         if (p.state === "ready") break;
         this.set({ tools: { state: "getting", bytes, done: p.done, total: p.total } });
@@ -613,25 +637,22 @@ export class RunSession {
     }
     this.set({ tools: null });
     await this.look(source);
-    return true;
+    return !a.cancelled;
   }
 
   /** Tries again to get the tools, and then to run as was asked. */
   toolsAgain(): void {
-    const again = this.afterTools;
+    const after = this.afterTools;
     this.afterTools = null;
-    again?.();
+    after?.again();
   }
 
-  /** Runs the flow, and follows it to its end. Does nothing while a run is going. */
+  /**
+   * Runs the flow, and follows it to its end. Does nothing while a run is going, or is being made
+   * ready: from the first, there is a run to stop.
+   */
   async start(opts: StartOptions): Promise<void> {
-    if (this.active || this.state.tools?.state === "getting") return;
-    const status = this.statusOf(opts.source);
-    if (status?.state === "ready" && status.tools) {
-      const again = () => void this.start(opts);
-      if (!(await this.getTools(opts.source, status.tools.bytes, again))) return;
-      if (this.active) return;
-    }
+    if (this.active) return;
     let finished = () => {};
     const a: Active = {
       source: opts.source,
@@ -647,8 +668,14 @@ export class RunSession {
       }),
     };
     this.active = a;
-    this.set({ starting: true, error: null });
     try {
+      const status = this.statusOf(opts.source);
+      if (status?.state === "ready" && status.tools) {
+        const again = () => void this.start(opts);
+        if (!(await this.getTools(a, status.tools.bytes, again))) return;
+      }
+      if (a.cancelled) return;
+      this.set({ starting: true, error: null });
       await this.runAll(a, opts);
     } catch (e) {
       if (!a.cancelled) this.fail(`The run did not start: ${failure(e)}`);

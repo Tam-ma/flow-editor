@@ -54,6 +54,12 @@ impl Checkouts {
         })
     }
 
+    /// The flows checkout chosen, if one is: its flows.json names each source's runner before the
+    /// app's own copy does.
+    fn flows(&self) -> Option<PathBuf> {
+        self.0.lock().unwrap().flows.clone()
+    }
+
     /// Where the source's flows are now.
     fn place(&self, source: &str) -> Result<Place, HostError> {
         let (flows, product) = {
@@ -237,12 +243,15 @@ fn github_check_tools<R: Runtime>(
 fn github_get_runner<R: Runtime>(
     app: AppHandle<R>,
     github: State<'_, Arc<github::GitHub>>,
+    checkouts: State<'_, Checkouts>,
     source: String,
     shown: github::Shown,
 ) -> Result<Vec<github::tools::Fetched>, HostError> {
     let (config, data) = github_dirs(&app, &github)?;
+    // The flows the editor works from, as for the status and the launch.
+    let flows = github::flows_of(&data, checkouts.flows().as_deref());
     github
-        .get_runner(&config, &data, &source, &shown)
+        .get_runner(&config, &data, flows.as_deref(), &source, &shown)
         .map_err(io)
 }
 
@@ -598,13 +607,18 @@ pub fn run() {
         let node = resources.join("lite-runner").join("node");
         app.state::<runner::Runner>().node_at(node);
     }
-    // Lite's runner is the release the flows name, as GitHub's tooling keeps it.
+    // Lite's runner is the release the flows the editor works from name, as GitHub's tooling
+    // keeps it: a flows checkout chosen, else the app's own copy.
     let handle = app.handle().clone();
     app.state::<runner::Runner>()
         .releases_from(Arc::new(move |source: &str, ask: github::Ask| {
             let github = handle.state::<Arc<github::GitHub>>();
+            let chosen = handle.state::<Checkouts>().flows();
             match github_dirs(&handle, &github) {
-                Ok((config, data)) => github.launch(&config, &data, source, ask),
+                Ok((config, data)) => {
+                    let flows = github::flows_of(&data, chosen.as_deref());
+                    github.launch(&config, &data, flows.as_deref(), source, ask)
+                }
                 Err(e) => github::Launch::Failed {
                     why: e.message,
                     detail: None,

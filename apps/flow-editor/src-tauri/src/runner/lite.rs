@@ -72,6 +72,10 @@ pub const COULD_NOT_GET: &str = "This version's runner could not be downloaded."
 pub const NOT_KEPT: &str = "This version's runner is not on this computer: look again to get it.";
 /// Why, when the flows name none.
 pub const NONE_NAMED: &str = "The flows name no version of Lite's runner.";
+/// Before the sign-in there are no flows, so no version of the runner to get.
+pub const SIGN_IN_FOR_FLOWS: &str = "Sign in with GitHub to get the flows.";
+/// The flows' flows.json cannot be read: what it names is not known.
+pub const FLOWS_UNREADABLE: &str = "The flows' flows.json cannot be read.";
 
 /// What was said, as a sentence of its own.
 pub fn sentence(said: &str) -> String {
@@ -192,6 +196,63 @@ pub fn released(program: &Path) -> Released {
         commit: commit.trim().to_owned(),
         root,
     }
+}
+
+/// The folder of workerd's package for `system` in `wrangler/node_modules/@cloudflare`, and its
+/// program, as npm puts it there.
+pub fn workerd_of(system: &str) -> Option<(&'static str, &'static str)> {
+    Some(match system {
+        "aarch64-apple-darwin" => ("workerd-darwin-arm64", "workerd"),
+        "x86_64-apple-darwin" => ("workerd-darwin-64", "workerd"),
+        "x86_64-pc-windows-msvc" => ("workerd-windows-64", "workerd.exe"),
+        "x86_64-unknown-linux-gnu" => ("workerd-linux-64", "workerd"),
+        _ => return None,
+    })
+}
+
+/// Whether a release of Lite's runner for `system`, unpacked at `top`, is whole: its Worker, and
+/// when it brings a `wrangler/`, the wrangler it names with its program and this system's
+/// workerd. Says whether it brings one; or what it lacks.
+pub fn release_layout(top: &Path, system: &str) -> Result<bool, String> {
+    for file in ["lite-worker/index.js", "lite-worker/package.json"] {
+        if !top.join(file).is_file() {
+            return Err(format!("it has no {file}"));
+        }
+    }
+    let dir = top.join("wrangler");
+    if !dir.exists() {
+        return Ok(false);
+    }
+    let read = |file: &str| -> Result<serde_json::Value, String> {
+        let text = fs::read_to_string(dir.join(file))
+            .map_err(|_| format!("its wrangler has no {file}"))?;
+        serde_json::from_str(&text).map_err(|_| format!("its wrangler's {file} cannot be read"))
+    };
+    let named = read("package.json")?;
+    let named = named
+        .pointer("/dependencies/wrangler")
+        .and_then(serde_json::Value::as_str)
+        .map(|v| v.trim_start_matches(['^', '~', '=']).to_owned())
+        .ok_or("its wrangler's package.json names no version of wrangler")?;
+    let is = read("node_modules/wrangler/package.json")?;
+    let is = is
+        .get("version")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default();
+    if is != named {
+        return Err(format!("its wrangler is {is:?}, not the {named} it names"));
+    }
+    if !top.join(WRANGLER).is_file() {
+        return Err("its wrangler has no bin/wrangler.js".into());
+    }
+    let (package, exe) = workerd_of(system).ok_or(format!("there is no workerd for {system}"))?;
+    let workerd = format!("node_modules/@cloudflare/{package}/bin/{exe}");
+    if !dir.join(&workerd).is_file() {
+        return Err(format!(
+            "its wrangler has no workerd for this computer ({workerd})"
+        ));
+    }
+    Ok(true)
 }
 
 /// An abort is taken at the next stage, so one that comes while the gateway starts waits for it.
@@ -1507,7 +1568,11 @@ pub(crate) mod tests {
         // argument.
         let ours = put_editor_node(&dir.join("Tamma Flow Editor.app/lite-runner/node"));
         let args = |wrangler: bool| {
-            let program = put_release(&dir.join(format!("app data/kept {wrangler}")), wrangler, "exit 0");
+            let program = put_release(
+                &dir.join(format!("app data/kept {wrangler}")),
+                wrangler,
+                "exit 0",
+            );
             let runner = Runner::default();
             runner.node_at(ours.clone());
             releases(&runner, Some(program.clone()), || unreachable!());
@@ -2052,7 +2117,10 @@ exit 3"#,
         runner.get_tools(found).unwrap();
         let (mut most, mut reads) = (0, 0);
         loop {
-            match runner.read_tools(found, Duration::from_secs(1)) {
+            match runner
+                .read_tools(Duration::from_secs(1))
+                .expect("being got")
+            {
                 Progress::Getting { done, .. } => (most, reads) = (most.max(done), reads + 1),
                 Progress::Ready => break,
                 Progress::Failed { details } => panic!("{details}"),
@@ -2259,8 +2327,6 @@ exit 3"#,
                 if place.wrangler {
                     assert!(runner.tools_needed(&found).is_none());
                 } else {
-                    let package = crate::runner::tools::tools().package;
-                    assert!(crate::runner::tools::runs_npx_of(&found.program, &package));
                     let got = get_tools_first(&runner, &found);
                     let was_first = first.swap(false, std::sync::atomic::Ordering::SeqCst);
                     let new_machine = std::env::var_os("CI").is_some();

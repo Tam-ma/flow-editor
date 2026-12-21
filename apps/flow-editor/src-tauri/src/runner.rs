@@ -761,10 +761,7 @@ impl Runner {
 
     /// The version of a program that is what it is asked as, or why it is not.
     fn version(&self, asks: Asks, program: &Path) -> Result<String, String> {
-        let mut changed = vec![is_program(program).map_err(|e| e.message)?];
-        if asks == Asks::Node {
-            changed.push(lite::npx(program.parent().unwrap_or(program))?);
-        }
+        let changed = Self::stamp(asks, program)?;
         let key = (asks, program.to_owned());
         let known = self.versions.lock().unwrap().get(&key).cloned();
         if let Some((_, version)) = known.filter(|(at, _)| *at == changed) {
@@ -778,6 +775,24 @@ impl Runner {
         let mut versions = self.versions.lock().unwrap();
         versions.insert(key, (changed, version.clone()));
         Ok(version)
+    }
+
+    /// When the program, and for Node its npx, were last changed: a version known is known as long
+    /// as they are not.
+    fn stamp(asks: Asks, program: &Path) -> Result<Vec<SystemTime>, String> {
+        let mut changed = vec![is_program(program).map_err(|e| e.message)?];
+        if asks == Asks::Node {
+            changed.push(lite::npx(program.parent().unwrap_or(program))?);
+        }
+        Ok(changed)
+    }
+
+    /// The version of a program already asked, unchanged since: found without running it.
+    fn known_version(&self, asks: Asks, program: &Path) -> Option<String> {
+        let changed = Self::stamp(asks, program).ok()?;
+        let versions = self.versions.lock().unwrap();
+        let (at, version) = versions.get(&(asks, program.to_owned()))?;
+        (*at == changed).then(|| version.clone())
     }
 
     /// The source's runner, or why there is none.
@@ -907,6 +922,15 @@ impl Runner {
                 Launch::NoneNamed => {
                     return says(lite::NOT_AVAILABLE, Some(lite::NONE_NAMED.into()))
                 }
+                // Before the sign-in: no flows, so no version to run, and no checkout in its place.
+                Launch::NoFlows => return says(lite::SIGN_IN_FOR_FLOWS, None),
+                Launch::Unreadable { why, detail } => {
+                    let said = match detail {
+                        Some(detail) => format!("{why}: {detail}"),
+                        None => why,
+                    };
+                    return says(lite::FLOWS_UNREADABLE, Some(lite::sentence(&said)));
+                }
                 Launch::NotKept => return says(lite::NOT_KEPT, None),
                 Launch::Get(shown) => {
                     return Err(missing(lite::GET_ONCE, None, vec![], Some(Box::new(shown))))
@@ -924,7 +948,23 @@ impl Runner {
                 }
             };
             let kept = lite::released(&program);
-            let version = match self.version(Asks::Lite, &program) {
+            // A program is run only once every file of it is checked, and its version held while it
+            // is: a status checks names and sizes alone, so one it has not asked yet is checked as
+            // a start is.
+            let asked = match self.known_version(Asks::Lite, &program) {
+                Some(version) => Ok(version),
+                None => {
+                    let held = match (&lease, release(Ask::Start)) {
+                        (Some(_), _) => None,
+                        (None, Launch::Kept { program: p, lease }) if p == program => lease,
+                        (None, _) => return says(lite::NOT_KEPT, None),
+                    };
+                    let asked = self.version(Asks::Lite, &program);
+                    drop(held);
+                    asked
+                }
+            };
+            let version = match asked {
                 Ok(version) => format!("{}, {version}", kept.short()),
                 Err(why) => return says(lite::NOT_AVAILABLE, Some(why)),
             };

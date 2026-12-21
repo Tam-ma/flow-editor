@@ -779,10 +779,14 @@ impl Lease {
     pub fn held(dir: &Path) -> Lease {
         let file = open_lease(dir).unwrap();
         file.try_lock_shared().unwrap();
+        let parent = dir.parent().unwrap().to_owned();
+        let commit = "held-by-a-test";
+        // A pointer that is in doubt: letting go of the test's lease removes nothing.
+        fs::write(pointer(&parent, commit), "a test's").unwrap();
         Lease {
             file: Some(file),
-            parent: dir.parent().unwrap().to_owned(),
-            commit: "held-by-a-test".into(),
+            parent,
+            commit: commit.into(),
             dir: dir.to_owned(),
         }
     }
@@ -2019,6 +2023,10 @@ pub fn fetch_runner_seen(
     if !made.files.iter().any(|f| f.path == program) {
         return Err(Failure::not_expected(format!("it has no {name}")));
     }
+    if source == "lite" {
+        crate::runner::lite::release_layout(&unpacked.join(&top), system)
+            .map_err(Failure::not_expected)?;
+    }
     unquarantine(&unpacked);
     start(&unpacked.join(&top).join(&name)).map_err(|why| Failure::Failed {
         why: "did not start".into(),
@@ -2397,8 +2405,20 @@ pub mod tests {
         for (path, kind, data) in entries {
             let mut h = tar::Header::new_gnu();
             let name = path.as_bytes();
-            h.as_old_mut().name[..name.len()].copy_from_slice(name);
             h.set_entry_type(*kind);
+            if name.len() > 100 {
+                // A longer name, as GNU tar writes it: in an entry of its own before.
+                let mut long = tar::Header::new_gnu();
+                long.as_old_mut().name[..13].copy_from_slice(b"././@LongLink");
+                long.set_entry_type(tar::EntryType::GNULongName);
+                long.set_mode(0o644);
+                long.set_size(name.len() as u64 + 1);
+                long.set_cksum();
+                b.append(&long, [name, b"\0"].concat().as_slice()).unwrap();
+                h.as_old_mut().name.copy_from_slice(&name[..100]);
+            } else {
+                h.as_old_mut().name[..name.len()].copy_from_slice(name);
+            }
             h.set_mode(
                 if path.ends_with("FlowRunner") || path.ends_with("tamma-brain-flows") {
                     0o755

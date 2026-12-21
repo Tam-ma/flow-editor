@@ -102,7 +102,7 @@ export function RunPanel(props: RunPanelProps) {
           status={status}
           onLook={() => void session.look(source)}
           onPick={(from) => void session.pickRunner(source, from)}
-          onGet={() => void session.getRunner(source)}
+          onGet={() => void session.getRunnerAgain(source)}
           getting={s.gettingRunner}
           failed={s.runnerFailed}
           run={run}
@@ -167,13 +167,39 @@ function Tools(props: { tools: ToolsState; onAgain: () => void }) {
         </div>
       </div>
     );
-  const part = tools.total > 0 ? Math.min(1, tools.done / tools.total) : 0;
+  // What is unpacked is measured against about how much it was said to be.
+  return <Getting what={what} done={tools.done} total={tools.total} about testId="lite-tools" />;
+}
+
+/**
+ * Something being downloaded, and how far it has come. Never all of it before it is checked:
+ * 99% at most; and past what was expected, how far is not known, and not made up.
+ */
+function Getting(props: {
+  what: string;
+  done: number;
+  total: number;
+  about?: boolean;
+  testId: string;
+}) {
+  const { what, done, total } = props;
+  const known = total > 0 && done < total;
+  const percent = known ? Math.min(99, Math.round((done / total) * 100)) : null;
   return (
-    <div className="lite-tools" role="status" data-testid="lite-tools">
+    <div className="lite-tools" role="status" data-testid={props.testId}>
       <p>{what}</p>
       <div className="lite-tools-bar">
-        <progress value={tools.done} max={tools.total || 1} aria-label={what} />
-        <span className="muted">{Math.round(part * 100)}%</span>
+        {known ? (
+          <progress value={done} max={total} aria-label={what} />
+        ) : (
+          <progress aria-label={what} />
+        )}
+        {percent === null ? null : (
+          <span className="muted">
+            {props.about ? "about " : ""}
+            {percent}%
+          </span>
+        )}
       </div>
     </div>
   );
@@ -207,20 +233,12 @@ function RunnerNote(props: {
   // again.
   const own = status.state === "missing" && status.from === "release";
   const get = status.state === "missing" ? status.get : undefined;
+  const failed = get ? props.failed : null;
   // Downloading the release the flows name is routine: it is only said, with how far it has come.
   if (get && props.getting) {
     const { size, done } = props.getting;
     const what = `Getting this version's runner, once, ${megabytes(size)}`;
-    const part = size > 0 ? Math.min(1, done / size) : 0;
-    return (
-      <div className="lite-tools" role="status" data-testid="runner-getting">
-        <p>{what}</p>
-        <div className="lite-tools-bar">
-          <progress value={done} max={size || 1} aria-label={what} />
-          <span className="muted">{Math.round(part * 100)}%</span>
-        </div>
-      </div>
-    );
+    return <Getting what={what} done={done} total={size} testId="runner-getting" />;
   }
   // Only of a source whose runner the editor knows: another program would be no use to it.
   const mayPick =
@@ -230,8 +248,13 @@ function RunnerNote(props: {
   return (
     <div className="no-runner" role="note" data-testid="no-runner">
       <strong>{status.state === "missing" ? "No runner" : "Not on this computer"}</strong>
-      <p>{get && props.failed ? props.failed : status.why}</p>
-      {status.state === "missing" && status.details ? (
+      <p>{failed ? "This version's runner could not be downloaded." : status.why}</p>
+      {failed ? (
+        <details className="need-details">
+          <summary>Details</summary>
+          <p className="mono">{failed}</p>
+        </details>
+      ) : status.state === "missing" && status.details ? (
         <details className="need-details">
           <summary>Details</summary>
           <p className="mono">{status.details}</p>

@@ -145,7 +145,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          at=$(node apps/flow-editor/scripts/lite-runner.ts unpack --release "$LITE_RELEASE" --to "$RUNNER_TEMP/lite-runner")
+          at=$(node apps/flow-editor/scripts/lite-runner.ts unpack --release "$LITE_RELEASE" --to "$RUNNER_TEMP/lite runner")
           if [ "$FLOW_EDITOR_LITE_WRANGLER" = brings ]; then
             test -f "$at/wrangler/node_modules/wrangler/bin/wrangler.js"
           else
