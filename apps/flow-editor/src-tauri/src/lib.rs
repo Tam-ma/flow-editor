@@ -1,7 +1,7 @@
 //! The Tauri host of the flow editor. It only does what the page cannot: pick folders and
 //! files, read and write definitions, and keep the checkouts' paths in the app config folder. The
-//! programs it starts are git, to read what is published (see `published`), and the sources' own
-//! flow runners (see `runner`).
+//! programs it starts are git, to read what is published (see `published`), the sources' own flow
+//! runners (see `runner`), and what publishing needs (see `publish`).
 //!
 //! The host owns the checkouts' roots: the page names a definition by source, id and version,
 //! never by path, and every read and write stays inside its folder (see `place` and `flows`).
@@ -61,6 +61,22 @@ impl Checkouts {
             (roots.flows.clone(), roots.products.get(source).cloned())
         };
         place::of(source, flows.as_deref(), product.as_deref())
+    }
+
+    /// The flows checkout, when it is still the one the page means.
+    fn for_publishing(&self, checkout: &str) -> Result<PathBuf, HostError> {
+        let roots = self.0.lock().unwrap();
+        let flows = roots.flows.as_deref().ok_or_else(|| {
+            HostError::new(ErrorKind::NotACheckout, "choose the flows checkout first")
+        })?;
+        let root = Layout::open(flows)?.root;
+        if text(&root) != checkout {
+            return Err(HostError::new(
+                ErrorKind::CheckoutChanged,
+                format!("the flows checkout is now {}", root.display()),
+            ));
+        }
+        Ok(root)
     }
 
     /// The source's place, when it still has the file the page `opened`: the same checkout, and
@@ -194,6 +210,40 @@ fn github_update<R: Runtime>(
 ) -> Result<(), HostError> {
     let (_, data) = github_dirs(&app, &github)?;
     github.update(&data).map_err(io)
+}
+
+/// Each source's rules and runner, as kept on this computer. It asks GitHub nothing.
+#[tauri::command(async)]
+fn github_tools<R: Runtime>(
+    app: AppHandle<R>,
+    github: State<'_, Arc<github::GitHub>>,
+) -> Result<Vec<github::tools::Fetched>, HostError> {
+    let (_, data) = github_dirs(&app, &github)?;
+    Ok(github.tools(&data))
+}
+
+/// Fetches each source's rules at the version the flows name, and finds out about its runner.
+#[tauri::command(async)]
+fn github_check_tools<R: Runtime>(
+    app: AppHandle<R>,
+    github: State<'_, Arc<github::GitHub>>,
+) -> Result<Vec<github::tools::Fetched>, HostError> {
+    let (config, data) = github_dirs(&app, &github)?;
+    github.check_tools(&config, &data).map_err(io)
+}
+
+/// Downloads `source`'s runner, when a run needs it: the one the page showed (`shown`).
+#[tauri::command(async)]
+fn github_get_runner<R: Runtime>(
+    app: AppHandle<R>,
+    github: State<'_, Arc<github::GitHub>>,
+    source: String,
+    shown: github::Shown,
+) -> Result<Vec<github::tools::Fetched>, HostError> {
+    let (config, data) = github_dirs(&app, &github)?;
+    github
+        .get_runner(&config, &data, &source, &shown)
+        .map_err(io)
 }
 
 /// The page is drawn and its settings are loaded. Writes the file `FLOW_EDITOR_READY_FILE` names,
@@ -354,13 +404,11 @@ fn write_flow(
     mode: WriteMode,
     folder: Option<String>,
     seen: Option<place::Seen>,
+    base: Option<String>,
 ) -> Result<FlowVersionFile, HostError> {
     let place = checkouts.bound(&source, &opened, folder.as_deref())?;
-    let folder = folder.as_deref();
-    match seen {
-        Some(seen) => place.write_as_seen(&id, &version, &text, mode, folder, &seen),
-        None => place.write(&id, &version, &text, mode, folder),
-    }
+    let (folder, seen, base) = (folder.as_deref(), seen.as_ref(), base.as_deref());
+    place.write_over(&id, &version, &text, mode, folder, seen, base)
 }
 
 // The dialogs block until the owner answers, so these run off the main thread (async).
@@ -442,10 +490,12 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             github::GitHub::default()
         }))
         .manage(runner::Runner::default())
+        .manage(publish::Publisher::default())
         // A page that loads, again or anew, follows no run.
         .on_page_load(|webview, load| {
             if load.event() == PageLoadEvent::Started {
                 webview.state::<runner::Runner>().stop();
+                webview.state::<publish::Publisher>().abandon();
             } else if let Some(w) = webview.get_webview_window(webview.label()) {
                 window::show(&w);
             }
@@ -484,6 +534,9 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             github_sign_out,
             github_check,
             github_update,
+            github_tools,
+            github_check_tools,
+            github_get_runner,
             runner::runner_status,
             runner::pick_project,
             runner::pick_recording,
@@ -495,7 +548,21 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             runner::run_start,
             runner::run_read,
             runner::run_order,
-            runner::run_stop
+            runner::run_stop,
+            publish::commands::publish_info,
+            publish::commands::publish_start,
+            publish::commands::publish_unfinished,
+            publish::commands::publish_finish,
+            publish::commands::publish_read,
+            publish::commands::publish_confirm,
+            publish::commands::publish_review,
+            publish::commands::publish_agents,
+            publish::commands::publish_merges,
+            publish::commands::publish_tell_merge,
+            publish::commands::publish_cancel,
+            publish::commands::publish_progress,
+            publish::commands::publish_deploy,
+            publish::commands::publish_open,
         ])
 }
 
@@ -512,10 +579,25 @@ pub fn run() {
         .expect("error while starting the flow editor");
     if let Ok(dir) = app.path().app_local_data_dir() {
         app.state::<runner::Runner>().watch(dir.join("runs"));
+        let publisher = app.state::<publish::Publisher>();
+        publisher.watch(dir);
+        publisher.follow(publish::commands::follow());
+    }
+    // Lite's runner, where an installer put it: beside the editor's program, and its Worker in the
+    // resources. A build for development has none there.
+    let programs = std::env::current_exe()
+        .ok()
+        .and_then(|p| Some(p.parent()?.to_owned()));
+    if let (Some(programs), Ok(resources)) = (programs, app.path().resource_dir()) {
+        let resources = resources.join("lite-runner");
+        app.state::<runner::Runner>().bundle_at(programs, resources);
     }
     app.run(|app, event| {
         if let RunEvent::Exit = event {
             app.state::<runner::Runner>().stop();
+            // A pull request that is being opened is, or its branch would stay behind.
+            app.state::<publish::Publisher>()
+                .stop(std::time::Duration::from_secs(30));
         }
     });
 }
@@ -627,6 +709,58 @@ mod ipc_tests {
             assert_eq!(e["kind"], kind, "{cmd}: {e}");
         }
         assert_eq!(invoke(&w, "run_stop", json!({ "run": 1 })), Ok(Value::Null));
+        // None of these gets as far as a program.
+        let info = invoke(&w, "publish_info", json!({})).unwrap();
+        assert_eq!(info["repository"], "Tam-ma/flows");
+        let mut holds = info["holds"].as_array().unwrap().iter();
+        assert!(holds.any(|h| h["folder"] == "brain"), "{info}");
+        let commit = "main";
+        for (cmd, body, kind) in [
+            (
+                "publish_start",
+                json!({ "checkout": "/x", "request": { "summary": "x", "flows": [] } }),
+                "not-a-checkout",
+            ),
+            ("publish_read", json!({ "job": 1 }), "missing"),
+            (
+                "publish_confirm",
+                json!({ "job": 1, "ask": 1, "answers": { "kept": [], "skipped": null } }),
+                "missing",
+            ),
+            (
+                "publish_review",
+                json!({ "job": 1, "ask": 1, "agent": "claude" }),
+                "missing",
+            ),
+            (
+                "publish_tell_merge",
+                json!({ "pull": 1, "how": "stop" }),
+                "missing",
+            ),
+            ("publish_cancel", json!({ "job": 1 }), "missing"),
+            (
+                "publish_finish",
+                json!({ "commit": commit, "how": "remove" }),
+                "missing",
+            ),
+            (
+                "publish_progress",
+                json!({ "folder": "x", "id": "x", "version": "1.0.0", "file": "x/x/1.0.0.json" }),
+                "invalid",
+            ),
+            (
+                "publish_deploy",
+                json!({ "commit": commit, "have": null }),
+                "invalid",
+            ),
+        ] {
+            let e = invoke(&w, cmd, body).unwrap_err();
+            assert_eq!(e["kind"], kind, "{cmd}: {e}");
+        }
+        assert_eq!(invoke(&w, "publish_unfinished", json!({})), Ok(json!([])));
+        assert_eq!(invoke(&w, "publish_merges", json!({})), Ok(json!([])));
+        let e = invoke(&w, "publish_open", json!({ "what": "pull", "number": "x" })).unwrap_err();
+        assert!(e.to_string().contains("number"), "{e}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -709,11 +843,23 @@ mod ipc_tests {
             "github_start_sign_in",
             "github_check",
             "github_update",
+            "github_check_tools",
+            "github_get_runner",
         ] {
-            let e = invoke(&w, cmd, json!({ "login": "sample-owner" })).unwrap_err();
+            let e = invoke(
+                &w,
+                cmd,
+                json!({
+                "login": "sample-owner",
+                "source": "brain",
+                "shown": { "repository": "sample-org/brain", "commit": "0", "asset": 1, "size": 1 }
+            }),
+            )
+            .unwrap_err();
             assert!(!e.to_string().contains("not allowed"), "{cmd}: {e}");
         }
         assert_eq!(invoke(&w, "github_sign_out", json!({})), Ok(Value::Null));
+        assert_eq!(invoke(&w, "github_tools", json!({})), Ok(json!([])));
     }
 
     #[test]

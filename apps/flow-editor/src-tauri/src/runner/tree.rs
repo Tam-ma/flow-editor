@@ -25,8 +25,15 @@ mod imp {
         reaped: Mutex<bool>,
     }
 
+    /// Two that start at once could each get the other's pipes on macOS, which makes a pipe and
+    /// then marks it as not to be passed on. A run would then not see its stdin end.
+    static STARTING: Mutex<()> = Mutex::new(());
+
     pub fn spawn(command: &mut Command) -> io::Result<(Child, Tree)> {
-        let child = command.process_group(0).spawn()?;
+        let child = {
+            let _one = STARTING.lock().unwrap_or_else(|e| e.into_inner());
+            command.process_group(0).spawn()?
+        };
         let group = child.id() as libc::pid_t;
         Ok((
             child,

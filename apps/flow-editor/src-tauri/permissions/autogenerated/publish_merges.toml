@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-publish-merges"
+description = "Enables the publish_merges command without any pre-configured scope."
+commands.allow = ["publish_merges"]
+
+[[permission]]
+identifier = "deny-publish-merges"
+description = "Denies the publish_merges command without any pre-configured scope."
+commands.deny = ["publish_merges"]

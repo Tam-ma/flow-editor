@@ -610,6 +610,17 @@ pub fn binds(shell: &Shell, rulesets: &[u64]) -> Result<bool, End> {
 /// Merges a pull request when its branch is at this commit, with a merge commit: that one is the
 /// answer. No rule is got round, and nothing is left for GitHub to do later. What the commit says
 /// is ours, or GitHub may take the text of the pull request for it.
+/// Closes a pull request without a merge.
+pub fn close(shell: &Shell, number: u64) -> Result<(), End> {
+    let at = format!("repos/{FLOWS}/pulls/{number}");
+    let args = ["api", "--method", "PATCH", &at, "-f", "state=closed"];
+    let said = shell.gh(&args, shell.network.min(SHORT))?;
+    if said.ok() {
+        return Ok(());
+    }
+    Err(format!("pull request #{number} could not be closed: {}", said.why()).into())
+}
+
 pub fn merge(
     shell: &Shell,
     number: u64,

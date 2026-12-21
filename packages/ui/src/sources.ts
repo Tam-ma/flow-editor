@@ -10,16 +10,23 @@ import {
   BRAIN_CONTRACT_FILES,
   BRAIN_SCHEMA_PATH,
   brainCheckoutContract,
+  pinnedContract as brainPinned,
   createBrainAdapter,
   flowTag,
 } from "@flow-editor/source-brain";
-import { DESKTOP_CONTRACT_FILES, desktopContract } from "@flow-editor/source-desktop";
+import {
+  DESKTOP_CONTRACT_FILES,
+  desktopCatalog,
+  desktopContract,
+  desktopSchemas,
+} from "@flow-editor/source-desktop";
 import {
   LITE_CATALOG_PATH,
   LITE_CONTRACT_FILES,
   LITE_SCHEMA_PATH,
   liteAdapter,
   liteCheckoutContract,
+  pinnedContract as litePinned,
 } from "@flow-editor/source-lite";
 
 /** What a source's definitions are checked against, as its product checkout has it. */
@@ -58,8 +65,18 @@ export interface SourceDef {
   words: { file: string; part?: string };
   /** The contract files its checkout may have, by name. */
   contractFiles: readonly string[];
+  /**
+   * The editor's own copies of some of them, under the same names: what the checks use where the
+   * checkout has no such file, or none can be read.
+   */
+  bundled: readonly ContractFile[];
   /** Those of them that a document is written by: the schema of its format, and the catalog. */
   judgedBy: { schemas(doc: unknown): string[]; catalog: string };
+  /**
+   * Whether the checks take the bundled schema and catalog together, when the checkout lacks
+   * either one (Lite, Brain), rather than each file where it is (Desktop).
+   */
+  bundledTogether: boolean;
   /** The contract of a checkout, from those files as the host read them. */
   contract?: (files: readonly ContractFile[]) => SourceContract;
   /** What a file's document says it is. */
@@ -79,6 +96,14 @@ const head = (doc: unknown): FileHead => {
   return { id: str(o?.id), version: str(o?.version), title: str(o?.title) };
 };
 
+/** Bundled values, as the files of a checkout would hold them. */
+const copies = (all: Record<string, unknown>): ContractFile[] =>
+  Object.entries(all).map(([name, value]) => ({
+    state: "present",
+    name,
+    text: JSON.stringify(value),
+  }));
+
 export const SOURCES: readonly SourceDef[] = [
   {
     id: "desktop",
@@ -86,6 +111,11 @@ export const SOURCES: readonly SourceDef[] = [
     repo: "Tam-ma/tamma-desktop",
     words: { file: "flow" },
     contractFiles: Object.values(DESKTOP_CONTRACT_FILES),
+    bundled: copies({
+      [DESKTOP_CONTRACT_FILES.schemaV1]: desktopSchemas.v1,
+      [DESKTOP_CONTRACT_FILES.schemaV2]: desktopSchemas.v2,
+      [DESKTOP_CONTRACT_FILES.catalog]: desktopCatalog,
+    }),
     judgedBy: {
       schemas: (doc) => [
         obj(doc)?.format === undefined
@@ -94,6 +124,7 @@ export const SOURCES: readonly SourceDef[] = [
       ],
       catalog: DESKTOP_CONTRACT_FILES.catalog,
     },
+    bundledTogether: false,
     contract(files) {
       const { adapter, ...rest } = desktopContract(files);
       return { adapter: () => adapter, ...rest };
@@ -107,7 +138,12 @@ export const SOURCES: readonly SourceDef[] = [
     repo: "Tam-ma/tamma-brain",
     words: { file: "pack", part: "playbook" },
     contractFiles: LITE_CONTRACT_FILES,
+    bundled: copies({
+      [LITE_SCHEMA_PATH]: litePinned.schema,
+      [LITE_CATALOG_PATH]: litePinned.catalog,
+    }),
     judgedBy: { schemas: () => [LITE_SCHEMA_PATH], catalog: LITE_CATALOG_PATH },
+    bundledTogether: true,
     contract(files) {
       const { catalog, errors, stubNote } = liteCheckoutContract(files);
       return {
@@ -138,7 +174,12 @@ export const SOURCES: readonly SourceDef[] = [
     repo: "Tam-ma/tamma",
     words: { file: "flow" },
     contractFiles: BRAIN_CONTRACT_FILES,
+    bundled: copies({
+      [BRAIN_SCHEMA_PATH]: brainPinned.schema,
+      [BRAIN_CATALOG_PATH]: brainPinned.catalog,
+    }),
     judgedBy: { schemas: () => [BRAIN_SCHEMA_PATH], catalog: BRAIN_CATALOG_PATH },
+    bundledTogether: true,
     contract(files) {
       const contract = brainCheckoutContract(files);
       const adapter = createBrainAdapter(contract.catalog, contract.errors);

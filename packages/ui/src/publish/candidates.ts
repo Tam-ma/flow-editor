@@ -1,8 +1,15 @@
 /** The versions that a publish may take, read and checked. */
-import { diffVersions, newestFile, type SourceId } from "@flow-editor/core";
+import { diffVersions, newestFile } from "@flow-editor/core";
 import { useEffect, useRef, useState } from "react";
-import { type FlowEntry, type FlowVersionFile, failure, type Host, type Listing } from "../host.ts";
-import { type SourceContract, type SourceDef, sourceOf } from "../sources.ts";
+import {
+  type FlowEntry,
+  type FlowVersionFile,
+  failure,
+  type Host,
+  HostError,
+  type Listing,
+} from "../host.ts";
+import type { SourceContract, SourceDef } from "../sources.ts";
 import { type AnyAdapter, type Reader, type ReadVersion, readVersions } from "../versions/read.ts";
 import type { PublishRequest } from "./host.ts";
 import { referenceOf } from "./reference.ts";
@@ -14,8 +21,15 @@ export interface Choice {
   id: string;
   version: string;
   file: string;
+  /** What it is called, when that is not its id. */
+  title?: string;
   text: string;
   note: string;
+  /**
+   * The one changelog field the note was read from: the flow's own (null), or the playbook's with
+   * this id. Absent when it is no one field's.
+   */
+  noteFrom?: string | null;
   /** What changed since the published version before it, in words. */
   changes: string[];
   problems: string[];
@@ -58,19 +72,29 @@ function changesOf(
 /** What the host is asked to publish, with what a review needs to judge it. */
 export async function requestOf(
   host: Host,
-  source: SourceId,
+  source: SourceDef,
   summary: string,
   choices: readonly Choice[],
 ): Promise<PublishRequest> {
-  const files = await host.readContract(source);
+  // Without a checkout of the source, the checks use the editor's copies, and so does the review.
+  const files = await host.readContract(source.id).catch((e: unknown) => {
+    if (e instanceof HostError && e.kind === "not-a-checkout") return [];
+    throw e;
+  });
+  const reference = referenceOf(
+    source,
+    files,
+    choices.map((c) => c.text),
+  );
+  if (!reference) {
+    throw new Error(
+      `The review needs ${source.displayName}'s schema and catalog, and neither this computer's checkout nor the editor has them. Choose a ${source.displayName} checkout that has them.`,
+    );
+  }
   return {
     summary,
-    flows: choices.map(({ folder: _, problems: __, ...flow }) => flow),
-    reference: referenceOf(
-      sourceOf(source),
-      files,
-      choices.map((c) => c.text),
-    ),
+    flows: choices.map(({ folder: _, problems: __, title: ___, ...flow }) => flow),
+    reference,
   };
 }
 
@@ -100,6 +124,8 @@ async function read(
       return { ...choice, problems: [`it cannot be read: ${own?.why ?? "it is gone"}`] };
     }
     choice.text = own.text;
+    const { title } = source.head(own.doc);
+    if (title) choice.title = title;
     if (!known) return { ...choice, problems: [`nobody can say what is published: ${why}`] };
     const candidate: Candidate = {
       version: file.version,
@@ -117,15 +143,26 @@ async function read(
         : {}),
     };
     choice.note = rules.note(candidate);
+    const noteFrom = rules.noteFrom(candidate);
+    if (noteFrom !== undefined) choice.noteFrom = noteFrom;
     choice.changes = changesOf(adapter, contract, files, own);
     choice.problems = rules.problems(candidate);
   } catch (e) {
     choice.problems = [`it cannot be read: ${failure(e)}`];
   }
   if (from.unsaved(file.path)) {
-    choice.problems = ["it has changes that are not saved: save them first", ...choice.problems];
+    choice.problems = [UNSAVED, ...choice.problems];
   }
   return choice;
+}
+
+/** What is said of a version whose file is open with changes that are not saved. */
+export const UNSAVED = "it has changes that are not saved: save them first";
+
+/** The versions to choose from, read now. */
+export function readChoices(from: PublishSource, id: string, version: string): Promise<Choice[]> {
+  const rules = rulesOf(from.source, from.contract);
+  return Promise.all(draftsOf(from.listing, id, version).map(([e, f]) => read(from, rules, e, f)));
 }
 
 /** The version that is open, and then the newest version of each other flow that is a draft. */
