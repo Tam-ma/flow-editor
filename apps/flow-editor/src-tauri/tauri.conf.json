@@ -45,7 +45,7 @@
       "endpoints": [
         "https://github.com/Tam-ma/flow-editor/releases/latest/download/latest.json"
       ],
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDAzREVFMkFDOERBODRGRTYKUldUbVQ2aU5yT0xlQThCUm5nU1ZJY3QrVTlBVkpSZmNNTFR1SlBmTi9leCt4WEVFZFZLdkxrL1gK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDY4RkY4NUU2ODdGNDA1MjkKUldRcEJmU0g1b1gvYURWZGUxU1RHZmtFUjgvbzZ2c3BlVnpyZklZWjN1N0pGbTYvc3V0OXU2WEEK",
       "windows": {
         "installMode": "passive"
       }
