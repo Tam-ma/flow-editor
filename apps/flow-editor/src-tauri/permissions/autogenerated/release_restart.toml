@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-release-restart"
+description = "Enables the release_restart command without any pre-configured scope."
+commands.allow = ["release_restart"]
+
+[[permission]]
+identifier = "deny-release-restart"
+description = "Denies the release_restart command without any pre-configured scope."
+commands.deny = ["release_restart"]

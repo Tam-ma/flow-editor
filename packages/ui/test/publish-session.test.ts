@@ -55,6 +55,46 @@ describe("a publish", () => {
     expect(s.getState()).toBe(null);
   });
 
+  it("is being prepared from the yes until the host has it, or says no", async () => {
+    const { host, s, until } = session();
+    const told = vi.fn();
+    s.subscribe(told);
+    // The draft's save and checks, before the request is made.
+    const done = s.prepare();
+    expect(s.preparing()).toBe(true);
+    let go: (() => void) | null = null;
+    const start = host.start.bind(host);
+    host.start = async (checkout, req) => {
+      await new Promise<void>((r) => {
+        go = r;
+      });
+      return start(checkout, req);
+    };
+    const started = s.start(ROOT, request, [version]);
+    done();
+    // Asked for, and the host has no number for it yet.
+    await waitFor(() => expect(go).not.toBe(null));
+    expect(s.preparing()).toBe(true);
+    go!();
+    await until("confirm");
+    expect(s.preparing()).toBe(false);
+    expect(told).toHaveBeenCalled();
+    await s.cancel();
+    await started;
+    // Refused by the host: no longer prepared either.
+    s.clear();
+    host.start = async () => {
+      throw new Error("no");
+    };
+    await s.start(ROOT, request, [version]);
+    expect(s.preparing()).toBe(false);
+    // Let go twice, counted once.
+    const twice = s.prepare();
+    twice();
+    twice();
+    expect(s.preparing()).toBe(false);
+  });
+
   it("asks anew when main moved, and for another account", async () => {
     const { host, s, state, until, start } = session();
     host.moves = true;

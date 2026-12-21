@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-release-reserve"
+description = "Enables the release_reserve command without any pre-configured scope."
+commands.allow = ["release_reserve"]
+
+[[permission]]
+identifier = "deny-release-reserve"
+description = "Denies the release_reserve command without any pre-configured scope."
+commands.deny = ["release_reserve"]

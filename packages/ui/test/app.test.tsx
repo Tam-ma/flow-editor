@@ -6,7 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
 import { HostError } from "../src/host.ts";
-import { MemoryHost } from "../src/memoryHost.ts";
+import { MemoryHost, type MemoryHostSeed } from "../src/memoryHost.ts";
 import { clickSetting, inSettings, pickSetting, settingValue } from "./in-settings.ts";
 
 // jsdom replaces URL, so build the path from this file's own path.
@@ -25,8 +25,9 @@ const MOD = /Mac/.test(navigator.platform) ? { metaKey: true } : { ctrlKey: true
 const OTHER = "/other";
 const OTHER_FLOW = `${OTHER}/crates/tamma-workflows/flows/project.other/1.0.0.json`;
 
-function seeded(): MemoryHost {
+function seeded(release?: MemoryHostSeed["release"]): MemoryHost {
   return new MemoryHost({
+    ...(release ? { release } : {}),
     settings: { checkouts: { desktop: ROOT } },
     files: {
       [LISTING]: listing,
@@ -789,5 +790,26 @@ describe("the colours", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe("a restart into a new version", () => {
+  it("waits for a save that is still writing, also when an undo made the flow look saved", async () => {
+    const host = await start(seeded({ latest: { version: "0.2.0", notes: null } }));
+    await openFlow("sample.repos.list");
+    setTitle("First");
+    const release = host.hold("writeFlow");
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(host.calls).toContain("writeFlow"));
+    // Back to the text that was saved before: nothing looks unsaved while "First" is written.
+    fireEvent.keyDown(window, { key: "z", ...MOD });
+    await waitFor(() => expect(saveButton().disabled).toBe(true));
+    fireEvent.click(await screen.findByRole("button", { name: "Restart to update" }));
+    await screen.findByText(/sample\.repos\.list 1\.0\.0 is still being saved\./);
+    expect(host.release.restarted).toEqual([]);
+    // The write lands, and makes the undo an unsaved change: the restart still waits.
+    await act(async () => release());
+    await screen.findByText(/sample\.repos\.list 1\.0\.0 has unsaved changes\./);
+    expect(host.release.restarted).toEqual([]);
   });
 });
