@@ -321,7 +321,7 @@ describe("the installers", () => {
 
   it("take each action at a commit of its own", () => {
     const uses = [...text().matchAll(/uses: (\S+)/g)].map((m) => m[1]);
-    expect(uses).toHaveLength(6);
+    expect(uses).toHaveLength(7);
     for (const u of uses) expect(u).toMatch(/^[\w.-]+\/[\w.-]+@[0-9a-f]{40}$/);
   });
 });

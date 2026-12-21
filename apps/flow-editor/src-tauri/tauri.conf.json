@@ -37,7 +37,44 @@
       "icons/icon.ico"
     ],
     "macOS": {
-      "signingIdentity": "-"
+      "signingIdentity": "-",
+      "dmg": {
+        "background": "installer/macos/background.png",
+        "windowSize": {
+          "width": 660,
+          "height": 428
+        },
+        "appPosition": {
+          "x": 180,
+          "y": 190
+        },
+        "applicationFolderPosition": {
+          "x": 480,
+          "y": 190
+        }
+      }
+    },
+    "publisher": "Tamma",
+    "category": "DeveloperTool",
+    "shortDescription": "Edit and test every Tamma flow",
+    "copyright": "Tamma",
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "headerImage": "installer/windows/header.bmp",
+        "sidebarImage": "installer/windows/sidebar.bmp",
+        "startMenuFolder": "Tamma",
+        "displayLanguageSelector": false,
+        "languages": [
+          "English"
+        ],
+        "customLanguageFiles": {
+          "English": "installer/windows/English.nsh"
+        },
+        "installerHooks": "installer/windows/hooks.nsh"
+      }
     }
   },
   "plugins": {
