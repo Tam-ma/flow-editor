@@ -97,7 +97,10 @@ const more: Record<string, [change: (p: LitePack) => void, says: string]> = {
 
 const said = (issues: readonly Issue[], doc: unknown) =>
   issues
-    .map((i) => ({ message: i.message, shown: namesShown(i.message, doc, pinnedContract.schema) }))
+    .map((i) => ({
+      message: i.message,
+      shown: namesShown(i.message, doc, pinnedContract.schema, pinnedContract.catalog),
+    }))
     .filter((x) => x.shown.length);
 
 describe("a reason for a version, from tamma-brain", () => {

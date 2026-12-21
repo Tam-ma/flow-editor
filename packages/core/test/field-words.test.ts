@@ -151,8 +151,16 @@ describe("the names a problem shows", () => {
     ]);
     const described = { ...doc, description: "Keep wait_ttl_ms short, as repos.find is slow" };
     expect(namesShown("wait_ttl_ms is too short", described)).toEqual(["wait_ttl_ms"]);
-    // A value of its own, whole, is the person's.
+    // A value of its own, whole, is the person's; so is a folder of a path it has, and a value
+    // the catalog lists for them to write.
     expect(namesShown("step look_around runs repos.find", described, schema)).toEqual([]);
+    const filed = { ...doc, file: "flows/look_about/1.0.0.json" };
+    expect(namesShown("the file is in folder look_about", filed)).toEqual([]);
+    const listed = { delivery_actions: [{ id: "open_pull_request" }] };
+    expect(namesShown('one of "push", "open_pull_request"', doc, schema, listed)).toEqual([]);
+    expect(namesShown('one of "push", "open_pull_request"', doc, schema)).toEqual([
+      '"open_pull_request"',
+    ]);
   });
 
   it("leave out what the file holds as a value, what is quoted as one, and template words", () => {

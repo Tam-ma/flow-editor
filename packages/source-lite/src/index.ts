@@ -20,7 +20,7 @@ import {
   writeTracked,
 } from "@flow-editor/core";
 import { checkPack } from "./checks.ts";
-import { liteInfo, pinnedCatalog } from "./contract.ts";
+import { liteInfo, pinnedCatalog, pinnedContract } from "./contract.ts";
 import { liteEditor } from "./editor.ts";
 import { selectWorkflow, toGraph, type WorkflowSelector } from "./graph.ts";
 import { liteVersions } from "./pack-versions.ts";
@@ -76,18 +76,55 @@ const CODES: Partial<Record<VersionFinding["code"], Issue["code"]>> = {
   "requires-unverified": "engine-too-low",
 };
 
-/** tamma-brain's reasons, with the words the editor has for the parts of a playbook, its fields and outcomes. */
+/** The calls a stage can make, by their titles. */
+const CALLS = new Map(liteInfo(pinnedCatalog).calls.map((c) => [c.id, c.title]));
+
+/** The names of a playbook's fields and of how a run ends: what a reason says in words. */
+const NAMED = new Set([
+  ...Object.values(
+    (pinnedContract.schema as { definitions?: Record<string, { properties?: object }> })
+      .definitions ?? {},
+  ).flatMap((d) => Object.keys(d.properties ?? {})),
+  ...((pinnedContract.catalog as { run_outcomes?: string[] }).run_outcomes ?? []),
+]);
+
+/** A call of tamma-brain's reasons (`tool:read_file`), with what it names as the playbook has it. */
+const CALL_WORDS: Record<string, (value: string) => string> = {
+  tool: (v) => `the tool ${v}`,
+  check: (v) => `the ${v} check`,
+  git_action: (v) => `the git action ${v}`,
+  mcp_tool: (v) => {
+    const at = v.indexOf("/");
+    return at < 0
+      ? `the MCP tool ${v}`
+      : `the tool ${v.slice(at + 1)} of the MCP server ${v.slice(0, at)}`;
+  },
+};
+
+/**
+ * tamma-brain's reasons, with the words the editor has for the parts of a playbook, its fields,
+ * calls and outcomes. What a playbook writes as a value (a step's id, a tool, a server) stays as
+ * it is written.
+ */
 const inWords = (reasons = "") =>
   reasons
     .replace(/\bstage '/g, "step '")
     .replace(/\bworkflow '/g, "playbook '")
     .split(/('[^']*')/)
     .map((part) =>
-      // A step's or a playbook's id, quoted, is as the file has it; a field or an outcome is words.
+      // A step's or a playbook's id, quoted, is as the file has it.
       part.startsWith("'")
         ? part
-        : part.replace(/\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/g, (name) =>
-            fieldTitle(name).toLowerCase(),
+        : part.replace(
+            /\b(tool|check|git_action|mcp_tool):([^\s;,()]+)|\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/g,
+            (name, kind?: string, value?: string) =>
+              kind && value !== undefined
+                ? (CALL_WORDS[kind]?.(value) ?? name)
+                : CALLS.has(name)
+                  ? `the ${CALLS.get(name)} call`
+                  : NAMED.has(name)
+                    ? fieldTitle(name).toLowerCase()
+                    : name,
           ),
     )
     .join("");

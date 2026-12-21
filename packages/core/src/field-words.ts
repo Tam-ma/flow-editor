@@ -210,23 +210,32 @@ function namesIn(doc: unknown, schema: unknown) {
   return { values, names };
 }
 
-const escaped = (w: string) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
 /**
  * What a problem shows that only the file says, as `rawWords` finds it and also a name with dots
- * or in capitals (`value.id`, `(CALLEE)`) and a field's name in quotes. What the file holds as a
- * value (a step's id, a flow it calls), a value quoted as one is written (`">=2"`), and the words
- * of a template (`{{issue.body}}`) are the person's own, and are left out.
+ * or in capitals (`value.id`, `(CALLEE)`), and in quotes a field's name or what reads as one.
+ * What the file holds as a whole value (a step's id, a flow it calls), a value quoted as one is
+ * written (`">=2"`), and the words of a template (`{{issue.body}}`) are the person's own, and are
+ * left out, as is a folder of a path it holds, and a value the source's catalog (`listed`) has for
+ * them to write. A name only its prose has, such as a description, is not a value of its own.
  */
-export function namesShown(message: string, doc: unknown, schema?: unknown): string[] {
+export function namesShown(
+  message: string,
+  doc: unknown,
+  schema?: unknown,
+  listed?: unknown,
+): string[] {
   const { values, names } = namesIn(doc, schema);
-  const held = (w: string) =>
-    values.some((v) => new RegExp(`(^|[^A-Za-z0-9_.])${escaped(w)}($|[^A-Za-z0-9_])`).test(v));
+  const whole = new Set([
+    ...values.flatMap((v) => [v, ...v.split("/")]),
+    ...namesIn(listed, undefined).values,
+  ]);
+  const held = (w: string) => whole.has(w);
   const out: string[] = [];
   const quoted = /"([^"]*)"/g;
   for (const m of message.matchAll(quoted)) {
     const w = m[1] ?? "";
-    if (names.has(w) && !held(w)) out.push(m[0]);
+    const raw = names.has(w) || rawWords(w).includes(w);
+    if (raw && !held(w)) out.push(m[0]);
   }
   const plain = message.replace(quoted, " ").replace(/\{\{[^}]*\}\}/g, " ");
   const named = /(?<![\w./-])[a-z][A-Za-z0-9_]*(?:\.[a-z][A-Za-z0-9_]*)+\b|\([A-Z][A-Z0-9_]+\)/g;
