@@ -98,9 +98,11 @@ test("a download that fails says why plainly, and is tried again only when asked
     release: { getFails: "GitHub cannot be reached" },
   });
   const note = page.getByTestId("no-runner");
-  await expect(note).toContainText(
-    "This version's runner could not be downloaded: GitHub cannot be reached",
-  );
+  await expect(note).toContainText("This version's runner could not be downloaded.");
+  // What the computer said, only under Details.
+  await expect(note.getByText("GitHub cannot be reached")).toBeHidden();
+  await note.getByText("Details").click();
+  await expect(note.getByText("GitHub cannot be reached")).toBeVisible();
   await expect(page.getByTestId("get-again")).toHaveText("Try again");
   await page.evaluate(() => {
     const { __memoryHost: host } = window as unknown as {
@@ -143,7 +145,7 @@ test("an older release's first run gets its tools first, saying how much and how
   const tools = page.getByTestId("lite-tools");
   await expect(tools).toContainText("Getting Lite's runner tools (once, about 80 MB)");
   await expect(tools.getByRole("progressbar")).toHaveAttribute("value", String(164_000_000));
-  await expect(tools).toContainText("40%");
+  await expect(tools).toContainText("about 40%");
   await expect(status(page)).toHaveText("Finished");
   await expect(tools).toHaveCount(0);
 });

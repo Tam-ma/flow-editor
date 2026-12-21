@@ -336,9 +336,12 @@ pub(crate) async fn tools_read<R: Runtime>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::flows::HostError;
     use crate::github::Ask;
     #[cfg(unix)]
-    use crate::runner::lite::tests::{put_checkout, put_node, put_script};
+    use crate::runner::lite::tests::{
+        marks, put_checkout, put_editor_node, put_release, put_script, releases,
+    };
     use crate::runner::tests::scratch;
     use crate::runner::{Found, Runner, Status};
     use std::time::Instant;
@@ -368,58 +371,57 @@ mod tests {
         assert!(t.download > 10_000_000 && t.unpacked > t.download);
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn only_a_runner_that_gets_this_wrangler_itself_gets_it_first() {
-        let dir = std::fs::canonicalize(scratch("tools-which")).unwrap();
-        let package = tools().package;
-        let (runner, found) = first_run(&dir, "exit 0");
-        assert!(runner.tools_needed(&found).is_some());
-        // Another wrangler than the pinned one: npx gets that one, unseen, as before.
-        put_checkout(&dir.join("co"), "# runs npx --yes wrangler@1.0.0\nexit 0");
-        assert!(runner.tools_needed(&found).is_none());
-        put_checkout(
-            &dir.join("co"),
-            &format!("# runs npx --yes {package}\nexit 0"),
-        );
-        assert!(runner.tools_needed(&found).is_some());
-        // One that brings its own runs it on the editor's Node.
-        let mut place = found.lite.clone().unwrap();
-        place.wrangler = true;
-        let found = Found {
-            lite: Some(place),
-            ..found
-        };
-        assert!(runner.tools_needed(&found).is_none());
-        let _ = fs::remove_dir_all(&dir);
+    /// The version npx is to say it got.
+    fn version() -> String {
+        tools().package.trim_start_matches("wrangler@").to_owned()
     }
 
-    /// Lite's runner of a checkout, with a Node whose `npx` does `npx` (and answers `--version`
-    /// as npm's does), and npm's cache in `dir`.
+    /// An older release of Lite's runner, kept as GitHub's tooling keeps it, before its first run:
+    /// the editor's Node is in a folder with spaces, and its `npx` does `npx` (and answers
+    /// `--version` as npm's does). npm's cache is in `dir`.
     #[cfg(unix)]
     fn first_run(dir: &Path, npx: &str) -> (Runner, Found) {
-        let co = dir.join("co");
-        put_checkout(
-            &co,
-            &format!("# runs npx --yes {}\nexit 0", tools().package),
-        );
-        let node = put_node(&dir.join("node"), "22.12.0");
+        let program = put_release(&dir.join("kept"), false, "exit 0");
+        let node = put_editor_node(&dir.join("Tamma Flow Editor/lite-runner/node"));
         put_script(
             &node.join("npx"),
             &format!("[ \"$1\" = --version ] && {{ echo 11.0.0; exit 0; }}\n{npx}"),
         );
         let runner = Runner::default();
+        marks(&runner, dir);
+        runner.node_at(node);
+        releases(&runner, Some(program), || unreachable!());
         fs::create_dir_all(dir.join("cache")).unwrap();
         *runner.npm_cache.lock().unwrap() = Some(dir.join("cache"));
-        let found = runner.find_lite(Ask::Status, Ok(co), None, "macos", vec![node]);
+        let no_checkout = Err(HostError::new(ErrorKind::NotACheckout, "none"));
+        let found = runner.find_lite(Ask::Status, no_checkout, None, "macos", vec![]);
         (runner, found.unwrap())
     }
 
+    /// npx's folder for the pinned package, in the cache of [`first_run`].
+    fn folder(dir: &Path) -> PathBuf {
+        npx_folder(&dir.join("cache"), &tools().package)
+    }
+
+    /// As npx leaves them: the package, then its lock file last.
+    fn unpacked(dir: &Path) -> String {
+        let at = folder(dir).join("node_modules");
+        format!(
+            r#"mkdir -p "{at}/wrangler"
+echo '{{"version":"{version}"}}' > "{at}/wrangler/package.json"
+echo '{{}}' > "{at}/.package-lock.json""#,
+            at = at.display(),
+            version = version(),
+        )
+    }
+
     /// Reads until `done` says so, and not for ever.
-    fn read_until(runner: &Runner, found: &Found, done: impl Fn(&Progress) -> bool) -> Progress {
+    fn read_until(runner: &Runner, done: impl Fn(&Progress) -> bool) -> Progress {
         let end = Instant::now() + Duration::from_secs(20);
         loop {
-            let p = runner.read_tools(found, Duration::from_millis(100));
+            let p = runner
+                .read_tools(Duration::from_millis(100))
+                .expect("being got");
             if done(&p) {
                 return p;
             }
@@ -427,24 +429,63 @@ mod tests {
         }
     }
 
+    /// Waits for `what` to be so, and not for ever.
+    fn soon(what: &str, until: impl Fn() -> bool) {
+        let end = Instant::now() + Duration::from_secs(20);
+        while !until() {
+            assert!(Instant::now() < end, "never {what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     #[cfg(unix)]
     #[test]
-    fn the_first_run_gets_them_first_with_how_far_it_has_come_and_then_not_again() {
+    fn only_a_release_that_brings_no_wrangler_of_its_own_gets_it_first() {
+        let dir = std::fs::canonicalize(scratch("tools-which")).unwrap();
+        let (runner, found) = first_run(&dir, "exit 0");
+        assert!(runner.tools_needed(&found).is_some());
+        // One that brings its own runs it on the editor's Node.
+        let mut place = found.lite.clone().unwrap();
+        place.wrangler = true;
+        let theirs = Found {
+            lite: Some(place),
+            ..found
+        };
+        assert!(runner.tools_needed(&theirs).is_none());
+        // A developer folder's runner gets what it runs itself, whatever its program says.
+        let co = dir.join("co");
+        put_checkout(
+            &co,
+            &format!("# runs npx --yes {}\nexit 0", tools().package),
+        );
+        let node = dir.join("Tamma Flow Editor/lite-runner/node");
+        let dev = Runner::default();
+        let found = dev
+            .find_lite(Ask::Status, Ok(co), None, "macos", vec![node])
+            .unwrap();
+        assert!(dev.tools_needed(&found).is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_first_run_gets_them_first_with_how_far_this_attempt_has_come_and_then_not_again() {
         let dir = std::fs::canonicalize(scratch("tools-first")).unwrap();
         let cache = dir.join("cache");
-        let folder = npx_folder(&cache, &tools().package);
-        let at = folder.join("node_modules");
-        // As npx does: unpacks, then writes its lock file last.
+        let at = folder(&dir).join("node_modules");
+        // Part of them is there from an attempt before: not counted as this one's.
+        fs::create_dir_all(&at).unwrap();
+        fs::write(at.join("before"), vec![0u8; 3000]).unwrap();
         let npx = format!(
             r#"echo "$HOME" > "$npm_config_cache/home"; echo "$CI" > "$npm_config_cache/ci"
 echo "$*" > "$npm_config_cache/args"
-mkdir -p "{at}/wrangler"; head -c 5000 /dev/zero > "{at}/part"
+head -c 5000 /dev/zero > "{at}/part"
 while [ ! -e "$npm_config_cache/go" ]; do sleep 0.05; done
-echo '{{"version":"{version}"}}' > "{at}/wrangler/package.json"
-echo '{{}}' > "{at}/.package-lock.json"
+{unpacked}
 echo {version}"#,
             at = at.display(),
-            version = tools().package.trim_start_matches("wrangler@"),
+            unpacked = unpacked(&dir),
+            version = version(),
         );
         let (runner, found) = first_run(&dir, &npx);
         let need = runner.tools_needed(&found).expect("not there yet");
@@ -461,22 +502,26 @@ echo {version}"#,
             said["tools"],
             serde_json::json!({ "bytes": tools().download })
         );
+        assert!(runner.read_tools(Duration::ZERO).is_none(), "nothing yet");
 
         runner.get_tools(&found).unwrap();
         // Asked again while it goes: it is the same one.
         runner.get_tools(&found).unwrap();
         let p = read_until(
             &runner,
-            &found,
             |p| matches!(p, Progress::Getting { done, .. } if *done >= 5000),
         );
-        let Progress::Getting { total, .. } = p else {
-            unreachable!()
-        };
-        assert_eq!(total, tools().unpacked);
+        assert_eq!(
+            p,
+            Progress::Getting {
+                done: 5000,
+                total: tools().unpacked - 3000
+            }
+        );
         fs::write(cache.join("go"), "").unwrap();
-        read_until(&runner, &found, |p| matches!(p, Progress::Ready));
+        read_until(&runner, |p| matches!(p, Progress::Ready));
         assert!(runner.tools_needed(&found).is_none());
+        assert!(folder(&dir).join(READY).is_file());
 
         // npx ran as the runner runs it: the same package, with a home of its own that is gone
         // now, so that no settings of the person's are used.
@@ -496,11 +541,94 @@ echo {version}"#,
         // There: nothing is started again.
         fs::remove_file(cache.join("args")).unwrap();
         runner.get_tools(&found).unwrap();
-        assert!(matches!(
-            runner.read_tools(&found, Duration::ZERO),
-            Progress::Ready
-        ));
         assert!(!cache.join("args").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn npm_takes_no_settings_but_the_registry_whatever_npmrc_there_is() {
+        let dir = std::fs::canonicalize(scratch("tools-npmrc")).unwrap();
+        // npm's own settings beside the editor's Node, which would send it elsewhere.
+        let node = dir.join("Tamma Flow Editor/lite-runner/node");
+        fs::create_dir_all(node.join("etc")).unwrap();
+        fs::write(node.join("etc/npmrc"), "registry=http://127.0.0.1:9/\n").unwrap();
+        let npx = format!(
+            r#"echo "$npm_config_registry" > "$npm_config_cache/registry"
+echo "$npm_config_userconfig" > "$npm_config_cache/userconfig"
+echo "$npm_config_globalconfig" > "$npm_config_cache/globalconfig"
+cat "$npm_config_userconfig" "$npm_config_globalconfig" > "$npm_config_cache/settings"
+{unpacked}
+echo {version}"#,
+            unpacked = unpacked(&dir),
+            version = version(),
+        );
+        let (runner, found) = first_run(&dir, &npx);
+        runner.get_tools(&found).unwrap();
+        read_until(&runner, |p| matches!(p, Progress::Ready));
+        let read = |name: &str| fs::read_to_string(dir.join("cache").join(name)).unwrap();
+        assert_eq!(read("registry").trim(), "https://registry.npmjs.org/");
+        for name in ["userconfig", "globalconfig"] {
+            let file = PathBuf::from(read(name).trim());
+            assert_ne!(file, node.join("etc/npmrc"));
+            assert!(file.is_absolute() && !file.exists(), "{}", file.display());
+        }
+        // Both were there while it ran, and empty.
+        assert_eq!(read("settings"), "");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn they_are_ready_only_once_they_run_and_a_half_kept_cache_is_put_right() {
+        let dir = std::fs::canonicalize(scratch("tools-ready")).unwrap();
+        // npx unpacked them, then its `--version` failed: not ready, and what it left is gone.
+        let npx = format!(
+            "{}\necho 'npm error could not run wrangler' >&2\nexit 1",
+            unpacked(&dir)
+        );
+        let (runner, found) = first_run(&dir, &npx);
+        runner.get_tools(&found).unwrap();
+        let p = read_until(&runner, |p| matches!(p, Progress::Failed { .. }));
+        let Progress::Failed { details } = p else {
+            unreachable!()
+        };
+        assert!(details.contains("could not run wrangler"), "{details}");
+        assert!(runner.tools_needed(&found).is_some());
+        assert!(!folder(&dir).exists(), "left behind");
+
+        // There as npx leaves them, but never checked (the runner got them itself): checked
+        // first, and only then ready.
+        let dir = std::fs::canonicalize(scratch("tools-unchecked")).unwrap();
+        let (runner, found) = first_run(&dir, &format!("echo {}", version()));
+        let at = folder(&dir).join("node_modules");
+        fs::create_dir_all(at.join("wrangler")).unwrap();
+        let said = format!(r#"{{"version":"{}"}}"#, version());
+        fs::write(at.join("wrangler/package.json"), said).unwrap();
+        fs::write(at.join(".package-lock.json"), "{}").unwrap();
+        assert!(runner.tools_needed(&found).is_some());
+        runner.get_tools(&found).unwrap();
+        read_until(&runner, |p| matches!(p, Progress::Ready));
+        assert!(runner.tools_needed(&found).is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn npm_cut_short_leaves_nothing_held_and_nothing_taken_for_ready() {
+        let dir = std::fs::canonicalize(scratch("tools-cut")).unwrap();
+        let npx = format!("{}\nkill -9 $$", unpacked(&dir));
+        let (runner, found) = first_run(&dir, &npx);
+        let lock = dir.join("config/lite-runner.lock");
+        runner.get_tools(&found).unwrap();
+        // Nobody asks how it goes: it is over all the same, and lets go of the lock and its home.
+        soon("let go of the lock", || {
+            crate::runner::lite::turn(&lock, "another", Duration::ZERO).is_ok()
+        });
+        let p = runner.read_tools(Duration::ZERO).expect("it was got");
+        assert!(matches!(p, Progress::Failed { .. }), "{p:?}");
+        assert!(runner.tools_needed(&found).is_some());
+        assert!(!folder(&dir).exists(), "left behind");
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -513,7 +641,7 @@ echo "npm error network request to https://registry.npmjs.org/wrangler failed" >
 exit 1"#;
         let (runner, found) = first_run(&dir, npx);
         runner.get_tools(&found).unwrap();
-        let p = read_until(&runner, &found, |p| matches!(p, Progress::Failed { .. }));
+        let p = read_until(&runner, |p| matches!(p, Progress::Failed { .. }));
         let Progress::Failed { details } = p else {
             unreachable!()
         };
@@ -522,7 +650,7 @@ exit 1"#;
         assert!(runner.tools_needed(&found).is_some());
         // Tried again, it starts again.
         runner.get_tools(&found).unwrap();
-        let p = read_until(&runner, &found, |p| matches!(p, Progress::Failed { .. }));
+        let p = read_until(&runner, |p| matches!(p, Progress::Failed { .. }));
         assert!(matches!(p, Progress::Failed { .. }));
         let _ = fs::remove_dir_all(&dir);
     }
@@ -532,7 +660,6 @@ exit 1"#;
     fn they_are_not_got_while_another_editor_runs_a_lite_flow_for_the_first_time() {
         let dir = std::fs::canonicalize(scratch("tools-busy")).unwrap();
         let (runner, found) = first_run(&dir, "sleep 30");
-        *runner.marks.lock().unwrap() = Some(dir.join("config/runs"));
         let lock = dir.join("config/lite-runner.lock");
         let first = crate::runner::lite::turn(&lock, "a build", Duration::ZERO).unwrap();
         let e = runner.get_tools(&found).unwrap_err();

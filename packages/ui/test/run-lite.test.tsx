@@ -411,14 +411,19 @@ describe("getting the runner of the version the flows name", () => {
 
   it("says plainly when it could not be downloaded, tries no more by itself, and tries again when asked", async () => {
     const host = await open(toGet, { text: recorded("dry-run"), code: 0 }, undefined, {
-      getFails: "GitHub cannot be reached",
+      getFails: "could not be downloaded: Permission denied (os error 13)",
     });
     const note = await screen.findByTestId("no-runner");
     await waitFor(() =>
-      expect(note.textContent).toContain(
-        "This version's runner could not be downloaded: GitHub cannot be reached",
-      ),
+      expect(note.textContent).toContain("This version's runner could not be downloaded."),
     );
+    // What the computer said, only under Details.
+    const details = note.querySelector("details");
+    expect(details?.open).toBe(false);
+    expect(details?.textContent).toContain("Permission denied (os error 13)");
+    const shown = note.cloneNode(true) as HTMLElement;
+    shown.querySelector("details")?.remove();
+    expect(shown.textContent).not.toContain("os error");
     expect(text("get-again")).toBe("Try again");
     expect(screen.queryByTestId("runner-getting")).toBeNull();
     expect(screen.queryByTestId("run")).toBeNull();
@@ -427,11 +432,17 @@ describe("getting the runner of the version the flows name", () => {
     click("side-run");
     await screen.findByTestId("get-again");
     expect(host.runner.got).toHaveLength(1);
+    // Meanwhile the flows name another archive: trying again asks for what there is now.
     if (!host.runner.lite) throw new Error("it is");
+    const now = { ...get, asset: 9, size: 70_000_000 };
     host.runner.lite.getFails = undefined;
+    host.runner.lite.status = { ...toGet, get: now };
     click("get-again");
     expect((await screen.findByTestId("run-program")).textContent).toBe("From its release");
-    expect(host.runner.got).toHaveLength(2);
+    expect(host.runner.got).toEqual([
+      { source: "lite", get },
+      { source: "lite", get: now },
+    ]);
   });
 
   it("needs the internet once: says so, and when tried again downloads it by itself", async () => {
@@ -481,7 +492,8 @@ describe("the tools that an older release of Lite's runner gets on its first run
       timeout: 3000,
     });
     expect(bar.getAttribute("max")).toBe(String(400 * MB));
-    expect(tools.textContent).toContain("40%");
+    // About: what is there is measured against what it was said to be.
+    expect(tools.textContent).toContain("about 40%");
     // Then the run, as asked for, with nothing more to get.
     await waitFor(() => expect(status()).toBe("Finished"), { timeout: 3000 });
     expect(screen.queryByTestId("lite-tools")).toBeNull();
@@ -521,6 +533,24 @@ describe("the tools that an older release of Lite's runner gets on its first run
     await waitFor(() => expect(status()).toBe("Finished"), { timeout: 3000 });
     expect(host.runner.toolsAsked).toBe(2);
     expect(screen.queryByTestId("lite-tools-failed")).toBeNull();
+  });
+
+  it("never say they are all there before they are checked, nor more than all", async () => {
+    await open(first(), { text: recorded("dry-run"), code: 0 }, [
+      { state: "getting", done: 399.9 * MB, total: 400 * MB },
+      { state: "getting", done: 399.9 * MB, total: 400 * MB },
+      { state: "getting", done: 450 * MB, total: 400 * MB },
+    ]);
+    await screen.findByTestId("run");
+    click("run");
+    const tools = await screen.findByTestId("lite-tools");
+    const bar = await screen.findByRole("progressbar");
+    await waitFor(() => expect(tools.textContent).toContain("about 99%"), { timeout: 3000 });
+    expect(tools.textContent).not.toContain("100%");
+    // Past what was said: how far is not known, and not made up.
+    await waitFor(() => expect(bar.hasAttribute("value")).toBe(false), { timeout: 3000 });
+    expect(tools.textContent).not.toMatch(/\d%/);
+    expect(tools.textContent).toContain("Getting Lite's runner tools (once, about 80 MB)");
   });
 
   it("are not got again once they are there", async () => {

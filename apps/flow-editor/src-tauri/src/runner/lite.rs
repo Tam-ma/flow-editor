@@ -1188,15 +1188,34 @@ pub(crate) mod tests {
     /// Lite's runner of a release, as GitHub's tooling keeps it: its program, the Worker it
     /// starts and its COMMIT, and with `wrangler` the wrangler newer releases bring. Its program.
     #[cfg(unix)]
-    fn put_release(dir: &Path, wrangler: bool, run: &str) -> PathBuf {
-        let top = dir.join("tamma-flow-runner-sample");
+    pub(crate) fn put_release(dir: &Path, wrangler: bool, run: &str) -> PathBuf {
+        let system = crate::github::tools::system().unwrap_or("x86_64-unknown-linux-gnu");
+        let top = dir.join(crate::github::tools::folder_of(system));
         put_program(&top.join(PROGRAM), run);
         put_worker(&top.join("lite-worker"));
         fs::write(top.join("COMMIT"), format!("{RELEASED}\n")).unwrap();
         if wrangler {
-            let js = top.join(WRANGLER);
-            fs::create_dir_all(js.parent().unwrap()).unwrap();
-            fs::write(js, "// wrangler").unwrap();
+            let (workerd, exe) = workerd_of(system).unwrap();
+            let files = [
+                (
+                    "wrangler/package.json".to_owned(),
+                    r#"{"dependencies":{"wrangler":"4.169.1"}}"#,
+                ),
+                (
+                    "wrangler/node_modules/wrangler/package.json".to_owned(),
+                    r#"{"name":"wrangler","version":"4.169.1"}"#,
+                ),
+                (WRANGLER.to_owned(), "// wrangler"),
+                (
+                    format!("wrangler/node_modules/@cloudflare/{workerd}/bin/{exe}"),
+                    "workerd",
+                ),
+            ];
+            for (path, text) in files {
+                let file = top.join(path);
+                fs::create_dir_all(file.parent().unwrap()).unwrap();
+                fs::write(file, text).unwrap();
+            }
         }
         top.join(PROGRAM)
     }
@@ -1207,7 +1226,7 @@ pub(crate) mod tests {
     /// The Node the installers put in the editor's resources: Node, the npx beside it, npm's
     /// npx-cli.js and Node's licence.
     #[cfg(unix)]
-    fn put_editor_node(dir: &Path) -> PathBuf {
+    pub(crate) fn put_editor_node(dir: &Path) -> PathBuf {
         for part in node_parts() {
             let file = dir.join(part);
             fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -1219,7 +1238,7 @@ pub(crate) mod tests {
     /// What the flows name of Lite's runner, as GitHub's tooling would say it at each ask: `kept`,
     /// held for a start, or what `missing` says when it is not kept.
     #[cfg(unix)]
-    fn releases(runner: &Runner, kept: Option<PathBuf>, missing: fn() -> Launch) {
+    pub(crate) fn releases(runner: &Runner, kept: Option<PathBuf>, missing: fn() -> Launch) {
         let at = move |ask: Ask| match (&kept, ask) {
             (_, Ask::Named) => Launch::NotKept,
             (Some(program), Ask::Status) => Launch::Kept {
@@ -1484,9 +1503,11 @@ pub(crate) mod tests {
     #[test]
     fn a_release_that_brings_wrangler_runs_it_with_the_editors_node() {
         let dir = fs::canonicalize(scratch("lite-wrangler")).unwrap();
-        let ours = put_editor_node(&dir.join("node"));
+        // Paths with spaces, as the app's own and the person's folders have them, each one
+        // argument.
+        let ours = put_editor_node(&dir.join("Tamma Flow Editor.app/lite-runner/node"));
         let args = |wrangler: bool| {
-            let program = put_release(&dir.join(format!("kept-{wrangler}")), wrangler, "exit 0");
+            let program = put_release(&dir.join(format!("app data/kept {wrangler}")), wrangler, "exit 0");
             let runner = Runner::default();
             runner.node_at(ours.clone());
             releases(&runner, Some(program.clone()), || unreachable!());
@@ -1514,10 +1535,147 @@ pub(crate) mod tests {
         let (words, tools) = args(true);
         let at = words.iter().position(|w| w == "--node").expect("--node");
         assert_eq!(words[at + 1], text(&ours.join(NODE_FILE)));
+        assert!(words[at + 1].contains("Tamma Flow Editor.app"), "{words:?}");
         assert!(!tools);
         // An older release runs `npx wrangler`, which knows no `--node`.
         let (words, _) = args(false);
         assert!(!words.iter().any(|w| w == "--node"), "{words:?}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn without_flows_or_with_a_flows_json_that_cannot_be_read_no_checkout_is_used_in_its_place() {
+        let dir = fs::canonicalize(scratch("lite-no-flows")).unwrap();
+        let ours = put_editor_node(&dir.join("node"));
+        let co = dir.join("co");
+        put_checkout(&co, "exit 0");
+        let find = |launch: fn() -> Launch| {
+            let runner = Runner::default();
+            runner.node_at(ours.clone());
+            runner.releases_from(std::sync::Arc::new(move |_: &str, _| launch()));
+            runner.find_lite(Ask::Status, Ok(co.clone()), None, "macos", vec![])
+        };
+        // A new install, before the sign-in: no flows, so no version of the runner either.
+        let found = find(|| Launch::NoFlows);
+        assert_eq!(whence(&found), Some(Origin::Release), "{found:?}");
+        assert_eq!(details(&found), None);
+        let (why, needs, _) = missing(found);
+        assert_eq!(why, "Sign in with GitHub to get the flows.");
+        assert!(needs.is_empty(), "{needs:?}");
+        // A flows.json that cannot be read: said, with why under Details.
+        let found = find(|| Launch::Unreadable {
+            why: "there is no flows.json in the flows".into(),
+            detail: None,
+        });
+        assert_eq!(whence(&found), Some(Origin::Release), "{found:?}");
+        assert_eq!(
+            details(&found).as_deref(),
+            Some("There is no flows.json in the flows.")
+        );
+        let (why, needs, _) = missing(found);
+        assert_eq!(why, "The flows' flows.json cannot be read.");
+        assert!(needs.is_empty(), "{needs:?}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_kept_runner_is_run_only_once_every_file_of_it_is_checked_and_held() {
+        let dir = fs::canonicalize(scratch("lite-unchecked")).unwrap();
+        let ran = dir.join("ran");
+        let program = put_release(&dir.join("kept"), true, "exit 0");
+        let top = program.parent().unwrap().to_owned();
+        // A program of the same size, changed on this computer: it notes each time it is run.
+        let usage = OPTIONS.join(" ");
+        let line = json!({ "schema": SCHEMA, "engine": 3, "type": "error" });
+        put_script(
+            &program,
+            &format!(
+                "touch '{}'\n[ $# = 1 ] && {{ echo '{usage}' >&2; echo '{line}'; exit 2; }}\nexit 0",
+                ran.display()
+            ),
+        );
+        let runner = Runner::default();
+        runner.node_at(put_editor_node(&dir.join("node")));
+        let no_checkout = || Err(HostError::new(ErrorKind::NotACheckout, "none"));
+        // GitHub's tooling finds it by its names and sizes for a status; every file of it is
+        // checked only for a start, which finds it changed.
+        let p = program.clone();
+        runner.releases_from(std::sync::Arc::new(move |_: &str, ask| match ask {
+            Ask::Status => Launch::Kept {
+                program: p.clone(),
+                lease: None,
+            },
+            _ => Launch::NotKept,
+        }));
+        let found = runner.find_lite(Ask::Status, no_checkout(), None, "macos", vec![]);
+        assert!(!ran.exists(), "it was run before it was checked");
+        assert_eq!(whence(&found), Some(Origin::Release), "{found:?}");
+        let (why, ..) = missing(found);
+        assert_eq!(why, NOT_KEPT);
+
+        // Checked whole, and held while it is asked its version; let go after.
+        let (p, t) = (program.clone(), top.clone());
+        runner.releases_from(std::sync::Arc::new(move |_: &str, ask| match ask {
+            Ask::Status | Ask::Named => Launch::Kept {
+                program: p.clone(),
+                lease: None,
+            },
+            Ask::Start => Launch::Kept {
+                program: p.clone(),
+                lease: Some(crate::github::tools::Lease::held(&t)),
+            },
+        }));
+        let found = runner.find_lite(Ask::Status, no_checkout(), None, "macos", vec![]);
+        assert!(found.is_ok(), "{found:?}");
+        assert!(ran.exists());
+        assert!(!crate::github::tools::is_held(&top));
+        // Its version is known now: the next status runs nothing.
+        fs::remove_file(&ran).unwrap();
+        runner
+            .find_lite(Ask::Status, no_checkout(), None, "macos", vec![])
+            .unwrap();
+        assert!(!ran.exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_runs_version_is_let_go_when_its_runner_crashes_or_the_editor_closes() {
+        let dir = fs::canonicalize(scratch("lite-let-go")).unwrap();
+        let ours = put_editor_node(&dir.join("node"));
+        let held_until_gone = |run_text: &str, name: &str, close: bool| {
+            let program = put_release(&dir.join(name), false, run_text);
+            let top = program.parent().unwrap().to_owned();
+            let runner = Runner::default();
+            marks(&runner, &dir.join(name));
+            runner.node_at(ours.clone());
+            releases(&runner, Some(program), || unreachable!());
+            let found = runner
+                .find_lite(
+                    Ask::Start,
+                    Err(HostError::new(ErrorKind::NotACheckout, "none")),
+                    None,
+                    "macos",
+                    vec![],
+                )
+                .unwrap();
+            let run = runner.reserve().unwrap();
+            let dry = json!({ "source": "lite", "mode": "dry-run", "workflow": "p" });
+            runner.start(run, found, request(dry)).unwrap();
+            if close {
+                // As the editor does when it closes.
+                runner.stop();
+            }
+            let until = Instant::now() + Duration::from_secs(30);
+            while crate::github::tools::is_held(&top) {
+                assert!(Instant::now() < until, "{name}: still held");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        held_until_gone("kill -9 $$", "crashed", false);
+        held_until_gone("sleep 30", "closed", true);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1775,7 +1933,7 @@ pub(crate) mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    fn marks(runner: &Runner, dir: &Path) -> PathBuf {
+    pub(crate) fn marks(runner: &Runner, dir: &Path) -> PathBuf {
         *runner.marks.lock().unwrap() = Some(dir.join("config/runs"));
         dir.join("config/lite-runner.lock")
     }

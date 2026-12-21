@@ -318,6 +318,12 @@ describe("the installers", () => {
     expect(installers).toContain('test "$(lipo -archs "$node/node")" = "$ARCH"');
     expect(installers.match(/GITHUB_STEP_SUMMARY/g)?.length).toBe(2);
   });
+
+  it("take each action at a commit of its own", () => {
+    const uses = [...text().matchAll(/uses: (\S+)/g)].map((m) => m[1]);
+    expect(uses).toHaveLength(6);
+    for (const u of uses) expect(u).toMatch(/^[\w.-]+\/[\w.-]+@[0-9a-f]{40}$/);
+  });
 });
 
 describe("the job that runs the real runner", () => {
@@ -339,6 +345,8 @@ describe("the job that runs the real runner", () => {
     const text = job();
     expect(text).toContain(`LITE_RELEASE: ${gha("matrix.release.commit")}\n`);
     expect(text).toContain('unpack --release "$LITE_RELEASE"');
+    // A folder with a space in its path, as an app data folder on Windows can have.
+    expect(text).toContain('--to "$RUNNER_TEMP/lite runner"');
     expect(text).toContain("FLOW_EDITOR_LITE_RELEASE=");
   });
 

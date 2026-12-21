@@ -2504,46 +2504,121 @@ pub mod tests {
         );
     }
 
-    /// Lite's archive for `system`, as its releases have it, made up: its own program, the Worker
-    /// it starts, and with `wrangler` the wrangler it runs, which newer releases bring.
-    pub fn lite_archive_for(system: &str, wrangler: bool) -> Vec<u8> {
+    /// The entries of Lite's archive for `system`, shaped as flow-runner-db3f458's (from its
+    /// listing), made up: its own program, the Worker it starts, and with `wrangler` the wrangler
+    /// it runs, with that system's workerd, which releases from db3f458 bring.
+    pub fn lite_entries(system: &str, wrangler: bool) -> Vec<(String, tar::EntryType, Vec<u8>)> {
         let top = folder_of(system);
         let program = program_of("lite");
+        let file = |path: &str, data: &[u8]| {
+            (
+                format!("{top}/{path}"),
+                tar::EntryType::Regular,
+                data.to_vec(),
+            )
+        };
         let mut entries = vec![
             (format!("{top}/"), tar::EntryType::Directory, b"".to_vec()),
-            (
-                format!("{top}/{program}"),
-                tar::EntryType::Regular,
-                b"#!/bin/sh\nexit 0\n".to_vec(),
-            ),
-            (
-                format!("{top}/lite-worker/index.js"),
-                tar::EntryType::Regular,
-                b"export default {}".to_vec(),
-            ),
-            (
-                format!("{top}/lite-worker/package.json"),
-                tar::EntryType::Regular,
-                b"{}".to_vec(),
-            ),
-            (
-                format!("{top}/COMMIT"),
-                tar::EntryType::Regular,
-                format!("{COMMIT}\n").into_bytes(),
-            ),
+            file(&program, b"#!/bin/sh\nexit 0\n"),
+            file("lite-worker/index.js", b"export default {}"),
+            file("lite-worker/index_bg.wasm", b"\0asm"),
+            file("lite-worker/package.json", b"{}"),
+            file("lite-worker/worker/shim.mjs", b"export {}"),
+            file("COMMIT", format!("{COMMIT}\n").as_bytes()),
         ];
         if wrangler {
-            entries.push((
-                format!("{top}/wrangler/node_modules/wrangler/bin/wrangler.js"),
-                tar::EntryType::Regular,
-                b"// wrangler".to_vec(),
-            ));
+            let (workerd, exe) = crate::runner::lite::workerd_of(system).unwrap();
+            entries.extend([
+                file(
+                    "wrangler/package.json",
+                    br#"{"name":"tamma-flow-runner-wrangler","dependencies":{"wrangler":"4.169.1"}}"#,
+                ),
+                file("wrangler/package-lock.json", b"{}"),
+                file(
+                    "wrangler/node_modules/wrangler/package.json",
+                    br#"{"name":"wrangler","version":"4.169.1"}"#,
+                ),
+                file("wrangler/node_modules/wrangler/bin/wrangler.js", b"// wrangler"),
+                file(
+                    &format!("wrangler/node_modules/@cloudflare/{workerd}/bin/{exe}"),
+                    b"workerd",
+                ),
+            ]);
         }
+        entries
+    }
+
+    /// Lite's archive for `system`, as [`lite_entries`] has it.
+    pub fn lite_archive_for(system: &str, wrangler: bool) -> Vec<u8> {
+        lite_archive_of(&lite_entries(system, wrangler))
+    }
+
+    pub fn lite_archive_of(entries: &[(String, tar::EntryType, Vec<u8>)]) -> Vec<u8> {
         let entries: Vec<_> = entries
             .iter()
             .map(|(p, k, d)| (p.as_str(), *k, d.as_slice()))
             .collect();
         targz(&entries)
+    }
+
+    #[test]
+    fn a_release_of_lites_runner_is_kept_only_whole_as_db3f458_has_it() {
+        let api = MemoryApi::default();
+        let t = tooling("sample-org/lite");
+        let fetch = |entries: &[(String, tar::EntryType, Vec<u8>)], name: &str| {
+            let root = temp(name);
+            let archive = lite_archive_of(entries);
+            published(&api, &t, &archive, &sha256_of(&archive));
+            run_fetch(&api, &root, "lite", &t, SYSTEM, &|_: &Path| Ok(()))
+        };
+        // As db3f458 has it, and as the older ones, which bring no wrangler.
+        let (program, _) = fetch(&lite_entries(SYSTEM, true), "lite-whole").unwrap();
+        let released = crate::runner::lite::released(&program);
+        assert!(released.wrangler);
+        let (program, _) = fetch(&lite_entries(SYSTEM, false), "lite-older").unwrap();
+        assert!(!crate::runner::lite::released(&program).wrangler);
+
+        let refused = |entries: Vec<(String, tar::EntryType, Vec<u8>)>, name: &str| {
+            let e = fetch(&entries, name).unwrap_err();
+            let Failure::Failed { why, detail } = e else {
+                panic!("{e:?}")
+            };
+            format!("{why}: {}", detail.unwrap_or_default())
+        };
+        let without = |gone: &str| {
+            let mut entries = lite_entries(SYSTEM, true);
+            entries.retain(|(p, _, _)| !p.ends_with(gone));
+            entries
+        };
+        // Its Worker.
+        let e = refused(without("lite-worker/index.js"), "lite-no-worker");
+        assert!(e.contains("lite-worker/index.js"), "{e}");
+        // Its wrangler: what it says it is, its program, and the workerd of this system.
+        let e = refused(without("bin/wrangler.js"), "lite-no-wrangler-js");
+        assert!(e.contains("wrangler"), "{e}");
+        let mut other = lite_entries(SYSTEM, true);
+        for (path, _, data) in &mut other {
+            if path.ends_with("node_modules/wrangler/package.json") {
+                *data = br#"{"name":"wrangler","version":"4.1.0"}"#.to_vec();
+            }
+        }
+        let e = refused(other, "lite-other-wrangler");
+        assert!(e.contains("4.1.0") && e.contains("4.169.1"), "{e}");
+        let (workerd, exe) = crate::runner::lite::workerd_of(SYSTEM).unwrap();
+        let ours = format!("{workerd}/bin/{exe}");
+        let e = refused(without(&ours), "lite-no-workerd");
+        assert!(e.contains("workerd"), "{e}");
+        // The workerd of another system is none.
+        let (theirs, exe) = crate::runner::lite::workerd_of("x86_64-pc-windows-msvc").unwrap();
+        let mut entries = without(&ours);
+        let top = folder_of(SYSTEM);
+        entries.push((
+            format!("{top}/wrangler/node_modules/@cloudflare/{theirs}/bin/{exe}"),
+            tar::EntryType::Regular,
+            b"workerd".to_vec(),
+        ));
+        let e = refused(entries, "lite-their-workerd");
+        assert!(e.contains("workerd"), "{e}");
     }
 
     #[test]

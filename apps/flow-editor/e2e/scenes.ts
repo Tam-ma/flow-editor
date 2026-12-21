@@ -1507,7 +1507,7 @@ function LITE_SCENES(): Scene[] {
         go: async (page) => {
           await openLite(page, { status: liteFirstRun(), run: "dry-run", tools: [toolsGetting] });
           await page.getByTestId("run").click();
-          await expect(page.getByTestId("lite-tools")).toContainText("40%");
+          await expect(page.getByTestId("lite-tools")).toContainText("about 40%");
         },
       },
       {

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { isOver } from "@flow-editor/runner";
 import { describe, expect, it } from "vitest";
-import { liteReady, MemoryRunner } from "../src/run/memoryRunner.ts";
+import { liteOlder, liteReady, MemoryRunner } from "../src/run/memoryRunner.ts";
 import {
   comparisonOf,
   hasEnded,
@@ -483,5 +483,67 @@ describe("a replay", () => {
     await done;
     expect(runner.requests).toHaveLength(1);
     expect(comparisonOf(last(session))!.diff).toBeDefined();
+  });
+});
+
+describe("a Lite run whose runner's tools are still being got", () => {
+  const setupLite = async (tools: { state: "getting"; done: number; total: number }[]) => {
+    const runner = new MemoryRunner();
+    runner.lite = {
+      status: { ...liteOlder(), tools: { bytes: 80_000_000 } },
+      play: null,
+      tools: [...tools],
+    };
+    const session = new RunSession(runner);
+    await session.look("lite", "/m/lite");
+    return { runner, session };
+  };
+  const lite = (): StartOptions => ({
+    source: "lite",
+    checkout: "/m/flows",
+    product: "/m/lite",
+    mode: "dry-run",
+    flowId: "paper-plane",
+    workflow: "paper-plane",
+    step: false,
+    stages: [],
+    versions: [{ label: "open", definition: "{}" }],
+  });
+  const getting = { state: "getting" as const, done: 1, total: 10 };
+
+  it("is stopped while they are got: stop waits for it, and nothing starts after", async () => {
+    const { runner, session } = await setupLite([getting]);
+    const started = session.start(lite());
+    await until(session, () => session.getState().tools?.state === "getting");
+    // A second start is the same run.
+    await session.start(lite());
+    let stopped = false;
+    const stopping = session.stop().then(() => {
+      stopped = true;
+    });
+    // They come after all.
+    if (runner.lite) runner.lite.tools = [{ state: "ready" }];
+    await stopping;
+    await started;
+    expect(stopped).toBe(true);
+    await wait(100);
+    expect(runner.requests).toEqual([]);
+    expect(session.getState().tools).toBeNull();
+    expect(session.getState().starting).toBe(false);
+  });
+
+  it("a checkout switched after they failed takes away trying again for the old run", async () => {
+    const { runner, session } = await setupLite([
+      { state: "failed", details: "npm error" } as never,
+    ]);
+    await session.start(lite());
+    expect(session.getState().tools?.state).toBe("failed");
+    // As the app does when another checkout is chosen.
+    await session.stop("lite");
+    expect(session.getState().tools).toBeNull();
+    if (runner.lite) runner.lite.tools = [{ state: "ready" }];
+    session.toolsAgain();
+    await wait(100);
+    expect(runner.requests).toEqual([]);
   });
 });
