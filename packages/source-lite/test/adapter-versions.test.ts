@@ -423,7 +423,9 @@ describe("the versions of a Lite pack", () => {
     it("and not when one of them cannot be read", () => {
       const both = needs({ engine: ">=50", gateway: "soon" })!;
       expect(both[0]).toEqual({ name: "engine", least: "50", declared: true });
-      expect(both[1]?.doubt).toBe('Its requires.gateway is "soon", which cannot be read');
+      expect(both[1]?.doubt).toBe(
+        'The gateway it asks for is written "soon", which cannot be read',
+      );
       const all = [{ version: "1.0.0", needs: both }];
       const m = releaseMatrix(all, versions.releases?.(full) ?? null);
       expect(m.known && m.rows[0]?.cells).toEqual(["no", "no", "no"]);

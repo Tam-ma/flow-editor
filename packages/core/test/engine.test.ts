@@ -90,7 +90,7 @@ describe("engine requirement", () => {
     low.requires = { engine: ">=2", pointer: "/requires/engine" };
     const [issue] = checkEngine(low, catalog);
     expect(issue?.pointer).toBe("/requires/engine");
-    expect(issue?.message).toContain("field:retry");
+    expect(issue?.message).toContain("the Retry field");
     low.requires.engine = ">=3";
     expect(checkEngine(low, catalog)).toEqual([]);
     low.requires.engine = "three";

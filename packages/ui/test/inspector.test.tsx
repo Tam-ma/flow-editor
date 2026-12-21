@@ -304,7 +304,7 @@ describe("the flow panel", () => {
     const { doc } = setup(sample);
     fireEvent.change(screen.getByLabelText("depth default"), { target: { value: "4" } });
     expect(doc().params?.depth?.default).toBe(4);
-    fireEvent.change(screen.getByLabelText("requires.engine"), { target: { value: ">=3" } });
+    fireEvent.change(screen.getByLabelText("Engine"), { target: { value: ">=3" } });
     expect(doc().requires?.engine).toBe(">=3");
     fireEvent.change(screen.getByLabelText("Changelog"), { target: { value: "Faster." } });
     expect(doc().changelog).toBe("Faster.");
@@ -419,7 +419,7 @@ describe("a Desktop checkout that reads format 1 only", () => {
     for (const name of ["Changelog", "new parameter"]) {
       expect(isOff(screen.getByLabelText(name)), name).toBe(true);
     }
-    for (const name of ["Title", "requires.engine", "new trigger"]) {
+    for (const name of ["Title", "Engine", "new trigger"]) {
       expect(isOff(screen.getByLabelText(name)), name).toBe(false);
     }
   });

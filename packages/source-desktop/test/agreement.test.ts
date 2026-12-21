@@ -353,7 +353,7 @@ describe("the engine a flow needs", () => {
       expect.objectContaining({
         code: "engine-too-low",
         severity: "error",
-        message: expect.stringContaining("param:flow"),
+        message: expect.stringContaining("the Flow parameter"),
       }),
     ]);
     expect(found(of, (f) => (f.requires.engine = ">=3"))).toEqual([]);
