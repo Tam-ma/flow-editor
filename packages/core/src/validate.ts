@@ -79,6 +79,8 @@ export function validateText<Doc>(
             canonical: canonicalSource(adapter.canonical(shipped.doc)),
           },
           ctx.catalog,
+          [],
+          ctx.measuredFrom,
         ),
       );
     }

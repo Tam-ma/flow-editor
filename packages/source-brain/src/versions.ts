@@ -402,13 +402,15 @@ export function versionIssues(findings: readonly VersionFinding[]): Issue[] {
 }
 
 /**
- * The flow being edited against the last published version. It may still have that version's
- * number: the issue then says which one the change needs.
+ * The flow being edited against the last published version, or the one before it (`from`) when
+ * nothing says what is published. It may still have that version's number: the issue then says
+ * which one the change needs.
  */
 export function checkAgainst(
   doc: unknown,
   shipped: unknown,
   earlier: readonly unknown[] = [],
+  from: "published" | "previous" = "published",
 ): Issue[] {
   const version = flowTag(doc).version;
   const was = flowTag(shipped).version;
@@ -426,13 +428,13 @@ export function checkAgainst(
     message,
     pointer,
   });
-  if (order < 0) return [at(`version ${version} is not newer than the published ${was}`)];
+  if (order < 0) return [at(`version ${version} is not newer than the ${from} ${was}`)];
   const issues: Issue[] = [];
   if (bump === "none") {
-    if (order > 0) issues.push(at(`nothing changed since the published ${was}`));
+    if (order > 0) issues.push(at(`nothing changed since the ${from} ${was}`));
   } else if (!atLeast(bumpBetween(then, now), bump)) {
     const target = rollbackOf(doc);
-    const message = `this change needs version ${nextVersion(then, bump)} or higher (now ${version}, published ${was}): ${reasons.join("; ")}`;
+    const message = `this change needs version ${nextVersion(then, bump)} or higher (now ${version}, ${from} ${was}): ${reasons.join("; ")}`;
     // Only the version it goes back to can tell whether a patch is enough.
     issues.push(
       target !== undefined && order > 0
@@ -447,7 +449,7 @@ export function checkAgainst(
   const [mine, theirs] = [obj(doc)?.version, obj(shipped)?.version];
   if (order > 0 && typeof mine === "number" && typeof theirs === "number" && mine <= theirs) {
     issues.push(
-      at(`Elsa's version must be above ${theirs}, which the published ${was} has`, "/version"),
+      at(`Elsa's version must be above ${theirs}, which the ${from} ${was} has`, "/version"),
     );
   }
   return issues;

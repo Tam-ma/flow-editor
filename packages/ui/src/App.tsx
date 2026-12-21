@@ -589,7 +589,12 @@ export function App(props: {
       else {
         const docs = (published: boolean) =>
           files.flatMap((f) => (f.published === published && f.doc !== null ? [f.doc] : []));
-        s.store.setShipped(base?.text ?? undefined, docs(true), docs(false));
+        s.store.setShipped(
+          base?.text ?? undefined,
+          docs(true),
+          docs(false),
+          listing.published.known ? "published" : "previous",
+        );
       }
       const own = files.find((f) => f.version === s.version);
       const { text = null } = (state.published && !isNew && own) || {};

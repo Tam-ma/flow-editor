@@ -457,7 +457,7 @@ export function desktopAdapterFor(
     validateSource: (doc, ctx) => [...broken, ...validateSource(doc, { schemas, offers }, ctx)],
     checkVersion(doc, shipped, ctx) {
       const [now, was] = [asVersioned(doc), asVersioned(shipped)];
-      return checkVersion(now, was, ctx.catalog, moreBumpFindings(was, now));
+      return checkVersion(now, was, ctx.catalog, moreBumpFindings(was, now), ctx.measuredFrom);
     },
     checkDrafts: (doc, shipped, ctx) => draftIssues(doc, shipped, ctx),
     canonical,

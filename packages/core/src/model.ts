@@ -350,6 +350,11 @@ export interface ValidationContext {
   /** The shipped (main branch) text of the same flow, for the version rules. */
   shipped?: string;
   /**
+   * What `shipped` is: the published version (when left out), or only the one before this, as
+   * nothing says what is published. The problems call it so.
+   */
+  measuredFrom?: "published" | "previous";
+  /**
    * Every published version of the flow there is, when they are known, `shipped` among them: for
    * rules that look further back than the last one. Empty when there is none, so it is new.
    */

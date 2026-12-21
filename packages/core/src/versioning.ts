@@ -158,6 +158,7 @@ export function checkVersion(
   shipped: VersionedGraph | undefined,
   catalog: ActionCatalog,
   more: readonly BumpFinding[] = [],
+  from: "published" | "previous" = "published",
 ): Issue[] {
   const pointer = "/version";
   const version = current.graph.version;
@@ -184,7 +185,7 @@ export function checkVersion(
         {
           code: "version-bump",
           severity: "error",
-          message: `version ${version} is older than the published ${was}: versions only go up`,
+          message: `version ${version} is older than the ${from} ${was}: versions only go up`,
           pointer,
         },
       ];
@@ -207,7 +208,7 @@ export function checkVersion(
       {
         code: "version-bump",
         severity: "error",
-        message: `no higher version can follow the published ${was}`,
+        message: `no higher version can follow the ${from} ${was}`,
         pointer,
       },
     ];
@@ -217,7 +218,7 @@ export function checkVersion(
     {
       code: "version-bump",
       severity: "error",
-      message: `this change needs version ${needed} or higher (now ${version}, published ${was}): ${reasons.join("; ")}`,
+      message: `this change needs version ${needed} or higher (now ${version}, ${from} ${was}): ${reasons.join("; ")}`,
       detail: `needs a ${bump} bump`,
       pointer,
     },

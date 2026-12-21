@@ -91,7 +91,8 @@ export function createBrainAdapter(
     validateSource: (doc, ctx) => [...broken, ...checkFlow(doc, ctx)],
     canonical: contentOf,
     readsVersion: (version) => parseBrainVersion(version) !== null,
-    checkVersion: (doc, shipped, ctx) => checkAgainst(doc, shipped, ctx.published),
+    checkVersion: (doc, shipped, ctx) =>
+      checkAgainst(doc, shipped, ctx.published, ctx.measuredFrom),
     requiredBump: (before, after) => brainBump(before, after),
     editor: brainEditor(catalog),
     versions: brainVersions,
