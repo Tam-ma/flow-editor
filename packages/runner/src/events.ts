@@ -79,6 +79,14 @@ export function stageOf(source: SourceId, o: Record<string, unknown>): string | 
   return undefined;
 }
 
+/** The event with the flow and version as the editor names them, for a run of the file `label`. */
+export function inFile(source: SourceId, e: RunEvent, label: string | undefined): RunEvent {
+  const client = clientOf(source);
+  const of = label === undefined ? null : client.fileOf?.(label);
+  if (!of || e.flowId === undefined) return e;
+  return { ...e, flowId: client.flowId(of.file, e.flowId), flowVersion: of.version };
+}
+
 /** A pass count, when it is one. */
 export function occurrenceOf(source: SourceId, o: Record<string, unknown>): number | undefined {
   const n = o[clientOf(source).names.occurrence];
@@ -87,13 +95,20 @@ export function occurrenceOf(source: SourceId, o: Record<string, unknown>): numb
 
 /** Reads one line of `source`'s runner. Never throws. */
 export function parseLine(source: SourceId, text: string, line = 1): ReadLine {
-  const bad = (reason: string): ReadLine => ({ kind: "bad", line, text, reason });
   let value: unknown;
   try {
     value = readValue(text);
   } catch {
-    return bad(tooDeepAt(text) === undefined ? "the line is not JSON" : `the line is ${TOO_DEEP}`);
+    const reason =
+      tooDeepAt(text) === undefined ? "the line is not JSON" : `the line is ${TOO_DEEP}`;
+    return { kind: "bad", line, text, reason };
   }
+  return readLine(source, value, line, text);
+}
+
+/** Reads what one line of `source`'s runner says; `text` is the line, for one that is no event. */
+export function readLine(source: SourceId, value: unknown, line: number, text = ""): ReadLine {
+  const bad = (reason: string): ReadLine => ({ kind: "bad", line, text, reason });
   const raw = asObject(value);
   if (!raw) return bad("the line is not a JSON object");
   const type = asText(raw.type);

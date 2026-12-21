@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-github-get-runner"
+description = "Enables the github_get_runner command without any pre-configured scope."
+commands.allow = ["github_get_runner"]
+
+[[permission]]
+identifier = "deny-github-get-runner"
+description = "Denies the github_get_runner command without any pre-configured scope."
+commands.deny = ["github_get_runner"]

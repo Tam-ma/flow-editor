@@ -45,6 +45,27 @@ export interface StandInSupport {
   whole: boolean;
 }
 
+/** What else a runner runs with, such as Lite's Worker, and where it is. */
+export interface Used {
+  name: string;
+  path: string;
+}
+
+/** Something a runner does not start without, with the commands that bring it, if there are any. */
+export interface Need {
+  /** What is wrong, plainly. */
+  what: string;
+  /** The paths and versions behind it, shown only when asked for. */
+  details?: string;
+  commands?: readonly string[];
+  /** The folder the commands are for. */
+  dir?: string;
+}
+
+/** Where a runner's program comes from: the owner picked it, it came with the editor, or it is
+ * built in the source's checkout. */
+export type ProgramFrom = "picked" | "editor" | "checkout";
+
 /** Whether a source's flows can be run here. */
 export type RunnerStatus =
   | {
@@ -52,11 +73,24 @@ export type RunnerStatus =
       /** It only acts out a run: no step really runs, and everything it shows is made up. */
       simulated: boolean;
       supports: RunnerSupports;
-      /** Where the program is, and whether the owner picked it. */
-      program?: { path: string; picked: boolean; version?: string };
+      /** Where the program is, and where it comes from. */
+      program?: { path: string; from: ProgramFrom; version?: string; uses?: readonly Used[] };
     }
-  /** The checkout has no runner (yet). `picked`: the program the owner picked is not one. */
-  | { state: "missing"; why: string; issue?: string; picked?: string }
+  /**
+   * The checkout has no runner (yet). `picked`: the program the owner picked is not one, and
+   * `instead` is what letting go of it goes back to. `needs`: what is missing of a runner the editor
+   * knows how to start. `from`: where the runner that is missing was to come from; the editor's own
+   * is none a person can build or install, so it can only be tried again.
+   */
+  | {
+      state: "missing";
+      why: string;
+      issue?: string;
+      picked?: string;
+      instead?: Exclude<ProgramFrom, "picked">;
+      from?: ProgramFrom;
+      needs?: readonly Need[];
+    }
   /** There is one, and it does not run on this system. */
   | { state: "unavailable"; why: string };
 

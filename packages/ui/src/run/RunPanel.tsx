@@ -13,7 +13,7 @@ import {
   type StageDiff,
   type StageRun,
 } from "@flow-editor/runner";
-import { type ReactNode, useEffect, useId, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useId, useState } from "react";
 import { tipOf } from "../components/controls.tsx";
 import { engineLabel } from "../engines.ts";
 import type { Host } from "../host.ts";
@@ -28,6 +28,7 @@ import {
   partOf,
   type RunRecord,
   type RunSession,
+  recordingOf,
 } from "./session.ts";
 import { misfit, useRunSession } from "./useRunSession.ts";
 
@@ -53,6 +54,7 @@ const STATUS: Record<RunState["status"], string> = {
   finished: "Finished",
   aborted: "Aborted",
   refused: "Not run",
+  stopped: "Stopped",
   failed: "Failed",
 };
 
@@ -93,11 +95,12 @@ export function RunPanel(props: RunPanelProps) {
   const { session, source, flow } = props;
   const s = useRunSession(session);
   const run = s.runs.find((r) => r.id === s.shown);
+  const status = session.statusOf(source);
   return (
     <section className="run-panel" aria-label="Run" data-testid="run-panel">
-      {s.status ? (
+      {status ? (
         <RunnerNote
-          status={s.status}
+          status={status}
           onLook={() => void session.look(source)}
           onPick={(from) => void session.pickRunner(source, from)}
           run={run}
@@ -122,8 +125,8 @@ export function RunPanel(props: RunPanelProps) {
         <RunView key={run.id} run={run} session={session} source={source} flow={flow} />
       ) : (
         <div className="run-scroll">
-          {s.status?.state !== "ready" ? null : flow ? (
-            <RunForm key={runsAs(source, flow)} {...props} flow={flow} status={s.status} />
+          {status?.state !== "ready" ? null : flow ? (
+            <RunForm key={runsAs(source, flow)} {...props} flow={flow} status={status} />
           ) : (
             <p className="run-note muted">Open a flow to run it.</p>
           )}
@@ -155,20 +158,54 @@ function RunnerNote(props: {
     );
   }
   if (status.state === "ready" || run) return null;
+  // The editor's own runner is none to build, install or put another in place of: it can only be
+  // tried again.
+  const own = status.state === "missing" && status.from === "editor";
   // Only of a source whose runner the editor knows: another program would be no use to it.
-  const mayPick = status.state === "missing" && (status.issue ?? status.picked) !== undefined;
+  const mayPick =
+    status.state === "missing" &&
+    !own &&
+    (status.issue ?? status.picked ?? status.needs) !== undefined;
   return (
     <div className="no-runner" role="note" data-testid="no-runner">
       <strong>{status.state === "missing" ? "No runner" : "Not on this computer"}</strong>
       <p>{status.why}</p>
+      {status.state === "missing" && status.needs?.length ? (
+        <ul className="runner-needs">
+          {status.needs.map((n) => (
+            <li key={n.what} data-testid="runner-need">
+              {n.what}
+              {n.details ? (
+                <details className="need-details">
+                  <summary>Details</summary>
+                  <p className="mono">{n.details}</p>
+                </details>
+              ) : null}
+              {n.commands?.length ? (
+                <>
+                  {" "}
+                  {n.dir ? (
+                    <>
+                      Build it in <span className="mono">{n.dir}</span>:
+                    </>
+                  ) : (
+                    "To get it:"
+                  )}
+                  <pre className="mono">{n.commands.join("\n")}</pre>
+                </>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
       {status.state === "missing" && status.issue ? (
         <p>
           It is being built in <span className="mono">{status.issue}</span>.
         </p>
       ) : null}
       <div className="run-go">
-        <button type="button" onClick={props.onLook}>
-          Look again
+        <button type="button" onClick={props.onLook} data-testid="look-again">
+          {own ? "Try again" : "Look again"}
         </button>
         {mayPick ? (
           <button type="button" onClick={() => onPick("dialog")} data-testid="pick-runner">
@@ -177,7 +214,7 @@ function RunnerNote(props: {
         ) : null}
         {status.state === "missing" && status.picked !== undefined ? (
           <button type="button" onClick={() => onPick("checkout")} data-testid="forget-runner">
-            Use the folder's
+            {status.instead === "editor" ? "Use the editor's own" : "Use the folder's"}
           </button>
         ) : null}
       </div>
@@ -209,7 +246,8 @@ function RunForm(
   const changed = editor.dirty || editor.isNew;
   const openLabel = `${editor.graph?.version ?? flow.version}${changed ? ", with unsaved changes" : ""}`;
 
-  const recorded = s.recording?.state;
+  const recording = recordingOf(s, source);
+  const recorded = recording?.state;
   const pinned = recorded?.flowVersion;
   const versions = [
     ...(changed || !flow.versions.length ? [{ value: AS_OPEN, label: openLabel }] : []),
@@ -232,7 +270,7 @@ function RunForm(
       ? "This runner has to be told what starts the flow, which the editor cannot do yet."
       : takes?.project && !s.project
         ? "Choose the project to run against."
-        : mode === "replay" && !s.recording
+        : mode === "replay" && !recording
           ? "Choose the recorded run to replay."
           : mode === "replay" && !recorded?.stages.length
             ? "That file has no recorded run in it."
@@ -270,18 +308,28 @@ function RunForm(
         <div className="run-row">
           <span className="run-label">Runner</span>
           <span
-            className="run-path mono"
-            title={`${status.program.path}${status.program.version ? `\n${status.program.version}` : ""}`}
+            className={status.program.from === "editor" ? "run-path" : "run-path mono"}
+            title={[
+              status.program.path,
+              status.program.version,
+              ...(status.program.uses ?? []).map((u) => `${u.name}: ${u.path}`),
+            ]
+              .filter(Boolean)
+              .join("\n")}
             data-testid="run-program"
           >
-            <bdi>{status.program.path}</bdi>
+            {status.program.from === "editor" ? (
+              "Came with the editor"
+            ) : (
+              <bdi>{status.program.path}</bdi>
+            )}
           </span>
           <span className="run-change">
-            {status.program.picked ? (
+            {status.program.from === "picked" ? (
               <button
                 type="button"
                 onClick={() => void session.pickRunner(source, "checkout")}
-                title="Use the program built in the product folder"
+                title="Stop using the program you chose"
                 data-testid="forget-runner"
               >
                 Reset
@@ -303,7 +351,7 @@ function RunForm(
         value={mode}
         onChange={(m) => session.setForm({ mode: m })}
       />
-      <p className="muted small">{MODES[mode].says}</p>
+      <p className="muted small">{clientOf(source).says?.[mode] ?? MODES[mode].says}</p>
 
       {takes?.project ? (
         <PickRow
@@ -318,7 +366,7 @@ function RunForm(
         <>
           <PickRow
             label="Recorded run"
-            value={s.readingRecording === null ? s.recording?.path : undefined}
+            value={s.readingRecording === null ? recording?.path : undefined}
             none={
               s.readingRecording === null
                 ? "None chosen"
@@ -431,6 +479,7 @@ function RunForm(
       {takes?.standIns && editor.graph ? (
         <StandInsForm
           session={session}
+          source={source}
           flowId={flowId}
           graph={editor.graph}
           catalog={props.catalog}
@@ -550,7 +599,7 @@ function endOf(run: RunRecord): string {
   const state = run.parts.at(-1)?.state;
   if (!state) return "";
   const diff = comparisonOf(run)?.diff;
-  if (diff && hasEnded(run) && state.status !== "refused") {
+  if (diff && hasEnded(run) && !diff.cannot) {
     if (diff.differences) return count(diff.differences, "difference");
     return isSettled(diff) ? "no difference" : "incomplete";
   }
@@ -679,8 +728,13 @@ function RunView(props: {
           </div>
         ) : null}
         {state.why ? (
-          <p className="run-warn small" data-testid="run-why-ended">
+          <p className="run-warn run-why small" data-testid="run-why-ended">
             {state.why}
+          </p>
+        ) : null}
+        {state.status === "starting" && !over && clientOf(run.source).starts ? (
+          <p className="muted small" data-testid="run-starts">
+            {clientOf(run.source).starts}
           </p>
         ) : null}
         {over || !isOver(state) ? null : <Lingers />}
@@ -691,8 +745,7 @@ function RunView(props: {
         ) : null}
         {state.unused.length ? (
           <p className="run-warn small" data-testid="run-unused">
-            No step asked for the stand-in {state.unused.length === 1 ? "result" : "results"} for{" "}
-            <span className="mono">{state.unused.join(", ")}</span>.
+            Given, but not used by any step: <span className="mono">{state.unused.join(", ")}</span>
           </p>
         ) : null}
         {over ? null : (
@@ -801,7 +854,7 @@ function Steps(props: { state: RunState; flowId: string; store: AnyStore }) {
       ) : null}
       <ol className="run-steps">
         {state.stages.slice(from).map((s) => {
-          const sign = signOf(s.status);
+          const sign = signOf(s.status, s.outcome);
           const isOpen = s === open;
           return (
             <li key={keyOf(s)} className={isOpen ? "open" : undefined}>
@@ -814,7 +867,7 @@ function Steps(props: { state: RunState; flowId: string; store: AnyStore }) {
                 }}
                 data-testid={`ran-${s.stage}-${s.occurrence}`}
               >
-                <span className={`run-sign ${s.status}`} title={sign.says} aria-hidden>
+                <span className={`run-sign ${sign.className}`} title={sign.says} aria-hidden>
                   {sign.glyph}
                 </span>
                 <span className="run-name mono">
@@ -968,6 +1021,20 @@ function StepDetail(props: { stage: StageRun }) {
   );
 }
 
+/** An outcome, which may be broken between its words: `needs_approval`. */
+const outcome = (of: string | undefined) =>
+  of?.split("_").map((word, i) => (
+    // biome-ignore lint/suspicious/noArrayIndexKey: the words never change places
+    <Fragment key={i}>
+      {i ? (
+        <>
+          _<wbr />
+        </>
+      ) : null}
+      {word}
+    </Fragment>
+  ));
+
 /** The two runs side by side, each step with the same pass of it in the other. */
 function Comparison(props: {
   a: string;
@@ -991,8 +1058,13 @@ function Comparison(props: {
           ? `only in ${b}`
           : "differs"
       : d.kind;
+  // What the runner says of a pass that only one of them reached is said already.
+  const said = (d: Diff["run"]) => [
+    `only in the recorded run: ${d.a}`,
+    `only in the replayed run: ${d.b}`,
+  ];
   const reported = (d: Diff["run"]) =>
-    d.reported?.map((r) => (
+    (isAbsent(d) ? d.reported?.filter((r) => !said(d).includes(r)) : d.reported)?.map((r) => (
       <span key={r} className="muted small">
         {" "}
         · {r}
@@ -1018,8 +1090,8 @@ function Comparison(props: {
         {d.occurrence > 1 ? <span className="muted small"> pass {d.occurrence}</span> : null}
         {i === first ? <span className="tag first-tag">first difference</span> : null}
       </th>
-      <td>{d.a ?? <span className="muted">not reached</span>}</td>
-      <td>{d.b ?? <span className="muted">not reached</span>}</td>
+      <td>{outcome(d.a) ?? <span className="muted">not reached</span>}</td>
+      <td>{outcome(d.b) ?? <span className="muted">not reached</span>}</td>
       <td className="run-verdict">
         {verdict(d)}
         {d.outputsDiffer ? <span className="muted small"> · outputs differ</span> : null}
@@ -1037,6 +1109,30 @@ function Comparison(props: {
   const gaps = ([a, b] as const).flatMap((name, i) =>
     diff.gaps[i === 0 ? "a" : "b"].map((gap) => ({ name, gap })),
   );
+  if (over && diff.cannot) {
+    const { cannot } = diff;
+    return (
+      <div className="run-compare">
+        <div className="run-sum incomplete" data-testid="diff-summary">
+          <p>
+            <strong>Cannot be compared</strong>: there is no result to compare
+          </p>
+          <ul className="small">
+            {cannot.a ? (
+              <li>
+                {a}: {cannot.a}
+              </li>
+            ) : null}
+            {cannot.b ? (
+              <li>
+                {b}: {cannot.b}
+              </li>
+            ) : null}
+          </ul>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="run-compare">
       <div
@@ -1090,8 +1186,8 @@ function Comparison(props: {
             data-testid="diff-run"
           >
             <th scope="row">Whole run</th>
-            <td>{diff.run.a ?? <span className="muted">no end</span>}</td>
-            <td>{diff.run.b ?? <span className="muted">no end</span>}</td>
+            <td>{outcome(diff.run.a) ?? <span className="muted">no end</span>}</td>
+            <td>{outcome(diff.run.b) ?? <span className="muted">no end</span>}</td>
             <td className="run-verdict">
               {verdict(diff.run)}
               {reported(diff.run)}
