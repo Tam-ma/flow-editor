@@ -12,6 +12,8 @@ export interface WithCallers extends PublishSource {
   drafts: readonly OpenText[];
   /** Lists the flows again, after one was saved here. */
   onSaved(): void;
+  /** Tracks an in-flight save so a restart waits until the write settles. */
+  trackSave<T>(name: string, run: () => Promise<T>): Promise<T>;
 }
 
 /**
@@ -42,22 +44,25 @@ export function LeftBehind(props: {
     setBusy(true);
     setError(null);
     try {
-      const adapter = contract.adapter(0);
-      const at = { reader, adapter, listing, catalog: contract.catalog };
-      const next = await updatedCaller(at, known.flows, first.id, calls, c.version);
-      const entry = listing.flows.find((e) => e.id === first.id);
-      // One whose versions are all on origin/main only still has its folder.
-      const folder = entry?.versions.length ? undefined : (entry?.folder ?? undefined);
-      const { file } = await host.flowPath(source.id, first.id, next.version, folder);
-      await host.writeFlow(
-        source.id,
-        { checkout: listing.place.checkout, id: first.id, version: next.version, file },
-        first.id,
-        next.version,
-        adapter.serialize(next.doc),
-        "create",
-        folder,
-      );
+      const file = await from.trackSave(first.id, async () => {
+        const adapter = contract.adapter(0);
+        const at = { reader, adapter, listing, catalog: contract.catalog };
+        const next = await updatedCaller(at, known.flows, first.id, calls, c.version);
+        const entry = listing.flows.find((e) => e.id === first.id);
+        // One whose versions are all on origin/main only still has its folder.
+        const folder = entry?.versions.length ? undefined : (entry?.folder ?? undefined);
+        const { file } = await host.flowPath(source.id, first.id, next.version, folder);
+        await host.writeFlow(
+          source.id,
+          { checkout: listing.place.checkout, id: first.id, version: next.version, file },
+          first.id,
+          next.version,
+          adapter.serialize(next.doc),
+          "create",
+          folder,
+        );
+        return file;
+      });
       props.onMade(file);
       from.onSaved();
     } catch (e) {

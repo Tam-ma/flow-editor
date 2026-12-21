@@ -1185,6 +1185,25 @@ export function App(props: {
 
   /** The last save of each flow, of any of its versions. */
   const savesOf = useRef(new Map<string, Promise<void>>());
+  const trackSave = useCallback(
+    <T,>(name: string, run: () => Promise<T>): Promise<T> => {
+      const tell = () => {
+        for (const l of writing.listeners) l();
+      };
+      writing.saves.set(name, (writing.saves.get(name) ?? 0) + 1);
+      tell();
+      return Promise.resolve()
+        .then(run)
+        .finally(() => {
+          const left = (writing.saves.get(name) ?? 1) - 1;
+          if (left > 0) writing.saves.set(name, left);
+          else writing.saves.delete(name);
+          tell();
+        });
+    },
+    [writing],
+  );
+
   const save = useCallback(() => {
     const s = open;
     if (!s || locked.current) return Promise.resolve();
@@ -1192,22 +1211,10 @@ export function App(props: {
     const key = `${s.source} ${saveTarget(s)?.id ?? s.flowId}`;
     const before = [s.saving, savesOf.current.get(key)];
     const name = `${s.flowId} ${s.version}`;
-    const tell = () => {
-      for (const l of writing.listeners) l();
-    };
-    writing.saves.set(name, (writing.saves.get(name) ?? 0) + 1);
-    tell();
-    s.saving = Promise.all(before)
-      .then(() => saveNow(s))
-      .finally(() => {
-        const left = (writing.saves.get(name) ?? 1) - 1;
-        if (left > 0) writing.saves.set(name, left);
-        else writing.saves.delete(name);
-        tell();
-      });
+    s.saving = trackSave(name, () => Promise.all(before).then(() => saveNow(s)));
     savesOf.current.set(key, s.saving);
     return s.saving;
-  }, [open, saveNow, writing]);
+  }, [open, saveNow, trackSave]);
 
   /**
    * Writes the open flow's changelog from the publish dialog: one edit of the field, as the
@@ -1711,6 +1718,7 @@ export function App(props: {
             reader,
             drafts,
             onSaved: () => setListTick((n) => n + 1),
+            trackSave,
             unsaved: (path: string) => sessions.current.get(path)?.store.getState().dirty ?? false,
           },
           open: {
