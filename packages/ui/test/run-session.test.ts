@@ -614,6 +614,76 @@ describe("a Lite run whose runner's tools are still being got", () => {
     expect(session.statusOf("desktop")?.state).toBe("ready");
   });
 
+  it("are started under the count of stops the page had, so a start the host has queued, overtaken by a stop, starts nothing", async () => {
+    const { runner, session } = await setupLite([getting]);
+    let poll = () => {};
+    // As Tauri queues the start, and runs the stop at once: the start is first looked at only now.
+    runner.toolsQueued = new Promise<void>((r) => {
+      poll = r;
+    });
+    const started = session.start(lite());
+    await until(session, () => session.getState().tools?.state === "getting");
+    const stopping = session.stop();
+    await wait(20);
+    poll();
+    await stopping;
+    await started;
+    // The start carried the count it began under, from before the stop.
+    expect(runner.toolsSince).toEqual([0]);
+    expect(runner.toolsGoing).toBe(false);
+    expect(runner.requests).toEqual([]);
+  });
+
+  it("trying again is being started from its first moment: a run asked meanwhile starts nothing", async () => {
+    const { runner, session } = await setupLite([
+      { state: "failed", details: "npm error" } as never,
+    ]);
+    await session.start(lite());
+    expect(session.getState().tools?.state).toBe("failed");
+    await wait(50);
+    if (runner.lite) runner.lite.tools = [{ state: "ready" }];
+    let open = () => {};
+    runner.statusAfter = new Promise<void>((r) => {
+      open = r;
+    });
+    // Try again for paper-plane, and while its status is looked for, a run of quick-card.
+    session.toolsAgain();
+    expect(session.getState().starting).toBe(true);
+    await session.start({ ...lite(), flowId: "quick-card", workflow: "quick-card" });
+    open();
+    await until(session, () => runner.requests.length === 1);
+    await wait(100);
+    expect(runner.requests.map((r) => (r.source === "lite" ? r.workflow : ""))).toEqual([
+      "paper-plane",
+    ]);
+  });
+
+  it("trying again can be cancelled while its status is looked for, and then nothing runs", async () => {
+    const { runner, session } = await setupLite([
+      { state: "failed", details: "npm error" } as never,
+    ]);
+    await session.start(lite());
+    await wait(50);
+    if (runner.lite) runner.lite.tools = [{ state: "ready" }];
+    let open = () => {};
+    runner.statusAfter = new Promise<void>((r) => {
+      open = r;
+    });
+    session.toolsAgain();
+    expect(session.getState().starting).toBe(true);
+    session.order("abort");
+    await until(session, () => !session.getState().starting);
+    open();
+    await wait(100);
+    expect(runner.requests).toEqual([]);
+    // A new start goes, with the status as it is now.
+    runner.statusAfter = null;
+    await session.start({ ...lite(), flowId: "quick-card", workflow: "quick-card" });
+    expect(runner.requests.map((r) => (r.source === "lite" ? r.workflow : ""))).toEqual([
+      "quick-card",
+    ]);
+  });
+
   it("once they could not be got, tries again what the release the flows name now needs", async () => {
     const { runner, session } = await setupLite([
       { state: "failed", details: "npm error" } as never,

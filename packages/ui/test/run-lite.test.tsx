@@ -533,6 +533,22 @@ describe("the tools that an older release of Lite's runner gets on its first run
     expect(screen.queryByTestId("cancel-start")).toBeNull();
   });
 
+  it("are stopped when another source is chosen while the Inspector shows, and then nothing runs", async () => {
+    const host = await open(first(), { text: recorded("dry-run"), code: 0 }, [
+      { state: "getting", done: 0, total: 400 * MB },
+    ]);
+    await screen.findByTestId("run");
+    click("run");
+    await screen.findByTestId("lite-tools");
+    click("side-inspector");
+    click("source-desktop");
+    await waitFor(() => expect(host.runner.toolsStopped).toBe(1));
+    // Had they gone on, they would be there now.
+    if (host.runner.lite) host.runner.lite.tools = [{ state: "ready" }];
+    await new Promise((r) => setTimeout(r, 200));
+    expect(host.runner.requests).toHaveLength(0);
+  });
+
   it("never say they are all there before they are checked, nor more than all", async () => {
     await open(first(), { text: recorded("dry-run"), code: 0 }, [
       { state: "getting", done: 399.9 * MB, total: 400 * MB },
