@@ -91,9 +91,13 @@ try {
   $u = Find-Window '*Tamma Flow Editor*Uninstall*'
   Save-Window $u 'uninstaller-confirm'
   Next-Page $u
-  Start-Sleep -Seconds 4
+  for ($i = 0; $i -lt 120 -and (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Tamma Flow Editor'); $i++) {
+    Start-Sleep -Milliseconds 500
+  }
+  Start-Sleep -Seconds 2
   Save-Window $u 'uninstaller-finish'
   Next-Page $u
+  Start-Sleep -Seconds 2
 } catch {
   Set-Content (Join-Path $Out 'debug.txt') ($_ | Out-String)
   Save-Screen 'debug-screen'
