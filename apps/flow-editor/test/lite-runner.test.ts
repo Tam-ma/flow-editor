@@ -339,6 +339,13 @@ describe("the job that runs the real runner", () => {
     expect(text).toContain('unpack --release "$LITE_RELEASE"');
     expect(text).toContain("FLOW_EDITOR_LITE_RELEASE=");
   });
+
+  it("runs a release that brings its own wrangler, and checks it is there", () => {
+    const text = job();
+    // flow-runner-db3f458, the first with wrangler/ in every archive.
+    expect(text).toContain("LITE_RELEASE: db3f458cf528c262adcd00e78d3bef94f92423a8\n");
+    expect(text).toContain('test -f "$at/wrangler/node_modules/wrangler/bin/wrangler.js"');
+  });
 });
 
 describe("fetching Node for an installer", () => {

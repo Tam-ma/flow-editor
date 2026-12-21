@@ -169,8 +169,10 @@ describe("running a Lite flow", () => {
     const program = await screen.findByTestId("run-program");
     expect(program.textContent).toBe("From its release");
     const [path, version] = program.title.split("\n");
-    expect(path).toMatch(/\/tooling\/lite\/runner\/.*\/tamma-brain-flows$/);
-    expect(version).toBe("0123456, engine 3");
+    expect(path).toMatch(
+      /\/tooling\/lite\/runner\/db3f458cf528c262adcd00e78d3bef94f92423a8\.1\/.*\/tamma-brain-flows$/,
+    );
+    expect(version).toBe("db3f458, engine 3");
     expect(screen.queryByTestId("forget-runner")).toBeNull();
     expect(text("pick-runner")).toBe("Change…");
   });
@@ -357,12 +359,12 @@ describe("running a Lite flow", () => {
 });
 
 describe("getting the runner of the version the flows name", () => {
-  const MB = 1_000_000;
   const get = {
-    repository: "sample-org/lite",
-    commit: "0123456789abcdef0123456789abcdef01234567",
+    // flow-runner-db3f458, which brings its own wrangler: its archive for Apple silicon.
+    repository: "Tam-ma/tamma-brain",
+    commit: "db3f458cf528c262adcd00e78d3bef94f92423a8",
     asset: 8,
-    size: 4.8 * MB,
+    size: 73_968_833,
   };
   const toGet: RunnerStatus = {
     state: "missing",
@@ -376,7 +378,7 @@ describe("getting the runner of the version the flows name", () => {
     const host = await open(toGet, { text: recorded("dry-run"), code: 0 });
     const note = await screen.findByTestId("no-runner");
     expect(note.textContent).toContain("downloaded once, then kept on this computer");
-    expect(text("get-runner")).toBe("Download it (4.8 MB)");
+    expect(text("get-runner")).toBe("Download it (74 MB)");
     expect(screen.queryByTestId("run")).toBeNull();
     expect(host.runner.got).toEqual([]);
     click("get-runner");
@@ -419,7 +421,7 @@ describe("getting the runner of the version the flows name", () => {
     if (!host.runner.lite) throw new Error("it is");
     host.runner.lite.status = toGet;
     click("look-again");
-    expect((await screen.findByTestId("get-runner")).textContent).toBe("Download it (4.8 MB)");
+    expect((await screen.findByTestId("get-runner")).textContent).toBe("Download it (74 MB)");
   });
 });
 

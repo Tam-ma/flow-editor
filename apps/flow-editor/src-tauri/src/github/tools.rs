@@ -3884,4 +3884,37 @@ pub mod tests {
         assert_eq!(deep, program);
         let _ = fs::remove_dir_all(&root);
     }
+
+    /// Against GitHub itself, read-only: a release of Lite's runner that brings its own wrangler,
+    /// downloaded, unpacked and kept as the editor does, and its program started. Run by hand only:
+    /// `FLOW_EDITOR_LIVE=1 [FLOW_EDITOR_LIVE_LITE=<commit>] cargo test -- --ignored live_lite`.
+    #[test]
+    #[ignore]
+    fn live_lite_runner() {
+        if std::env::var_os("FLOW_EDITOR_LIVE").is_none() {
+            return;
+        }
+        let api = GhApi(PathBuf::from("gh"));
+        let t = Tooling {
+            repository: "Tam-ma/tamma-brain".into(),
+            commit: std::env::var("FLOW_EDITOR_LIVE_LITE")
+                .unwrap_or_else(|_| "db3f458cf528c262adcd00e78d3bef94f92423a8".into()),
+        };
+        let root = temp("live-lite");
+        let system = system().unwrap();
+        let r = release(&api, &t, system).unwrap();
+        eprintln!("{} is {} bytes", r.archive.name, r.archive.size);
+        let began = std::time::Instant::now();
+        let (program, sha) = run_fetch(&api, &root, "lite", &t, system, &starts).unwrap();
+        eprintln!("kept {} ({sha}) in {:?}", program.display(), began.elapsed());
+        assert_eq!(program.file_stem().unwrap(), LITE_PROGRAM);
+        let released = crate::runner::lite::released(&program);
+        assert!(released.wrangler, "it brings its own wrangler");
+        assert_eq!(released.commit, t.commit);
+        let began = std::time::Instant::now();
+        let (deep, _) = kept_runner(&root, "lite", &t, true).unwrap();
+        eprintln!("checked whole again in {:?}", began.elapsed());
+        assert_eq!(deep, program);
+        let _ = fs::remove_dir_all(&root);
+    }
 }

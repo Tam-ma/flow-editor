@@ -2002,7 +2002,7 @@ exit 3"#,
     /// Windows, the PATH it has). Either a release's, unpacked as its archive is, which is how the
     /// editor brings it (CI takes the pinned one), or one built in a checkout:
     ///
-    /// FLOW_EDITOR_LITE_BUNDLE=<an unpacked release, with its Node> cargo test --lib real_lite -- --ignored --nocapture
+    /// FLOW_EDITOR_LITE_RELEASE=<an unpacked release, with its Node in node/> cargo test --lib real_lite -- --ignored --nocapture
     /// FLOW_EDITOR_LITE_CHECKOUT=<a built tamma-brain> [FLOW_EDITOR_LITE_TARGET=<where>] [FLOW_EDITOR_LITE_NODE=<Node's folder>] cargo test --lib real_lite -- --ignored --nocapture
     #[cfg(any(target_os = "macos", windows))]
     #[test]
@@ -2057,9 +2057,15 @@ exit 3"#,
                 .unwrap_or_else(|s| panic!("{s:?}"));
             let from = found.real.as_ref().unwrap().from;
             assert_eq!(from == Origin::Release, release.is_some());
-            // The Node that came with the editor, and no other.
+            // The Node that came with the editor, and no other; and a release that brings its
+            // wrangler runs it on that Node, with nothing for npm to get first.
             if let Some(top) = &release {
-                assert_eq!(found.lite.as_ref().unwrap().node, top.join("node"));
+                let place = found.lite.as_ref().unwrap();
+                assert_eq!(place.node, top.join("node"));
+                assert_eq!(place.wrangler, top.join(WRANGLER).is_file());
+                if place.wrangler {
+                    assert!(runner.tools_needed(&found).is_none());
+                }
             }
             let mut ask = request(ask);
             ask.workflow = Some("paper-plane".into());

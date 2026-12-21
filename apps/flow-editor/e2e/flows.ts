@@ -260,10 +260,11 @@ export const liteToGet: RunnerStatus = {
   from: "release",
   needs: [],
   get: {
-    repository: "sample-org/lite",
-    commit: "0123456789abcdef0123456789abcdef01234567",
+    // flow-runner-db3f458, which brings its own wrangler: its archive for Apple silicon.
+    repository: "Tam-ma/tamma-brain",
+    commit: "db3f458cf528c262adcd00e78d3bef94f92423a8",
     asset: 8,
-    size: 4_800_000,
+    size: 73_968_833,
   },
 };
 

@@ -7,7 +7,7 @@
 
 #[cfg(unix)]
 pub(crate) mod leftover;
-mod lite;
+pub(crate) mod lite;
 pub mod process;
 pub(crate) mod tools;
 pub(crate) mod tree;

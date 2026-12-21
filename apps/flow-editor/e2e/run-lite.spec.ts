@@ -75,7 +75,7 @@ test("the version the flows name is downloaded once, its size said first, and th
 }) => {
   await openLite(page, { status: liteToGet, run: "dry-run" });
   await expect(page.getByTestId("no-runner")).toContainText("downloaded once");
-  await expect(page.getByTestId("get-runner")).toHaveText("Download it (4.8 MB)");
+  await expect(page.getByTestId("get-runner")).toHaveText("Download it (74 MB)");
   await expect(page.getByTestId("run")).toHaveCount(0);
   await page.getByTestId("get-runner").click();
   await expect(page.getByTestId("run-program")).toHaveText("From its release");
