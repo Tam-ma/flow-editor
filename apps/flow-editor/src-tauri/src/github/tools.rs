@@ -1176,6 +1176,17 @@ fn tagged(api: &dyn Api, t: &Tooling) -> Result<Option<String>, ApiError> {
 
 /// The release of `t`'s runner, for `system`: what it is, and how big, without downloading it.
 /// Its tag must be on `t`'s commit itself.
+/// A system as the page names it.
+pub(crate) fn computer(system: &str) -> &'static str {
+    match system {
+        "aarch64-apple-darwin" => "a Mac with Apple silicon",
+        "x86_64-apple-darwin" => "an Intel Mac",
+        "x86_64-pc-windows-msvc" => "Windows",
+        "x86_64-unknown-linux-gnu" => "Linux",
+        _ => "this computer",
+    }
+}
+
 pub fn release(api: &dyn Api, t: &Tooling, system: &str) -> Result<Release, Failure> {
     let at = format!("{}/releases/tags/{}", repo_at(t), encoded(&t.tag()));
     let bytes = match get_bytes(api, &at, JSON, MOST_JSON) {
@@ -1209,10 +1220,11 @@ pub fn release(api: &dyn Api, t: &Tooling, system: &str) -> Result<Release, Fail
     let found = match (asset(&name), asset("SHA256SUMS")) {
         (Some(archive), Some(sums)) => Release { archive, sums },
         (None, _) => {
+            // Older releases were not built for every system: that is no error.
             return Err(Failure::Unpublished(format!(
-                "release {} has none for this computer ({system})",
-                t.tag()
-            )))
+                "not available for this version on {}",
+                computer(system)
+            )));
         }
         (_, None) => {
             return Err(Failure::Unpublished(format!(
@@ -2368,6 +2380,34 @@ pub mod tests {
     }
 
     #[test]
+    fn a_release_without_this_computers_archive_is_not_available_for_this_version() {
+        // As Lite's releases before Windows was built: every other system, and no Windows.
+        let api = MemoryApi::default();
+        let t = tooling("sample-org/lite");
+        published_for(&api, &t, b"x", &"0".repeat(64), "aarch64-apple-darwin");
+        let e = release(&api, &t, "x86_64-pc-windows-msvc").unwrap_err();
+        assert_eq!(
+            e,
+            Failure::Unpublished("not available for this version on Windows".into())
+        );
+        assert_eq!(
+            FetchedState::from(e),
+            FetchedState::Unpublished {
+                why: "not available for this version on Windows".into()
+            }
+        );
+    }
+
+    #[test]
+    fn each_system_has_a_plain_name() {
+        assert_eq!(computer("aarch64-apple-darwin"), "a Mac with Apple silicon");
+        assert_eq!(computer("x86_64-apple-darwin"), "an Intel Mac");
+        assert_eq!(computer("x86_64-pc-windows-msvc"), "Windows");
+        assert_eq!(computer("x86_64-unknown-linux-gnu"), "Linux");
+        assert_eq!(computer("riscv64-unknown-linux-gnu"), "this computer");
+    }
+
+    #[test]
     fn no_release_yet_is_not_published_yet() {
         let api = MemoryApi::default();
         let t = tooling("sample-org/brain");
@@ -2377,7 +2417,9 @@ pub mod tests {
 
         published(&api, &t, b"x", &"0".repeat(64));
         let e = release(&api, &t, "riscv64-unknown-linux-gnu").unwrap_err();
-        assert!(matches!(e, Failure::Unpublished(ref w) if w.contains("none for this computer")));
+        assert!(
+            matches!(e, Failure::Unpublished(ref w) if w.contains("not available for this version"))
+        );
 
         let r = release(&api, &t, SYSTEM).unwrap();
         assert_eq!(r.archive.size, 1);
