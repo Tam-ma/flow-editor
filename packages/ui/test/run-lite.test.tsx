@@ -21,9 +21,10 @@ async function open(
   status: RunnerStatus,
   play = { text: "", code: 0 },
   tools?: readonly ToolsProgress[],
+  release: { downloads?: number[]; holdGet?: boolean; getFails?: string } = {},
 ) {
   const host = seeded();
-  host.runner.lite = { status, play, ...(tools ? { tools: [...tools] } : {}) };
+  host.runner.lite = { status, play, ...(tools ? { tools: [...tools] } : {}), ...release };
   await lite(host);
   await openPart("paper-plane");
   click("side-run");
@@ -374,36 +375,66 @@ describe("getting the runner of the version the flows name", () => {
     get,
   };
 
-  it("says how big it is first, downloads it once when asked, and then it runs", async () => {
-    const host = await open(toGet, { text: recorded("dry-run"), code: 0 });
-    const note = await screen.findByTestId("no-runner");
-    expect(note.textContent).toContain("downloaded once, then kept on this computer");
-    expect(text("get-runner")).toBe("Download it (74 MB)");
+  it("is downloaded as soon as the Run tab opens, saying its size and how far, and then it runs", async () => {
+    const host = await open(toGet, { text: recorded("dry-run"), code: 0 }, undefined, {
+      downloads: [0, 30_000_000, 30_000_000, 73_968_833],
+    });
+    // Nothing to ask: it starts by itself, for what the status offered, and nothing else.
+    const getting = await screen.findByTestId("runner-getting");
+    expect(getting.textContent).toContain("Getting this version's runner, once, 74 MB");
+    expect(screen.queryByTestId("get-runner")).toBeNull();
+    expect(screen.queryByTestId("get-again")).toBeNull();
+    expect(host.runner.got).toEqual([{ source: "lite", get }]);
+    const bar = await screen.findByRole("progressbar");
+    expect(bar.getAttribute("max")).toBe(String(73_968_833));
+    await waitFor(() => expect(bar.getAttribute("value")).toBe(String(30_000_000)), {
+      timeout: 3000,
+    });
+    expect(getting.textContent).toContain("41%");
     expect(screen.queryByTestId("run")).toBeNull();
-    expect(host.runner.got).toEqual([]);
-    click("get-runner");
-    // It asks for what it showed, and nothing else.
-    await waitFor(() => expect(host.runner.got).toEqual([{ source: "lite", get }]));
     expect((await screen.findByTestId("run-program")).textContent).toBe("From its release");
+    expect(screen.queryByTestId("runner-getting")).toBeNull();
+    expect(host.runner.got).toHaveLength(1);
     click("run");
     await waitFor(() => expect(status()).toBe("Finished"), { timeout: 3000 });
   });
 
-  it("says plainly when it could not be downloaded, and it can be asked for again", async () => {
-    const host = await open(toGet);
-    if (!host.runner.lite) throw new Error("it is");
-    host.runner.lite.getFails = "GitHub cannot be reached";
-    await screen.findByTestId("get-runner");
-    click("get-runner");
-    const error = await screen.findByTestId("run-error");
-    expect(error.textContent).toContain(
-      "This version's runner could not be downloaded: GitHub cannot be reached",
+  it("shows the size its release gives, whatever it is", async () => {
+    await open({ ...toGet, get: { ...get, size: 4_321_000 } }, undefined, undefined, {
+      downloads: [0],
+      holdGet: true,
+    });
+    expect((await screen.findByTestId("runner-getting")).textContent).toContain(
+      "Getting this version's runner, once, 4.3 MB",
     );
-    expect(screen.getByTestId("get-runner")).toBeTruthy();
-    expect(screen.queryByTestId("run")).toBeNull();
   });
 
-  it("needs the internet once: says so, and tries again", async () => {
+  it("says plainly when it could not be downloaded, tries no more by itself, and tries again when asked", async () => {
+    const host = await open(toGet, { text: recorded("dry-run"), code: 0 }, undefined, {
+      getFails: "GitHub cannot be reached",
+    });
+    const note = await screen.findByTestId("no-runner");
+    await waitFor(() =>
+      expect(note.textContent).toContain(
+        "This version's runner could not be downloaded: GitHub cannot be reached",
+      ),
+    );
+    expect(text("get-again")).toBe("Try again");
+    expect(screen.queryByTestId("runner-getting")).toBeNull();
+    expect(screen.queryByTestId("run")).toBeNull();
+    // Looking again finds the same release to get, and does not download it again by itself.
+    click("side-inspector");
+    click("side-run");
+    await screen.findByTestId("get-again");
+    expect(host.runner.got).toHaveLength(1);
+    if (!host.runner.lite) throw new Error("it is");
+    host.runner.lite.getFails = undefined;
+    click("get-again");
+    expect((await screen.findByTestId("run-program")).textContent).toBe("From its release");
+    expect(host.runner.got).toHaveLength(2);
+  });
+
+  it("needs the internet once: says so, and when tried again downloads it by itself", async () => {
     const host = await open({
       state: "missing",
       why: "Lite test runs need the internet once to get this version's runner.",
@@ -415,13 +446,14 @@ describe("getting the runner of the version the flows name", () => {
       "Lite test runs need the internet once to get this version's runner.",
     );
     expect(note.querySelector("details")).toBeNull();
-    expect(screen.queryByTestId("get-runner")).toBeNull();
+    expect(screen.queryByTestId("runner-getting")).toBeNull();
     expect(screen.queryByTestId("pick-runner")).toBeNull();
     expect(text("look-again")).toBe("Try again");
     if (!host.runner.lite) throw new Error("it is");
     host.runner.lite.status = toGet;
     click("look-again");
-    expect((await screen.findByTestId("get-runner")).textContent).toBe("Download it (74 MB)");
+    expect((await screen.findByTestId("run-program")).textContent).toBe("From its release");
+    expect(host.runner.got).toEqual([{ source: "lite", get }]);
   });
 });
 

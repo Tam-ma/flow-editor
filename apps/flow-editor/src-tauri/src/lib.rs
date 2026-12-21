@@ -875,6 +875,9 @@ mod ipc_tests {
         }
         assert_eq!(invoke(&w, "github_sign_out", json!({})), Ok(Value::Null));
         assert_eq!(invoke(&w, "github_tools", json!({})), Ok(json!([])));
+        // Nothing is being downloaded.
+        let none = invoke(&w, "github_runner_progress", json!({ "source": "lite" }));
+        assert_eq!(none, Ok(Value::Null));
     }
 
     #[test]

@@ -1546,6 +1546,78 @@ mod tests {
         );
     }
 
+    /// GitHub as a test makes it, which asks the editor how far it has come halfway through an
+    /// archive it sends.
+    struct Halfway {
+        inner: Arc<tools::tests::MemoryApi>,
+        g: std::sync::OnceLock<std::sync::Weak<GitHub>>,
+        seen: Mutex<Vec<Option<u64>>>,
+    }
+
+    impl tools::Api for Halfway {
+        fn get(
+            &self,
+            path: &str,
+            accept: &str,
+            most: u64,
+            at_most: std::time::Duration,
+            to: &mut dyn std::io::Write,
+        ) -> Result<bool, tools::ApiError> {
+            let mut all = vec![];
+            let there = self.inner.get(path, accept, most, at_most, &mut all)?;
+            let fail = |e: std::io::Error| tools::ApiError::Other(e.to_string());
+            // SHA256SUMS is an asset too, and small.
+            if there && path.contains("/releases/assets/") && all.len() > 256 {
+                let half = all.len() / 2;
+                to.write_all(&all[..half]).map_err(fail)?;
+                let g = self.g.get().and_then(std::sync::Weak::upgrade).unwrap();
+                self.seen.lock().unwrap().push(g.runner_progress("lite"));
+                to.write_all(&all[half..]).map_err(fail)?;
+            } else {
+                to.write_all(&all).map_err(fail)?;
+            }
+            Ok(there)
+        }
+    }
+
+    #[test]
+    fn a_runner_being_downloaded_says_how_far_it_has_come() {
+        let Some(system) = tools::system() else {
+            return;
+        };
+        let api = Arc::new(tools::tests::MemoryApi::default());
+        let (mut g, config, data) = with_tools("progress", api.clone());
+        let halfway = Arc::new(Halfway {
+            inner: api.clone(),
+            g: std::sync::OnceLock::new(),
+            seen: Mutex::new(vec![]),
+        });
+        g.api = Some(halfway.clone());
+        let g = Arc::new(g);
+        halfway.g.set(Arc::downgrade(&g)).unwrap();
+        let lite = tools::tests::tooling("sample-org/lite");
+        let archive = tools::tests::lite_archive_for(system, false);
+        assert!(archive.len() > 256);
+        tools::tests::published_for(&api, &lite, &archive, &tools::sha256_of(&archive), system);
+        let Launch::Get(to_get) = g.launch(&config, &data, "lite", Ask::Status) else {
+            panic!("nothing to get");
+        };
+        assert_eq!(g.runner_progress("lite"), None);
+        g.get_runner(&config, &data, "lite", &to_get).unwrap();
+        // Halfway, the bytes written so far; once it is over, nothing is being downloaded.
+        let half = (archive.len() / 2) as u64;
+        assert_eq!(*halfway.seen.lock().unwrap(), vec![Some(half)]);
+        assert_eq!(g.runner_progress("lite"), None);
+        assert_eq!(g.runner_progress("brain"), None);
+
+        // One that fails ends too.
+        let (g2, config2, data2) = with_tools("progress-fails", api.clone());
+        let mut other = to_get.clone();
+        other.size += 1;
+        assert!(g2.get_runner(&config2, &data2, "lite", &other).is_err());
+        assert_eq!(g2.runner_progress("lite"), None);
+    }
+
     #[test]
     fn a_run_finds_the_runner_the_flows_name_kept_or_what_getting_it_takes() {
         let Some(system) = tools::system() else {

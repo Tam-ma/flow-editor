@@ -1470,10 +1470,27 @@ function LITE_SCENES(): Scene[] {
       },
       {
         name: "lite-run-get",
-        says: "The version the flows name, not on this computer yet: how big it is, to download once.",
+        says: "The version the flows name, not on this computer yet: downloaded as the Run tab opens, with its size and how far.",
         go: async (page) => {
-          await openLite(page, { status: liteToGet });
-          await expect(page.getByTestId("get-runner")).toBeVisible();
+          await openLite(page, {
+            status: liteToGet,
+            release: { downloads: [30_000_000], holdGet: true },
+          });
+          await expect(page.getByTestId("runner-getting").getByRole("progressbar")).toHaveAttribute(
+            "value",
+            "30000000",
+          );
+        },
+      },
+      {
+        name: "lite-run-get-failed",
+        says: "When it could not be downloaded: why, plainly, and to try again.",
+        go: async (page) => {
+          await openLite(page, {
+            status: liteToGet,
+            release: { getFails: "GitHub cannot be reached" },
+          });
+          await expect(page.getByTestId("get-again")).toBeVisible();
         },
       },
       {

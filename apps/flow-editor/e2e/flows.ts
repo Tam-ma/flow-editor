@@ -356,13 +356,22 @@ export async function openLite(
     run = "",
     code = 0,
     tools,
-  }: { status?: RunnerStatus; run?: string; code?: number; tools?: readonly ToolsProgress[] },
+    release = {},
+  }: {
+    status?: RunnerStatus;
+    run?: string;
+    code?: number;
+    tools?: readonly ToolsProgress[];
+    /** How downloading the release goes: the bytes at each read; held at the last; or why not. */
+    release?: { downloads?: number[]; holdGet?: boolean; getFails?: string };
+  },
 ) {
   await page.goto("/");
   const lite = {
     status,
     play: run ? { text: liteRun(run), code } : null,
     ...(tools ? { tools: [...tools] } : {}),
+    ...release,
   };
   await page.evaluate((to) => {
     const { __memoryHost: host } = window as unknown as { __memoryHost: { runner: object } };

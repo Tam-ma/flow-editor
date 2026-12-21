@@ -70,17 +70,46 @@ test("a release with no runner for this computer says only that, and offers to t
   await expect(page.getByTestId("run")).toHaveCount(0);
 });
 
-test("the version the flows name is downloaded once, its size said first, and then it runs", async ({
+test("the version the flows name is downloaded as the Run tab opens, saying its size and how far, then it runs", async ({
   page,
 }) => {
-  await openLite(page, { status: liteToGet, run: "dry-run" });
-  await expect(page.getByTestId("no-runner")).toContainText("downloaded once");
-  await expect(page.getByTestId("get-runner")).toHaveText("Download it (74 MB)");
+  await openLite(page, {
+    status: liteToGet,
+    run: "dry-run",
+    release: { downloads: [0, 30_000_000, 30_000_000, 30_000_000, 73_968_833] },
+  });
+  const getting = page.getByTestId("runner-getting");
+  await expect(getting).toContainText("Getting this version's runner, once, 74 MB");
+  await expect(getting.getByRole("progressbar")).toHaveAttribute("value", "30000000");
+  await expect(getting).toContainText("41%");
+  await expect(page.getByTestId("get-runner")).toHaveCount(0);
   await expect(page.getByTestId("run")).toHaveCount(0);
-  await page.getByTestId("get-runner").click();
   await expect(page.getByTestId("run-program")).toHaveText("From its release");
   await page.getByTestId("run").click();
   await expect(status(page)).toHaveText("Finished");
+});
+
+test("a download that fails says why plainly, and is tried again only when asked", async ({
+  page,
+}) => {
+  await openLite(page, {
+    status: liteToGet,
+    run: "dry-run",
+    release: { getFails: "GitHub cannot be reached" },
+  });
+  const note = page.getByTestId("no-runner");
+  await expect(note).toContainText(
+    "This version's runner could not be downloaded: GitHub cannot be reached",
+  );
+  await expect(page.getByTestId("get-again")).toHaveText("Try again");
+  await page.evaluate(() => {
+    const { __memoryHost: host } = window as unknown as {
+      __memoryHost: { runner: { lite: { getFails?: string } } };
+    };
+    host.runner.lite.getFails = undefined;
+  });
+  await page.getByTestId("get-again").click();
+  await expect(page.getByTestId("run-program")).toHaveText("From its release");
 });
 
 test("with no internet and nothing kept, it says the internet is needed once", async ({ page }) => {
