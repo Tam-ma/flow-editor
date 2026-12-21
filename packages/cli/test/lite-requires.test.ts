@@ -157,7 +157,7 @@ describe("the gateways a new version is held to", () => {
       [manifest("0.1.0")]: release("0.1.0", 3),
       [manifest("0.1.5")]: release("0.1.5", 3),
     });
-    expect(r.out).toContain('"gateway": ">=0.2.0"} or higher');
+    expect(r.out).toContain('Gateway ">=0.2.0", or higher');
   });
 
   it("include the checkout's own, whatever manifests it has", () => {
@@ -174,7 +174,7 @@ describe("the gateways a new version is held to", () => {
           ? { stdout: clean([...samples, "pack-1.1.2.json"]) }
           : { stdout: "[]" },
       );
-      expect(r.out, gone.join()).toContain('"gateway": ">=0.2.0"} or higher');
+      expect(r.out, gone.join()).toContain('Gateway ">=0.2.0", or higher');
       expect(r.code).toBe(1);
     }
   });

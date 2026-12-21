@@ -130,7 +130,10 @@ describe("a release manifest", () => {
     const r = readLiteReleases(root);
     expect(r.releases.map((x) => x.gateway)).toEqual(["0.9.0", "0.10.0"]);
     expect(r.problems).toEqual([
-      { file: path("0.2.0"), message: expect.stringContaining("not valid JSON") },
+      {
+        file: path("0.2.0"),
+        message: `Can't read ${path("0.2.0")}: line 1, column 2 isn't valid JSON.`,
+      },
     ]);
     expect(readLiteReleases(checkout({}))).toEqual({ releases: [], problems: [] });
   });

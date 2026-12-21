@@ -11,7 +11,7 @@ import {
   keymap,
   lineNumbers,
 } from "@codemirror/view";
-import { type LocatedIssue, pointerAt } from "@flow-editor/core";
+import { issueWords, type LocatedIssue, pointerAt } from "@flow-editor/core";
 import { useEffect, useLayoutEffect, useRef } from "react";
 import type { EditorStore } from "../store.ts";
 import { useEditorState } from "../useStore.ts";
@@ -34,7 +34,7 @@ function diagnostics(doc: Text, issues: LocatedIssue[]): Diagnostic[] {
         from,
         to: Math.max(to, from),
         severity: i.severity === "info" ? "info" : i.severity,
-        source: i.code,
+        source: issueWords(i),
         message: i.message,
       };
     });

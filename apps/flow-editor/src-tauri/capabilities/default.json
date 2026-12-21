@@ -28,6 +28,10 @@
     "allow-run-read",
     "allow-run-order",
     "allow-run-stop",
+    "allow-tools-start",
+    "allow-tools-read",
+    "allow-tools-stop",
+    "allow-tools-epoch",
     "allow-run-reserve",
     "allow-pick-runner",
     "allow-forget-runner",
@@ -62,6 +66,7 @@
     "allow-github-update",
     "allow-github-tools",
     "allow-github-check-tools",
-    "allow-github-get-runner"
+    "allow-github-get-runner",
+    "allow-github-runner-progress"
   ]
 }

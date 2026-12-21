@@ -60,6 +60,11 @@ const COMMANDS: &[&str] = &[
     "github_tools",
     "github_check_tools",
     "github_get_runner",
+    "github_runner_progress",
+    "tools_start",
+    "tools_read",
+    "tools_stop",
+    "tools_epoch",
 ];
 
 fn main() {

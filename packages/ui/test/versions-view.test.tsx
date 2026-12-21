@@ -99,7 +99,7 @@ describe("the history", () => {
     await versions();
     expect(rows()).toEqual(["2.0.0", "1.2.0", "1.1.1", "1.1.0", "1.0.0"]);
     const items = within(screen.getByTestId("history")).getAllByRole("listitem");
-    expect(textOf(items[1]!)).toContain("not in this checkout");
+    expect(textOf(items[1]!)).toContain("not in this folder");
     expect(within(items[1]!).queryByRole("button")).toBeNull();
     expect(textOf(items[3]!)).toContain("cannot be read");
   });

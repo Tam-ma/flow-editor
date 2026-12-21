@@ -170,7 +170,7 @@ describe("a schema that cannot be used", () => {
     const issues = checkSchema({ type: "strnig" }, 1, "/params");
     expect(issues).toHaveLength(1);
     expect(issues[0]).toMatchObject({ code: "schema", severity: "error", pointer: "/params" });
-    expect(issues[0]?.message).toContain("could not check this schema");
+    expect(issues[0]?.message).toContain("could not be checked, as the rules for it are wrong");
   });
 });
 
@@ -194,13 +194,13 @@ describe("differences from Ajv that are kept", () => {
       minLength: 2,
       definitions: { s: { type: "string" } },
     };
-    expect(both(schema, "a")).toEqual([[], [" must NOT have fewer than 2 characters"]]);
+    expect(both(schema, "a")).toEqual([[], [" must have at least 2 characters"]]);
     expect(both(schema, 1)).toEqual([[" must be string"], [" must be string"]]);
   });
 
   it("unevaluatedItems counts only the items contains matched", () => {
     const schema = { contains: { type: "string" }, unevaluatedItems: false };
     expect(both(schema, ["a"])).toEqual([[], []]);
-    expect(both(schema, ["a", 1])).toEqual([[" must NOT have more than 1 items"], []]);
+    expect(both(schema, ["a", 1])).toEqual([[" must have at most 1 items"], []]);
   });
 });

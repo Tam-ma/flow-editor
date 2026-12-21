@@ -2,7 +2,7 @@ import { floorProblems, LEAST, MOST } from "./floors.ts";
 import type { ActionCatalog, CatalogAction, OtherAction, SourceId } from "./model.ts";
 import { checkSchema, listed, schemaProblems } from "./schema.ts";
 import { trackSource, writtenNumber } from "./source-text.ts";
-import { parseJson } from "./validate.ts";
+import { readJson } from "./validate.ts";
 
 const ENGINE = { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER - 1 };
 const NAMES = { type: "array", items: { type: "string", minLength: 1 } };
@@ -102,12 +102,6 @@ const CATALOG_SCHEMA = {
     },
   },
 };
-
-/** JSON from a contract file, or why it cannot be read. */
-export function readJson(text: string): { value: unknown } | { error: string } {
-  const { value, issues } = parseJson(text);
-  return issues.length ? { error: issues[0]!.message } : { value };
-}
 
 /** A JSON Schema from a contract file, or why it cannot be used. */
 export function readSchema(text: string): { schema: object } | { error: string } {

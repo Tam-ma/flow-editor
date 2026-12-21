@@ -38,9 +38,6 @@ export function TopBar(props: {
   onPublish?: () => void;
   publishLabel: string;
   canImport: boolean;
-  engines: { version: number; note: string }[];
-  engine: number;
-  onEngine: (v: number) => void;
   panels: Panels;
   onPanel: (panel: keyof Panels) => void;
   /** What is shown has no use for the inspector. */
@@ -65,24 +62,6 @@ export function TopBar(props: {
         </div>
       )}
       <div className="toolbar">
-        {props.engines.length ? (
-          <label className="engine-pick" title="The engine version the flow is checked against">
-            <span>Engine</span>
-            <select
-              aria-label="Target engine"
-              value={props.engine}
-              onChange={(e) => props.onEngine(Number(e.target.value))}
-              data-testid="engine"
-            >
-              {props.engines.map((e) => (
-                <option key={e.version} value={e.version}>
-                  {e.version} · {e.note}
-                </option>
-              ))}
-            </select>
-          </label>
-        ) : null}
-        <span className="sep" />
         {props.store ? <UndoRedo store={props.store} /> : null}
         <span className="sep" />
         <FileMenu>

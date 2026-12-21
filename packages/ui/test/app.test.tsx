@@ -7,6 +7,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
 import { HostError } from "../src/host.ts";
 import { MemoryHost, type MemoryHostSeed } from "../src/memoryHost.ts";
+import { clickSetting, inSettings, pickSetting, settingValue } from "./in-settings.ts";
 
 // jsdom replaces URL, so build the path from this file's own path.
 const here = dirname(fileURLToPath(import.meta.url));
@@ -65,6 +66,50 @@ const saveButton = () => screen.getByTestId("save") as HTMLButtonElement;
 const note = () => screen.queryByTestId("note")?.textContent ?? "";
 const setTitle = (v: string) =>
   fireEvent.change(screen.getByLabelText("Title"), { target: { value: v } });
+
+describe("what came of a save", () => {
+  it("is kept for each flow: saving another flow leaves this one's failure, which names it", async () => {
+    const host = await start();
+    await openFlow("sample.repos.list");
+    setTitle("Changed");
+    host.failNext.writeFlow = new HostError("io", "the disk is full");
+    fireEvent.click(saveButton());
+    const failed = "Not saved, sample.repos.list 1.0.0: the disk is full";
+    await waitFor(() => expect(document.body.textContent).toContain(failed));
+    await openFlow("sample.review");
+    setTitle("Other");
+    fireEvent.click(saveButton());
+    await waitFor(() =>
+      expect(JSON.parse(host.files.get(`${FLOWS}/sample.review/1.2.0.json`)!).title).toBe("Other"),
+    );
+    await waitFor(() => expect(saveButton().disabled).toBe(true));
+    expect(document.body.textContent).toContain(failed);
+    // Saved at last, it says so in place of its failure.
+    await openFlow("sample.repos.list");
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(document.body.textContent).not.toContain(failed));
+  });
+});
+
+describe("a save's failure and other folders", () => {
+  it("stays when another source's folder is changed", async () => {
+    const host = seeded();
+    host.files.set("/m/brain/apps/tamma-elsa/readme.json", "{}");
+    await start(host);
+    await openFlow("sample.repos.list");
+    setTitle("Changed");
+    host.failNext.writeFlow = new HostError("io", "the disk is full");
+    fireEvent.click(saveButton());
+    const failed = "Not saved, sample.repos.list 1.0.0: the disk is full";
+    await waitFor(() => expect(document.body.textContent).toContain(failed));
+    host.next.folder = "/m/brain";
+    clickSetting("change-brain");
+    await waitFor(async () => expect((await host.loadSettings()).checkouts.brain).toBe("/m/brain"));
+    // The open flow is closed by the switch, after the folder is kept.
+    await waitFor(() => expect(screen.queryByTestId("flow-id")).toBeNull());
+    expect(document.body.textContent).toContain(failed);
+  });
+});
 
 describe("saving", () => {
   it("keeps an edit made while the file is being written unsaved, and writes it next", async () => {
@@ -161,14 +206,14 @@ describe("new flows", () => {
   });
 });
 
-describe("changing the checkout", () => {
+describe("changing the folder", () => {
   it("changes nothing when the folder is not a checkout", async () => {
     const host = await start();
     await openFlow("sample.repos.list");
     setTitle("Unsaved");
     host.next.folder = "/elsewhere";
-    fireEvent.click(screen.getByRole("button", { name: /Change/ }));
-    await waitFor(() => expect(note()).toMatch(/not a checkout/));
+    clickSetting("change-product");
+    await waitFor(() => expect(note()).toMatch(/is not the right folder/));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByTestId("flow-id").textContent).toBe("sample.repos.list");
     expect(screen.getByLabelText("Title")).toHaveProperty("value", "Unsaved");
@@ -180,15 +225,17 @@ describe("changing the checkout", () => {
     await openFlow("sample.repos.list");
     setTitle("Unsaved");
     host.next.folder = OTHER;
-    fireEvent.click(screen.getByRole("button", { name: /Change/ }));
+    clickSetting("change-product");
     const dialog = await screen.findByRole("dialog");
     expect(dialog.textContent).toMatch(/sample\.repos\.list/);
     fireEvent.click(within(dialog).getByRole("button", { name: "Keep them" }));
     expect(screen.getByLabelText("Title")).toHaveProperty("value", "Unsaved");
     expect((await host.loadSettings()).checkouts.desktop).toBe(ROOT);
 
-    const change = screen.getByRole("button", { name: /Change/ });
-    await waitFor(() => expect(change.closest("[inert]")).toBeNull());
+    // The settings can be used again once the question is answered.
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const change = screen.getByTestId("change-product") as HTMLButtonElement;
+    await waitFor(() => expect(change.closest("[inert]") ?? change.disabled).toBe(false));
     host.next.folder = OTHER;
     fireEvent.click(change);
     fireEvent.click(
@@ -205,27 +252,27 @@ describe("changing the checkout", () => {
     render(<App host={host} initialTab="json" />);
     await waitFor(() => expect(host.calls).toContain("listFlows"));
     host.next.folder = OTHER;
-    fireEvent.click(screen.getByRole("button", { name: /Change/ }));
+    clickSetting("change-product");
     await screen.findByTestId("flow-project.other");
     await act(async () => releaseList());
     expect(screen.queryByTestId("flow-sample.repos.list")).toBeNull();
 
     // A flow still being read from the old checkout does not open.
     host.next.folder = ROOT;
-    fireEvent.click(screen.getByRole("button", { name: /Change/ }));
+    clickSetting("change-product");
     await screen.findByTestId("flow-sample.repos.list");
     const releaseRead = host.hold("readFlow");
     fireEvent.click(screen.getByTestId("flow-sample.repos.list"));
     await waitFor(() => expect(host.calls.at(-1)).toBe("readFlow"));
     host.next.folder = OTHER;
-    fireEvent.click(screen.getByRole("button", { name: /Change/ }));
+    clickSetting("change-product");
     await screen.findByTestId("flow-project.other");
     await act(async () => releaseRead());
     expect(screen.queryByTestId("flow-id")).toBeNull();
   });
 });
 
-describe("while the checkout is being changed", () => {
+describe("while the folder is being changed", () => {
   const edit = (title: string) => {
     fireEvent.change(screen.getByLabelText("Title"), { target: { value: title } });
     fireEvent.blur(screen.getByLabelText("Title"));
@@ -240,7 +287,7 @@ describe("while the checkout is being changed", () => {
     await openFlow("sample.repos.list");
     host.next.folder = OTHER;
     const release = host.hold("setCheckout");
-    fireEvent.click(screen.getByTestId("change-product"));
+    clickSetting("change-product");
     await waitFor(() => expect(host.calls).toContain("setCheckout"));
     expect((await screen.findByTestId("switching")).textContent).toContain(OTHER);
     expect(screen.queryByLabelText("Title")).toBeNull();
@@ -260,7 +307,7 @@ describe("while the checkout is being changed", () => {
     edit("Changed");
     host.next.folder = OTHER;
     host.failNext.setCheckout = new HostError("io", "disk on fire");
-    fireEvent.click(screen.getByTestId("change-product"));
+    clickSetting("change-product");
     fireEvent.click(await screen.findByRole("button", { name: "Drop them" }));
     await waitFor(() => expect(screen.getByTestId("note").textContent).toContain("disk on fire"));
     expect((screen.getByLabelText("Title") as HTMLInputElement).value).toBe("Changed");
@@ -274,7 +321,7 @@ describe("while the checkout is being changed", () => {
     await openFlow("sample.repos.list");
     edit("Changed");
     host.next.folder = OTHER;
-    fireEvent.click(screen.getByTestId("change-product"));
+    clickSetting("change-product");
     await screen.findByText("Drop unsaved changes?");
     saveKey();
     fireEvent.keyDown(window, { key: "z", ...MOD });
@@ -293,7 +340,7 @@ describe("while the checkout is being changed", () => {
     fireEvent.click(saveButton());
     await waitFor(() => expect(host.calls).toContain("writeFlow"));
     host.next.folder = OTHER;
-    fireEvent.click(screen.getByTestId("change-product"));
+    clickSetting("change-product");
     await waitFor(() => expect(host.calls).toContain("checkCheckout"));
     expect(host.calls).not.toContain("setCheckout");
     await act(async () => release());
@@ -323,7 +370,7 @@ describe("opening flows", () => {
     const release = host.hold("readFlow");
     fireEvent.click(screen.getByTestId("flow-sample.review"));
     await waitFor(() => expect(host.calls.at(-1)).toBe("readFlow"));
-    fireEvent.change(screen.getByTestId("engine"), { target: { value: "2" } });
+    pickSetting("engine", "2");
     await act(async () => release());
     await waitFor(() => expect(screen.getByTestId("flow-id").textContent).toBe("sample.review"));
     expect(screen.getByTestId("issue-counts").textContent).toMatch(/^0 errors/);
@@ -351,7 +398,7 @@ describe("host failures reach the owner", () => {
     const host = await start();
     host.files.delete(LISTING);
     fireEvent.click(screen.getByTestId("flow-sample.repos.list"));
-    await waitFor(() => expect(note()).toMatch(/no longer in the checkout/));
+    await waitFor(() => expect(note()).toMatch(/no longer in the folder/));
     await waitFor(() => expect(screen.queryByTestId("flow-sample.repos.list")).toBeNull());
   });
 
@@ -373,11 +420,13 @@ describe("host failures reach the owner", () => {
   });
 });
 
-describe("the checkout's contract", () => {
+describe("the rules in the folder", () => {
   const contract = (name: string) =>
     readFileSync(join(here, "../../source-desktop/contract", name), "utf8");
   const CATALOG = `${FLOWS}/flow-catalog.v1.json`;
-  const banner = () => screen.queryByTestId("stub-banner")?.textContent ?? "";
+  /** What the settings say the open flow is checked by the editor's own copy of. */
+  const own = () =>
+    inSettings((d) => d.querySelector("[data-testid=own-copies]")?.textContent ?? "");
   const problems = () => screen.queryByTestId("contract-error")?.textContent ?? "";
   /** The bundled catalog, as a checkout whose engine runs format 2 would publish it. */
   const engine2 = () => {
@@ -387,17 +436,20 @@ describe("the checkout's contract", () => {
     return JSON.stringify(c);
   };
 
-  it("names exactly what is still a stub", async () => {
+  it("names exactly what the open flow is checked by the editor's own copy of", async () => {
     const host = seeded();
     host.files.set(CATALOG, engine2());
     host.files.set(`${FLOWS}/shared-flow.schema.json`, contract("shared-flow.schema.v1.json"));
     await start(host);
-    await waitFor(() => expect(banner()).toContain("flow-definition.v2.schema.json"));
-    expect(banner()).not.toMatch(/catalog|shared-flow/);
+    await openFlow("sample.review");
+    expect(own()).toContain("flow-definition.v2.schema.json");
+    expect(own()).not.toMatch(/catalog|shared-flow/);
     expect(problems()).toBe("");
+    // Nothing is said on the screen itself.
+    expect(screen.queryByTestId("own-copies")).toBeNull();
   });
 
-  it("checks flows with the checkout's catalog and schema, and shows no stub banner", async () => {
+  it("checks flows with the folder's catalog and schema, and has no own copy to name", async () => {
     const host = seeded();
     const schema = JSON.parse(contract("shared-flow.schema.v1.json"));
     schema.required.push("owner");
@@ -408,21 +460,31 @@ describe("the checkout's contract", () => {
       contract("flow-definition.v2.stub.schema.json"),
     );
     await start(host);
-    expect(screen.queryByTestId("stub-banner")).toBeNull();
-    expect((screen.getByTestId("engine") as HTMLSelectElement).value).toBe("2");
+    expect(settingValue("engine")).toBe("2");
     await openFlow("sample.repos.list");
-    expect(screen.getByText('missing field "owner"')).toBeTruthy();
+    expect(screen.getByText("Owner is missing")).toBeTruthy();
+    expect(own()).toBe("");
   });
 
   it("shows a contract file it cannot use, and an error on each flow, until it is fixed", async () => {
     const host = seeded();
     host.files.set(CATALOG, "{");
     await start(host);
-    expect(problems()).toMatch(/flow-catalog\.v1\.json.*not valid JSON/);
-    expect(banner()).not.toContain("flow-catalog");
-    expect(problems()).toContain("checked against the editor's own copy");
+    expect(problems()).toContain(
+      "Can't read flow-catalog.v1.json: line 1, column 2 isn't valid JSON.",
+    );
+    expect(screen.getByRole("button", { name: "Read again" })).toBeTruthy();
+    // The copies in use: the one it cannot use, and the schema this folder does not have.
+    expect(problems()).toContain(
+      "checked against the editor's own copies of shared-flow.schema.json and flow-catalog.v1.json.",
+    );
     await openFlow("sample.repos.list");
     expect(screen.getByTestId("issue-counts").textContent).toMatch(/^1 error/);
+    // Said once, in the problems, with Read again: nothing above the work repeats it.
+    const panel = screen.getByTestId("issues");
+    expect(within(panel).getByTestId("contract-error")).toBeTruthy();
+    expect(document.querySelector(".banner.message")).toBeNull();
+    expect(panel.textContent).not.toContain("The rules could not be read");
     // Saving still works, and does not claim the flow was checked.
     fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Changed" } });
     fireEvent.blur(screen.getByLabelText("Title"));
@@ -448,7 +510,90 @@ describe("the checkout's contract", () => {
     await start(host);
     expect(problems()).toContain("disk on fire");
     expect(problems()).toContain("shared-flow.schema.json");
-    expect(screen.queryByTestId("stub-banner")).toBeNull();
+  });
+
+  it("keeps an unknown-feature warning from a valid catalog when a schema file is broken", async () => {
+    const host = seeded();
+    const cat = JSON.parse(contract("action-catalog.stub.json"));
+    cat.engine.features["future:thing"] = 3;
+    host.files.set(CATALOG, JSON.stringify(cat));
+    host.files.set(`${FLOWS}/shared-flow.schema.json`, "{");
+    await start(host);
+    await openFlow("sample.repos.list");
+    const panel = screen.getByTestId("issues");
+    expect(within(panel).getByTestId("contract-error").textContent).toContain(
+      "shared-flow.schema.json",
+    );
+    expect(panel.textContent).toContain("future:thing");
+    expect(screen.getByTestId("issue-counts").textContent).toMatch(/1 warning/);
+  });
+
+  it("retains both comparison-version read failures when refreshing two open flows", async () => {
+    const host = seeded();
+    host.published = null;
+    host.files.set(
+      `${FLOWS}/sample.repos.list/1.1.0.json`,
+      fixture("sample.repos.list/1.0.0.json").replace('"1.0.0"', '"1.1.0"'),
+    );
+    host.files.set(
+      `${FLOWS}/sample.review/1.3.0.json`,
+      fixture("sample.review/1.2.0.json").replace('"1.2.0"', '"1.3.0"'),
+    );
+    // Start with a broken schema so "Read again" is available to refresh the listing.
+    host.files.set(`${FLOWS}/shared-flow.schema.json`, "{");
+    await start(host);
+    await openFlow("sample.repos.list");
+    await openFlow("sample.review");
+    // Now make both flows' comparison versions fail to read and trigger a refresh.
+    const realRead = host.readFlow.bind(host);
+    host.readFlow = async (source, id, version, file) => {
+      if (
+        (id === "sample.repos.list" && version === "1.0.0") ||
+        (id === "sample.review" && version === "1.2.0")
+      ) {
+        throw new HostError("io", `unreadable ${id} ${version}`);
+      }
+      return realRead(source, id, version, file);
+    };
+    fireEvent.click(screen.getByRole("button", { name: "Read again" }));
+    await waitFor(() => {
+      const text = screen.getByTestId("issues").textContent ?? "";
+      expect(text).toContain("Could not read sample.repos.list 1.0.0");
+      expect(text).toContain("Could not read sample.review 1.2.0");
+    });
+  });
+
+  it("keeps one version's unreadable comparison failure when another version of the same flow opens", async () => {
+    const host = seeded();
+    host.published = null;
+    host.files.set(
+      `${FLOWS}/sample.repos.list/2.0.0.json`,
+      fixture("sample.repos.list/1.0.0.json").replace('"1.0.0"', '"2.0.0"'),
+    );
+    host.files.set(
+      `${FLOWS}/sample.repos.list/3.0.0.json`,
+      fixture("sample.repos.list/1.0.0.json").replace('"1.0.0"', '"3.0.0"'),
+    );
+    const realRead = host.readFlow.bind(host);
+    host.readFlow = async (source, id, version, file) => {
+      if (id === "sample.repos.list" && version === "2.0.0") {
+        throw new HostError("io", "unreadable 2.0.0");
+      }
+      return realRead(source, id, version, file);
+    };
+    await start(host);
+    await openFlow("sample.repos.list");
+    await waitFor(() =>
+      expect(screen.getByTestId("issues").textContent).toContain(
+        "Could not read sample.repos.list 2.0.0",
+      ),
+    );
+    // Opening 1.0.0 of the same flow (which has no earlier version) must not clear 3.0.0's failure.
+    fireEvent.change(screen.getByTestId("version-select"), { target: { value: "1.0.0" } });
+    await waitFor(() => expect(screen.getByTestId("flow-version").textContent).toBe("v1.0.0"));
+    expect(screen.getByTestId("issues").textContent).toContain(
+      "Could not read sample.repos.list 2.0.0",
+    );
   });
 
   it.each([
@@ -471,12 +616,13 @@ describe("the checkout's contract", () => {
     c.engine.current = 4294967295;
     host.files.set(CATALOG, JSON.stringify(c));
     await start(host);
-    const picker = screen.getByTestId("engine") as HTMLSelectElement;
-    expect(picker.value).toBe("4294967295");
-    expect(picker.options.length).toBeLessThan(30);
-    expect([...picker.options].map((o) => o.value)).toEqual(
-      expect.arrayContaining(["1", "2", "4294967296"]),
-    );
+    const options = inSettings((d) => {
+      const picker = within(d).getByTestId("engine") as HTMLSelectElement;
+      expect(picker.value).toBe("4294967295");
+      return [...picker.options].map((o) => o.value);
+    });
+    expect(options.length).toBeLessThan(30);
+    expect(options).toEqual(expect.arrayContaining(["1", "2", "4294967296"]));
   });
 
   it("follows the checkout: another one brings its own contract", async () => {
@@ -485,10 +631,11 @@ describe("the checkout's contract", () => {
     await start(host);
     expect(problems()).toContain("flow-catalog.v1.json");
     host.next.folder = OTHER;
-    fireEvent.click(screen.getByTestId("change-product"));
+    clickSetting("change-product");
     await screen.findByTestId("flow-project.other");
     expect(problems()).toBe("");
-    expect(banner()).toContain("flow-catalog.v1.json");
+    await openFlow("project.other");
+    expect(own()).toContain("flow-catalog.v1.json");
   });
 });
 
@@ -593,15 +740,14 @@ describe("the side panels", () => {
 
 describe("the colours", () => {
   const theme = () => document.documentElement.dataset.theme;
-  const pick = (mode: string) =>
-    fireEvent.change(screen.getByTestId("mode"), { target: { value: mode } });
+  const pick = (mode: string) => pickSetting("mode", mode);
 
   it("are the ones chosen before", async () => {
     const host = seeded();
     await host.saveMode("dark");
     await start(host);
     await waitFor(() => expect(theme()).toBe("dark"));
-    expect((screen.getByTestId("mode") as HTMLSelectElement).value).toBe("dark");
+    expect(settingValue("mode")).toBe("dark");
   });
 
   it("change when picked, and are remembered", async () => {
@@ -637,7 +783,7 @@ describe("the colours", () => {
       host.failNext.loadSettings = new Error("no access");
       render(<App host={host} initialTab="json" />);
       await waitFor(() => expect(note()).toMatch(/no access/));
-      expect((screen.getByTestId("mode") as HTMLSelectElement).value).toBe("system");
+      expect(settingValue("mode")).toBe("system");
       system.matches = true;
       act(() => tell?.());
       expect(theme()).toBe("dark");

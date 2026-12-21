@@ -19,7 +19,7 @@ import {
 } from "./host.ts";
 import { MemoryPublisher } from "./publish/memoryPublisher.ts";
 import { MemoryRunner } from "./run/memoryRunner.ts";
-import { SOURCES } from "./sources.ts";
+import { SOURCES, sourceOf } from "./sources.ts";
 import { MemoryRelease, type MemoryReleaseSeed } from "./updates/memoryRelease.ts";
 
 /** Each source's old folder in its product checkout, as the Tauri host's `legacy` has them. */
@@ -130,6 +130,8 @@ export class MemoryHost implements Host {
   private settings: Settings;
   /** Each source's product checkout, as the host confines reads to it. */
   private readonly roots = new Map<SourceId, string>();
+  /** The folders kept in the settings that cannot be opened now, and why. */
+  private readonly lost = new Map<SourceId, string>();
   readonly next: { folder?: string | null; importFile?: ImportedFile | null } = {};
   readonly failNext: Partial<Record<MemoryOp, Error>> = {};
   /** Every operation called, in order. */
@@ -191,11 +193,16 @@ export class MemoryHost implements Host {
 
   private adoptCheckouts(): void {
     this.roots.clear();
+    this.lost.clear();
     for (const [source, folder] of Object.entries(this.settings.checkouts)) {
+      const id = source as SourceId;
       try {
-        if (folder) this.roots.set(source as SourceId, this.checked(source as SourceId, folder));
-      } catch {
-        // A kept folder that is no longer a checkout is not adopted.
+        if (folder) this.roots.set(id, this.checked(id, folder));
+      } catch (e) {
+        // Not adopted, and not taken for one never chosen either.
+        const why = e instanceof Error ? e.message : String(e);
+        const name = sourceOf(id).displayName;
+        this.lost.set(id, `The ${name} folder ${folder} cannot be opened: ${why}`);
       }
     }
   }
@@ -208,7 +215,7 @@ export class MemoryHost implements Host {
     if (![...this.files.keys()].some((p) => p.startsWith(prefix))) {
       throw new HostError(
         "not-a-checkout",
-        `${root} is not a checkout: it has no ${marker} folder`,
+        `${root} is not the right folder: it has no ${marker} folder`,
       );
     }
     return root;
@@ -216,7 +223,13 @@ export class MemoryHost implements Host {
 
   private root(source: SourceId): string {
     const root = this.roots.get(source);
-    if (!root) throw new HostError("not-a-checkout", `choose a ${source} checkout first`);
+    const lost = this.lost.get(source);
+    if (lost !== undefined) throw new HostError("missing", lost);
+    if (!root)
+      throw new HostError(
+        "not-a-checkout",
+        `choose the ${sourceOf(source).displayName} folder first`,
+      );
     return root;
   }
 
@@ -225,10 +238,7 @@ export class MemoryHost implements Host {
     const root = trimSlashes(folder);
     const text = this.files.get(`${root}/flows.json`);
     if (text === undefined) {
-      throw new HostError(
-        "not-a-checkout",
-        `${root} is not a flows checkout: it has no flows.json`,
-      );
+      throw new HostError("not-a-checkout", `${root} is not a flows folder: it has no flows.json`);
     }
     const json = JSON.parse(text) as {
       layout_version?: unknown;
@@ -256,7 +266,7 @@ export class MemoryHost implements Host {
         : null;
     if (!this.settings.flows) {
       if (old) return old;
-      throw new HostError("not-a-checkout", "choose the flows checkout first");
+      throw new HostError("not-a-checkout", "choose the flows folder first");
     }
     const { root, folders } = this.layout(this.settings.flows);
     const all = [...folders].map(([name, path]) => ({ name, path }));
@@ -448,6 +458,7 @@ export class MemoryHost implements Host {
         checkouts: { ...this.settings.checkouts, [what]: root },
       };
       this.roots.set(what, root);
+      this.lost.delete(what);
       return structuredClone(this.settings);
     });
   }
@@ -522,7 +533,7 @@ export class MemoryHost implements Host {
         },
         published: {
           known: this.published !== null,
-          why: this.published === null ? "git cannot read origin/main of this checkout" : null,
+          why: this.published === null ? "git cannot read what is published" : null,
           revision: this.published === null ? null : this.revision,
         },
         flows,
@@ -593,7 +604,7 @@ export class MemoryHost implements Host {
       if (this.published === null && mode === "replace") {
         throw new HostError(
           "published-unknown",
-          `whether ${id} ${version} is published is unknown: git cannot read origin/main of this checkout`,
+          `whether ${id} ${version} is published is unknown: git cannot read what is published`,
         );
       }
       if (mode === "create" && this.files.has(path)) {

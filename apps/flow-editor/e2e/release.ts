@@ -2,6 +2,9 @@ import type { MemoryReleaseSeed } from "@flow-editor/ui";
 import { expect, type Page } from "@playwright/test";
 import { openFlow } from "./flows.ts";
 import type { Scene } from "./scenes.ts";
+import { closeSettings, openSettings, settingsDialog } from "./settings.ts";
+
+export { closeSettings, openSettings, settingsDialog };
 
 /** The made-up release a check finds: never a real one. */
 export const NEXT = {
@@ -57,11 +60,6 @@ async function ready(page: Page) {
   await expect(page.getByTestId("update-note")).toContainText("Version 0.2.0 is ready");
 }
 
-export async function openSettings(page: Page) {
-  await page.getByTestId("settings-button").click();
-  await expect(page.getByTestId("settings")).toBeVisible();
-}
-
 const DETAILS =
   "error sending request for url (https://github.com/Tam-ma/flow-editor/releases/latest/download/latest.json): client error (Connect): dns error: failed to lookup address information: nodename nor servname provided, or not known";
 
@@ -106,7 +104,7 @@ export const RELEASE_SCENES: Scene[] = [
     says: "Updates: a check that failed, in plain words, with the details behind a button.",
     go: async (page) => {
       await failed(page);
-      await page.getByRole("button", { name: "Close settings" }).click();
+      await closeSettings(page);
       await page.getByTestId("update-note").getByRole("button", { name: "Details" }).click();
       await expect(page.getByTestId("update-details")).toBeVisible();
     },

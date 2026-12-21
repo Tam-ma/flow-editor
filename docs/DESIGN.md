@@ -383,8 +383,8 @@ and the catalog still counts. A name in `levels` covers every level from just af
 up to its own. `inputs`, `outcomes` or `floors` on an action with `callable: false`
 are ignored.
 
-- A file the checkout does not have is replaced by the bundled copy, and the stub banner names
-  exactly those.
+- A file the checkout does not have is replaced by the bundled copy. Settings names exactly
+  those, and only the ones the open flow is checked by; nothing is said on the screen itself.
 - A file that is there but cannot be read, parsed or used (a broken schema, a catalog without what
   the editor needs, a link out of the checkout) is an error: a banner says why, and every flow
   carries a `contract` error. The bundled copy only keeps the views working; it never replaces
@@ -1083,51 +1083,97 @@ runs are simulated until it is.
 on this computer, offline (see [docs/contracts/lite.md](contracts/lite.md#runner-p4-merged)). It is
 in `src-tauri/src/runner/lite.rs`, and differs from Desktop's in what it needs:
 
-- **The program** comes with the editor. Each installer brings the runner of one release of
-  tamma-brain, `flow-runner-<commit>`, as a sidecar beside the editor's own program, and the Worker
-  of the same archive and its `COMMIT` in the resources (`lite-runner/`). The panel says "Came with
-  the editor", and its tooltip names the commit. A program the owner picks goes before it; it must
-  lie in a `tamma-brain` checkout, whose Worker it runs, never that of the checkout chosen for the
-  flows, which may be of another version. A build for development brings none, neither the program
-  nor `lite-runner/`, and uses the newest `tamma-brain-flows` built in the checkout. An install
-  with any part missing is a broken install, not such a build: the checkout is not used in its
-  place. A checkout, or a program picked in one,
-  is a developer folder. A program counts as the runner when its usage text names the schema
-  `tamma.flow-runner.v1` and every option the editor uses. Otherwise the panel says that either the
-  program or the editor is too old. No version number is compared.
-- **When the editor's own cannot be used**, because part of it is gone, it is of another commit, or
-  it or its Node does not start, the panel says only "This version's runner isn't available.", a
-  plain reason ("Part of the editor is missing. Install the editor again."), and Try again. The
-  path or the versions behind it are under Details, closed. Nobody is asked to build or install
+- **The program** is that of the release the flows name: `flows.json`'s `tooling` for Lite gives
+  the repository and the release, `flow-runner-<commit>`. The flows are those the editor works
+  from: a flows checkout a developer chose, else the app's own copy (`github::flows_of`), the same
+  for the status, the download and the launch. With neither, as on a new install before the
+  sign-in, the panel says "Sign in with GitHub to get the flows.", and no checkout is used in its
+  place; a `flows.json` that cannot be read says "The flows' flows.json cannot be read." with why
+  under Details. The editor downloads the archive for this system from GitHub with the tooling of
+  `src-tauri/src/github` (`GitHub::launch`, over `GitHub::runner()`), checks it against the
+  release's `SHA256SUMS` and its `COMMIT`, and that it is whole: its Worker, and when it brings a
+  `wrangler/`, the wrangler version its `package.json` names, `bin/wrangler.js` and this system's
+  workerd (`lite::release_layout`). It keeps it in the data folder, so later runs need no network.
+  The status checks a kept version by its files' names and sizes alone, so its program is run (to
+  ask its version) only once every file of it is checked and the version held, as for a start. A
+  run holds a lease on its version until its runner ends, also when it crashes or the editor
+  closes, so the version is not removed under it. The panel says "From its release", and its tooltip
+  names the commit and the engine. It is the only runner: no `tamma-brain` checkout, and no program
+  picked (the host refuses to pick one for Lite, and one kept in the settings from before is not
+  used). When the flows name none, the panel says "These flows don't name a Lite runner yet." and
+  nothing is run. Nothing of an archive is run as it is fetched: the first time its program runs
+  is to ask its version, under a Start lease. A program counts as the runner when its usage text
+  names the schema `tamma.flow-runner.v1` and every option the editor uses. Otherwise the panel says
+  that either the program or the editor is too old. No version number is compared.
+- **Getting it** is routine, so nobody is asked. When the Run tab finds the version the flows
+  name is not kept, it downloads it at once and says "Getting this version's runner, once, N MB",
+  the size of the archive as its release gives it, with how far it has come
+  (`github_runner_progress` counts the bytes as they are written). It downloads the archive
+  the release listed when the tab looked, and nothing else: #35 refuses one that changed since. With no network and nothing kept: "Lite test runs need the internet
+  once to get this version's runner.", and Try again. A download that fails says "This version's
+  runner could not be downloaded." with what the computer said under Details, closed, and Try
+  again, and is not tried again by itself, also when the tab is opened again. Try again looks first,
+  and downloads what the flows name then, never an offer from before. One download goes at a time;
+  once it ends, what the flows name then is looked for again, and downloaded if it is another. The
+  bar stops at 99% until the download is checked. A release with no archive for this system (those
+  before tamma-brain#61 have none for Windows) says only "This version's runner isn't available.",
+  with the reason under Details, closed, and Try again. Nobody is asked to build or install
   anything, and no program is offered in its place.
-  A build without one and with no developer folder says the same. The commands that build the
-  runner and its Worker are shown only for a developer folder.
-- **The pin** is `apps/flow-editor/lite-runner.json`, and nothing else names the release or the
-  Node: the release's commit and the SHA-256 of each system's archive, and Node's version and the
-  SHA-256 of each of its archives from nodejs.org. `node apps/flow-editor/scripts/lite-runner.ts pin
-  <commit>` pins another release from its `SHA256SUMS`, and `… node <version>` another Node from
-  nodejs.org's `SHASUMS256.txt`. The installers run `… fetch`, which refuses an archive of another
-  checksum or another `COMMIT`, makes one universal Mac program of the two (and one Node), and builds
-  with `src-tauri/tauri.lite-runner.conf.json`. The parts the editor needs are listed once, in
-  `apps/flow-editor/lite-bundle.json`: the program, and the files of `lite-runner/` on every system
-  and on each. The fetch refuses a release without one of them, the installers check each is in the
-  installed app, and the editor checks each before it uses its own runner. The installers also
-  check the pinned commit, that the runner answers `run` alone with its usage error (code 2) in
-  `tamma.flow-runner.v1`, the pinned Node, and that its `npx` runs with that Node when nothing else
-  is on the PATH. CI's `lite runner` job runs the
-  real test below with the pinned release and Node, on macOS and Windows.
-- **The Worker** of a picked program must be built in its checkout. Whether it fits its source and
-  the program is the runner's own check: it refuses at the start, with the command, and the panel
-  shows that.
-- **Node.** The Worker runs in wrangler, which needs Node 22.12 or newer and its `npx`. The
-  installers bring the pinned Node in `lite-runner/node`: the program, npm, Node's licence, and an
-  `npx` beside them (on macOS and Linux a script that runs npm's npx with that Node, as the archive's
-  is a link). The editor's own runner always uses it, also when the computer has a Node. The
+- **wrangler.** The Worker runs in wrangler. A release whose archive has `wrangler/` runs it with
+  `--node` and the editor's Node, and needs nothing more. An older one runs `npx --yes
+  wrangler@<version>`, which npm downloads on its first run on a computer, about 80 MB, without a
+  word. For those the editor gets it first, as npx would, into npm's cache
+  (`src-tauri/src/runner/tools.rs`): the panel says "Getting Lite's runner tools (once, about N MB)"
+  with about how far this attempt has come (what was there before is not counted; never 100%
+  before it is checked, and no number once past what was expected), and a failure says so
+  plainly, with Try again and npm's own words under Details. npm gets only its own registry and
+  empty settings files of its own, whatever `npmrc` there is. They count as there only once the
+  wrangler got has run (`--version`); what npx left that did not run is removed, to be got whole.
+  A thread of the editor follows npx to its end and lets go of the lock then, whether the page
+  asks how it goes or not. Getting them is part of starting the run: Cancel shows all the while,
+  and stops it, and nothing starts after; npx is stopped too (`tools_stop`), with all it started,
+  and lets go of the lock and its home. Start and stop are one on the host: a stop is counted under
+  the lock, and the page reads that count (`tools_epoch`) and gives it to the start
+  (`tools_start`). A start made under an older count starts nothing, checked again under the lock
+  right before npx, so a start Tauri runs after a stop that came later is no matter. The page tells
+  the host to stop again once a start comes back after a cancel. The page counts each source's
+  setup the same way: a stop, a new start, another checkout or another source ends it, and what it
+  asked for (the tools, Try again, the run after them) starts nothing then. Another source is left
+  where it is chosen, whatever panel shows, and a run of the one left that is still being set up is
+  stopped.
+  When they could not be got, the status is looked for again, only while that source is still the
+  one shown: if the release the flows name now needs none, the run form is offered, and Try again
+  does what that release needs. Try again is a start from its first moment: Cancel shows while the
+  status is looked for, and no other run starts meanwhile. Whether a
+  release needs them is read from the release (no `wrangler/` in it), never from its program.
+  Such a release still needs the network at the start
+  of each run: offline, its npx waits about 70 s for npm's registry before it uses what it has.
+  Once no release in use is older (the flows name `db3f458`), the module's doc lists what to remove.
+- **The pin** is `apps/flow-editor/lite-runner.json`: Node's version and the SHA-256 of each of its
+  archives from nodejs.org, and the wrangler that older releases get, with about how much it is.
+  `node apps/flow-editor/scripts/lite-runner.ts node <version>` pins another Node from nodejs.org's
+  `SHASUMS256.txt`. The installers run `… fetch --target <system>`, which refuses an archive of
+  another checksum, and build with `src-tauri/tauri.lite-runner.conf.json`. There is one installer
+  for each kind of Mac, Apple silicon and Intel, each with its own Node only, and one for Windows.
+  The parts of Node the editor needs are listed once, in `apps/flow-editor/lite-bundle.json`: on
+  every system and on each. The installers check each is in the installed app, of that processor,
+  the pinned version, that its `npx` runs with that Node when nothing else is on the PATH, and that
+  no runner is in it. The editor checks each before it uses its Node. CI's `lite runner` job runs
+  the real test below on macOS and Windows with two releases: `flow-runner-db3f458`, which the flows
+  name and which brings its own wrangler, and `flow-runner-8caf437`, older, whose wrangler the
+  editor gets first.
+- **The Worker** is the release's own. Whether it fits its source and the program is the
+  runner's own check: it refuses at the start, and the panel shows that.
+- **Node.** wrangler needs Node 22.12 or newer, and an older release its `npx`. The installers
+  bring the pinned Node in `lite-runner/node`: the program, npm, Node's licence, and an `npx` beside
+  them (on macOS and Linux a script that runs npm's npx with that Node, as the archive's is a link).
+  A release's runner always uses it, also when the computer has a Node; if part of it is gone, the
+  panel says "Part of the editor is missing. Install the editor again." The
   runner's PATH is that folder and the system's own (`/usr/bin` and `/bin`; on Windows `System32`
   and the Windows folder), so `npx`, and the `node` that wrangler starts with, are the bundled ones.
   The runner also clears npm's settings and home, so a global npm or wrangler is not used either.
-  The first run on a computer still has npm fetch the runner's pinned wrangler, once, into its
-  cache. A developer folder uses the computer's Node: the host looks in the editor's PATH, then
+  A build for development, which has no Node of its own, uses the computer's: the host looks in
+  the editor's PATH, then
   where Homebrew, MacPorts, nvm, Volta, asdf, mise and fnm put it (on Windows: Node's installer,
   nvm-windows, Volta, fnm and Scoop), asks each Node and its `npx` for their versions (on Windows
   too, so a broken npm is passed over), and names the command that installs one when there is

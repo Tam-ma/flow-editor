@@ -9,12 +9,14 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { brainSeed, TAMMA } from "../fixtures/brain.ts";
 import { App } from "../src/App.tsx";
+import { nameWords } from "../src/components/controls.tsx";
 import { subtitleOf } from "../src/components/GraphView.tsx";
 import { Inspector } from "../src/components/Inspector.tsx";
 import { MemoryHost } from "../src/memoryHost.ts";
 import { sourceOf } from "../src/sources.ts";
 import { EditorStore } from "../src/store.ts";
 import { LAYOUT, ROOT } from "./flows-app.tsx";
+import { inSettings, settingText } from "./in-settings.ts";
 import { click, openVersion, pressed, textOf, versions } from "./versions-app.tsx";
 
 const fixtures = join(dirname(fileURLToPath(import.meta.url)), "../../source-brain/fixtures");
@@ -32,9 +34,11 @@ beforeAll(() => {
 });
 afterEach(cleanup);
 
-const value = (label: string) => (screen.getByLabelText(label) as HTMLInputElement).value;
+/** An input is named in words, such as "Max steps" for `maxSteps`; other fields are as they are. */
+const named = (label: string) => (/^[a-z]+[A-Z]/.test(label) ? nameWords(label) : label);
+const value = (label: string) => (screen.getByLabelText(named(label)) as HTMLInputElement).value;
 const set = (label: string, to: string) =>
-  fireEvent.change(screen.getByLabelText(label), { target: { value: to } });
+  fireEvent.change(screen.getByLabelText(named(label)), { target: { value: to } });
 
 /** What the catalog says `maxSteps` is. */
 const STEPS = "Steps before the run halts";
@@ -130,7 +134,7 @@ describe("the inspector of a Brain flow", () => {
       cleanup();
       return setup("Begin", next);
     };
-    const field = (name: string) => screen.getByLabelText(name) as HTMLInputElement;
+    const field = (name: string) => screen.getByLabelText(named(name)) as HTMLInputElement;
     const wrong = (name: string) => field(name).closest(".field")!.className.includes("invalid");
     const issues = (s: ReturnType<typeof setup>) => s.store.getState().issues.map((i) => i.code);
 
@@ -183,12 +187,15 @@ describe("the inspector of a Brain flow", () => {
 
   it("says in words which numbers outside its bound mean something else", () => {
     setup("Begin");
+    // What the hint says besides the name in the file.
     const said = (name: string) =>
       textOf(screen.getByLabelText(name).closest(".field")!.querySelector(".field-hint > div"));
     expect(said("Max probes")).toBe("below 0 means the default");
     expect(said("Wait")).toBe("0 or less means no timeout");
-    // Nothing but its name in the file.
-    expect(said(STEPS)).toBe("maxSteps");
+    // Nothing more: its name in the file is only in a tooltip on its title.
+    expect(said(STEPS)).toBe("");
+    const label = screen.getByLabelText(STEPS).closest(".field")!.querySelector("label");
+    expect(label?.getAttribute("title")).toBe("maxSteps");
   });
 
   it("shows another kind of expression as it is", () => {
@@ -254,15 +261,33 @@ describe("Brain in the window", () => {
     return host;
   }
 
-  it("lists and opens its flows, with the tooling of a tamma checkout", async () => {
+  it("lists and opens its flows, with the tooling of a tamma folder", async () => {
     await opened();
     expect(screen.getByTestId("flow-sample-check")).toBeTruthy();
     expect(openVersion()).toBe("v1.1.0");
-    expect(screen.queryByTestId("stub-banner")).toBeNull();
     expect(screen.queryByTestId("contract-error")).toBeNull();
-    expect(textOf(screen.getByTestId("product-path"))).toBe(TAMMA);
-    expect(textOf(screen.getByTestId("place"))).toBe("Flows from brain");
+    expect(settingText("product-path")).toBe(TAMMA);
+    expect(settingText("place")).toBe("Brain flows are read from brain.");
+    expect(inSettings((d) => within(d).queryByTestId("own-copies"))).toBeNull();
     expect(textOf(screen.getByTestId("issue-counts"))).toBe("0 errors · 0 warnings");
+  });
+
+  it("names both copies in use when one contract file is broken and its partner is fine", async () => {
+    const host = new MemoryHost({
+      settings: { flows: ROOT, checkouts: { brain: TAMMA } },
+      ...brainSeed(ROOT, read),
+      files: { [`${ROOT}/flows.json`]: LAYOUT, ...brainSeed(ROOT, read).files },
+    });
+    const schema = sourceOf("brain").contractFiles.find((f) => f.includes("schema"))!;
+    const catalog = sourceOf("brain").contractFiles.find((f) => f.includes("catalog"))!;
+    host.files.set(`${TAMMA}/${schema}`, "{");
+    render(<App host={host} initialTab="json" />);
+    fireEvent.click(await screen.findByTestId("source-brain"));
+    const said = await waitFor(() => textOf(screen.getByTestId("contract-error")));
+    expect(said).toContain(`Can't read ${schema}`);
+    expect(said).toMatch(
+      new RegExp(`checked against the editor's own copies of ${schema} and ${catalog}\\.`),
+    );
   });
 
   it("saves an edit to the file that is not published, changing that line only", async () => {

@@ -8,6 +8,7 @@ import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { App } from "../src/App.tsx";
 import { MemoryHost } from "../src/memoryHost.ts";
 import { LAYOUT } from "./flows-app.tsx";
+import { clickSetting, pickSetting } from "./in-settings.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const sample = readFileSync(
@@ -45,7 +46,7 @@ async function start(
   render(<App host={host} initialTab={tab} />);
   fireEvent.click(await screen.findByTestId("flow-sample.review"));
   await waitFor(() => expect(screen.getByTestId("flow-id").textContent).toBe("sample.review"));
-  fireEvent.change(screen.getByTestId("engine"), { target: { value: "2" } });
+  pickSetting("engine", "2");
   fireEvent.click(screen.getByTestId("side-run"));
   return host;
 }
@@ -157,7 +158,18 @@ describe("the Run panel", () => {
     fireEvent.change(screen.getByTestId("add-breakpoint"), { target: { value: "scan" } });
     click("run");
     await waitFor(() => expect(status()).toBe("Paused"));
-    expect(screen.getByTestId("step-detail").textContent).toContain("max_entries");
+    // Each input by its title, with the file's name in a tooltip, and the JSON a click away.
+    const detail = screen.getByTestId("step-detail");
+    const entries = within(detail).getByText("Max entries", { selector: "dt" });
+    expect(entries.getAttribute("title")).toBe("max_entries");
+    const deadline = within(detail).getByText("Deadline", { selector: "dt" });
+    expect(deadline.getAttribute("title")).toBe("deadline_ms");
+    expect(deadline.nextElementSibling?.textContent).toBe("1 second");
+    const words = detail.cloneNode(true) as HTMLElement;
+    for (const e of words.querySelectorAll("details")) e.remove();
+    expect(words.textContent).not.toContain("max_entries");
+    expect(detail.querySelector("details pre")?.textContent).toContain('"max_entries"');
+    expect(detail.querySelector("details pre")?.textContent).toContain('"deadline_ms": 1000');
     await paused();
     click("order-step");
     await waitFor(() => expect(screen.queryByTestId("ran-any-1")).not.toBeNull());
@@ -215,7 +227,7 @@ describe("the Run panel", () => {
     // Version 1.3.0 wants more than 5; and then the person says no.
     expect(screen.getByTestId("ran-any-1").textContent).toContain("case 1");
     expect(screen.getByTestId("ran-ask-1").textContent).toContain("rejected");
-    expect(screen.getByTestId("ran-ask-1").textContent).toContain("scripted");
+    expect(screen.getByTestId("ran-ask-1").textContent).toContain("as set for this run");
 
     click("run-back");
     // The form is as it was left.
@@ -274,7 +286,7 @@ describe("the Run panel", () => {
     await paused();
     host.next.folder = "/m/desktop";
     host.runner.failStop = new Error("it does not end");
-    click("change-product");
+    clickSetting("change-product");
     expect((await screen.findByTestId("note")).textContent).toContain("it does not end");
     expect(host.runner.alive).toBe(1);
     host.next.folder = "/m/desktop";
@@ -284,7 +296,7 @@ describe("the Run panel", () => {
       alive = host.runner.alive;
       return set(...args);
     };
-    click("change-product");
+    clickSetting("change-product");
     await waitFor(() => expect(alive).toBe(0));
     await waitFor(() => expect(status()).toBe("Aborted"));
   });
@@ -305,7 +317,7 @@ describe("the Run panel", () => {
       render(<App host={host} initialTab="json" />);
       fireEvent.click(await screen.findByTestId("flow-sample.review"));
       await waitFor(() => expect(screen.getByTestId("flow-id").textContent).toBe("sample.review"));
-      fireEvent.change(screen.getByTestId("engine"), { target: { value: "2" } });
+      pickSetting("engine", "2");
       click("side-run");
       await screen.findByTestId("mode-sandbox");
       click("mode-sandbox");
@@ -327,12 +339,12 @@ describe("the Run panel", () => {
       const { host, alive } = await pausedRun();
       host.next.folder = folder;
       host.runner.failStop = new Error("it does not end");
-      click(button);
+      clickSetting(button);
       expect((await screen.findByTestId("note")).textContent).toContain("it does not end");
       expect(host.runner.alive).toBe(1);
       expect(alive).toEqual([]);
       host.next.folder = folder;
-      click(button);
+      clickSetting(button);
       await waitFor(() => expect(alive).toEqual([0]));
       await waitFor(() => expect(status()).toBe("Aborted"));
     });
@@ -349,7 +361,7 @@ describe("the Run panel", () => {
       click("run");
       await screen.findByTestId("cancel-start");
       host.next.folder = "/m/flows";
-      click("change-flows");
+      clickSetting("change-flows");
       await waitFor(() =>
         expect(document.getElementById("main")?.hasAttribute("inert")).toBe(true),
       );
@@ -367,7 +379,7 @@ describe("the Run panel", () => {
       click("source-lite");
       await waitFor(() => expect(screen.getByTestId("source-lite").className).toContain("active"));
       host.next.folder = "/m/lite";
-      click("change-product");
+      clickSetting("change-product");
       await waitFor(() => expect(alive).toEqual([1]));
       expect(host.runner.alive).toBe(1);
       click("source-desktop");
@@ -382,11 +394,11 @@ describe("the Run panel", () => {
       click("order-resume");
       await waitFor(() => expect(status()).toBe("Finished"));
       host.next.folder = "/m/desktop2";
-      click("change-product");
+      clickSetting("change-product");
       await waitFor(() => expect(screen.getByTestId("note").textContent).toContain("desktop2"));
       fireEvent.click(await screen.findByTestId("flow-sample.review"));
       expect((await screen.findByTestId("run-misfit")).textContent).toContain(
-        "another product checkout",
+        "another product folder",
       );
     });
   });

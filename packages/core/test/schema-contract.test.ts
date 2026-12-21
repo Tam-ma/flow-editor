@@ -172,7 +172,7 @@ describe("formats", () => {
     expect(schemaProblems(s)).toEqual([]);
     expect(checkSchema(s, good)).toEqual([]);
     expect(checkSchema(s, 1)).toEqual([]);
-    expect(checkSchema(s, bad).map((i) => i.message)).toEqual([`must match format "${format}"`]);
+    expect(checkSchema(s, bad).map((i) => i.message)).toEqual([`must be a valid ${format}`]);
   });
 
   it("one that cannot be checked is refused, not dropped", () => {

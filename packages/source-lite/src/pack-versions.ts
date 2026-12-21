@@ -12,7 +12,7 @@ import {
   type ProductRelease,
   type SourceVersions,
 } from "@flow-editor/core";
-import { liteInfo } from "./contract.ts";
+import { liteFeatureWords, liteInfo } from "./contract.ts";
 import { selectWorkflow, toGraph, workflowIds } from "./graph.ts";
 import { sortReleases } from "./releases.ts";
 import { featuresNeed, minimumRequires, olderGateway } from "./requires.ts";
@@ -72,9 +72,14 @@ function workOutNeeds(w: Json, catalog: ActionCatalog): Need[] {
   const engine = parseRequires({ engine: told?.engine, gateway: ">=0.0.0" })?.engine;
   const gateway = parseRequires({ engine: ">=1", gateway: told?.gateway })?.gateway;
   const least = minimumRequires(w, catalog, engine);
-  const uses = least.because.length <= 3 ? ` (it uses ${least.because.join(", ")})` : "";
+  const uses =
+    least.because.length <= 3
+      ? ` (it uses ${least.because.map((f) => liteFeatureWords(f, catalog)).join(", ")})`
+      : "";
   const unread = (key: string) =>
-    `Its requires.${key} is ${JSON.stringify(told?.[key]) ?? "missing"}, which cannot be read`;
+    told?.[key] === undefined
+      ? `It does not say which ${key} it needs`
+      : `The ${key} it asks for is written ${JSON.stringify(told[key])}, which cannot be read`;
   const engineDoubt =
     engine === undefined
       ? unread("engine")

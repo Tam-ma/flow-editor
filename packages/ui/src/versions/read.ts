@@ -128,7 +128,7 @@ async function flowsOf(reader: Reader, source: SourceId): Promise<Flows> {
   const { published, problems } = listing;
   const unread = [...problems];
   if (!published.known) {
-    unread.push(`versions that are only on origin/main (${published.why ?? "git did not say"})`);
+    unread.push(`versions that are only published (${published.why ?? "git did not say"})`);
   }
   const flows = await Promise.all(
     listing.flows.map(async (entry): Promise<KnownFlow> => {

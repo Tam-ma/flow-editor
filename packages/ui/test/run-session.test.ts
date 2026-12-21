@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { isOver } from "@flow-editor/runner";
+import { isOver, type RunnerStatus } from "@flow-editor/runner";
 import { describe, expect, it } from "vitest";
-import { liteReady, MemoryRunner } from "../src/run/memoryRunner.ts";
+import { liteOlder, liteReady, MemoryRunner } from "../src/run/memoryRunner.ts";
 import {
   comparisonOf,
   hasEnded,
@@ -483,5 +483,253 @@ describe("a replay", () => {
     await done;
     expect(runner.requests).toHaveLength(1);
     expect(comparisonOf(last(session))!.diff).toBeDefined();
+  });
+});
+
+describe("a Lite run whose runner's tools are still being got", () => {
+  const setupLite = async (tools: { state: "getting"; done: number; total: number }[]) => {
+    const runner = new MemoryRunner();
+    runner.lite = {
+      status: { ...liteOlder(), tools: { bytes: 80_000_000 } },
+      play: null,
+      tools: [...tools],
+    };
+    const session = new RunSession(runner);
+    await session.look("lite", "/m/lite");
+    return { runner, session };
+  };
+  const lite = (): StartOptions => ({
+    source: "lite",
+    checkout: "/m/flows",
+    product: "/m/lite",
+    mode: "dry-run",
+    flowId: "paper-plane",
+    workflow: "paper-plane",
+    step: false,
+    stages: [],
+    versions: [{ label: "open", definition: "{}" }],
+  });
+  const getting = { state: "getting" as const, done: 1, total: 10 };
+
+  it("is stopped while they are got: stop waits for it, and nothing starts after", async () => {
+    const { runner, session } = await setupLite([getting]);
+    const started = session.start(lite());
+    await until(session, () => session.getState().tools?.state === "getting");
+    // A second start is the same run.
+    await session.start(lite());
+    let stopped = false;
+    const stopping = session.stop().then(() => {
+      stopped = true;
+    });
+    // They come after all.
+    if (runner.lite) runner.lite.tools = [{ state: "ready" }];
+    await stopping;
+    await started;
+    expect(stopped).toBe(true);
+    // npm is stopped too, with all it started, and lets go of what it held.
+    expect(runner.toolsStopped).toBe(1);
+    await wait(100);
+    expect(runner.requests).toEqual([]);
+    expect(session.getState().tools).toBeNull();
+    expect(session.getState().starting).toBe(false);
+  });
+
+  it("a checkout switched after they failed takes away trying again for the old run", async () => {
+    const { runner, session } = await setupLite([
+      { state: "failed", details: "npm error" } as never,
+    ]);
+    await session.start(lite());
+    expect(session.getState().tools?.state).toBe("failed");
+    // As the app does when another checkout is chosen.
+    await session.stop("lite");
+    expect(session.getState().tools).toBeNull();
+    if (runner.lite) runner.lite.tools = [{ state: "ready" }];
+    session.toolsAgain();
+    await wait(100);
+    expect(runner.requests).toEqual([]);
+  });
+
+  it("is stopped while its start still looks for the runner: the host is told again", async () => {
+    const { runner, session } = await setupLite([getting]);
+    let open = () => {};
+    runner.toolsStartAfter = new Promise<void>((r) => {
+      open = r;
+    });
+    const started = session.start(lite());
+    await until(session, () => session.getState().tools?.state === "getting");
+    const stopping = session.stop();
+    await wait(20);
+    // The start comes back only now, after the stop.
+    open();
+    await stopping;
+    await started;
+    expect(runner.toolsStopped).toBe(2);
+    expect(runner.toolsGoing).toBe(false);
+    expect(runner.requests).toEqual([]);
+    expect(session.getState().tools).toBeNull();
+  });
+
+  it("is being started all the while they are got, so that it can be stopped", async () => {
+    const { runner, session } = await setupLite([getting]);
+    const started = session.start(lite());
+    await until(session, () => session.getState().tools?.state === "getting");
+    expect(session.getState().starting).toBe(true);
+    session.order("abort");
+    await started;
+    // Told once, or again when the start comes back after it.
+    expect(runner.toolsStopped).toBeGreaterThanOrEqual(1);
+    expect(runner.toolsGoing).toBe(false);
+    expect(session.getState()).toMatchObject({ starting: false, tools: null });
+    expect(runner.requests).toEqual([]);
+  });
+
+  it("trying again is given up when the checkout is switched while the status is looked for", async () => {
+    const { runner, session } = await setupLite([
+      { state: "failed", details: "npm error" } as never,
+    ]);
+    await session.start(lite());
+    expect(session.getState().tools?.state).toBe("failed");
+    await wait(50);
+    if (runner.lite) runner.lite.tools = [{ state: "ready" }];
+    let open = () => {};
+    runner.statusAfter = new Promise<void>((r) => {
+      open = r;
+    });
+    session.toolsAgain();
+    // As the app does when another checkout is chosen, while the status is still looked for.
+    await session.stop("lite");
+    open();
+    await wait(100);
+    expect(runner.requests).toEqual([]);
+    expect(session.getState().tools).toBeNull();
+  });
+
+  it("that fail once another source is shown leave that source's status as it is", async () => {
+    const { runner, session } = await setupLite([getting, getting, getting, getting]);
+    if (runner.lite) runner.lite.tools?.push({ state: "failed", details: "npm error" } as never);
+    const started = session.start(lite());
+    await until(session, () => session.getState().tools?.state === "getting");
+    await session.look("desktop", "/m/desktop");
+    await started;
+    await wait(100);
+    expect(session.getState().about?.source).toBe("desktop");
+    expect(session.statusOf("desktop")?.state).toBe("ready");
+  });
+
+  it("are started under the count of stops the page had, so a start the host has queued, overtaken by a stop, starts nothing", async () => {
+    const { runner, session } = await setupLite([getting]);
+    let poll = () => {};
+    // As Tauri queues the start, and runs the stop at once: the start is first looked at only now.
+    runner.toolsQueued = new Promise<void>((r) => {
+      poll = r;
+    });
+    const started = session.start(lite());
+    await until(session, () => session.getState().tools?.state === "getting");
+    const stopping = session.stop();
+    await wait(20);
+    poll();
+    await stopping;
+    await started;
+    // The start carried the count it began under, from before the stop.
+    expect(runner.toolsSince).toEqual([0]);
+    expect(runner.toolsGoing).toBe(false);
+    expect(runner.requests).toEqual([]);
+  });
+
+  it("trying again is being started from its first moment: a run asked meanwhile starts nothing", async () => {
+    const { runner, session } = await setupLite([
+      { state: "failed", details: "npm error" } as never,
+    ]);
+    await session.start(lite());
+    expect(session.getState().tools?.state).toBe("failed");
+    await wait(50);
+    if (runner.lite) runner.lite.tools = [{ state: "ready" }];
+    let open = () => {};
+    runner.statusAfter = new Promise<void>((r) => {
+      open = r;
+    });
+    // Try again for paper-plane, and while its status is looked for, a run of quick-card.
+    session.toolsAgain();
+    expect(session.getState().starting).toBe(true);
+    await session.start({ ...lite(), flowId: "quick-card", workflow: "quick-card" });
+    open();
+    await until(session, () => runner.requests.length === 1);
+    await wait(100);
+    expect(runner.requests.map((r) => (r.source === "lite" ? r.workflow : ""))).toEqual([
+      "paper-plane",
+    ]);
+  });
+
+  it("trying again can be cancelled while its status is looked for, and then nothing runs", async () => {
+    const { runner, session } = await setupLite([
+      { state: "failed", details: "npm error" } as never,
+    ]);
+    await session.start(lite());
+    await wait(50);
+    if (runner.lite) runner.lite.tools = [{ state: "ready" }];
+    let open = () => {};
+    runner.statusAfter = new Promise<void>((r) => {
+      open = r;
+    });
+    session.toolsAgain();
+    expect(session.getState().starting).toBe(true);
+    session.order("abort");
+    await until(session, () => !session.getState().starting);
+    open();
+    await wait(100);
+    expect(runner.requests).toEqual([]);
+    // A new start goes, with the status as it is now.
+    runner.statusAfter = null;
+    await session.start({ ...lite(), flowId: "quick-card", workflow: "quick-card" });
+    expect(runner.requests.map((r) => (r.source === "lite" ? r.workflow : ""))).toEqual([
+      "quick-card",
+    ]);
+  });
+
+  it("once they could not be got, tries again what the release the flows name now needs", async () => {
+    const { runner, session } = await setupLite([
+      { state: "failed", details: "npm error" } as never,
+    ]);
+    await session.start(lite());
+    expect(session.getState().tools?.state).toBe("failed");
+    expect(runner.toolsAsked).toBe(1);
+    // Meanwhile the flows name a release that brings its own wrangler: nothing to get first.
+    if (runner.lite) runner.lite.status = liteReady();
+    session.toolsAgain();
+    await until(session, () => runner.requests.length === 1);
+    expect(runner.toolsAsked).toBe(1);
+    expect(session.getState().tools).toBeNull();
+  });
+});
+
+describe("the release the flows name, downloaded without asking", () => {
+  const offer = (asset: number) => ({
+    repository: "sample-org/lite",
+    commit: `${asset}`.repeat(40).slice(0, 40),
+    asset,
+    size: 70_000_000 + asset,
+  });
+  const missing = (get: ReturnType<typeof offer>): RunnerStatus => ({
+    state: "missing",
+    why: "This version's runner is downloaded once, then kept on this computer.",
+    from: "release",
+    needs: [],
+    get,
+  });
+
+  it("is the one the flows name now, also when they changed while another came", async () => {
+    const runner = new MemoryRunner();
+    const [a, b] = [offer(1), offer(2)];
+    runner.lite = { status: missing(a), play: null, holdGet: true, downloads: [0] };
+    const session = new RunSession(runner);
+    await session.look("lite", "/m/lite");
+    await until(session, () => session.getState().gettingRunner !== null);
+    // The flows now name another release, while the first still comes.
+    runner.lite.status = missing(b);
+    await session.look("lite");
+    runner.lite.holdGet = false;
+    await until(session, () => session.statusOf("lite")?.state === "ready");
+    expect(runner.got.map((g) => g.get.asset)).toEqual([1, 2]);
+    expect(session.getState().gettingRunner).toBeNull();
   });
 });

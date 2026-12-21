@@ -7,11 +7,13 @@
 
 #[cfg(unix)]
 pub(crate) mod leftover;
-mod lite;
+pub(crate) mod lite;
 pub mod process;
+pub(crate) mod tools;
 pub(crate) mod tree;
 
 use crate::flows::{folder_inside, no_link, ErrorKind, HostError};
+use crate::github::{Ask, Launch, Shown};
 use crate::{io, text};
 use process::{Limits, Output, Process, Spec, LIMITS};
 use serde::{Deserialize, Serialize};
@@ -19,7 +21,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 use tauri::{AppHandle, Manager, Runtime, State};
@@ -93,8 +95,8 @@ pub struct StandIns {
 pub enum Origin {
     /// The owner picked it.
     Picked,
-    /// It came with the editor.
-    Editor,
+    /// The release the flows name, which the editor got.
+    Release,
     /// It is built in the source's checkout.
     Checkout,
 }
@@ -153,25 +155,34 @@ pub enum Status {
         supports: Supports,
         #[serde(skip_serializing_if = "Option::is_none")]
         program: Option<Program>,
+        /// What an older release of Lite's runner gets before its first run on this computer.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        tools: Option<Box<tools::Need>>,
     },
     /// There is no runner (yet).
     Missing {
         why: String,
+        /// What is behind it, which the page shows only when asked.
         #[serde(skip_serializing_if = "Option::is_none")]
-        issue: Option<String>,
+        details: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        issue: Option<&'static str>,
         /// The program the owner picked, when that is what is wrong.
         #[serde(skip_serializing_if = "Option::is_none")]
         picked: Option<String>,
         /// What is used once the program picked is let go of.
         #[serde(skip_serializing_if = "Option::is_none")]
         instead: Option<Origin>,
-        /// Where the runner that is missing was to come from. The editor's own is none a person
-        /// can build or install, so the page only offers to try again.
+        /// Where the runner that is missing was to come from. A release is none a person can
+        /// build or install, so the page only offers to get it, or to try again.
         #[serde(skip_serializing_if = "Option::is_none")]
         from: Option<Origin>,
         /// What is not there, of a runner the editor knows how to start.
         #[serde(skip_serializing_if = "Option::is_none")]
         needs: Option<Vec<Need>>,
+        /// The release to download, as the page shows it and asks for it.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        get: Option<Box<Shown>>,
     },
     /// There is one, and it does not run on this system.
     Unavailable { why: String },
@@ -209,6 +220,8 @@ struct Found {
     limits: Limits,
     /// What Lite's runs with; None for one that takes Desktop's arguments.
     lite: Option<lite::Place>,
+    /// What holds its release until the run ends, when it is one.
+    lease: Option<crate::github::tools::Lease>,
 }
 
 /// An order as the line this runner reads on its stdin.
@@ -254,7 +267,7 @@ fn built(
 fn desktop_program(checkout: &Path, target_dir: Option<OsString>) -> Result<PathBuf, String> {
     built(checkout, target_dir, "tamma").map_err(|why| {
         why.unwrap_or_else(|| {
-            "The checkout's `tamma` is not built. Run `cargo build -p tamma-cli` in it, or choose the program.".into()
+            "The Desktop folder's `tamma` program is not built. Run `cargo build -p tamma-cli` in it, or choose the program.".into()
         })
     })
 }
@@ -410,6 +423,7 @@ fn simulated_desktop() -> Found {
         line: desktop_line,
         limits: LIMITS,
         lite: None,
+        lease: None,
     }
 }
 
@@ -477,6 +491,8 @@ pub(crate) struct Files {
     turn: Option<lite::Turn>,
     /// The note that says the folder is there, kept until it is gone.
     note: Option<PathBuf>,
+    /// What holds the runner's release, let go once the rest is.
+    lease: Option<crate::github::tools::Lease>,
 }
 
 /// A run's folder that may be left: by an editor that crashed, or one that could not remove it
@@ -568,6 +584,7 @@ impl Files {
             temp: None,
             turn: None,
             note: None,
+            lease: None,
         })
     }
 
@@ -671,8 +688,17 @@ pub struct Runner {
     next: AtomicU32,
     /// The programs the owner picked, by source.
     programs: Mutex<HashMap<String, PathBuf>>,
-    /// Where the runner that came with the editor is, if it came with one.
-    bundle: Mutex<Option<(PathBuf, PathBuf)>>,
+    /// Where the Node that came with the editor is, if it came with one.
+    node: Mutex<Option<PathBuf>>,
+    /// Where the release the flows name is: GitHub's tooling. None in a test, where they name none.
+    releases: Mutex<Option<Releases>>,
+    /// An older release's tools, while they are got.
+    tools: Mutex<Option<tools::Getting>>,
+    /// How many times getting them was stopped: a start that began before the last stop starts
+    /// nothing. Changed and read only with `tools` held.
+    tools_stops: AtomicU64,
+    /// npm's folder, in place of the one of the home folder: for a test.
+    npm_cache: Mutex<Option<PathBuf>>,
     /// What each program said its version is when asked that way, while its files stay the same.
     versions: Mutex<HashMap<(Asks, PathBuf), Version>>,
     /// Where each run is noted for the next editor, once it is known.
@@ -688,6 +714,9 @@ pub struct Runner {
 
 /// A version, and when each file it depends on was last changed.
 type Version = (Vec<SystemTime>, String);
+
+/// Where a source's release is found, for each [`Ask`].
+pub type Releases = Arc<dyn Fn(&str, Ask) -> Launch + Send + Sync>;
 
 /// How a program is asked for its version.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -733,10 +762,7 @@ impl Runner {
 
     /// The version of a program that is what it is asked as, or why it is not.
     fn version(&self, asks: Asks, program: &Path) -> Result<String, String> {
-        let mut changed = vec![is_program(program).map_err(|e| e.message)?];
-        if asks == Asks::Node {
-            changed.push(lite::npx(program.parent().unwrap_or(program))?);
-        }
+        let changed = Self::stamp(asks, program)?;
         let key = (asks, program.to_owned());
         let known = self.versions.lock().unwrap().get(&key).cloned();
         if let Some((_, version)) = known.filter(|(at, _)| *at == changed) {
@@ -752,19 +778,45 @@ impl Runner {
         Ok(version)
     }
 
+    /// When the program, and for Node its npx, were last changed: a version known is known as long
+    /// as they are not.
+    fn stamp(asks: Asks, program: &Path) -> Result<Vec<SystemTime>, String> {
+        let mut changed = vec![is_program(program).map_err(|e| e.message)?];
+        if asks == Asks::Node {
+            changed.push(lite::npx(program.parent().unwrap_or(program))?);
+        }
+        Ok(changed)
+    }
+
+    /// The version of a program already asked, unchanged since: found without running it.
+    fn known_version(&self, asks: Asks, program: &Path) -> Option<String> {
+        let changed = Self::stamp(asks, program).ok()?;
+        let versions = self.versions.lock().unwrap();
+        let (at, version) = versions.get(&(asks, program.to_owned()))?;
+        (*at == changed).then(|| version.clone())
+    }
+
     /// The source's runner, or why there is none.
-    fn find(&self, source: &str, checkout: Result<PathBuf, HostError>) -> Result<Found, Status> {
+    fn find(
+        &self,
+        source: &str,
+        checkout: Result<PathBuf, HostError>,
+        ask: Ask,
+    ) -> Result<Found, Status> {
         if let Some(found) = simulated(source) {
             return Ok(found);
         }
-        let missing = |why: String, issue: Option<&str>, picked: Option<&Path>| Status::Missing {
-            why,
-            issue: issue.map(Into::into),
-            picked: picked.map(text),
-            instead: picked.map(|_| Origin::Checkout),
-            from: None,
-            needs: None,
-        };
+        let missing =
+            |why: String, issue: Option<&'static str>, picked: Option<&Path>| Status::Missing {
+                why,
+                details: None,
+                issue,
+                picked: picked.map(text),
+                instead: picked.map(|_| Origin::Checkout),
+                from: None,
+                needs: None,
+                get: None,
+            };
         if source == "lite" {
             let var = |name: &str| std::env::var_os(name).map(PathBuf::from);
             let path = std::env::var_os("PATH");
@@ -774,8 +826,7 @@ impl Runner {
             } else {
                 lite::node_places(path.as_deref(), var("HOME").as_deref())
             };
-            let target = std::env::var_os("CARGO_TARGET_DIR");
-            return self.find_lite(checkout, target, std::env::consts::OS, places);
+            return self.find_lite(ask, std::env::consts::OS, places);
         }
         if source != "desktop" {
             let why = format!("The editor cannot run {source} flows yet.");
@@ -810,131 +861,135 @@ impl Runner {
             line: desktop_line,
             limits: LIMITS,
             lite: None,
+            lease: None,
         })
     }
 
-    /// Lite's runner, with all it runs with; or all that is missing, at once. One the owner picked
-    /// goes first, then the one that came with the editor, then the checkout's own.
-    fn find_lite(
-        &self,
-        checkout: Result<PathBuf, HostError>,
-        target_dir: Option<OsString>,
-        os: &str,
-        node_places: Vec<PathBuf>,
-    ) -> Result<Found, Status> {
+    /// Lite's runner, with all it runs with; or all that is missing, at once. It is the release
+    /// the flows name and no other: no checkout, and no program picked. `ask` is how much is checked
+    /// and asked of the release ([`Ask`]).
+    fn find_lite(&self, ask: Ask, os: &str, node_places: Vec<PathBuf>) -> Result<Found, Status> {
         if let Some(why) = lite::unavailable(os) {
             return Err(Status::Unavailable { why });
         }
-        let picked = self.programs.lock().unwrap().get("lite").cloned();
-        let bundle = self.bundle.lock().unwrap().clone();
-        let bundle = bundle.and_then(|(programs, resources)| lite::bundled(&programs, &resources));
-        let instead = picked.as_ref().map(|_| match bundle {
-            Some(_) => Origin::Editor,
-            None => Origin::Checkout,
-        });
-        let checkout = checkout.ok();
-        // One the owner picked, else the editor's own, else a developer folder: a checkout.
-        let from = match (&picked, &bundle, &checkout) {
-            (Some(_), _, _) => Origin::Picked,
-            (None, None, Some(_)) => Origin::Checkout,
-            (None, _, _) => Origin::Editor,
+        let releases = self.releases.lock().unwrap().clone();
+        let release = |ask| {
+            releases
+                .as_ref()
+                .map_or(Launch::NoneNamed, |r| r("lite", ask))
         };
-        let missing = |why: &str, needs| Status::Missing {
+        let from = Origin::Release;
+        let missing = |why: &str, details: Option<String>, needs, get| Status::Missing {
             why: why.into(),
+            details,
             issue: None,
-            picked: picked.as_deref().map(text),
-            instead,
+            picked: None,
+            instead: None,
             from: Some(from),
             needs: Some(needs),
+            get,
         };
-        let (path, version, place) = if from == Origin::Editor {
-            // Nothing to build or install: what is wrong is said, and it can be tried again.
-            let not_available = |needs| Err(missing(lite::NOT_AVAILABLE, needs));
-            let b = match bundle {
-                None => return not_available(vec![]),
-                Some(Err(need)) => return not_available(vec![need]),
-                Some(Ok(b)) => b,
-            };
-            let version = match self.version(Asks::Lite, &b.program) {
-                Ok(version) => format!("{}, {version}", &b.commit[..7]),
-                Err(why) => {
-                    let details =
-                        format!("The Lite runner that came with the editor will not do: {why}");
-                    return not_available(vec![lite::again(lite::PART_DOES_NOT_START, details)]);
-                }
-            };
-            // Its own Node, and no other: one of the computer's may be too old, or none.
-            if let Err(why) = self.version(Asks::Node, &b.node.join(lite::NODE_FILE)) {
-                let node = lite::pin().node.version;
-                let details =
-                    format!("The Node {node} that came with the editor will not do: {why}.");
-                return not_available(vec![lite::again(lite::PART_DOES_NOT_START, details)]);
+        // Nothing to build or install: what getting it takes is said, and it can be tried
+        // again.
+        let says = |why: &str, details| Err(missing(why, details, vec![], None));
+        let (program, lease) = match release(ask) {
+            Launch::Kept { program, lease } => (program, lease),
+            // Nothing is run in its place: the release the flows name is the only runner.
+            Launch::NoneNamed => return says(lite::NONE_NAMED, None),
+            // Before the sign-in: no flows, so no version to run, and no checkout in its place.
+            Launch::NoFlows => return says(lite::SIGN_IN_FOR_FLOWS, None),
+            Launch::Unreadable { why, detail } => {
+                let said = match detail {
+                    Some(detail) => format!("{why}: {detail}"),
+                    None => why,
+                };
+                return says(lite::FLOWS_UNREADABLE, Some(lite::sentence(&said)));
             }
-            let place = lite::Place {
-                root: b.root,
-                worker: b.worker,
-                node: b.node,
-            };
-            (b.program, version, place)
-        } else {
-            let program = match (&picked, &checkout) {
-                (None, Some(root)) => lite::program(root, target_dir),
-                (picked, _) => Ok(picked.clone().unwrap_or_default()),
-            };
-            // The Worker beside the program it was built with, in its own checkout. A picked one
-            // never takes the Worker of the checkout chosen for the flows: that may be of another
-            // version of the runner.
-            let root = match picked.as_deref() {
-                Some(picked) => lite::checkout_of(picked),
-                None => checkout.clone(),
-            };
-            let root = root.ok_or_else(|| {
-                let what = "The program is in no tamma-brain checkout, which also has the Lite Worker it runs. Choose that checkout too.";
-                Need::of(what.into())
-            });
-            let place = root.and_then(|root| Ok((lite::worker(&root)?, root)));
-            let program = program.and_then(|p| match self.version(Asks::Lite, &p) {
-                Ok(version) => Ok((p, version)),
-                Err(why) => Err(Need::of(format!(
-                    "{why} Update the tamma-brain checkout and build it again."
-                ))),
-            });
-            // A developer folder runs with the computer's Node.
-            let node = lite::node(node_places, |dir| {
+            Launch::NotKept => return says(lite::NOT_KEPT, None),
+            Launch::Get(shown) => {
+                return Err(missing(lite::GET_ONCE, None, vec![], Some(Box::new(shown))))
+            }
+            Launch::Offline => return says(lite::INTERNET_ONCE, None),
+            Launch::NotAvailable(why) => {
+                return says(lite::NOT_AVAILABLE, Some(lite::sentence(&why)))
+            }
+            Launch::Failed { why, detail } => {
+                let said = match detail {
+                    Some(detail) => format!("{why}: {detail}"),
+                    None => why,
+                };
+                return says(lite::COULD_NOT_GET, Some(lite::sentence(&said)));
+            }
+        };
+        let kept = lite::released(&program);
+        // A program is run only once every file of it is checked, and its version held while it
+        // is: a status checks names and sizes alone, so one it has not asked yet is checked as
+        // a start is.
+        let asked = match self.known_version(Asks::Lite, &program) {
+            Some(version) => Ok(version),
+            None => {
+                let held = match (&lease, release(Ask::Start)) {
+                    (Some(_), _) => None,
+                    (None, Launch::Kept { program: p, lease }) if p == program => lease,
+                    (None, _) => return says(lite::NOT_KEPT, None),
+                };
+                let asked = self.version(Asks::Lite, &program);
+                drop(held);
+                asked
+            }
+        };
+        let version = match asked {
+            Ok(version) => format!("{}, {version}", kept.short()),
+            Err(why) => return says(lite::NOT_AVAILABLE, Some(why)),
+        };
+        // The Node that came with the editor, and no other: one of the computer's may be too
+        // old, or none. A build for development has none, and uses the computer's.
+        let node = match self.editor_node() {
+            Some(Ok(node)) => node,
+            Some(Err(need)) => return Err(missing(lite::NOT_AVAILABLE, None, vec![need], None)),
+            None => lite::node(node_places, |dir| {
                 self.version(Asks::Node, &dir.join(lite::NODE_FILE))
-            });
-            match (program, place, node) {
-                (Ok((path, version)), Ok((worker, root)), Ok(node)) => {
-                    (path, version, lite::Place { root, worker, node })
-                }
-                (p, w, n) => {
-                    let needs = [p.err(), w.err(), n.err()];
-                    let needs = needs.into_iter().flatten().collect();
-                    return Err(missing("Lite's runner cannot start yet:", needs));
-                }
-            }
+            })
+            .map_err(|need| missing("Lite's runner cannot start yet:", None, vec![need], None))?,
+        };
+        let place = lite::Place {
+            root: kept.root,
+            worker: kept.worker,
+            node,
+            wrangler: kept.wrangler,
         };
         Ok(Found {
             first: vec![],
             env: vec![("PATH".into(), lite::path_with(&place.node))],
             real: Some(Program {
-                path: text(&path),
+                path: text(&program),
                 from,
                 version,
                 uses: place.uses(),
             }),
-            program: path,
+            program,
             supports: lite::supports(),
             line: lite::line,
             limits: lite::LITE_LIMITS,
             lite: Some(place),
+            lease,
         })
     }
 
-    /// Where the runner that came with the editor is: the folder of the editor's own program, and
-    /// its folder in the editor's resources.
-    pub fn bundle_at(&self, programs: PathBuf, resources: PathBuf) {
-        *self.bundle.lock().unwrap() = Some((programs, resources));
+    /// The Node that came with the editor, checked, when it came with one.
+    fn editor_node(&self) -> Option<Result<PathBuf, Need>> {
+        let dir = self.node.lock().unwrap().clone()?;
+        lite::editor_node(&dir, |node| self.version(Asks::Node, node))
+    }
+
+    /// Where the Node that came with the editor is: its folder in the editor's resources.
+    pub fn node_at(&self, dir: PathBuf) {
+        *self.node.lock().unwrap() = Some(dir);
+    }
+
+    /// Where the release the flows name is found from now on.
+    pub fn releases_from(&self, releases: Releases) {
+        *self.releases.lock().unwrap() = Some(releases);
     }
 
     fn keep(&self, pick: Pick) -> String {
@@ -1009,6 +1064,7 @@ impl Runner {
         args.extend(self.arguments(&found.supports, found.lite.as_ref(), &request, &files)?);
         let mut env = found.env;
         let mut first = None;
+        files.lease = found.lease;
         if let Some(place) = &found.lite {
             let temp = files.dir.join(lite::TEMP);
             make_private(&temp).map_err(io)?;
@@ -1223,6 +1279,7 @@ impl Runner {
 
     /// Stops what is running, with all it started: the window closes or the app ends.
     pub fn stop(&self) {
+        self.stop_tools();
         let run = self.active.lock().unwrap().as_ref().map(|(id, _)| *id);
         if let Some(run) = run {
             let _ = self.stop_run(run);
@@ -1278,9 +1335,10 @@ pub(crate) async fn runner_status<R: Runtime>(
 ) -> Result<Status, HostError> {
     blocking(app, move |runner, checkouts| {
         Ok(
-            match runner.find(&source, checkouts.product_checkout(&source)) {
+            match runner.find(&source, checkouts.product_checkout(&source), Ask::Status) {
                 Ok(f) => Status::Ready {
                     simulated: f.real.is_none(),
+                    tools: runner.tools_needed(&f).map(Box::new),
                     supports: f.supports,
                     program: f.real,
                 },
@@ -1291,6 +1349,22 @@ pub(crate) async fn runner_status<R: Runtime>(
     .await
 }
 
+/// Whether a program may be picked to run a source's flows: how it is asked, and its name. Lite's
+/// runner is the release the flows name, and no other.
+fn pickable(source: &str) -> Result<(Asks, &'static str), HostError> {
+    match source {
+        "desktop" => Ok((Asks::Desktop, "tamma")),
+        "lite" => Err(HostError::new(
+            ErrorKind::Invalid,
+            "Lite's runner is the release the flows name: no other program is run",
+        )),
+        _ => Err(HostError::new(
+            ErrorKind::Invalid,
+            format!("the editor cannot run {source} flows yet"),
+        )),
+    }
+}
+
 /// Asks for the program that runs a source's flows, and keeps it when it is one. The page gets to
 /// know the path, and has no say in it. False when cancelled.
 #[tauri::command]
@@ -1298,16 +1372,7 @@ pub(crate) async fn pick_runner<R: Runtime>(
     app: AppHandle<R>,
     source: String,
 ) -> Result<bool, HostError> {
-    let (asks, name) = match source.as_str() {
-        "desktop" => (Asks::Desktop, "tamma"),
-        "lite" => (Asks::Lite, lite::PROGRAM),
-        _ => {
-            return Err(HostError::new(
-                ErrorKind::Invalid,
-                format!("the editor cannot run {source} flows yet"),
-            ))
-        }
-    };
+    let (asks, name) = pickable(&source)?;
     let picked = app
         .dialog()
         .file()
@@ -1477,10 +1542,12 @@ pub(crate) async fn run_start<R: Runtime>(
     blocking(app, move |runner, checkouts| {
         runner.is_reserved(run)?;
         let checkout = checkouts.product_checkout(&request.source);
-        let found = runner.find(&request.source, checkout).map_err(|status| {
-            let _ = runner.stop_run(run);
-            status.refusal()
-        })?;
+        let found = runner
+            .find(&request.source, checkout, Ask::Start)
+            .map_err(|status| {
+                let _ = runner.stop_run(run);
+                status.refusal()
+            })?;
         let started = Started {
             simulated: found.real.is_none(),
             supports: found.supports.clone(),
@@ -1654,7 +1721,7 @@ pub(super) mod tests {
         fs::remove_dir_all(checkout.join("target")).unwrap();
         symlink(&outside, checkout.join("target")).unwrap();
         let e = desktop_program(&checkout, None).unwrap_err();
-        assert!(e.contains("outside the checkout"), "{e}");
+        assert!(e.contains("outside the folder"), "{e}");
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1690,14 +1757,16 @@ pub(super) mod tests {
 
         // One the owner picked goes before the checkout's, and says so when it is gone.
         runner.adopt(&json!({ "runners": { "desktop": new, "lite": 7 } }));
-        let found = runner.find("desktop", Ok(dir.clone())).unwrap();
+        let found = runner
+            .find("desktop", Ok(dir.clone()), Ask::Status)
+            .unwrap();
         assert_eq!(found.program, new);
         assert_eq!(found.real.unwrap().from, Origin::Picked);
         fs::remove_file(&new).unwrap();
-        let (_, picked) = missing(runner.find("desktop", Ok(dir.clone())));
+        let (_, picked) = missing(runner.find("desktop", Ok(dir.clone()), Ask::Status));
         assert_eq!(picked, Some(text(&new)));
         // Forgetting it goes back to the checkout's: Desktop's never comes with the editor.
-        let gone = runner.find("desktop", Ok(dir.clone()));
+        let gone = runner.find("desktop", Ok(dir.clone()), Ask::Status);
         assert!(
             matches!(
                 gone,
@@ -1735,7 +1804,7 @@ pub(super) mod tests {
     #[test]
     fn a_source_without_a_runner_says_so() {
         for source in ["brain", "../x"] {
-            let found = Runner::default().find(source, Ok("/".into()));
+            let found = Runner::default().find(source, Ok("/".into()), Ask::Status);
             assert!(missing(found).0.contains("cannot run"), "{source}");
         }
     }
@@ -1866,6 +1935,7 @@ pub(super) mod tests {
                 simulated: false,
                 supports: desktop_supports(),
                 program: Some(program),
+                tools: None,
             })
             .unwrap(),
             json!({
@@ -1892,22 +1962,52 @@ pub(super) mod tests {
                 }
             })
         );
-        // The editor's own runner, which a person cannot build: the page only offers to try again.
+        // The editor's own runner, which a person cannot build: the page only offers to try again,
+        // with why under Details.
         let missing = Status::Missing {
             why: "This version's runner isn't available.".into(),
+            details: Some("Not available for this version on Windows.".into()),
             issue: None,
             picked: None,
             instead: None,
-            from: Some(Origin::Editor),
+            from: Some(Origin::Release),
             needs: Some(vec![]),
+            get: None,
         };
         assert_eq!(
             serde_json::to_value(missing).unwrap(),
             json!({
                 "state": "missing",
                 "why": "This version's runner isn't available.",
-                "from": "editor",
+                "details": "Not available for this version on Windows.",
+                "from": "release",
                 "needs": []
+            })
+        );
+        // One to download once: what the page shows, and asks for by.
+        let get = Status::Missing {
+            why: "This version's runner is downloaded once, then kept on this computer.".into(),
+            details: None,
+            issue: None,
+            picked: None,
+            instead: None,
+            from: Some(Origin::Release),
+            needs: Some(vec![]),
+            get: Some(Box::new(crate::github::Shown {
+                repository: "sample-org/lite".into(),
+                commit: "0".repeat(40),
+                asset: 8,
+                size: 4_800_000,
+            })),
+        };
+        let said = serde_json::to_value(get).unwrap();
+        assert_eq!(
+            said["get"],
+            json!({
+                "repository": "sample-org/lite",
+                "commit": "0".repeat(40),
+                "asset": 8,
+                "size": 4_800_000
             })
         );
     }
@@ -2038,6 +2138,7 @@ pub(super) mod tests {
             line: desktop_line,
             limits: LIMITS,
             lite: None,
+            lease: None,
         }
     }
 

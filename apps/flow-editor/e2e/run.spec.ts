@@ -110,7 +110,7 @@ test("a stand-in result makes a step fail, and an undeclared result is noted", a
   await page.getByLabel("Outcome for scan").selectOption("failed");
   await page.getByTestId("run").click();
   await expect(status(page)).toHaveText("Finished");
-  await expect(page.getByTestId("ran-scan-1")).toContainText("failed · scripted");
+  await expect(page.getByTestId("ran-scan-1")).toContainText("failed · as set for this run");
   await expect(page.getByTestId("run-mark-rejected")).toBeVisible();
   await expect(page.getByTestId("run-mark-any")).toHaveCount(0);
 });
@@ -259,7 +259,7 @@ test("says so when the checkout has no runner", async ({ page }) => {
     };
     host.runner.status = {
       state: "missing",
-      why: "This Desktop checkout has no flow runner yet. Flows can be edited and checked, but not run.",
+      why: "This Desktop folder has no flow runner yet. Flows can be edited and checked, but not run.",
       issue: "Tam-ma/tamma-desktop#963",
     };
   });

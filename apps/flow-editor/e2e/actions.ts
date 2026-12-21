@@ -1,7 +1,9 @@
+import { readFileSync } from "node:fs";
 import { expect, type Page } from "@playwright/test";
 import { openBuild } from "./brain.ts";
 import { openFlow } from "./flows.ts";
 import type { Scene } from "./scenes.ts";
+import { changeFolder } from "./settings.ts";
 
 /**
  * A made-up workshop's actions in the form of Desktop's catalog, and flows that use them, for the
@@ -328,6 +330,15 @@ const many = () => {
   return [...ACTIONS, ...all.slice(0, 350 - ACTIONS.length)];
 };
 
+/** The rules for flows of format 2, which the folder has as the catalog offers it. */
+const SCHEMA_V2 = readFileSync(
+  new URL(
+    "../../../packages/source-desktop/contract/flow-definition.v2.stub.schema.json",
+    import.meta.url,
+  ),
+  "utf8",
+);
+
 const catalog = (actions: object[]) => ({
   source: "desktop",
   version: "made-up",
@@ -338,12 +349,14 @@ const catalog = (actions: object[]) => ({
   engine: {
     baseline: 1,
     current: 2,
-    features: Object.fromEntries(
-      ["action", "branch", "call", "loop", "wait", "gate", "outcome"].map((k) => [
+    features: Object.fromEntries([
+      ...["action", "branch", "call", "loop", "wait", "gate", "outcome"].map((k) => [
         `kind:${k}`,
         k === "action" ? 1 : 2,
       ]),
-    ),
+      // The fields of a step its flows use.
+      ...["on", "next", "role", "retry"].map((f) => [`field:${f}`, 2]),
+    ]),
   },
   actions,
 });
@@ -412,14 +425,17 @@ export async function workshop(page: Page, actions: object[] = ACTIONS, text?: s
       flows: FLOWS,
       files: [
         ["flow-catalog.v1.json", text ?? JSON.stringify(catalog(actions), null, 2)],
+        ["flow-definition.v2.schema.json", SCHEMA_V2],
         ...FLOW_FILES.map((f) => [`${f.id}/${f.version}.json`, `${JSON.stringify(f, null, 2)}\n`]),
       ] as [string, string][],
       published: ["sample.garden-round/1.0.0.json"],
     },
   );
-  await page.getByTestId("change-product").click();
+  await changeFolder(page, "product");
   await expect(page.getByTestId("flow-sample.kite")).toBeVisible();
-  await page.getByRole("button", { name: "Dismiss" }).click();
+  // The note that the folder was read shows above the work only while nothing more serious does.
+  const away = page.getByRole("button", { name: "Put this message away" });
+  if (await away.count()) await away.click();
 }
 
 export const entry = (page: Page, id: string) => page.getByTestId(`action-step:${id}`);
@@ -490,7 +506,7 @@ export const ACTION_SCENES: Scene[] = (
         await browse(page);
         await entry(page, "sample.paper.fold").click();
         await page.getByText("Details", { exact: true }).click();
-        await page.getByText("As the catalog has it").scrollIntoViewIfNeeded();
+        await page.getByText("As the list of actions has it").scrollIntoViewIfNeeded();
       },
     },
     {
