@@ -55,6 +55,7 @@ const COMMANDS: &[&str] = &[
     "tools_start",
     "tools_read",
     "tools_stop",
+    "tools_epoch",
 ];
 
 fn main() {

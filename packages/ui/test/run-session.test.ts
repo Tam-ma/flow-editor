@@ -576,7 +576,9 @@ describe("a Lite run whose runner's tools are still being got", () => {
     expect(session.getState().starting).toBe(true);
     session.order("abort");
     await started;
-    expect(runner.toolsStopped).toBe(1);
+    // Told once, or again when the start comes back after it.
+    expect(runner.toolsStopped).toBeGreaterThanOrEqual(1);
+    expect(runner.toolsGoing).toBe(false);
     expect(session.getState()).toMatchObject({ starting: false, tools: null });
     expect(runner.requests).toEqual([]);
   });

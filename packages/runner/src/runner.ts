@@ -204,8 +204,13 @@ export interface RunnerHost {
   getRunner?(source: SourceId, get: RunnerGet): Promise<void>;
   /** How many bytes of it have come, while it is being downloaded; null otherwise. */
   readRunner?(source: SourceId): Promise<number | null>;
-  /** Starts getting what an older release of the runner gets before its first run. */
-  getTools?(source: SourceId): Promise<void>;
+  /** How many times getting them was stopped: what a start is made under. */
+  toolsEpoch?(source: SourceId): Promise<number>;
+  /**
+   * Starts getting what an older release of the runner gets before its first run, unless it was
+   * stopped since `since` ({@link toolsEpoch} as the start began): then nothing starts.
+   */
+  getTools?(source: SourceId, since: number): Promise<void>;
   /** How getting them goes, waiting a while for something new. */
   readTools?(source: SourceId): Promise<ToolsProgress>;
   /** Stops getting them: npm and all it started, letting go of what it held. */

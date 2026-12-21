@@ -633,6 +633,8 @@ export function App(props: {
   const showSource = (id: SourceId) => {
     if (id === sourceId || locked.current) return;
     leaveField();
+    // A run of the source left that is still being set up stops here, whatever panel shows.
+    runs.leave(sourceId);
     shown.current.set(sourceId, { listing, contract, headings, openPath });
     const was = shown.current.get(id);
     // Answers about the source left behind are dropped.

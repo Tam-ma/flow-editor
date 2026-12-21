@@ -149,6 +149,10 @@ export class MemoryRunner implements RunnerHost {
   toolsGoing = false;
   /** A start of the tools takes until then, as one still looking for the runner. */
   toolsStartAfter: Promise<void> | null = null;
+  /** A start of the tools is first looked at then, as Tauri queues it while a stop runs at once. */
+  toolsQueued: Promise<void> | null = null;
+  /** The count of stops each start was made under. */
+  readonly toolsSince: number[] = [];
   /** Looking for a runner takes until then. */
   statusAfter: Promise<void> | null = null;
   /** The host's mark of stops: a start that sees one come after it began starts nothing. */
@@ -239,12 +243,19 @@ export class MemoryRunner implements RunnerHost {
     return (lite?.holdGet && list.length === 1 ? list[0] : list.shift()) ?? null;
   }
 
-  async getTools(source: SourceId): Promise<void> {
+  async toolsEpoch(source: SourceId): Promise<number> {
+    if (source !== "lite" || !this.lite) throw new HostError("invalid", "only Lite's");
+    return this.toolsStops;
+  }
+
+  async getTools(source: SourceId, since: number): Promise<void> {
     if (source !== "lite" || !this.lite) throw new HostError("invalid", "only Lite's");
     this.toolsAsked++;
-    const began = this.toolsStops;
+    this.toolsSince.push(since);
+    if (this.toolsQueued) await this.toolsQueued;
     if (this.toolsStartAfter) await this.toolsStartAfter;
-    if (this.toolsStops === began) this.toolsGoing = true;
+    // As the host, under its lock right before npx: not once a stop came since.
+    if (this.toolsStops === since) this.toolsGoing = true;
   }
 
   async stopTools(source: SourceId): Promise<void> {

@@ -1091,13 +1091,18 @@ in `src-tauri/src/runner/lite.rs`, and differs from Desktop's in what it needs:
   asks how it goes or not. Getting them is part of starting the run: Cancel shows all the while,
   and stops it, and nothing starts after; npx is stopped too (`tools_stop`), with all it started,
   and lets go of the lock and its home. Start and stop are one on the host: a stop is counted under
-  the lock, and a start that began before it (still looking for the runner) starts nothing, while
-  the page tells the host to stop again once that start comes back. The page counts each source's
-  setup the same way: a stop, another checkout or another source ends it, and what it asked for
-  (the tools, Try again, the run after them) starts nothing then.
+  the lock, and the page reads that count (`tools_epoch`) and gives it to the start
+  (`tools_start`). A start made under an older count starts nothing, checked again under the lock
+  right before npx, so a start Tauri runs after a stop that came later is no matter. The page tells
+  the host to stop again once a start comes back after a cancel. The page counts each source's
+  setup the same way: a stop, a new start, another checkout or another source ends it, and what it
+  asked for (the tools, Try again, the run after them) starts nothing then. Another source is left
+  where it is chosen, whatever panel shows, and a run of the one left that is still being set up is
+  stopped.
   When they could not be got, the status is looked for again, only while that source is still the
   one shown: if the release the flows name now needs none, the run form is offered, and Try again
-  does what that release needs. Whether a
+  does what that release needs. Try again is a start from its first moment: Cancel shows while the
+  status is looked for, and no other run starts meanwhile. Whether a
   release needs them is read from the release (no `wrangler/` in it), never from its program.
   Such a release still needs the network at the start
   of each run: offline, its npx waits about 70 s for npm's registry before it uses what it has.

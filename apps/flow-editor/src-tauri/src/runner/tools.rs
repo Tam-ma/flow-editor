@@ -404,14 +404,31 @@ fn lite_found(
     found.map_err(|status| status.refusal())
 }
 
-/// Starts getting the tools of the source's runner before its first run.
+/// How many times getting the tools was stopped: what the page starts them under.
+#[tauri::command]
+pub(crate) fn tools_epoch(runner: State<'_, Runner>, source: String) -> Result<u64, HostError> {
+    if source != "lite" {
+        return Err(only_lite());
+    }
+    Ok(runner.tools_epoch())
+}
+
+/// Starts getting the tools of the source's runner before its first run, unless a stop came after
+/// `since` ([`tools_epoch`] as the page began). The page gives it, not this: Tauri may run a
+/// queued start after a stop that came later.
 #[tauri::command]
 pub(crate) async fn tools_start<R: Runtime>(
     app: AppHandle<R>,
     source: String,
+    since: u64,
 ) -> Result<(), HostError> {
-    // Noted before anything else: a stop that comes while the runner is looked for is seen.
-    let since = app.state::<Runner>().tools_epoch();
+    if source != "lite" {
+        return Err(only_lite());
+    }
+    // Stopped already: nothing is looked for. Checked again under the lock, right before npx.
+    if app.state::<Runner>().tools_epoch() != since {
+        return Ok(());
+    }
     super::blocking(app, move |runner, checkouts| {
         runner.get_tools(&lite_found(runner, checkouts, &source)?, since)
     })
