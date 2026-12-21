@@ -71,16 +71,74 @@
 !define FE_SHCNF_IDLIST 0x0000
 !define FE_SHCNF_PATHW 0x0005
 
+Var FE_PrevStartMenuFolder
+Var FE_PrevInstallDir
+Var FE_PrevStartMenuPrefix
+Var FE_StartMenuPrefix
+Var FE_OldShortcutMatches
+
 !macro FE_NOTIFY_UPDATED path
   Push "${path}"
   System::Call 'Shell32::SHChangeNotify(i ${FE_SHCNE_UPDATEITEM}, i ${FE_SHCNF_PATHW}, w s, p 0)'
 !macroend
 
+; Before MUI overwrites the saved Start menu folder in HKCU, read the previous folder (and
+; previous install directory, in case the install folder also changed) so POSTINSTALL can clean
+; up an old shortcut if the person picked a different Start menu folder or turned it off.
+!macro NSIS_HOOK_PREINSTALL
+  StrCpy $FE_PrevStartMenuFolder ""
+  StrCpy $FE_PrevInstallDir ""
+  !if "${STARTMENUFOLDER}" != ""
+    ClearErrors
+    ReadRegStr $FE_PrevStartMenuFolder HKCU "${MUI_STARTMENUPAGE_Application_REGISTRY_KEY}" "${MUI_STARTMENUPAGE_Application_REGISTRY_VALUENAME}"
+    ${If} ${Errors}
+      StrCpy $FE_PrevStartMenuFolder ""
+    ${EndIf}
+    ClearErrors
+    ReadRegStr $FE_PrevInstallDir SHCTX "${UNINSTKEY}" "UninstallString"
+    ${If} ${Errors}
+      StrCpy $FE_PrevInstallDir ""
+    ${ElseIf} $FE_PrevInstallDir != ""
+      StrCpy $FE_PrevInstallDir $FE_PrevInstallDir -1 1
+      ${GetParent} $FE_PrevInstallDir $FE_PrevInstallDir
+    ${EndIf}
+    ClearErrors
+  !endif
+!macroend
+
 !macro NSIS_HOOK_POSTINSTALL
+  !if "${STARTMENUFOLDER}" != ""
+    StrCpy $FE_StartMenuPrefix $AppStartMenuFolder 1
+    ${If} $FE_PrevStartMenuFolder != ""
+      StrCpy $FE_PrevStartMenuPrefix $FE_PrevStartMenuFolder 1
+      ${If} $FE_PrevStartMenuPrefix != ">"
+      ${AndIf} $FE_PrevStartMenuFolder != $AppStartMenuFolder
+        !insertmacro IsShortcutTarget "$SMPROGRAMS\$FE_PrevStartMenuFolder\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
+        Pop $FE_OldShortcutMatches
+        ${If} $FE_OldShortcutMatches <> 1
+        ${AndIf} $FE_PrevInstallDir != ""
+        ${AndIf} $FE_PrevInstallDir != $INSTDIR
+          !insertmacro IsShortcutTarget "$SMPROGRAMS\$FE_PrevStartMenuFolder\${PRODUCTNAME}.lnk" "$FE_PrevInstallDir\${MAINBINARYNAME}.exe"
+          Pop $FE_OldShortcutMatches
+        ${EndIf}
+        ${If} $FE_OldShortcutMatches = 1
+          !insertmacro UnpinShortcut "$SMPROGRAMS\$FE_PrevStartMenuFolder\${PRODUCTNAME}.lnk"
+          Delete "$SMPROGRAMS\$FE_PrevStartMenuFolder\${PRODUCTNAME}.lnk"
+          RMDir "$SMPROGRAMS\$FE_PrevStartMenuFolder"
+        ${EndIf}
+      ${EndIf}
+    ${EndIf}
+    ; If the person ticked "No Start menu shortcut", MUI skipped writing HKCU; drop any stale value.
+    ${If} $FE_StartMenuPrefix == ">"
+      DeleteRegValue HKCU "${MUI_STARTMENUPAGE_Application_REGISTRY_KEY}" "${MUI_STARTMENUPAGE_Application_REGISTRY_VALUENAME}"
+    ${EndIf}
+  !endif
+
   DetailPrint "Refreshing the editor's icon in Windows..."
   !insertmacro FE_NOTIFY_UPDATED "$INSTDIR\${MAINBINARYNAME}.exe"
   !if "${STARTMENUFOLDER}" != ""
     ${If} $AppStartMenuFolder != ""
+    ${AndIf} $FE_StartMenuPrefix != ">"
       !insertmacro FE_NOTIFY_UPDATED "$SMPROGRAMS\$AppStartMenuFolder\${PRODUCTNAME}.lnk"
     ${EndIf}
   !endif

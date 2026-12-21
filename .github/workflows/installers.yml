@@ -248,37 +248,127 @@ jobs:
           }
 
       # A Start menu folder other than Tamma's: MUI keeps the one the person picked, and reads it
-      # back for an update (which skips the page) and for the uninstall. It is stored as the page
-      # stores it, then a silent install, the updater's own passive update, and an uninstall.
-      - name: a Start menu folder of the person's own is kept by an update, and removed with it (Windows)
+      # back for an update (which skips the page) and for the uninstall. An interactive reinstall
+      # that moves the Start menu folder removes the old shortcut (and empty folder) before
+      # keeping the new one, so a later uninstall leaves no broken shortcut behind.
+      - name: a Start menu folder of the person's own is kept by an update, moved on reinstall, and removed on uninstall (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         env:
           FILES: ${{ matrix.files }}
         run: |
           $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type @'
+          using System;
+          using System.Runtime.InteropServices;
+          using System.Text;
+          public static class ReinstallWin {
+            public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+            [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr parent, EnumWindowsProc cb, IntPtr lParam);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr h, StringBuilder sb, int max);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder sb, int max);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr wParam, string lParam);
+            [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr h, int id);
+            [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr h);
+          }
+          '@
           $setup = @(Get-ChildItem $env:FILES)[0].FullName
           $dir = Join-Path $env:LOCALAPPDATA 'Tamma Flow Editor'
           $key = 'HKCU:\Software\Tamma\Tamma Flow Editor'
           $programs = [Environment]::GetFolderPath('Programs')
           $own = Join-Path $programs 'Flow tools'
+          $moved = Join-Path $programs 'Moved tools'
           New-Item -Force $key | Out-Null
           Set-ItemProperty $key -Name 'Start Menu Folder' -Value 'Flow tools'
-          function Check-Shortcut([string] $When) {
-            if (-not (Test-Path (Join-Path $own 'Tamma Flow Editor.lnk'))) { throw "$When, there is no shortcut in $own" }
+          function Check-Shortcut([string] $When, [string] $FolderName) {
+            $folder = Join-Path $programs $FolderName
+            if (-not (Test-Path (Join-Path $folder 'Tamma Flow Editor.lnk'))) { throw "$When, there is no shortcut in $folder" }
             if (Test-Path (Join-Path $programs 'Tamma')) { throw "$When, there is a Tamma folder in the Start menu" }
             $kept = (Get-ItemProperty $key -Name 'Start Menu Folder').'Start Menu Folder'
-            if ($kept -ne 'Flow tools') { throw "$When, the kept folder is '$kept'" }
+            if ($kept -ne $FolderName) { throw "$When, the kept folder is '$kept', expected '$FolderName'" }
+          }
+          function Next-WizardPage([IntPtr] $Window) {
+            [ReinstallWin]::SetForegroundWindow($Window) | Out-Null
+            Start-Sleep -Milliseconds 400
+            [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+            Start-Sleep -Milliseconds 600
+          }
+          function Find-EditWithText([IntPtr] $Parent, [string] $Expected) {
+            $found = [IntPtr]::Zero
+            $cb = [ReinstallWin+EnumWindowsProc]{
+              param($h, $lp)
+              $cls = New-Object System.Text.StringBuilder 64
+              [ReinstallWin]::GetClassName($h, $cls, $cls.Capacity) | Out-Null
+              if ($cls.ToString() -eq 'Edit') {
+                $txt = New-Object System.Text.StringBuilder 256
+                [ReinstallWin]::GetWindowText($h, $txt, $txt.Capacity) | Out-Null
+                if ($txt.ToString() -eq $Expected) {
+                  $script:matchedEdit = $h
+                  return $false
+                }
+              }
+              return $true
+            }
+            $script:matchedEdit = [IntPtr]::Zero
+            [ReinstallWin]::EnumChildWindows($Parent, $cb, [IntPtr]::Zero) | Out-Null
+            return $script:matchedEdit
           }
           $install = Start-Process $setup -ArgumentList '/S' -Wait -PassThru
           if ($install.ExitCode -ne 0) { throw "the installer exited with $($install.ExitCode)" }
-          Check-Shortcut 'after the install'
+          Check-Shortcut 'after the install' 'Flow tools'
           # As the updater runs it (installMode passive): /P /UPDATE.
           $update = Start-Process $setup -ArgumentList '/P', '/UPDATE' -Wait -PassThru
           if ($update.ExitCode -ne 0) { throw "the update exited with $($update.ExitCode)" }
-          Check-Shortcut 'after the update'
+          Check-Shortcut 'after the update' 'Flow tools'
+          # Interactive in-place reinstall that moves the Start menu folder from 'Flow tools' to 'Moved tools'.
+          $reinstall = Start-Process $setup -PassThru
+          try {
+            $w = [IntPtr]::Zero
+            for ($i = 0; $i -lt 240; $i++) {
+              $proc = Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like '*Tamma Flow Editor*Setup*' } | Select-Object -First 1
+              if ($proc) { $w = $proc.MainWindowHandle; break }
+              Start-Sleep -Milliseconds 250
+            }
+            if ($w -eq [IntPtr]::Zero) { throw 'reinstall window never appeared' }
+            # Welcome -> Reinstall ("Install it again" default) -> Directory -> Start menu folder.
+            Next-WizardPage $w
+            Next-WizardPage $w
+            Next-WizardPage $w
+            $edit = [IntPtr]::Zero
+            for ($i = 0; $i -lt 80; $i++) {
+              $edit = Find-EditWithText $w 'Flow tools'
+              if ($edit -ne [IntPtr]::Zero) { break }
+              Start-Sleep -Milliseconds 250
+            }
+            if ($edit -eq [IntPtr]::Zero) { throw "Start menu folder edit box with 'Flow tools' never appeared" }
+            [ReinstallWin]::SendMessage($edit, 0x000C, [IntPtr]::Zero, 'Moved tools') | Out-Null
+            Next-WizardPage $w
+            # Wait for the new shortcut to be written and the Next button (ID 1) to re-enable.
+            $movedLnk = Join-Path $moved 'Tamma Flow Editor.lnk'
+            for ($i = 0; $i -lt 240; $i++) {
+              $nextBtn = [ReinstallWin]::GetDlgItem($w, 1)
+              if ((Test-Path $movedLnk) -and ($nextBtn -ne [IntPtr]::Zero) -and [ReinstallWin]::IsWindowEnabled($nextBtn)) { break }
+              Start-Sleep -Milliseconds 250
+            }
+            if (-not (Test-Path $movedLnk)) { throw "moved Start menu shortcut never appeared at $movedLnk" }
+            # Installed -> Finish -> Close.
+            Next-WizardPage $w
+            Next-WizardPage $w
+            if (-not $reinstall.WaitForExit(30000)) { throw 'reinstall process did not exit after Finish' }
+            if ($reinstall.ExitCode -ne 0) { throw "reinstall exited with $($reinstall.ExitCode)" }
+          } finally {
+            Start-Sleep -Seconds 2
+            Get-Process tamma-flow-editor -ErrorAction SilentlyContinue | Stop-Process -Force
+            Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Wait-Process -Timeout 20 -ErrorAction SilentlyContinue
+            Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          }
+          Check-Shortcut 'after moving the Start menu folder' 'Moved tools'
+          if (Test-Path (Join-Path $own 'Tamma Flow Editor.lnk')) { throw "old Start menu shortcut was left behind in $own" }
+          if (Test-Path $own) { throw "old empty Start menu folder was left behind at $own" }
           Start-Process (Join-Path $dir 'uninstall.exe') -ArgumentList '/S', '/DELETEAPPDATA'
-          $left = @($dir, $own, (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Tamma Flow Editor.lnk'))
+          $left = @($dir, $own, $moved, (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Tamma Flow Editor.lnk'))
           for ($i = 0; $i -lt 60 -and @($left | Where-Object { Test-Path $_ }).Count; $i++) { Start-Sleep -Seconds 1 }
           $still = @($left | Where-Object { Test-Path $_ })
           $kept = Get-ItemProperty $key -Name 'Start Menu Folder' -ErrorAction SilentlyContinue
