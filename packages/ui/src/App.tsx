@@ -387,6 +387,8 @@ export function App(props: {
    * folders; the flows otherwise come from GitHub, in the editor's own copy.
    */
   const ownFolders = !!(settings?.flows || Object.values(settings?.checkouts ?? {}).some(Boolean));
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
   /**
    * While the checkout is being changed: nothing can be edited, opened or saved from before the
    * unsaved changes are counted, and no flow is shown once the host is asked to switch (`to`).
@@ -1892,11 +1894,25 @@ export function App(props: {
   const switchTo = useCallback(
     async (what: CheckoutOf, folder: string, root: string) => {
       // A save under way belongs to this checkout: it ends first, and may leave nothing unsaved.
-      // Another product checkout concerns its own source; the flows checkout, every one.
+      // Another product checkout concerns its own source; the flows checkout — or transitioning
+      // between GitHub-copy mode and developer own-folders mode — concerns every source.
       await Promise.all([...sessions.current.values()].map((s) => s.saving));
       leaveField();
+      const hasDevFolders = (s: Settings | null) =>
+        !!(s?.flows || Object.values(s?.checkouts ?? {}).some(Boolean));
+      const hadOwn = ownFoldersRef.current;
+      const cur = settingsRef.current;
+      const willHaveOwn = (() => {
+        if (folder) return true;
+        if (!cur) return false;
+        const nextFlows = what === "flows" ? undefined : cur.flows;
+        const nextCheckouts = { ...cur.checkouts };
+        if (what !== "flows") delete nextCheckouts[what];
+        return !!(nextFlows || Object.values(nextCheckouts).some(Boolean));
+      })();
+      const affectsAll = what === "flows" || (!!host.github && hadOwn !== willHaveOwn);
       const concerned = [...sessions.current.values()].filter(
-        (s) => what === "flows" || s.source === what,
+        (s) => affectsAll || s.source === what,
       );
       const dirty = concerned.filter((s) => s.store.getState().dirty);
       if (dirty.length) {
@@ -1912,10 +1928,10 @@ export function App(props: {
         if (answer !== "drop") return;
       }
       // A run's program is its source's product checkout's; its flow closes with the flows
-      // checkout, and one about to start may still be read from there. Another source's product
-      // checkout has no part in it.
+      // checkout or a mode transition, and one about to start may still be read from there.
+      // Another source's product checkout within developer mode has no part in it.
       try {
-        await runs.stop(what === "flows" ? undefined : what);
+        await runs.stop(affectsAll ? undefined : what);
       } catch (e) {
         error(`Not switched: the run that is going did not stop: ${failure(e)}`, "folder");
         return;
@@ -1933,11 +1949,13 @@ export function App(props: {
       // Switching to a developer folder cancels any in-flight GitHub clone/fetch/poll and stops
       // any Rust device-code authorization so it never persists credentials silently.
       cancelGitHubWork({ cancelHostSignIn: true });
+      const clearAll = affectsAll || (!!host.github && hadOwn !== hasDevFolders(next));
+      const closing = clearAll ? [...sessions.current.values()] : concerned;
       // Only the closed flows' saves and base-read notes are no longer said.
-      const gone = new Set(concerned.flatMap((s) => [saveAbout(s), baseAbout(s)]));
-      for (const s of concerned) sessions.current.delete(s.path);
+      const gone = new Set(closing.flatMap((s) => [saveAbout(s), baseAbout(s)]));
+      for (const s of closing) sessions.current.delete(s.path);
       publishedTexts.current.clear();
-      if (what === "flows") shown.current.clear();
+      if (clearAll) shown.current.clear();
       else shown.current.delete(what);
       setOpenPath(null);
       setListing(null);

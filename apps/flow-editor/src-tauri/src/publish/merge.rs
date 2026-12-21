@@ -17,7 +17,7 @@ use super::left::{self, fits, is_hash, noted, read, write, Lock, BROKEN};
 use super::review::FileHash;
 use super::shell::{End, Shell, Stop};
 use super::tools::{Finder, Need};
-use super::{hold, invalid, Plan, Pull, Target, FLOWS};
+use super::{hold, invalid, Plan, PublishAuth, Pull, Target, FLOWS};
 use crate::flows::{ErrorKind, HostError};
 use crate::published::is_revision;
 use serde::{Deserialize, Serialize};
@@ -119,6 +119,9 @@ pub struct Merge {
     pub before: Vec<Option<FileHash>>,
     /// How many times main was taken in.
     pub updates: u32,
+    /// Whether this pull request was published from the app's own GitHub copy (not developer folders).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own_copy: bool,
     #[serde(flatten)]
     pub stage: Stage,
 }
@@ -144,6 +147,7 @@ impl Merge {
             files: plan.review.files.clone(),
             before: plan.before.clone(),
             updates: 0,
+            own_copy: plan.own_copy,
             stage: NEW,
         };
         merge.is_whole(pull.number).then_some(merge)
@@ -184,6 +188,7 @@ impl Merge {
             files: vec![],
             before: vec![],
             updates: 0,
+            own_copy: false,
             stage: ends(format!(
                 "{BROKEN}, so it is not merged by itself. The pull request is still open on GitHub, \
                  if nobody has closed it"
@@ -205,6 +210,10 @@ const NEW: Stage = Stage::Waiting {
     checks: vec![],
 };
 
+/// Resolves the authentication for a merge look (`own_copy`: whether the publish came from the
+/// app's own GitHub copy).
+pub type AuthResolver = Arc<dyn Fn(bool) -> Result<PublishAuth, String> + Send + Sync>;
+
 /// How to go on with what is open.
 pub struct Follow {
     pub target: Target,
@@ -213,6 +222,17 @@ pub struct Follow {
     pub network: Duration,
     /// How long to wait between two looks at GitHub.
     pub every: Duration,
+    /// Resolves auth for each look. When `None`, uses `PublishAuth::DefaultGh`.
+    pub auth: Option<AuthResolver>,
+}
+
+impl Follow {
+    fn resolve_auth(&self, own_copy: bool) -> Result<PublishAuth, String> {
+        match &self.auth {
+            Some(f) => f(own_copy),
+            None => Ok(PublishAuth::DefaultGh),
+        }
+    }
 }
 
 /// The notes of the pull requests, a file for each, and nothing else that knows of them.
@@ -392,6 +412,16 @@ impl Merges {
     /// that was merged is not closed, and the record stays: what became of it is said instead.
     /// When it cannot be closed, the record stays too.
     pub fn close_pull(&self, follow: &Follow, pull: u64) -> Result<Option<String>, HostError> {
+        self.close_pull_as(follow, pull, false)
+    }
+
+    /// Same as [`Merges::close_pull`], resolving own-copy auth when `own_copy` is true.
+    pub fn close_pull_as(
+        &self,
+        follow: &Follow,
+        pull: u64,
+        own_copy: bool,
+    ) -> Result<Option<String>, HostError> {
         let records = self.records().ok_or_else(unknown)?;
         let was = {
             let _one = records.lock().map_err(crate::io)?;
@@ -404,16 +434,21 @@ impl Merges {
             text
         };
         let failed = super::progress::failed;
+        let auth = follow.resolve_auth(own_copy).map_err(invalid)?;
         let Follow {
             target,
             finder,
             network,
             ..
         } = follow;
-        let needs = [Need::Git, Need::Gh];
+        let needs: &[Need] = if auth.uses_gh() {
+            &[Need::Git, Need::Gh]
+        } else {
+            &[Need::Git]
+        };
         let stop = Arc::default();
-        let shell = Shell::open(finder, &needs, target.protocol, *network, None, stop);
-        let shell = &shell.map_err(failed)?;
+        let shell = Shell::open(finder, needs, target.protocol, *network, None, stop);
+        let shell = &shell.map_err(failed)?.with_auth(auth);
         let seen = hub::request(shell, pull).map_err(failed)?;
         if let Some(merged) = &seen.merged {
             return Ok(Some(
@@ -568,15 +603,24 @@ impl Look<'_> {
         if let Some(why) = self.merge.folders.iter().find_map(|f| hold(f)) {
             return Ok(stops(why));
         }
+        let auth = match self.follow.resolve_auth(self.merge.own_copy) {
+            Ok(auth) => auth,
+            Err(why) => return Ok(stops(why)),
+        };
         let Follow {
             target,
             finder,
             network,
             ..
         } = self.follow;
-        let needs = [Need::Git, Need::Gh];
+        let needs: &[Need] = if auth.uses_gh() {
+            &[Need::Git, Need::Gh]
+        } else {
+            &[Need::Git]
+        };
         let stop = self.stop.clone();
-        let shell = &Shell::open(finder, &needs, target.protocol, *network, None, stop)?;
+        let shell =
+            &Shell::open(finder, needs, target.protocol, *network, None, stop)?.with_auth(auth);
         let seen = hub::request(shell, self.merge.pull)?;
         if let Some(stage) = self.ended(shell, &seen, None)? {
             return Ok(stage);
@@ -768,6 +812,13 @@ impl Look<'_> {
         }
         if let Some(stage) = self.account(shell)? {
             return Ok(stage);
+        }
+        // Re-verify app sign-in right before telling GitHub to merge so signing out mid-look
+        // never completes a merge.
+        if self.merge.own_copy {
+            if let Err(why) = self.follow.resolve_auth(true) {
+                return Ok(stops(why));
+            }
         }
         self.merge.stage = Stage::Merging;
         self.keep(true)?;
@@ -1004,5 +1055,380 @@ fn passes(seen: &Request, required: &Result<hub::Required, String>) -> Option<St
         )),
         "DIRTY" => Some(ends("it conflicts with main now: publish it again")),
         _ => Some(waits("GitHub is working out whether it can be merged")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::github::secret::{Memory, Token};
+    use crate::github::GitHub;
+    use crate::publish::check::sha256;
+    use crate::publish::review::{Answers, Review};
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::process::Command;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Instant;
+
+    fn git(at: &std::path::Path, args: &[&str]) -> String {
+        let out = Command::new("git")
+            .current_dir(at)
+            .args([
+                "-c",
+                "user.name=Sample",
+                "-c",
+                "user.email=sample@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "init.defaultBranch=main",
+            ])
+            .args(args)
+            .output()
+            .expect("git runs");
+        assert!(
+            out.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    }
+
+    fn make_own_copy_merge(
+        branch: &str,
+        commit: &str,
+        file: &str,
+        content: &str,
+        account: &str,
+    ) -> (Merge, String) {
+        let review = Review {
+            files: vec![FileHash {
+                path: file.into(),
+                sha256: sha256(content.as_bytes()),
+            }],
+            ..Review::default()
+        };
+        let body = format!("Note\n\n{}", Block::new(&review, &Answers::default()).text());
+        let plan = Plan {
+            account: account.into(),
+            author: format!("Sample <42+{account}@users.noreply.github.com>"),
+            branch: branch.into(),
+            commit: commit.into(),
+            body: body.clone(),
+            folders: vec!["lite".into()],
+            files: vec![file.into()],
+            review,
+            before: vec![None],
+            own_copy: true,
+            ..Plan::default()
+        };
+        let pull = Pull {
+            number: 7,
+            url: page(7),
+        };
+        (Merge::new(&plan, &pull).expect("whole merge"), body)
+    }
+
+    #[test]
+    fn device_code_merge_completes_without_gh() {
+        let root = std::env::temp_dir().join(format!(
+            "flow-editor-merge-apptoken-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let bare = root.join("Tam-ma").join("flows.git");
+        let work = root.join("work");
+        let records_dir = root.join("records");
+        fs::create_dir_all(&bare).unwrap();
+        fs::create_dir_all(&work).unwrap();
+        fs::create_dir_all(&records_dir).unwrap();
+
+        git(&bare, &["init", "--bare", "--initial-branch=main"]);
+        git(&work, &["init", "--initial-branch=main"]);
+        git(&work, &["remote", "add", "origin", &bare.to_string_lossy()]);
+        fs::write(work.join("flows.json"), r#"{"layout_version":1}"#).unwrap();
+        git(&work, &["add", "flows.json"]);
+        git(&work, &["commit", "-m", "init"]);
+        git(&work, &["push", "origin", "main"]);
+        let main_sha = git(&work, &["rev-parse", "HEAD"]);
+
+        let branch = "flow/lite-sample-1.0.0";
+        let file = "lite/sample/1.0.0.json";
+        let content = r#"{"pack_id":"sample","version":"1.0.0"}"#;
+        git(&work, &["checkout", "-b", branch]);
+        fs::create_dir_all(work.join("lite/sample")).unwrap();
+        fs::write(work.join(file), content).unwrap();
+        git(&work, &["add", file]);
+        git(&work, &["commit", "-m", "add flow"]);
+        git(&work, &["push", "origin", branch]);
+        let head_sha = git(&work, &["rev-parse", "HEAD"]);
+
+        let (merge, pr_body) = make_own_copy_merge(branch, &head_sha, file, content, "device-user");
+
+        // Local mock GitHub API server requiring Bearer token; merges branch into bare main on PUT.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let stop_server = Arc::new(AtomicBool::new(false));
+        let stop_srv = stop_server.clone();
+        let bare_srv = bare.clone();
+        let head_srv = head_sha.clone();
+        let main_srv = main_sha.clone();
+        let branch_srv = branch.to_owned();
+        let body_srv = pr_body.clone();
+        let server = std::thread::spawn(move || {
+            listener.set_nonblocking(true).unwrap();
+            let mut merged_sha: Option<String> = None;
+            while !stop_srv.load(Ordering::Relaxed) {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    std::thread::sleep(Duration::from_millis(5));
+                    continue;
+                };
+                stream.set_nonblocking(false).unwrap();
+                let mut buf = [0u8; 8192];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                assert!(
+                    req.contains("Authorization: Bearer sample-device-token")
+                        || req.contains("authorization: Bearer sample-device-token"),
+                    "missing bearer header: {req}"
+                );
+                let first = req.lines().next().unwrap_or("");
+                let resp_body = if first.starts_with("GET /user ") {
+                    r#"{"login":"device-user","id":42}"#.to_owned()
+                } else if first.starts_with("GET /repos/Tam-ma/flows/rules/branches/main") {
+                    serde_json::json!([{
+                        "type": "required_status_checks",
+                        "ruleset_id": 1,
+                        "parameters": {
+                            "strict_required_status_checks_policy": true,
+                            "required_status_checks": [{ "context": "ok", "integration_id": 15368 }]
+                        }
+                    }])
+                    .to_string()
+                } else if first.starts_with("GET /repos/Tam-ma/flows/rulesets/1 ") {
+                    r#"{"enforcement":"active","current_user_can_bypass":"never"}"#.to_owned()
+                } else if first.starts_with("PUT /repos/Tam-ma/flows/pulls/7/merge ") {
+                    // Advance bare main to the feature commit so `Look::ended` verifies real git.
+                    let out = Command::new("git")
+                        .current_dir(&bare_srv)
+                        .args(["update-ref", "refs/heads/main", &head_srv])
+                        .output()
+                        .unwrap();
+                    assert!(out.status.success());
+                    merged_sha = Some(head_srv.clone());
+                    serde_json::json!({ "merged": true, "sha": head_srv }).to_string()
+                } else if first.starts_with("POST /graphql ") {
+                    let (state, main_now, merge_commit) = match &merged_sha {
+                        Some(m) => ("MERGED", m.as_str(), serde_json::json!({ "oid": m })),
+                        None => ("OPEN", main_srv.as_str(), serde_json::Value::Null),
+                    };
+                    serde_json::json!({
+                        "data": {
+                            "repository": {
+                                "main": { "target": { "oid": main_now } },
+                                "pullRequest": {
+                                    "state": state,
+                                    "isDraft": false,
+                                    "baseRefName": "main",
+                                    "headRefOid": head_srv,
+                                    "mergeStateStatus": "CLEAN",
+                                    "reviewDecision": null,
+                                    "author": { "login": "device-user" },
+                                    "headRefName": branch_srv,
+                                    "headRepository": { "nameWithOwner": "Tam-ma/flows" },
+                                    "isCrossRepository": false,
+                                    "body": body_srv,
+                                    "mergeCommit": merge_commit,
+                                    "reviewThreads": { "pageInfo": { "hasNextPage": false }, "nodes": [] },
+                                    "commits": {
+                                        "nodes": [{
+                                            "commit": {
+                                                "oid": head_srv,
+                                                "statusCheckRollup": {
+                                                    "contexts": {
+                                                        "pageInfo": { "hasNextPage": false },
+                                                        "nodes": [{
+                                                            "__typename": "CheckRun",
+                                                            "name": "ok",
+                                                            "status": "COMPLETED",
+                                                            "conclusion": "SUCCESS",
+                                                            "detailsUrl": "https://github.com/Tam-ma/flows/actions/runs/1",
+                                                            "checkSuite": { "app": { "databaseId": 15368 } }
+                                                        }]
+                                                    }
+                                                }
+                                            }
+                                        }]
+                                    }
+                                }
+                            }
+                        }
+                    })
+                    .to_string()
+                } else {
+                    "{}".to_owned()
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    resp_body.len(),
+                    resp_body
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+
+        // Finder with ONLY `git` (NO `gh` binary at all!).
+        let git_path = Finder::system()
+            .find(&[Need::Git], &|_, _| Some("git version 2.40.0".into()))
+            .unwrap()
+            .get(Need::Git)
+            .clone();
+        let mut finder = Finder::default();
+        finder.given.insert(Need::Git, git_path);
+
+        let api_base = format!("http://{addr}");
+        let merges = Arc::new(Merges::default());
+        merges.keep_in(records_dir);
+        merges.add(&merge).unwrap();
+        merges.follow(Follow {
+            target: Target::at(&root.to_string_lossy()),
+            finder,
+            network: Duration::from_secs(10),
+            every: Duration::from_millis(20),
+            auth: Some(Arc::new(move |own_copy| {
+                assert!(own_copy, "expected own_copy=true");
+                Ok(PublishAuth::AppToken {
+                    login: "device-user".into(),
+                    token: Arc::new(|| Ok(Token::new("sample-device-token".into()).unwrap())),
+                    api_base: api_base.clone(),
+                })
+            })),
+        });
+
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let final_stage = loop {
+            let all = merges.all();
+            if let Some(m) = all.first() {
+                if matches!(m.stage, Stage::Merged { .. } | Stage::Stopped { .. }) {
+                    break m.stage.clone();
+                }
+            }
+            assert!(Instant::now() < deadline, "timed out: {:?}", merges.all());
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        merges.close();
+        merges.end(Duration::from_secs(5));
+        stop_server.store(true, Ordering::Relaxed);
+        server.join().unwrap();
+
+        assert_eq!(
+            final_stage,
+            Stage::Merged {
+                merged: head_sha.clone()
+            }
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn signed_out_own_copy_merge_stops_even_when_gh_is_signed_in() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!(
+            "flow-editor-merge-signedout-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let config = root.join("config");
+        let records_dir = root.join("records");
+        fs::create_dir_all(&config).unwrap();
+        fs::create_dir_all(&records_dir).unwrap();
+
+        // A real fake `gh` that is signed in as `sample-owner` and logs any invocation.
+        let gh_log = root.join("gh.log");
+        let gh_bin = root.join("gh");
+        fs::write(
+            &gh_bin,
+            format!(
+                "#!/bin/sh\necho \"$*\" >> '{}'\necho '{{\"login\":\"sample-owner\",\"id\":1}}'\n",
+                gh_log.display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&gh_bin, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let mut finder = Finder::default();
+        finder.given.insert(
+            Need::Gh,
+            crate::publish::tools::Tool {
+                program: gh_bin,
+                first: vec![],
+            },
+        );
+        let git_path = Finder::system()
+            .find(&[Need::Git], &|_, _| Some("git version 2.40.0".into()))
+            .unwrap()
+            .get(Need::Git)
+            .clone();
+        finder.given.insert(Need::Git, git_path);
+
+        // App is signed out (even though `gh` CLI stays signed in!).
+        let github = Arc::new(GitHub::new(Box::<Memory>::default(), finder.clone()));
+        github.sign_out(&config).unwrap();
+
+        let (merge, _) = make_own_copy_merge(
+            "flow/lite-sample-1.0.0",
+            "0123456789abcdef0123456789abcdef01234567",
+            "lite/sample/1.0.0.json",
+            "{}",
+            "sample-owner",
+        );
+
+        let merges = Arc::new(Merges::default());
+        merges.keep_in(records_dir);
+        merges.add(&merge).unwrap();
+        let gh_auth = github.clone();
+        let cfg_auth = config.clone();
+        merges.follow(Follow {
+            target: Target::at(&root.to_string_lossy()),
+            finder,
+            network: Duration::from_secs(10),
+            every: Duration::from_millis(20),
+            auth: Some(Arc::new(move |own_copy| {
+                if !own_copy {
+                    Ok(PublishAuth::DefaultGh)
+                } else {
+                    gh_auth.publish_auth(&cfg_auth)
+                }
+            })),
+        });
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let stage = loop {
+            let all = merges.all();
+            if let Some(m) = all.first() {
+                if matches!(m.stage, Stage::Stopped { .. }) {
+                    break m.stage.clone();
+                }
+            }
+            assert!(Instant::now() < deadline, "timed out: {:?}", merges.all());
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        merges.close();
+        merges.end(Duration::from_secs(5));
+
+        match stage {
+            Stage::Stopped { why, again } => {
+                assert!(again, "should allow resuming once signed in again");
+                assert!(why.to_lowercase().contains("sign in"), "{why}");
+            }
+            other => panic!("expected Stopped, got {other:?}"),
+        }
+        assert!(
+            !gh_log.exists(),
+            "gh must NEVER be called when the app is signed out"
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 }

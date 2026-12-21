@@ -279,6 +279,7 @@ impl Job {
                 moved: tries > 0,
                 pushed: false,
                 broken: None,
+                own_copy: setup.auth.is_own_copy(),
                 folder: shell.files.dir.clone(),
             };
             // What was checked is what main has now, or it is checked again; and who said yes is

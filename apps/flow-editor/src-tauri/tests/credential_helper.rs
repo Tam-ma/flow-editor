@@ -97,9 +97,9 @@ fn it_stores_and_erases_nothing() {
 
 /// The program, copied to a folder whose name has a space and a quote in it, as a person's
 /// account folder may.
-fn program_in_an_awkward_place() -> PathBuf {
+fn program_in_an_awkward_place(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir()
-        .join(format!("flow-editor-helper-{}", std::process::id()))
+        .join(format!("flow-editor-helper-{}-{tag}", std::process::id()))
         .join("flow editor's bin");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -157,7 +157,7 @@ fn git_fill(program: &std::path::Path, url: &str) -> (String, String, bool) {
 
 #[test]
 fn real_git_with_the_copys_settings_gets_the_token_for_the_flows_repository_alone() {
-    let program = program_in_an_awkward_place();
+    let program = program_in_an_awkward_place("flows");
     let flows = github::url();
 
     let (out, err, ok) = git_fill(&program, &flows);
@@ -174,5 +174,94 @@ fn real_git_with_the_copys_settings_gets_the_token_for_the_flows_repository_alon
         assert!(!ok, "{url}: git was handed a sign-in: {out}");
         assert!(!out.contains(TOKEN) && !err.contains(TOKEN), "{url}");
     }
+    let _ = std::fs::remove_dir_all(program.parent().unwrap().parent().unwrap());
+}
+
+#[test]
+fn real_git_with_scoped_product_repo_helper_answers_only_for_that_repo() {
+    let program = program_in_an_awkward_place("product");
+    let product = "https://github.com/Tam-ma/tamma-lite.git";
+    let helper_cmd = copy::app_helper_for(&program, product).unwrap();
+    let settings = copy::credential_config(product, Some(&helper_cmd));
+    let none = program.with_file_name("no-settings-product");
+    std::fs::write(&none, "").unwrap();
+
+    let fill_for = |url: &str| {
+        let mut git = Command::new("git");
+        git.env_clear()
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", &none)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GCM_INTERACTIVE", "never")
+            .env("LC_ALL", "C")
+            .env(copy::TEST_TOKEN, TOKEN)
+            .env("GIT_CONFIG_COUNT", settings.len().to_string());
+        for name in ["PATH", "SystemRoot", "TEMP", "TMP", "HOME", "USERPROFILE"] {
+            if let Some(v) = std::env::var_os(name) {
+                git.env(name, v);
+            }
+        }
+        for (n, (key, value)) in settings.iter().enumerate() {
+            git.env(format!("GIT_CONFIG_KEY_{n}"), key)
+                .env(format!("GIT_CONFIG_VALUE_{n}"), value);
+        }
+        let mut child = git
+            .args(["credential", "fill"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("git starts");
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(format!("url={url}\n\n").as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        (
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+            out.status.success(),
+        )
+    };
+
+    let (out, err, ok) = fill_for(product);
+    assert!(ok, "{err}");
+    assert!(out.contains(&format!("password={TOKEN}\n")), "{out}");
+    assert!(out.contains("username=x-access-token\n"), "{out}");
+    assert!(!err.contains(TOKEN), "{err}");
+
+    for other in [
+        github::url(),
+        "https://github.com/Tam-ma/other.git".to_owned(),
+        "https://github.com.example.invalid/Tam-ma/tamma-lite.git".to_owned(),
+        "http://github.com/Tam-ma/tamma-lite.git".to_owned(),
+    ] {
+        let (out, err, ok) = fill_for(&other);
+        assert!(!ok, "{other}: git was handed a sign-in: {out}");
+        assert!(!out.contains(TOKEN) && !err.contains(TOKEN), "{other}");
+    }
+
+    // Direct helper invocation with wildcard/invalid --repo must output nothing.
+    for bad in ["Tam-ma/*", "Tam-ma/..", "a/b/c", "https://example.invalid/a/b"] {
+        let mut child = Command::new(&program)
+            .args(["--flow-editor-git-credential", "--repo", bad, "get"])
+            .env(copy::TEST_TOKEN, TOKEN)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("starts");
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(asked("https", "github.com", "Tam-ma/tamma-lite.git").as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "", "{bad}");
+    }
+
     let _ = std::fs::remove_dir_all(program.parent().unwrap().parent().unwrap());
 }

@@ -181,6 +181,11 @@ impl PublishAuth {
     pub fn uses_gh(&self) -> bool {
         !matches!(self, PublishAuth::AppToken { .. })
     }
+
+    /// Whether this publish belongs to the app's own GitHub copy (not developer folders).
+    pub fn is_own_copy(&self) -> bool {
+        !matches!(self, PublishAuth::DefaultGh)
+    }
 }
 
 /// Where everything is.
@@ -246,6 +251,9 @@ pub struct Plan {
     pub pushed: bool,
     /// Why nothing more is known of it than its commit: its note cannot be used.
     pub broken: Option<String>,
+    /// Whether this publish started from the app's own GitHub copy (not developer folders).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own_copy: bool,
     #[serde(skip)]
     pub folder: PathBuf,
 }
@@ -474,6 +482,16 @@ impl Publisher {
     /// what became of one that was merged.
     pub fn close_merge(&self, follow: &Follow, pull: u64) -> Result<Option<String>, HostError> {
         self.merges.close_pull(follow, pull)
+    }
+
+    /// Same as [`Publisher::close_merge`], specifying whether the app is in own-copy mode.
+    pub fn close_merge_as(
+        &self,
+        follow: &Follow,
+        pull: u64,
+        own_copy: bool,
+    ) -> Result<Option<String>, HostError> {
+        self.merges.close_pull_as(follow, pull, own_copy)
     }
 
     /// Starts to publish. Its number is what the rest is asked with.

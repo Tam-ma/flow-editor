@@ -31,6 +31,10 @@ const desktopCatalog = readFileSync(
   join(here, "../../source-desktop/contract/action-catalog.stub.json"),
   "utf8",
 );
+const litePack = readFileSync(
+  join(here, "../../source-lite/fixtures/packs/sample-pack/pack.json"),
+  "utf8",
+);
 
 const COPY_ROOT = "/app-data/flows";
 const DEV_FLOWS = "/dev/flows";
@@ -738,5 +742,44 @@ describe("Codex P1 regressions", () => {
     checkToolsGate.resolve(behindStatus.fetched);
     await new Promise((r) => setTimeout(r, 30));
     expect(screen.getByTestId("copy-words").textContent).toBe("Up to date");
+  });
+
+  it("round-2 #1: entering developer mode warns on unsaved GitHub Lite draft and clears cached Lite session", async () => {
+    const host = makeGitHubHost("up-to-date", {
+      [`${COPY_ROOT}/lite/sample-pack/1.0.0.json`]: litePack,
+    });
+    host.pickFolder = vi.fn(async () => DEV_DESKTOP);
+
+    render(<App host={host} initialTab="json" />);
+    await screen.findByTestId("flow-sample.review");
+
+    // Switch to Lite and open the unpublished GitHub draft, then make an unsaved edit.
+    fireEvent.click(screen.getByTestId("source-lite"));
+    await screen.findByTestId("flow-sample-pack");
+    fireEvent.click(await screen.findByTestId("part-paper-plane"));
+    await waitFor(() => expect(screen.getByTestId("flow-id").textContent).toContain("paper-plane"));
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Edited Lite Draft" } });
+    expect(screen.getByTestId("save").hasAttribute("disabled")).toBe(false);
+
+    // Switch to Desktop and pick a Desktop developer folder (leaving GitHub-copy mode for all sources).
+    fireEvent.click(screen.getByTestId("source-desktop"));
+    await screen.findByTestId("flow-sample.review");
+    fireEvent.click(screen.getByTestId("settings"));
+    const devSummary = await screen.findByText(/for developers/i);
+    fireEvent.click(devSummary);
+    fireEvent.click(await screen.findByTestId("change-product"));
+
+    // Must warn about the unsaved GitHub Lite draft before dropping it!
+    const dialog = await screen.findByRole("dialog", { name: "Drop unsaved changes?" });
+    expect(dialog.textContent).toContain("sample-pack");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Drop them" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId("copy-status")).toBeNull());
+
+    // Returning to Lite must NOT restore the stale GitHub Lite session or listing!
+    fireEvent.click(screen.getByTestId("source-lite"));
+    await waitFor(() => expect(screen.queryByTestId("flow-sample-pack")).toBeNull());
+    expect(screen.queryByTestId("flow-id")).toBeNull();
   });
 });

@@ -307,6 +307,16 @@ fn github_check_tools<R: Runtime>(
     github.check_tools(&config, &data).map_err(io)
 }
 
+/// The flows folder used to resolve fetched runners: a developer flows folder if one was chosen,
+/// or the app's own GitHub copy ONLY when no developer folder is configured at all.
+fn flows_for_tooling(checkouts: &Checkouts, data: &Path) -> Option<PathBuf> {
+    if checkouts.has_developer_folders() {
+        checkouts.flows()
+    } else {
+        github::flows_of(data, None)
+    }
+}
+
 /// Downloads `source`'s runner, when a run needs it: the one the page showed (`shown`).
 #[tauri::command(async)]
 fn github_get_runner<R: Runtime>(
@@ -318,7 +328,7 @@ fn github_get_runner<R: Runtime>(
 ) -> Result<Vec<github::tools::Fetched>, HostError> {
     let (config, data) = github_dirs(&app, &github)?;
     // The flows the editor works from, as for the status and the launch.
-    let flows = github::flows_of(&data, checkouts.flows().as_deref());
+    let flows = flows_for_tooling(&checkouts, &data);
     github
         .get_runner(&config, &data, flows.as_deref(), &source, &shown)
         .map_err(io)
@@ -721,7 +731,7 @@ pub fn run() {
         app.state::<runner::Runner>().watch(dir.join("runs"));
         let publisher = app.state::<publish::Publisher>();
         publisher.watch(dir);
-        publisher.follow(publish::commands::follow());
+        publisher.follow(publish::commands::follow(app.handle().clone()));
     }
     // The Node Lite's runner runs on, where an installer put it in the resources. A build for
     // development has none there, and uses the computer's.
@@ -730,15 +740,16 @@ pub fn run() {
         app.state::<runner::Runner>().node_at(node);
     }
     // Lite's runner is the release the flows the editor works from name, as GitHub's tooling
-    // keeps it: a flows checkout chosen, else the app's own copy.
+    // keeps it: a developer flows checkout if chosen, or the app's own copy ONLY when no developer
+    // folder is configured.
     let handle = app.handle().clone();
     app.state::<runner::Runner>()
         .releases_from(Arc::new(move |source: &str, ask: github::Ask| {
             let github = handle.state::<Arc<github::GitHub>>();
-            let chosen = handle.state::<Checkouts>().flows();
+            let checkouts = handle.state::<Checkouts>();
             match github_dirs(&handle, &github) {
                 Ok((config, data)) => {
-                    let flows = github::flows_of(&data, chosen.as_deref());
+                    let flows = flows_for_tooling(&checkouts, &data);
                     github.launch(&config, &data, flows.as_deref(), source, ask)
                 }
                 Err(e) => github::Launch::Failed {
@@ -1122,6 +1133,54 @@ mod ipc_tests {
                 .kind,
             ErrorKind::NotACheckout
         );
+
+        // Case 3: Lite-only developer folder + populated GitHub copy -> MUST NOT fall back to the
+        // GitHub copy's flows.json or fetched runner.
+        let data = dir.join("app-data");
+        let gh_copy = github::copy_dir(&data);
+        std::fs::create_dir_all(&gh_copy).unwrap();
+        std::fs::write(
+            gh_copy.join("flows.json"),
+            json!({
+                "layout_version": 1,
+                "sources": {
+                    "lite": {
+                        "path": "lite",
+                        "tooling": {
+                            "repository": "Tam-ma/tamma-lite",
+                            "released": "0123456789abcdef0123456789abcdef01234567"
+                        }
+                    }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let dev_lite = dir.join("dev-lite");
+        std::fs::create_dir_all(dev_lite.join("crates/tamma-brain-core/packs")).unwrap();
+        let lite_only = Checkouts::default();
+        lite_only.0.lock().unwrap().products.insert(
+            "lite".into(),
+            flows::open_checkout("lite", &dev_lite).unwrap(),
+        );
+        assert!(lite_only.has_developer_folders());
+        assert_eq!(flows_for_tooling(&lite_only, &data), None);
+        let gh = github::GitHub::for_tests();
+        let config = dir.join("config");
+        assert!(matches!(
+            gh.launch(
+                &config,
+                &data,
+                flows_for_tooling(&lite_only, &data).as_deref(),
+                "lite",
+                github::Ask::Named
+            ),
+            github::Launch::NoFlows
+        ));
+        // With no developer folders, the GitHub copy IS used for runner resolution.
+        assert_eq!(flows_for_tooling(&checkouts, &data), Some(gh_copy));
+        // With a developer flows folder, that flows folder IS used.
+        assert_eq!(flows_for_tooling(&flows_only, &data), Some(dev));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

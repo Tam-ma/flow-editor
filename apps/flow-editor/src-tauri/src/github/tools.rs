@@ -342,19 +342,6 @@ impl Api for TokenApi {
 /// says.
 pub struct GhApi(pub PathBuf);
 
-/// What of the editor's environment `gh` does not get: what would send it to another host, or
-/// have it write what it sends and gets.
-const GH_UNSET: [&str; 8] = [
-    "GH_HOST",
-    "GH_REPO",
-    "GH_DEBUG",
-    "DEBUG",
-    "GH_PAGER",
-    "GH_FORCE_TTY",
-    "GH_ENTERPRISE_TOKEN",
-    "GITHUB_ENTERPRISE_TOKEN",
-];
-
 /// The HTTP status `gh` names, as in `gh: Not Found (HTTP 404)`.
 fn http_status(said: &str) -> Option<u16> {
     let (_, after) = said.rsplit_once("(HTTP ")?;
@@ -415,15 +402,19 @@ impl Api for GhApi {
                 &format!("Accept: {accept}"),
                 path,
             ])
+            .env_clear()
+            .envs(
+                crate::runner::process::ENVIRONMENT
+                    .iter()
+                    .chain(crate::publish::tools::ENVIRONMENT)
+                    .filter_map(|name| Some((name, std::env::var_os(name)?))),
+            )
             .env("GH_PROMPT_DISABLED", "1")
             .env("GH_NO_UPDATE_NOTIFIER", "1")
             .env("NO_COLOR", "1")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        for name in GH_UNSET {
-            command.env_remove(name);
-        }
         // The head of its own tree, waited for as a tree: when it ends, or when its time is up,
         // what it left running is stopped with it.
         let (mut child, tree) = tree::spawn(&mut command)

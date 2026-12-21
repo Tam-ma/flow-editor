@@ -440,6 +440,37 @@ pub fn app_helper(program: &Path) -> String {
     format!("!'{}' {HELPER_ARG}", quoted(program))
 }
 
+/// Whether `repo` is a strict `owner/name` GitHub repository slug (no wildcards, paths, or shell
+/// metacharacters).
+pub fn valid_github_repo(repo: &str) -> bool {
+    let ok = |part: Option<&str>| {
+        part.is_some_and(|p| {
+            !p.is_empty()
+                && p.len() <= 100
+                && p != "."
+                && p != ".."
+                && p.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+        })
+    };
+    let mut parts = repo.split('/');
+    ok(parts.next()) && ok(parts.next()) && parts.next().is_none()
+}
+
+/// Extracts `owner/name` from an exact `https://github.com/<owner>/<name>.git` URL.
+fn github_https_repo(url: &str) -> Option<&str> {
+    let rest = url.strip_prefix("https://github.com/")?;
+    let repo = rest.strip_suffix(".git")?;
+    valid_github_repo(repo).then_some(repo)
+}
+
+/// The app credential helper scoped strictly to the exact GitHub HTTPS repository in `url`.
+/// Returns `None` for any non-GitHub, non-HTTPS, wildcard, or malformed URL.
+pub fn app_helper_for(program: &Path, url: &str) -> Option<String> {
+    let repo = github_https_repo(url)?;
+    Some(format!("!'{}' {HELPER_ARG} --repo {repo}", quoted(program)))
+}
+
 /// The settings every git run is given about sign-ins: no helper from anywhere else, the path
 /// is part of what is asked, and `helper`, if any, for `url` alone.
 pub fn credential_config(url: &str, helper: Option<&str>) -> Vec<(String, String)> {
@@ -488,6 +519,27 @@ fn helper_token() -> Option<String> {
 
 /// See [`helper_token`]: read in debug builds alone.
 pub const TEST_TOKEN: &str = "FLOW_EDITOR_HELPER_TEST_TOKEN";
+
+/// Resolves the exact target URL and operation from helper CLI arguments after [`HELPER_ARG`].
+/// Accepts either `[op]` (default flows URL) or `["--repo", "<owner>/<name>", op]` (pinned to
+/// `https://github.com/<owner>/<name>.git`). Returns `None` for any invalid arguments.
+pub fn parse_helper_args<'a>(args: &'a [&str], default_url: &str) -> Option<(&'a str, String)> {
+    match args {
+        [op] => Some((*op, default_url.to_owned())),
+        ["--repo", repo, op] if valid_github_repo(repo) => {
+            Some((*op, format!("https://github.com/{repo}.git")))
+        }
+        _ => None,
+    }
+}
+
+/// Runs as git's credential helper using parsed CLI arguments after [`HELPER_ARG`].
+pub fn run_helper_args(args: &[&str], default_url: &str) -> i32 {
+    let Some((op, target_url)) = parse_helper_args(args, default_url) else {
+        return 0;
+    };
+    run_helper(Some(op), &target_url)
+}
 
 /// Runs as git's credential helper: answers `get` from the keychain, and nothing else. What it is
 /// asked is on stdin; it writes the token only to git, on stdout.
@@ -885,6 +937,49 @@ mod tests {
         }
         assert_eq!(
             helper_answer(&ask("path=sample-org/flows.git"), url, None),
+            None
+        );
+    }
+
+    #[test]
+    fn app_helper_for_scopes_strictly_to_exact_github_https_repo() {
+        let bin = Path::new("/tmp/tamma-flow-editor");
+        let h = app_helper_for(bin, "https://github.com/Tam-ma/tamma-lite.git").unwrap();
+        assert_eq!(
+            h,
+            "!'/tmp/tamma-flow-editor' --flow-editor-git-credential --repo Tam-ma/tamma-lite"
+        );
+        for bad in [
+            "https://github.com/Tam-ma/*.git",
+            "https://github.com/Tam-ma/..git",
+            "https://github.com/Tam-ma/..",
+            "https://github.com/Tam-ma/a/b.git",
+            "https://example.invalid/Tam-ma/tamma-lite.git",
+            "http://github.com/Tam-ma/tamma-lite.git",
+            "https://github.com/Tam-ma/tamma-lite",
+            "file:///tmp/Tam-ma/tamma-lite.git",
+        ] {
+            assert_eq!(app_helper_for(bin, bad), None, "{bad}");
+        }
+        assert_eq!(
+            parse_helper_args(
+                &["--repo", "Tam-ma/tamma-lite", "get"],
+                "https://github.com/Tam-ma/flows.git"
+            ),
+            Some(("get", "https://github.com/Tam-ma/tamma-lite.git".into()))
+        );
+        assert_eq!(
+            parse_helper_args(
+                &["--repo", "Tam-ma/*", "get"],
+                "https://github.com/Tam-ma/flows.git"
+            ),
+            None
+        );
+        assert_eq!(
+            parse_helper_args(
+                &["--repo", "../evil", "get"],
+                "https://github.com/Tam-ma/flows.git"
+            ),
             None
         );
     }

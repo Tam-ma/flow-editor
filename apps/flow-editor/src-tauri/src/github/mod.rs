@@ -134,6 +134,14 @@ struct Known {
     tidied: bool,
 }
 
+/// Coordinates active clone/fetch cancellation with auth/session transitions so a sign-out while
+/// `verify_gh` is awaiting the network never starts a clone or clobbers signed-out state.
+#[derive(Default)]
+struct OpState {
+    epoch: u64,
+    active: Option<Arc<Stop>>,
+}
+
 /// The sign-in and the copy, for the commands. Tests give it a keychain and a `gh` of their own.
 pub struct GitHub {
     keychain: Arc<dyn Keychain>,
@@ -146,8 +154,8 @@ pub struct GitHub {
     /// each move it on; a sign-in that is no longer the current one saves nothing. Held while a
     /// sign-in is saved, so that none of those can come in between.
     attempt: Mutex<u64>,
-    /// Active clone or fetch that sign-out can abort immediately.
-    active_op: Mutex<Option<Arc<Stop>>>,
+    /// Auth/session epoch and active clone/fetch stop handle (lock order: attempt -> op_state -> known).
+    op_state: Mutex<OpState>,
     /// The settings and app-data folders, when they are not the app's: the tests'.
     dirs: Option<(PathBuf, PathBuf)>,
     /// GitHub as the tests make it, in place of the signed-in account's.
@@ -166,13 +174,21 @@ impl Default for GitHub {
 const ASK_MOST: u64 = 64 * 1024;
 
 /// Runs a program with fixed arguments and no shell, for at most `at_most`; what it wrote, when it
-/// ended well. What it writes is read while it runs, and it is stopped once it wrote more than
-/// [`ASK_MOST`].
+/// ended well. Uses the exact same allowlisted environment as `runner::process` and `publish::shell`
+/// (stripping `GH_TOKEN`/`GITHUB_TOKEN` etc.) so `gh` identity verification and git's
+/// `gh auth git-credential` always see the exact same `gh` account.
 fn ask(program: &Path, args: &[&str], at_most: Duration) -> Option<String> {
     use std::io::Read;
     use std::sync::mpsc;
     let mut child = Command::new(program)
         .args(args)
+        .env_clear()
+        .envs(
+            crate::runner::process::ENVIRONMENT
+                .iter()
+                .chain(crate::publish::tools::ENVIRONMENT)
+                .filter_map(|name| Some((name, std::env::var_os(name)?))),
+        )
         .env("GH_PROMPT_DISABLED", "1")
         .env("GH_NO_UPDATE_NOTIFIER", "1")
         .env("NO_COLOR", "1")
@@ -232,7 +248,7 @@ impl GitHub {
             finder,
             gh: Mutex::default(),
             attempt: Mutex::new(0),
-            active_op: Mutex::default(),
+            op_state: Mutex::default(),
             dirs: None,
             api: None,
             getting: Mutex::default(),
@@ -319,8 +335,27 @@ impl GitHub {
     /// Verifies that `gh` is still signed in as the approved `expected` login before any git or
     /// GitHub call runs. Never silently uses another account.
     fn verify_gh(&self, expected: &str, online: bool) -> Result<(), String> {
+        self.verify_gh_at(expected, online, None)
+    }
+
+    fn verify_gh_at(
+        &self,
+        expected: &str,
+        online: bool,
+        epoch: Option<u64>,
+    ) -> Result<(), String> {
         let Some(gh) = self.gh() else {
             return Err("the GitHub command-line tool is not on this computer any more".into());
+        };
+        let note_mismatch = |actual: Option<String>, why: &str| {
+            let op = self.op_state.lock().unwrap();
+            if epoch.is_some_and(|e| op.epoch != e) {
+                return;
+            }
+            let mut known = self.known.lock().unwrap();
+            known.gh_offer = actual.map(Some);
+            known.gh_verified_config = None;
+            known.problem = Some(why.to_owned());
         };
         if online {
             if let Some(actual) = ask(&gh, &["api", "user", "--jq", ".login"], GH_AT_MOST)
@@ -330,10 +365,7 @@ impl GitHub {
                     let why = format!(
                         "the GitHub command-line tool is signed in as {actual} now, not {expected}: approve {actual} or switch gh back to {expected}"
                     );
-                    let mut known = self.known.lock().unwrap();
-                    known.gh_offer = Some(Some(actual));
-                    known.gh_verified_config = None;
-                    known.problem = Some(why.clone());
+                    note_mismatch(Some(actual), &why);
                     return Err(why);
                 }
                 return Ok(());
@@ -350,20 +382,14 @@ impl GitHub {
                 let why = format!(
                     "the GitHub command-line tool is signed in as {actual} now, not {expected}: approve {actual} or switch gh back to {expected}"
                 );
-                let mut known = self.known.lock().unwrap();
-                known.gh_offer = Some(Some(actual.clone()));
-                known.gh_verified_config = None;
-                known.problem = Some(why.clone());
+                note_mismatch(Some(actual.clone()), &why);
                 Err(why)
             }
             None => {
                 let why = format!(
                     "the GitHub command-line tool is no longer signed in as {expected}: sign in again"
                 );
-                let mut known = self.known.lock().unwrap();
-                known.gh_offer = None;
-                known.gh_verified_config = None;
-                known.problem = Some(why.clone());
+                note_mismatch(None, &why);
                 Err(why)
             }
             _ => Ok(()),
@@ -580,9 +606,13 @@ impl GitHub {
         if let Err(e) = settings::save_sign_in(config, Some((SignedIn::Gh, &login))) {
             return Err(self.put_back(old.as_ref(), e.to_string()));
         }
-        let mut known = self.known.lock().unwrap();
-        known.gh_offer = Some(Some(login));
-        known.problem = None;
+        {
+            let mut op = self.op_state.lock().unwrap();
+            op.epoch += 1;
+            let mut known = self.known.lock().unwrap();
+            known.gh_offer = Some(Some(login));
+            known.problem = None;
+        }
         Ok(())
     }
 
@@ -605,6 +635,7 @@ impl GitHub {
         if let Err(e) = settings::save_sign_in(config, Some((SignedIn::App, &login))) {
             return Err(self.put_back(old.as_ref(), e.to_string()));
         }
+        self.op_state.lock().unwrap().epoch += 1;
         drop(now);
         Ok(())
     }
@@ -615,14 +646,18 @@ impl GitHub {
     pub fn sign_out(&self, config: &Path) -> Result<(), String> {
         let mut now = self.attempt.lock().unwrap();
         self.end_attempts(&mut now);
-        if let Some(stop) = self.active_op.lock().unwrap().take() {
-            stop.abort();
-        }
-        {
+        let prev = {
+            let mut op = self.op_state.lock().unwrap();
+            op.epoch += 1;
+            let prev = op.active.take();
             let mut known = self.known.lock().unwrap();
             known.copying = false;
             known.gh_verified_config = None;
             known.problem = None;
+            prev
+        };
+        if let Some(stop) = prev {
+            stop.abort();
         }
         let old = self.keychain.get()?;
         self.forget_token()?;
@@ -635,10 +670,11 @@ impl GitHub {
     /// Makes the copy when there is none, or asks GitHub for its changes. The copy stays readable
     /// whatever happens; a failure is kept for the page to say.
     pub fn check(&self, config: &Path, data: &Path) -> Result<(), String> {
+        let my_epoch = self.op_state.lock().unwrap().epoch;
         let saved = settings::sign_in(&settings::load(config).unwrap_or_default());
         let auth = match saved {
             Some((SignedIn::Gh, expected)) => {
-                self.verify_gh(&expected, true)?;
+                self.verify_gh_at(&expected, true, Some(my_epoch))?;
                 Auth::Gh
             }
             Some((SignedIn::App, _)) => {
@@ -653,26 +689,30 @@ impl GitHub {
         let copy = self.copy(data);
         let made = copy.exists();
         let stop = Arc::new(Stop::default());
-        *self.active_op.lock().unwrap() = Some(stop.clone());
-        if !made {
-            self.known.lock().unwrap().copying = true;
+        {
+            let mut op = self.op_state.lock().unwrap();
+            if op.epoch != my_epoch {
+                return Err("it was stopped".into());
+            }
+            op.active = Some(stop.clone());
+            if !made {
+                self.known.lock().unwrap().copying = true;
+            }
         }
         let done = if made {
             copy.fetch_with(&auth, stop.clone())
         } else {
             copy.clone_from_with(&auth, stop.clone())
         };
-        {
-            let mut active = self.active_op.lock().unwrap();
-            if active.as_ref().is_some_and(|s| Arc::ptr_eq(s, &stop)) {
-                *active = None;
-            }
+        let mut op = self.op_state.lock().unwrap();
+        if op.active.as_ref().is_some_and(|s| Arc::ptr_eq(s, &stop)) {
+            op.active = None;
+        }
+        if op.epoch != my_epoch || stop.asked() {
+            return Err("it was stopped".into());
         }
         let mut known = self.known.lock().unwrap();
         known.copying = false;
-        if stop.asked() {
-            return Err("it was stopped".into());
-        }
         match done {
             Ok(()) => {
                 known.reach = Some(Reach::Online);
@@ -1102,6 +1142,12 @@ pub fn helper(op: Option<&str>) -> i32 {
     copy::run_helper(op, &url())
 }
 
+/// Runs as git's credential helper for either the flows repository or an explicitly scoped
+/// GitHub repository (`--repo owner/name`).
+pub fn helper_args(args: &[&str]) -> i32 {
+    copy::run_helper_args(args, &url())
+}
+
 /// The flows the editor works from, whose flows.json names each source's runner: the folder a
 /// developer chose, else the app's own copy once there is one.
 pub fn flows_of(data: &Path, chosen: Option<&Path>) -> Option<PathBuf> {
@@ -1494,7 +1540,7 @@ mod tests {
         g.signed_in_with_app(&config, a, token("sample-tok"), "sample-owner".into())
             .unwrap();
         let stop = Arc::new(Stop::default());
-        *g.active_op.lock().unwrap() = Some(stop.clone());
+        g.op_state.lock().unwrap().active = Some(stop.clone());
         g.known.lock().unwrap().copying = true;
         assert_eq!(g.status(&config, &data).copy, CopyState::Copying);
 
@@ -2382,6 +2428,183 @@ mod tests {
             }
             s => panic!("{s:?}"),
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn gh_verification_and_git_strip_token_env_and_use_same_identity() {
+        use std::os::unix::fs::PermissionsExt;
+        struct EnvGuard {
+            old_gh: Option<std::ffi::OsString>,
+            old_github: Option<std::ffi::OsString>,
+        }
+        impl Drop for EnvGuard {
+            fn drop(&mut self) {
+                match &self.old_gh {
+                    Some(v) => std::env::set_var("GH_TOKEN", v),
+                    None => std::env::remove_var("GH_TOKEN"),
+                }
+                match &self.old_github {
+                    Some(v) => std::env::set_var("GITHUB_TOKEN", v),
+                    None => std::env::remove_var("GITHUB_TOKEN"),
+                }
+            }
+        }
+        let _guard = EnvGuard {
+            old_gh: std::env::var_os("GH_TOKEN"),
+            old_github: std::env::var_os("GITHUB_TOKEN"),
+        };
+        std::env::set_var("GH_TOKEN", "sample-env-override-token");
+        std::env::set_var("GITHUB_TOKEN", "sample-env-override-token");
+
+        let (config, data) = dirs("gh-env-parity");
+        let root = config.parent().unwrap();
+        let gh = root.join("gh");
+        // Returns `account-env` if GH_TOKEN or GITHUB_TOKEN leaked into the child environment,
+        // and `account-config` otherwise — matching how `gh` behaves with env overrides vs config.
+        std::fs::write(
+            &gh,
+            "#!/bin/sh\n\
+             if [ -n \"$GH_TOKEN\" ] || [ -n \"$GITHUB_TOKEN\" ]; then\n\
+               echo account-env\n\
+             else\n\
+               echo account-config\n\
+             fi\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let mut given = HashMap::new();
+        given.insert(
+            Need::Gh,
+            Tool {
+                program: gh.clone(),
+                first: vec![],
+            },
+        );
+        let finder = Finder {
+            dirs: vec![],
+            given,
+        };
+        let g = GitHub::new(Box::<secret::Memory>::default(), finder.clone());
+
+        // Probing and signing in must strip GH_TOKEN/GITHUB_TOKEN and see `account-config`.
+        assert_eq!(g.status(&config, &data).gh_login.as_deref(), Some("account-config"));
+        assert!(g.sign_in_with_gh(&config, "account-env").is_err());
+        g.sign_in_with_gh(&config, "account-config").unwrap();
+        g.verify_gh("account-config", true).unwrap();
+
+        // GhApi must also strip GH_TOKEN/GITHUB_TOKEN and see `account-config`.
+        let mut out = vec![];
+        assert_eq!(
+            tools::GhApi(gh).get("user", tools::JSON, 1024, Duration::from_secs(5), &mut out),
+            Ok(true)
+        );
+        assert_eq!(String::from_utf8_lossy(&out).trim(), "account-config");
+
+        // Shell (used by git's credential helper and publish) sees the exact same `account-config`.
+        let shell = crate::publish::shell::Shell::open(
+            &finder,
+            &[Need::Gh],
+            "none",
+            Duration::from_secs(5),
+            None,
+            Default::default(),
+        )
+        .unwrap();
+        let said = shell.gh(&["api", "user"], Duration::from_secs(5)).unwrap();
+        assert_eq!(said.out.trim(), "account-config");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sign_out_during_verify_gh_aborts_before_starting_first_clone() {
+        use std::os::unix::fs::PermissionsExt;
+        let (config, data) = dirs("signout-during-verify");
+        let root = config.parent().unwrap();
+        let entered = root.join("verify-entered");
+        let release = root.join("verify-release");
+        let git_log = root.join("git.log");
+        let gh = root.join("gh");
+        let git = root.join("git");
+
+        std::fs::write(
+            &gh,
+            format!(
+                "#!/bin/sh\n\
+                 if [ \"$1\" = \"api\" ]; then\n\
+                   touch '{}'\n\
+                   while [ ! -f '{}' ]; do sleep 0.02; done\n\
+                 fi\n\
+                 echo sample-owner\n",
+                entered.display(),
+                release.display(),
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        std::fs::write(
+            &git,
+            format!("#!/bin/sh\necho \"$*\" >> '{}'\nexit 0\n", git_log.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let mut given = HashMap::new();
+        given.insert(
+            Need::Gh,
+            Tool {
+                program: gh,
+                first: vec![],
+            },
+        );
+        given.insert(
+            Need::Git,
+            Tool {
+                program: git,
+                first: vec![],
+            },
+        );
+        let finder = Finder {
+            dirs: vec![],
+            given,
+        };
+        let g = Arc::new(GitHub::new(Box::<secret::Memory>::default(), finder));
+        // Sign in first while `release` is present.
+        std::fs::write(&release, "go").unwrap();
+        g.sign_in_with_gh(&config, "sample-owner").unwrap();
+        std::fs::remove_file(&release).unwrap();
+        let _ = std::fs::remove_file(&entered);
+
+        // Start check() on a background thread; it will block inside verify_gh().
+        let g_bg = g.clone();
+        let cfg_bg = config.clone();
+        let data_bg = data.clone();
+        let handle = std::thread::spawn(move || g_bg.check(&cfg_bg, &data_bg));
+
+        // Wait until verify_gh() is actively blocked on `gh api user`.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !entered.exists() {
+            assert!(Instant::now() < deadline, "verify_gh never started");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        // Sign out while verify_gh() is still awaiting the network response!
+        g.sign_out(&config).unwrap();
+        // Now release verify_gh().
+        std::fs::write(&release, "go").unwrap();
+
+        let res = handle.join().unwrap();
+        assert_eq!(res, Err("it was stopped".into()));
+        assert!(
+            !git_log.exists(),
+            "first clone must NEVER start after sign-out during verify_gh"
+        );
+        let st = g.status(&config, &data);
+        assert_eq!(st.account, None);
+        assert_eq!(st.copy, CopyState::None);
+        assert_eq!(st.problem, None);
     }
 
     #[test]

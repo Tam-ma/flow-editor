@@ -7,7 +7,7 @@ use super::shell::{End, Said, Shell, SHORT};
 use super::tools::Need;
 use super::{Other, Plan, PublishAuth, Pull, FLOWS};
 use crate::flows::semver;
-use crate::github::copy::{app_helper, credential_config, gh_helper};
+use crate::github::copy::{app_helper_for, credential_config, gh_helper};
 use crate::published::is_revision;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -75,7 +75,9 @@ impl<'a> Copy<'a> {
         let helper = match &self.shell.auth {
             PublishAuth::AppToken { .. } if self.shell.protocol == "https" => {
                 let me = std::env::current_exe().map_err(|e| End::from(e.to_string()))?;
-                Some(app_helper(&me))
+                let h = app_helper_for(&me, &self.url)
+                    .ok_or_else(|| End::from(format!("cannot authenticate to {}", self.url)))?;
+                Some(h)
             }
             PublishAuth::AppToken { .. } => None,
             PublishAuth::DefaultGh | PublishAuth::ApprovedGh { .. } => {
@@ -337,8 +339,8 @@ fn token_api(
             .ok()
             .and_then(|v| v["message"].as_str().map(str::to_owned));
         return Err(match msg {
-            Some(m) if !m.is_empty() => format!("GitHub answered {status}: {m}").into(),
-            _ => format!("GitHub answered {status}").into(),
+            Some(m) if !m.is_empty() => format!("GitHub answered (HTTP {status}): {m}").into(),
+            _ => format!("GitHub answered (HTTP {status})").into(),
         });
     }
     serde_json::from_str(&text).map_err(|_| End::from("GitHub's answer could not be read"))
@@ -674,24 +676,39 @@ fn check(node: &Value) -> Check {
 /// How a pull request stands.
 pub fn request(shell: &Shell, number: u64) -> Result<Request, End> {
     let (owner, name) = FLOWS.split_once('/').unwrap_or_default();
-    let query = format!(
-        "query=query {{ repository(owner: \"{owner}\", name: \"{name}\") {{ \
+    let raw_query = format!(
+        "query {{ repository(owner: \"{owner}\", name: \"{name}\") {{ \
          main: ref(qualifiedName: \"refs/heads/main\") {{ target {{ oid }} }} \
          pullRequest(number: {number}) {{ {REQUEST} }} }} }}"
     );
-    let said = shell.gh(&["api", "graphql", "-f", &query], SHORT)?;
-    let answer: Value = serde_json::from_str(&said.out).unwrap_or_default();
+    let (answer, why): (Value, String) = if let PublishAuth::AppToken {
+        token, api_base, ..
+    } = &shell.auth
+    {
+        let body = serde_json::json!({ "query": raw_query });
+        let v = token_api(token.as_ref(), api_base, "POST", "graphql", Some(&body), SHORT)?;
+        (v, "unexpected answer".into())
+    } else {
+        let query = format!("query={raw_query}");
+        let said = shell.gh(&["api", "graphql", "-f", &query], SHORT)?;
+        if !said.ok() {
+            return Err(format!("GitHub does not answer: {}", said.why()).into());
+        }
+        (
+            serde_json::from_str(&said.out).unwrap_or_default(),
+            said.why(),
+        )
+    };
     let repository = &answer["data"]["repository"];
     let pull = &repository["pullRequest"];
     let text = |v: &Value| v.as_str().map(str::to_owned);
-    let (Some(state), Some(base), Some(head), Some(main), true) = (
+    let (Some(state), Some(base), Some(head), Some(main)) = (
         text(&pull["state"]),
         text(&pull["baseRefName"]),
         text(&pull["headRefOid"]),
         text(&repository["main"]["target"]["oid"]),
-        said.ok(),
     ) else {
-        return Err(format!("GitHub does not answer: {}", said.why()).into());
+        return Err(format!("GitHub does not answer: {why}").into());
     };
     let last = &pull["commits"]["nodes"][0]["commit"];
     let contexts = &last["statusCheckRollup"]["contexts"];
@@ -736,10 +753,23 @@ pub struct Required {
 /// The rules of main, or why they cannot be read.
 pub fn required(shell: &Shell) -> Result<Result<Required, String>, End> {
     let at = format!("repos/{FLOWS}/rules/branches/main?per_page=100");
-    let said = shell.gh(&["api", &at], SHORT)?;
-    let rules: Option<Vec<Value>> = serde_json::from_str(&said.out).ok();
-    let Some(rules) = rules.filter(|_| said.ok()) else {
-        return Ok(Err(said.why()));
+    let rules: Vec<Value> = if let PublishAuth::AppToken {
+        token, api_base, ..
+    } = &shell.auth
+    {
+        match token_api(token.as_ref(), api_base, "GET", &at, None, SHORT) {
+            Ok(Value::Array(arr)) => arr,
+            Ok(_) => return Ok(Err("GitHub's answer could not be read".into())),
+            Err(End::Failed(f)) => return Ok(Err(f.message)),
+            Err(End::Cancelled) => return Err(End::Cancelled),
+        }
+    } else {
+        let said = shell.gh(&["api", &at], SHORT)?;
+        let rules: Option<Vec<Value>> = serde_json::from_str(&said.out).ok();
+        let Some(rules) = rules.filter(|_| said.ok()) else {
+            return Ok(Err(said.why()));
+        };
+        rules
     };
     let mut out = Required::default();
     for rule in rules {
@@ -769,10 +799,25 @@ pub fn required(shell: &Shell) -> Result<Result<Required, String>, End> {
 /// Whether one of these rulesets is in force, and the person signed in cannot get round it.
 pub fn binds(shell: &Shell, rulesets: &[u64]) -> Result<bool, End> {
     for id in rulesets {
-        let said = shell.gh(&["api", &format!("repos/{FLOWS}/rulesets/{id}")], SHORT)?;
-        let rules: Value = serde_json::from_str(&said.out).unwrap_or_default();
+        let at = format!("repos/{FLOWS}/rulesets/{id}");
+        let rules: Value = if let PublishAuth::AppToken {
+            token, api_base, ..
+        } = &shell.auth
+        {
+            match token_api(token.as_ref(), api_base, "GET", &at, None, SHORT) {
+                Ok(v) => v,
+                Err(End::Cancelled) => return Err(End::Cancelled),
+                Err(End::Failed(_)) => continue,
+            }
+        } else {
+            let said = shell.gh(&["api", &at], SHORT)?;
+            if !said.ok() {
+                continue;
+            }
+            serde_json::from_str(&said.out).unwrap_or_default()
+        };
         let never = rules["current_user_can_bypass"] == "never";
-        if said.ok() && rules["enforcement"] == "active" && never {
+        if rules["enforcement"] == "active" && never {
             return Ok(true);
         }
     }
@@ -785,6 +830,27 @@ pub fn binds(shell: &Shell, rulesets: &[u64]) -> Result<bool, End> {
 /// Closes a pull request without a merge.
 pub fn close(shell: &Shell, number: u64) -> Result<(), End> {
     let at = format!("repos/{FLOWS}/pulls/{number}");
+    if let PublishAuth::AppToken {
+        token, api_base, ..
+    } = &shell.auth
+    {
+        let body = serde_json::json!({ "state": "closed" });
+        return token_api(
+            token.as_ref(),
+            api_base,
+            "PATCH",
+            &at,
+            Some(&body),
+            shell.network.min(SHORT),
+        )
+        .map(drop)
+        .map_err(|e| match e {
+            End::Failed(f) => {
+                format!("pull request #{number} could not be closed: {}", f.message).into()
+            }
+            End::Cancelled => End::Cancelled,
+        });
+    }
     let args = ["api", "--method", "PATCH", &at, "-f", "state=closed"];
     let said = shell.gh(&args, shell.network.min(SHORT))?;
     if said.ok() {
@@ -801,10 +867,35 @@ pub fn merge(
     files: &[&str],
 ) -> Result<String, End> {
     let at = format!("repos/{FLOWS}/pulls/{number}/merge");
-    let sha = format!("sha={commit}");
     let owner = FLOWS.split('/').next().unwrap_or_default();
-    let title = format!("commit_title=Merge pull request #{number} from {owner}/{branch}");
-    let message = format!("commit_message=Publishes {}", files.join(", "));
+    let commit_title = format!("Merge pull request #{number} from {owner}/{branch}");
+    let commit_message = format!("Publishes {}", files.join(", "));
+    if let PublishAuth::AppToken {
+        token, api_base, ..
+    } = &shell.auth
+    {
+        let body = serde_json::json!({
+            "sha": commit,
+            "merge_method": "merge",
+            "commit_title": commit_title,
+            "commit_message": commit_message,
+        });
+        let answer = token_api(
+            token.as_ref(),
+            api_base,
+            "PUT",
+            &at,
+            Some(&body),
+            shell.network.min(SHORT),
+        )?;
+        return match (answer["merged"].as_bool(), answer["sha"].as_str()) {
+            (Some(true), Some(merged)) if is_revision(merged) => Ok(merged.into()),
+            _ => Err("GitHub did not merge it".into()),
+        };
+    }
+    let sha = format!("sha={commit}");
+    let title = format!("commit_title={commit_title}");
+    let message = format!("commit_message={commit_message}");
     let args = [
         "api",
         "--method",
