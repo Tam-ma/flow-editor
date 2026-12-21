@@ -251,6 +251,26 @@ describe("restarting into it", () => {
     expect(host.restarts).toBe(1);
   });
 
+  it("goes on once a save lands, and once a publish being prepared is the host's", async () => {
+    const { host, updates, page, state } = setup({ latest: NEW });
+    await updates.check();
+    page.work = { unsaved: [], running: null, saving: ["sample.review 1.2.0"], publishing: true };
+    updates.setWork(page.work);
+    await updates.restart();
+    expect(state()).toMatchObject({
+      kind: "waiting",
+      why: ["sample.review 1.2.0 is still being saved.", "A publish is being prepared."],
+    });
+    page.work = { unsaved: [], running: null, saving: [], publishing: true };
+    updates.setWork(page.work);
+    await settle();
+    expect(state()).toMatchObject({ why: ["A publish is being prepared."] });
+    page.work = { unsaved: [], running: null, saving: [], publishing: false };
+    updates.setWork(page.work);
+    await settle();
+    expect(host.restarts).toBe(1);
+  });
+
   it("never in the middle of a publish: the host refuses, and it tries again until it may", async () => {
     const { host, clock, updates, page, state } = setup({ latest: NEW });
     await updates.check();
