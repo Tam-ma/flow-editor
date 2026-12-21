@@ -20,6 +20,8 @@
     "packages/*/test",
     "apps/flow-editor/src",
     "apps/flow-editor/e2e",
+    "apps/flow-editor/scripts",
+    "apps/flow-editor/test",
     "apps/flow-editor/*.ts",
     "vitest.config.ts"
   ]

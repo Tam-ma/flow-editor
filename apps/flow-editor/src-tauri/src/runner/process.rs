@@ -59,6 +59,8 @@ pub struct Limits {
     pub grace: Duration,
     /// How long an order may take to be written. Longer is a program that does not read them.
     pub order: Duration,
+    /// How long one that was stopped may take to be gone.
+    pub end: Duration,
 }
 
 pub const LIMITS: Limits = Limits {
@@ -68,6 +70,7 @@ pub const LIMITS: Limits = Limits {
     total: 128 * 1024 * 1024,
     grace: Duration::from_secs(3),
     order: Duration::from_secs(5),
+    end: Duration::from_secs(5),
 };
 
 /// All that a program gets of the editor's own environment: where programs are, and where the
@@ -320,7 +323,7 @@ impl Process {
         self.stopped.store(true, Ordering::SeqCst);
         self.queue.shut();
         self.tree.kill();
-        self.over.wait(Duration::from_secs(5))
+        self.over.wait(self.queue.limits.end)
     }
 }
 

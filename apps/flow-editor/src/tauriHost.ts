@@ -11,6 +11,7 @@ import type {
 } from "@flow-editor/runner";
 import {
   type CheckoutOf,
+  type DeployAnswer,
   type FlowVersionFile,
   type FolderSeen,
   type Host,
@@ -18,11 +19,20 @@ import {
   type HostErrorKind,
   type ImportedFile,
   type Listing,
+  type MergeOrder,
   type Mode,
   type OpenedFile,
   type Panels,
   type Release,
   type ReleaseHost,
+  type PublishHost,
+  type PublishInfo,
+  type PublishMerge,
+  type PublishPlan,
+  type PublishRequest,
+  type PublishState,
+  type ReviewAgent,
+  type ReviewAnswers,
   type Settings,
   settingsOf,
   type WriteMode,
@@ -73,6 +83,30 @@ const release: ReleaseHost = {
   unreserve: (token) => call<void>("release_unreserve", { token }),
   firstRun: () => call<boolean>("release_first_run"),
   sawFirstRun: () => call<void>("release_saw_first_run"),
+/** Publishing, which the host does step by step (src-tauri/src/publish). */
+const publisher: PublishHost = {
+  info: () => call<PublishInfo>("publish_info"),
+  start: (checkout: string, request: PublishRequest) =>
+    call<number>("publish_start", { checkout, request }),
+  read: (job: number) => call<PublishState>("publish_read", { job }),
+  confirm: (job: number, ask: number, answers: ReviewAnswers) =>
+    call<void>("publish_confirm", { job, ask, answers }),
+  agents: () => call<ReviewAgent[]>("publish_agents"),
+  review: (job: number, ask: number, agent: string) =>
+    call<void>("publish_review", { job, ask, agent }),
+  merges: () => call<PublishMerge[]>("publish_merges"),
+  tellMerge: (pull: number, how: MergeOrder) =>
+    call<string | null>("publish_tell_merge", { pull, how }),
+  cancel: (job: number) => call<void>("publish_cancel", { job }),
+  unfinished: () => call<PublishPlan[]>("publish_unfinished"),
+  finish: (commit: string, how: "open" | "remove") =>
+    call<number>("publish_finish", { commit, how }),
+  progress: (folder: string, id: string, version: string, file: string) =>
+    call<unknown>("publish_progress", { folder, id, version, file }),
+  deploy: (commit: string, have: string | null) =>
+    call<DeployAnswer>("publish_deploy", { commit, have }),
+  open: (what: "pull" | "run" | "pulls", number: number) =>
+    call<void>("publish_open", { what, number }),
 };
 
 /** The host inside the app: every call is a Rust command (src-tauri/src/lib.rs). */
@@ -80,6 +114,7 @@ export class TauriHost implements Host {
   readonly kind = "tauri" as const;
   readonly runner = runner;
   readonly release = release;
+  readonly publisher = publisher;
 
   /** Tells the host the window is drawn, which the installer check in CI waits for. */
   ready(): Promise<void> {
@@ -140,8 +175,9 @@ export class TauriHost implements Host {
     mode: WriteMode,
     folder?: string,
     seen?: FolderSeen,
+    base?: string,
   ): Promise<FlowVersionFile> {
-    return call("write_flow", { source, opened, id, version, text, mode, folder, seen });
+    return call("write_flow", { source, opened, id, version, text, mode, folder, seen, base });
   }
 
   pickFolder(): Promise<string | null> {

@@ -1,6 +1,7 @@
 import type { ContractFile, SourceId } from "@flow-editor/core";
 import type { RunnerHost } from "@flow-editor/runner";
 import { compareLiteVersions, parseLiteVersion } from "@flow-editor/source-lite";
+import type { PublishHost } from "./publish/host.ts";
 import type { ReleaseHost } from "./updates/model.ts";
 
 /** One version of a flow, as a file in the source's checkout. */
@@ -171,6 +172,8 @@ export interface Host {
   readonly runner: RunnerHost;
   /** Updates the editor itself; none where it cannot. */
   readonly release?: ReleaseHost;
+  /** Publishes flows to the flows repository. */
+  readonly publisher: PublishHost;
   /** The settings; the checkouts kept in them are the ones in use. */
   loadSettings(): Promise<Settings>;
   /** The folder as that checkout would be kept, if it is one; changes nothing. */
@@ -204,6 +207,8 @@ export interface Host {
    * file the flow was opened from, or was to be made as: the host refuses the write when that is
    * in another checkout or folder now. The host still makes the path. With `seen`, it refuses too
    * (`folder-changed`) unless the flow's folder is as it was read when the file takes its place.
+   * A file is replaced only with `base`, the text it had when it was read just before: when it has
+   * another one as it would take its place, that is `folder-changed` too.
    */
   writeFlow(
     source: SourceId,
@@ -214,6 +219,7 @@ export interface Host {
     mode: WriteMode,
     folder?: string,
     seen?: FolderSeen,
+    base?: string,
   ): Promise<FlowVersionFile>;
   /** Asks for a folder; null when the owner cancels. */
   pickFolder(): Promise<string | null>;
