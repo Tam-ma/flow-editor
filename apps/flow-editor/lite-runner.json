@@ -1,13 +1,4 @@
 {
-  "repository": "Tam-ma/tamma-brain",
-  "release": "flow-runner-8caf437",
-  "commit": "8caf437077de09f30c3c34797c61b91f8dc4be0b",
-  "archives": {
-    "aarch64-apple-darwin": "bf927b190e1d17103416c37d739bd50a5b8698ba8099732741a236b779bcfb44",
-    "x86_64-apple-darwin": "fa3795584655e6cab76f3065349b5e9f15ebd15413e639d97367981707063684",
-    "x86_64-pc-windows-msvc": "5d85f65bf3b9462e22ac5e6750d56bb18b3dfe216bfc34d12fa6207d2eba9227",
-    "x86_64-unknown-linux-gnu": "3b42c663da5d3d68903aa3f6531d4d384ec8d8b668b7dd1e1deda35aa2d9213d"
-  },
   "node": {
     "version": "24.24.0",
     "archives": {
@@ -16,5 +7,10 @@
       "x86_64-pc-windows-msvc": "97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc",
       "x86_64-unknown-linux-gnu": "dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101efd6ea937"
     }
+  },
+  "wrangler": {
+    "package": "wrangler@4.169.1",
+    "download": 80546279,
+    "unpacked": 410578115
   }
 }

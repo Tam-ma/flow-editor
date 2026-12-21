@@ -25,6 +25,7 @@ use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tools::{Api, Fetched, FetchedState, Tooling};
@@ -144,8 +145,8 @@ pub struct GitHub {
     dirs: Option<(PathBuf, PathBuf)>,
     /// GitHub as the tests make it, in place of the signed-in account's.
     api: Option<Arc<dyn Api>>,
-    /// How a runner is tried before it is kept.
-    start: fn(&Path) -> Result<(), String>,
+    /// The runners being downloaded, by source: how many bytes of each have come.
+    getting: Mutex<HashMap<String, Arc<AtomicU64>>>,
 }
 
 impl Default for GitHub {
@@ -226,8 +227,14 @@ impl GitHub {
             attempt: Mutex::new(0),
             dirs: None,
             api: None,
-            start: tools::starts,
+            getting: Mutex::default(),
         }
+    }
+
+    /// How many bytes of `source`'s runner have come, while it is being downloaded.
+    pub fn runner_progress(&self, source: &str) -> Option<u64> {
+        let getting = self.getting.lock().unwrap();
+        getting.get(source).map(|n| n.load(Ordering::Relaxed))
     }
 
     /// For the tests of the app's commands: a keychain in memory, no `gh`, and folders of its own.
@@ -656,34 +663,48 @@ impl GitHub {
         &self,
         config: &Path,
         data: &Path,
+        flows: Option<&Path>,
         source: &str,
         shown: &Shown,
     ) -> Result<Vec<Fetched>, String> {
-        let Some(Ok(Some(t))) = self.tooling(data).remove(source) else {
-            return Err(format!("the flows name no runner for {source}"));
+        let t = match named_in(flows, source) {
+            Ok(Some(t)) => t,
+            Ok(None) => return Err(format!("the flows name no runner for {source}")),
+            Err(Launch::Unreadable {
+                why,
+                detail: Some(detail),
+            }) => return Err(format!("{why}: {detail}")),
+            Err(Launch::Unreadable { why, detail: None }) => return Err(why),
+            Err(_) => return Err("there are no flows: sign in with GitHub to get them".into()),
         };
         if t.repository != shown.repository || t.commit != shown.commit {
             return Err("the flows name another runner now: check again".into());
         }
         let system = tools::system().ok_or("there is no runner for this computer")?;
         let api = self.api(config)?;
-        let start = self.start;
         let asset = tools::Asset {
             id: shown.asset,
             name: format!("{}.tar.gz", tools::folder_of(system)),
             size: shown.size,
         };
         let root = tooling_dir(data);
-        match tools::fetch_runner(
+        let seen = Arc::new(AtomicU64::new(0));
+        self.getting
+            .lock()
+            .unwrap()
+            .insert(source.to_owned(), seen.clone());
+        let fetched = tools::fetch_runner_seen(
             api.as_ref(),
             &root,
             source,
             &t,
             system,
             &asset,
-            &start,
             &tools::LIMITS,
-        ) {
+            Some(seen),
+        );
+        self.getting.lock().unwrap().remove(source);
+        match fetched {
             Ok(_) => {
                 let key = Self::key(source, "runner", &t);
                 let mut known = self.known.lock().unwrap();
@@ -720,8 +741,8 @@ impl GitHub {
     /// the runner from a folder the person chose; this is where it takes this one instead.) One
     /// found changed is taken out of use, and the page offers it again. See
     /// [`tools::launchable`] for what this check can and cannot find.
-    pub fn runner(&self, data: &Path, source: &str) -> Option<RunnerLease> {
-        let t = self.tooling(data).remove(source)?.ok()??;
+    pub fn runner(&self, data: &Path, flows: Option<&Path>, source: &str) -> Option<RunnerLease> {
+        let t = named_in(flows, source).ok()??;
         let root = tooling_dir(data);
         {
             let mut known = self.known.lock().unwrap();
@@ -734,6 +755,71 @@ impl GitHub {
         check
             .ok()
             .map(|(program, lease)| RunnerLease { program, lease })
+    }
+
+    /// `source`'s runner as a run finds it: kept, or what getting it takes. See [`Ask`] for what is
+    /// checked and asked each time.
+    pub fn launch(
+        &self,
+        config: &Path,
+        data: &Path,
+        flows: Option<&Path>,
+        source: &str,
+        ask: Ask,
+    ) -> Launch {
+        let t = match named_in(flows, source) {
+            Ok(None) => return Launch::NoneNamed,
+            Err(launch) => return launch,
+            Ok(Some(t)) => t,
+        };
+        let root = tooling_dir(data);
+        match ask {
+            Ask::Named => return Launch::NotKept,
+            Ask::Start => {
+                return match self.runner(data, flows, source) {
+                    Some(RunnerLease { program, lease }) => Launch::Kept {
+                        program,
+                        lease: Some(lease),
+                    },
+                    None => Launch::NotKept,
+                }
+            }
+            Ask::Status => {}
+        }
+        let key = Self::key(source, "runner", &t);
+        let broken = self.known.lock().unwrap().broken.contains_key(&key);
+        if let (false, Some((program, _))) = (broken, tools::kept_runner(&root, source, &t, false))
+        {
+            return Launch::Kept {
+                program,
+                lease: None,
+            };
+        }
+        let Some(system) = tools::system() else {
+            return Launch::NotAvailable("there is none for this computer".into());
+        };
+        let api = match self.api(config) {
+            Ok(api) => api,
+            Err(why) => return Launch::Failed { why, detail: None },
+        };
+        match tools::release(api.as_ref(), &t, system) {
+            Ok(r) => {
+                let state = FetchedState::Available {
+                    asset: r.archive.id,
+                    size: r.archive.size,
+                };
+                self.remember(source, "runner", &t, state);
+                Launch::Get(Shown {
+                    repository: t.repository.clone(),
+                    commit: t.commit.clone(),
+                    asset: r.archive.id,
+                    size: r.archive.size,
+                })
+            }
+            Err(tools::Failure::Offline) => Launch::Offline,
+            Err(tools::Failure::Unpublished(why)) => Launch::NotAvailable(why),
+            Err(tools::Failure::Failed { why, detail }) => Launch::Failed { why, detail },
+        }
     }
 
     /// Keeps a runner found changed from being shown as kept, until it is whole again.
@@ -759,8 +845,47 @@ pub struct RunnerLease {
     pub lease: tools::Lease,
 }
 
+/// How much a run's look for its runner checks and asks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ask {
+    /// Only whether the flows name one: nothing is read or asked.
+    Named,
+    /// For the page: the kept one by its files' names and sizes; when none is kept, GitHub is
+    /// asked what getting it takes.
+    Status,
+    /// For a start: every file of the kept one checked, and its version held for the run. GitHub
+    /// is asked nothing.
+    Start,
+}
+
+/// A source's runner as a run finds it.
+#[derive(Debug)]
+pub enum Launch {
+    /// There are no flows to name one: none chosen, and no copy of them yet.
+    NoFlows,
+    /// The flows' flows.json cannot be read, or names it in a way this editor cannot read.
+    Unreadable { why: String, detail: Option<String> },
+    /// The flows name none.
+    NoneNamed,
+    /// Kept: its program, and for a start the lease that holds its version until the run ends.
+    Kept {
+        program: PathBuf,
+        lease: Option<tools::Lease>,
+    },
+    /// Not kept, and GitHub was not asked.
+    NotKept,
+    /// Not kept, and published: what to download, as the page shows it.
+    Get(Shown),
+    /// Not kept, and GitHub cannot be reached.
+    Offline,
+    /// Not kept, and there is none of this version for this computer, as said.
+    NotAvailable(String),
+    /// Not kept, and asking about it failed.
+    Failed { why: String, detail: Option<String> },
+}
+
 /// The runner the page showed, which it asks for.
-#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Shown {
     pub repository: String,
@@ -777,6 +902,42 @@ pub fn tooling_dir(data: &Path) -> PathBuf {
 /// Runs as git's credential helper for the flows repository (see `copy::HELPER_ARG`).
 pub fn helper(op: Option<&str>) -> i32 {
     copy::run_helper(op, &url())
+}
+
+/// The flows the editor works from, whose flows.json names each source's runner: the folder a
+/// developer chose, else the app's own copy once there is one.
+pub fn flows_of(data: &Path, chosen: Option<&Path>) -> Option<PathBuf> {
+    match chosen {
+        Some(chosen) => Some(chosen.to_owned()),
+        None => Some(copy_dir(data)).filter(|copy| copy.is_dir()),
+    }
+}
+
+/// What the flows.json of `flows` names of `source`'s tooling: none, or why that is not known.
+fn named_in(flows: Option<&Path>, source: &str) -> Result<Option<Tooling>, Launch> {
+    let flows = flows.ok_or(Launch::NoFlows)?;
+    let unreadable = |detail: String| Launch::Unreadable {
+        why: "the flows' flows.json cannot be read".into(),
+        detail: Some(detail),
+    };
+    let text = match std::fs::read_to_string(flows.join("flows.json")) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Err(Launch::Unreadable {
+                why: "there is no flows.json in the flows".into(),
+                detail: None,
+            })
+        }
+        Err(e) => return Err(unreadable(e.to_string())),
+    };
+    match tools::tooling_of(&text).map_err(unreadable)?.remove(source) {
+        None => Ok(None),
+        Some(Ok(named)) => Ok(named),
+        Some(Err(why)) => Err(Launch::Unreadable {
+            why: "the flows' flows.json names it in a way this editor cannot read".into(),
+            detail: Some(why),
+        }),
+    }
 }
 
 /// The copy's folder in the app-data folder.
@@ -1230,7 +1391,6 @@ mod tests {
         let (config, data) = dirs(name);
         let mut g = nobody();
         g.api = Some(api);
-        g.start = |_| Ok(());
         settings::save_sign_in(&config, Some((SignedIn::Gh, "sample-owner"))).unwrap();
         let copy = copy_dir(&data);
         std::fs::create_dir_all(&copy).unwrap();
@@ -1333,18 +1493,34 @@ mod tests {
             "nothing downloaded yet"
         );
         assert!(g.rules(&data, "brain").is_some());
-        assert!(g.runner(&data, "brain").is_none());
+        assert!(g.runner(&data, Some(&copy_dir(&data)), "brain").is_none());
 
         let list = g
-            .get_runner(&config, &data, "brain", &shown(&brain, archive.len()))
+            .get_runner(
+                &config,
+                &data,
+                Some(&copy_dir(&data)),
+                "brain",
+                &shown(&brain, archive.len()),
+            )
             .unwrap();
         assert_eq!(
             state_of(&list, "brain", "runner"),
             &FetchedState::Kept { sha256: sum }
         );
-        assert!(g.runner(&data, "brain").unwrap().program.is_file());
+        assert!(g
+            .runner(&data, Some(&copy_dir(&data)), "brain")
+            .unwrap()
+            .program
+            .is_file());
         let e = g
-            .get_runner(&config, &data, "lite", &shown(&lite, 1))
+            .get_runner(
+                &config,
+                &data,
+                Some(&copy_dir(&data)),
+                "lite",
+                &shown(&lite, 1),
+            )
             .unwrap_err();
         assert_eq!(e, "sample-org/lite has no release flow-runner-0123456 yet");
         assert!(matches!(
@@ -1391,7 +1567,13 @@ mod tests {
         // Another size than the release has now: nothing is downloaded, and the page is told
         // what there is.
         let e = g
-            .get_runner(&config, &data, "brain", &shown(&brain, archive.len() - 1))
+            .get_runner(
+                &config,
+                &data,
+                Some(&copy_dir(&data)),
+                "brain",
+                &shown(&brain, archive.len() - 1),
+            )
             .unwrap_err();
         assert_eq!(e, "changed since it was shown: check again");
         assert_eq!(
@@ -1404,12 +1586,20 @@ mod tests {
         // Another commit than the flows name now.
         let mut other = shown(&brain, archive.len());
         other.commit = "f".repeat(40);
-        assert!(g.get_runner(&config, &data, "brain", &other).is_err());
+        assert!(g
+            .get_runner(&config, &data, Some(&copy_dir(&data)), "brain", &other)
+            .is_err());
         assert!(api.asked().iter().all(|p| !p.ends_with("/assets/8")));
 
-        g.get_runner(&config, &data, "brain", &shown(&brain, archive.len()))
-            .unwrap();
-        assert!(g.runner(&data, "brain").is_some());
+        g.get_runner(
+            &config,
+            &data,
+            Some(&copy_dir(&data)),
+            "brain",
+            &shown(&brain, archive.len()),
+        )
+        .unwrap();
+        assert!(g.runner(&data, Some(&copy_dir(&data)), "brain").is_some());
     }
 
     #[test]
@@ -1420,7 +1610,7 @@ mod tests {
         let api = Arc::new(tools::tests::MemoryApi::default());
         let (g, config, data) = with_tools("tools-lite", api.clone());
         let lite = tools::tests::tooling("sample-org/lite");
-        let archive = tools::tests::archive_for(system);
+        let archive = tools::tests::lite_archive_for(system, false);
         tools::tests::published_for(&api, &lite, &archive, &tools::sha256_of(&archive), system);
         let list = g.check_tools(&config, &data).unwrap();
         assert_eq!(
@@ -1430,10 +1620,20 @@ mod tests {
                 size: archive.len() as u64
             }
         );
-        g.get_runner(&config, &data, "lite", &shown(&lite, archive.len()))
-            .unwrap();
-        let program = g.runner(&data, "lite").unwrap().program;
+        g.get_runner(
+            &config,
+            &data,
+            Some(&copy_dir(&data)),
+            "lite",
+            &shown(&lite, archive.len()),
+        )
+        .unwrap();
+        let program = g
+            .runner(&data, Some(&copy_dir(&data)), "lite")
+            .unwrap()
+            .program;
         assert!(program.starts_with(tooling_dir(&data).join("lite/runner")));
+        assert!(program.ends_with(tools::program_of("lite")));
         assert!(matches!(
             state_of(&g.tools(&data), "lite", "runner"),
             FetchedState::Kept { .. }
@@ -1445,6 +1645,282 @@ mod tests {
             "{:?}",
             api.asked()
         );
+    }
+
+    /// GitHub as a test makes it, which asks the editor how far it has come halfway through an
+    /// archive it sends.
+    struct Halfway {
+        inner: Arc<tools::tests::MemoryApi>,
+        g: std::sync::OnceLock<std::sync::Weak<GitHub>>,
+        seen: Mutex<Vec<Option<u64>>>,
+    }
+
+    impl tools::Api for Halfway {
+        fn get(
+            &self,
+            path: &str,
+            accept: &str,
+            most: u64,
+            at_most: std::time::Duration,
+            to: &mut dyn std::io::Write,
+        ) -> Result<bool, tools::ApiError> {
+            let mut all = vec![];
+            let there = self.inner.get(path, accept, most, at_most, &mut all)?;
+            let fail = |e: std::io::Error| tools::ApiError::Other(e.to_string());
+            // SHA256SUMS is an asset too, and small.
+            if there && path.contains("/releases/assets/") && all.len() > 256 {
+                let half = all.len() / 2;
+                to.write_all(&all[..half]).map_err(fail)?;
+                let g = self.g.get().and_then(std::sync::Weak::upgrade).unwrap();
+                self.seen.lock().unwrap().push(g.runner_progress("lite"));
+                to.write_all(&all[half..]).map_err(fail)?;
+            } else {
+                to.write_all(&all).map_err(fail)?;
+            }
+            Ok(there)
+        }
+    }
+
+    #[test]
+    fn a_runner_being_downloaded_says_how_far_it_has_come() {
+        let Some(system) = tools::system() else {
+            return;
+        };
+        let api = Arc::new(tools::tests::MemoryApi::default());
+        let (mut g, config, data) = with_tools("progress", api.clone());
+        let halfway = Arc::new(Halfway {
+            inner: api.clone(),
+            g: std::sync::OnceLock::new(),
+            seen: Mutex::new(vec![]),
+        });
+        g.api = Some(halfway.clone());
+        let g = Arc::new(g);
+        halfway.g.set(Arc::downgrade(&g)).unwrap();
+        let lite = tools::tests::tooling("sample-org/lite");
+        let archive = tools::tests::lite_archive_for(system, false);
+        assert!(archive.len() > 256);
+        tools::tests::published_for(&api, &lite, &archive, &tools::sha256_of(&archive), system);
+        let Launch::Get(to_get) =
+            g.launch(&config, &data, Some(&copy_dir(&data)), "lite", Ask::Status)
+        else {
+            panic!("nothing to get");
+        };
+        assert_eq!(g.runner_progress("lite"), None);
+        g.get_runner(&config, &data, Some(&copy_dir(&data)), "lite", &to_get)
+            .unwrap();
+        // Halfway, the bytes written so far; once it is over, nothing is being downloaded.
+        let half = (archive.len() / 2) as u64;
+        assert_eq!(*halfway.seen.lock().unwrap(), vec![Some(half)]);
+        assert_eq!(g.runner_progress("lite"), None);
+        assert_eq!(g.runner_progress("brain"), None);
+
+        // One that fails ends too.
+        let (g2, config2, data2) = with_tools("progress-fails", api.clone());
+        let mut other = to_get.clone();
+        other.size += 1;
+        assert!(g2
+            .get_runner(&config2, &data2, Some(&copy_dir(&data2)), "lite", &other)
+            .is_err());
+        assert_eq!(g2.runner_progress("lite"), None);
+    }
+
+    #[test]
+    fn the_flows_the_editor_works_from_name_the_runner_for_status_download_and_launch() {
+        let Some(system) = tools::system() else {
+            return;
+        };
+        let api = Arc::new(tools::tests::MemoryApi::default());
+        let (g, config, data) = with_tools("which-flows", api.clone());
+        let lite = tools::tests::tooling("sample-org/lite");
+        let archive = tools::tests::lite_archive_for(system, true);
+        tools::tests::published_for(&api, &lite, &archive, &tools::sha256_of(&archive), system);
+        // The app's own copy names another version, which has no release.
+        let other = "1111111111111111111111111111111111111111";
+        let copy = copy_dir(&data);
+        std::fs::write(
+            copy.join("flows.json"),
+            format!(r#"{{"sources":{{"lite":{{"tooling":{{"repository":"sample-org/lite","released":"{other}"}}}}}}}}"#),
+        )
+        .unwrap();
+        // A flows folder chosen by a developer goes first.
+        let chosen = data.join("chosen flows");
+        std::fs::create_dir_all(&chosen).unwrap();
+        let c = tools::tests::COMMIT;
+        std::fs::write(
+            chosen.join("flows.json"),
+            format!(r#"{{"sources":{{"lite":{{"tooling":{{"repository":"sample-org/lite","released":"{c}"}}}}}}}}"#),
+        )
+        .unwrap();
+        assert_eq!(flows_of(&data, Some(&chosen)), Some(chosen.clone()));
+        assert_eq!(flows_of(&data, None), Some(copy.clone()));
+        let Launch::Get(to_get) = g.launch(&config, &data, Some(&chosen), "lite", Ask::Status)
+        else {
+            panic!("nothing to get");
+        };
+        assert_eq!(to_get.commit, c);
+        // The copy's pin is another, and downloading for it is refused.
+        assert!(!matches!(
+            g.launch(&config, &data, Some(&copy), "lite", Ask::Status),
+            Launch::Get(_)
+        ));
+        let e = g
+            .get_runner(&config, &data, Some(&copy), "lite", &to_get)
+            .unwrap_err();
+        assert!(e.contains("another runner"), "{e}");
+        // Downloaded and launched from the chosen folder's pin.
+        g.get_runner(&config, &data, Some(&chosen), "lite", &to_get)
+            .unwrap();
+        let Launch::Kept { lease, .. } =
+            g.launch(&config, &data, Some(&chosen), "lite", Ask::Start)
+        else {
+            panic!("not kept");
+        };
+        assert!(lease.is_some());
+        assert!(g.runner(&data, Some(&chosen), "lite").is_some());
+        assert!(g.runner(&data, Some(&copy), "lite").is_none());
+
+        // A flows.json that cannot be read is said apart from one that names none.
+        let names_none = data.join("names none");
+        std::fs::create_dir_all(&names_none).unwrap();
+        std::fs::write(
+            names_none.join("flows.json"),
+            r#"{"sources":{"lite":{"tooling":null}}}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            g.launch(&config, &data, Some(&names_none), "lite", Ask::Status),
+            Launch::NoneNamed
+        ));
+        let without = data.join("no manifest");
+        std::fs::create_dir_all(&without).unwrap();
+        let broken = data.join("broken manifest");
+        std::fs::create_dir_all(&broken).unwrap();
+        std::fs::write(broken.join("flows.json"), "{ not json").unwrap();
+        for flows in [&without, &broken] {
+            for ask in [Ask::Status, Ask::Start] {
+                match g.launch(&config, &data, Some(flows), "lite", ask) {
+                    Launch::Unreadable { why, .. } => assert!(why.contains("flows.json"), "{why}"),
+                    other => panic!("{}: {other:?}", flows.display()),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_run_finds_the_runner_the_flows_name_kept_or_what_getting_it_takes() {
+        let Some(system) = tools::system() else {
+            return;
+        };
+        let other = if system == "x86_64-unknown-linux-gnu" {
+            "aarch64-apple-darwin"
+        } else {
+            "x86_64-unknown-linux-gnu"
+        };
+        let api = Arc::new(tools::tests::MemoryApi::default());
+        // No copy of the flows and none chosen: there are no flows to name one, and nothing is
+        // used in its place.
+        let (config, data) = dirs("launch-no-copy");
+        let mut g = nobody();
+        g.api = Some(api.clone());
+        assert_eq!(flows_of(&data, None), None);
+        assert!(matches!(
+            g.launch(&config, &data, None, "lite", Ask::Status),
+            Launch::NoFlows
+        ));
+        assert!(matches!(
+            g.launch(&config, &data, None, "lite", Ask::Start),
+            Launch::NoFlows
+        ));
+
+        let (g, config, data) = with_tools("launch", api.clone());
+        assert!(matches!(
+            g.launch(
+                &config,
+                &data,
+                Some(&copy_dir(&data)),
+                "desktop",
+                Ask::Status
+            ),
+            Launch::NoneNamed
+        ));
+        // Not kept, and GitHub not to be asked, as when a run starts.
+        assert!(matches!(
+            g.launch(&config, &data, Some(&copy_dir(&data)), "lite", Ask::Start),
+            Launch::NotKept
+        ));
+        assert!(api.asked().is_empty(), "{:?}", api.asked());
+
+        // GitHub out of reach.
+        let lite = tools::tests::tooling("sample-org/lite");
+        let tag = format!("repos/{}/releases/tags/{}", lite.repository, lite.tag());
+        api.fails(&tag, tools::ApiError::Offline);
+        assert!(matches!(
+            g.launch(&config, &data, Some(&copy_dir(&data)), "lite", Ask::Status),
+            Launch::Offline
+        ));
+        // Another answer that is no release.
+        api.fails(&tag, tools::ApiError::Answered(Some(500)));
+        assert!(matches!(
+            g.launch(&config, &data, Some(&copy_dir(&data)), "lite", Ask::Status),
+            Launch::Failed { .. }
+        ));
+
+        // A release with none for this computer, as Lite's before Windows was built.
+        let archive = tools::tests::lite_archive_for(other, false);
+        tools::tests::published_for(&api, &lite, &archive, &tools::sha256_of(&archive), other);
+        match g.launch(&config, &data, Some(&copy_dir(&data)), "lite", Ask::Status) {
+            Launch::NotAvailable(why) => assert_eq!(
+                why,
+                format!(
+                    "not available for this version on {}",
+                    tools::computer(system)
+                )
+            ),
+            other => panic!("{other:?}"),
+        }
+
+        // Published: what to download, and how big it is, before anything is downloaded.
+        let archive = tools::tests::lite_archive_for(system, false);
+        tools::tests::published_for(&api, &lite, &archive, &tools::sha256_of(&archive), system);
+        let Launch::Get(to_get) =
+            g.launch(&config, &data, Some(&copy_dir(&data)), "lite", Ask::Status)
+        else {
+            panic!("nothing to get");
+        };
+        assert_eq!(to_get, shown(&lite, archive.len()));
+        assert!(api.asked().iter().all(|p| !p.contains("/assets/")));
+        assert_eq!(
+            serde_json::to_value(&to_get).unwrap(),
+            serde_json::json!({
+                "repository": "sample-org/lite",
+                "commit": lite.commit,
+                "asset": 8,
+                "size": archive.len(),
+            })
+        );
+
+        // Downloaded: kept, and found without asking GitHub. What the page is told is checked by
+        // names and sizes; a start checks every file and holds the version for the run.
+        g.get_runner(&config, &data, Some(&copy_dir(&data)), "lite", &to_get)
+            .unwrap();
+        let asked = api.asked().len();
+        let Launch::Kept { program, lease } =
+            g.launch(&config, &data, Some(&copy_dir(&data)), "lite", Ask::Status)
+        else {
+            panic!("not kept");
+        };
+        assert!(program.ends_with(tools::program_of("lite")));
+        assert!(lease.is_none());
+        let Launch::Kept {
+            program: started,
+            lease,
+        } = g.launch(&config, &data, Some(&copy_dir(&data)), "lite", Ask::Start)
+        else {
+            panic!("not kept");
+        };
+        assert_eq!(started, program);
+        assert!(lease.is_some());
+        assert_eq!(api.asked().len(), asked);
     }
 
     #[test]
@@ -1485,13 +1961,22 @@ mod tests {
         let archive = tools::tests::archive_for(system);
         tools::tests::published_for(&api, &brain, &archive, &tools::sha256_of(&archive), system);
         g.check_tools(&config, &data).unwrap();
-        g.get_runner(&config, &data, "brain", &shown(&brain, archive.len()))
-            .unwrap();
-        let program = g.runner(&data, "brain").unwrap().program;
+        g.get_runner(
+            &config,
+            &data,
+            Some(&copy_dir(&data)),
+            "brain",
+            &shown(&brain, archive.len()),
+        )
+        .unwrap();
+        let program = g
+            .runner(&data, Some(&copy_dir(&data)), "brain")
+            .unwrap()
+            .program;
         tools::tests::spoil_same_size(&program.with_file_name("lib").join("sample.dll"));
 
         assert!(
-            g.runner(&data, "brain").is_none(),
+            g.runner(&data, Some(&copy_dir(&data)), "brain").is_none(),
             "a launch finds it changed"
         );
         assert!(
@@ -1506,9 +1991,18 @@ mod tests {
             state_of(&list, "brain", "runner"),
             FetchedState::Available { .. }
         ));
-        g.get_runner(&config, &data, "brain", &shown(&brain, archive.len()))
-            .unwrap();
-        assert!(g.runner(&data, "brain").is_some(), "downloaded again");
+        g.get_runner(
+            &config,
+            &data,
+            Some(&copy_dir(&data)),
+            "brain",
+            &shown(&brain, archive.len()),
+        )
+        .unwrap();
+        assert!(
+            g.runner(&data, Some(&copy_dir(&data)), "brain").is_some(),
+            "downloaded again"
+        );
     }
 
     #[test]
@@ -1522,13 +2016,22 @@ mod tests {
         let archive = tools::tests::archive_for(system);
         tools::tests::published_for(&api, &brain, &archive, &tools::sha256_of(&archive), system);
         g.check_tools(&config, &data).unwrap();
-        g.get_runner(&config, &data, "brain", &shown(&brain, archive.len()))
-            .unwrap();
-        let program = g.runner(&data, "brain").unwrap().program;
+        g.get_runner(
+            &config,
+            &data,
+            Some(&copy_dir(&data)),
+            "brain",
+            &shown(&brain, archive.len()),
+        )
+        .unwrap();
+        let program = g
+            .runner(&data, Some(&copy_dir(&data)), "brain")
+            .unwrap()
+            .program;
         tools::tests::spoil_same_size(&program.with_file_name("lib").join("sample.dll"));
         // Someone else is fetching: the version cannot be put out of use now.
         let busy = copy::Lock::take(&tooling_dir(&data).join("brain/runner/fetch")).unwrap();
-        assert!(g.runner(&data, "brain").is_none());
+        assert!(g.runner(&data, Some(&copy_dir(&data)), "brain").is_none());
         assert!(!matches!(
             state_of(&g.tools(&data), "brain", "runner"),
             FetchedState::Kept { .. }
@@ -1559,8 +2062,14 @@ mod tests {
         let archive = tools::tests::archive_for(system);
         tools::tests::published_for(&api, &brain, &archive, &"a".repeat(64), system);
         assert_eq!(
-            g.get_runner(&config, &data, "brain", &shown(&brain, archive.len()))
-                .map(drop),
+            g.get_runner(
+                &config,
+                &data,
+                Some(&copy_dir(&data)),
+                "brain",
+                &shown(&brain, archive.len())
+            )
+            .map(drop),
             Err("was not the file expected".into())
         );
         match state_of(&g.tools(&data), "brain", "runner") {

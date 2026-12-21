@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-tools-epoch"
+description = "Enables the tools_epoch command without any pre-configured scope."
+commands.allow = ["tools_epoch"]
+
+[[permission]]
+identifier = "deny-tools-epoch"
+description = "Denies the tools_epoch command without any pre-configured scope."
+commands.deny = ["tools_epoch"]

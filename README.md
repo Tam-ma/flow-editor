@@ -32,8 +32,8 @@ The installers are not signed by a known publisher, so each system warns the fir
 
 - **Windows** (`tamma-flow-editor-windows`, x64): unzip, run the `-setup.exe`, then choose **More
   info** and **Run anyway**. It installs for the current user and needs no administrator.
-- **macOS** (`tamma-flow-editor-macos`, Apple silicon and Intel): unzip, open the `.dmg`, and drag
-  the app to Applications. Open it once, then allow it in **System Settings > Privacy & Security**
+- **macOS** (`tamma-flow-editor-macos-apple-silicon` or `tamma-flow-editor-macos-intel`, one for
+  each kind of Mac): unzip, open the `.dmg`, and drag the app to Applications. Open it once, then allow it in **System Settings > Privacy & Security**
   with **Open Anyway**.
 
 ## Work on it
@@ -67,13 +67,14 @@ The **Run** tab beside the inspector runs the open flow, unsaved edits included:
 run or a replay of a recorded run, with breakpoints and steps. It needs a runner: the one built in
 the source's checkout, or a program you choose.
 
-- **Lite** uses `tamma-brain-flows`, which comes with the editor on macOS and Windows with the Node
-  it runs on: the release and the Node pinned in `apps/flow-editor/lite-runner.json`. Nothing needs
-  installing. It runs on this computer only; the first run fetches the runner's wrangler through
-  npm, once. A build for development uses the one built in the `tamma-brain` checkout, with its Lite
-  Worker and the computer's Node 22.12 or newer, and the tab lists what is missing there and the
-  commands that build it. To pin another release: `node apps/flow-editor/scripts/lite-runner.ts pin
-  <commit>`; another Node: `… node <version>`.
+- **Lite** uses `tamma-brain-flows` of the release the flows name in `flows.json`. The editor
+  downloads it from GitHub the first time, and keeps it, so later runs work offline. The Node it
+  runs on comes with the editor on macOS and Windows, pinned in `apps/flow-editor/lite-runner.json`.
+  Nothing needs installing. It runs on this computer only. An older release that has no `wrangler/`
+  of its own gets its wrangler through npm before its first run, once, and the tab shows how far that
+  has come. It is the only runner Lite's flows run with: when the flows name none, the tab says so
+  and runs nothing. To pin another Node: `node apps/flow-editor/scripts/lite-runner.ts node
+  <version>`.
 - **Desktop's** runs a dry run against a project you pick, and a sandbox run in a new empty folder.
   It is being built (tamma-desktop#963), and until then the tab says there is none.
 
