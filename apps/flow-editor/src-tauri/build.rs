@@ -54,6 +54,7 @@ const COMMANDS: &[&str] = &[
     "github_runner_progress",
     "tools_start",
     "tools_read",
+    "tools_stop",
 ];
 
 fn main() {

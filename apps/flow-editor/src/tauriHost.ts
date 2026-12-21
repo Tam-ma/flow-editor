@@ -67,6 +67,7 @@ const runner: RunnerHost = {
   readRunner: (source: SourceId) => call<number | null>("github_runner_progress", { source }),
   getTools: (source: SourceId) => call<void>("tools_start", { source }),
   readTools: (source: SourceId) => call<ToolsProgress>("tools_read", { source }),
+  stopTools: (source: SourceId) => call<void>("tools_stop", { source }),
   reserveRun: () => call<number>("run_reserve"),
   startRun: (run: number, request: RunRequest) => call<Started>("run_start", { run, request }),
   readRun: (run: number) => call<RunOutput[]>("run_read", { run }),

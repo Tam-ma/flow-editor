@@ -30,6 +30,7 @@
     "allow-run-stop",
     "allow-tools-start",
     "allow-tools-read",
+    "allow-tools-stop",
     "allow-run-reserve",
     "allow-pick-runner",
     "allow-forget-runner",

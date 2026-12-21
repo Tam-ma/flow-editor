@@ -1056,11 +1056,11 @@ in `src-tauri/src/runner/lite.rs`, and differs from Desktop's in what it needs:
   ask its version) only once every file of it is checked and the version held, as for a start. A
   run holds a lease on its version until its runner ends, also when it crashes or the editor
   closes, so the version is not removed under it. The panel says "From its release", and its tooltip
-  names the commit and the engine. A program the owner picks goes before it (Settings' developer
-  section); it must lie in a `tamma-brain` checkout, whose Worker it runs, never that of the
-  checkout chosen for the flows, which may be of another version. When the flows name no release,
-  the newest `tamma-brain-flows` built in the `tamma-brain` checkout is used. A checkout, or a
-  program picked in one, is a developer folder. A program counts as the runner when its usage text
+  names the commit and the engine. It is the only runner: no `tamma-brain` checkout, and no program
+  picked (the host refuses to pick one for Lite, and one kept in the settings from before is not
+  used). When the flows name none, the panel says "These flows don't name a Lite runner yet." and
+  nothing is run. Nothing of an archive is run as it is fetched: the first time its program runs
+  is to ask its version, under a Start lease. A program counts as the runner when its usage text
   names the schema `tamma.flow-runner.v1` and every option the editor uses. Otherwise the panel says
   that either the program or the editor is too old. No version number is compared.
 - **Getting it** is routine, so nobody is asked. When the Run tab finds the version the flows
@@ -1071,12 +1071,12 @@ in `src-tauri/src/runner/lite.rs`, and differs from Desktop's in what it needs:
   once to get this version's runner.", and Try again. A download that fails says "This version's
   runner could not be downloaded." with what the computer said under Details, closed, and Try
   again, and is not tried again by itself, also when the tab is opened again. Try again looks first,
-  and downloads what the flows name then, never an offer from before. The bar stops at 99% until
-  the download is checked. A release with no archive for this system (those
+  and downloads what the flows name then, never an offer from before. One download goes at a time;
+  once it ends, what the flows name then is looked for again, and downloaded if it is another. The
+  bar stops at 99% until the download is checked. A release with no archive for this system (those
   before tamma-brain#61 have none for Windows) says only "This version's runner isn't available.",
   with the reason under Details, closed, and Try again. Nobody is asked to build or install
-  anything, and no program is offered in its place. The commands that build the runner and its
-  Worker are shown only for a developer folder.
+  anything, and no program is offered in its place.
 - **wrangler.** The Worker runs in wrangler. A release whose archive has `wrangler/` runs it with
   `--node` and the editor's Node, and needs nothing more. An older one runs `npx --yes
   wrangler@<version>`, which npm downloads on its first run on a computer, about 80 MB, without a
@@ -1088,9 +1088,12 @@ in `src-tauri/src/runner/lite.rs`, and differs from Desktop's in what it needs:
   empty settings files of its own, whatever `npmrc` there is. They count as there only once the
   wrangler got has run (`--version`); what npx left that did not run is removed, to be got whole.
   A thread of the editor follows npx to its end and lets go of the lock then, whether the page
-  asks how it goes or not. Stopping the run while they are got stops it, and nothing starts after.
-  Whether a release needs them is read from the release (no `wrangler/` in it), never from its
-  program, and a developer folder never does: its runner gets what it runs itself. Such a release still needs the network at the start
+  asks how it goes or not. Stopping the run while they are got stops it, and nothing starts after;
+  npx is stopped too (`tools_stop`), with all it started, and lets go of the lock and its home.
+  When they could not be got, the status is looked for again: if the release the flows name now
+  needs none, the run form is offered, and Try again does what that release needs. Whether a
+  release needs them is read from the release (no `wrangler/` in it), never from its program.
+  Such a release still needs the network at the start
   of each run: offline, its npx waits about 70 s for npm's registry before it uses what it has.
   Once no release in use is older (the flows name `db3f458`), the module's doc lists what to remove.
 - **The pin** is `apps/flow-editor/lite-runner.json`: Node's version and the SHA-256 of each of its
@@ -1106,9 +1109,8 @@ in `src-tauri/src/runner/lite.rs`, and differs from Desktop's in what it needs:
   the real test below on macOS and Windows with two releases: `flow-runner-db3f458`, which the flows
   name and which brings its own wrangler, and `flow-runner-8caf437`, older, whose wrangler the
   editor gets first.
-- **The Worker** of a picked program must be built in its checkout. Whether it fits its source and
-  the program is the runner's own check: it refuses at the start, with the command, and the panel
-  shows that.
+- **The Worker** is the release's own. Whether it fits its source and the program is the
+  runner's own check: it refuses at the start, and the panel shows that.
 - **Node.** wrangler needs Node 22.12 or newer, and an older release its `npx`. The installers
   bring the pinned Node in `lite-runner/node`: the program, npm, Node's licence, and an `npx` beside
   them (on macOS and Linux a script that runs npm's npx with that Node, as the archive's is a link).
@@ -1117,7 +1119,8 @@ in `src-tauri/src/runner/lite.rs`, and differs from Desktop's in what it needs:
   runner's PATH is that folder and the system's own (`/usr/bin` and `/bin`; on Windows `System32`
   and the Windows folder), so `npx`, and the `node` that wrangler starts with, are the bundled ones.
   The runner also clears npm's settings and home, so a global npm or wrangler is not used either.
-  A developer folder uses the computer's Node: the host looks in the editor's PATH, then
+  A build for development, which has no Node of its own, uses the computer's: the host looks in
+  the editor's PATH, then
   where Homebrew, MacPorts, nvm, Volta, asdf, mise and fnm put it (on Windows: Node's installer,
   nvm-windows, Volta, fnm and Scoop), asks each Node and its `npx` for their versions (on Windows
   too, so a broken npm is passed over), and names the command that installs one when there is

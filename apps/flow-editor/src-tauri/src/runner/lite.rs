@@ -14,8 +14,8 @@
 
 use super::process::{Limits, LIMITS};
 use super::{
-    ask, built, folder_inside, io, is_program, no_link, sendable, text, Asked, Files, Mode,
-    ModeSupports, Need, Order, OrderName, Request, StandIns, Supports, Used,
+    ask, io, is_program, sendable, text, Asked, Files, Mode, ModeSupports, Need, Order, OrderName,
+    Request, StandIns, Supports, Used,
 };
 use crate::flows::{ErrorKind, HostError};
 use std::collections::BTreeSet;
@@ -25,15 +25,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
+/// The runner's program, as a release has it.
+#[cfg(test)]
 pub const PROGRAM: &str = "tamma-brain-flows";
-const BUILD_PROGRAM: &str = "cargo build -p tamma-brain-flows";
-
+/// Where a tamma-brain checkout builds its Worker: only the tests make one, to show it is not used.
+#[cfg(test)]
 const WORKER: &str = "crates/tamma-brain-lite-worker/build";
-const BUILD_WORKER: [&str; 3] = [
-    "cargo install worker-build --version 0.9.0 --locked",
-    "rustup target add wasm32-unknown-unknown",
-    "(cd crates/tamma-brain-lite-worker && worker-build --release)",
-];
 
 /// What this editor reads, and what it gives the program.
 const SCHEMA: &str = "tamma.flow-runner.v1";
@@ -71,7 +68,7 @@ pub const COULD_NOT_GET: &str = "This version's runner could not be downloaded."
 /// Why a run does not start with a release that is not kept: a start asks GitHub nothing.
 pub const NOT_KEPT: &str = "This version's runner is not on this computer: look again to get it.";
 /// Why, when the flows name none.
-pub const NONE_NAMED: &str = "The flows name no version of Lite's runner.";
+pub const NONE_NAMED: &str = "These flows don't name a Lite runner yet.";
 /// Before the sign-in there are no flows, so no version of the runner to get.
 pub const SIGN_IN_FOR_FLOWS: &str = "Sign in with GitHub to get the flows.";
 /// The flows' flows.json cannot be read: what it names is not known.
@@ -349,48 +346,6 @@ impl Place {
         let parts = [program, &self.worker.join("index.js"), &self.node];
         parts.map(when).join("\n")
     }
-}
-
-/// The program built in the checkout.
-pub fn program(checkout: &Path, target_dir: Option<OsString>) -> Result<PathBuf, Need> {
-    built(checkout, target_dir, PROGRAM).map_err(|why| match why {
-        Some(what) => Need::of(what),
-        None => Need {
-            what: format!("The runner, {PROGRAM}, is not built."),
-            dir: Some(text(checkout)),
-            commands: vec![BUILD_PROGRAM.into()],
-            details: None,
-        },
-    })
-}
-
-/// The checkout a program was built in, when it is in one.
-pub fn checkout_of(program: &Path) -> Option<PathBuf> {
-    let in_one = |dir: &&Path| dir.join("crates/tamma-brain-lite-worker").is_dir();
-    program.ancestors().skip(1).find(in_one).map(Into::into)
-}
-
-/// The Worker built in the checkout, reached through no link. Whether it is of the runner's version
-/// and no older than its source is for the runner to say.
-pub fn worker(root: &Path) -> Result<PathBuf, Need> {
-    let find = || {
-        let dir = folder_inside(root, Path::new(WORKER), false)?;
-        for name in ["index.js", "package.json"] {
-            let file = dir.join(name);
-            fs::symlink_metadata(&file).map_err(|e| crate::flows::io_error(e, &file))?;
-            no_link(root, &file)?;
-        }
-        Ok(dir)
-    };
-    find().map_err(|e: HostError| match e.kind {
-        ErrorKind::Missing => Need {
-            what: format!("The Lite Worker is not built: {WORKER} is missing."),
-            dir: Some(text(root)),
-            commands: BUILD_WORKER.map(Into::into).into(),
-            details: None,
-        },
-        _ => Need::of(e.message),
-    })
 }
 
 /// The version of a Lite runner, or why the program is none that this editor can use.
@@ -1168,7 +1123,7 @@ pub(crate) mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    use crate::runner::{process::Output, Found, Origin, Pick};
+    use crate::runner::{pickable, process::Output, Found, Origin, Pick};
     use crate::runner::{Runner, Status};
 
     /// A runner that is a script: it answers as Lite's when asked, and otherwise does `run`.
@@ -1452,9 +1407,7 @@ pub(crate) mod tests {
             assert_eq!(node.path, text(&ours));
         }
         // A start holds the version for the run.
-        let found = runner
-            .find_lite(Ask::Start, "macos", vec![])
-            .unwrap();
+        let found = runner.find_lite(Ask::Start, "macos", vec![]).unwrap();
         assert!(found.lease.is_some());
 
         // A build for development has no Node of its own, and uses the computer's.
@@ -1487,9 +1440,7 @@ pub(crate) mod tests {
             let runner = Runner::default();
             runner.node_at(ours.clone());
             releases(&runner, Some(program.clone()), || unreachable!());
-            let found = runner
-                .find_lite(Ask::Status, "macos", vec![])
-                .unwrap();
+            let found = runner.find_lite(Ask::Status, "macos", vec![]).unwrap();
             let place = found.lite.clone().unwrap();
             assert_eq!(place.wrangler, wrangler);
             let files = Files::new().unwrap();
@@ -1602,9 +1553,7 @@ pub(crate) mod tests {
         assert!(!crate::github::tools::is_held(&top));
         // Its version is known now: the next status runs nothing.
         fs::remove_file(&ran).unwrap();
-        runner
-            .find_lite(Ask::Status, "macos", vec![])
-            .unwrap();
+        runner.find_lite(Ask::Status, "macos", vec![]).unwrap();
         assert!(!ran.exists());
         let _ = fs::remove_dir_all(&dir);
     }
@@ -1621,9 +1570,7 @@ pub(crate) mod tests {
             marks(&runner, &dir.join(name));
             runner.node_at(ours.clone());
             releases(&runner, Some(program), || unreachable!());
-            let found = runner
-                .find_lite(Ask::Start, "macos", vec![])
-                .unwrap();
+            let found = runner.find_lite(Ask::Start, "macos", vec![]).unwrap();
             let run = runner.reserve().unwrap();
             let dry = json!({ "source": "lite", "mode": "dry-run", "workflow": "p" });
             runner.start(run, found, request(dry)).unwrap();
@@ -1772,9 +1719,7 @@ pub(crate) mod tests {
         marks(&runner, &dir);
         runner.node_at(put_editor_node(&dir.join("node")));
         releases(&runner, Some(program), || unreachable!());
-        let found = runner
-            .find_lite(Ask::Start, "macos", vec![])
-            .unwrap();
+        let found = runner.find_lite(Ask::Start, "macos", vec![]).unwrap();
         let run = runner.reserve().unwrap();
         let dry = json!({ "source": "lite", "mode": "dry-run", "workflow": "p" });
         runner.start(run, found, request(dry)).unwrap();
@@ -1791,8 +1736,7 @@ pub(crate) mod tests {
 
     #[test]
     fn on_another_system_it_is_unavailable_whatever_is_there() {
-        let found =
-            Runner::default().find_lite(Ask::Status, "freebsd", vec![]);
+        let found = Runner::default().find_lite(Ask::Status, "freebsd", vec![]);
         assert!(
             matches!(found, Err(Status::Unavailable { .. })),
             "{found:?}"
@@ -2131,23 +2075,20 @@ exit 3"#,
     }
 
     /// The real runner, with a made-up pack and the PATH an app opened from the Finder has (on
-    /// Windows, the PATH it has). Either a release's, unpacked as its archive is, which is how the
-    /// editor brings it (CI takes the pinned one), or one built in a checkout:
+    /// Windows, the PATH it has): a release's, unpacked as its archive is, which is how the
+    /// editor keeps it (CI takes the releases it names):
     ///
     /// FLOW_EDITOR_LITE_RELEASE=<an unpacked release, with its Node in node/> [FLOW_EDITOR_LITE_WRANGLER=brings|gets] cargo test --lib real_lite -- --ignored --nocapture
-    /// FLOW_EDITOR_LITE_CHECKOUT=<a built tamma-brain> [FLOW_EDITOR_LITE_TARGET=<where>] [FLOW_EDITOR_LITE_NODE=<Node's folder>] cargo test --lib real_lite -- --ignored --nocapture
     #[cfg(any(target_os = "macos", windows))]
     #[test]
-    #[ignore = "needs Lite's runner: a release of it, or a tamma-brain checkout with it built"]
+    #[ignore = "needs a release of Lite's runner"]
     fn the_real_lite_runner_runs_pauses_replays_and_leaves_nothing() {
         let var = |name: &str| std::env::var_os(name).map(PathBuf::from);
         let real = |p: PathBuf| crate::published::plain(&fs::canonicalize(p).unwrap());
         // A release unpacked as GitHub's tooling keeps it, with the Node the installers bring in
-        // its folder `node`; or a developer folder.
+        // its folder `node`.
         let release = var("FLOW_EDITOR_LITE_RELEASE").map(real);
-        let co = var("FLOW_EDITOR_LITE_CHECKOUT").map(real);
-        assert!(release.is_some() || co.is_some(), "a release or a checkout");
-        let target = std::env::var_os("FLOW_EDITOR_LITE_TARGET");
+        assert!(release.is_some(), "a release");
         let dir = real(scratch("lite-real"));
         #[cfg(windows)]
         let mut places = {
@@ -2176,9 +2117,6 @@ exit 3"#,
                     lease: None,
                 }));
             }
-            let co = co
-                .clone()
-                .ok_or(HostError::new(ErrorKind::NotACheckout, "none"));
             let found = runner
                 .find_lite(Ask::Start, std::env::consts::OS, places.clone())
                 .unwrap_or_else(|s| panic!("{s:?}"));

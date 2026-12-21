@@ -2137,8 +2137,8 @@
     "focus": 60
   },
   "lite-run-none-named": {
-    "text": 114,
-    "edge of a control": 13,
+    "text": 101,
+    "edge of a control": 12,
     "placeholder": 1,
     "value": 2,
     "picture": 3,
@@ -2150,8 +2150,8 @@
     "edge of a port": 26,
     "mark": 1,
     "picked": 3,
-    "pointer": 90,
+    "pointer": 89,
     "picked under the pointer": 3,
-    "focus": 60
+    "focus": 59
   }
 }

@@ -72,10 +72,9 @@ the source's checkout, or a program you choose.
   runs on comes with the editor on macOS and Windows, pinned in `apps/flow-editor/lite-runner.json`.
   Nothing needs installing. It runs on this computer only. An older release that has no `wrangler/`
   of its own gets its wrangler through npm before its first run, once, and the tab shows how far that
-  has come. A program picked under Settings' developer section, or the one built in a `tamma-brain`
-  checkout, goes before it; those use the computer's Node 22.12 or newer, and the tab lists what is
-  missing there and the commands that build it. To pin another Node: `node
-  apps/flow-editor/scripts/lite-runner.ts node <version>`.
+  has come. It is the only runner Lite's flows run with: when the flows name none, the tab says so
+  and runs nothing. To pin another Node: `node apps/flow-editor/scripts/lite-runner.ts node
+  <version>`.
 - **Desktop's** runs a dry run against a project you pick, and a sandbox run in a new empty folder.
   It is being built (tamma-desktop#963), and until then the tab says there is none.
 

@@ -11,9 +11,9 @@
 //!   on that commit, with one archive for each system and `SHA256SUMS`. Its size is known before
 //!   it is downloaded, and it is downloaded only when asked, as it was shown. It must be the size
 //!   the release says and the checksum `SHA256SUMS` says; it is unpacked from the file that was
-//!   checked, with nothing outside its folder; it must say the whole commit; it is started once,
-//!   with nothing of the editor's environment but what a runner gets; and only then kept, with
-//!   the SHA-256 of every file it has. Every launch checks them all again.
+//!   checked, with nothing outside its folder; it must say the whole commit and be whole; and only
+//!   then kept, with the SHA-256 of every file it has. Nothing of it is run until a launch has
+//!   checked them all again and holds its version.
 //!
 //! Each version is kept in a folder of its own, and `<commit>.current` names the one in use: a
 //! new one takes its place in one step, so what was kept is never lost to a failed replace.
@@ -25,7 +25,7 @@
 use super::copy::{staging, Lock};
 use super::secret::Token;
 use crate::flows::{self, ContractFile};
-use crate::runner::{process::ENVIRONMENT, tree};
+use crate::runner::tree;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -51,8 +51,6 @@ const MOST_FILE: u64 = 16 * 1024 * 1024;
 const MOST_JSON: u64 = 4 * 1024 * 1024;
 /// The most release manifests read from a folder.
 const MOST_LISTED: usize = 1000;
-/// How long the runner may take to answer the first time it is started.
-const START_AT_MOST: Duration = Duration::from_secs(120);
 
 /// What an archive may unpack to.
 #[derive(Debug, Clone, Copy)]
@@ -1636,61 +1634,6 @@ fn unquarantine(dir: &Path) {
     let _ = dir;
 }
 
-/// Starts the runner as the release says to check it: `manifest --flows <an empty folder>`, which
-/// ends with 0. Lite's has no `manifest`: it says what it is when asked `run` alone.
-pub fn starts(program: &Path) -> Result<(), String> {
-    let lite = program.file_stem().is_some_and(|stem| stem == LITE_PROGRAM);
-    if lite {
-        return crate::runner::lite_speaks(program, START_AT_MOST);
-    }
-    starts_within(program, START_AT_MOST)
-}
-
-/// [`starts`], within `at_most`. It gets of the editor's environment only what every run of a
-/// runner gets, and it is started as the head of its own tree: what it leaves running, or all of
-/// it when it takes too long, is stopped.
-pub fn starts_within(program: &Path, at_most: Duration) -> Result<(), String> {
-    let empty = staging(&std::env::temp_dir());
-    fs::create_dir_all(&empty).map_err(|e| e.to_string())?;
-    let _gone = Scratch(empty.clone());
-    let mut command = Command::new(program);
-    command
-        .arg("manifest")
-        .arg("--flows")
-        .arg(&empty)
-        .current_dir(program.parent().unwrap_or(Path::new(".")))
-        .env_clear()
-        .envs(
-            ENVIRONMENT
-                .iter()
-                .filter_map(|name| Some((name, std::env::var_os(name)?))),
-        )
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    let (mut child, tree) =
-        tree::spawn(&mut command).map_err(|e| format!("it could not start: {e}"))?;
-    let tree = Arc::new(tree);
-    let (tx, rx) = mpsc::channel();
-    let waits = tree.clone();
-    std::thread::spawn(move || {
-        let _ = tx.send(waits.wait(&mut child));
-    });
-    match rx.recv_timeout(at_most) {
-        Ok(Ok(s)) if s.success() => Ok(()),
-        Ok(Ok(s)) => Err(match s.code() {
-            Some(code) => format!("it ended with {code}"),
-            None => "it was stopped".into(),
-        }),
-        Ok(Err(e)) => Err(e.to_string()),
-        Err(_) => {
-            tree.kill();
-            let _ = rx.recv_timeout(Duration::from_secs(10));
-            Err(format!("it did not end in {} seconds", at_most.as_secs()))
-        }
-    }
-}
-
 /// The runner kept for `t`: its program, and the SHA-256 of the archive it came from. `deep`
 /// reads every file and checks its SHA-256, as before every launch; otherwise their names, kinds
 /// and sizes are checked, as for what the page is told. Either way nothing may be there that was
@@ -1894,9 +1837,8 @@ fn kept_as_shown(
 
 /// Downloads `source`'s runner for `system`, unless it is kept already: its program, and the
 /// SHA-256 of its archive. `shown` is the archive the person was shown; if the release has
-/// another now, nothing is downloaded. `start` is how it is tried before it is kept
-/// ([`starts`]).
-#[allow(clippy::too_many_arguments)]
+/// another now, nothing is downloaded. Nothing of it is run here: only once every file of it is
+/// checked and its version held for a start (`GitHub::launch`).
 pub fn fetch_runner(
     api: &dyn Api,
     root: &Path,
@@ -1904,10 +1846,9 @@ pub fn fetch_runner(
     t: &Tooling,
     system: &str,
     shown: &Asset,
-    start: &dyn Fn(&Path) -> Result<(), String>,
     limits: &Limits,
 ) -> Result<(PathBuf, String), Failure> {
-    fetch_runner_seen(api, root, source, t, system, shown, start, limits, None)
+    fetch_runner_seen(api, root, source, t, system, shown, limits, None)
 }
 
 /// [`fetch_runner`], telling `seen` how many bytes of the archive have come, as they come.
@@ -1919,7 +1860,6 @@ pub fn fetch_runner_seen(
     t: &Tooling,
     system: &str,
     shown: &Asset,
-    start: &dyn Fn(&Path) -> Result<(), String>,
     limits: &Limits,
     seen: Option<Arc<AtomicU64>>,
 ) -> Result<(PathBuf, String), Failure> {
@@ -2028,10 +1968,6 @@ pub fn fetch_runner_seen(
             .map_err(Failure::not_expected)?;
     }
     unquarantine(&unpacked);
-    start(&unpacked.join(&top).join(&name)).map_err(|why| Failure::Failed {
-        why: "did not start".into(),
-        detail: Some(why),
-    })?;
     let kept = Kept {
         repository: t.repository.clone(),
         commit: t.commit.clone(),
@@ -2051,13 +1987,6 @@ pub fn fetch_runner_seen(
         serde_json::to_vec_pretty(&kept).expect("serializes"),
     )
     .map_err(io_fail)?;
-    // Its trial may have changed it: every file is checked again before it takes the place of
-    // what is in use, which stays until then.
-    if runner_at(&unpacked, t, true).good().is_none() {
-        return Err(Failure::not_expected(
-            "it changed its own files when it was tried",
-        ));
-    }
     let dir = switch_to(&unpacked, &parent, &t.commit).map_err(io_fail)?;
     let sha = kept.archive.map(|a| a.sha256).unwrap_or_default();
     Ok((dir.join(&top).join(name), sha))
@@ -2786,10 +2715,7 @@ pub mod tests {
         );
     }
 
-    fn fails_and_keeps_nothing(
-        api: &MemoryApi,
-        t: &Tooling,
-    ) -> Failure {
+    fn fails_and_keeps_nothing(api: &MemoryApi, t: &Tooling) -> Failure {
         let root = temp("bad");
         let e = run_fetch(api, &root, "brain", t, SYSTEM).unwrap_err();
         assert!(kept_runner(&root, "brain", t, true).is_none());
@@ -3031,7 +2957,6 @@ pub mod tests {
             Err(ApiError::TooBig)
         );
     }
-
 
     // ----- what the review of #35 found: each fails on the code before it -----
 
@@ -3302,16 +3227,7 @@ pub mod tests {
         let mut other = archive.clone();
         other.extend_from_slice(&[0; 16]);
         published(&api, &t, &other, &sha256_of(&other));
-        let e = fetch_runner(
-            &api,
-            &root,
-            "brain",
-            &t,
-            SYSTEM,
-            &shown,
-            &LIMITS,
-        )
-        .unwrap_err();
+        let e = fetch_runner(&api, &root, "brain", &t, SYSTEM, &shown, &LIMITS).unwrap_err();
         assert_eq!(e.why(), "changed since it was shown: check again");
         assert!(api.asked().iter().all(|p| !p.ends_with("/assets/8")));
     }
@@ -3544,16 +3460,7 @@ pub mod tests {
             name,
             size: archive.len() as u64,
         };
-        fetch_runner(
-            &api,
-            &root,
-            "brain",
-            &t,
-            SYSTEM,
-            &shown,
-            &LIMITS,
-        )
-        .unwrap();
+        fetch_runner(&api, &root, "brain", &t, SYSTEM, &shown, &LIMITS).unwrap();
         assert!(
             api.asked().iter().any(|p| p.ends_with("/assets/18")),
             "the one shown is downloaded"
@@ -3732,16 +3639,7 @@ pub mod tests {
             name,
             size: archive.len() as u64,
         };
-        fetch_runner(
-            &api,
-            &root,
-            "brain",
-            &t,
-            SYSTEM,
-            &shown,
-            &LIMITS,
-        )
-        .unwrap();
+        fetch_runner(&api, &root, "brain", &t, SYSTEM, &shown, &LIMITS).unwrap();
         assert_ne!(in_use(&root.join("brain/runner")), held);
         assert!(program.is_file(), "the run's version is still there");
 

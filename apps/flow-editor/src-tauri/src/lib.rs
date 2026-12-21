@@ -567,6 +567,7 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             runner::run_stop,
             runner::tools::tools_start,
             runner::tools::tools_read,
+            runner::tools::tools_stop,
             publish::commands::publish_info,
             publish::commands::publish_start,
             publish::commands::publish_unfinished,

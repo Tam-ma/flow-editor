@@ -19,7 +19,7 @@ use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
-use tauri::{AppHandle, Runtime};
+use tauri::{AppHandle, Runtime, State};
 
 /// What the runner's npx gets: the package as the runner names it, about how much is downloaded
 /// (its packages and npm's word on them), and how much it is once unpacked, which is how far it
@@ -203,12 +203,7 @@ impl Runner {
     /// npm's folder for them, when the runner gets them itself and there is a home folder to have
     /// them in.
     fn tools_folder(&self, found: &Found) -> Option<PathBuf> {
-        let place = found.lite.as_ref()?;
-        let released = found
-            .real
-            .as_ref()
-            .is_some_and(|p| p.from == Origin::Release);
-        if !released || place.wrangler {
+        if !needs_tools(found) {
             return None;
         }
         let set = self.npm_cache.lock().unwrap().clone();
@@ -233,6 +228,11 @@ impl Runner {
             .as_ref()
             .is_some_and(|g| g.end.0.lock().unwrap().is_none())
         {
+            return Ok(());
+        }
+        // A release that brings its own wrangler has nothing to get: no failure, and nothing starts.
+        if !needs_tools(found) {
+            *getting = None;
             return Ok(());
         }
         let Some(folder) = self.tools_folder(found) else {
@@ -362,6 +362,16 @@ fn env(place: &Place, cache: &Path, home: &Path) -> Vec<(OsString, OsString)> {
     env
 }
 
+/// Whether the runner is an older release, which gets its wrangler on its first run: one that
+/// brings no `wrangler/` of its own.
+fn needs_tools(found: &Found) -> bool {
+    let released = found
+        .real
+        .as_ref()
+        .is_some_and(|p| p.from == Origin::Release);
+    released && found.lite.as_ref().is_some_and(|place| !place.wrangler)
+}
+
 fn only_lite() -> HostError {
     let why = "only Lite's runner has tools to get before its first run";
     HostError::new(ErrorKind::Invalid, why)
@@ -392,6 +402,16 @@ pub(crate) async fn tools_start<R: Runtime>(
     .await
 }
 
+/// Stops getting them: npx and all it started. Its thread then lets go of the lock and its home.
+#[tauri::command]
+pub(crate) fn tools_stop(runner: State<'_, Runner>, source: String) -> Result<(), HostError> {
+    if source != "lite" {
+        return Err(only_lite());
+    }
+    runner.stop_tools();
+    Ok(())
+}
+
 /// How getting them goes.
 #[tauri::command]
 pub(crate) async fn tools_read<R: Runtime>(
@@ -418,12 +438,9 @@ pub(crate) async fn tools_read<R: Runtime>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::flows::HostError;
     use crate::github::Ask;
     #[cfg(unix)]
-    use crate::runner::lite::tests::{
-        marks, put_editor_node, put_release, put_script, releases,
-    };
+    use crate::runner::lite::tests::{marks, put_editor_node, put_release, put_script, releases};
     use crate::runner::tests::scratch;
     use crate::runner::{Found, Runner, Status};
     use std::time::Instant;
@@ -475,7 +492,6 @@ mod tests {
         releases(&runner, Some(program), || unreachable!());
         fs::create_dir_all(dir.join("cache")).unwrap();
         *runner.npm_cache.lock().unwrap() = Some(dir.join("cache"));
-        let no_checkout = Err(HostError::new(ErrorKind::NotACheckout, "none"));
         let found = runner.find_lite(Ask::Status, "macos", vec![]);
         (runner, found.unwrap())
     }
@@ -567,7 +583,9 @@ wait"#;
             crate::runner::lite::turn(&lock, "another", Duration::ZERO).is_ok()
         });
         soon("removed its home", || !home.exists());
-        soon("stopped what it started", || !crate::runner::is_running(child));
+        soon("stopped what it started", || {
+            !crate::runner::is_running(child)
+        });
         assert!(runner.read_tools(Duration::ZERO).is_none());
         assert!(runner.tools_needed(&found).is_some());
         let _ = fs::remove_dir_all(&dir);

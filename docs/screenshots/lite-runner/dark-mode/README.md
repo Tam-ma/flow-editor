@@ -13,4 +13,3 @@ The whole window at 1440×900, with the made-up pack. Every run is played from w
 - [lite-run-tools.png](lite-run-tools.png): An older release's first run on a computer: its tools are downloaded once, with how much and how far.
 - [lite-run-tools-failed.png](lite-run-tools-failed.png): When those tools could not be downloaded: a plain reason, npm's words under Details, and to try again.
 - [lite-run-not-available.png](lite-run-not-available.png): A release with no runner for this computer: a plain reason, why under Details, and to try again.
-- [lite-run-not-built.png](lite-run-not-built.png): With a developer folder, a tamma-brain checkout: what to build there, and its Node.

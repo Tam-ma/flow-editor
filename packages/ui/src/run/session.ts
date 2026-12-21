@@ -210,6 +210,10 @@ export class RunSession {
   };
   /** The release whose download failed: it is not tried again until asked. */
   private refused: string | null = null;
+  /** The release being downloaded: one at a time. */
+  private getting: string | null = null;
+  /** The release downloaded last: not downloaded again by itself. */
+  private got: string | null = null;
   private readonly listeners = new Set<() => void>();
   /** Tries again what getting the tools held up, for that source. */
   private afterTools: { source: SourceId; again: () => void } | null = null;
@@ -261,7 +265,8 @@ export class RunSession {
     // The release the flows name is downloaded without asking, unless that failed: then only when
     // asked again.
     const get = status.state === "missing" ? status.get : undefined;
-    if (get && keyOf(get) !== this.refused) void this.getRunner(source);
+    const key = get ? keyOf(get) : null;
+    if (key && key !== this.refused && key !== this.got) void this.getRunner(source);
   }
 
   setForm(form: Partial<RunForm>): void {
@@ -508,6 +513,10 @@ export class RunSession {
     if (!a || (source !== undefined && a.source !== source)) return;
     a.cancelled = true;
     a.ending = true;
+    // Tools being got for it: npm is stopped, with all it started, and lets go of what it held.
+    if (this.state.tools?.state === "getting") {
+      await this.runner.stopTools?.(a.source).catch(() => {});
+    }
     const { going } = this.state;
     if (going !== null) this.add(going, [{ kind: "order", order: "abort" }]);
     if (a.run !== null) {
@@ -565,7 +574,10 @@ export class RunSession {
     const status = this.statusOf(source);
     const get = status?.state === "missing" ? status.get : undefined;
     const { getRunner, readRunner } = this.runner;
-    if (!get || !getRunner || this.state.gettingRunner) return;
+    // One at a time: once it ends, what the flows name then is looked for again.
+    if (!get || !getRunner || this.getting !== null) return;
+    const key = keyOf(get);
+    this.getting = key;
     this.refused = null;
     this.set({ gettingRunner: { size: get.size, done: 0 }, runnerFailed: null, error: null });
     let over = false;
@@ -580,15 +592,17 @@ export class RunSession {
     void follow();
     try {
       await getRunner.call(this.runner, source, get);
-      over = true;
-      if (this.state.about?.source === source) await this.look(source);
+      this.got = key;
     } catch (e) {
-      over = true;
-      this.refused = keyOf(get);
+      this.refused = key;
       this.set({ runnerFailed: failure(e) });
     } finally {
+      over = true;
+      this.getting = null;
       this.set({ gettingRunner: null });
     }
+    // The flows may name another release by now: that one is downloaded, if it is not kept.
+    if (this.state.about?.source === source) await this.look(source);
   }
 
   /**
@@ -597,6 +611,7 @@ export class RunSession {
    */
   async getRunnerAgain(source: SourceId): Promise<void> {
     this.refused = null;
+    this.got = null;
     this.set({ runnerFailed: null });
     await this.look(source);
   }
@@ -620,6 +635,14 @@ export class RunSession {
       if (a.cancelled) return given();
       this.afterTools = { source, again };
       this.set({ tools: { state: "failed", bytes, details } });
+      // What the flows name now may need nothing got first: then that is what is offered.
+      void this.look(source).then(() => {
+        const now = this.statusOf(source);
+        if (this.afterTools && !(now?.state === "ready" && now.tools)) {
+          this.afterTools = null;
+          this.set({ tools: null });
+        }
+      });
       return false;
     };
     try {
@@ -644,7 +667,10 @@ export class RunSession {
   toolsAgain(): void {
     const after = this.afterTools;
     this.afterTools = null;
-    after?.again();
+    if (!after) return;
+    // As the release the flows name now needs: looked for first.
+    this.set({ tools: null });
+    void this.look(after.source).then(after.again);
   }
 
   /**

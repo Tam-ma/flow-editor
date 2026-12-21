@@ -295,11 +295,10 @@ function RunnerNote(props: {
       ) : null}
       <div className="run-go">
         {get ? (
-          props.failed ? (
-            <button type="button" onClick={props.onGet} data-testid="get-again">
-              Try again
-            </button>
-          ) : null
+          // Whenever it is not being downloaded: there is always a way on.
+          <button type="button" onClick={props.onGet} data-testid="get-again">
+            Try again
+          </button>
         ) : (
           <button type="button" onClick={props.onLook} data-testid="look-again">
             {own ? "Try again" : "Look again"}
@@ -433,13 +432,16 @@ function RunForm(
                 Reset
               </button>
             ) : null}
-            <button
-              type="button"
-              onClick={() => void session.pickRunner(source)}
-              data-testid="pick-runner"
-            >
-              Change…
-            </button>
+            {/* The release the flows name is the only runner: no other program is chosen. */}
+            {status.program.from === "release" ? null : (
+              <button
+                type="button"
+                onClick={() => void session.pickRunner(source)}
+                data-testid="pick-runner"
+              >
+                Change…
+              </button>
+            )}
           </span>
         </div>
       ) : null}

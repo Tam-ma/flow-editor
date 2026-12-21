@@ -208,6 +208,8 @@ export interface RunnerHost {
   getTools?(source: SourceId): Promise<void>;
   /** How getting them goes, waiting a while for something new. */
   readTools?(source: SourceId): Promise<ToolsProgress>;
+  /** Stops getting them: npm and all it started, letting go of what it held. */
+  stopTools?(source: SourceId): Promise<void>;
   /** Takes the one place for a run; its id. From then on {@link stopRun} ends whatever comes. */
   reserveRun(): Promise<number>;
   /** Starts the run in the place taken. Fails when it was stopped meanwhile. */

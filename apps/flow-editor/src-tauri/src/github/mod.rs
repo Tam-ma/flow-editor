@@ -145,8 +145,6 @@ pub struct GitHub {
     dirs: Option<(PathBuf, PathBuf)>,
     /// GitHub as the tests make it, in place of the signed-in account's.
     api: Option<Arc<dyn Api>>,
-    /// How a runner is tried before it is kept.
-    start: fn(&Path) -> Result<(), String>,
     /// The runners being downloaded, by source: how many bytes of each have come.
     getting: Mutex<HashMap<String, Arc<AtomicU64>>>,
 }
@@ -229,7 +227,6 @@ impl GitHub {
             attempt: Mutex::new(0),
             dirs: None,
             api: None,
-            start: tools::starts,
             getting: Mutex::default(),
         }
     }
@@ -685,7 +682,6 @@ impl GitHub {
         }
         let system = tools::system().ok_or("there is no runner for this computer")?;
         let api = self.api(config)?;
-        let start = self.start;
         let asset = tools::Asset {
             id: shown.asset,
             name: format!("{}.tar.gz", tools::folder_of(system)),
@@ -704,7 +700,6 @@ impl GitHub {
             &t,
             system,
             &asset,
-            &start,
             &tools::LIMITS,
             Some(seen),
         );

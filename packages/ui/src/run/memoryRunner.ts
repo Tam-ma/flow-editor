@@ -142,8 +142,9 @@ export class MemoryRunner implements RunnerHost {
   } | null = null;
   /** The releases asked for. */
   readonly got: { source: SourceId; get: RunnerGet }[] = [];
-  /** How many times the tools were asked for. */
+  /** How many times the tools were asked for, and stopped. */
   toolsAsked = 0;
+  toolsStopped = 0;
   /** The stand-in results saved, by file name. */
   readonly saved = new Map<string, string>();
   /** What was asked to run, and the lines sent to the runner, in order. */
@@ -217,7 +218,9 @@ export class MemoryRunner implements RunnerHost {
     if (!lite) throw new HostError("invalid", `${source} has no release to get`);
     if (lite.getFails) throw new HostError("io", lite.getFails);
     while (lite.holdGet || lite.downloads?.length) await new Promise((r) => setTimeout(r, 20));
-    lite.status = liteReady();
+    // Kept, when it is still the release the flows name.
+    const now = lite.status.state === "missing" ? lite.status.get : undefined;
+    if (now && now.asset === get.asset && now.commit === get.commit) lite.status = liteReady();
   }
 
   async readRunner(source: SourceId): Promise<number | null> {
@@ -230,6 +233,11 @@ export class MemoryRunner implements RunnerHost {
   async getTools(source: SourceId): Promise<void> {
     if (source !== "lite" || !this.lite) throw new HostError("invalid", "only Lite's");
     this.toolsAsked++;
+  }
+
+  async stopTools(source: SourceId): Promise<void> {
+    if (source !== "lite" || !this.lite) throw new HostError("invalid", "only Lite's");
+    this.toolsStopped++;
   }
 
   async readTools(source: SourceId): Promise<ToolsProgress> {
