@@ -86,10 +86,11 @@ describe("the step inspector", () => {
     expect(screen.getByLabelText("Action")).toHaveProperty("value", "repos.find");
   });
 
-  it("names each input in words, with the name the flow's JSON has as its hint", () => {
+  it("names each input in words, with the name the flow's JSON has only in a tooltip", () => {
     setup(listing, "scan");
     const field = screen.getByLabelText("Max depth").closest(".field") as HTMLElement;
-    expect(field.querySelector(".field-hint")?.textContent).toContain("max_depth");
+    expect(field.textContent).not.toContain("max_depth");
+    expect(field.querySelector("label")?.getAttribute("title")).toBe("max_depth");
     expect(screen.queryByLabelText("max_depth")).toBeNull();
   });
 

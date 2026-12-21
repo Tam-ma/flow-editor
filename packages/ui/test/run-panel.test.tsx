@@ -158,7 +158,14 @@ describe("the Run panel", () => {
     fireEvent.change(screen.getByTestId("add-breakpoint"), { target: { value: "scan" } });
     click("run");
     await waitFor(() => expect(status()).toBe("Paused"));
-    expect(screen.getByTestId("step-detail").textContent).toContain("max_entries");
+    // Each input by its title, with the file's name in a tooltip, and the JSON a click away.
+    const detail = screen.getByTestId("step-detail");
+    const entries = within(detail).getByText("Max entries", { selector: "dt" });
+    expect(entries.getAttribute("title")).toBe("max_entries");
+    const words = detail.cloneNode(true) as HTMLElement;
+    for (const e of words.querySelectorAll("details")) e.remove();
+    expect(words.textContent).not.toContain("max_entries");
+    expect(detail.querySelector("details pre")?.textContent).toContain('"max_entries"');
     await paused();
     click("order-step");
     await waitFor(() => expect(screen.queryByTestId("ran-any-1")).not.toBeNull());

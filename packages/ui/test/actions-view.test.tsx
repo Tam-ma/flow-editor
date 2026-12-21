@@ -245,7 +245,7 @@ describe("the messages above the actions", () => {
 });
 
 describe("the names on an action's page", () => {
-  it("are in words, with the name a flow uses beside them, and the details say no catalog", async () => {
+  it("are in words, with the name a flow uses in a tooltip, and the details say no catalog", async () => {
     const tidy = {
       id: "sample.paper.tidy",
       title: "Tidy the shelf",
@@ -270,8 +270,10 @@ describe("the names on an action's page", () => {
     pick("sample.paper.tidy");
     const names = [...document.querySelectorAll(".ap-list .ap-line")].map((l) => [
       l.querySelector(".ap-name")?.textContent,
-      l.querySelector(".raw-name")?.textContent,
+      l.querySelector(".ap-name")?.getAttribute("title"),
     ]);
+    const lines = [...document.querySelectorAll(".ap-list .ap-line")].map((l) => l.textContent);
+    expect(lines.join(" ")).not.toMatch(/shelf_id|maxSheets/);
     expect(names).toEqual([
       ["Shelf id", "shelf_id"],
       ["At most", "maxSheets"],

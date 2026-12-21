@@ -1255,3 +1255,41 @@ describe("what the review found again", () => {
     expect(card(now()).exact_calls).toEqual([]);
   });
 });
+
+describe("the names a flow's file gives its fields", () => {
+  /** The words on the page that are not the JSON, nor said only when pointed at. */
+  const shown = () => {
+    const copy = document.body.cloneNode(true) as HTMLElement;
+    for (const e of copy.querySelectorAll("pre, textarea, .cm-editor")) e.remove();
+    return copy.textContent ?? "";
+  };
+  /** The file's name of each titled field, from the tooltip on its title. */
+  const tooltips = () =>
+    [...document.querySelectorAll("label[title], legend[title]")].map((e) => [
+      e.textContent,
+      e.getAttribute("title"),
+    ]);
+  const cases: [string, Made, string, string[]][] = [
+    ["Desktop", desktop, "scan", ["max_depth", "max_entries", "skip_case", "deadline_ms"]],
+    ["Lite", { ...lite, adapter: liteAdapter(0, pinnedCatalog) }, "fold", ["max_turns"]],
+    ["Brain", brainFlow, "Begin", ["maxProbes", "retriesJson"]],
+    ["Brain outputs", brainFlow, "Record", ["resultJson", "stateJson", "nextStateJson"]],
+  ];
+  it.each(cases)("are under the titles, in a tooltip only: %s", (_, made, step, names) => {
+    show(made, step);
+    const tips = tooltips();
+    for (const name of names) {
+      expect(shown()).not.toContain(name);
+      expect(tips.map(([, t]) => t)).toContain(name);
+    }
+    // A title is in words, never the name it stands for.
+    for (const [words, name] of tips) expect(words).not.toBe(name);
+    expect(document.querySelector(".raw-name")).toBeNull();
+  });
+
+  it("and a flow's limits the same", () => {
+    show(desktop, null);
+    expect(shown()).not.toContain("max_steps");
+    expect(tooltips()).toContainEqual(["Max steps", "max_steps"]);
+  });
+});
