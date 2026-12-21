@@ -82,8 +82,33 @@ export class PublishSession {
   /** What is still to be fixed, or to be known, by file. */
   private found: ReadonlyMap<string, FoundIn> = new Map();
   private readonly listeners = new Set<() => void>();
+  /** Publishes asked for and not yet made into a request: the draft saves and checks first. */
+  private preparations = 0;
 
   constructor(readonly host: PublishHost) {}
+
+  /**
+   * A publish is asked for: held as being prepared until what is given back is called, once.
+   * The draft holds it from the yes until it has asked {@link start}.
+   */
+  prepare(): () => void {
+    let held = true;
+    this.preparations++;
+    this.tellAll();
+    return () => {
+      if (!held) return;
+      held = false;
+      this.preparations--;
+      this.tellAll();
+    };
+  }
+
+  /**
+   * Whether a publish is asked for that the host does not have yet: one being prepared, or
+   * started and without its number. A restart then would lose it, and what was written for it.
+   */
+  readonly preparing = (): boolean =>
+    this.preparations > 0 || (this.job !== null && this.job.id === null && !isOver(this.job.state));
 
   readonly subscribe = (f: () => void) => {
     this.listeners.add(f);

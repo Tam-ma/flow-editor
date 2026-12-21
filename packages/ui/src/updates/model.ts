@@ -99,6 +99,13 @@ export interface Work {
   typing?: string[];
   /** The flows whose stand-in results are not saved to a file. */
   standIns?: string[];
+  /**
+   * The flows whose save is still writing, as `id version`. Until it lands, an undo back to the
+   * text saved before looks saved, and the write then makes it unsaved.
+   */
+  saving?: string[];
+  /** A publish asked for that the host does not have yet: from the yes until it is started. */
+  publishing?: boolean;
 }
 
 /** What the page gives the updates: its work as it is now, and a way to freeze it. */
@@ -125,6 +132,10 @@ export function whyNot(work: Work): string[] {
   }
   if (work.standIns?.length)
     why.push(`The stand-in results of ${list(work.standIns)} are not saved.`);
+  const saving = work.saving ?? [];
+  if (saving.length)
+    why.push(`${list(saving)} ${saving.length === 1 ? "is" : "are"} still being saved.`);
+  if (work.publishing) why.push("A publish is being prepared.");
   if (work.running) why.push(`A run of ${work.running} is going.`);
   return why;
 }

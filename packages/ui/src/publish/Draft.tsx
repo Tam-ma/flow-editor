@@ -155,9 +155,12 @@ export function Draft(props: {
    */
   const start = async () => {
     props.onBusy?.(true);
+    // From the yes until the session has the request: a restart waits.
+    const prepared = session.prepare();
     try {
       await check();
     } finally {
+      prepared();
       props.onBusy?.(false);
     }
   };

@@ -330,6 +330,13 @@ describe("in words", () => {
       "A box you are typing in and the rollback's changelog note have text that is not written yet.",
       "The stand-in results of a and b are not saved.",
     ]);
+    expect(whyNot({ unsaved: [], running: null, saving: ["a 1.0.0"], publishing: true })).toEqual([
+      "a 1.0.0 is still being saved.",
+      "A publish is being prepared.",
+    ]);
+    expect(whyNot({ unsaved: [], running: null, saving: ["a 1.0.0", "b 2.0.0"] })).toEqual([
+      "a 1.0.0 and b 2.0.0 are still being saved.",
+    ]);
   });
 
   it("says anything else it does not know plainly", () => {
