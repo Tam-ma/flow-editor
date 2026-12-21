@@ -15,7 +15,7 @@ import {
   tidies,
   tidy,
 } from "./flows.ts";
-import { changeFolder, openSettings, pickSetting } from "./settings.ts";
+import { changeFolder, openOwnFolders, openSettings, pickSetting } from "./settings.ts";
 import { onlyThere, openSheet, openTidy, versionsPage } from "./versions.ts";
 
 /**
@@ -806,18 +806,27 @@ export const SCENES: Scene[] = [
   },
   {
     name: "no-checkout",
-    says: "The first start: no flows folder is chosen yet, and one button chooses it.",
+    says: "The first start: the flows come from GitHub; a developer's own folders are a link away.",
     go: async (page) => {
       await page.goto("/?seed=none");
-      await expect(page.getByRole("heading", { name: "Choose your flows folder" })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Flows from GitHub" })).toBeVisible();
+      await expect(page.getByTestId("folder-state")).toHaveCount(0);
     },
   },
   {
     name: "settings",
-    says: "The settings: the folders, the editor's own copies the open flow is checked by, the engine, the colours.",
+    says: "The settings: the flows from GitHub, the editor's own copies the open flow is checked by, the engine, the colours; a developer's own folders closed.",
     go: async (page) => {
       await review(page);
       await openSettings(page);
+    },
+  },
+  {
+    name: "settings-own-folders",
+    says: "The settings with a developer's own folders open: the flows folder and each source's.",
+    go: async (page) => {
+      await review(page);
+      await openOwnFolders(page);
     },
   },
   {

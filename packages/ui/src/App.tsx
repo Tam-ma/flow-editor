@@ -358,6 +358,11 @@ export function App(props: {
   /** Whether any checkout is chosen that may hold the source's flows. */
   const chosenAny = !!(settings?.flows || settings?.checkouts[sourceId]);
   /**
+   * A developer's own folders are in use: one is chosen. Only then does the window say anything of
+   * folders; the flows otherwise come from GitHub, in the editor's own copy.
+   */
+  const ownFolders = !!(settings?.flows || Object.values(settings?.checkouts ?? {}).some(Boolean));
+  /**
    * While the checkout is being changed: nothing can be edited, opened or saved from before the
    * unsaved changes are counted, and no flow is shown once the host is asked to switch (`to`).
    */
@@ -429,6 +434,12 @@ export function App(props: {
   const [dialog, setDialog] = useState<ReactNode>(null);
   /** The settings are open: folders, engine and colours. */
   const [settingsOpen, setSettingsOpen] = useState(false);
+  /** The settings open at the developer's own folders. */
+  const [atFolders, setAtFolders] = useState(false);
+  const openSettings = useCallback((folders = false) => {
+    setAtFolders(folders);
+    setSettingsOpen(true);
+  }, []);
   const asking = question !== null || dupOpen || dialog !== null || settingsOpen;
   useFocusBack(asking, "main");
   useFocusBack(browsing, "main");
@@ -1450,7 +1461,7 @@ export function App(props: {
     const onKey = (e: KeyboardEvent) => {
       if (isShortcut(e) && e.key === ",") {
         e.preventDefault();
-        if (!asking) setSettingsOpen(true);
+        if (!asking) openSettings();
         return;
       }
       if (!isShortcut(e) || e.key.toLowerCase() !== "b") return;
@@ -1462,7 +1473,7 @@ export function App(props: {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [togglePanel, unseen, asking]);
+  }, [togglePanel, unseen, asking, openSettings]);
 
   // Keyboard: undo, redo, save, delete the selected step. From the moment a flow is drawn: a later
   // effect would let a key pressed at once act on the flow that was here before.
@@ -1649,31 +1660,31 @@ export function App(props: {
   /** The flows of the folder could not be listed. */
   const listFailed = listError !== null;
   /** A folder that is missing or cannot be read, in a word for the sidebar. */
-  const folderWord = !chosenAny
-    ? settings
+  const folderWord = !ownFolders
+    ? null
+    : !chosenAny
       ? { word: "No flows folder", first: true }
-      : null
-    : contract?.lost
-      ? { word: `${source.displayName} folder cannot be opened`, first: false }
-      : listFailed
-        ? { word: "Flows folder unreadable", first: false }
-        : contract?.errors.length
-          ? { word: `${source.displayName} folder unreadable`, first: false }
-          : null;
+      : contract?.lost
+        ? { word: `${source.displayName} folder cannot be opened`, first: false }
+        : listFailed
+          ? { word: "Flows folder unreadable", first: false }
+          : contract?.errors.length
+            ? { word: `${source.displayName} folder unreadable`, first: false }
+            : null;
   /** All the window has to say now: the most serious shows above the work. */
   const messages: Message[] = [
-    ...(contract?.lost
+    ...(ownFolders && contract?.lost
       ? [
           {
             key: "contract",
             level: "error" as const,
             testId: "folder-lost",
             text: `${contract.lost.replace(/\.$/, "")}. Until it can, flows are checked against the editor's own copies of its files, and ${source.displayName} may refuse what passes here.`,
-            action: { label: "Open settings", run: () => setSettingsOpen(true) },
+            action: { label: "Open settings", run: () => openSettings(true) },
           },
         ]
       : []),
-    ...(contract?.errors.length
+    ...(ownFolders && contract?.errors.length
       ? [
           {
             key: "contract",
@@ -1803,7 +1814,8 @@ export function App(props: {
         words={source.words}
         onSource={showSource}
         loading={loading}
-        onSettings={() => setSettingsOpen(true)}
+        onSettings={() => openSettings()}
+        onFolders={() => openSettings(true)}
         onOpen={openFlow}
         store={store}
         hidden={!panels.sidebar}
@@ -1911,7 +1923,7 @@ export function App(props: {
                       The flows folder cannot be read now. Choose another in the settings, or fix it
                       and choose it again.
                     </p>
-                    <button type="button" onClick={() => setSettingsOpen(true)}>
+                    <button type="button" onClick={() => openSettings(true)}>
                       Open settings
                     </button>
                   </div>
@@ -1923,20 +1935,19 @@ export function App(props: {
                     </p>
                   </div>
                 ) : !chosenAny && settings ? (
-                  <div className="empty-card">
-                    <h2>Choose your flows folder</h2>
+                  <div className="empty-card" data-testid="flows-from-github">
+                    <h2>Flows from GitHub</h2>
+                    {/* Sign-in and the editor's own copy of the flows go here. */}
                     <p className="muted">
-                      It is the folder of the flows repository, with a flows.json in it. Every flow
-                      is read from it and saved to it.
+                      Sign in with GitHub to get the flows. The editor keeps its own copy of them.
                     </p>
                     <button
                       type="button"
-                      className="primary"
-                      onClick={() => void changeCheckout("flows")}
-                      disabled={!!switching}
-                      data-testid="choose-flows"
+                      className="link"
+                      onClick={() => openSettings(true)}
+                      data-testid="own-folders-open"
                     >
-                      Choose folder…
+                      Use your own folders…
                     </button>
                   </div>
                 ) : (
@@ -2074,6 +2085,7 @@ export function App(props: {
       {settingsOpen ? (
         <SettingsDialog
           source={source}
+          folders={atFolders}
           settings={settings}
           listing={listing}
           ownCopies={ownCopies}

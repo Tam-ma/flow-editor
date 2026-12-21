@@ -108,6 +108,8 @@ export function Sidebar(props: {
   /** Nothing here can be used for now. */
   inert?: boolean;
   onSettings: () => void;
+  /** Opens the settings at the developer's own folders. */
+  onFolders: () => void;
   onOpen: (id: string, part?: PartAt) => void;
   // biome-ignore lint/suspicious/noExplicitAny: any source's document
   store: EditorStore<any> | null;
@@ -184,7 +186,7 @@ export function Sidebar(props: {
           <button
             type="button"
             className="folder-state"
-            onClick={props.onSettings}
+            onClick={props.onFolders}
             title="Open the settings to choose the folder"
             data-testid="folder-state"
           >

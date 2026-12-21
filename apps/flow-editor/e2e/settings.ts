@@ -18,9 +18,18 @@ export async function closeSettings(page: Page): Promise<void> {
   await expect(settingsDialog(page)).toBeHidden();
 }
 
+/** Opens the developer's own folders in the settings, which are closed at first. */
+export async function openOwnFolders(page: Page): Promise<Locator> {
+  const own = (await openSettings(page)).getByTestId("own-folders");
+  if (!(await own.evaluate((d) => (d as HTMLDetailsElement).open))) {
+    await own.locator("summary").click();
+  }
+  return own;
+}
+
 /** Changes a folder: the settings close, and the folder picker opens. */
 export async function changeFolder(page: Page, which: "flows" | "product"): Promise<void> {
-  await (await openSettings(page)).getByTestId(`change-${which}`).click();
+  await (await openOwnFolders(page)).getByTestId(`change-${which}`).click();
 }
 
 /** Picks a value of the settings, such as the engine, and closes them. */

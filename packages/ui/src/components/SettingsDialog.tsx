@@ -1,8 +1,8 @@
-import type { OwnCopy } from "@flow-editor/core";
+import type { OwnCopy, SourceId } from "@flow-editor/core";
 import { type EngineChoice, engineLabel } from "../engines.ts";
 import { trapTab } from "../focus.ts";
 import type { CheckoutOf, Listing, Mode, Settings } from "../host.ts";
-import type { SourceDef } from "../sources.ts";
+import { SOURCES, type SourceDef } from "../sources.ts";
 
 const MODES: [Mode, string][] = [
   ["system", "As the system"],
@@ -69,7 +69,7 @@ function OwnCopies(props: {
 
 /** A folder, in full, with what it is for and a way to choose another. */
 function Folder(props: {
-  id: "flows" | "product";
+  id: "flows" | "product" | SourceId;
   label: string;
   path: string | undefined;
   about: string;
@@ -108,9 +108,15 @@ function Folder(props: {
   );
 }
 
-/** The folders, the colours and the engine: what is set once and holds for every flow. */
+/**
+ * Where the flows come from, the colours and the engine: what is set once and holds for every flow.
+ * The flows come from GitHub, in the editor's own copy; a developer's own folders are apart, closed
+ * unless they are what the settings were opened for.
+ */
 export function SettingsDialog(props: {
   source: SourceDef;
+  /** Open at the developer's own folders, as something about one of them is to be put right. */
+  folders?: boolean;
   settings: Settings | null;
   listing: Listing | null;
   /** The editor's own copies that the flow that is open is checked by; none when none is open. */
@@ -150,8 +156,21 @@ export function SettingsDialog(props: {
         }}
       >
         <h2 id="settings-title">Settings</h2>
-        <section aria-labelledby="settings-folders">
-          <h3 id="settings-folders">Folders</h3>
+        <section aria-labelledby="settings-github">
+          <h3 id="settings-github">Flows from GitHub</h3>
+          {/* Sign-in and the editor's own copy of the flows go here. */}
+          <p className="muted" data-testid="github-slot">
+            Sign in with GitHub to get the flows. The editor keeps its own copy of them.
+          </p>
+        </section>
+        <OwnCopies
+          source={source}
+          copies={props.ownCopies}
+          noFolder={props.noFolder}
+          lost={props.lost !== undefined}
+        />
+        <details className="own-folders" data-testid="own-folders" open={props.folders}>
+          <summary>For developers: use your own folders</summary>
           <Folder
             id="flows"
             label="Flows folder"
@@ -174,13 +193,18 @@ export function SettingsDialog(props: {
               {from}
             </p>
           ) : null}
-          <OwnCopies
-            source={source}
-            copies={props.ownCopies}
-            noFolder={props.noFolder}
-            lost={props.lost !== undefined}
-          />
-        </section>
+          {SOURCES.filter((s) => s.id !== source.id).map((s) => (
+            <Folder
+              key={s.id}
+              id={s.id}
+              label={`${s.displayName} folder`}
+              path={settings.checkouts[s.id]}
+              about={`${s.displayName}'s own repository, for its flows.`}
+              disabled={props.busy}
+              onChange={() => props.onChange(s.id)}
+            />
+          ))}
+        </details>
         {props.engines.length ? (
           <section aria-labelledby="settings-engine">
             <h3 id="settings-engine">Engine</h3>
