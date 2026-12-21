@@ -134,6 +134,21 @@ describe("a reason for a version, from tamma-brain", () => {
     expect(m).toContain("can now end not delivered");
     expect(m).not.toMatch(/read file|open pull request|fetch page|docs server|provider_turn/);
   });
+
+  it("leaves a playbook id at the start of a pack-level reason as written even if it matches a catalog name", () => {
+    const [said] = versionIssues([
+      {
+        code: "bump-too-small",
+        pack: "sample-pack@1.0.1",
+        message:
+          "1.0.0 -> 1.0.1: needs a major bump (provider_turn: stage 'build' removed; tests_pass: stage 'check' adds provider_turn), got patch",
+      },
+    ]);
+    const m = said?.message ?? "";
+    expect(m).toContain("provider_turn: step 'build' removed");
+    expect(m).toContain("tests_pass: step 'check' adds the Model turn call");
+    expect(m).not.toContain("the Model turn call: step 'build' removed");
+  });
 });
 
 describe("two Lite problems that read alike", () => {

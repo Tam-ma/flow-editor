@@ -1,4 +1,4 @@
-import type { IssueCode } from "@flow-editor/core";
+import type { Issue, IssueCode } from "@flow-editor/core";
 import type { ReactNode } from "react";
 
 // What the window has to say, one message at a time: the most serious above the work, and the
@@ -22,7 +22,7 @@ export interface Message {
   /** What it is about, in a few words, for the one line above the work that points to it. */
   brief?: string;
   /** The problems of the open flow it says already, which the list then leaves out. */
-  covers?: IssueCode;
+  covers?: IssueCode | ((issue: Issue) => boolean);
 }
 
 /** The most serious first; of those alike, the one given first. */

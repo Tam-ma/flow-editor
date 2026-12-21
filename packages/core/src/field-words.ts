@@ -4,7 +4,7 @@
  */
 
 import type { ActionCatalog, Floor, Issue } from "./model.ts";
-import { exactIn, type StoredUnit, timeIn, timeText, timeTitle } from "./times.ts";
+import { exactIn, type StoredUnit, storedWord, timeIn, timeText, timeTitle } from "./times.ts";
 import { NAME_MAX, sentenceOf, wordsOf } from "./words.ts";
 
 /**
@@ -20,27 +20,64 @@ export function fieldTitle(name: string): string {
   return sentenceOf(words) || name;
 }
 
-const number = (n: number) =>
-  Number.isFinite(n) ? n.toLocaleString("en-US", { maximumFractionDigits: 20 }) : String(n);
+/** Digits with thousands separators, in linear time without regexes. */
+function groupDigits(int: string): string {
+  const n = int.length;
+  if (n <= 3) return int;
+  const first = n % 3 || 3;
+  let out = int.slice(0, first);
+  for (let i = first; i < n; i += 3) out += `,${int.slice(i, i + 3)}`;
+  return out;
+}
+
+/** A decimal with its thousands marked, as it is written: `90500.25` is "90,500.25". */
+const grouped = (int: string, frac: string) => `${groupDigits(int)}${frac ? `.${frac}` : ""}`;
+
+/** Strips leading zeros while keeping at least one digit (`"000"` -> `"0"`). */
+function trimLeadingZeros(digits: string): string {
+  let i = 0;
+  while (i < digits.length - 1 && digits[i] === "0") i++;
+  return digits.slice(i);
+}
+
+/** Strips trailing zeros in linear time (`"00001"` -> `"00001"`, `"1200"` -> `"12"`). */
+function trimTrailingZeros(digits: string): string {
+  let end = digits.length;
+  while (end > 0 && digits[end - 1] === "0") end--;
+  return digits.slice(0, end);
+}
+
+/** Formats a signed decimal string with thousands separators and no `Number` round-trip. */
+function groupDecimal(text: string): string {
+  const neg = text.startsWith("-") ? "-" : "";
+  const body = neg ? text.slice(1) : text;
+  const dot = body.indexOf(".");
+  const int = dot < 0 ? body : body.slice(0, dot);
+  const frac = dot < 0 ? "" : body.slice(dot + 1);
+  return `${neg}${grouped(int, frac)}`;
+}
 
 /**
  * A value, as a time when it is kept in `unit`: in the best unit it is whole in ("2 hours"), and
  * never in milliseconds, which are seconds then ("1.5 seconds"); below 0 too.
  */
 export function amountText(value: number, unit?: StoredUnit): string {
-  if (!Number.isSafeInteger(value)) return exactAmount(String(value), unit) ?? number(value);
-  if (!unit) return number(value);
+  if (!Number.isSafeInteger(value)) {
+    const raw = String(value);
+    return (
+      exactAmount(raw, unit) ??
+      (unit && Number.isFinite(value) ? `${raw} ${storedWord(unit)}` : raw)
+    );
+  }
+  if (!unit) return groupDecimal(String(value));
   if (value < 0) return `-${amountText(-value, unit)}`;
   if (value === 0) return "0 seconds";
   const text = timeText(value, unit);
   if (unit !== "ms" || !text.endsWith(" ms")) return text;
-  const s = exactIn(value, "ms", "s") ?? String(value / 1000);
-  return `${number(Number(s))} ${s === "1" ? "second" : "seconds"}`;
+  const s = exactIn(value, "ms", "s");
+  if (s === undefined) return `${groupDecimal(String(value))} milliseconds`;
+  return `${groupDecimal(s)} ${s === "1" ? "second" : "seconds"}`;
 }
-
-/** A decimal with its thousands marked, as it is written: `90500.25` is "90,500.25". */
-const grouped = (int: string, frac: string) =>
-  `${int.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}${frac ? `.${frac}` : ""}`;
 
 /**
  * A number as it is written, in its unit when it is a time, with no double in between: a bound of
@@ -53,13 +90,13 @@ export function exactAmount(text: string, unit?: StoredUnit): string | undefined
   const [, sign = "", int = "", frac = ""] = m;
   if (!frac && Number.isSafeInteger(Number(text))) return amountText(Number(text), unit);
   if (!unit) return `${sign}${grouped(int, frac)}`;
-  // Milliseconds are said in seconds: the point moves three places.
-  const digits = `${int}${frac}`.padStart(int.length + 3, "0");
-  const at = unit === "ms" ? digits.length - frac.length - 3 : int.length;
-  const whole = (unit === "ms" ? digits.slice(0, at) : int).replace(/^0+(?=\d)/, "");
-  const part = (unit === "ms" ? digits.slice(at) : frac).replace(/0+$/, "");
+  // Milliseconds are said in seconds: shift the decimal point three places left as a string.
+  const padded = `000${int}`;
+  const whole = trimLeadingZeros(unit === "ms" ? padded.slice(0, -3) : int);
+  const part = trimTrailingZeros(unit === "ms" ? `${padded.slice(-3)}${frac}` : frac);
+  const neg = sign === "-" && (whole !== "0" || part !== "") ? "-" : "";
   const one = whole === "1" && !part;
-  return `${sign}${grouped(whole, part)} ${one ? "second" : "seconds"}`;
+  return `${neg}${grouped(whole, part)} ${one ? "second" : "seconds"}`;
 }
 
 /** An outcome as words: `depth_limit` is "depth limit"; an outcome the file names is not changed otherwise. */
@@ -267,7 +304,7 @@ export function inFieldWords(issue: Issue): Issue {
   const m = issue.message;
   const field = (issue.pointer ?? "").split("/").at(-1) ?? "";
   const unit = timeIn(field);
-  const said = (n: string) => exactAmount(n, unit) ?? n;
+  const said = (n: string) => exactAmount(n, unit) ?? (unit ? `${n} ${storedWord(unit)}` : n);
   const HOW = { ">=": "at least", "<=": "at most", ">": "more than", "<": "less than" };
   // Each rule: the schema's message (after what a caller put before it), and the same in words.
   const rules: [RegExp, (g: string[]) => string | undefined][] = [

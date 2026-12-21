@@ -891,7 +891,7 @@ export const SCENES: Scene[] = [
   },
   {
     name: "settings",
-    says: "The settings: the flows from GitHub, the editor's own copies the open flow is checked by, the engine, the colours; a developer's own folders closed.",
+    says: "The settings: the flows from GitHub, the engine, the colours; a developer's own folders closed.",
     go: async (page) => {
       await review(page);
       await openSettings(page);
@@ -899,7 +899,7 @@ export const SCENES: Scene[] = [
   },
   {
     name: "settings-own-folders",
-    says: "The settings with a developer's own folders open: the flows folder and each source's.",
+    says: "The settings with a developer's own folders open: the flows folder, each source's, and any editor copy in use.",
     go: async (page) => {
       await review(page);
       await openOwnFolders(page);

@@ -103,11 +103,12 @@ const CALL_WORDS: Record<string, (value: string) => string> = {
 
 /**
  * tamma-brain's reasons, with the words the editor has for the parts of a playbook, its fields,
- * calls and outcomes. What a playbook writes as a value (a step's id, a tool, a server) stays as
- * it is written.
+ * calls and outcomes. What a playbook writes as a value (a step's id, a tool, a server) and a
+ * playbook's id at the start of a pack-level reason stay as they are written.
  */
-const inWords = (reasons = "") =>
-  reasons
+const oneReasonInWords = (reason: string) => {
+  const [, prefix = "", body = reason] = /^([^\s:]+: )(.*)$/s.exec(reason) ?? [];
+  const worded = body
     .replace(/\bstage '/g, "step '")
     .replace(/\bworkflow '/g, "playbook '")
     .split(/('[^']*')/)
@@ -128,6 +129,10 @@ const inWords = (reasons = "") =>
           ),
     )
     .join("");
+  return `${prefix}${worded}`;
+};
+
+const inWords = (reasons = "") => reasons.split("; ").map(oneReasonInWords).join("; ");
 
 /**
  * The `requires` a finding asks for, which it ends with (`{"engine": ">=3", "gateway": ">=0.2.0"}

@@ -78,6 +78,15 @@ describe("flow-editor validate, versions and calls", () => {
     expect(r.out).toMatch(
       /1\.0\.1\.json:\d+:\d+: error \[version-bump\].*needs version 2\.0\.0 or higher/,
     );
+    expect(r.out).toContain("previous 1.0.0");
+    expect(r.out).not.toContain("published 1.0.0");
+    // With --shipped, the baseline is called published.
+    const shipped = cli(
+      ["validate", "--shipped", join(flow, "1.0.0.json"), join(flow, "1.0.1.json")],
+      dir,
+    );
+    expect(shipped.code).toBe(1);
+    expect(shipped.out).toContain("published 1.0.0");
   });
 
   it("refuses --shipped that does not parse or names another flow", () => {

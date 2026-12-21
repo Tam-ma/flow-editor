@@ -247,7 +247,7 @@
     "picked": 4,
     "pointer": 87,
     "picked under the pointer": 5,
-    "focus": 56,
+    "focus": 39,
     "edge of a port": 26
   },
   "run-ready": {
@@ -1127,7 +1127,7 @@
     "focus": 8
   },
   "settings": {
-    "text": 21,
+    "text": 9,
     "edge of a control": 3,
     "value": 2,
     "pointer": 56,
@@ -1318,7 +1318,7 @@
     "focus": 47
   },
   "mode-focus": {
-    "text": 21,
+    "text": 9,
     "edge of a control": 3,
     "value": 2,
     "pointer": 56,

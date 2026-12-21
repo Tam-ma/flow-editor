@@ -511,6 +511,57 @@ describe("the rules in the folder", () => {
     expect(problems()).toContain("shared-flow.schema.json");
   });
 
+  it("keeps an unknown-feature warning from a valid catalog when a schema file is broken", async () => {
+    const host = seeded();
+    const cat = JSON.parse(contract("action-catalog.stub.json"));
+    cat.engine.features["future:thing"] = 3;
+    host.files.set(CATALOG, JSON.stringify(cat));
+    host.files.set(`${FLOWS}/shared-flow.schema.json`, "{");
+    await start(host);
+    await openFlow("sample.repos.list");
+    const panel = screen.getByTestId("issues");
+    expect(within(panel).getByTestId("contract-error").textContent).toContain(
+      "shared-flow.schema.json",
+    );
+    expect(panel.textContent).toContain("future:thing");
+    expect(screen.getByTestId("issue-counts").textContent).toMatch(/1 warning/);
+  });
+
+  it("retains both comparison-version read failures when refreshing two open flows", async () => {
+    const host = seeded();
+    host.published = null;
+    host.files.set(
+      `${FLOWS}/sample.repos.list/1.1.0.json`,
+      fixture("sample.repos.list/1.0.0.json").replace('"1.0.0"', '"1.1.0"'),
+    );
+    host.files.set(
+      `${FLOWS}/sample.review/1.3.0.json`,
+      fixture("sample.review/1.2.0.json").replace('"1.2.0"', '"1.3.0"'),
+    );
+    // Start with a broken schema so "Read again" is available to refresh the listing.
+    host.files.set(`${FLOWS}/shared-flow.schema.json`, "{");
+    await start(host);
+    await openFlow("sample.repos.list");
+    await openFlow("sample.review");
+    // Now make both flows' comparison versions fail to read and trigger a refresh.
+    const realRead = host.readFlow.bind(host);
+    host.readFlow = async (source, id, version, file) => {
+      if (
+        (id === "sample.repos.list" && version === "1.0.0") ||
+        (id === "sample.review" && version === "1.2.0")
+      ) {
+        throw new HostError("io", `unreadable ${id} ${version}`);
+      }
+      return realRead(source, id, version, file);
+    };
+    fireEvent.click(screen.getByRole("button", { name: "Read again" }));
+    await waitFor(() => {
+      const text = screen.getByTestId("issues").textContent ?? "";
+      expect(text).toContain("Could not read sample.repos.list 1.0.0");
+      expect(text).toContain("Could not read sample.review 1.2.0");
+    });
+  });
+
   it.each([
     ["a $schema that is not a string", "shared-flow.schema.json", '{"$schema": 7}'],
     ["a reference to itself", "shared-flow.schema.json", '{"$ref": "#"}'],

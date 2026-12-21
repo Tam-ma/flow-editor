@@ -58,8 +58,10 @@ export function IssuesPanel(props: {
   const rows = problemsOf(props.messages ?? []);
   const said = rows.length > 0;
   // What a message says already is not said again by a row of the flow's own.
-  const covered = new Set(rows.flatMap((m) => (m.covers ? [m.covers] : [])));
-  const issues = covered.size ? props.issues.filter((i) => !covered.has(i.code)) : props.issues;
+  const covered = rows.flatMap((m) => (m.covers ? [m.covers] : []));
+  const isCovered = (i: LocatedIssue) =>
+    covered.some((c) => (typeof c === "function" ? c(i) : i.code === c && !i.rule));
+  const issues = covered.length ? props.issues.filter((i) => !isCovered(i)) : props.issues;
   const list = useRef<HTMLUListElement>(null);
   const { onSeen } = props;
   // Measured before it is painted, so nothing above the work shows for a moment what the list

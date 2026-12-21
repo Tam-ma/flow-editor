@@ -6,6 +6,7 @@ import {
   checkFloors,
   checkSchema,
   END,
+  exactAmount,
   featureWords,
   fieldTitle,
   fieldValue,
@@ -240,11 +241,45 @@ describe("a number in a problem", () => {
   it("keeps its unit when it is a fraction", () => {
     expect(amountText(1500.5, "ms")).toBe("1.5005 seconds");
     expect(amountText(-1500.5, "ms")).toBe("-1.5005 seconds");
+    expect(amountText(1.25, "ms")).toBe("0.00125 seconds");
+    expect(amountText(-1.25, "ms")).toBe("-0.00125 seconds");
+    expect(amountText(12.345, "ms")).toBe("0.012345 seconds");
+    expect(amountText(0.5, "ms")).toBe("0.0005 seconds");
+    expect(exactAmount("1000.0", "ms")).toBe("1 second");
+    expect(exactAmount("-0.0", "ms")).toBe("0 seconds");
     expect(amountText(2.5, "s")).toBe("2.5 seconds");
     expect(fieldValue("step_ttl_ms", 1500.5)).toBe("1.5005 seconds");
     expect(worded("must be >= 1000.5", "/limits/step_ttl_ms")).toBe(
       "must be at least 1.0005 seconds",
     );
+  });
+
+  it("keeps large safe integers exact in milliseconds without rounding through Number", () => {
+    expect(amountText(9007199254740991, "ms")).toBe("9,007,199,254,740.991 seconds");
+    expect(amountText(9007199254740990, "ms")).toBe("9,007,199,254,740.99 seconds");
+    expect(amountText(-9007199254740991, "ms")).toBe("-9,007,199,254,740.991 seconds");
+    expect(fieldValue("deadline_ms", 9007199254740991)).toBe("9,007,199,254,740.991 seconds");
+  });
+
+  it("keeps scientific notation as written with its unit when it cannot convert cleanly", () => {
+    expect(amountText(1e-7, "ms")).toBe("1e-7 milliseconds");
+    expect(amountText(1e-7, "s")).toBe("1e-7 seconds");
+    expect(amountText(1e21, "ms")).toBe("1e+21 milliseconds");
+    expect(amountText(1e-7)).toBe("1e-7");
+    expect(worded("must be >= 1e-7", "/limits/step_ttl_ms")).toBe(
+      "must be at least 1e-7 milliseconds",
+    );
+    expect(worded("must be >= 1e-7", "/limits/waitSeconds")).toBe("must be at least 1e-7 seconds");
+  });
+
+  it("handles long runs of zeros linearly without regex backtracking", () => {
+    const zeros = "0".repeat(50_000);
+    const start = performance.now();
+    expect(exactAmount(`1.${zeros}1`, "ms")).toBe(`0.001${zeros}1 seconds`);
+    expect(exactAmount(`0.${zeros}1`, "s")).toBe(`0.${zeros}1 seconds`);
+    expect(exactAmount(`${zeros}1`, "s")).toBe("1 second");
+    expect(exactAmount(`1.${zeros}`, "s")).toBe("1 second");
+    expect(performance.now() - start).toBeLessThan(200);
   });
 });
 

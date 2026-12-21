@@ -101,6 +101,48 @@ describe("messages", () => {
     expect(screen.getByTestId("issue-counts").textContent).toBe("2 errors · 0 warnings");
   });
 
+  it("does not suppress an independent unknown-feature warning when a schema error is covered", () => {
+    const rules: Message = {
+      key: "contract",
+      level: "error",
+      text: "Can't read shared-flow.schema.json: line 1, column 2 isn't valid JSON.",
+      testId: "contract-error",
+      covers: "contract",
+      action: { label: "Read again", run: read },
+    };
+    render(
+      <IssuesPanel
+        issues={[
+          {
+            code: "contract",
+            severity: "error",
+            message: "Can't read shared-flow.schema.json: line 1, column 2 isn't valid JSON.",
+            pointer: "",
+            line: 1,
+            column: 1,
+          },
+          {
+            code: "contract",
+            rule: "unknown-feature",
+            severity: "warning",
+            message:
+              "the Desktop folder lists engine features this editor does not know (future:thing)",
+            pointer: "/requires/engine",
+            line: 1,
+            column: 1,
+          },
+        ]}
+        graph={null}
+        stale={false}
+        messages={[rules]}
+        onPick={() => {}}
+      />,
+    );
+    const panel = screen.getByTestId("issues");
+    expect(panel.textContent).toContain("future:thing");
+    expect(screen.getByTestId("issue-counts").textContent).toBe("1 error · 1 warning");
+  });
+
   it("with the problems list there, says nothing above the work while the list is seen", () => {
     render(<MessageBar messages={messages} onMore={() => {}} panel="seen" />);
     expect(document.body.textContent).toBe("");

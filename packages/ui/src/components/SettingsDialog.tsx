@@ -147,6 +147,7 @@ export function SettingsDialog(props: {
 }) {
   const { source } = props;
   const settings = props.settings ?? { checkouts: {} };
+  const ownFolders = !!(settings.flows || Object.values(settings.checkouts).some(Boolean));
   const name = source.displayName;
   const from = readFrom(source, settings, props.listing);
   return (
@@ -171,12 +172,6 @@ export function SettingsDialog(props: {
             Sign in with GitHub to get the flows. The editor keeps its own copy of them.
           </p>
         </section>
-        <OwnCopies
-          source={source}
-          copies={props.ownCopies}
-          noFolder={props.noFolder}
-          lost={props.lost !== undefined}
-        />
         <details className="own-folders" data-testid="own-folders" open={props.folders}>
           <summary>For developers: use your own folders</summary>
           <Folder
@@ -200,6 +195,14 @@ export function SettingsDialog(props: {
             <p className="setting-place" data-testid="place" data-kind={props.listing?.place.kind}>
               {from}
             </p>
+          ) : null}
+          {ownFolders ? (
+            <OwnCopies
+              source={source}
+              copies={props.ownCopies}
+              noFolder={props.noFolder}
+              lost={props.lost !== undefined}
+            />
           ) : null}
           {SOURCES.filter((s) => s.id !== source.id).map((s) => (
             <Folder

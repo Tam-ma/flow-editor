@@ -130,8 +130,14 @@ describe("the settings", () => {
     await start(host);
     const own = () => {
       fireEvent.click(screen.getByRole("button", { name: "Settings" }));
-      const text = within(settings() as HTMLElement).queryByTestId("own-copies")?.textContent;
-      fireEvent.keyDown(settings() as HTMLElement, { key: "Escape" });
+      const dialog = settings() as HTMLElement;
+      const folders = within(dialog).getByTestId("own-folders");
+      const text = within(folders).queryByTestId("own-copies")?.textContent;
+      // Never shown outside "For developers: use your own folders".
+      expect(dialog.querySelectorAll("[data-testid=own-copies]").length).toBe(
+        folders.querySelectorAll("[data-testid=own-copies]").length,
+      );
+      fireEvent.keyDown(dialog, { key: "Escape" });
       return text ?? "";
     };
     expect(own()).toBe("");
@@ -143,6 +149,15 @@ describe("the settings", () => {
     expect(own()).toContain("the rules for flows of format 2");
     // Nothing of it is above the work.
     expect(screen.queryByTestId("stub-banner")).toBeNull();
+  });
+
+  it("shows no folder-rules warning anywhere in Settings when own folders is off", async () => {
+    const host = seeded({ checkouts: {} });
+    render(<App host={host} />);
+    await screen.findByRole("heading", { name: "Flows from GitHub" });
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    const dialog = settings() as HTMLElement;
+    expect(within(dialog).queryByTestId("own-copies")).toBeNull();
   });
 });
 

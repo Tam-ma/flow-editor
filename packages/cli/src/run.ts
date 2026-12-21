@@ -410,6 +410,7 @@ function validate(argv: string[], io: CliIO): number {
         ...ctx,
         file: x.place ?? x.file,
         ...(prev ? { shipped: prev.text } : {}),
+        ...(!baseline && prev ? { measuredFrom: "previous" as const } : {}),
       }).issues;
     });
   }

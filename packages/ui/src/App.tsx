@@ -1,6 +1,7 @@
 import {
   type ActionCatalog,
   type ContractFile,
+  type Issue,
   locate,
   maxSatisfying,
   type NodeKind,
@@ -583,10 +584,18 @@ export function App(props: {
       if (at !== epoch.current || context.current.listing !== listing || s.flowId !== id) return;
       s.versions = { of: listing, files };
       const base = files.find((f) => f.version === state.base);
+      const about = base ? `open ${s.source} ${id} ${base.version}` : `open ${s.source} ${id}`;
       // What it was measured from before is better than nothing.
       if (base && base.text === null)
-        error(`Could not read ${id} ${base.version}: ${base.why}`, "open");
+        error(`Could not read ${id} ${base.version}: ${base.why}`, about);
       else {
+        setNotes((all) => {
+          const next = dropNotes(
+            all,
+            (n) => n.about === about || n.about.startsWith(`open ${s.source} ${id} `),
+          );
+          return next.length === all.length ? all : next;
+        });
         const docs = (published: boolean) =>
           files.flatMap((f) => (f.published === published && f.doc !== null ? [f.doc] : []));
         s.store.setShipped(
@@ -1451,7 +1460,10 @@ export function App(props: {
         addNote(
           dropNotes(
             all,
-            (n) => gone.has(n.about) || ["folder", "list", "open", "add"].includes(n.about),
+            (n) =>
+              gone.has(n.about) ||
+              n.about.startsWith("open ") ||
+              ["folder", "list", "open", "add"].includes(n.about),
           ),
           {
             about: "folder",
@@ -1823,10 +1835,10 @@ export function App(props: {
   }, [gone, last, showPart]);
 
   const storeError = useStoreError(store);
-  /** The editor's own copies that what is open is checked by. */
+  /** The editor's own copies that what is open is checked by, only when own folders is on. */
   const ownCopies = (() => {
     const doc = now?.doc;
-    if (!contract || !open || doc === null || doc === undefined) return [];
+    if (!ownFolders || !contract || !open || doc === null || doc === undefined) return [];
     const by = [...source.judgedBy.schemas(doc), source.judgedBy.catalog];
     return contract.ownCopies.filter((c) => by.includes(c.file));
   })();
@@ -1864,7 +1876,11 @@ export function App(props: {
             key: "contract",
             level: "error" as const,
             testId: "contract-error",
-            covers: "contract" as const,
+            covers: (i: Issue) =>
+              i.code === "contract" &&
+              i.severity === "error" &&
+              !i.rule &&
+              contract.errors.some((e) => i.message.includes(e.file)),
             brief:
               contract.errors.length > 1
                 ? `${contract.errors.length} files of the ${source.displayName} folder cannot be used`

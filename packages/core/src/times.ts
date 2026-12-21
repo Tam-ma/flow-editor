@@ -212,7 +212,10 @@ export function readTime(text: string, unit: TimeUnit, stored: StoredUnit): Read
 const grouped = (text: string) => {
   const [int = "", frac] = text.split(".");
   const sign = int.startsWith("-") ? "-" : "";
-  const digits = int.replace("-", "").replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const raw = sign ? int.slice(1) : int;
+  const first = raw.length % 3 || 3;
+  let digits = raw.length <= 3 ? raw : raw.slice(0, first);
+  for (let i = first; i < raw.length && raw.length > 3; i += 3) digits += `,${raw.slice(i, i + 3)}`;
   return `${sign}${digits}${frac ? `.${frac}` : ""}`;
 };
 

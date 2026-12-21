@@ -162,10 +162,14 @@ describe("the Run panel", () => {
     const detail = screen.getByTestId("step-detail");
     const entries = within(detail).getByText("Max entries", { selector: "dt" });
     expect(entries.getAttribute("title")).toBe("max_entries");
+    const deadline = within(detail).getByText("Deadline", { selector: "dt" });
+    expect(deadline.getAttribute("title")).toBe("deadline_ms");
+    expect(deadline.nextElementSibling?.textContent).toBe("1 second");
     const words = detail.cloneNode(true) as HTMLElement;
     for (const e of words.querySelectorAll("details")) e.remove();
     expect(words.textContent).not.toContain("max_entries");
     expect(detail.querySelector("details pre")?.textContent).toContain('"max_entries"');
+    expect(detail.querySelector("details pre")?.textContent).toContain('"deadline_ms": 1000');
     await paused();
     click("order-step");
     await waitFor(() => expect(screen.queryByTestId("ran-any-1")).not.toBeNull());

@@ -40,7 +40,7 @@ export async function pickSetting(page: Page, id: "engine" | "mode", value: stri
 
 /** What the settings say the open flow is checked by the editor's own copy of; "" when nothing. */
 export async function ownCopies(page: Page): Promise<string> {
-  const own = (await openSettings(page)).getByTestId("own-copies");
+  const own = (await openOwnFolders(page)).getByTestId("own-copies");
   const text = (await own.count()) ? await own.innerText() : "";
   await closeSettings(page);
   return text;

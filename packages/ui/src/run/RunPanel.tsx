@@ -1,4 +1,11 @@
-import { type ActionCatalog, fieldTitle, outcomeWords, type SourceId } from "@flow-editor/core";
+import {
+  type ActionCatalog,
+  amountText,
+  fieldTitle,
+  outcomeWords,
+  type SourceId,
+  timeIn,
+} from "@flow-editor/core";
 import {
   clientOf,
   differs,
@@ -956,10 +963,14 @@ function Json(props: { value: unknown }) {
 
 const LINE = 120;
 
-/** A value in a line: a text as it is, and what holds more as its JSON. */
-function lineOf(v: unknown): ReactNode {
+/** A value in a line: a text as it is, a time in its unit, and what holds more as its JSON. */
+function lineOf(v: unknown, name?: string): ReactNode {
   if (typeof v === "string") return v === "" ? <span className="muted">empty</span> : v;
-  if (typeof v === "number" || typeof v === "boolean") return String(v);
+  if (typeof v === "number") {
+    const unit = name ? timeIn(name) : undefined;
+    return unit ? amountText(v, unit) : String(v);
+  }
+  if (typeof v === "boolean") return String(v);
   if (v === null || v === undefined) return <span className="muted">nothing</span>;
   const text = JSON.stringify(v) ?? "";
   return <code className="mono">{text.length > LINE ? `${text.slice(0, LINE)}…` : text}</code>;
@@ -982,7 +993,7 @@ function Values(props: { value: unknown; label: string }) {
         {names.map((name) => (
           <div key={name}>
             <dt title={tipOf(name, fieldTitle(name))}>{fieldTitle(name)}</dt>
-            <dd>{lineOf(o[name])}</dd>
+            <dd>{lineOf(o[name], name)}</dd>
           </div>
         ))}
       </dl>
