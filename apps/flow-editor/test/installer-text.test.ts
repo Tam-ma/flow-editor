@@ -132,5 +132,8 @@ describe("the Start menu folder a person picks", () => {
   it("is checked in CI for a reinstall that moves the Start menu folder", () => {
     const workflow = read("../../.github/workflows/installers.yml");
     expect(workflow).toContain("Moved tools");
+    // Reading an Edit control owned by another process requires WM_GETTEXT (not GetWindowText).
+    expect(workflow).toContain("WM_GETTEXT");
+    expect(workflow).not.toContain("GetWindowText");
   });
 });
