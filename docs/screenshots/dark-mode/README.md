@@ -74,8 +74,9 @@ Every screen, dialog and state at 1440×900, with made-up flows. Runs are simula
 - [unsaved-switch.png](unsaved-switch.png): The question before unsaved changes are dropped for another folder.
 - [checkout-unreadable.png](checkout-unreadable.png): The Desktop folder cannot be read.
 - [not-a-checkout.png](not-a-checkout.png): The folder picked is not the right one.
-- [no-checkout.png](no-checkout.png): The first start: no flows folder is chosen yet, and one button chooses it.
-- [settings.png](settings.png): The settings: the folders, the editor's own copies the open flow is checked by, the engine, the colours.
+- [no-checkout.png](no-checkout.png): The first start: the flows come from GitHub; a developer's own folders are a link away.
+- [settings.png](settings.png): The settings: the flows from GitHub, the editor's own copies the open flow is checked by, the engine, the colours; a developer's own folders closed.
+- [settings-own-folders.png](settings-own-folders.png): The settings with a developer's own folders open: the flows folder and each source's.
 - [folder-unreadable.png](folder-unreadable.png): The sidebar says in a word that the flows folder cannot be read.
 - [messages.png](messages.png): Several messages: the most serious above the work, the others at the top of the problems.
 - [schema-unreadable.png](schema-unreadable.png): A rule file in the Desktop folder is broken: the editor says what it checks against.
