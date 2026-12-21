@@ -196,6 +196,40 @@ fn github_update<R: Runtime>(
     github.update(&data).map_err(io)
 }
 
+/// Each source's rules and runner, as kept on this computer. It asks GitHub nothing.
+#[tauri::command(async)]
+fn github_tools<R: Runtime>(
+    app: AppHandle<R>,
+    github: State<'_, Arc<github::GitHub>>,
+) -> Result<Vec<github::tools::Fetched>, HostError> {
+    let (_, data) = github_dirs(&app, &github)?;
+    Ok(github.tools(&data))
+}
+
+/// Fetches each source's rules at the version the flows name, and finds out about its runner.
+#[tauri::command(async)]
+fn github_check_tools<R: Runtime>(
+    app: AppHandle<R>,
+    github: State<'_, Arc<github::GitHub>>,
+) -> Result<Vec<github::tools::Fetched>, HostError> {
+    let (config, data) = github_dirs(&app, &github)?;
+    github.check_tools(&config, &data).map_err(io)
+}
+
+/// Downloads `source`'s runner, when a run needs it: the one the page showed (`shown`).
+#[tauri::command(async)]
+fn github_get_runner<R: Runtime>(
+    app: AppHandle<R>,
+    github: State<'_, Arc<github::GitHub>>,
+    source: String,
+    shown: github::Shown,
+) -> Result<Vec<github::tools::Fetched>, HostError> {
+    let (config, data) = github_dirs(&app, &github)?;
+    github
+        .get_runner(&config, &data, &source, &shown)
+        .map_err(io)
+}
+
 /// The page is drawn and its settings are loaded. Writes the file `FLOW_EDITOR_READY_FILE` names,
 /// when whoever started the app set it: the installer check in CI waits for that file.
 #[tauri::command]
@@ -484,6 +518,9 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             github_sign_out,
             github_check,
             github_update,
+            github_tools,
+            github_check_tools,
+            github_get_runner,
             runner::runner_status,
             runner::pick_project,
             runner::pick_recording,
@@ -718,11 +755,23 @@ mod ipc_tests {
             "github_start_sign_in",
             "github_check",
             "github_update",
+            "github_check_tools",
+            "github_get_runner",
         ] {
-            let e = invoke(&w, cmd, json!({ "login": "sample-owner" })).unwrap_err();
+            let e = invoke(
+                &w,
+                cmd,
+                json!({
+                "login": "sample-owner",
+                "source": "brain",
+                "shown": { "repository": "sample-org/brain", "commit": "0", "asset": 1, "size": 1 }
+            }),
+            )
+            .unwrap_err();
             assert!(!e.to_string().contains("not allowed"), "{cmd}: {e}");
         }
         assert_eq!(invoke(&w, "github_sign_out", json!({})), Ok(Value::Null));
+        assert_eq!(invoke(&w, "github_tools", json!({})), Ok(json!([])));
     }
 
     #[test]
