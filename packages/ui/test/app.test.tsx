@@ -90,6 +90,25 @@ describe("what came of a save", () => {
   });
 });
 
+describe("a save's failure and other folders", () => {
+  it("stays when another source's folder is changed", async () => {
+    const host = seeded();
+    host.files.set("/m/brain/apps/tamma-elsa/readme.json", "{}");
+    await start(host);
+    await openFlow("sample.repos.list");
+    setTitle("Changed");
+    host.failNext.writeFlow = new HostError("io", "the disk is full");
+    fireEvent.click(saveButton());
+    const failed = "Not saved, sample.repos.list 1.0.0: the disk is full";
+    await waitFor(() => expect(document.body.textContent).toContain(failed));
+    host.next.folder = "/m/brain";
+    clickSetting("change-brain");
+    await waitFor(async () => expect((await host.loadSettings()).checkouts.brain).toBe("/m/brain"));
+    await waitFor(() => expect(document.body.textContent).toContain("Brain folder"));
+    expect(document.body.textContent).toContain(failed);
+  });
+});
+
 describe("saving", () => {
   it("keeps an edit made while the file is being written unsaved, and writes it next", async () => {
     const host = await start();
