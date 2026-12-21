@@ -1,52 +1,34 @@
 import "@xyflow/react/dist/style.css";
 import "@flow-editor/ui/styles.css";
-import { App, type GitHubSeed, type Host, type Tab } from "@flow-editor/ui";
+import { App, type Host, type Tab } from "@flow-editor/ui";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { emptyHost, githubHost, seededHost, versionsHost } from "./seed.ts";
+import { memoryHost } from "./memory.ts";
 import { inTauri, TauriHost } from "./tauriHost.ts";
 
 const query = new URLSearchParams(window.location.search);
+const root = createRoot(document.getElementById("root")!);
 
-/** The states of the copy from GitHub that `?github=` can start in. */
-const GITHUB: readonly GitHubSeed[] = [
-  "first-run",
-  "first-run-code",
-  "copying",
-  "up-to-date",
-  "behind",
-  "offline",
-  "no-access",
-  "signed-out",
-  "fetch-failed",
-];
-
-let host: Host;
+let host: Host | null = null;
 let onReady: (() => void) | undefined;
 if (inTauri()) {
   const tauri = new TauriHost();
   host = tauri;
   onReady = () => void tauri.ready().catch(console.error);
-} else {
-  const seed = query.get("seed");
-  const github = GITHUB.find((g) => g === query.get("github"));
-  // Each is called by its own name: nothing is looked up by what the address says.
-  const memory = github
-    ? githubHost(github)
-    : seed === "versions"
-      ? versionsHost()
-      : seed === "none"
-        ? emptyHost()
-        : seededHost();
-  // Playwright reaches the in-memory host to answer pickers and read what was saved.
-  (window as unknown as { __memoryHost: typeof memory }).__memoryHost = memory;
-  host = memory;
+} else if (__MEMORY_HOST__) {
+  // Not in the packaged app: its build leaves this out, and the made-up host with it. Here before
+  // the page is loaded, for Playwright reaches it as soon as it is.
+  host = memoryHost(query);
 }
 
 const tab = query.get("tab") as Tab | null;
 
-createRoot(document.getElementById("root")!).render(
+root.render(
   <StrictMode>
-    <App host={host} initialTab={tab ?? "graph"} onReady={onReady} />
+    {host ? (
+      <App host={host} initialTab={tab ?? "graph"} onReady={onReady} />
+    ) : (
+      <p className="not-in-app">Tamma Flow Editor runs as its installed app.</p>
+    )}
   </StrictMode>,
 );

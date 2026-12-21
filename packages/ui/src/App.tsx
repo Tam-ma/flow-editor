@@ -90,7 +90,10 @@ import {
   sourceOf,
 } from "./sources.ts";
 import { EditorStore, sameText } from "./store.ts";
+import { typing, watchTyping } from "./typing.ts";
 import { leftToFix } from "./unfinished.ts";
+import { useRelease } from "./updates/useRelease.ts";
+import { FirstRunNote, UpdateNote } from "./updates/views.tsx";
 import { useEditorState, useStoreError } from "./useStore.ts";
 import {
   contentOf,
@@ -330,6 +333,29 @@ const amongDrafts = (files: readonly ReadVersion[], drafts: readonly Draft[], ow
 const sentence = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}.`;
 
 /** The whole window: sources and flows, the flow's graph and JSON, the inspector and issues. */
+/**
+ * Freezes the page for a restart, at once and not on the next render: the box being typed in is
+ * left (and writes what it has, as leaving it does), nothing in the window takes a click, a key
+ * or the focus, and no shortcut acts. Gives what lets it all go on again.
+ */
+function freezePage(): () => void {
+  const typed = document.activeElement;
+  if (typed instanceof HTMLElement) typed.blur();
+  const app = document.querySelector<HTMLElement>(".app");
+  const was = app?.inert ?? false;
+  if (app) app.inert = true;
+  const stop = (e: Event) => {
+    e.stopImmediatePropagation();
+    e.preventDefault();
+  };
+  const events = ["keydown", "keyup", "keypress", "paste", "cut", "drop", "beforeinput"];
+  for (const type of events) window.addEventListener(type, stop, true);
+  return () => {
+    if (app) app.inert = was;
+    for (const type of events) window.removeEventListener(type, stop, true);
+  };
+}
+
 export function App(props: {
   host: Host;
   initialTab?: Tab;
@@ -465,7 +491,7 @@ export function App(props: {
   const [publishing, setPublishing] = useState(false);
   /** A dialog of the Versions view. */
   const [dialog, setDialog] = useState<ReactNode>(null);
-  /** The settings are open: folders, engine and colours. */
+  /** The settings are open: folders, engine, colours and about. */
   const [settingsOpen, setSettingsOpen] = useState(false);
   /** Details of the app's own copy from GitHub and fetched rules/runners. */
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -501,8 +527,60 @@ export function App(props: {
     setAtFolders(folders);
     setSettingsOpen(true);
   }, []);
+  /**
+   * The saves still writing, by flow (`id version`), and who to tell when that changes. A save
+   * counts from when it is asked for until its write lands.
+   */
+  const [writing] = useState(() => ({
+    saves: new Map<string, number>(),
+    listeners: new Set<() => void>(),
+  }));
+  /** Tells of changes to what a restart would lose that do not render the window. */
+  const watchWork = useCallback(
+    (listener: () => void) => {
+      const runsChange = runs.subscribe(listener);
+      const typingChanges = watchTyping(listener);
+      const publishChanges = publisher.subscribe(listener);
+      writing.listeners.add(listener);
+      return () => {
+        runsChange();
+        typingChanges();
+        publishChanges();
+        writing.listeners.delete(listener);
+      };
+    },
+    [runs, publisher, writing],
+  );
+  // What a restart into a new version would lose, in every open flow, read when it is asked for.
+  const release = useRelease(
+    host.release,
+    () => {
+      const run = runs.getState();
+      return {
+        unsaved: [...sessions.current.values()]
+          .filter((s) => s.store.getState().dirty)
+          .map((s) => `${s.flowId} ${s.version}`),
+        running:
+          run.going !== null || run.starting
+            ? (run.runs.find((r) => r.id === run.going)?.flowId ?? "a flow")
+            : null,
+        typing: typing(),
+        standIns: runs.unsavedStandIns(),
+        saving: [...writing.saves.keys()],
+        publishing: publisher.preparing(),
+      };
+    },
+    watchWork,
+    freezePage,
+  );
   const asking =
-    question !== null || dupOpen || dialog !== null || settingsOpen || detailsOpen || publishing;
+    question !== null ||
+    dupOpen ||
+    dialog !== null ||
+    settingsOpen ||
+    detailsOpen ||
+    publishing ||
+    release.warning !== null;
   useFocusBack(asking, "main");
   useFocusBack(browsing, "main");
   /** The problems list is to be gone to, when the actions are left for it. */
@@ -1678,16 +1756,36 @@ export function App(props: {
 
   /** The last save of each flow, of any of its versions. */
   const savesOf = useRef(new Map<string, Promise<void>>());
+  const trackSave = useCallback(
+    <T,>(name: string, run: () => Promise<T>): Promise<T> => {
+      const tell = () => {
+        for (const l of writing.listeners) l();
+      };
+      writing.saves.set(name, (writing.saves.get(name) ?? 0) + 1);
+      tell();
+      return Promise.resolve()
+        .then(run)
+        .finally(() => {
+          const left = (writing.saves.get(name) ?? 1) - 1;
+          if (left > 0) writing.saves.set(name, left);
+          else writing.saves.delete(name);
+          tell();
+        });
+    },
+    [writing],
+  );
+
   const save = useCallback(() => {
     const s = open;
     if (!s || locked.current) return Promise.resolve();
     // One at a time for each flow: a version's place is counted from the files there are.
     const key = `${s.source} ${saveTarget(s)?.id ?? s.flowId}`;
     const before = [s.saving, savesOf.current.get(key)];
-    s.saving = Promise.all(before).then(() => saveNow(s));
+    const name = `${s.flowId} ${s.version}`;
+    s.saving = trackSave(name, () => Promise.all(before).then(() => saveNow(s)));
     savesOf.current.set(key, s.saving);
     return s.saving;
-  }, [open, saveNow]);
+  }, [open, saveNow, trackSave]);
 
   /**
    * Writes the open flow's changelog from the publish dialog: one edit of the field, as the
@@ -2236,6 +2334,7 @@ export function App(props: {
             reader,
             drafts,
             onSaved: () => setListTick((n) => n + 1),
+            trackSave,
             unsaved: (path: string) => sessions.current.get(path)?.store.getState().dirty ?? false,
           },
           open: {
@@ -2544,6 +2643,11 @@ export function App(props: {
         void changeCheckout(what);
       }}
       busy={!!switching}
+      updates={release.updates}
+      onWarning={() => {
+        setSettingsOpen(false);
+        release.showWarning();
+      }}
       {...(host.github && github
         ? {
             github: {
@@ -2583,6 +2687,16 @@ export function App(props: {
         {settingsDialog}
         {detailsDialog}
         {question ? <QuestionDialog key={question.id} question={question} /> : null}
+        {release.warning && host.release ? (
+          <FirstRunNote
+            system={host.release.system}
+            onClose={release.closeWarning}
+            onAbout={() => {
+              release.closeWarning();
+              openSettings(false);
+            }}
+          />
+        ) : null}
       </div>
     );
   }
@@ -2660,6 +2774,7 @@ export function App(props: {
           onPanel={togglePanel}
           noInspector={unseen}
         />
+        {release.updates ? <UpdateNote updates={release.updates} /> : null}
         <MessageBar messages={said} onMore={toMore} panel={browsing ? undefined : problemsSeen} />
         <div
           className={
@@ -2903,6 +3018,16 @@ export function App(props: {
         />
       ) : null}
       {dialog}
+      {release.warning && host.release ? (
+        <FirstRunNote
+          system={host.release.system}
+          onClose={release.closeWarning}
+          onAbout={() => {
+            release.closeWarning();
+            openSettings(false);
+          }}
+        />
+      ) : null}
       {question ? <QuestionDialog key={question.id} question={question} /> : null}
     </div>
   );

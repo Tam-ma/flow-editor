@@ -94,6 +94,7 @@ function FlowRow(props: {
   );
 }
 
+/** A cog with a hole, in the colour of the text. */
 export function Sidebar(props: {
   sources: readonly SourceDef[];
   active: SourceId;
@@ -150,7 +151,7 @@ export function Sidebar(props: {
           className="settings-button"
           id="settings-button"
           aria-label="Settings"
-          title="Settings: folders, engine and colours"
+          title="Settings: folders, engine, colours and updates"
           onClick={props.onSettings}
           data-testid="settings"
         >

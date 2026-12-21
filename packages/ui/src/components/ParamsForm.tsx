@@ -20,6 +20,7 @@ import {
   writtenNumber,
 } from "@flow-editor/core";
 import { type ReactNode, useId, useMemo, useState } from "react";
+import { useTyping } from "../typing.ts";
 import {
   Field,
   JsonInput,
@@ -315,6 +316,7 @@ const saidInside = (issue: LocatedIssue | undefined, control: ValueControl, valu
 /** The place to name one more parameter. */
 function AddParam(props: { id: string; taken: string[]; onAdd: (name: string) => void }) {
   const [name, setName] = useState("");
+  useTyping(name.trim() !== "");
   const add = () => {
     const n = name.trim();
     if (!n || props.taken.includes(n)) return;

@@ -1,6 +1,7 @@
 /** What to publish, the words for it, and who reviews it. */
 import { useEffect, useRef, useState } from "react";
 import { failure, type Host } from "../host.ts";
+import { useTyping } from "../typing.ts";
 import { type Choice, readChoices, requestOf, UNSAVED, useChoices } from "./candidates.ts";
 import type { PublishInfo, ReviewAgent } from "./host.ts";
 import { LeftBehind, type WithCallers } from "./LeftBehind.tsx";
@@ -99,6 +100,11 @@ export function Draft(props: {
   /** The words as they were changed here. */
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [line, setLine] = useState<string | null>(null);
+  // Notes not in a flow's changelog, and the line said of the publish, live only here.
+  useTyping(
+    line !== null || Object.values(notes).some((n) => n.trim() !== ""),
+    "The publish's notes",
+  );
   useEffect(() => {
     let live = true;
     host.publisher.info().then(
@@ -149,9 +155,12 @@ export function Draft(props: {
    */
   const start = async () => {
     props.onBusy?.(true);
+    // From the yes until the session has the request: a restart waits.
+    const prepared = session.prepare();
     try {
       await check();
     } finally {
+      prepared();
       props.onBusy?.(false);
     }
   };

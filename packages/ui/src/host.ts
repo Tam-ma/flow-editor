@@ -3,6 +3,7 @@ import type { RunnerHost } from "@flow-editor/runner";
 import { compareLiteVersions, parseLiteVersion } from "@flow-editor/source-lite";
 import type { GitHubHost } from "./github.ts";
 import type { PublishHost } from "./publish/host.ts";
+import type { ReleaseHost } from "./updates/model.ts";
 
 /** One version of a flow, as a file in the source's checkout. */
 export interface FlowVersionFile {
@@ -170,6 +171,8 @@ export interface Host {
   readonly kind: "memory" | "tauri";
   /** Runs flows, where their source has a runner. */
   readonly runner: RunnerHost;
+  /** Updates the editor itself; none where it cannot. */
+  readonly release?: ReleaseHost;
   /** Publishes flows to the flows repository. */
   readonly publisher: PublishHost;
   /** The sign-in and the app's own copy of the flows on GitHub, where the host keeps one. */

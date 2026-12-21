@@ -21,6 +21,7 @@ import {
 import { MemoryPublisher } from "./publish/memoryPublisher.ts";
 import { MemoryRunner } from "./run/memoryRunner.ts";
 import { SOURCES, sourceOf } from "./sources.ts";
+import { MemoryRelease, type MemoryReleaseSeed } from "./updates/memoryRelease.ts";
 
 /** Each source's old folder in its product checkout, as the Tauri host's `legacy` has them. */
 const OLD_FOLDER: Partial<Record<SourceId, string>> = {
@@ -109,6 +110,8 @@ export interface MemoryHostSeed {
   copyRoot?: string;
   /** Folders of fetched rules per source, used when no developer product folder is chosen. */
   copyContracts?: Partial<Record<SourceId, string>>;
+  /** The made-up updater: this version, the system, and what a check finds. */
+  release?: MemoryReleaseSeed;
 }
 
 /**
@@ -120,6 +123,7 @@ export interface MemoryHostSeed {
 export class MemoryHost implements Host {
   readonly kind = "memory" as const;
   readonly runner: MemoryRunner;
+  readonly release: MemoryRelease;
   readonly publisher = new MemoryPublisher();
   readonly github?: GitHubHost;
   readonly files = new Map<string, string>();
@@ -151,6 +155,7 @@ export class MemoryHost implements Host {
 
   constructor(seed: MemoryHostSeed = {}) {
     this.runner = new MemoryRunner(seed.stepMs);
+    this.release = new MemoryRelease(seed.release);
     if (seed.github) {
       this.github = typeof seed.github === "string" ? new MemoryGitHub(seed.github) : seed.github;
     }

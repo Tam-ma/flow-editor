@@ -41,6 +41,7 @@ import {
   refused,
   unreviewed,
 } from "./publishing.ts";
+import { RELEASE_SCENES } from "./release.ts";
 import { changeFolder, openOwnFolders, openSettings, pickSetting } from "./settings.ts";
 import { onlyThere, openSheet, openTidy, versionsPage } from "./versions.ts";
 
@@ -1219,6 +1220,7 @@ export const SCENES: Scene[] = [
       await versionsPage(page, "releases");
     },
   },
+  ...RELEASE_SCENES,
   {
     name: "publish-draft",
     says: "Publish: what changed in plain words, and the coding agent that reviews it.",
