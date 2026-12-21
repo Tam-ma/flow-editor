@@ -83,7 +83,8 @@ const WIDE = [
   "tip-hover",
   "new-version",
   "run-graph",
-  // Windows measured fewer here: the inspector's fields wrap in its letters.
+  // Windows once measured a value fewer here: the inspector's fields grow with its letters, and
+  // the step's routes, last in it, must stay in view.
   "fields-brain-json",
 ];
 
