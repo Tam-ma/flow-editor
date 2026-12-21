@@ -1585,6 +1585,27 @@
     "picked under the pointer": 3,
     "focus": 3
   },
+  "publish-finish-stale": {
+    "text": 5,
+    "edge of a control": 2,
+    "pointer": 89,
+    "picked under the pointer": 3,
+    "focus": 3
+  },
+  "publish-review-again": {
+    "text": 16,
+    "edge of a control": 2,
+    "pointer": 90,
+    "picked under the pointer": 3,
+    "focus": 3
+  },
+  "publish-merge-damaged": {
+    "text": 5,
+    "edge of a control": 2,
+    "pointer": 89,
+    "picked under the pointer": 3,
+    "focus": 3
+  },
   "publish-no-agent": {
     "text": 11,
     "value": 2,

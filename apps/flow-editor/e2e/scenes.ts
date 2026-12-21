@@ -1190,6 +1190,55 @@ export const SCENES: Scene[] = [
     },
   },
   {
+    name: "publish-finish-stale",
+    says: "Publish: left without a pull request, and something was found in it since the yes; take it back, and publish it again with a new review.",
+    go: async (page) => {
+      await asked(page, { leaves: true });
+      await page.getByTestId("publish-yes").click();
+      await expect(page.getByTestId("unfinished")).toBeVisible();
+      await act(page, { stale: true });
+      await page
+        .getByTestId("unfinished")
+        .getByRole("button", { name: "Finish publishing" })
+        .click();
+      await publishState(page, "confirm");
+      await page.getByTestId("publish-yes").click();
+      await expect(page.getByTestId("unfinished-stale")).toBeVisible();
+    },
+  },
+  {
+    name: "publish-review-again",
+    says: "Publish: what earlier reviews found could not be read on this computer; the one button reviews it again.",
+    go: async (page) => {
+      await asked(page, {
+        found: {
+          ...findings.found,
+          findings: [],
+          history: "What earlier reviews found was damaged on this computer, so it needs a review",
+        },
+      });
+      await expect(page.getByTestId("review-lost")).toBeVisible();
+    },
+  },
+  {
+    name: "publish-merge-damaged",
+    says: "Publish: the record of a publish on this computer is damaged; it can only be forgotten.",
+    go: async (page) => {
+      await sent(page, [WAITING]);
+      // The record is found damaged: all it still says is its pull request.
+      const why =
+        "what was noted of it on this computer is damaged, or from another version of the app";
+      await act(page, {
+        merge: {
+          ...{ pull: 7, url: "https://example.invalid/pull/7", account: "", branch: "" },
+          ...{ commit: "", files: [], updates: 0 },
+        },
+        stages: [{ stage: "stopped", why, again: false }],
+      });
+      await expect(page.getByRole("button", { name: "Forget this record" })).toBeVisible();
+    },
+  },
+  {
     name: "publish-no-agent",
     says: "Publish: no coding agent is ready to review, and why each one is not.",
     go: async (page) => {

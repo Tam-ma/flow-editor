@@ -326,13 +326,25 @@ export class MemoryHost implements Host {
     return null;
   }
 
-  /** Refuses when the flow's folder, or what is published, is not as it was read. */
-  private asSeen(place: Place, id: string, dir: string, seen: FolderSeen): void {
+  /**
+   * Refuses when the flow's folder, or what is published, is not as it was read. The file that is
+   * `replaced` must have been read: nothing is written over but the text that was seen.
+   */
+  private asSeen(
+    place: Place,
+    id: string,
+    dir: string,
+    seen: FolderSeen,
+    replaced: string | null,
+  ): void {
     const now = [...this.files].filter(([p]) => p.startsWith(dir) && this.inPlace(place, p));
     const was = new Map(seen.files.map((f) => [`${place.root}/${f.file}`, f.text]));
     const same =
       now.length === was.size &&
-      now.every(([path, text]) => was.has(path) && [null, text].includes(was.get(path) ?? null));
+      now.every(([path, text]) => {
+        const read = was.get(path) ?? null;
+        return was.has(path) && (read === null ? path !== replaced : read === text);
+      });
     const revision = this.published === null ? null : this.revision;
     if (!same || revision !== seen.revision) {
       throw new HostError("folder-changed", `the files of ${id} changed while it was saved`);
@@ -581,7 +593,8 @@ export class MemoryHost implements Host {
       if (mode === "create" && this.files.has(path)) {
         throw new HostError("exists", `${path} already exists`);
       }
-      if (seen) this.asSeen(place, id, path.slice(0, path.lastIndexOf("/") + 1), seen);
+      const dir = path.slice(0, path.lastIndexOf("/") + 1);
+      if (seen) this.asSeen(place, id, dir, seen, mode === "create" ? null : path);
       this.files.set(path, text);
       return file;
     });

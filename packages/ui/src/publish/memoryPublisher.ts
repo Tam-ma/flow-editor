@@ -59,6 +59,8 @@ export class MemoryPublisher implements PublishHost {
   account = "sample-publisher";
   /** Leaves its branch behind instead of a pull request. */
   leaves = false;
+  /** Something was found in what was left since the yes to it: finishing it fails. */
+  stale = false;
   left: PublishPlan[] = [];
   others: OtherPull[] = [];
   /** What the next question says of the review. */
@@ -222,6 +224,14 @@ export class MemoryPublisher implements PublishHost {
       const { account: was } = this.shown;
       this.next = [this.question({ ...this.shown, account: this.switches, was })];
       this.switches = null;
+      return;
+    }
+    if (this.shown.pushed && this.stale) {
+      const message =
+        "something was found in these files since it was said yes to, or what was found was damaged on this computer. Take it back, and publish it again, with a new review";
+      this.next = [
+        { state: "failed", step: "review", message, missing: [], report: null, log: [] },
+      ];
       return;
     }
     if (this.leaves) {

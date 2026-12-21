@@ -50,6 +50,8 @@ export function Draft(props: {
   agents: readonly ReviewAgent[] | null;
   changelog?: Changelog;
   own?: OpenFlow;
+  /** A check is being started here, or is not any more. */
+  onBusy?: (busy: boolean) => void;
   onClose: () => void;
 }) {
   const { host, session, from, open, changelog, own } = props;
@@ -83,8 +85,13 @@ export function Draft(props: {
     if (kept === null && first) setBound(bound);
   }, [kept, first, bound]);
   const [saving, setSaving] = useState(false);
-  /** Why the check did not start: the flow could not be saved, or changed meanwhile. */
-  const [unsaved, setUnsaved] = useState<string | null>(null);
+  /**
+   * Why the check did not start: the flow could not be saved, changed meanwhile, or could not be
+   * read again; with what the host said, when it said something.
+   */
+  const [unsaved, setUnsavedAs] = useState<{ text: string; why?: string } | null>(null);
+  const setUnsaved = (text: string | null, why?: string) =>
+    setUnsavedAs(text === null ? null : { text, ...(why ? { why } : {}) });
   const there = useProgress(host.publisher, [open], false);
   const [info, setInfo] = useState<PublishInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -141,6 +148,14 @@ export function Draft(props: {
    * is saved, and nothing else.
    */
   const start = async () => {
+    props.onBusy?.(true);
+    try {
+      await check();
+    } finally {
+      props.onBusy?.(false);
+    }
+  };
+  const check = async () => {
     const my = ++attempt.current;
     const live = () => attempt.current === my;
     setSaving(true);
@@ -158,9 +173,20 @@ export function Draft(props: {
         at = saved;
       }
       // Read again as the checkout is now: the save may have made another version.
-      const listing = await host.listFlows(from.source.id);
-      if (!live()) return;
-      const all = await readChoices({ ...from, listing }, at.id, at.version);
+      let all: Choice[];
+      try {
+        const listing = await host.listFlows(from.source.id);
+        if (!live()) return;
+        all = await readChoices({ ...from, listing }, at.id, at.version);
+      } catch (e) {
+        if (live()) {
+          setUnsaved(
+            "The flows could not be read again, so nothing was checked. Check it again.",
+            failure(e),
+          );
+        }
+        return;
+      }
       if (!live()) return;
       setFresh({ of: from.listing, target, all });
       const byFile = new Map(all.map((c) => [c.file, c]));
@@ -242,7 +268,8 @@ export function Draft(props: {
       ) : null}
       {unsaved ? (
         <div className="error-note" role="alert" data-testid="publish-unsaved">
-          {unsaved}
+          {unsaved.text}
+          {unsaved.why ? <Details>{unsaved.why}</Details> : null}
         </div>
       ) : null}
       {main ? (

@@ -958,15 +958,31 @@ export function App(props: {
       const checked = await checkVersion(s, to);
       if (at !== epoch.current || checked === "refused") return;
       if (checked === "raised" || checked === "settled") return saveNow(s, times);
-      // What is replaced is what this editor saved or opened last: nobody else's, whenever it is
-      // asked again.
-      const there =
-        moved || state.isNew ? null : checked.seen?.files.find((f) => f.file === s.file);
-      if (there && there.text !== null && !s.store.hasSaved(there.text)) {
-        error(
-          `Not saved: ${to.id} ${to.version} was saved by another program since it was opened here. Your changes are still here: export them, and open the flow again to see the other ones`,
-        );
-        return;
+      // What is replaced is what this editor saved or opened last: nobody else's. It is read again
+      // now, and the host writes over nothing but that very text.
+      let seen = checked.seen;
+      if (!(moved || state.isNew)) {
+        let base: string;
+        try {
+          base = await host.readFlow(s.source, s.flowId, s.version, s.file);
+        } catch (e) {
+          if (at !== epoch.current) return;
+          error(
+            `Not saved: ${to.id} ${to.version} could not be read again, so it is not known whether another program changed it. Your changes are still here: try again (${failure(e)})`,
+          );
+          return;
+        }
+        if (at !== epoch.current) return;
+        if (!s.store.hasSaved(base)) {
+          error(
+            `Not saved: ${to.id} ${to.version} was saved by another program since it was opened here. Your changes are still here: export them, and open the flow again to see the other ones`,
+          );
+          return;
+        }
+        seen = seen && {
+          ...seen,
+          files: seen.files.map((f) => (f.file === s.file ? { ...f, text: base } : f)),
+        };
       }
       const again = async () => {
         if (times > 0) return saveNow(s, times - 1);
@@ -984,7 +1000,7 @@ export function App(props: {
             point.bytes,
             mode,
             s.folder,
-            checked.seen,
+            seen,
           );
         } finally {
           delete s.writing;

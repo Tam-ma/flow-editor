@@ -773,8 +773,9 @@ impl Place {
         self.write_while(id, version, text, mode, folder, Some(seen), &|| {})
     }
 
-    /// Refuses when the flow's folder is not as it was `seen`.
-    fn is_as_seen(&self, id: &str, seen: &Seen) -> Result<(), HostError> {
+    /// Refuses when the flow's folder is not as it was `seen`. The file that is `replaced` must have
+    /// been read: what is written over is only ever the text that was seen.
+    fn is_as_seen(&self, id: &str, seen: &Seen, replaced: Option<&str>) -> Result<(), HostError> {
         let dir = match self.folders.iter().find(|f| self.has(f, id)) {
             Some(f) => f.path.join(id),
             None => PathBuf::new(),
@@ -791,7 +792,7 @@ impl Place {
             let was = seen.files.iter().find(|f| f.file == file);
             was.is_some_and(|f| match &f.text {
                 Some(text) => flows::read_file(&self.root, &path).is_ok_and(|t| t == *text),
-                None => true,
+                None => replaced != Some(&*file),
             })
         };
         if now.len() == seen.files.len()
@@ -818,7 +819,8 @@ impl Place {
         seen: Option<&Seen>,
         meanwhile: &dyn Fn(),
     ) -> Result<FlowVersionFile, HostError> {
-        // One at a time: what one write finds in the folder stays true until it has written.
+        // One at a time: what one write finds in the folder stays true until it has written. Across
+        // editors too: see `flows::write_file`.
         static WRITING: Mutex<()> = Mutex::new(());
         let _one = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
         let w = Writing {
@@ -829,9 +831,10 @@ impl Place {
         };
         let first = self.on_main();
         self.may_write(&first, &w)?;
+        let replaced = (mode != WriteMode::Create).then(|| published::slashed(&w.file));
         let path = flows::write_file(&self.root, &w.file, text, mode, &|| {
             meanwhile();
-            seen.map_or(Ok(()), |s| self.is_as_seen(id, s))?;
+            seen.map_or(Ok(()), |s| self.is_as_seen(id, s, replaced.as_deref()))?;
             let now = published::revision(&self.root).ok();
             if now.is_some() && now.as_ref() == first.as_ref().ok().map(|m| &m.revision) {
                 return Ok(());
@@ -923,8 +926,11 @@ mod tests {
         }
         fn temporary(&self) -> usize {
             let left = fs::read_dir(self.0.join(".flow-editor")).unwrap();
-            left.filter(|e| e.as_ref().unwrap().file_name() != ".gitignore")
-                .count()
+            // Besides what keeps git out of it, and the lock of the writes.
+            let kept = |e: &fs::DirEntry| {
+                ![".gitignore", "write.lock"].contains(&&*e.file_name().to_string_lossy())
+            };
+            left.filter(|e| kept(e.as_ref().unwrap())).count()
         }
         fn write(
             &self,

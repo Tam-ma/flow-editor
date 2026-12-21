@@ -96,7 +96,15 @@ interface Props {
 
 /** Publishes the version that is open, and shows what became of it. */
 export function PublishDialog(props: Props) {
-  const { host, session, target, merges, onClose } = props;
+  const { host, session, merges, onClose } = props;
+  /**
+   * The check that is being started. Its save may give the flow another id, and then nothing is
+   * open to publish until the list has it: the check goes on with what it was started on.
+   */
+  const [busy, setBusy] = useState(false);
+  const last = useRef(props.target);
+  if (props.target) last.current = props.target;
+  const target = props.target ?? (busy ? last.current : null);
   const job = usePublishJob(session);
   const left = useLeft(session);
   /** Another flow's pull request, when the person looks at that. */
@@ -209,7 +217,15 @@ export function PublishDialog(props: Props) {
             />
           ))
         ) : (
-          <Part {...props} job={job} left={left.length > 0} agents={agents} onClose={close} />
+          <Part
+            {...props}
+            target={target}
+            job={job}
+            left={left.length > 0}
+            agents={agents}
+            onBusy={setBusy}
+            onClose={close}
+          />
         )}
       </div>
     </div>
@@ -247,6 +263,7 @@ function Part(
     job: PublishJob | null;
     left: boolean;
     agents: readonly ReviewAgent[] | null;
+    onBusy: (busy: boolean) => void;
   },
 ) {
   const { host, session, target, job, left, agents, onClose } = props;
@@ -325,7 +342,14 @@ function Part(
   return target.open.published ? (
     <Published host={host} versions={[target.open]} onClose={onClose} />
   ) : (
-    <Draft host={host} session={session} {...target} agents={agents} onClose={onClose} />
+    <Draft
+      host={host}
+      session={session}
+      {...target}
+      agents={agents}
+      onBusy={props.onBusy}
+      onClose={onClose}
+    />
   );
 }
 
@@ -370,12 +394,19 @@ function Unfinished(props: {
   onClose?: () => void;
 }) {
   const { plan, session, failure } = props;
+  const names = plan.files.map((f) => nameOf(versionOf(f))).join(", ");
+  // Something was found in it since the yes: finishing it would only fail again.
+  const stale = failure?.step === "review";
   return (
     <div data-testid="unfinished">
-      <p>
-        {plan.files.map((f) => nameOf(versionOf(f))).join(", ")} was sent to GitHub but not
-        finished.
-      </p>
+      {stale ? (
+        <p data-testid="unfinished-stale">
+          {names} was sent to GitHub but not finished, and something was found in it since it was
+          said yes to. Take it back, and publish it again with a new review.
+        </p>
+      ) : (
+        <p>{names} was sent to GitHub but not finished.</p>
+      )}
       <Details>
         <p>
           The branch <code>{plan.branch}</code> in {plan.repository}, without a pull request that is
@@ -387,19 +418,40 @@ function Unfinished(props: {
           </p>
         ) : null}
       </Details>
-      <div className="dialog-actions">
-        <button type="button" onClick={() => void session.finish(plan, "remove")}>
-          Take it back
-        </button>
-        {props.onClose ? (
-          <button type="button" onClick={props.onClose}>
-            Close
+      {stale ? (
+        <div className="dialog-actions">
+          {props.onClose ? (
+            <button type="button" onClick={props.onClose}>
+              Close
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="primary"
+            onClick={() => void session.finish(plan, "remove")}
+          >
+            Take it back
           </button>
-        ) : null}
-        <button type="button" className="primary" onClick={() => void session.finish(plan, "open")}>
-          Finish publishing
-        </button>
-      </div>
+        </div>
+      ) : (
+        <div className="dialog-actions">
+          <button type="button" onClick={() => void session.finish(plan, "remove")}>
+            Take it back
+          </button>
+          {props.onClose ? (
+            <button type="button" onClick={props.onClose}>
+              Close
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="primary"
+            onClick={() => void session.finish(plan, "open")}
+          >
+            Finish publishing
+          </button>
+        </div>
+      )}
     </div>
   );
 }

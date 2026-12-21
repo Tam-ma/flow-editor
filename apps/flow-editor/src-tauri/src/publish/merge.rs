@@ -526,7 +526,7 @@ impl Look<'_> {
         let stop = self.stop.clone();
         let shell = &Shell::open(finder, &needs, target.protocol, *network, None, stop)?;
         let seen = hub::request(shell, self.merge.pull)?;
-        if let Some(stage) = self.ended(shell, &seen)? {
+        if let Some(stage) = self.ended(shell, &seen, None)? {
             return Ok(stage);
         }
         if let Some(stage) = self.account(shell)? {
@@ -553,18 +553,31 @@ impl Look<'_> {
         self.fetch(&copy)?;
         match self.take_in(&copy)? {
             Some(stage) => Ok(stage),
-            None => self.merge(shell),
+            None => self.merge(shell, &copy),
         }
     }
 
     /// Whether it has ended on GitHub, as `over` tells. Merged, it is published only when its
     /// merge is in main and has the very files that were reviewed, whoever merged it from where.
-    fn ended(&mut self, shell: &Shell, seen: &Request) -> Result<Option<Stage>, End> {
+    /// `copy` is the copy of the flows that was made for this look already, if one was.
+    fn ended(
+        &mut self,
+        shell: &Shell,
+        seen: &Request,
+        copy: Option<&Copy>,
+    ) -> Result<Option<Stage>, End> {
         let stage = over(&mut self.merge, seen);
         let Some(Stage::Merged { merged }) = &stage else {
             return Ok(stage);
         };
-        let copy = self.copy(shell)?;
+        let made;
+        let copy = match copy {
+            Some(copy) => copy,
+            None => {
+                made = self.copy(shell)?;
+                &made
+            }
+        };
         let main = copy.main(false)?;
         let all = copy.git("git", &["rev-list", &main])?;
         if !all.lines().any(|c| c == merged) {
@@ -684,9 +697,9 @@ impl Look<'_> {
 
     /// Merges it, when all of it still holds right before. From then on GitHub sees to it that the
     /// commit is this one, by its number, and that main has not moved, by main's own rule.
-    fn merge(&mut self, shell: &Shell) -> Result<Stage, End> {
+    fn merge(&mut self, shell: &Shell, copy: &Copy) -> Result<Stage, End> {
         let seen = hub::request(shell, self.merge.pull)?;
-        if let Some(stage) = self.ended(shell, &seen)? {
+        if let Some(stage) = self.ended(shell, &seen, Some(copy))? {
             return Ok(stage);
         }
         if self.merge.base.as_ref() != Some(&seen.main) {
@@ -715,13 +728,21 @@ impl Look<'_> {
         } = &self.merge;
         let files: Vec<&str> = files.iter().map(|f| &*f.path).collect();
         let why = match hub::merge(shell, *pull, branch, commit, &files) {
-            Ok(merged) => return Ok(Stage::Merged { merged }),
+            // Merged, it is published only when the merge is where anybody's would have to be:
+            // somebody may have pointed it at another branch right before.
+            Ok(_) => {
+                let seen = hub::request(shell, self.merge.pull)?;
+                return Ok(match self.ended(shell, &seen, Some(copy))? {
+                    Some(stage) => stage,
+                    None => waits("GitHub says it merged it, and does not show that yet"),
+                });
+            }
             Err(End::Failed(f)) => f.message,
             Err(end) => return Err(end),
         };
         // GitHub knows better: the answer may be what went missing.
         let seen = hub::request(shell, self.merge.pull)?;
-        if let Some(stage) = self.ended(shell, &seen)? {
+        if let Some(stage) = self.ended(shell, &seen, Some(copy))? {
             return Ok(stage);
         }
         if self.merge.base.as_ref() != Some(&seen.main) {

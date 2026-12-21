@@ -682,9 +682,14 @@ for the sign-in itself.
   found in: a note in the same words is something else. Two editors may review the same files.
   Before a yes is taken, the note is read again under the lock: when another review has found
   something in these very contents since, or the note was damaged since that review, the person is
-  asked again. Finishing a publish that was left asks the same before its pull request is opened,
-  and when it is stale the publish has to be made again. When the pull request opens, only what
-  that review showed, in those contents, is forgotten.
+  asked again, and so after every yes that comes once the branch is sent, as when another account
+  signed in meanwhile. Finishing a publish that was left asks the same before its pull request is
+  opened, and when it is stale it ends at the review, and the window says to take it back and
+  publish it again with a new review. When the pull request opens, only what that review showed is
+  forgotten, and only for the contents that were sent: found in other contents too, it stays with
+  those. Once the note was damaged, an answer the agent gave before is no review: "Review it
+  again" asks the agent anew, and only once what that review found is noted is no review needed
+  any more.
 - What must be fixed holds the publish until the person says in a line why it goes out as it is, and
   so does having no review. Notes hold nothing.
 
@@ -719,7 +724,7 @@ person's `gh`, as a merge commit and only for the exact commit, when:
 - its source is not on hold.
 
 Merged on GitHub, by this app or by somebody else, perhaps while the editor was closed, it counts as
-published only when it was merged into `main`, its merge is in `main`'s history, and that merge has
+published only when GitHub says, when asked again, that it was merged into `main`, its merge is in `main`'s history, and that merge has
 the very files that were reviewed, by their hashes. Otherwise it says why it is not published.
 
 Several editors may be open. The records on the disk are the only ones: they are written by one at a
@@ -801,9 +806,14 @@ has personal instructions of the person's says so, without reading them. The acc
 changelog field, and the note was read from just that field of just that flow or playbook, the
 note starts as that field and stays it: writing in either changes both, as one undo step. Nothing
 is saved by itself. When the open flow has changes, the one button is "Save and check it": it saves
-as Save does, which never replaces a file that another program saved since it was opened here,
-reads the list and the files again, and checks the version the save made, only when what it read
-is what was saved. Closing the window while it saves starts nothing. A publish left unfinished is
+as Save does, which never replaces a file that another program saved since it was opened here: it
+reads the file again first, and saves nothing when that read fails; and the host writes over it only
+while it still has that very text, one save at a time also across editors, under a lock in the
+checkout's `.flow-editor` folder. Then it
+reads the list and the files again (when they cannot be read, it says so, and it can be asked
+again), and checks the version the save made, only when what it read
+is what was saved, also when the save gave the flow another id. Closing the window while it saves
+starts nothing. A publish left unfinished is
 "Finish publishing…" in the top bar, and in the window it is the whole story: one sentence of what
 happened, "Finish publishing" as its button, "Take it back" and Close, and the failure that left it
 under Details. Each state has one button that goes on, and a scene of its own in `e2e/scenes.ts`, pictured in both modes. Below the drafts are the callers that the version
