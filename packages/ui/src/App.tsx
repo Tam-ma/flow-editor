@@ -437,17 +437,29 @@ export function App(props: {
   /** A dialog of the Versions view. */
   const [dialog, setDialog] = useState<ReactNode>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  /**
+   * The saves still writing, by flow (`id version`), and who to tell when that changes. A save
+   * counts from when it is asked for until its write lands.
+   */
+  const [writing] = useState(() => ({
+    saves: new Map<string, number>(),
+    listeners: new Set<() => void>(),
+  }));
   /** Tells of changes to what a restart would lose that do not render the window. */
   const watchWork = useCallback(
     (listener: () => void) => {
       const runsChange = runs.subscribe(listener);
       const typingChanges = watchTyping(listener);
+      const publishChanges = publisher.subscribe(listener);
+      writing.listeners.add(listener);
       return () => {
         runsChange();
         typingChanges();
+        publishChanges();
+        writing.listeners.delete(listener);
       };
     },
-    [runs],
+    [runs, publisher, writing],
   );
   // What a restart into a new version would lose, in every open flow, read when it is asked for.
   const release = useRelease(
@@ -464,6 +476,8 @@ export function App(props: {
             : null,
         typing: typing(),
         standIns: runs.unsavedStandIns(),
+        saving: [...writing.saves.keys()],
+        publishing: publisher.preparing(),
       };
     },
     watchWork,
@@ -1177,10 +1191,23 @@ export function App(props: {
     // One at a time for each flow: a version's place is counted from the files there are.
     const key = `${s.source} ${saveTarget(s)?.id ?? s.flowId}`;
     const before = [s.saving, savesOf.current.get(key)];
-    s.saving = Promise.all(before).then(() => saveNow(s));
+    const name = `${s.flowId} ${s.version}`;
+    const tell = () => {
+      for (const l of writing.listeners) l();
+    };
+    writing.saves.set(name, (writing.saves.get(name) ?? 0) + 1);
+    tell();
+    s.saving = Promise.all(before)
+      .then(() => saveNow(s))
+      .finally(() => {
+        const left = (writing.saves.get(name) ?? 1) - 1;
+        if (left > 0) writing.saves.set(name, left);
+        else writing.saves.delete(name);
+        tell();
+      });
     savesOf.current.set(key, s.saving);
     return s.saving;
-  }, [open, saveNow]);
+  }, [open, saveNow, writing]);
 
   /**
    * Writes the open flow's changelog from the publish dialog: one edit of the field, as the
