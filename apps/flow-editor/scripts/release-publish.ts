@@ -319,11 +319,33 @@ export interface PublishOptions {
   marker?: string;
 }
 
+function verifyObservedDigest(
+  name: string,
+  observedDigest: string | null | undefined,
+  expectedSha256: string,
+  digestObserved: Set<string>,
+): void {
+  const expectedDigest = `sha256:${expectedSha256}`;
+  if (observedDigest) {
+    if (observedDigest !== expectedDigest) {
+      throw new Error(
+        `uploaded asset ${name} has digest ${observedDigest}, expected ${expectedDigest}`,
+      );
+    }
+    digestObserved.add(name);
+  } else if (digestObserved.has(name)) {
+    throw new Error(
+      `uploaded asset ${name} lost its previously verified digest (expected ${expectedDigest})`,
+    );
+  }
+}
+
 function assertDraftAssetsMatch(
   release: GitHubRelease,
   expectedFiles: readonly string[],
   localFiles: ReadonlyMap<string, { bytes: Buffer; sha256: string }>,
   uploadedAssets: ReadonlyMap<string, ReleaseAsset>,
+  digestObserved: Set<string>,
 ): Map<string, ReleaseAsset> {
   if (release.assets.length !== expectedFiles.length) {
     throw new Error(
@@ -354,18 +376,7 @@ function assertDraftAssetsMatch(
         `uploaded asset ${name} has size ${asset.size}, expected ${local.bytes.length}`,
       );
     }
-    const expectedDigest = `sha256:${local.sha256}`;
-    if (asset.digest) {
-      if (asset.digest !== expectedDigest) {
-        throw new Error(
-          `uploaded asset ${name} has digest ${asset.digest}, expected ${expectedDigest}`,
-        );
-      }
-    } else if (expectedAsset.digest) {
-      throw new Error(
-        `uploaded asset ${name} lost its previously verified digest (expected ${expectedDigest})`,
-      );
-    }
+    verifyObservedDigest(name, asset.digest, local.sha256, digestObserved);
   }
   return byName;
 }
@@ -437,27 +448,47 @@ export async function publishRelease(
   // 5. Re-verify tag right before uploading assets.
   await verifyTagPointsToSha(client, tag, expectedSha);
 
-  // 6. Upload every verified file without --clobber, checking draft state before each upload.
+  // 6. Upload every verified file without --clobber, checking draft state and previously uploaded
+  // assets (including any observed digests) before each upload, and validating each upload's
+  // immediate response right away.
   const uploadedAssets = new Map<string, ReleaseAsset>();
+  const digestObserved = new Set<string>();
   for (const name of [...RELEASE_FILES].sort()) {
     release = await getReleaseById(client, releaseId);
     assertOwnedWorkflowDraft(release, tag, expectedSha, marker);
+    assertDraftAssetsMatch(
+      release,
+      [...uploadedAssets.keys()],
+      localFiles,
+      uploadedAssets,
+      digestObserved,
+    );
     const local = localFiles.get(name)!;
     const uploaded = await uploadAsset(client, releaseId, name, local.bytes);
+    if (uploaded.name !== name) {
+      throw new Error(`upload response returned asset name "${uploaded.name}", expected "${name}"`);
+    }
+    if (uploaded.state !== "uploaded") {
+      throw new Error(`uploaded asset ${name} has state "${uploaded.state}", expected "uploaded"`);
+    }
+    if (uploaded.size !== local.bytes.length) {
+      throw new Error(
+        `uploaded asset ${name} has size ${uploaded.size}, expected ${local.bytes.length}`,
+      );
+    }
+    verifyObservedDigest(name, uploaded.digest, local.sha256, digestObserved);
     uploadedAssets.set(name, uploaded);
   }
 
   // 7. Verify uploaded assets on the draft release match our manifest byte-for-byte.
   release = await getReleaseById(client, releaseId);
   assertOwnedWorkflowDraft(release, tag, expectedSha, marker);
-  const uploadedByName = assertDraftAssetsMatch(release, expectedFiles, localFiles, uploadedAssets);
-  // Preserve any digest observed on upload or on the verified GET refresh for the final pre-PATCH check.
-  const verifiedAssets = new Map<string, ReleaseAsset>(
-    expectedFiles.map((name) => {
-      const fromUpload = uploadedAssets.get(name)!;
-      const fromRefresh = uploadedByName.get(name)!;
-      return [name, { ...fromRefresh, digest: fromRefresh.digest || fromUpload.digest || null }];
-    }),
+  const uploadedByName = assertDraftAssetsMatch(
+    release,
+    expectedFiles,
+    localFiles,
+    uploadedAssets,
+    digestObserved,
   );
 
   const downloadedDir = mkdtempSync(join(tmpdir(), "fe-verify-upload-"));
@@ -488,7 +519,7 @@ export async function publishRelease(
   await verifyTagPointsToSha(client, tag, expectedSha);
   release = await getReleaseById(client, releaseId);
   assertOwnedWorkflowDraft(release, tag, expectedSha, marker);
-  assertDraftAssetsMatch(release, expectedFiles, localFiles, verifiedAssets);
+  assertDraftAssetsMatch(release, expectedFiles, localFiles, uploadedAssets, digestObserved);
 
   // 10. Publish by numeric release ID.
   await apiJson<GitHubRelease>(client, "PATCH", `/repos/${client.repo}/releases/${releaseId}`, {
