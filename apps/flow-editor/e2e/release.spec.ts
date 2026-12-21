@@ -30,6 +30,22 @@ test("the restart waits for unsaved changes, says why, and goes on once they are
   await expect.poll(() => restarts(page)).toBe(1);
 });
 
+test("text typed and not written yet holds the restart too, until the box is emptied", async ({
+  page,
+}) => {
+  await releaseSays(page, { latest: NEXT });
+  await page.goto("/");
+  await openFlow(page, "sample.review");
+  const box = page.getByLabel("new parameter").first();
+  await box.fill("made_up");
+  const note = page.getByTestId("update-note");
+  await note.getByRole("button", { name: "Restart to update" }).click();
+  await expect(note).toContainText("A box you are typing in has text that is not written yet.");
+  expect(await restarts(page)).toBe(0);
+  await box.fill("");
+  await expect.poll(() => restarts(page)).toBe(1);
+});
+
 test("the owner can choose not to restart while it waits", async ({ page }) => {
   await releaseSays(page, { latest: NEXT });
   await page.goto("/");

@@ -61,13 +61,16 @@ const runner: RunnerHost = {
 const release: ReleaseHost = {
   system: /Windows/i.test(navigator.userAgent) ? "windows" : "macos",
   version: () => call<string>("release_version"),
+  installed: () => call<boolean>("release_installed"),
   check: () => call<Release | null>("release_check"),
   download: (progress) => {
     const channel = new Channel<number | null>();
     channel.onmessage = progress;
     return call<void>("release_download", { progress: channel });
   },
-  restart: () => call<void>("release_restart"),
+  reserve: () => call<string>("release_reserve"),
+  restart: (token, nothingUnsaved) => call<void>("release_restart", { token, nothingUnsaved }),
+  unreserve: (token) => call<void>("release_unreserve", { token }),
   firstRun: () => call<boolean>("release_first_run"),
   sawFirstRun: () => call<void>("release_saw_first_run"),
 };

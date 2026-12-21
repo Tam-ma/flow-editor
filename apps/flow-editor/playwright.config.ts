@@ -23,7 +23,7 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: `pnpm build && pnpm preview --port ${port}`,
+    command: `pnpm build:e2e && pnpm preview --port ${port}`,
     port,
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,

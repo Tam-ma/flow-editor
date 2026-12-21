@@ -70,6 +70,7 @@ import {
   sourceOf,
 } from "./sources.ts";
 import { EditorStore, sameText } from "./store.ts";
+import { typing, watchTyping } from "./typing.ts";
 import { leftToFix } from "./unfinished.ts";
 import { useRelease } from "./updates/useRelease.ts";
 import { FirstRunNote, SettingsDialog, UpdateNote } from "./updates/views.tsx";
@@ -287,6 +288,29 @@ const amongDrafts = (files: readonly ReadVersion[], drafts: readonly Draft[], ow
 const sentence = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}.`;
 
 /** The whole window: sources and flows, the flow's graph and JSON, the inspector and issues. */
+/**
+ * Freezes the page for a restart, at once and not on the next render: the box being typed in is
+ * left (and writes what it has, as leaving it does), nothing in the window takes a click, a key
+ * or the focus, and no shortcut acts. Gives what lets it all go on again.
+ */
+function freezePage(): () => void {
+  const typed = document.activeElement;
+  if (typed instanceof HTMLElement) typed.blur();
+  const app = document.querySelector<HTMLElement>(".app");
+  const was = app?.inert ?? false;
+  if (app) app.inert = true;
+  const stop = (e: Event) => {
+    e.stopImmediatePropagation();
+    e.preventDefault();
+  };
+  const events = ["keydown", "keyup", "keypress", "paste", "cut", "drop", "beforeinput"];
+  for (const type of events) window.addEventListener(type, stop, true);
+  return () => {
+    if (app) app.inert = was;
+    for (const type of events) window.removeEventListener(type, stop, true);
+  };
+}
+
 export function App(props: {
   host: Host;
   initialTab?: Tab;
@@ -402,6 +426,19 @@ export function App(props: {
   /** A dialog of the Versions view. */
   const [dialog, setDialog] = useState<ReactNode>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  /** Tells of changes to what a restart would lose that do not render the window. */
+  const watchWork = useCallback(
+    (listener: () => void) => {
+      const runsChange = runs.subscribe(listener);
+      const typingChanges = watchTyping(listener);
+      return () => {
+        runsChange();
+        typingChanges();
+      };
+    },
+    [runs],
+  );
+  // What a restart into a new version would lose, in every open flow, read when it is asked for.
   const release = useRelease(
     host.release,
     () => {
@@ -411,14 +448,18 @@ export function App(props: {
           .filter((s) => s.store.getState().dirty)
           .map((s) => `${s.flowId} ${s.version}`),
         running:
-          run.going !== null
+          run.going !== null || run.starting
             ? (run.runs.find((r) => r.id === run.going)?.flowId ?? "a flow")
             : null,
+        typing: typing(),
+        standIns: runs.unsavedStandIns(),
       };
     },
-    runs.subscribe,
+    watchWork,
+    freezePage,
   );
-  const asking = question !== null || dupOpen || dialog !== null || settingsOpen || release.warning;
+  const asking =
+    question !== null || dupOpen || dialog !== null || settingsOpen || release.warning !== null;
   useFocusBack(asking, "main");
   useFocusBack(browsing, "main");
   useFocusInView();

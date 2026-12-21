@@ -445,10 +445,13 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             github::GitHub::default()
         }))
         .manage(runner::Runner::default())
-        // A page that loads, again or anew, follows no run.
+        // What a restart into a new version asks: whether a publish or its merge is under way.
+        .manage(publish::Publisher::default())
+        // A page that loads, again or anew, follows no run, and holds nothing for a restart.
         .on_page_load(|webview, load| {
             if load.event() == PageLoadEvent::Started {
                 webview.state::<runner::Runner>().stop();
+                release::forget(webview.app_handle());
             } else if let Some(w) = webview.get_webview_window(webview.label()) {
                 window::show(&w);
             }
@@ -500,8 +503,11 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             runner::run_order,
             runner::run_stop,
             release::release_version,
+            release::release_installed,
             release::release_check,
             release::release_download,
+            release::release_reserve,
+            release::release_unreserve,
             release::release_restart,
             release::release_first_run,
             release::release_saw_first_run

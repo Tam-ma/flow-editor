@@ -23,6 +23,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useTyping } from "../typing.ts";
 import { WORDS } from "./fieldWords.ts";
 
 /** What the field a control is in says about it: its error and its hint, by their ids. */
@@ -72,6 +73,7 @@ function useDraft<T>(
   parse: (s: string) => { ok: true; value: T } | { ok: false },
 ) {
   const [draft, setDraft] = useState(() => format(value));
+  useTyping(draft !== format(value));
   // biome-ignore lint/correctness/useExhaustiveDependencies: follow the document only when it changes
   useEffect(() => {
     const p = parse(draft);
@@ -162,6 +164,8 @@ export function NumberInput(props: {
   };
   const [draft, setDraft] = useState(shown);
   const [why, setWhy] = useState<string>();
+  const typed = read(draft);
+  useTyping(!(typed.ok && Object.is(typed.value, value)));
   // The document changed: the box follows, unless it is what is being typed.
   // biome-ignore lint/correctness/useExhaustiveDependencies: follows the document only
   useEffect(() => {
@@ -248,6 +252,8 @@ export function TimeInput(props: {
     }
     return p.value === undefined && !props.optional ? { ok: false, why: WORDS.needed } : p;
   };
+  const typed = read(draft);
+  useTyping(!(typed.ok && Object.is(typed.value, value)));
   // The document changed: the box follows, in its unit when that can show the value.
   // biome-ignore lint/correctness/useExhaustiveDependencies: follows the document only
   useEffect(() => {
@@ -525,6 +531,7 @@ export function LateText(props: {
 }) {
   const [draft, setDraft] = useState(props.value);
   useEffect(() => setDraft(props.value), [props.value]);
+  useTyping(draft !== props.value);
   const why = draft === props.value ? undefined : props.wrong(draft);
   const own = useId();
   const notes = useNotes(why ? own : undefined, why !== undefined);
@@ -585,6 +592,7 @@ export function IdInput(props: {
 }) {
   const [draft, setDraft] = useState(props.value);
   useEffect(() => setDraft(props.value), [props.value]);
+  useTyping(draft !== props.value);
   const commit = () => {
     if (draft === props.value) return;
     if (!props.onCommit(draft)) setDraft(draft);
@@ -652,6 +660,7 @@ function ListBox(props: ListProps) {
   const shown = props.value.join(", ");
   const [draft, setDraft] = useState(shown);
   const [editing, setEditing] = useState(false);
+  useTyping(draft !== shown);
   useEffect(() => {
     if (!editing) setDraft(shown);
   }, [shown, editing]);

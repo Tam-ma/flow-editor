@@ -22,6 +22,7 @@ import { ActionPick } from "../actions/ActionPick.tsx";
 import { setAction } from "../actions/edit.ts";
 import { levelWords } from "../actions/words.ts";
 import type { EditorStore } from "../store.ts";
+import { useTyping } from "../typing.ts";
 import { useEditorState } from "../useStore.ts";
 import {
   ConditionInput,
@@ -975,6 +976,7 @@ function FlowPanel(
   const need = graph ? requiredEngine(graph, catalog) : null;
   const [newTrigger, setNewTrigger] = useState("");
   const [newParam, setNewParam] = useState("");
+  useTyping(newTrigger.trim() !== "" || newParam.trim() !== "");
   const off = (field: string) => store.editor?.fieldOff?.([field]);
   const fired = triggersOf(catalog);
   return (

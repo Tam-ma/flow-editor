@@ -831,17 +831,37 @@ The editor updates itself from the releases of this repository, as Tamma Desktop
 - **Where from.** The Tauri updater reads `latest.json` of the newest GitHub release
   (`plugins.updater` in `tauri.conf.json`). It installs only what is signed with the editor's own
   updater key: the public half is in that config, and the private half is a secret of this
-  repository's (`TAURI_SIGNING_PRIVATE_KEY` and its `_PASSWORD`). It is never Desktop's key.
+  repository's (`TAURI_SIGNING_PRIVATE_KEY` and its `_PASSWORD`). It is never Desktop's key. The
+  file must be in this repository's release downloads, on https, or it is refused.
+- **Which builds.** Only an installed release updates itself: a release build in a `.app` on macOS,
+  or in a folder with its uninstaller on Windows. A build of `tauri dev`, or one cargo left anywhere
+  else, does not look, says so in Settings › About, and leaves the first-run mark alone.
 - **When.** The page looks when the window opens and every 4 hours, downloads what it finds, and
-  says "Version X is ready" (`packages/ui/src/updates`). Settings › About has the version and
-  **Check for updates**.
-- **Never over work.** A restart waits while a flow has unsaved changes or a run is going (the page
-  knows), or a publish is under way (the host refuses it, `busy`, and the page tries again). It says
-  why it waits, and restarts by itself once that is done. **Don't restart** stops the wait.
+  says "Version X is ready" (`packages/ui/src/updates`). **Later** puts the note away; the looks go
+  on, and a newer release is downloaded behind the one ready and takes its place only once it is
+  downloaded and checked. Settings › About has the version and **Check for updates**.
+- **Never over work.** A restart waits while a flow has unsaved changes, text is typed and not
+  written yet (any box that writes when it is left, a name not added, a dialog's note: `typing.ts`),
+  stand-in results are not saved to a file, or a run is going; the page knows all of these. The host
+  knows the rest: a publish, and the merge of a pull request it opened, which goes on by itself
+  after the publish ends. A restart is one move: the page reads its work as it is; the host holds
+  its own (`release_reserve`: refused, `busy`, while a run, a publish or a merge is under way, and
+  from then on none starts); the page freezes at once (the box being typed in is left, nothing takes
+  a click, a key or the focus) and reads its work once more; and only then does the host install,
+  with the token of the hold and the page's word that nothing is unsaved (`release_restart`). It
+  refuses anything else. A refusal or a failure lets go of the hold and unfreezes the page; so does
+  a page that loads again. The page says why it waits, asks a busy host again every few seconds
+  without freezing, and restarts by itself once the work is done. **Don't restart** stops the wait.
+  Pull requests waiting for their checks are on the disk; the new version goes on with them.
 - **Failures** are said in plain words; what the updater said is behind **Details**.
 - **The first run.** The installers are signed by no known publisher, so each system warns the first
-  time. The first time an install opens, a note says what the warning was and why; Settings › About
-  shows it again. Updates install without the warning.
+  time. The first time an install opens, a note says what the warning was and why. It is marked as
+  seen when it shows (again when it is closed, if the mark could not be written then), so it never
+  comes back by itself; Settings › About shows it again, and marks nothing. Updates install without
+  the warning.
+- **Not in the app.** The in-memory host and its made-up updater are in `vite dev` and the end-to-end
+  tests' build (`--mode e2e`) only; CI checks the page the app packages has none of them
+  (`apps/flow-editor/scripts/check-dist.ts`).
 
 ## Cross-platform rules
 

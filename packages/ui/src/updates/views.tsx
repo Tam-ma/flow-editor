@@ -107,6 +107,13 @@ function StatusLine(props: { state: UpdateState; updates: Updates }) {
   switch (state.kind) {
     case "idle":
       return <p>Not checked yet.</p>;
+    case "off":
+      return (
+        <p>
+          This build does not update itself: it is not an installed release. Install one from the
+          releases page to get updates.
+        </p>
+      );
     case "checking":
       return <p>Checking for updates…</p>;
     case "current":
@@ -165,7 +172,7 @@ export function About(props: { updates: Updates; onWarning: () => void }) {
     };
   }, [updates]);
   const release = "release" in state ? state.release : null;
-  const busy = ["checking", "downloading", "restarting"].includes(state.kind);
+  const busy = ["off", "checking", "downloading", "restarting"].includes(state.kind);
   const found = state.kind === "ready" || state.kind === "waiting";
   return (
     <section className="settings-section about" aria-labelledby="about-title" data-testid="about">
