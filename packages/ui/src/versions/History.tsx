@@ -62,7 +62,7 @@ export function History(props: {
                   {publishedWords(row.published)}
                 </span>
               )}
-              {row.away ? <span className="v-tag warn">not in this checkout</span> : null}
+              {row.away ? <span className="v-tag warn">not in this folder</span> : null}
               {row.took && row.took !== "none" ? (
                 <span className={`v-tag bump ${row.took}`}>{row.took}</span>
               ) : null}
@@ -140,7 +140,7 @@ export function History(props: {
             )}
             {row.differs ? (
               <p className="v-why warn">
-                The file in this checkout is not the published one: this is what was published.
+                The file in this folder is not the published one: this is what was published.
               </p>
             ) : null}
           </li>

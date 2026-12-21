@@ -163,18 +163,22 @@ export function brainBump(
   return verdictOf(brainFindings(before, after, earlier));
 }
 
+/** The version rules a file can break; `RULE_WORDS` has each in plain words. */
+export const BRAIN_VERSION_RULES = [
+  "bump-too-small",
+  "needless-bump",
+  "history-position",
+  "duplicate",
+  "mutated",
+  "older-than-published",
+  "removed",
+  "not-a-rollback",
+] as const;
+
 export interface VersionFinding {
   /** The place of the file among those checked; left out when the file is not there. */
   file?: number;
-  code:
-    | "bump-too-small"
-    | "needless-bump"
-    | "history-position"
-    | "duplicate"
-    | "mutated"
-    | "older-than-published"
-    | "removed"
-    | "not-a-rollback";
+  code: (typeof BRAIN_VERSION_RULES)[number];
   severity: "error" | "warning";
   message: string;
   pointer: string;
@@ -381,15 +385,16 @@ function checkStep(
     report(
       m.file,
       "bump-too-small",
-      `${step}: needs a ${verdict.bump} bump, to ${nextVersion(before.version, verdict.bump)} or later: ${verdict.reasons.join("; ")}`,
+      `${step}: needs version ${nextVersion(before.version, verdict.bump)} or higher: ${verdict.reasons.join("; ")}`,
     );
   }
 }
 
 /** Version findings as the editor's issues, without their file. */
 export function versionIssues(findings: readonly VersionFinding[]): Issue[] {
-  return findings.map(({ severity, message, pointer }) => ({
+  return findings.map(({ code, severity, message, pointer }) => ({
     code: "version-bump",
+    rule: code,
     severity,
     message,
     pointer,
@@ -397,13 +402,15 @@ export function versionIssues(findings: readonly VersionFinding[]): Issue[] {
 }
 
 /**
- * The flow being edited against the last published version. It may still have that version's
- * number: the issue then says which one the change needs.
+ * The flow being edited against the last published version, or the one before it (`from`) when
+ * nothing says what is published. It may still have that version's number: the issue then says
+ * which one the change needs.
  */
 export function checkAgainst(
   doc: unknown,
   shipped: unknown,
   earlier: readonly unknown[] = [],
+  from: "published" | "previous" = "published",
 ): Issue[] {
   const version = flowTag(doc).version;
   const was = flowTag(shipped).version;
@@ -421,18 +428,18 @@ export function checkAgainst(
     message,
     pointer,
   });
-  if (order < 0) return [at(`version ${version} is not newer than the published ${was}`)];
+  if (order < 0) return [at(`version ${version} is not newer than the ${from} ${was}`)];
   const issues: Issue[] = [];
   if (bump === "none") {
-    if (order > 0) issues.push(at(`nothing changed since the published ${was}`));
+    if (order > 0) issues.push(at(`nothing changed since the ${from} ${was}`));
   } else if (!atLeast(bumpBetween(then, now), bump)) {
     const target = rollbackOf(doc);
-    const message = `this change needs a ${bump} bump, to ${nextVersion(then, bump)} or later (now ${version}, published ${was}): ${reasons.join("; ")}`;
+    const message = `this change needs version ${nextVersion(then, bump)} or higher (now ${version}, ${from} ${was}): ${reasons.join("; ")}`;
     // Only the version it goes back to can tell whether a patch is enough.
     issues.push(
       target !== undefined && order > 0
         ? at(
-            `${message}. A patch is enough if its content is that of ${target}`,
+            `${message}. A change of the last number is enough if its content is that of ${target}`,
             VERSION_AT,
             "warning",
           )
@@ -442,7 +449,7 @@ export function checkAgainst(
   const [mine, theirs] = [obj(doc)?.version, obj(shipped)?.version];
   if (order > 0 && typeof mine === "number" && typeof theirs === "number" && mine <= theirs) {
     issues.push(
-      at(`Elsa's version must be above ${theirs}, which the published ${was} has`, "/version"),
+      at(`Elsa's version must be above ${theirs}, which the ${from} ${was} has`, "/version"),
     );
   }
   return issues;

@@ -69,7 +69,7 @@ describe("engine requirement", () => {
     flow.requires.engine = ">=2.0";
     expect(checkEngine(flow, parts).map((i) => i.code)).toEqual(["engine-too-low"]);
     flow.requires.engine = ">=x";
-    expect(checkEngine(flow, parts)[0]?.message).toContain('">=N" or ">=N.M"');
+    expect(checkEngine(flow, parts)[0]?.message).toContain('">=2" or ">=2.1"');
   });
 
   it("is the highest engine among the features used, with the features that set it", () => {
@@ -90,7 +90,7 @@ describe("engine requirement", () => {
     low.requires = { engine: ">=2", pointer: "/requires/engine" };
     const [issue] = checkEngine(low, catalog);
     expect(issue?.pointer).toBe("/requires/engine");
-    expect(issue?.message).toContain("field:retry");
+    expect(issue?.message).toContain("the Retry field");
     low.requires.engine = ">=3";
     expect(checkEngine(low, catalog)).toEqual([]);
     low.requires.engine = "three";

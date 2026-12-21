@@ -50,8 +50,8 @@ function meaningOf(text: string): string | null {
 /** Why what a run did cannot be shown on the flow that is open; null when it can. */
 export function misfit(run: RunRecord, part: RunPart, open: OpenText): string | null {
   if (run.source !== open.source || run.flowId !== open.flowId) return `it is of ${run.flowId}`;
-  if (run.checkout !== open.checkout) return "it was made from another checkout";
-  if (run.product !== open.product) return "another product checkout's runner made it";
+  if (run.checkout !== open.checkout) return "it was made from another folder";
+  if (run.product !== open.product) return "the runner of another product folder made it";
   const ran = meaningOf(part.definition);
   if (ran === null ? part.definition !== open.text : ran !== meaningOf(open.text)) {
     return `it ran ${part.label}, and the text that is open is another`;

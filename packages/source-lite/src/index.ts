@@ -2,7 +2,10 @@ import {
   type ActionCatalog,
   adoptSource,
   applyStyle,
+  type Bump,
   cloneTracked,
+  contractIssue,
+  fieldTitle,
   type Issue,
   joinPointer,
   type LocatedIssue,
@@ -17,12 +20,12 @@ import {
   writeTracked,
 } from "@flow-editor/core";
 import { checkPack } from "./checks.ts";
-import { liteInfo, pinnedCatalog } from "./contract.ts";
+import { liteInfo, pinnedCatalog, pinnedContract } from "./contract.ts";
 import { liteEditor } from "./editor.ts";
 import { selectWorkflow, toGraph, type WorkflowSelector } from "./graph.ts";
 import { liteVersions } from "./pack-versions.ts";
 import { checkRequires } from "./requires.ts";
-import { parseLiteVersion } from "./semver.ts";
+import { nextLiteVersion, parseLiteVersion } from "./semver.ts";
 import type { LitePack } from "./types.ts";
 import { list, obj, str, workflowsOf } from "./types.ts";
 import { checkPackSet, packBump, type VersionFinding, workflowBump } from "./versions.ts";
@@ -66,11 +69,116 @@ function concerns(doc: unknown, issue: Issue, index: number | undefined): boolea
 }
 
 /** The editor's code for each of tamma-brain's version findings; the others are `version-bump`. */
-const CODES: Record<string, Issue["code"]> = {
+const CODES: Partial<Record<VersionFinding["code"], Issue["code"]>> = {
   "range-missing": "unsatisfied-range",
   "requires-missing": "engine-too-low",
   "requires-too-low": "engine-too-low",
   "requires-unverified": "engine-too-low",
+};
+
+/** The calls a stage can make, by their titles. */
+const CALLS = new Map(liteInfo(pinnedCatalog).calls.map((c) => [c.id, c.title]));
+
+/** The names of a playbook's fields and of how a run ends: what a reason says in words. */
+const NAMED = new Set([
+  ...Object.values(
+    (pinnedContract.schema as { definitions?: Record<string, { properties?: object }> })
+      .definitions ?? {},
+  ).flatMap((d) => Object.keys(d.properties ?? {})),
+  ...((pinnedContract.catalog as { run_outcomes?: string[] }).run_outcomes ?? []),
+]);
+
+/** A call of tamma-brain's reasons (`tool:read_file`), with what it names as the playbook has it. */
+const CALL_WORDS: Record<string, (value: string) => string> = {
+  tool: (v) => `the tool ${v}`,
+  check: (v) => `the ${v} check`,
+  git_action: (v) => `the git action ${v}`,
+  mcp_tool: (v) => {
+    const at = v.indexOf("/");
+    return at < 0
+      ? `the MCP tool ${v}`
+      : `the tool ${v.slice(at + 1)} of the MCP server ${v.slice(0, at)}`;
+  },
+};
+
+/**
+ * tamma-brain's reasons, with the words the editor has for the parts of a playbook, its fields,
+ * calls and outcomes. What a playbook writes as a value (a step's id, a tool, a server) and a
+ * playbook's id at the start of a pack-level reason stay as they are written.
+ */
+const oneReasonInWords = (reason: string) => {
+  const space = reason.indexOf(" ");
+  const hasPrefix = space > 1 && reason[space - 1] === ":";
+  const prefix = hasPrefix ? reason.slice(0, space + 1) : "";
+  const body = hasPrefix ? reason.slice(space + 1) : reason;
+  const worded = body
+    .replace(/\bstage '/g, "step '")
+    .replace(/\bworkflow '/g, "playbook '")
+    .split(/('[^']*')/)
+    .map((part) =>
+      // A step's or a playbook's id, quoted, is as the file has it.
+      part.startsWith("'")
+        ? part
+        : part.replace(
+            /\b(tool|check|git_action|mcp_tool):([^\s;,()]+)|\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/g,
+            (name, kind?: string, value?: string) =>
+              kind && value !== undefined
+                ? (CALL_WORDS[kind]?.(value) ?? name)
+                : CALLS.has(name)
+                  ? `the ${CALLS.get(name)} call`
+                  : NAMED.has(name)
+                    ? fieldTitle(name).toLowerCase()
+                    : name,
+          ),
+    )
+    .join("");
+  return `${prefix}${worded}`;
+};
+
+const inWords = (reasons = "") => reasons.split("; ").map(oneReasonInWords).join("; ");
+
+/**
+ * The `requires` a finding asks for, which it ends with (`{"engine": ">=3", "gateway": ">=0.2.0"}
+ * or higher`), with each field by its title: Engine ">=3" and Gateway ">=0.2.0", or higher.
+ */
+const toWrite = (f: VersionFinding) => {
+  const json = f.message.slice(f.message.indexOf("{"));
+  const end = json.indexOf("}");
+  const fields = [...json.slice(0, end).matchAll(/"([^"]+)":\s*("[^"]*"|[^,}\s]+)/g)].map(
+    ([, name = "", value]) => `${fieldTitle(name)} ${value}`,
+  );
+  const rest = json.slice(end + 1).trim();
+  return fields.length ? `${fields.join(" and ")}${rest ? `, ${rest}` : ""}` : json;
+};
+
+/** What each finding says to the person; the rest, word for word, is its `detail`. */
+const SAYS: Record<VersionFinding["code"], (f: VersionFinding, of: string) => string> = {
+  "bump-too-small": (f, of) => {
+    const m = /^(\S+) -> (\S+): needs a (\w+) bump \((.*)\), got/s.exec(f.message);
+    const [, was = "", now, bump, reasons] = m ?? [];
+    const least = nextLiteVersion(was, bump as Bump, []);
+    if (!least) return `${of} needs a higher version for this change`;
+    return `${of} needs version ${least} or higher for this change (now ${now}, previous ${was}): ${inWords(reasons)}`;
+  },
+  "changelog-missing": (_, of) => `${of} needs a changelog note that says what changed`,
+  duplicate: () => "another file of this pack has the same version",
+  mutated: () => "this version is published already and must not change: give the change a new one",
+  "needless-bump": (_, of) => `nothing changed in ${of}, so it keeps the version it had`,
+  "not-semver": (_, of) => `${of} needs a version of three numbers, such as 1.4.0`,
+  "older-than-published": (f) => {
+    const [, now, was] = /^(\S+) is not newer than the published (\S+);/.exec(f.message) ?? [];
+    return `version ${now} is not newer than the published ${was}: to go back to an older one, give it a new, higher number`;
+  },
+  "range-missing": (_, of) =>
+    `a step of ${of} starts another playbook without saying which versions fit, such as ^1.0`,
+  "requires-missing": (f, of) =>
+    `${of} is new, so it must say which engine and gateway it needs: ${toWrite(f)}`,
+  "requires-too-low": (f, of) =>
+    `${of} uses things that need a newer engine or gateway: write ${toWrite(f)}`,
+  "requires-unverified": (_, of) =>
+    `which gateway ${of} needs cannot be worked out: the gateway of the Lite folder is not known`,
+  "workflow-version-reused": (_, of) =>
+    `${of} has a version number that is used already, with other content`,
 };
 
 /** tamma-brain's version findings as issues. */
@@ -78,7 +186,9 @@ export function versionIssues(findings: readonly VersionFinding[]): Issue[] {
   return findings.map((f) => ({
     code: CODES[f.code] ?? "version-bump",
     severity: "error",
-    message: `${f.code}: ${f.message}${f.workflow ? ` (workflow ${f.workflow})` : ""}`,
+    rule: f.code,
+    message: SAYS[f.code](f, f.workflow ? `playbook ${f.workflow}` : "the pack"),
+    detail: `${f.message}${f.workflow ? ` (workflow ${f.workflow})` : ""}`,
     ...(f.pointer !== undefined ? { pointer: f.pointer } : {}),
   }));
 }
@@ -94,18 +204,11 @@ export function versionIssues(findings: readonly VersionFinding[]): Issue[] {
 export function liteAdapter(
   which: WorkflowSelector,
   catalog: ActionCatalog = pinnedCatalog,
-  errors: readonly { file: string; message: string }[] = [],
+  errors: readonly { file: string; message: string; noCopy?: true }[] = [],
 ): SourceAdapter<LitePack> {
   // A contract file the checkout has but that cannot be used: what was checked is not what
   // tamma-brain checks, whatever else is found.
-  const broken = errors.map(
-    (e): Issue => ({
-      code: "contract",
-      severity: "error",
-      message: `the checkout's ${e.file} cannot be used: ${e.message}`,
-      pointer: "",
-    }),
-  );
+  const broken = errors.map((e) => contractIssue(e.file, "Lite", e.message, !e.noCopy));
   const index = (doc: LitePack) => selectWorkflow(doc, which)?.index;
   const pick = (doc: LitePack) => selectWorkflow(doc, which)?.w;
   return {
@@ -122,7 +225,7 @@ export function liteAdapter(
             {
               code: "parse",
               severity: "error",
-              message: "a Lite pack is a JSON object",
+              message: "a pack is a JSON object: it starts with { and ends with }",
               pointer: "",
             },
           ],
@@ -149,9 +252,11 @@ export function liteAdapter(
     },
     checkVersion(doc, shipped, ctx) {
       const at = index(doc);
-      return versionIssues(newVersion(doc, ctx.published ?? [shipped], ctx)).filter((i) =>
-        concerns(doc, i, at),
-      );
+      const isPrevious = ctx.measuredFrom === "previous";
+      const published = isPrevious ? undefined : (ctx.published ?? [shipped]);
+      return versionIssues(
+        newVersion(doc, published, ctx, isPrevious ? shipped : undefined),
+      ).filter((i) => concerns(doc, i, at));
     },
     validateWhole: (text, ctx) => inOrder([...broken, ...wholePack(text, ctx, which)]),
     readsVersion: (version) => parseLiteVersion(version) !== null,
@@ -235,7 +340,9 @@ function packIssues(text: string, ctx: ValidationContext): LocatedIssue[] {
   }
   const seen = new Set<string>();
   return issues.filter((i) => {
-    const key = `${i.code}\u0000${i.severity}\u0000${i.pointer ?? i.offset ?? ""}\u0000${i.message}`;
+    const key = [i.code, i.severity, i.pointer ?? i.offset ?? "", i.message, i.detail ?? ""].join(
+      "\u0000",
+    );
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
@@ -264,11 +371,16 @@ export function validatePack(
   options: PackValidationOptions = {},
 ): LocatedIssue[] {
   const before = ctx.shipped === undefined ? null : liteAdapter(0).parse(ctx.shipped).doc;
-  const base = options.history ?? ctx.published ?? (before ? [before] : undefined);
+  const isPrevious = ctx.measuredFrom === "previous" && options.history === undefined;
+  const base = isPrevious
+    ? undefined
+    : (options.history ?? ctx.published ?? (before ? [before] : undefined));
   const doc = liteAdapter(0).parse(text).doc;
   return inOrder([
     ...packIssues(text, ctx),
-    ...versionIssues(newVersion(doc, base, ctx)).map(placeIn(text)),
+    ...versionIssues(newVersion(doc, base, ctx, isPrevious ? before : undefined)).map(
+      placeIn(text),
+    ),
   ]);
 }
 
@@ -277,11 +389,22 @@ function newVersion(
   doc: unknown,
   published: readonly unknown[] | undefined,
   ctx: ValidationContext,
+  previous?: unknown,
 ): VersionFinding[] {
   const own = packTag(doc);
-  const drafts = (published ? (ctx.unpublished ?? []) : []).filter((d) => {
+  const seen = new Set<string>();
+  const from =
+    published !== undefined || ctx.measuredFrom === "previous"
+      ? [...(ctx.unpublished ?? []), ...(previous ? [previous] : [])]
+      : [];
+  const drafts = from.filter((d) => {
     const { id, version } = packTag(d);
-    return id === own.id && version !== own.version;
+    if (id !== own.id || version === own.version) return false;
+    if (version !== undefined) {
+      if (seen.has(version)) return false;
+      seen.add(version);
+    }
+    return true;
   });
   // Last, so that what two of them share is found on this one.
   return checkPackSet([...drafts, doc], published, ctx.catalog)

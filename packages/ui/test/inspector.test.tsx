@@ -70,7 +70,7 @@ afterEach(cleanup);
 describe("the step inspector", () => {
   it("shows a whole number as the file writes it, and writes it plainly when set", () => {
     const { store, stage } = setup(listing.replace('"max_depth": 1', '"max_depth": 1.0'), "scan");
-    const box = screen.getByLabelText("max_depth");
+    const box = screen.getByLabelText("Max depth");
     expect(box).toHaveProperty("value", "1.0");
     expect(store.getState().issues.map((i) => i.code)).toEqual(["bad-params"]);
     fireEvent.change(box, { target: { value: "1" } });
@@ -86,12 +86,20 @@ describe("the step inspector", () => {
     expect(screen.getByLabelText("Action")).toHaveProperty("value", "repos.find");
   });
 
+  it("names each input in words, with the name the flow's JSON has only in a tooltip", () => {
+    setup(listing, "scan");
+    const field = screen.getByLabelText("Max depth").closest(".field") as HTMLElement;
+    expect(field.textContent).not.toContain("max_depth");
+    expect(field.querySelector("label")?.getAttribute("title")).toBe("max_depth");
+    expect(screen.queryByLabelText("max_depth")).toBeNull();
+  });
+
   it("generates a typed form from the action's inputs", () => {
     setup(listing, "scan");
-    expect(screen.getByLabelText("max_depth").getAttribute("inputmode")).toBe("decimal");
-    expect(screen.getByLabelText("descend_into_repos")).toHaveProperty("type", "checkbox");
-    expect(screen.getByLabelText("skip_case").tagName).toBe("SELECT");
-    expect(screen.getByLabelText("roots").tagName).toBe("TEXTAREA");
+    expect(screen.getByLabelText("Max depth").getAttribute("inputmode")).toBe("decimal");
+    expect(screen.getByLabelText("Descend into repos")).toHaveProperty("type", "checkbox");
+    expect(screen.getByLabelText("Skip case").tagName).toBe("SELECT");
+    expect(screen.getByLabelText("Roots").tagName).toBe("TEXTAREA");
   });
 
   it("finds inputs behind local references, and starts them from values they take", () => {
@@ -112,8 +120,8 @@ describe("the step inspector", () => {
     };
     const { stage } = setup(listing, "scan", undefined, catalog);
     expect(screen.queryByText(/not an input of/)).toBeNull();
-    expect(screen.getByLabelText("max_depth").getAttribute("inputmode")).toBe("decimal");
-    expect(screen.getByLabelText("roots").tagName).toBe("TEXTAREA");
+    expect(screen.getByLabelText("Max depth").getAttribute("inputmode")).toBe("decimal");
+    expect(screen.getByLabelText("Roots").tagName).toBe("TEXTAREA");
     pick("Action", "repos.record");
     pick("Action", "repos.find");
     expect(stage("scan").params.max_depth).toBe(6);
@@ -129,21 +137,23 @@ describe("the step inspector", () => {
 
   it("edits a parameter in the document", () => {
     const { stage } = setup(listing, "scan");
-    fireEvent.change(screen.getByLabelText("max_depth"), { target: { value: "4" } });
+    fireEvent.change(screen.getByLabelText("Max depth"), { target: { value: "4" } });
     expect(stage("scan").params.max_depth).toBe(4);
-    fireEvent.click(screen.getByLabelText("descend_into_repos"));
+    fireEvent.click(screen.getByLabelText("Descend into repos"));
     expect(stage("scan").params.descend_into_repos).toBe(true);
-    fireEvent.change(screen.getByLabelText("roots"), { target: { value: ".\nsrc" } });
+    fireEvent.change(screen.getByLabelText("Roots"), { target: { value: ".\nsrc" } });
     expect(stage("scan").params.roots).toEqual([".", "src"]);
-    fireEvent.change(screen.getByLabelText("skip_case"), { target: { value: "sensitive" } });
+    fireEvent.change(screen.getByLabelText("Skip case"), { target: { value: "sensitive" } });
     expect(stage("scan").params.skip_case).toBe("sensitive");
   });
 
   it("flags a loosened floor as it is typed", () => {
     setup(listing, "scan");
     expect(screen.queryByTestId("loosened-max_depth")).toBeNull();
-    fireEvent.change(screen.getByLabelText("max_depth"), { target: { value: "9" } });
-    expect(screen.getByTestId("loosened-max_depth").textContent).toMatch(/ceiling.*6/);
+    fireEvent.change(screen.getByLabelText("Max depth"), { target: { value: "9" } });
+    expect(screen.getByTestId("loosened-max_depth").textContent).toMatch(
+      /^The most the app allows is 6\.$/,
+    );
   });
 
   it("shows a value taken from a flow parameter, with its default", () => {
@@ -214,7 +224,7 @@ describe("the step inspector", () => {
   it("follows the store when the step changes elsewhere", () => {
     const { store } = setup(listing, "scan");
     act(() => store.setStepField("scan", ["params", "max_depth"], 2));
-    expect(screen.getByLabelText("max_depth")).toHaveProperty("value", "2");
+    expect(screen.getByLabelText("Max depth")).toHaveProperty("value", "2");
   });
 });
 
@@ -280,13 +290,13 @@ describe("the flow panel", () => {
     setup(sample);
     expect(screen.getByTestId("trigger-project-opened")).toBeTruthy();
     expect(screen.getByLabelText("depth default")).toHaveProperty("value", "3");
-    expect(screen.getByLabelText("max_steps")).toHaveProperty("value", "50");
+    expect(screen.getByLabelText("Max steps")).toHaveProperty("value", "50");
     expect(screen.getByTestId("ceiling-max_steps").textContent).toMatch(/200/);
   });
 
   it("flags a loosened flow limit", () => {
     setup(sample);
-    fireEvent.change(screen.getByLabelText("max_steps"), { target: { value: "500" } });
+    fireEvent.change(screen.getByLabelText("Max steps"), { target: { value: "500" } });
     expect(screen.getByTestId("loosened-max_steps").textContent).toMatch(/200/);
   });
 
@@ -294,7 +304,7 @@ describe("the flow panel", () => {
     const { doc } = setup(sample);
     fireEvent.change(screen.getByLabelText("depth default"), { target: { value: "4" } });
     expect(doc().params?.depth?.default).toBe(4);
-    fireEvent.change(screen.getByLabelText("requires.engine"), { target: { value: ">=3" } });
+    fireEvent.change(screen.getByLabelText("Engine"), { target: { value: ">=3" } });
     expect(doc().requires?.engine).toBe(">=3");
     fireEvent.change(screen.getByLabelText("Changelog"), { target: { value: "Faster." } });
     expect(doc().changelog).toBe("Faster.");
@@ -373,7 +383,7 @@ describe("while the JSON does not parse", () => {
     act(() => store.setText(`${store.getState().text}}`));
     expect(screen.getByTestId("stale-banner").textContent).toMatch(/does not parse/);
     expect(screen.getByLabelText("Id").matches(":disabled")).toBe(true);
-    expect(screen.getByLabelText("max_depth").matches(":disabled")).toBe(true);
+    expect(screen.getByLabelText("Max depth").matches(":disabled")).toBe(true);
     expect(screen.getByRole("button", { name: "Remove step" }).matches(":disabled")).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: /Discard the text/ }));
     expect(store.getState().stale).toBe(false);
@@ -401,7 +411,7 @@ describe("a Desktop checkout that reads format 1 only", () => {
     for (const name of ["Title", "Role", "Retry max", "on failed", "Next"]) {
       expect(isOff(screen.getByLabelText(name)), name).toBe(true);
     }
-    for (const name of ["Action", "depth", "Id"]) {
+    for (const name of ["Action", "Depth", "Id"]) {
       expect(isOff(screen.getByLabelText(name)), name).toBe(false);
     }
     cleanup();
@@ -409,7 +419,7 @@ describe("a Desktop checkout that reads format 1 only", () => {
     for (const name of ["Changelog", "new parameter"]) {
       expect(isOff(screen.getByLabelText(name)), name).toBe(true);
     }
-    for (const name of ["Title", "requires.engine", "new trigger"]) {
+    for (const name of ["Title", "Engine", "new trigger"]) {
       expect(isOff(screen.getByLabelText(name)), name).toBe(false);
     }
   });

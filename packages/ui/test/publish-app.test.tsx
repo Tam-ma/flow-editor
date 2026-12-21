@@ -172,7 +172,7 @@ describe("publishing a draft", () => {
     doc.stages[0].stage_id = "renamed";
     await dialog(seeded({ files: { [`${LOCAL}/1.0.1.json`]: JSON.stringify(doc) } }));
     const said = await screen.findByTestId("publish-problems-sample.one");
-    expect(said.textContent).toContain("major");
+    expect(said.textContent).toContain("this change needs version 2.0.0 or higher");
     expect(button("Check and review it").disabled).toBe(true);
   });
 
@@ -897,7 +897,7 @@ it("catches in a Lite pack what the flows repository would refuse", async () => 
   click("publish-open");
   // The sample's newest version does not say what it needs.
   const said = await screen.findByTestId("publish-problems-sample-pack");
-  expect(said.textContent).toContain("requires");
+  expect(said.textContent).toContain("must say which engine and gateway it needs");
   cleanup();
 
   const pack = JSON.parse(packText("pack-1.1.1.json"));

@@ -481,12 +481,12 @@ export function faint(page: Page, focus = false): Promise<Seen> {
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab" }));
       const stops = "button, input, select, textarea, summary, [tabindex='0'], .cm-content";
       for (const el of document.querySelectorAll<HTMLElement>(stops)) {
-        if (!visible(el) && !el.matches(".mode-pick select")) continue;
+        if (!visible(el)) continue;
         if (el.matches(":disabled") || el.tabIndex < 0) continue;
         (document.activeElement as HTMLElement | null)?.blur();
         el.focus({ focusVisible: true } as FocusOptions);
         if (document.activeElement !== el) continue;
-        const holder = el.closest(".mode-pick, .cm-editor") ?? el;
+        const holder = el.closest(".cm-editor") ?? el;
         const s = getComputedStyle(holder);
         const width = Number.parseFloat(s.outlineWidth);
         const offset = Number.parseFloat(s.outlineOffset);
@@ -530,7 +530,7 @@ export function faint(page: Page, focus = false): Promise<Seen> {
 const PICKED = ".active, .open, .on, .selected";
 
 /** What the pointer can be on. */
-const POINTED = "button, summary, .mode-pick, .out-handle.connectable, input, select, textarea";
+const POINTED = "button, summary, .out-handle.connectable, input, select, textarea";
 
 /**
  * How each of them looks, with what is in it: null where it does nothing or is not in view. And

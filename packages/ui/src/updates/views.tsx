@@ -175,7 +175,7 @@ export function About(props: { updates: Updates; onWarning: () => void }) {
   const busy = ["off", "checking", "downloading", "restarting"].includes(state.kind);
   const found = state.kind === "ready" || state.kind === "waiting";
   return (
-    <section className="settings-section about" aria-labelledby="about-title" data-testid="about">
+    <section className="about" aria-labelledby="about-title" data-testid="about">
       <h3 id="about-title">About</h3>
       <div className="about-app">
         <span className="about-mark" aria-hidden>
@@ -225,53 +225,6 @@ export function About(props: { updates: Updates; onWarning: () => void }) {
         checked against the editor's own key before it installs.
       </p>
     </section>
-  );
-}
-
-/** The settings: for now, only what this version is and its updates. */
-export function SettingsDialog(props: {
-  updates: Updates | null;
-  onClose: () => void;
-  onWarning: () => void;
-}) {
-  return (
-    <div className="dialog-backdrop">
-      <div
-        className="dialog settings"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="settings-title"
-        data-testid="settings"
-        onKeyDown={(e) => {
-          trapTab(e);
-          if (e.key !== "Escape") return;
-          e.preventDefault();
-          props.onClose();
-        }}
-      >
-        <div className="settings-head">
-          <h2 id="settings-title">Settings</h2>
-          <button
-            type="button"
-            className="link"
-            // biome-ignore lint/a11y/noAutofocus: the dialog starts at its way out
-            autoFocus
-            onClick={props.onClose}
-            aria-label="Close settings"
-          >
-            ×
-          </button>
-        </div>
-        {props.updates ? (
-          <About updates={props.updates} onWarning={props.onWarning} />
-        ) : (
-          <section className="settings-section">
-            <h3>About</h3>
-            <p>Tamma Flow Editor. This build does not update itself.</p>
-          </section>
-        )}
-      </div>
-    </div>
   );
 }
 

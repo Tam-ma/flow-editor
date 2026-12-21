@@ -259,13 +259,13 @@ describe("the versions of a Desktop flow", () => {
       expect(doubt({ actions, notCallable: [other] })).toContain(
         "repos.find, which a flow cannot call: It needs a person.",
       );
-      expect(doubt({ actions })).toContain("repos.find, which is not in the action catalog");
+      expect(doubt({ actions })).toContain("repos.find, which is not in the list of actions");
     });
 
     it("and not when what they say cannot be read", () => {
       expect(needs("soon")?.[0]).toMatchObject({
         least: "2",
-        doubt: 'Its requires.engine is "soon", which cannot be read',
+        doubt: 'The engine it asks for is written "soon", which cannot be read',
       });
       expect(needs(">=2")).toEqual([{ name: "engine", least: "2", declared: true }]);
     });

@@ -1,7 +1,7 @@
 // The editor's own answers for flows that Desktop refuses or takes, as its code and docs/spec/
 // FLOW-TOOLING.md read in tamma-desktop #985 at 420034295. Nothing here runs Desktop: the finding
 // code of each case says which of its rules the case was written for, and is not checked.
-import { validateText } from "@flow-editor/core";
+import { namesShown, validateText } from "@flow-editor/core";
 import { describe, expect, it } from "vitest";
 import { type DesktopDoc, desktopContract } from "../src/index.ts";
 import { catalog, checkout, flow, schema } from "./desktop/catalog.ts";
@@ -39,7 +39,7 @@ const written = (from: string, to: string) => {
 
 it("the made-up contract can be used, and its flow is right", () => {
   expect(contract.errors).toEqual([]);
-  expect(contract.stubNote).toBeUndefined();
+  expect(contract.ownCopies).toEqual([]);
   expect(check(JSON.stringify(flow))).toEqual([]);
 });
 
@@ -239,6 +239,30 @@ describe("the editor refuses, for the Desktop rule", () => {
     if (at !== undefined) expect(found).toContainEqual([code, at]);
   });
 
+  it("in words: no problem names a field the way the file does", () => {
+    const parsed = (text: string) => {
+      try {
+        return JSON.parse(text) as unknown;
+      } catch {
+        return null;
+      }
+    };
+    const wrong = CASES.flatMap(([, what, text]) =>
+      validateText(contract.adapter, text, {
+        catalog: contract.catalog,
+        knownFlows: known,
+        file,
+      })
+        .issues.map((i) => ({
+          what,
+          message: i.message,
+          shown: namesShown(i.message, [parsed(text), file], JSON.parse(schema)),
+        }))
+        .filter((x) => x.shown.length),
+    );
+    expect(wrong).toEqual([]);
+  });
+
   it("unreadable: a version over 32 bits", () => {
     const text = changed((f) => (f.version = "1.4294967296.0"));
     const found = check(text, { file: "flows/sample.agree/1.4294967296.0.json" });
@@ -329,7 +353,7 @@ describe("the engine a flow needs", () => {
       expect.objectContaining({
         code: "engine-too-low",
         severity: "error",
-        message: expect.stringContaining("param:flow"),
+        message: expect.stringContaining("the Flow parameter"),
       }),
     ]);
     expect(found(of, (f) => (f.requires.engine = ">=3"))).toEqual([]);
@@ -347,8 +371,9 @@ describe("the engine a flow needs", () => {
     expect(found(of)).toEqual([
       expect.objectContaining({
         severity: "warning",
+        rule: "unknown-feature",
         pointer: "/requires/engine",
-        message: expect.stringMatching(new RegExp(`${name}.*tamma flow check`)),
+        message: expect.stringMatching(new RegExp(`${name}.*own check of the flow decides`)),
       }),
     ]);
     const [need] = of.adapter.versions!.head(flow as never, of.catalog)!.needs;

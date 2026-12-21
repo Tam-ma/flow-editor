@@ -1,4 +1,11 @@
-import type { ActionCatalog, SourceId } from "@flow-editor/core";
+import {
+  type ActionCatalog,
+  amountText,
+  fieldTitle,
+  outcomeWords,
+  type SourceId,
+  timeIn,
+} from "@flow-editor/core";
 import {
   clientOf,
   differs,
@@ -14,6 +21,8 @@ import {
   type StageRun,
 } from "@flow-editor/runner";
 import { Fragment, type ReactNode, useEffect, useId, useState } from "react";
+import { tipOf } from "../components/controls.tsx";
+import { engineLabel } from "../engines.ts";
 import type { Host } from "../host.ts";
 import type { EditorStore } from "../store.ts";
 import { useEditorState } from "../useStore.ts";
@@ -27,13 +36,14 @@ import {
   type RunRecord,
   type RunSession,
   recordingOf,
+  type ToolsState,
 } from "./session.ts";
 import { misfit, useRunSession } from "./useRunSession.ts";
 
 const MODES: Record<RunMode, { name: string; says: string }> = {
   "dry-run": {
     name: "Dry run",
-    says: "Against a project you choose, with every action stubbed: nothing is changed.",
+    says: "Against a project you choose, with no action done for real: nothing is changed.",
   },
   sandbox: {
     name: "Sandbox",
@@ -89,6 +99,18 @@ export const runsAs = (source: SourceId, flow: Pick<OpenFlow, "flowId" | "part">
   clientOf(source).flowId(flow.flowId, flow.part);
 
 /** Runs the flow that is open, and shows the runs of this session. */
+
+/** Where a runner says a step's outcome came from, in words; one not known here as it says. */
+const FROM_WORDS: Record<string, string> = {
+  stub: "stand-in result",
+  recorded: "as recorded",
+  control: "stopped from here",
+  limit: "a limit was reached",
+  scripted: "as set for this run",
+  children: "from the playbooks it started",
+};
+const fromWords = (from: string) => FROM_WORDS[from] ?? from;
+
 export function RunPanel(props: RunPanelProps) {
   const { session, source, flow } = props;
   const s = useRunSession(session);
@@ -101,6 +123,9 @@ export function RunPanel(props: RunPanelProps) {
           status={status}
           onLook={() => void session.look(source)}
           onPick={(from) => void session.pickRunner(source, from)}
+          onGet={() => void session.getRunnerAgain(source)}
+          getting={s.gettingRunner}
+          failed={s.runnerFailed}
           run={run}
         />
       ) : (
@@ -119,6 +144,7 @@ export function RunPanel(props: RunPanelProps) {
           </button>
         </div>
       ) : null}
+      {s.tools && !run ? <Tools tools={s.tools} onAgain={() => session.toolsAgain()} /> : null}
       {run ? (
         <RunView key={run.id} run={run} session={session} source={source} flow={flow} />
       ) : (
@@ -135,12 +161,80 @@ export function RunPanel(props: RunPanelProps) {
   );
 }
 
+/** A size, as a person reads it: 4.8 MB, 80 MB. */
+export function megabytes(bytes: number): string {
+  const mb = bytes / 1_000_000;
+  return `${mb < 10 ? Math.round(mb * 10) / 10 : Math.round(mb)} MB`;
+}
+
+/** What an older release of the runner gets before its first run: how much and how far, or why it
+ * could not, with npm's own words only under Details. */
+function Tools(props: { tools: ToolsState; onAgain: () => void }) {
+  const { tools } = props;
+  const what = `Getting Lite's runner tools (once, about ${megabytes(tools.bytes)})`;
+  if (tools.state === "failed")
+    return (
+      <div className="no-runner" role="alert" data-testid="lite-tools-failed">
+        <strong>Not run</strong>
+        <p>Lite's runner tools could not be downloaded.</p>
+        <details className="need-details">
+          <summary>Details</summary>
+          <pre className="mono">{tools.details}</pre>
+        </details>
+        <div className="run-go">
+          <button type="button" onClick={props.onAgain} data-testid="tools-again">
+            Try again
+          </button>
+        </div>
+      </div>
+    );
+  // What is unpacked is measured against about how much it was said to be.
+  return <Getting what={what} done={tools.done} total={tools.total} about testId="lite-tools" />;
+}
+
+/**
+ * Something being downloaded, and how far it has come. Never all of it before it is checked:
+ * 99% at most; and past what was expected, how far is not known, and not made up.
+ */
+function Getting(props: {
+  what: string;
+  done: number;
+  total: number;
+  about?: boolean;
+  testId: string;
+}) {
+  const { what, done, total } = props;
+  const known = total > 0 && done < total;
+  const percent = known ? Math.min(99, Math.round((done / total) * 100)) : null;
+  return (
+    <div className="lite-tools" role="status" data-testid={props.testId}>
+      <p>{what}</p>
+      <div className="lite-tools-bar">
+        {known ? (
+          <progress value={done} max={total} aria-label={what} />
+        ) : (
+          <progress aria-label={what} />
+        )}
+        {percent === null ? null : (
+          <span className="muted">
+            {props.about ? "about " : ""}
+            {percent}%
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /** Whether there is a runner; and that what it does is made up, for as long as it is. */
 function RunnerNote(props: {
   status: RunnerStatus;
   run: RunRecord | undefined;
   onLook: () => void;
   onPick: (from: "dialog" | "checkout") => void;
+  onGet: () => void;
+  getting: { size: number; done: number } | null;
+  failed: string | null;
 }) {
   const { status, run, onPick } = props;
   const simulated = run ? isSimulated(run) : status.state === "ready" && status.simulated;
@@ -156,9 +250,17 @@ function RunnerNote(props: {
     );
   }
   if (status.state === "ready" || run) return null;
-  // The editor's own runner is none to build, install or put another in place of: it can only be
-  // tried again.
-  const own = status.state === "missing" && status.from === "editor";
+  // A release is none to build, install or put another in place of: it can only be got, or tried
+  // again.
+  const own = status.state === "missing" && status.from === "release";
+  const get = status.state === "missing" ? status.get : undefined;
+  const failed = get ? props.failed : null;
+  // Downloading the release the flows name is routine: it is only said, with how far it has come.
+  if (get && props.getting) {
+    const { size, done } = props.getting;
+    const what = `Getting this version's runner, once, ${megabytes(size)}`;
+    return <Getting what={what} done={done} total={size} testId="runner-getting" />;
+  }
   // Only of a source whose runner the editor knows: another program would be no use to it.
   const mayPick =
     status.state === "missing" &&
@@ -167,7 +269,18 @@ function RunnerNote(props: {
   return (
     <div className="no-runner" role="note" data-testid="no-runner">
       <strong>{status.state === "missing" ? "No runner" : "Not on this computer"}</strong>
-      <p>{status.why}</p>
+      <p>{failed ? "This version's runner could not be downloaded." : status.why}</p>
+      {failed ? (
+        <details className="need-details">
+          <summary>Details</summary>
+          <p className="mono">{failed}</p>
+        </details>
+      ) : status.state === "missing" && status.details ? (
+        <details className="need-details">
+          <summary>Details</summary>
+          <p className="mono">{status.details}</p>
+        </details>
+      ) : null}
       {status.state === "missing" && status.needs?.length ? (
         <ul className="runner-needs">
           {status.needs.map((n) => (
@@ -202,9 +315,16 @@ function RunnerNote(props: {
         </p>
       ) : null}
       <div className="run-go">
-        <button type="button" onClick={props.onLook} data-testid="look-again">
-          {own ? "Try again" : "Look again"}
-        </button>
+        {get ? (
+          // Whenever it is not being downloaded: there is always a way on.
+          <button type="button" onClick={props.onGet} data-testid="get-again">
+            Try again
+          </button>
+        ) : (
+          <button type="button" onClick={props.onLook} data-testid="look-again">
+            {own ? "Try again" : "Look again"}
+          </button>
+        )}
         {mayPick ? (
           <button type="button" onClick={() => onPick("dialog")} data-testid="pick-runner">
             Choose the program…
@@ -212,7 +332,7 @@ function RunnerNote(props: {
         ) : null}
         {status.state === "missing" && status.picked !== undefined ? (
           <button type="button" onClick={() => onPick("checkout")} data-testid="forget-runner">
-            {status.instead === "editor" ? "Use the editor's own" : "Use the checkout's"}
+            {status.instead === "release" ? "Use its release" : "Use the folder's"}
           </button>
         ) : null}
       </div>
@@ -306,7 +426,7 @@ function RunForm(
         <div className="run-row">
           <span className="run-label">Runner</span>
           <span
-            className={status.program.from === "editor" ? "run-path" : "run-path mono"}
+            className={status.program.from === "release" ? "run-path" : "run-path mono"}
             title={[
               status.program.path,
               status.program.version,
@@ -316,8 +436,8 @@ function RunForm(
               .join("\n")}
             data-testid="run-program"
           >
-            {status.program.from === "editor" ? (
-              "Came with the editor"
+            {status.program.from === "release" ? (
+              "From its release"
             ) : (
               <bdi>{status.program.path}</bdi>
             )}
@@ -333,13 +453,16 @@ function RunForm(
                 Reset
               </button>
             ) : null}
-            <button
-              type="button"
-              onClick={() => void session.pickRunner(source)}
-              data-testid="pick-runner"
-            >
-              Change…
-            </button>
+            {/* The release the flows name is the only runner: no other program is chosen. */}
+            {status.program.from === "release" ? null : (
+              <button
+                type="button"
+                onClick={() => void session.pickRunner(source)}
+                data-testid="pick-runner"
+              >
+                Change…
+              </button>
+            )}
           </span>
         </div>
       ) : null}
@@ -383,7 +506,7 @@ function RunForm(
                 ? `. ${count(recorded.malformed, "line")} of it cannot be read.`
                 : ""}
               {pinned !== undefined && !flow.versions.includes(pinned)
-                ? ` Version ${pinned} is not in this checkout.`
+                ? ` Version ${pinned} is not in this folder.`
                 : ""}
             </p>
           ) : null}
@@ -436,7 +559,7 @@ function RunForm(
           >
             {props.engines.map((e) => (
               <option key={e.version} value={e.version}>
-                {e.version} · {e.note}
+                {engineLabel(e)}
               </option>
             ))}
           </select>
@@ -719,7 +842,10 @@ function RunView(props: {
         ) : null}
         {state.status === "finished" && state.outcome ? (
           <div className="run-outcome">
-            Ended <span className="mono">{state.outcome}</span>
+            Ended{" "}
+            <span title={tipOf(state.outcome, outcomeWords(state.outcome))}>
+              {outcomeWords(state.outcome)}
+            </span>
           </div>
         ) : null}
         {state.why ? (
@@ -874,8 +1000,14 @@ function Steps(props: { state: RunState; flowId: string; store: AnyStore }) {
                   {s.undeclared ? <span className="tag undeclared">not declared</span> : null}
                 </span>
                 <span className={`run-end ${s.status}`}>
-                  {s.outcome ?? sign.says}
-                  {s.from ? <span className="muted small"> · {s.from}</span> : null}
+                  {s.outcome ? (
+                    <span title={tipOf(s.outcome, outcomeWords(s.outcome))}>
+                      {outcomeWords(s.outcome)}
+                    </span>
+                  ) : (
+                    sign.says
+                  )}
+                  {s.from ? <span className="muted small"> · {fromWords(s.from)}</span> : null}
                 </span>
               </button>
               {isOpen ? <StepDetail stage={s} /> : null}
@@ -931,6 +1063,50 @@ function Json(props: { value: unknown }) {
   );
 }
 
+const LINE = 120;
+
+/** A value in a line: a text as it is, a time in its unit, and what holds more as its JSON. */
+function lineOf(v: unknown, name?: string): ReactNode {
+  if (typeof v === "string") return v === "" ? <span className="muted">empty</span> : v;
+  if (typeof v === "number") {
+    const unit = name ? timeIn(name) : undefined;
+    return unit ? amountText(v, unit) : String(v);
+  }
+  if (typeof v === "boolean") return String(v);
+  if (v === null || v === undefined) return <span className="muted">nothing</span>;
+  const text = JSON.stringify(v) ?? "";
+  return <code className="mono">{text.length > LINE ? `${text.slice(0, LINE)}…` : text}</code>;
+}
+
+/**
+ * What a step took or gave: each by its title, with the name the file gives it in a tooltip, and
+ * all of it as JSON a click away.
+ */
+function Values(props: { value: unknown; label: string }) {
+  const v = props.value;
+  const o =
+    v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
+  if (!o) return <Json value={v} />;
+  const names = Object.keys(o);
+  if (!names.length) return <p className="muted small">None</p>;
+  return (
+    <>
+      <dl className="run-values">
+        {names.map((name) => (
+          <div key={name}>
+            <dt title={tipOf(name, fieldTitle(name))}>{fieldTitle(name)}</dt>
+            <dd>{lineOf(o[name], name)}</dd>
+          </div>
+        ))}
+      </dl>
+      <details className="run-raw">
+        <summary>{props.label} as JSON</summary>
+        <Json value={o} />
+      </details>
+    </>
+  );
+}
+
 function StepDetail(props: { stage: StageRun }) {
   const { stage: s } = props;
   return (
@@ -947,7 +1123,7 @@ function StepDetail(props: { stage: StageRun }) {
         </p>
       ) : null}
       <h4>Inputs</h4>
-      <Json value={s.inputs} />
+      <Values value={s.inputs} label="Inputs" />
       {s.wait ? (
         <>
           <h4>Asked</h4>
@@ -963,7 +1139,7 @@ function StepDetail(props: { stage: StageRun }) {
       {s.status === "finished" ? (
         <>
           <h4>Outputs</h4>
-          <Json value={s.outputs} />
+          <Values value={s.outputs} label="Outputs" />
         </>
       ) : null}
     </div>
@@ -1214,7 +1390,7 @@ function LogRow(props: { entry: LogEntry }) {
         <li>
           <details>
             <summary>
-              <span className="mono">{e.type}</span>{" "}
+              <code className="mono">{e.type}</code>{" "}
               <span className="muted">{about.join(" · ")}</span>
               {e.known ? null : <span className="tag new">unknown type</span>}
               {e.type === "stub.undeclared" ? (

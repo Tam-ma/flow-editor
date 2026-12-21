@@ -3,10 +3,16 @@ import {
   checkSchema,
   type Floor,
   type FlowGraph,
+  fieldTitle,
+  fieldValue,
   type Issue,
+  inFieldWords,
   joinPointer,
+  limitedText,
   parseJson,
   pointerSegments,
+  timeIn,
+  timeTitle,
   trackSource,
   unboundedCycles,
   type ValidationContext,
@@ -20,6 +26,7 @@ import {
   COMPLETE,
   isNumeric,
   plainType,
+  titleFor,
 } from "./contract.ts";
 import {
   calleeOf,
@@ -52,6 +59,10 @@ type Step = Record<string, unknown>;
 type Severity = Issue["severity"];
 
 const VERSION_AT = joinPointer("/customProperties", FLOW_VERSION);
+
+/** An input as its field shows it: by the catalog's title, or a time by its own. */
+const titled = (i: { name: string; display_name?: string; description?: string }) =>
+  timeIn(i.name) ? timeTitle(titleFor(i)) : titleFor(i);
 
 const issue = (
   code: Issue["code"],
@@ -89,7 +100,9 @@ function inValue(pointer: string): boolean {
  * say that it has none; so each is checked against the form it was meant to have.
  */
 function checkShape(doc: unknown, schema: object): { issues: Issue[]; bad: Set<string> } {
-  const issues = checkSchema(schema, doc).filter((i) => !inValue(i.pointer ?? ""));
+  const issues = checkSchema(schema, doc)
+    .filter((i) => !inValue(i.pointer ?? ""))
+    .map(inFieldWords);
   const bad = new Set<string>();
   for (const { a, index } of activitiesOf(doc)) {
     for (const [name, v] of Object.entries(a)) {
@@ -103,11 +116,11 @@ function checkShape(doc: unknown, schema: object): { issues: Issue[]; bad: Set<s
             ? "output"
             : undefined);
       const found = form
-        ? checkSchema(part(schema, form), v, at)
+        ? checkSchema(part(schema, form), v, at).map(inFieldWords)
         : [
             issue(
               "schema",
-              `${name} must be an input (typeName and expression), an output (typeName and memoryReference) or null`,
+              `${fieldTitle(name)} must be an input (a type and an expression), an output (a type and where it is kept) or nothing`,
               at,
             ),
           ];
@@ -129,13 +142,13 @@ function checkIdentity(doc: unknown, file: string | undefined): Issue[] {
     issues.push(
       issue(
         "version-bump",
-        `version ${version} has a number the cell cannot read (at most nine digits, with no leading zero)`,
+        `version ${version} has a number Brain cannot read (at most nine digits, with no leading zero)`,
         VERSION_AT,
       ),
     );
   }
   if (typeof whole === "number" && Number.isInteger(whole) && whole > INT32_MAX) {
-    issues.push(issue("version-bump", `Elsa holds no version above ${INT32_MAX}`, "/version"));
+    issues.push(issue("version-bump", `Brain takes no version above ${INT32_MAX}`, "/version"));
   }
   if (file !== undefined && id !== undefined && version !== undefined) {
     const [folder, name] = file.split(/[\\/]/).slice(-2);
@@ -155,7 +168,7 @@ function checkIdentity(doc: unknown, file: string | undefined): Issue[] {
  */
 function checkLoads(doc: unknown): Issue[] {
   const issues: Issue[] = [];
-  const otherwise = "Elsa cannot load the flow otherwise";
+  const otherwise = "Brain cannot load the flow otherwise";
   const held = (o: Record<string, unknown> | undefined, pointer: string, id?: string) => {
     const n = o?.version;
     if (!o || typeof n !== "number" || !Number.isInteger(n) || n < 1) return; // the schema says so
@@ -195,7 +208,7 @@ function checkNames(doc: unknown): Issue[] {
         seen.add(name);
         return [];
       }
-      const message = `there are two ${what} named ${name}: Tamma cannot compare versions of the flow`;
+      const message = `there are two ${what} named ${name}: versions of the flow cannot be compared`;
       return [issue("bad-params", message, at)];
     });
   });
@@ -219,7 +232,7 @@ function checkStrays(w: World): Issue[] {
         )
       : issue(
           "unknown-action",
-          `this object has a type and an id, so Tamma takes it for an activity, and the catalog has no ${type}`,
+          `this object has a type and an id, so Brain takes it for an activity, and the list of activities has no ${type}`,
           pointer,
           id,
         );
@@ -229,8 +242,8 @@ function checkStrays(w: World): Issue[] {
 /** The options Elsa reads into a type of its own; it cannot load a file with another there. */
 const OPTIONS: Record<string, [test: (v: unknown) => boolean, what: string]> = {
   autoUpdateConsumingWorkflows: [(v) => typeof v === "boolean", "true or false"],
-  usableAsActivity: [(v) => v === null || typeof v === "boolean", "true, false or null"],
-  activityCategory: [(v) => v === null || typeof v === "string", "text or null"],
+  usableAsActivity: [(v) => v === null || typeof v === "boolean", "true, false or nothing"],
+  activityCategory: [(v) => v === null || typeof v === "string", "text or nothing"],
 };
 
 function checkOptions(doc: unknown): Issue[] {
@@ -241,7 +254,7 @@ function checkOptions(doc: unknown): Issue[] {
       : [
           issue(
             "schema",
-            `option ${name} must be ${option[1]}: Elsa cannot load the flow otherwise`,
+            `${fieldTitle(name)} must be ${option[1]}: Brain cannot load the flow otherwise`,
             joinPointer("/options", name),
           ),
         ];
@@ -261,7 +274,7 @@ function checkIds(doc: unknown): Issue[] {
       issues.push(
         issue(
           "duplicate-step",
-          `${id} is also the id of ${other}: Elsa cannot load a flow with two steps of one id`,
+          `${id} is also the id of ${other}: Brain cannot load a flow with two steps of one id`,
           at,
           id,
         ),
@@ -316,7 +329,7 @@ function checkConnections(w: World): Issue[] {
         ports.length === 0
           ? `step ${l.from} (${type}) ends the flow: nothing after it runs`
           : l.port === undefined
-            ? `this connection names no outcome of step ${l.from}, so Elsa never follows it: name one of ${ports.join(", ")}`
+            ? `this connection names no outcome of step ${l.from}, so it is never followed: name one of ${ports.join(", ")}`
             : `step ${l.from} (${type}) never ends with ${l.port} (it can end with ${ports.join(", ")})`,
         l.port === undefined ? `${at}/source` : `${at}/source/port`,
         l.from,
@@ -347,7 +360,7 @@ function checkLoops(w: World): Issue[] {
   const issues = invalidLoops(w.graph.entry, w.graph.edges).map((b) =>
     issue(
       "invalid-loop",
-      `step ${b.from} goes back to ${b.to}, but a run can reach ${b.from} without ${b.to}: Elsa stops the run there. Go back to a step every way to ${b.from} passes through`,
+      `step ${b.from} goes back to ${b.to}, but a run can reach ${b.from} without ${b.to}: Brain stops the run there. Go back to a step every way to ${b.from} passes through`,
       at(b.from),
       b.from,
     ),
@@ -417,6 +430,19 @@ function checkBranches(w: World): Issue[] {
 }
 
 /** A type name without its assembly and namespace, and without the mark of one that may be empty. */
+/** A type of value as the field's list of types says it, in a sentence. */
+const TYPE_WORDS: Record<string, string> = {
+  String: "text",
+  Boolean: "yes or no",
+  Int32: "a whole number",
+  Int64: "a large whole number",
+  Double: "a number",
+  Decimal: "an exact decimal number",
+  Object: "any type",
+};
+
+const typeWords = (type: string) => TYPE_WORDS[shortType(type)] ?? shortType(type);
+
 function shortType(type: string): string {
   const name = type.split(",")[0]!.trim();
   return plainType(name.slice(name.lastIndexOf(".") + 1));
@@ -479,8 +505,11 @@ function checkBounded(
   at: string,
   id: string,
 ): Issue[] {
-  const what = `step ${id}'s ${input.name}`;
-  const range = `${floor.min} to ${floor.max}${floor.note ? ` (${floor.note})` : ""}`;
+  const field = titled(input);
+  // "Step Begin: Steps before the run halts", as every limit problem starts.
+  const what = limitedText({ of: `step ${id}`, field });
+  const end = (n: number | undefined) => (n === undefined ? "?" : fieldValue(input.name, n));
+  const range = `${end(floor.min)} to ${end(floor.max)}${floor.note ? ` (${floor.note})` : ""}`;
   const there = `${at}/expression/value`;
   const held = heldBy(value);
   if (held.kind !== "literal") {
@@ -495,22 +524,25 @@ function checkBounded(
     return [issue("loosened-floor", message, at, id)];
   }
   const named = (n: number, name: string) => {
+    const head = limitedText({ of: `step ${id}`, field: name });
     // It is read before it is compared, also one so low that it would mean the default.
     if (n < INT32_MIN || n > INT32_MAX) {
-      const message = `${name} must be a number the cell can read, from ${INT32_MIN} to ${INT32_MAX}`;
+      const message = `${head} must be a number the cell can read, from ${INT32_MIN} to ${INT32_MAX}`;
       return [issue("bad-params", message, there, id)];
     }
-    const found = checkBound(floor, n, there, name);
-    if (!found) return [];
-    const message = floor.note ? `${found.message} (${floor.note})` : found.message;
-    return [{ ...found, message, nodeId: id }];
+    const found = checkBound(floor, n, there, {
+      of: `step ${id}`,
+      field: name,
+      ...(floor.note ? { note: floor.note } : {}),
+    });
+    return found ? [{ ...found, nodeId: id }] : [];
   };
   if (numeric) {
     const written =
       writtenNumber(obj(value.expression) ?? {}, "value") ??
       (typeof held.value === "string" ? held.value : "");
     return PLAIN.test(written)
-      ? named(Number(written), what)
+      ? named(Number(written), field)
       : [issue("bad-params", `${what} must be a whole number, written plainly`, there, id)];
   }
   // Text: a JSON object of numbers, each held to the bound.
@@ -523,7 +555,7 @@ function checkBounded(
     const message = `${what} must be a JSON object of whole numbers, written plainly`;
     return [issue("bad-params", message, there, id)];
   }
-  return names.flatMap((k) => named(each[k] as number, `${what} for ${k}`));
+  return names.flatMap((k) => named(each[k] as number, `${field} for ${k}`));
 }
 
 /** The names of number types Elsa knows for a variable. It has none for a byte. */
@@ -552,10 +584,10 @@ function checkVariable(
   at: string,
   id: string,
 ): Issue[] {
-  const what = `step ${id}'s ${input.name}`;
+  const what = `${titled(input)} of step ${id}`;
   const there = `${at}/expression/value`;
   if (variable === undefined) {
-    const message = `${what} takes a variable and does not say which (value.id)`;
+    const message = `${what} takes a variable and does not say which`;
     return [issue("unknown-param", message, `${at}/expression`, id)];
   }
   const all = declared.get(variable);
@@ -603,8 +635,8 @@ function checkValues(
         issue(
           "bad-params",
           other
-            ? `${name} of ${entry.type} is ${other}, so it ${input ? "takes an expression" : "goes to a variable (memoryReference)"}`
-            : `${entry.type} has no input or output ${name}`,
+            ? `${titled(input ?? output ?? { name })} of step ${id} is ${other}, so it ${input ? "takes an expression" : "goes to a variable"}`
+            : `step ${id} has no input or output ${fieldTitle(name)}`,
           at,
           id,
         ),
@@ -615,7 +647,7 @@ function checkValues(
       issues.push(
         issue(
           "bad-params",
-          `${name} of ${entry.type} is ${known.type}, not ${value.typeName}`,
+          `${titled(known)} of step ${id} is ${typeWords(known.type)}, not ${typeWords(str(value.typeName) ?? "")}`,
           `${at}/typeName`,
           id,
         ),
@@ -644,7 +676,7 @@ function checkValues(
     const need =
       held.kind === "literal" && !blank(held.value) ? wrongType(input.type, held.value) : undefined;
     if (need) {
-      const message = `step ${id}'s ${name} must be ${need}`;
+      const message = `${titled(input)} of step ${id} must be ${need}`;
       issues.push(issue("bad-params", message, `${at}/expression/value`, id));
     }
   }
@@ -668,23 +700,21 @@ function checkSubflows(w: World, reported: ReadonlySet<string | undefined>): Iss
       issues.push(
         issue(
           "unknown-flow",
-          `step ${id} takes the flow it starts from a variable, so its version cannot be checked here`,
+          `step ${id} takes the flow it starts from a variable, so which version it is cannot be checked`,
           joinPointer(at, CALLEE),
           id,
           "warning",
         ),
       );
     } else if (callee.id === undefined) {
-      issues.push(
-        issue("unknown-flow", `step ${id} does not say which flow it starts (${CALLEE})`, at, id),
-      );
+      issues.push(issue("unknown-flow", `step ${id} does not say which flow it starts`, at, id));
     } else {
       named.add(callee.id);
       if (requires && !Object.hasOwn(pins, callee.id)) {
         issues.push(
           issue(
             "unsatisfied-range",
-            `step ${id} starts ${callee.id}, which requires.flows does not pin to a range`,
+            `step ${id} starts ${callee.id}, and its sub-flows do not say which versions of it fit`,
             joinPointer(at, CALLEE),
             id,
           ),
@@ -697,7 +727,7 @@ function checkSubflows(w: World, reported: ReadonlySet<string | undefined>): Iss
     const at = joinPointer("/requires/flows", flow);
     if (typeof range !== "string" || !parseBrainRange(range)) {
       if (reported.has(at)) continue;
-      const message = `the cell cannot read the range ${range}: it takes at most nine digits in each number`;
+      const message = `Brain cannot read the range ${range}: it takes at most nine digits in each number`;
       issues.push(issue("schema", message, at));
       continue;
     }

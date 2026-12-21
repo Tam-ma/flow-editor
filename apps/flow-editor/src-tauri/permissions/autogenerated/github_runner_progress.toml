@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-github-runner-progress"
+description = "Enables the github_runner_progress command without any pre-configured scope."
+commands.allow = ["github_runner_progress"]
+
+[[permission]]
+identifier = "deny-github-runner-progress"
+description = "Denies the github_runner_progress command without any pre-configured scope."
+commands.deny = ["github_runner_progress"]

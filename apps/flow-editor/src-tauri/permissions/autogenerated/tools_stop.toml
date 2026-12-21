@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-tools-stop"
+description = "Enables the tools_stop command without any pre-configured scope."
+commands.allow = ["tools_stop"]
+
+[[permission]]
+identifier = "deny-tools-stop"
+description = "Denies the tools_stop command without any pre-configured scope."
+commands.deny = ["tools_stop"]

@@ -38,9 +38,11 @@ import {
   JsonInput,
   LateText,
   NumberInput,
+  nameWords,
   OwnNotes,
   TextInput,
   TimeInput,
+  tipOf,
   useNotes,
 } from "./controls.tsx";
 import { WORDS } from "./fieldWords.ts";
@@ -82,6 +84,8 @@ interface Props {
   id: string;
   /** What the value is called, for who cannot see where it is. */
   label: string;
+  /** The name the flow's JSON gives it, for the tooltip on its title. */
+  name?: string | undefined;
   value: unknown;
   onChange: Change;
   required?: boolean | undefined;
@@ -153,7 +157,7 @@ export function ValueField(
     const count = c.type === "rows" ? countText(c) : undefined;
     return (
       <fieldset className="group" aria-describedby={props.problem ? own : undefined}>
-        <legend>{label}</legend>
+        <legend title={tipOf(props.name, label)}>{label}</legend>
         {props.aside || count ? (
           <div className="group-aside">
             {count ? <span className="ceiling">{count}</span> : null}
@@ -185,6 +189,7 @@ export function ValueField(
     <Field
       id={id}
       label={label}
+      name={props.name}
       error={problem}
       errorTestId={props.problemTestId}
       hint={
@@ -430,6 +435,7 @@ function Fields(
             key={f.name}
             id={`${id}-${f.name}`}
             label={f.label}
+            name={f.name}
             control={typeof f.control === "function" ? f.control(holder) : f.control}
             value={holder[f.name]}
             written={writtenNumber(holder, f.name)}
@@ -443,13 +449,14 @@ function Fields(
         <Field
           key={name}
           id={`${id}-x-${name}`}
-          label={name}
+          label={nameWords(name)}
+          name={name}
           hint={WORDS.notAField}
           aside={
             <button
               type="button"
               className="link"
-              aria-label={`remove ${name}`}
+              aria-label={`remove ${nameWords(name)}`}
               onClick={() => put(name, undefined)}
             >
               Remove

@@ -43,18 +43,18 @@ fn revision_by(git: &Git, root: &Path) -> Result<String, String> {
         .map_err(|e| format!("{} cannot be read with git: {e}", plain(root).display()))?;
     if !inside.trim().is_empty() {
         return Err(format!(
-            "{} is a folder inside another repository, not a git checkout itself",
+            "{} is a folder inside another repository, not a repository of its own",
             plain(root).display()
         ));
     }
     let at = git
         .text(root, &["rev-parse", "--verify", MAIN])
-        .map_err(|e| format!("git cannot read origin/main of this checkout: {e}"))?;
+        .map_err(|e| format!("git cannot read what is published: {e}"))?;
     let at = at.trim();
     if is_revision(at) {
         Ok(at.to_owned())
     } else {
-        Err("git does not say which commit origin/main is at".to_owned())
+        Err("git does not say which version is published".to_owned())
     }
 }
 
@@ -76,7 +76,7 @@ pub fn files(root: &Path, revision: &str, folders: &[&Path]) -> Result<HashSet<S
     args.extend(folders.iter().map(String::as_str));
     let listed = Git::default()
         .text(root, &args)
-        .map_err(|e| format!("git cannot read origin/main of this checkout: {e}"))?;
+        .map_err(|e| format!("git cannot read what is published: {e}"))?;
     Ok(listed
         .split('\0')
         .filter(|s| !s.is_empty())
@@ -115,7 +115,7 @@ impl Git {
     fn text(&self, root: &Path, args: &[&str]) -> Result<String, String> {
         let bytes = self
             .run(root, args, LIST)?
-            .ok_or("git lists more files than a flows checkout has")?;
+            .ok_or("git lists more files than a flows folder has")?;
         String::from_utf8(bytes).map_err(|_| "git lists a file whose name is not UTF-8".to_owned())
     }
 

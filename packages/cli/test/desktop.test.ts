@@ -81,7 +81,9 @@ describe("validate --checkout <tamma-desktop>", () => {
     const broken = folder({ ...without, [CATALOG]: "{" });
     const b = cli(["validate", "--checkout", ".", FILE], broken);
     expect(b.code).toBe(1);
-    expect(b.out).toMatch(/\[contract\].*flow-catalog\.v1\.json cannot be used/);
+    expect(b.out).toContain(
+      "[contract] Can't read flow-catalog.v1.json: line 1, column 2 isn't valid JSON. The editor's own copy is used.",
+    );
   });
 
   it("refuses a folder that is no Desktop checkout, and the options of Lite", () => {

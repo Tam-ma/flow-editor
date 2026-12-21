@@ -19,7 +19,10 @@ describe("the running engine", () => {
   it("refuses a definition needing a newer engine first, with the loader's message only", () => {
     const { issues } = validateText(desktopAdapter, sample, { catalog: desktopCatalog });
     expect(issues.map((i) => [i.code, i.message])).toEqual([
-      ["needs-newer-engine", "sample.review 1.2.0 needs engine >=2; this engine is 1"],
+      [
+        "needs-newer-engine",
+        "sample.review 1.2.0 needs engine 2 or newer, and it is checked for engine 1",
+      ],
     ]);
     expect(issues[0]?.pointer).toBe("/requires/engine");
   });
@@ -47,7 +50,7 @@ describe("the running engine", () => {
     const issues = validateText(desktopAdapter, JSON.stringify(doc, null, 2), {
       catalog: desktopCatalog,
     }).issues;
-    expect(issues.map((i) => i.message).join(" ")).toContain("requires");
+    expect(issues.map((i) => i.message).join(" ")).toContain("Requires");
   });
 });
 

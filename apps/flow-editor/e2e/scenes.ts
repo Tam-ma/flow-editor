@@ -7,9 +7,12 @@ import {
   changedReview,
   crowded,
   keptRoute,
-  liteNeeds,
+  liteFirstRun,
+  liteNoneNamed,
   liteNotAvailable,
+  liteOffline,
   liteRun,
+  liteToGet,
   long,
   nobodyKnows,
   openFlow,
@@ -20,6 +23,8 @@ import {
   setNext,
   tidies,
   tidy,
+  toolsFailed,
+  toolsGetting,
 } from "./flows.ts";
 import {
   act,
@@ -37,6 +42,7 @@ import {
   unreviewed,
 } from "./publishing.ts";
 import { RELEASE_SCENES } from "./release.ts";
+import { changeFolder, openOwnFolders, openSettings, pickSetting } from "./settings.ts";
 import { onlyThere, openSheet, openTidy, versionsPage } from "./versions.ts";
 
 /**
@@ -65,12 +71,12 @@ interface Host {
 
 const PROJECT = "/Users/owner/projects/sample-project";
 
-const dismiss = (page: Page) => page.getByRole("button", { name: "Dismiss" }).click();
+const dismiss = (page: Page) => page.getByRole("button", { name: "Put this message away" }).click();
 
 /** The sample with every kind of step, on the engine it needs. */
 async function review(page: Page, tab: "graph" | "split" | "json" = "graph") {
   await page.goto("/");
-  await page.getByTestId("engine").selectOption("2");
+  await pickSetting(page, "engine", "2");
   await openFlow(page, "sample.review");
   await page.getByTestId(`tab-${tab}`).click();
 }
@@ -461,7 +467,7 @@ export const SCENES: Scene[] = [
     go: async (page) => {
       await build(page);
       await page.getByTestId("step-item-Begin").click();
-      await page.getByLabel("Steps before the run halts").fill("500");
+      await page.getByLabel("Steps before the run halts", { exact: true }).fill("500");
       await page.getByLabel("compile", { exact: true }).fill("9");
       await expect(page.getByTestId("issue-counts")).toHaveText("2 errors · 0 warnings");
     },
@@ -730,7 +736,7 @@ export const SCENES: Scene[] = [
     go: async (page) => {
       await listing(page);
       await page.getByTestId("node-scan").click();
-      await page.getByLabel("max_depth").fill("9");
+      await page.getByLabel("Max depth").fill("9");
       await expect(page.getByTestId("loosened-max_depth")).toBeVisible();
     },
   },
@@ -740,8 +746,8 @@ export const SCENES: Scene[] = [
     go: async (page) => {
       await listing(page);
       await page.getByTestId("node-scan").click();
-      await page.getByLabel("max_depth").fill("9");
-      await page.getByRole("button", { name: /Issue loosened-floor/ }).click();
+      await page.getByLabel("Max depth").fill("9");
+      await page.getByRole("button", { name: /Problem: Outside the allowed limit/ }).click();
       await expect(page.locator(".cm-lintRange-error").first()).toBeVisible();
     },
   },
@@ -824,21 +830,23 @@ export const SCENES: Scene[] = [
     go: async (page) => {
       await page.goto("/");
       await openFlow(page, "sample.review");
-      await expect(page.getByRole("button", { name: /Issue needs-newer-engine/ })).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: /Problem: Needs a newer engine/ }),
+      ).toBeVisible();
     },
   },
   {
     name: "filter-nothing",
-    says: "Empty: no flow has the words of the filter.",
+    says: "Empty: no flow has the words of the filter, while one is open.",
     go: async (page) => {
-      await page.goto("/");
+      await review(page);
       await page.getByLabel("Filter flows").fill("nothing like it");
     },
     still: true,
   },
   {
     name: "unsaved-switch",
-    says: "The question before unsaved changes are dropped for another checkout.",
+    says: "The question before unsaved changes are dropped for another folder.",
     go: async (page) => {
       await listing(page);
       await title(page, "Changed");
@@ -846,14 +854,14 @@ export const SCENES: Scene[] = [
         const { __memoryHost: host } = window as unknown as { __memoryHost: Host };
         host.next.folder = "/memory/tamma-desktop";
       });
-      await page.getByTestId("change-product").click();
+      await changeFolder(page, "product");
       await dialog(page, "Drop unsaved changes?");
     },
     still: true,
   },
   {
     name: "checkout-unreadable",
-    says: "The checkout cannot be read.",
+    says: "The Desktop folder cannot be read.",
     go: async (page) => {
       await page.goto("/");
       await failNext(page, "listFlows", "the folder cannot be read: permission denied");
@@ -861,34 +869,65 @@ export const SCENES: Scene[] = [
         const { __memoryHost: host } = window as unknown as { __memoryHost: Host };
         host.next.folder = "/memory/tamma-desktop";
       });
-      await page.getByTestId("change-product").click();
-      await expect(page.getByTestId("note")).toContainText("permission denied");
+      await changeFolder(page, "product");
+      await expect(page.getByTestId("list-error")).toContainText("permission denied");
     },
   },
   {
     name: "not-a-checkout",
-    says: "The folder picked is no checkout.",
+    says: "The folder picked is not the right one.",
     go: async (page) => {
       await page.goto("/");
       await page.evaluate(() => {
         const { __memoryHost: host } = window as unknown as { __memoryHost: Host };
         host.next.folder = "/memory/somewhere-else";
       });
-      await page.getByTestId("change-flows").click();
+      await changeFolder(page, "flows");
       await expect(page.getByTestId("note")).toBeVisible();
     },
   },
   {
     name: "no-checkout",
-    says: "Empty: no checkout of the flows has any for this source.",
+    says: "The first start: the flows come from GitHub; a developer's own folders are a link away.",
     go: async (page) => {
       await page.goto("/?seed=none");
-      await expect(page.getByRole("heading", { name: "Choose the flows checkout" })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Flows from GitHub" })).toBeVisible();
+      await expect(page.getByTestId("folder-state")).toHaveCount(0);
     },
   },
   {
-    name: "schema-unreadable",
-    says: "The schema in the checkout is broken: the editor says what it checks against.",
+    name: "settings",
+    says: "The settings: the flows from GitHub, the engine, the colours; a developer's own folders closed.",
+    go: async (page) => {
+      await review(page);
+      await openSettings(page);
+    },
+  },
+  {
+    name: "settings-own-folders",
+    says: "The settings with a developer's own folders open: the flows folder, each source's, and any editor copy in use.",
+    go: async (page) => {
+      await review(page);
+      await openOwnFolders(page);
+    },
+  },
+  {
+    name: "folder-unreadable",
+    says: "The sidebar says in a word that the flows folder cannot be read.",
+    go: async (page) => {
+      await review(page);
+      await failNext(page, "listFlows", "the folder cannot be read: permission denied");
+      await page.evaluate(() => {
+        const { __memoryHost: host } = window as unknown as { __memoryHost: Host };
+        host.next.folder = "/memory/flows";
+      });
+      await changeFolder(page, "flows");
+      await expect(page.getByTestId("folder-state")).toHaveText("Flows folder unreadable");
+    },
+  },
+  {
+    name: "messages",
+    says: "Several messages: the most serious above the work, the others at the top of the problems.",
     go: async (page) => {
       await page.goto("/");
       await page.evaluate(() => {
@@ -899,7 +938,29 @@ export const SCENES: Scene[] = [
         );
         host.next.folder = "/memory/tamma-desktop";
       });
-      await page.getByTestId("change-product").click();
+      await changeFolder(page, "product");
+      await openFlow(page, "sample.repos.list");
+      await title(page, "Changed");
+      await failNext(page, "writeFlow", "the disk is full");
+      await page.getByTestId("save").click();
+      await expect(page.getByTestId("contract-error")).toBeVisible();
+      await expect(page.getByTestId("note")).toContainText("the disk is full");
+    },
+  },
+  {
+    name: "schema-unreadable",
+    says: "A rule file in the Desktop folder is broken: the editor says what it checks against.",
+    go: async (page) => {
+      await page.goto("/");
+      await page.evaluate(() => {
+        const { __memoryHost: host } = window as unknown as { __memoryHost: Host };
+        host.files.set(
+          "/memory/tamma-desktop/crates/tamma-workflows/flows/shared-flow.schema.json",
+          "{ broken",
+        );
+        host.next.folder = "/memory/tamma-desktop";
+      });
+      await changeFolder(page, "product");
       await expect(page.getByTestId("flow-sample.review")).toBeVisible();
       await openFlow(page, "sample.review");
       await expect(page.getByTestId("contract-error")).toBeVisible();
@@ -997,10 +1058,10 @@ export const SCENES: Scene[] = [
   },
   {
     name: "mode-focus",
-    says: "The keyboard is on the choice of light, dark or as the system.",
+    says: "The keyboard is on the choice of light, dark or as the system, in the settings.",
     go: async (page) => {
       await review(page);
-      await page.getByTestId("mode").focus();
+      await (await openSettings(page)).getByTestId("mode").focus();
     },
     still: true,
   },
@@ -1079,14 +1140,14 @@ export const SCENES: Scene[] = [
   },
   {
     name: "run-no-runner",
-    says: "The Run panel where the checkout has no runner.",
+    says: "The Run panel where the Desktop folder has no runner.",
     go: async (page) => {
       await runnable(page);
       await page.evaluate(() => {
         const { __memoryHost: host } = window as unknown as { __memoryHost: Host };
         host.runner.status = {
           state: "missing",
-          why: "This Desktop checkout has no flow runner yet. Flows can be edited and checked, but not run.",
+          why: "This Desktop folder has no flow runner yet. Flows can be edited and checked, but not run.",
           issue: "Tam-ma/tamma-desktop#963",
         };
       });
@@ -1410,10 +1471,10 @@ function LITE_SCENES(): Scene[] {
     [
       {
         name: "lite-run-ready",
-        says: "The Run tab of a Lite playbook, with the runner that came with the editor.",
+        says: "The Run tab of a Lite playbook, with the runner of the release the flows name.",
         go: async (page) => {
           await openLite(page, {});
-          await expect(page.getByTestId("run-program")).toHaveText("Came with the editor");
+          await expect(page.getByTestId("run-program")).toHaveText("From its release");
         },
       },
       {
@@ -1466,19 +1527,70 @@ function LITE_SCENES(): Scene[] {
         },
       },
       {
+        name: "lite-run-get",
+        says: "The version the flows name, not on this computer yet: downloaded as the Run tab opens, with its size and how far.",
+        go: async (page) => {
+          await openLite(page, {
+            status: liteToGet,
+            release: { downloads: [30_000_000], holdGet: true },
+          });
+          await expect(page.getByTestId("runner-getting").getByRole("progressbar")).toHaveAttribute(
+            "value",
+            "30000000",
+          );
+        },
+      },
+      {
+        name: "lite-run-get-failed",
+        says: "When it could not be downloaded: why, plainly, and to try again.",
+        go: async (page) => {
+          await openLite(page, {
+            status: liteToGet,
+            release: { getFails: "GitHub cannot be reached" },
+          });
+          await expect(page.getByTestId("get-again")).toBeVisible();
+        },
+      },
+      {
+        name: "lite-run-internet-once",
+        says: "Nothing kept and no internet: the internet is needed once, and to try again.",
+        go: async (page) => {
+          await openLite(page, { status: liteOffline });
+          await expect(page.getByTestId("look-again")).toHaveText("Try again");
+        },
+      },
+      {
+        name: "lite-run-tools",
+        says: "An older release's first run on a computer: its tools are downloaded once, with how much and how far.",
+        go: async (page) => {
+          await openLite(page, { status: liteFirstRun(), run: "dry-run", tools: [toolsGetting] });
+          await page.getByTestId("run").click();
+          await expect(page.getByTestId("lite-tools")).toContainText("about 40%");
+        },
+      },
+      {
+        name: "lite-run-tools-failed",
+        says: "When those tools could not be downloaded: a plain reason, npm's words under Details, and to try again.",
+        go: async (page) => {
+          await openLite(page, { status: liteFirstRun(), run: "dry-run", tools: [toolsFailed] });
+          await page.getByTestId("run").click();
+          await expect(page.getByTestId("tools-again")).toBeVisible();
+        },
+      },
+      {
         name: "lite-run-not-available",
-        says: "When the runner that came with the editor is not whole: a plain reason, with the path under Details, and to try again.",
+        says: "A release with no runner for this computer: a plain reason, why under Details, and to try again.",
         go: async (page) => {
           await openLite(page, { status: liteNotAvailable });
           await expect(page.getByTestId("look-again")).toHaveText("Try again");
         },
       },
       {
-        name: "lite-run-not-built",
-        says: "With a developer folder, a tamma-brain checkout: what to build there, and its Node.",
+        name: "lite-run-none-named",
+        says: "Flows that name no Lite runner yet: said plainly, nothing run, and no other offered.",
         go: async (page) => {
-          await openLite(page, { status: liteNeeds });
-          await expect(page.getByTestId("runner-need")).toHaveCount(3);
+          await openLite(page, { status: liteNoneNamed });
+          await expect(page.getByTestId("look-again")).toHaveText("Try again");
         },
       },
     ] satisfies Scene[]

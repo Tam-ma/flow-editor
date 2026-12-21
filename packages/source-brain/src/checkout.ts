@@ -2,7 +2,7 @@
  * The Brain contract from a checkout's files as the app's host read them: the schema and the
  * catalog. The Node side reads the same in `node.ts`.
  */
-import type { ContractFile } from "@flow-editor/core";
+import type { ContractFile, OwnCopy } from "@flow-editor/core";
 import {
   BRAIN_CATALOG_PATH,
   BRAIN_SCHEMA_PATH,
@@ -17,11 +17,18 @@ export const BRAIN_CONTRACT_FILES = [BRAIN_SCHEMA_PATH, BRAIN_CATALOG_PATH] as c
 
 export interface BrainCheckoutContract {
   catalog: BrainActionCatalog;
-  /** Which bundled copies stand in for files the checkout does not have. */
-  stubNote?: string;
+  /** The editor's own copies in use, as the folder does not have one of them or cannot use it. */
+  ownCopies: OwnCopy[];
   /** The files it has that cannot be used. */
   errors: { file: string; message: string }[];
 }
+
+/** What the schema and the catalog hold, in plain words. */
+const HOLDS: Record<string, string> = {
+  [BRAIN_SCHEMA_PATH]: "the rules for Brain flows",
+  [BRAIN_CATALOG_PATH]:
+    "the list of activities a flow can use; the editor's own copy has only the shared ones",
+};
 
 /**
  * The contract of a checkout, from {@link BRAIN_CONTRACT_FILES}. The two are a pair: without one of
@@ -52,15 +59,17 @@ export function brainCheckoutContract(files: readonly ContractFile[]): BrainChec
       catalog: catalog.catalog,
       origin: "exported",
     } as const;
-    return { catalog: brainCatalog(contract), errors };
+    return { catalog: brainCatalog(contract), errors, ownCopies: [] };
   }
   return {
     catalog: brainCatalog(pinnedContract),
     errors,
-    ...(missing.length
-      ? {
-          stubNote: `Not in this checkout: ${missing.join(" and ")}. Using the editor's bundled copies of the Brain schema and catalog, which have only the shared activities.`,
-        }
-      : {}),
+    // Both are in use, whichever of them is missing or cannot be used.
+    ownCopies: BRAIN_CONTRACT_FILES.map((file) => ({
+      file,
+      what: HOLDS[file] ?? file,
+      ...(missing.includes(file) ? { missing: true as const } : {}),
+      ...(errors.some((e) => e.file === file) ? { unusable: true as const } : {}),
+    })),
   };
 }
