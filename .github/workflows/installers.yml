@@ -84,9 +84,6 @@ jobs:
         run: |
           $setup = @(Get-ChildItem $env:FILES)[0].FullName
           ./.github/scripts/installer-pictures.ps1 -Setup $setup -Out (Join-Path $env:RUNNER_TEMP 'pictures')
-          # Whatever the pictures left, the checks below start from nothing installed.
-          $left = Join-Path $env:LOCALAPPDATA 'Tamma Flow Editor\uninstall.exe'
-          if (Test-Path $left) { Start-Process $left -ArgumentList '/S' -Wait; Start-Sleep -Seconds 5 }
 
       - uses: actions/upload-artifact@v4
         if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
@@ -145,6 +142,26 @@ jobs:
           done
           test -e "$FLOW_EDITOR_READY_FILE"
           kill "$pid"
+
+      # The pictures uninstall what they installed, however they end. The checks below count on
+      # that: a leftover would hide what the silent install and the uninstall do.
+      - name: check nothing is installed before the checks (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $programs = [Environment]::GetFolderPath('Programs')
+          $there = @(
+            (Join-Path $env:LOCALAPPDATA 'Tamma Flow Editor'),
+            'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Tamma Flow Editor',
+            (Join-Path $programs 'Tamma'),
+            (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Tamma Flow Editor.lnk')
+          ) | Where-Object { Test-Path $_ }
+          $kept = Get-ItemProperty 'HKCU:\Software\Tamma\Tamma Flow Editor' -Name 'Start Menu Folder' -ErrorAction SilentlyContinue
+          if ($kept) { $there += "the kept Start menu folder '$($kept.'Start Menu Folder')'" }
+          $running = @(Get-Process tamma-flow-editor -ErrorAction SilentlyContinue)
+          if ($running.Count) { $there += 'a running editor' }
+          if ($there.Count) { throw "before the install there is already: $($there -join ', ')" }
 
       - name: install it and check its window loads (Windows)
         if: runner.os == 'Windows'
@@ -222,11 +239,51 @@ jobs:
           )
           for ($i = 0; $i -lt 60 -and @($left | Where-Object { Test-Path $_ }).Count; $i++) { Start-Sleep -Seconds 1 }
           $still = @($left | Where-Object { Test-Path $_ })
+          $kept = Get-ItemProperty 'HKCU:\Software\Tamma\Tamma Flow Editor' -Name 'Start Menu Folder' -ErrorAction SilentlyContinue
+          if ($kept) { $still += "the kept Start menu folder '$($kept.'Start Menu Folder')'" }
           if ($still.Count) {
             foreach ($p in $still) { Get-ChildItem -Recurse -Force $p -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "left: $($_.FullName)" } }
             Get-Process | Where-Object { $_.Path -like "$dir*" } | ForEach-Object { Write-Host "still running: $($_.Path)" }
             throw "the uninstall left: $($still -join ', ')"
           }
+
+      # A Start menu folder other than Tamma's: MUI keeps the one the person picked, and reads it
+      # back for an update (which skips the page) and for the uninstall. It is stored as the page
+      # stores it, then a silent install, the updater's own passive update, and an uninstall.
+      - name: a Start menu folder of the person's own is kept by an update, and removed with it (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          FILES: ${{ matrix.files }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = @(Get-ChildItem $env:FILES)[0].FullName
+          $dir = Join-Path $env:LOCALAPPDATA 'Tamma Flow Editor'
+          $key = 'HKCU:\Software\Tamma\Tamma Flow Editor'
+          $programs = [Environment]::GetFolderPath('Programs')
+          $own = Join-Path $programs 'Flow tools'
+          New-Item -Force $key | Out-Null
+          Set-ItemProperty $key -Name 'Start Menu Folder' -Value 'Flow tools'
+          function Check-Shortcut([string] $When) {
+            if (-not (Test-Path (Join-Path $own 'Tamma Flow Editor.lnk'))) { throw "$When, there is no shortcut in $own" }
+            if (Test-Path (Join-Path $programs 'Tamma')) { throw "$When, there is a Tamma folder in the Start menu" }
+            $kept = (Get-ItemProperty $key -Name 'Start Menu Folder').'Start Menu Folder'
+            if ($kept -ne 'Flow tools') { throw "$When, the kept folder is '$kept'" }
+          }
+          $install = Start-Process $setup -ArgumentList '/S' -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "the installer exited with $($install.ExitCode)" }
+          Check-Shortcut 'after the install'
+          # As the updater runs it (installMode passive): /P /UPDATE.
+          $update = Start-Process $setup -ArgumentList '/P', '/UPDATE' -Wait -PassThru
+          if ($update.ExitCode -ne 0) { throw "the update exited with $($update.ExitCode)" }
+          Check-Shortcut 'after the update'
+          Start-Process (Join-Path $dir 'uninstall.exe') -ArgumentList '/S', '/DELETEAPPDATA'
+          $left = @($dir, $own, (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Tamma Flow Editor.lnk'))
+          for ($i = 0; $i -lt 60 -and @($left | Where-Object { Test-Path $_ }).Count; $i++) { Start-Sleep -Seconds 1 }
+          $still = @($left | Where-Object { Test-Path $_ })
+          $kept = Get-ItemProperty $key -Name 'Start Menu Folder' -ErrorAction SilentlyContinue
+          if ($kept) { $still += "the kept folder '$($kept.'Start Menu Folder')'" }
+          if ($still.Count) { throw "the uninstall left: $($still -join ', ')" }
 
       # Never from a fork: its run would offer an installer of code nobody here has read.
       - uses: actions/upload-artifact@v4

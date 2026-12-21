@@ -5,7 +5,10 @@
   first and the last pages, the installer's and the uninstaller's.
 - `windows/hooks.nsh`: what the installer does besides Tauri's own (`installerHooks`), and the
   words of every page in place of NSIS's defaults, which are written for a program that changes
-  the whole computer. This one installs for one Windows user, with no administrator.
+  the whole computer. This one installs for one Windows user, with no administrator. It also
+  keeps the Start menu folder the person picks (HKCU `Software\Tamma\Tamma Flow Editor`,
+  "Start Menu Folder"), so an update puts the shortcut back there and the uninstaller removes it
+  from there; the uninstaller deletes the value too, unless it runs for an update.
 - `windows/English.nsh`: Tauri's own words (the reinstall page, the uninstaller's box, its
   messages), in the same plain words (`customLanguageFiles`). `test/installer-text.test.ts` checks
   that every string Tauri reads is there, and that no default's words came back.

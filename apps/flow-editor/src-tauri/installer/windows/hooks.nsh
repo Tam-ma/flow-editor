@@ -32,6 +32,15 @@
 !define MUI_TEXT_STARTMENU_SUBTITLE "Where the shortcut to $(^NameDA) goes in the Start menu."
 !define MUI_INNERTEXT_STARTMENU_TOP "The shortcut goes in this Start menu folder. Pick another, or type a new name. The desktop shortcut is a choice on the last page."
 !define MUI_INNERTEXT_STARTMENU_CHECKBOX "No Start menu shortcut"
+; The folder the person picks is kept for this Windows user, where Tauri keeps the install
+; folder (its MANUPRODUCTKEY, Software\<publisher>\<product name>, spelled out: this file comes
+; before Tauri defines it). MUI writes it when it makes the shortcut and reads it back for the
+; uninstaller, for the page's next showing, and for an update, which skips the page: the
+; shortcut stays where the person put it, and the uninstaller finds it there. The uninstaller
+; deletes the value below, unless it is part of an update.
+!define MUI_STARTMENUPAGE_REGISTRY_ROOT "HKCU"
+!define MUI_STARTMENUPAGE_REGISTRY_KEY "Software\Tamma\Tamma Flow Editor"
+!define MUI_STARTMENUPAGE_REGISTRY_VALUENAME "Start Menu Folder"
 ; Installing
 !define MUI_TEXT_INSTALLING_TITLE "Installing"
 !define MUI_TEXT_INSTALLING_SUBTITLE "Putting $(^NameDA) in place for your Windows user."
@@ -79,11 +88,14 @@
   System::Call 'Shell32::SHChangeNotify(i ${FE_SHCNE_ASSOCCHANGED}, i ${FE_SHCNF_IDLIST}, p 0, p 0)'
 !macroend
 
-; After an uninstall that is not part of an update: the install folder goes when nothing is left
-; in it. Tauri's own RMDir runs before the shortcuts are removed, while Windows may still hold the
+; After an uninstall that is not part of an update: the Start menu folder that was kept goes, and
+; the install folder goes when nothing is left in it. Tauri's own RMDir runs before the shortcuts are removed, while Windows may still hold the
 ; folder open.
 !macro NSIS_HOOK_POSTUNINSTALL
   ${If} $UpdateMode <> 1
     RMDir "$INSTDIR"
+    DeleteRegValue HKCU "${MUI_STARTMENUPAGE_Application_REGISTRY_KEY}" "${MUI_STARTMENUPAGE_Application_REGISTRY_VALUENAME}"
+    DeleteRegKey /ifempty HKCU "${MUI_STARTMENUPAGE_Application_REGISTRY_KEY}"
+    DeleteRegKey /ifempty HKCU "Software\Tamma"
   ${EndIf}
 !macroend

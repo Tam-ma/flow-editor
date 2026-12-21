@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
-const nsis = JSON.parse(read("src-tauri/tauri.conf.json")).bundle.windows.nsis;
+const conf = JSON.parse(read("src-tauri/tauri.conf.json"));
+const nsis = conf.bundle.windows.nsis;
 const hooks = read("src-tauri/installer/windows/hooks.nsh");
 const english = read("src-tauri/installer/windows/English.nsh");
 
@@ -76,5 +77,29 @@ describe("the Windows installer's words", () => {
       /MUI_UNCONFIRMPAGE_TEXT_TOP ".*changes you haven't published are lost\."/,
     );
     expect(strings.get("deleteAppData")).toMatch(/copy of the flows/);
+  });
+});
+
+describe("the Start menu folder a person picks", () => {
+  const define = (name: string) => hooks.match(new RegExp(`^!define ${name} "(.*)"$`, "m"))?.[1];
+
+  it("is kept for this Windows user, under Tauri's own key of the product", () => {
+    expect(nsis.installMode).toBe("currentUser");
+    expect(nsis.startMenuFolder).toBe("Tamma");
+    expect(define("MUI_STARTMENUPAGE_REGISTRY_ROOT")).toBe("HKCU");
+    // Tauri's MANUPRODUCTKEY: Software\<publisher>\<product name>.
+    expect(define("MUI_STARTMENUPAGE_REGISTRY_KEY")).toBe(
+      `Software\\${conf.bundle.publisher}\\${conf.productName}`,
+    );
+    expect(define("MUI_STARTMENUPAGE_REGISTRY_VALUENAME")).toBe("Start Menu Folder");
+  });
+
+  it("is forgotten by an uninstall, and kept by an update", () => {
+    const after = hooks.slice(hooks.indexOf("!macro NSIS_HOOK_POSTUNINSTALL"));
+    const macro = after.slice(0, after.indexOf("!macroend"));
+    // Only in the branch that is not an update, and the value MUI wrote, by its own names.
+    expect(macro).toMatch(
+      /If\} \$UpdateMode <> 1\n(?:.*\n)*?\s+DeleteRegValue HKCU "\$\{MUI_STARTMENUPAGE_Application_REGISTRY_KEY\}" "\$\{MUI_STARTMENUPAGE_Application_REGISTRY_VALUENAME\}"\n(?:.*\n)*?\s+\$\{EndIf\}/,
+    );
   });
 });

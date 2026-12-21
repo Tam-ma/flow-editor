@@ -1,6 +1,6 @@
 # Pictures of the Windows installer's pages, as a person sees them: it is run with its windows,
 # each page is pictured, and Enter takes the default button to the next. Then the uninstaller,
-# the same way. Writes release-windows-*.png into $Out.
+# the same way. Writes release-windows-*.png into $Out. However it ends, it leaves nothing installed.
 param(
   [Parameter(Mandatory)] [string] $Setup,
   [Parameter(Mandatory)] [string] $Out
@@ -98,4 +98,16 @@ try {
   Set-Content (Join-Path $Out 'debug.txt') ($_ | Out-String)
   Save-Screen 'debug-screen'
   throw
+} finally {
+  # Whatever happened above, nothing of it is left for the checks after: no editor, no installer
+  # or uninstaller window, and nothing installed.
+  Get-Process tamma-flow-editor -ErrorAction SilentlyContinue | Stop-Process -Force
+  Get-Process | Where-Object { $_.MainWindowTitle -like '*Tamma Flow Editor*' } | Stop-Process -Force -ErrorAction SilentlyContinue
+  Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Wait-Process -Timeout 20 -ErrorAction SilentlyContinue
+  $left = Join-Path $env:LOCALAPPDATA 'Tamma Flow Editor\uninstall.exe'
+  if (Test-Path $left) {
+    Start-Process $left -ArgumentList '/S', '/DELETEAPPDATA' -Wait
+    # The uninstaller runs again from a copy of itself: its files go after it returns.
+    for ($i = 0; $i -lt 60 -and (Test-Path $left); $i++) { Start-Sleep -Seconds 1 }
+  }
 }
