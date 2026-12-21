@@ -549,6 +549,71 @@ describe("a Lite run whose runner's tools are still being got", () => {
     expect(runner.requests).toEqual([]);
   });
 
+  it("is stopped while its start still looks for the runner: the host is told again", async () => {
+    const { runner, session } = await setupLite([getting]);
+    let open = () => {};
+    runner.toolsStartAfter = new Promise<void>((r) => {
+      open = r;
+    });
+    const started = session.start(lite());
+    await until(session, () => session.getState().tools?.state === "getting");
+    const stopping = session.stop();
+    await wait(20);
+    // The start comes back only now, after the stop.
+    open();
+    await stopping;
+    await started;
+    expect(runner.toolsStopped).toBe(2);
+    expect(runner.toolsGoing).toBe(false);
+    expect(runner.requests).toEqual([]);
+    expect(session.getState().tools).toBeNull();
+  });
+
+  it("is being started all the while they are got, so that it can be stopped", async () => {
+    const { runner, session } = await setupLite([getting]);
+    const started = session.start(lite());
+    await until(session, () => session.getState().tools?.state === "getting");
+    expect(session.getState().starting).toBe(true);
+    session.order("abort");
+    await started;
+    expect(runner.toolsStopped).toBe(1);
+    expect(session.getState()).toMatchObject({ starting: false, tools: null });
+    expect(runner.requests).toEqual([]);
+  });
+
+  it("trying again is given up when the checkout is switched while the status is looked for", async () => {
+    const { runner, session } = await setupLite([
+      { state: "failed", details: "npm error" } as never,
+    ]);
+    await session.start(lite());
+    expect(session.getState().tools?.state).toBe("failed");
+    await wait(50);
+    if (runner.lite) runner.lite.tools = [{ state: "ready" }];
+    let open = () => {};
+    runner.statusAfter = new Promise<void>((r) => {
+      open = r;
+    });
+    session.toolsAgain();
+    // As the app does when another checkout is chosen, while the status is still looked for.
+    await session.stop("lite");
+    open();
+    await wait(100);
+    expect(runner.requests).toEqual([]);
+    expect(session.getState().tools).toBeNull();
+  });
+
+  it("that fail once another source is shown leave that source's status as it is", async () => {
+    const { runner, session } = await setupLite([getting, getting, getting, getting]);
+    if (runner.lite) runner.lite.tools?.push({ state: "failed", details: "npm error" } as never);
+    const started = session.start(lite());
+    await until(session, () => session.getState().tools?.state === "getting");
+    await session.look("desktop", "/m/desktop");
+    await started;
+    await wait(100);
+    expect(session.getState().about?.source).toBe("desktop");
+    expect(session.statusOf("desktop")?.state).toBe("ready");
+  });
+
   it("once they could not be got, tries again what the release the flows name now needs", async () => {
     const { runner, session } = await setupLite([
       { state: "failed", details: "npm error" } as never,

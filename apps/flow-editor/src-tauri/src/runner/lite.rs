@@ -1936,7 +1936,7 @@ exit 3"#,
             return false;
         };
         let began = Instant::now();
-        runner.get_tools(found).unwrap();
+        runner.get_tools(found, runner.tools_epoch()).unwrap();
         let (mut most, mut reads) = (0, 0);
         loop {
             match runner
