@@ -73,7 +73,7 @@ export function boundText(
  * is 100.").
  */
 export const LIMIT_SENTENCE =
-  /^(?:[A-Z][^:]*: )?[A-Z][^]*? (?:is|has) [^]+?\. The (?:most|least) (?:the app allows|it can be) is [^]+?\.$/;
+  /^(?:[A-Z][^:]*: )?[A-Z][\s\S]*? (?:is|has) [\s\S]+?\. The (?:most|least) (?:the app allows|it can be) is [\s\S]+?\.$/;
 
 /** Where a limited value is, and its field: "step Begin" and "Retries for compile". */
 export interface Limited {

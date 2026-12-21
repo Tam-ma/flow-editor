@@ -230,7 +230,6 @@ function checkWorkflow(
     const kind = str(s.kind);
     const fanout = kind === "fanout";
     const kindInfo = info.stageKinds.find((k) => k.id === kind);
-    const what = `of step ${sid}`;
     // The bounds of the stage's own fields, as its kind has them: each kind can have its own.
     for (const f of stageFloors(info.floors, kind ?? "")) {
       // A fan-out has to spawn, so a missing list counts as an empty one.
