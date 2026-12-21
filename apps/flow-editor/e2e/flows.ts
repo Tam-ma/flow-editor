@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import type { RunnerStatus, ToolsProgress } from "@flow-editor/runner";
 import { simulateRun } from "@flow-editor/runner/simulated";
 import { expect, type Page } from "@playwright/test";
-import { liteReady } from "../../../packages/ui/src/run/memoryRunner.ts";
+import { liteOlder, liteReady } from "../../../packages/ui/src/run/memoryRunner.ts";
 
 const CHECKOUT = "/memory/tamma-desktop";
 
@@ -276,9 +276,9 @@ export const liteOffline: RunnerStatus = {
   needs: [],
 };
 
-/** An older release, before its first run on this computer: npm has yet to get the wrangler it
+/** An older release, flow-runner-8caf437, before its first run on this computer: npm has yet to get the wrangler it
  * runs, which the editor gets first. */
-export const liteFirstRun = (): RunnerStatus => ({ ...liteReady(), tools: { bytes: 80_000_000 } });
+export const liteFirstRun = (): RunnerStatus => ({ ...liteOlder(), tools: { bytes: 80_000_000 } });
 
 const MB = 1_000_000;
 /** How far getting them has come. */

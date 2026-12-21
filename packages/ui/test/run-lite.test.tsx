@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import type { RunnerStatus, ToolsProgress } from "@flow-editor/runner";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { liteReady } from "../src/run/memoryRunner.ts";
+import { liteOlder, liteReady } from "../src/run/memoryRunner.ts";
 import { click, fillJsdom, lite, openPart, seeded } from "./flows-app.tsx";
 
 beforeAll(fillJsdom);
@@ -426,7 +426,8 @@ describe("getting the runner of the version the flows name", () => {
 });
 
 describe("the tools that an older release of Lite's runner gets on its first run", () => {
-  const first = (): RunnerStatus => ({ ...liteReady(), tools: { bytes: 80_000_000 } });
+  // flow-runner-8caf437, before releases brought their own wrangler.
+  const first = (): RunnerStatus => ({ ...liteOlder(), tools: { bytes: 80_000_000 } });
   const MB = 1_000_000;
 
   it("are got before the first run, saying how much and how far, and then it runs", async () => {
@@ -437,6 +438,9 @@ describe("the tools that an older release of Lite's runner gets on its first run
       { state: "ready" },
     ]);
     await screen.findByTestId("run");
+    const [path, version] = screen.getByTestId("run-program").title.split("\n");
+    expect(path).toContain("/8caf437077de09f30c3c34797c61b91f8dc4be0b.1/");
+    expect(version).toBe("8caf437, engine 3");
     click("run");
     const tools = await screen.findByTestId("lite-tools");
     expect(tools.textContent).toContain("Getting Lite's runner tools (once, about 80 MB)");

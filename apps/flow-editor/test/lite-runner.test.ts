@@ -335,16 +335,25 @@ describe("the job that runs the real runner", () => {
 
   it("runs a release it names by its whole commit, unpacked as the editor keeps it", () => {
     const text = job();
-    expect(text).toMatch(/LITE_RELEASE: [0-9a-f]{40}\n/);
+    expect(text).toContain("LITE_RELEASE: ${{ matrix.release.commit }}\n");
     expect(text).toContain('unpack --release "$LITE_RELEASE"');
     expect(text).toContain("FLOW_EDITOR_LITE_RELEASE=");
   });
 
-  it("runs a release that brings its own wrangler, and checks it is there", () => {
+  it("runs the release the flows name, which brings its wrangler, and an older one that gets it", () => {
     const text = job();
-    // flow-runner-db3f458, the first with wrangler/ in every archive.
-    expect(text).toContain("LITE_RELEASE: db3f458cf528c262adcd00e78d3bef94f92423a8\n");
+    // flow-runner-db3f458, with wrangler/ in every archive, run on the editor's Node with --node.
+    expect(text).toMatch(
+      /- commit: db3f458cf528c262adcd00e78d3bef94f92423a8\n\s+short: db3f458\n\s+wrangler: brings\n/,
+    );
+    // flow-runner-8caf437, older: the editor gets its wrangler first, once, as the page shows.
+    expect(text).toMatch(
+      /- commit: 8caf437077de09f30c3c34797c61b91f8dc4be0b\n\s+short: 8caf437\n\s+wrangler: gets\n/,
+    );
+    expect(text).toContain("name: lite runner (${{ matrix.os }}, ${{ matrix.release.short }})");
+    expect(text).toContain("FLOW_EDITOR_LITE_WRANGLER: ${{ matrix.release.wrangler }}");
     expect(text).toContain('test -f "$at/wrangler/node_modules/wrangler/bin/wrangler.js"');
+    expect(text).toContain('test ! -e "$at/wrangler"');
   });
 });
 

@@ -1882,6 +1882,34 @@ exit 3"#,
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// Gets an older release's wrangler as the page does before its first run: starts getting it,
+    /// and reads how far it has come until it is there. Whether it was needed.
+    #[cfg(any(target_os = "macos", windows))]
+    fn get_tools_first(runner: &Runner, found: &Found) -> bool {
+        use crate::runner::tools::Progress;
+        let Some(need) = runner.tools_needed(found) else {
+            return false;
+        };
+        let began = Instant::now();
+        runner.get_tools(found).unwrap();
+        let (mut most, mut reads) = (0, 0);
+        loop {
+            match runner.read_tools(found, Duration::from_secs(1)) {
+                Progress::Getting { done, .. } => (most, reads) = (most.max(done), reads + 1),
+                Progress::Ready => break,
+                Progress::Failed { details } => panic!("{details}"),
+            }
+        }
+        eprintln!(
+            "got the tools first: about {} MB said, {} MB unpacked seen over {reads} reads, in {:.0?}",
+            need.bytes / 1_000_000,
+            most / 1_000_000,
+            began.elapsed()
+        );
+        assert!(runner.tools_needed(found).is_none());
+        true
+    }
+
     /// The processes that have the folder in their environment or arguments: those of a run.
     #[cfg(target_os = "macos")]
     fn processes(of: &str) -> usize {
@@ -2002,7 +2030,7 @@ exit 3"#,
     /// Windows, the PATH it has). Either a release's, unpacked as its archive is, which is how the
     /// editor brings it (CI takes the pinned one), or one built in a checkout:
     ///
-    /// FLOW_EDITOR_LITE_RELEASE=<an unpacked release, with its Node in node/> cargo test --lib real_lite -- --ignored --nocapture
+    /// FLOW_EDITOR_LITE_RELEASE=<an unpacked release, with its Node in node/> [FLOW_EDITOR_LITE_WRANGLER=brings|gets] cargo test --lib real_lite -- --ignored --nocapture
     /// FLOW_EDITOR_LITE_CHECKOUT=<a built tamma-brain> [FLOW_EDITOR_LITE_TARGET=<where>] [FLOW_EDITOR_LITE_NODE=<Node's folder>] cargo test --lib real_lite -- --ignored --nocapture
     #[cfg(any(target_os = "macos", windows))]
     #[test]
@@ -2032,6 +2060,7 @@ exit 3"#,
             "../../../../../packages/source-lite/fixtures/packs/sample-pack/pack-1.1.1.json"
         );
         let mine = format!("tamma-flow-editor-run-{}-", std::process::id());
+        let first = std::cell::Cell::new(true);
         let begin = |ask: serde_json::Value, recording: Option<String>| {
             let runner = Runner::default();
             marks(&runner, &dir);
@@ -2057,14 +2086,27 @@ exit 3"#,
                 .unwrap_or_else(|s| panic!("{s:?}"));
             let from = found.real.as_ref().unwrap().from;
             assert_eq!(from == Origin::Release, release.is_some());
-            // The Node that came with the editor, and no other; and a release that brings its
-            // wrangler runs it on that Node, with nothing for npm to get first.
+            // The Node that came with the editor, and no other. A release that brings its
+            // wrangler runs it on that Node, with nothing for npm to get first; an older one's
+            // wrangler is got first, as the page does, once. CI says which kind it runs, and on
+            // its new machine an older one's first run needs them.
             if let Some(top) = &release {
                 let place = found.lite.as_ref().unwrap();
                 assert_eq!(place.node, top.join("node"));
                 assert_eq!(place.wrangler, top.join(WRANGLER).is_file());
+                let kind = std::env::var("FLOW_EDITOR_LITE_WRANGLER").ok();
+                if let Some(kind) = &kind {
+                    assert_eq!(place.wrangler, kind == "brings", "{kind}");
+                }
                 if place.wrangler {
                     assert!(runner.tools_needed(&found).is_none());
+                } else {
+                    let package = crate::runner::tools::tools().package;
+                    assert!(crate::runner::tools::runs_npx_of(&found.program, &package));
+                    let got = get_tools_first(&runner, &found);
+                    if first.replace(false) && kind.as_deref() == Some("gets") {
+                        assert!(got, "an older release's first run on a new machine gets them");
+                    }
                 }
             }
             let mut ask = request(ask);
