@@ -128,13 +128,17 @@ export class MemoryRunner implements RunnerHost {
   /**
    * What there is of Lite's: its status, and a recorded run to play, never one made up here. `tools`:
    * what getting an older release's tools says at each read, the last one for ever after.
-   * `getFails`: why downloading its release fails.
+   * `getFails`: why downloading its release fails. `downloads`: the bytes that have come at each
+   * read while it is downloaded, which ends once all are read; with `holdGet`, it never ends and
+   * the last stays.
    */
   lite: {
     status: RunnerStatus;
     play: Recorded | null;
     tools?: ToolsProgress[];
     getFails?: string;
+    downloads?: number[];
+    holdGet?: boolean;
   } | null = null;
   /** The releases asked for. */
   readonly got: { source: SourceId; get: RunnerGet }[] = [];
@@ -212,7 +216,15 @@ export class MemoryRunner implements RunnerHost {
     const lite = source === "lite" ? this.lite : null;
     if (!lite) throw new HostError("invalid", `${source} has no release to get`);
     if (lite.getFails) throw new HostError("io", lite.getFails);
+    while (lite.holdGet || lite.downloads?.length) await new Promise((r) => setTimeout(r, 20));
     lite.status = liteReady();
+  }
+
+  async readRunner(source: SourceId): Promise<number | null> {
+    const lite = source === "lite" ? this.lite : null;
+    const list = lite?.downloads;
+    if (!list?.length) return null;
+    return (lite?.holdGet && list.length === 1 ? list[0] : list.shift()) ?? null;
   }
 
   async getTools(source: SourceId): Promise<void> {

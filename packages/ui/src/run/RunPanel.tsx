@@ -104,6 +104,7 @@ export function RunPanel(props: RunPanelProps) {
           onPick={(from) => void session.pickRunner(source, from)}
           onGet={() => void session.getRunner(source)}
           getting={s.gettingRunner}
+          failed={s.runnerFailed}
           run={run}
         />
       ) : (
@@ -185,7 +186,8 @@ function RunnerNote(props: {
   onLook: () => void;
   onPick: (from: "dialog" | "checkout") => void;
   onGet: () => void;
-  getting: boolean;
+  getting: { size: number; done: number } | null;
+  failed: string | null;
 }) {
   const { status, run, onPick } = props;
   const simulated = run ? isSimulated(run) : status.state === "ready" && status.simulated;
@@ -205,6 +207,21 @@ function RunnerNote(props: {
   // again.
   const own = status.state === "missing" && status.from === "release";
   const get = status.state === "missing" ? status.get : undefined;
+  // Downloading the release the flows name is routine: it is only said, with how far it has come.
+  if (get && props.getting) {
+    const { size, done } = props.getting;
+    const what = `Getting this version's runner, once, ${megabytes(size)}`;
+    const part = size > 0 ? Math.min(1, done / size) : 0;
+    return (
+      <div className="lite-tools" role="status" data-testid="runner-getting">
+        <p>{what}</p>
+        <div className="lite-tools-bar">
+          <progress value={done} max={size || 1} aria-label={what} />
+          <span className="muted">{Math.round(part * 100)}%</span>
+        </div>
+      </div>
+    );
+  }
   // Only of a source whose runner the editor knows: another program would be no use to it.
   const mayPick =
     status.state === "missing" &&
@@ -213,7 +230,7 @@ function RunnerNote(props: {
   return (
     <div className="no-runner" role="note" data-testid="no-runner">
       <strong>{status.state === "missing" ? "No runner" : "Not on this computer"}</strong>
-      <p>{status.why}</p>
+      <p>{get && props.failed ? props.failed : status.why}</p>
       {status.state === "missing" && status.details ? (
         <details className="need-details">
           <summary>Details</summary>
@@ -255,15 +272,11 @@ function RunnerNote(props: {
       ) : null}
       <div className="run-go">
         {get ? (
-          <button
-            type="button"
-            className="primary"
-            onClick={props.onGet}
-            disabled={props.getting}
-            data-testid="get-runner"
-          >
-            {props.getting ? "Downloading…" : `Download it (${megabytes(get.size)})`}
-          </button>
+          props.failed ? (
+            <button type="button" onClick={props.onGet} data-testid="get-again">
+              Try again
+            </button>
+          ) : null
         ) : (
           <button type="button" onClick={props.onLook} data-testid="look-again">
             {own ? "Try again" : "Look again"}

@@ -11,6 +11,7 @@ import {
   type RunDiff,
   type RunEntry,
   type RunMode,
+  type RunnerGet,
   type RunnerHost,
   type RunnerStatus,
   type RunnerSupports,
@@ -135,8 +136,10 @@ export interface RunSessionState {
   /** The run shown; null for the form that starts one. */
   shown: number | null;
   error: string | null;
-  /** The release the flows name is being downloaded. */
-  gettingRunner: boolean;
+  /** The release the flows name being downloaded: its size, and how many bytes have come. */
+  gettingRunner: { size: number; done: number } | null;
+  /** Why downloading it failed, until it is tried again. */
+  runnerFailed: string | null;
   /** What an older release gets before its first run, while it is got, or why it could not be. */
   tools: ToolsState | null;
 }
@@ -148,6 +151,12 @@ export type ToolsState =
 
 /** The runs kept. */
 export const MAX_RUNS = 20;
+
+/** How often a download is asked how far it has come. */
+const PROGRESS_EVERY = 200;
+
+/** A release to download, as one. */
+const keyOf = (get: RunnerGet) => `${get.repository}@${get.commit}#${get.asset}:${get.size}`;
 
 /** How long the second click of a double click may take. */
 const DOUBLE_CLICK = 400;
@@ -195,9 +204,12 @@ export class RunSession {
     held: false,
     shown: null,
     error: null,
-    gettingRunner: false,
+    gettingRunner: null,
+    runnerFailed: null,
     tools: null,
   };
+  /** The release whose download failed: it is not tried again until asked. */
+  private refused: string | null = null;
   private readonly listeners = new Set<() => void>();
   /** Tries again what getting the tools held up. */
   private afterTools: (() => void) | null = null;
@@ -244,7 +256,12 @@ export class RunSession {
     } catch (e) {
       status = { state: "missing", why: `Could not look for the runner: ${failure(e)}` };
     }
-    if (at === this.looks) this.set({ status });
+    if (at !== this.looks) return;
+    this.set({ status });
+    // The release the flows name is downloaded without asking, unless that failed: then only when
+    // asked again.
+    const get = status.state === "missing" ? status.get : undefined;
+    if (get && keyOf(get) !== this.refused) void this.getRunner(source);
   }
 
   setForm(form: Partial<RunForm>): void {
@@ -535,19 +552,37 @@ export class RunSession {
     this.change(id, (r) => ({ ...r, part }));
   }
 
-  /** Downloads the release of the source's runner that its status offers, once. */
+  /**
+   * Downloads the release of the source's runner that its status offers, once, saying how far it
+   * has come. Done by itself when the status offers one; "Try again" after a failure.
+   */
   async getRunner(source: SourceId): Promise<void> {
     const status = this.statusOf(source);
     const get = status?.state === "missing" ? status.get : undefined;
-    if (!get || !this.runner.getRunner || this.state.gettingRunner) return;
-    this.set({ gettingRunner: true, error: null });
+    const { getRunner, readRunner } = this.runner;
+    if (!get || !getRunner || this.state.gettingRunner) return;
+    this.refused = null;
+    this.set({ gettingRunner: { size: get.size, done: 0 }, runnerFailed: null, error: null });
+    let over = false;
+    const follow = async () => {
+      while (readRunner && !over) {
+        await new Promise((r) => setTimeout(r, PROGRESS_EVERY));
+        if (over) return;
+        const done = await readRunner.call(this.runner, source).catch(() => null);
+        if (!over && done !== null) this.set({ gettingRunner: { size: get.size, done } });
+      }
+    };
+    void follow();
     try {
-      await this.runner.getRunner(source, get);
+      await getRunner.call(this.runner, source, get);
+      over = true;
       if (this.state.about?.source === source) await this.look(source);
     } catch (e) {
-      this.fail(`This version's runner could not be downloaded: ${failure(e)}`);
+      over = true;
+      this.refused = keyOf(get);
+      this.set({ runnerFailed: `This version's runner could not be downloaded: ${failure(e)}` });
     } finally {
-      this.set({ gettingRunner: false });
+      this.set({ gettingRunner: null });
     }
   }
 

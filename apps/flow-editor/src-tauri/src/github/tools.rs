@@ -34,6 +34,7 @@ use std::fs;
 use std::io::{self, Read, Seek, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
@@ -1330,6 +1331,8 @@ struct Hashing<W> {
     to: W,
     sha: Sha256,
     n: u64,
+    /// Told how many bytes have come, as they come.
+    seen: Option<Arc<AtomicU64>>,
 }
 
 impl<W: Write> Hashing<W> {
@@ -1338,6 +1341,7 @@ impl<W: Write> Hashing<W> {
             to,
             sha: Sha256::new(),
             n: 0,
+            seen: None,
         }
     }
 }
@@ -1347,6 +1351,9 @@ impl<W: Write> Write for Hashing<W> {
         let n = self.to.write(buf)?;
         self.sha.update(&buf[..n]);
         self.n += n as u64;
+        if let Some(seen) = &self.seen {
+            seen.store(self.n, Ordering::Relaxed);
+        }
         Ok(n)
     }
     fn flush(&mut self) -> io::Result<()> {
@@ -1896,6 +1903,22 @@ pub fn fetch_runner(
     start: &dyn Fn(&Path) -> Result<(), String>,
     limits: &Limits,
 ) -> Result<(PathBuf, String), Failure> {
+    fetch_runner_seen(api, root, source, t, system, shown, start, limits, None)
+}
+
+/// [`fetch_runner`], telling `seen` how many bytes of the archive have come, as they come.
+#[allow(clippy::too_many_arguments)]
+pub fn fetch_runner_seen(
+    api: &dyn Api,
+    root: &Path,
+    source: &str,
+    t: &Tooling,
+    system: &str,
+    shown: &Asset,
+    start: &dyn Fn(&Path) -> Result<(), String>,
+    limits: &Limits,
+    seen: Option<Arc<AtomicU64>>,
+) -> Result<(PathBuf, String), Failure> {
     if let Some(kept) = kept_as_shown(root, source, t, shown) {
         return Ok(kept);
     }
@@ -1937,6 +1960,7 @@ pub fn fetch_runner(
         .open(work.0.join(&rel.archive.name))
         .map_err(io_fail)?;
     let mut to = Hashing::new(file);
+    to.seen = seen;
     let there = api
         .get(
             &asset_path(t, &rel.archive),

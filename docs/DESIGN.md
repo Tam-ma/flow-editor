@@ -1054,11 +1054,14 @@ in `src-tauri/src/runner/lite.rs`, and differs from Desktop's in what it needs:
   program picked in one, is a developer folder. A program counts as the runner when its usage text
   names the schema `tamma.flow-runner.v1` and every option the editor uses. Otherwise the panel says
   that either the program or the editor is too old. No version number is compared.
-- **Getting it.** Before the first run of a version, the panel says "This version's runner is
-  downloaded once, then kept on this computer." with "Download it (N MB)", the archive's size as
-  GitHub gives it. With no network and nothing kept: "Lite test runs need the internet once to get
-  this version's runner.", and Try again. A download that fails says "This version's runner could
-  not be downloaded." and why, in a sentence. A release with no archive for this system (those
+- **Getting it** is routine, so nobody is asked. When the Run tab finds the version the flows
+  name is not kept, it downloads it at once and says "Getting this version's runner, once, N MB",
+  the size of the archive as its release gives it, with how far it has come
+  (`github_runner_progress` counts the bytes as they are written). It downloads the archive
+  the release listed when the tab looked, and nothing else: #35 refuses one that changed since. With no network and nothing kept: "Lite test runs need the internet
+  once to get this version's runner.", and Try again. A download that fails says "This version's
+  runner could not be downloaded:" and why, in a sentence, with Try again, and is not tried again
+  by itself, also when the tab is opened again. A release with no archive for this system (those
   before tamma-brain#61 have none for Windows) says only "This version's runner isn't available.",
   with the reason under Details, closed, and Try again. Nobody is asked to build or install
   anything, and no program is offered in its place. The commands that build the runner and its

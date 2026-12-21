@@ -25,6 +25,7 @@ use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tools::{Api, Fetched, FetchedState, Tooling};
@@ -146,6 +147,8 @@ pub struct GitHub {
     api: Option<Arc<dyn Api>>,
     /// How a runner is tried before it is kept.
     start: fn(&Path) -> Result<(), String>,
+    /// The runners being downloaded, by source: how many bytes of each have come.
+    getting: Mutex<HashMap<String, Arc<AtomicU64>>>,
 }
 
 impl Default for GitHub {
@@ -227,7 +230,14 @@ impl GitHub {
             dirs: None,
             api: None,
             start: tools::starts,
+            getting: Mutex::default(),
         }
+    }
+
+    /// How many bytes of `source`'s runner have come, while it is being downloaded.
+    pub fn runner_progress(&self, source: &str) -> Option<u64> {
+        let getting = self.getting.lock().unwrap();
+        getting.get(source).map(|n| n.load(Ordering::Relaxed))
     }
 
     /// For the tests of the app's commands: a keychain in memory, no `gh`, and folders of its own.
@@ -674,7 +684,12 @@ impl GitHub {
             size: shown.size,
         };
         let root = tooling_dir(data);
-        match tools::fetch_runner(
+        let seen = Arc::new(AtomicU64::new(0));
+        self.getting
+            .lock()
+            .unwrap()
+            .insert(source.to_owned(), seen.clone());
+        let fetched = tools::fetch_runner_seen(
             api.as_ref(),
             &root,
             source,
@@ -683,7 +698,10 @@ impl GitHub {
             &asset,
             &start,
             &tools::LIMITS,
-        ) {
+            Some(seen),
+        );
+        self.getting.lock().unwrap().remove(source);
+        match fetched {
             Ok(_) => {
                 let key = Self::key(source, "runner", &t);
                 let mut known = self.known.lock().unwrap();

@@ -246,6 +246,12 @@ fn github_get_runner<R: Runtime>(
         .map_err(io)
 }
 
+/// How many bytes of `source`'s runner have come, while it is being downloaded; null otherwise.
+#[tauri::command]
+fn github_runner_progress(github: State<'_, Arc<github::GitHub>>, source: String) -> Option<u64> {
+    github.runner_progress(&source)
+}
+
 /// The page is drawn and its settings are loaded. Writes the file `FLOW_EDITOR_READY_FILE` names,
 /// when whoever started the app set it: the installer check in CI waits for that file.
 #[tauri::command]
@@ -537,6 +543,7 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             github_tools,
             github_check_tools,
             github_get_runner,
+            github_runner_progress,
             runner::runner_status,
             runner::pick_project,
             runner::pick_recording,

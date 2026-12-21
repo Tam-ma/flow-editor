@@ -202,6 +202,8 @@ export interface RunnerHost {
   forgetRunner(source: SourceId): Promise<void>;
   /** Downloads the release a status offered (`get`), once. Fails with why it could not. */
   getRunner?(source: SourceId, get: RunnerGet): Promise<void>;
+  /** How many bytes of it have come, while it is being downloaded; null otherwise. */
+  readRunner?(source: SourceId): Promise<number | null>;
   /** Starts getting what an older release of the runner gets before its first run. */
   getTools?(source: SourceId): Promise<void>;
   /** How getting them goes, waiting a while for something new. */

@@ -55,6 +55,7 @@
     "allow-github-update",
     "allow-github-tools",
     "allow-github-check-tools",
-    "allow-github-get-runner"
+    "allow-github-get-runner",
+    "allow-github-runner-progress"
   ]
 }

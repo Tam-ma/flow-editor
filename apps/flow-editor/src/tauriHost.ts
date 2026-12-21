@@ -64,6 +64,7 @@ const runner: RunnerHost = {
   getRunner: async (source: SourceId, get: RunnerGet) => {
     await call<unknown>("github_get_runner", { source, shown: get });
   },
+  readRunner: (source: SourceId) => call<number | null>("github_runner_progress", { source }),
   getTools: (source: SourceId) => call<void>("tools_start", { source }),
   readTools: (source: SourceId) => call<ToolsProgress>("tools_read", { source }),
   reserveRun: () => call<number>("run_reserve"),

@@ -2044,6 +2044,24 @@
     "picked under the pointer": 3,
     "focus": 59
   },
+  "lite-run-get-failed": {
+    "text": 101,
+    "edge of a control": 12,
+    "placeholder": 1,
+    "value": 2,
+    "picture": 3,
+    "route": 18,
+    "end of a route": 3,
+    "edge of a step": 7,
+    "kind of a step": 7,
+    "port": 32,
+    "edge of a port": 26,
+    "mark": 1,
+    "picked": 3,
+    "pointer": 89,
+    "picked under the pointer": 3,
+    "focus": 59
+  },
   "lite-run-internet-once": {
     "text": 104,
     "edge of a control": 12,
