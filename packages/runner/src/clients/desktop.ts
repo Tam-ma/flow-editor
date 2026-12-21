@@ -18,7 +18,7 @@ export const desktop: RunnerClient = {
   },
   wrote: (line) => asText(line.flowId) !== undefined,
   flowId: (file) => file,
-  // `step` and `abort` are assumed to have the form of the others, which are settled.
+  // The form of each is confirmed by Desktop.
   orderLine: (order) =>
     JSON.stringify(
       order.type === "breakpoints"

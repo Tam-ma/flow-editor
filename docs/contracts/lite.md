@@ -7,7 +7,11 @@ From the tamma-brain orchestrator, 2026-12-20. Its PRs, in order:
 - **P3, gateway and engine requirements:** https://github.com/Tam-ma/tamma-brain/pull/50, merged
   as `233f0da`.
 - **P4, offline workerd runner:** https://github.com/Tam-ma/tamma-brain/pull/51, merged as
-  `6388e1f`.
+  `6388e1f`. The installers bring the release pinned, with each archive's SHA-256, in
+  `apps/flow-editor/lite-runner.json` (the first was `flow-runner-8caf437`), and CI runs it on
+  macOS and Windows. Before that
+  the editor's runs were tested with `7aa3167`
+  (https://github.com/Tam-ma/tamma-brain/pull/58: `run --packs`, gateway 0.3.0).
 - **Checks on a plain folder of packs:** https://github.com/Tam-ma/tamma-brain/pull/55, merged as
   `232bfe4`.
 
@@ -187,12 +191,16 @@ tamma-brain-flows rollback --packs <flows>/lite --pack <id> --to <version> --not
 
 ## Runner (P4, merged)
 
-From `docs/FLOW-RUNNER.md` in tamma-brain at `232bfe4`. This package has no runner client.
+From `docs/FLOW-RUNNER.md` at the pinned commit (`8caf437` when this was written), and from what the runner of `232bfe4` wrote for the made-up
+`sample-pack` (`packages/runner/fixtures/lite`), which is of the same format. The editor starts it in
+`apps/flow-editor/src-tauri/src/runner/lite.rs` and reads it in `packages/runner/src/clients/lite.ts`.
 
 **What it is.** `tamma-brain-flows run` runs a playbook from start to finish on the real Lite
 Worker in local workerd. It needs no app, account or network, and it never deploys. It carries
-out no action: it answers each request with a stub, a scripted receipt or a recorded one. macOS
-and Linux only; it needs Node, for wrangler. The Worker must be built first: a missing one, one of
+out no action: it answers each request with a stub, a scripted receipt or a recorded one. It runs
+on macOS 13.5, Windows 11 and Linux (glibc 2.35) or later, and needs Node 22.12 or later, for
+wrangler. Each release `flow-runner-<commit>` has one archive per system, with the program, the
+Worker it starts and `COMMIT`, and `SHA256SUMS`. The Worker must be built first: a missing one, one of
 another version, or one older than its source is refused (exit code 2). wrangler gets an empty home
 folder and only the variables it needs, so no Cloudflare login reaches it; `--wrangler` names a
 program that is trusted.
@@ -206,14 +214,16 @@ tamma-brain-flows run replay  --events recorded.jsonl --definition my-pack.json
 - **Modes:** `dry-run` passes every step. `sandbox` follows the receipts file, then stubs.
   `replay` follows the recording, then stubs, and reports the differences.
 - **Options:**
-  - `--definition`: a pack file, or `pack_id@version`. For `replay` the default is the version the
-    recording was pinned to.
+  - `--definition`: a pack file, or `pack_id@version`, which is looked for in the folder given with
+    `--packs`. The editor always gives a file. For `replay` the default is the version the recording
+    was pinned to.
   - `--workflow`: needed when the pack has more than one that can start.
   - `--engine N`: a pack that declares or uses more is refused, with `WORKFLOW.NEEDS_GATEWAY` and
     `needs_engine` and `needs_gateway`. It does not bring back how an older engine behaved.
   - `--break <stage>` (or `playbook/stage`, repeatable), `--step`, `--control`.
   - `--issue <file>`, `--max-steps N` (the run is cancelled after N stages, 500), `--worker <dir>`, `--wrangler <command>`,
     `--root <dir>`.
+  - One its command does not use is refused, and so is one given twice, except `--break`.
 - **Exit codes:** 0 the run ended, whatever its outcome, or a replay found no difference; 1 the
   replay differs; 2 it could not run, and the last line is `error`; 3 aborted.
 - **Output:** one JSON object per line. Each has `schema` (`tamma.flow-runner.v1`), `engine`,
@@ -247,6 +257,9 @@ tamma-brain-flows run replay  --events recorded.jsonl --definition my-pack.json
   and the run stays paused), `pause` (before the next stage) and `abort`. Orders are kept and
   carried out in order, each `resume` or `step` ending one pause, also one that has not begun yet;
   only `abort` goes ahead, at the next stage. If stdin closes during a pause, the run is aborted.
+  Nothing of it is read while the gateway starts. In review at tamma-brain: with `--control`,
+  `--step` or `--break` it is, and `abort` or the end of stdin then stops the gateway and ends with
+  code 3, without a line. The editor is ready for that, and always gives `--control`.
   A pause longer than the playbook's `step_ttl_ms` lets the step expire.
 - **Receipts file (`tamma.flow-receipts.v1`):** `stages` maps a stage id, or `playbook/stage`, to
   a list with one entry for each visit: `{"outcome": …}` or a whole `{"receipt": …}`. `waits` maps
@@ -254,10 +267,27 @@ tamma-brain-flows run replay  --events recorded.jsonl --definition my-pack.json
   that cannot apply is an error. `exhausted` is only for a stage that retries and has an
   `on_exhausted` to go to; a fan-out takes only `cancel` and `abort`.
 - **Replay** takes this runner's output, which holds the receipts, or the gateway's run events for
-  one whole run, from `run.started` on. From events alone the answers are worked out, and a step
+  one whole run, from `run.started` on (seq 1, none missing, all of one version). Either may be one
+  for each line or an array, and the events also the gateway's answer, `{"events": […]}`. From
+  events alone the answers are worked out, and a step
   that could have gone more than one way is in `recorded.unsure`. `recorded` and `replayed` have
   `pack_version` and `outcome`; `recorded` also `complete`, `receipts` and `unsure`. Stage outcomes
-  are compared too when the recording has them, as `{"kind": "stage.outcome", …}`.
+  are compared too when the recording has them, as `{"kind": "stage.outcome", …}`. `run` counts the
+  runs in the order they started, and `seq` is the engine event it is, or that came last before the
+  outcome: together with the stage they name the visit.
+
+**Seen in its output, and easy to get wrong:**
+
+- A line names the playbook alone (`flow_id`), with the playbook's own version. The pack is only in
+  `pack_version` of `run.started`, as `pack@version`.
+- An aborted run ends with `run.finished`, outcome `halted` and reason `cancelled`, and exit code 3.
+- `error` may come after `run.finished` (`--max-steps`), and then says why the code is 2.
+- `unused_receipts` is a list of `{kind, key, count}`. After an abort it is only what the run did not
+  reach.
+- `sandbox` refuses to start without `--receipts`, also when there are none to give.
+- `--break` takes its stage as the next argument. Orders are read only with `--control`.
+- A step aborted between two stages gives a `stage.finished` for one that never ran.
+- It starts in 4 to 7 seconds, and is gone less than a second after its end, also when it is killed.
 
 **Different from what was planned:** `flow.resolved` and `replay.diff` are gone
 (`replay.difference` and `replay.finished` instead), the `wait.*`, `control.rejected` and `error`

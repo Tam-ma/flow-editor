@@ -272,6 +272,7 @@ textarea.bad {
 .run-tabs button:focus-visible,
 .run-steps li > button:focus-visible,
 .run-log summary:focus-visible,
+.need-details summary:focus-visible,
 .v-page:focus-visible,
 .ch-pick:focus-visible,
 .title-meta > .version-select:focus,
@@ -2549,6 +2550,49 @@ textarea.condition {
   background: var(--bg);
 }
 
+.runner-needs {
+  width: 100%;
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+
+.runner-needs pre {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--code);
+  font-size: 12px;
+  white-space: pre-wrap;
+  user-select: all;
+}
+
+.need-details summary {
+  width: max-content;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.need-details summary:hover {
+  text-decoration: underline;
+}
+
+.need-details p {
+  margin: 4px 0 0;
+  font-size: 12px;
+}
+
+/* It may be the end of a gateway's log. */
+.run-panel .run-why {
+  max-height: 160px;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+
 .run-form {
   padding: 14px 16px 16px;
   display: grid;
@@ -2902,6 +2946,14 @@ textarea.condition {
 .run-sign.finished {
   color: var(--ok);
 }
+.run-sign.bad {
+  color: var(--danger);
+  font-weight: 700;
+}
+.run-sign.open {
+  color: var(--warn);
+  font-weight: 700;
+}
 .run-sign.paused,
 .run-sign.waiting,
 .run-steps .run-end.paused {
@@ -2934,6 +2986,7 @@ textarea.condition {
   padding: 12px 16px;
   display: grid;
   gap: 10px;
+  overflow-x: auto;
 }
 
 .run-sum {
@@ -2986,6 +3039,10 @@ textarea.condition {
   padding: 5px 6px;
   border-bottom: 1px solid var(--line);
   vertical-align: top;
+}
+
+/* The column of the steps gives way first: the others keep their words whole. */
+.run-compare th[scope="row"] {
   overflow-wrap: anywhere;
 }
 
@@ -3135,11 +3192,15 @@ textarea.condition {
 .run-mark.finished {
   background: var(--ok-fill);
 }
+.run-mark.finished.bad {
+  background: var(--danger-fill);
+}
 .run-mark.running {
   background: var(--accent-fill);
 }
 .run-mark.paused,
-.run-mark.waiting {
+.run-mark.waiting,
+.run-mark.finished.open {
   background: var(--warn-fill);
   color: var(--on-warn);
 }

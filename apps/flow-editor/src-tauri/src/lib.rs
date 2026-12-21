@@ -550,6 +550,15 @@ pub fn run() {
     if let Ok(dir) = app.path().app_local_data_dir() {
         app.state::<runner::Runner>().watch(dir.join("runs"));
     }
+    // Lite's runner, where an installer put it: beside the editor's program, and its Worker in the
+    // resources. A build for development has none there.
+    let programs = std::env::current_exe()
+        .ok()
+        .and_then(|p| Some(p.parent()?.to_owned()));
+    if let (Some(programs), Ok(resources)) = (programs, app.path().resource_dir()) {
+        let resources = resources.join("lite-runner");
+        app.state::<runner::Runner>().bundle_at(programs, resources);
+    }
     app.run(|app, event| {
         if let RunEvent::Exit = event {
             app.state::<runner::Runner>().stop();

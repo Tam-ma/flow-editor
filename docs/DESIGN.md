@@ -444,7 +444,7 @@ events (which also carry `flowId` and `flowVersion`) are nested inside. Stdin ta
 `resume`, `step`, `abort`, `breakpoints`. Replay defaults to the recorded run's pinned version and
 reports per stage where outcomes differ. The sandbox can never be a real project folder. The event
 format will be `docs/spec/flow-runner-events.md` in the #963 PR. How the editor uses it is under
-[Running flows](#running-flows), with what is still assumed.
+[Running flows](#running-flows).
 
 **Lite contract:** see [contracts/lite.md](contracts/lite.md) (tamma-brain P1–P4). It has no
 `level`, outcomes belong to stage kinds, floors are compiler bounds, and the runner takes no
@@ -848,10 +848,10 @@ orders. `packages/runner` (no DOM) holds what differs:
 | `clients/` | one file per source: its field names, its lines for each order, its exit codes, its stand-ins file, and how its lines and flows are known |
 | `events.ts` | reads a JSON line into one event, by the source's own field names |
 | `state.ts` | the state of a run, from its events, the orders given and its runner's end |
-| `recording.ts` | reads a recording in batches, so that the window stays usable |
+| `recording.ts` | reads a recording in batches, so that the window stays usable, in every form the source's runner takes |
 | `diff.ts` | a replay against its recording, or two versions against each other, step by step |
 | `control.ts`, `standins.ts` | the orders and the stand-in results, the same for every source |
-| `runner.ts` | `RunnerHost`, what the app gives the page, and what a runner declares it can do |
+| `runner.ts` | `RunnerHost`, what the app gives the page, what a runner declares it can do, and what is missing |
 | `simulated.ts` | the simulated runner |
 
 - A runner declares what it supports (`RunnerSupports`), for each kind of run: orders, a project,
@@ -866,6 +866,11 @@ orders. `packages/runner` (no DOM) holds what differs:
 - **A run can be given up from the first moment.** The page takes a place at the host before
   anything else, and the host looks at it once more, under its lock, when it starts the program.
   A run that can no longer be read is stopped and waited for.
+- **What a runner can do belongs to its source and checkout.** While the host still looks for the
+  one now shown, there is no form and nothing can be started. A start that finds something gone says
+  what, and the panel goes back to the list of what is missing.
+- **A runner that ends before its run started**, with the code that says so and nothing written, was
+  aborted when the owner asked for it, and otherwise `stopped`: neither a failure nor a result.
 - **Changing a checkout stops the run first**, and does not happen when the run does not end. That
   holds for the product checkout of the run's source, whose program it is, and for the flows
   checkout: a run under way has its own copy of the definition, but one about to start may still be
@@ -879,11 +884,17 @@ orders. `packages/runner` (no DOM) holds what differs:
   text (however it is written) as the version chosen in the panel; otherwise the panel says why not.
 - **A comparison says what it does not know.** A step that a cut-off, partly unreadable or
   too long run does not settle is `unknown`, and then it reads "Comparison incomplete", never "No
-  difference". Two versions are compared with each other, not by what each one's runner says about
+  difference". A run that was refused or ended in an error has no result, so it cannot be compared
+  at all, and the panel says why. A difference the runner reports goes to the visit it names. The
+  ids of the runs a step started are new each time, and no difference. Two versions are compared with each other, not by what each one's runner says about
   the recording. The whole run comes first, the first difference stands out, and steps only one of
   them reached are quieter, since they mostly follow from it.
-- A source without a runner says so, and why: Desktop names `Tam-ma/tamma-desktop#963`; a runner may
-  also be there and not run on this system.
+- **A step's mark follows its outcome**, in its shape and not only its colour, in the list and in the
+  graph: ✓, ✕ for one that failed, was denied or is used up, and ! for one still to be decided.
+- A source without a runner says so, and why: Desktop names `Tam-ma/tamma-desktop#963`. Lite's lists
+  each thing that is missing, with the commands that build it and the folder to run them in; the
+  editor builds nothing itself. A runner may also not run on this system, and then only the Run tab
+  is affected. **A simulated run never stands in for a runner that is missing or fails.**
 
 **Stand-in results** make a step report something else than its usual made-up result, to try a
 failure or a "no". A step's results and a person's answers are lists of their own, each the same on
@@ -902,7 +913,7 @@ simulated when it starts it, every line has `"simulated": true` and the schema
 recording of them, are shown. The browser build and the tests use it. It is part of the page, so a
 release build's files have it too, but only the in-memory host of the browser build calls it: in the
 app every run goes through the host, which starts it only in a development build with
-`FLOW_EDITOR_SIMULATED_RUNNER=1`.
+`FLOW_EDITOR_SIMULATED_RUNNER=1`, and then for Desktop only.
 
 **The host starts the program, and the page cannot say which.**
 
@@ -911,10 +922,15 @@ app every run goes through the host, which starts it only in a development build
   link. The owner may pick another in a file dialog; the host keeps its path, and the page only
   gets to show it. Either one is a runner when `tamma flow --version` ends with 0.
 - The program gets PATH, HOME and TMPDIR of the editor's environment (on Windows PATH, USERPROFILE,
-  LOCALAPPDATA, TEMP and SYSTEMROOT) and nothing else, so no credentials.
+  LOCALAPPDATA, TEMP and SYSTEMROOT) and nothing else, so no credentials. Lite's gets a PATH and a
+  TMPDIR of its own, below.
 - The arguments are a list the host makes; there is no shell. Only order lines go to its stdin.
 - The definition goes into a temp file, so unsaved edits run. The run's folder is private to the user
-  and removed with the run.
+  and removed with the run. It is noted in the data folder (`run-folders/`) from its start until it
+  is gone. A folder that cannot be removed within 3 s, as Windows may hold a file of a process that
+  has just ended, is reported in the log and stays noted; so does that of an editor that crashed.
+  The next start of an editor removes each noted folder whose editor is no longer running, and the
+  note with it; one that is still held stays noted for the start after that.
 - A dry run's project and a replay's recording are picked in a dialog. The page gets an id for the
   pick, and cannot name a path. A sandbox run gets a new, empty folder the host makes, and
   whatever project the request names is ignored.
@@ -928,17 +944,97 @@ stdout fails, it cancels the run, ends all it started and exits (Desktop with co
 already). Windows ends the job with the editor in any case; on macOS nothing else would. As a second
 line, the host notes each run in its data folder (who runs it, the process id, its program and its
 start time), and the next start of the editor stops a run whose editor is gone, when the process is
-still the same one.
+still the same one. It then waits 7 s for what the runner started in other process groups, known by
+working in the run's own folder, and stops what is left. No run starts before that is done.
+
+The limit of it: an editor that is killed while a runner does not watch its stdin leaves both there
+until the next editor starts. Lite's, up to `7aa3167`, does not while its gateway starts, which may
+take 90 s; after that it ends at the next step or pause. tamma-brain has changed that, and not
+merged it yet.
 
 **Desktop's contract** is settled with #963: the program and its probe, the environment, `stageId`,
 the exit codes (0 the run ended, whatever its outcome; 1 a replay with differences; 2 it could not
 run, or was stopped), and the orders, one JSON object a line: `{"control":"pause"}`,
-`{"control":"resume"}` and `{"control":"breakpoints","stageIds":[…]}`, which replaces them all.
-**Still assumed** until its pull request is there, both in `clients/desktop.ts` and `runner.rs`:
-`step` and `abort` have the same form, and a result without outputs is given as `"output": {}`.
+`{"control":"resume"}`, `{"control":"step"}`, `{"control":"abort"}` and
+`{"control":"breakpoints","stageIds":[…]}`, which replaces them all. Confirmed by Desktop too: a
+result without outputs is given as `"output": {}`. Its `tamma flow` is not built yet, so Desktop's
+runs are simulated until it is.
 
-Lite's and Brain's runners are not started by the app yet; their lines, orders and files are covered
-by tests with made-up flows.
+**Lite's runner** is `tamma-brain-flows run`, which carries a playbook through the real Lite Worker
+on this computer, offline (see [docs/contracts/lite.md](contracts/lite.md#runner-p4-merged)). It is
+in `src-tauri/src/runner/lite.rs`, and differs from Desktop's in what it needs:
+
+- **The program** comes with the editor. Each installer brings the runner of one release of
+  tamma-brain, `flow-runner-<commit>`, as a sidecar beside the editor's own program, and the Worker
+  of the same archive and its `COMMIT` in the resources (`lite-runner/`). The panel says "Came with
+  the editor", and its tooltip names the commit. A program the owner picks goes before it; it must
+  lie in a `tamma-brain` checkout, whose Worker it runs, never that of the checkout chosen for the
+  flows, which may be of another version. A build for development brings none, neither the program
+  nor `lite-runner/`, and uses the newest `tamma-brain-flows` built in the checkout. An install
+  with any part missing is a broken install, not such a build: the checkout is not used in its
+  place. A checkout, or a program picked in one,
+  is a developer folder. A program counts as the runner when its usage text names the schema
+  `tamma.flow-runner.v1` and every option the editor uses. Otherwise the panel says that either the
+  program or the editor is too old. No version number is compared.
+- **When the editor's own cannot be used**, because part of it is gone, it is of another commit, or
+  it or its Node does not start, the panel says only "This version's runner isn't available.", a
+  plain reason ("Part of the editor is missing. Install the editor again."), and Try again. The
+  path or the versions behind it are under Details, closed. Nobody is asked to build or install
+  anything, and no program is offered in its place.
+  A build without one and with no developer folder says the same. The commands that build the
+  runner and its Worker are shown only for a developer folder.
+- **The pin** is `apps/flow-editor/lite-runner.json`, and nothing else names the release or the
+  Node: the release's commit and the SHA-256 of each system's archive, and Node's version and the
+  SHA-256 of each of its archives from nodejs.org. `node apps/flow-editor/scripts/lite-runner.ts pin
+  <commit>` pins another release from its `SHA256SUMS`, and `… node <version>` another Node from
+  nodejs.org's `SHASUMS256.txt`. The installers run `… fetch`, which refuses an archive of another
+  checksum or another `COMMIT`, makes one universal Mac program of the two (and one Node), and builds
+  with `src-tauri/tauri.lite-runner.conf.json`. The parts the editor needs are listed once, in
+  `apps/flow-editor/lite-bundle.json`: the program, and the files of `lite-runner/` on every system
+  and on each. The fetch refuses a release without one of them, the installers check each is in the
+  installed app, and the editor checks each before it uses its own runner. The installers also
+  check the pinned commit, that the runner answers `run` alone with its usage error (code 2) in
+  `tamma.flow-runner.v1`, the pinned Node, and that its `npx` runs with that Node when nothing else
+  is on the PATH. CI's `lite runner` job runs the
+  real test below with the pinned release and Node, on macOS and Windows.
+- **The Worker** of a picked program must be built in its checkout. Whether it fits its source and
+  the program is the runner's own check: it refuses at the start, with the command, and the panel
+  shows that.
+- **Node.** The Worker runs in wrangler, which needs Node 22.12 or newer and its `npx`. The
+  installers bring the pinned Node in `lite-runner/node`: the program, npm, Node's licence, and an
+  `npx` beside them (on macOS and Linux a script that runs npm's npx with that Node, as the archive's
+  is a link). The editor's own runner always uses it, also when the computer has a Node. The
+  runner's PATH is that folder and the system's own (`/usr/bin` and `/bin`; on Windows `System32`
+  and the Windows folder), so `npx`, and the `node` that wrangler starts with, are the bundled ones.
+  The runner also clears npm's settings and home, so a global npm or wrangler is not used either.
+  The first run on a computer still has npm fetch the runner's pinned wrangler, once, into its
+  cache. A developer folder uses the computer's Node: the host looks in the editor's PATH, then
+  where Homebrew, MacPorts, nvm, Volta, asdf, mise and fnm put it (on Windows: Node's installer,
+  nvm-windows, Volta, fnm and Scoop), asks each Node and its `npx` for their versions (on Windows
+  too, so a broken npm is passed over), and names the command that installs one when there is
+  none. An app opened from the Finder gets only
+  `/usr/bin:/bin:/usr/sbin:/sbin`. The panel's tooltip names the Worker and the Node in use.
+- **The definition** is always a file, so unsaved edits run, with the playbook's id beside it. The
+  form `pack@version` is not used: where it is looked up depends on the runner's version.
+- **The run's end.** The runner's helpers have process groups of their own and tidy up after it. The
+  run has its own temp folder, and it is over only when the runner's folder in it is gone too.
+- **The first run after a build goes alone**, since two that unpack the Worker's tools at once can
+  fail with "text file busy". Later ones may overlap, also those of another editor window. A lock
+  file beside the marks of the runs sees to it, and a run that cannot start because of it says so.
+- **Windows** runs Lite flows too. The run gets `TEMP` and `TMP` of its own in place of `TMPDIR`, and
+  `COMSPEC`, `PATHEXT`, `WINDIR` and `SYSTEMDRIVE`, which `npx.cmd` needs to start. The runner and
+  all it starts are in the run's job, which the system ends with the editor. Another system says
+  why it has none, and everything else works there. Which systems have one is decided in one
+  place, `SYSTEMS` in `lite.rs`.
+
+What it cannot do yet: a run cannot be saved as a recording from the panel, so a recording to replay
+comes from the command line (`… run dry-run … > run.jsonl`). A run the gateway kept the events of can
+be replayed too. Those say where it went and not how its steps ended, so the comparison is
+incomplete, and says so: a step both runs reached is the same way, and differences are only those
+that the runner reports.
+
+Brain's runner is not started by the app yet; its lines, orders and files are covered by tests with
+made-up flows.
 
 ## Rules and runners from GitHub
 

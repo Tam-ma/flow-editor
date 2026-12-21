@@ -70,7 +70,8 @@ export function useRunMarks(
   const s = useRunSession(session);
   const run = s.runs.find((r) => r.id === s.shown);
   // A run that goes on is followed in the graph, whatever the side panel shows.
-  const on = (shown && s.status?.state === "ready") || (s.going !== null && s.going === s.shown);
+  const ready = !!open && session.statusOf(open.source)?.state === "ready";
+  const on = (shown && ready) || (s.going !== null && s.going === s.shown);
   const flowId = open?.flowId;
   const part = run ? partOf(run) : undefined;
   const fits = !!run && !!part && !!open && !misfit(run, part, open);
@@ -87,6 +88,7 @@ export function useRunMarks(
       if (x.flowId !== flowId) continue;
       marks.set(x.stage, {
         status: x.status,
+        ...(x.outcome === undefined ? {} : { outcome: x.outcome }),
         passes: (marks.get(x.stage)?.passes ?? 0) + 1,
         differs: differ.get(x.stage) ?? null,
       });

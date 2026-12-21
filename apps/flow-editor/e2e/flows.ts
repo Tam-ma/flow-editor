@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import type { RunnerStatus } from "@flow-editor/runner";
 import { simulateRun } from "@flow-editor/runner/simulated";
 import { expect, type Page } from "@playwright/test";
+import { liteReady } from "../../../packages/ui/src/run/memoryRunner.ts";
 
 const CHECKOUT = "/memory/tamma-desktop";
 
@@ -232,4 +234,100 @@ export async function setNext(
 export async function openRunPanel(page: Page) {
   await page.getByTestId("side-run").click();
   await expect(page.getByTestId("run")).toBeVisible();
+}
+
+/** What Lite's real runner wrote for the made-up pack. */
+export const liteRun = (name: string) =>
+  readFileSync(
+    fileURLToPath(new URL(`../../../packages/runner/fixtures/lite/${name}.jsonl`, import.meta.url)),
+    "utf8",
+  );
+
+/** The runner that came with the editor, when part of it is gone: only that, and to try again. */
+export const liteNotAvailable: RunnerStatus = {
+  state: "missing",
+  why: "This version's runner isn't available.",
+  from: "editor",
+  needs: [
+    {
+      what: "Part of the editor is missing. Install the editor again.",
+      details:
+        "/Applications/Tamma Flow Editor.app/Contents/Resources/lite-runner/node/node is missing.",
+    },
+  ],
+};
+
+/**
+ * What Lite's runner lacks in a developer folder, a tamma-brain checkout where nothing of it is
+ * built yet: only there are the commands that build it shown, and the Node of the computer used.
+ */
+export const liteNeeds: RunnerStatus = {
+  state: "missing",
+  why: "Lite's runner cannot start yet:",
+  from: "checkout",
+  needs: [
+    {
+      what: "The runner, tamma-brain-flows, is not built.",
+      dir: "/Users/owner/code/tamma-brain",
+      commands: ["cargo build -p tamma-brain-flows"],
+    },
+    {
+      what: "The Lite Worker is not built: crates/tamma-brain-lite-worker/build is missing.",
+      dir: "/Users/owner/code/tamma-brain",
+      commands: [
+        "cargo install worker-build --version 0.9.0 --locked",
+        "rustup target add wasm32-unknown-unknown",
+        "(cd crates/tamma-brain-lite-worker && worker-build --release)",
+      ],
+    },
+    {
+      what: "Node 22.12 or newer, with npx, was not found. The runner starts its gateway with it.",
+      commands: ["brew install node"],
+    },
+  ],
+};
+
+/** The breakpoints that the recorded run `paused-aborted` was made with. */
+export async function asPaused(page: Page) {
+  for (const stage of ["fold", "judge"])
+    await page.getByTestId("add-breakpoint").selectOption(stage);
+}
+
+/** The results and answers that the recorded run `sandbox` was made with. */
+export async function asSandbox(page: Page) {
+  const label = (text: string) => page.getByLabel(text, { exact: true });
+  await page.getByTestId("mode-sandbox").click();
+  await page.getByTestId("add-stand-in").selectOption("fly");
+  await label("Outcome for fly, visit 1").selectOption("fail");
+  await page.getByTestId("add-stand-in").selectOption("show");
+  await label("Outcome for show, visit 1").selectOption("needs_approval");
+  await page.getByTestId("add-answer-show").click();
+  await label("Answer for show, visit 1").selectOption("deny");
+  await label("Words with the answer for show, visit 1").fill("not yet");
+  await page.getByTestId("add-stand-in").selectOption("judge");
+  await page.getByTestId("add-answer-judge").click();
+  await label("Remove the result of judge, visit 1").click();
+  await label("Answer for judge, visit 1").selectOption("resume");
+}
+
+/** Opens the made-up playbook and its Run tab. A run plays what the real runner once wrote, and only
+ * when it is asked for as that one was. */
+export async function openLite(
+  page: Page,
+  {
+    status = liteReady(),
+    run = "",
+    code = 0,
+  }: { status?: RunnerStatus; run?: string; code?: number },
+) {
+  await page.goto("/");
+  const lite = { status, play: run ? { text: liteRun(run), code } : null };
+  await page.evaluate((to) => {
+    const { __memoryHost: host } = window as unknown as { __memoryHost: { runner: object } };
+    Object.assign(host.runner, { lite: to });
+  }, lite);
+  await page.getByTestId("source-lite").click();
+  await page.getByTestId("part-paper-plane").click();
+  await expect(page.getByTestId("flow-id")).toContainText("paper-plane");
+  await page.getByTestId("side-run").click();
 }
