@@ -851,6 +851,14 @@ impl Look<'_> {
         // Noted first: a push whose answer gets lost is known again by it.
         self.merge.next = Some(commit.clone());
         self.keep(false)?;
+        // Re-verify immediately after `keep()` (which may have waited for the records lock)
+        // so sign-out during `keep()` reverts `merge.next` and never pushes to GitHub.
+        if self.merge.own_copy {
+            if let Err(why) = self.follow.verify_own_copy_mutation(&self.merge.account) {
+                self.merge.next = None;
+                return Ok(Some(stops(why)));
+            }
+        }
         let said = copy.add_to(&self.merge.branch, &commit)?;
         if !said.ok() {
             let why = format!("main could not be taken in: {}", said.why());
@@ -892,6 +900,14 @@ impl Look<'_> {
         }
         self.merge.stage = Stage::Merging;
         self.keep(true)?;
+        // Re-verify immediately after `keep(true)` (which may have waited for the records lock)
+        // so sign-out during `keep(true)` releases `stop`, reverts `Stage::Merging`, and never merges.
+        if self.merge.own_copy {
+            if let Err(why) = self.follow.verify_own_copy_mutation(&self.merge.account) {
+                self.stop.early();
+                return Ok(stops(why));
+            }
+        }
         let Merge {
             pull,
             branch,
@@ -1794,6 +1810,417 @@ mod tests {
         assert!(
             records_dir.join("7.json").exists(),
             "record must remain when close was refused"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn sign_out_during_keep_before_branch_push_reverts_next_and_prevents_push() {
+        use std::sync::atomic::AtomicUsize;
+        let root = std::env::temp_dir().join(format!(
+            "flow-editor-merge-keep-push-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let bare = root.join("Tam-ma").join("flows.git");
+        let work = root.join("work");
+        let records_dir = root.join("records");
+        fs::create_dir_all(&bare).unwrap();
+        fs::create_dir_all(&work).unwrap();
+        fs::create_dir_all(&records_dir).unwrap();
+
+        git(&bare, &["init", "--bare", "--initial-branch=main"]);
+        git(&work, &["init", "--initial-branch=main"]);
+        git(&work, &["remote", "add", "origin", &bare.to_string_lossy()]);
+        fs::write(work.join("flows.json"), r#"{"layout_version":1}"#).unwrap();
+        git(&work, &["add", "flows.json"]);
+        git(&work, &["commit", "-m", "init"]);
+        git(&work, &["push", "origin", "main"]);
+
+        let branch = "flow/lite-sample-1.0.0";
+        let file = "lite/sample/1.0.0.json";
+        let content = r#"{"pack_id":"sample","version":"1.0.0"}"#;
+        git(&work, &["checkout", "-b", branch]);
+        fs::create_dir_all(work.join("lite/sample")).unwrap();
+        fs::write(work.join(file), content).unwrap();
+        git(&work, &["add", file]);
+        git(&work, &["commit", "-m", "add flow"]);
+        git(&work, &["push", "origin", branch]);
+        let head_sha = git(&work, &["rev-parse", "HEAD"]);
+
+        // Advance main so `Look::take_in` wants to push a merge commit.
+        git(&work, &["checkout", "main"]);
+        fs::write(work.join("README.md"), "moved main\n").unwrap();
+        git(&work, &["add", "README.md"]);
+        git(&work, &["commit", "-m", "advance main"]);
+        git(&work, &["push", "origin", "main"]);
+        let moved_main = git(&work, &["rev-parse", "HEAD"]);
+
+        let (merge, pr_body) = make_own_copy_merge(branch, &head_sha, file, content, "device-user");
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let stop_server = Arc::new(AtomicBool::new(false));
+        let stop_srv = stop_server.clone();
+        let head_srv = head_sha.clone();
+        let main_srv = moved_main.clone();
+        let branch_srv = branch.to_owned();
+        let body_srv = pr_body.clone();
+        let server = std::thread::spawn(move || {
+            listener.set_nonblocking(true).unwrap();
+            while !stop_srv.load(Ordering::Relaxed) {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    std::thread::sleep(Duration::from_millis(5));
+                    continue;
+                };
+                stream.set_nonblocking(false).unwrap();
+                let mut buf = [0u8; 8192];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let first = req.lines().next().unwrap_or("");
+                let resp_body = if first.starts_with("GET /user ") {
+                    r#"{"login":"device-user","id":42}"#.to_owned()
+                } else if first.starts_with("POST /graphql ") {
+                    serde_json::json!({
+                        "data": {
+                            "repository": {
+                                "main": { "target": { "oid": main_srv } },
+                                "pullRequest": {
+                                    "state": "OPEN",
+                                    "isDraft": false,
+                                    "baseRefName": "main",
+                                    "headRefOid": head_srv,
+                                    "mergeStateStatus": "CLEAN",
+                                    "reviewDecision": null,
+                                    "author": { "login": "device-user" },
+                                    "headRefName": branch_srv,
+                                    "headRepository": { "nameWithOwner": "Tam-ma/flows" },
+                                    "isCrossRepository": false,
+                                    "body": body_srv,
+                                    "mergeCommit": null,
+                                    "reviewThreads": { "pageInfo": { "hasNextPage": false }, "nodes": [] },
+                                    "commits": { "nodes": [{ "commit": { "oid": head_srv, "statusCheckRollup": { "contexts": { "pageInfo": { "hasNextPage": false }, "nodes": [] } } } }] }
+                                }
+                            }
+                        }
+                    })
+                    .to_string()
+                } else {
+                    "{}".to_owned()
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    resp_body.len(),
+                    resp_body
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+
+        let git_path = Finder::system()
+            .find(&[Need::Git], &|_, _| Some("git version 2.40.0".into()))
+            .unwrap()
+            .get(Need::Git)
+            .clone();
+        let mut finder = Finder::default();
+        finder.given.insert(Need::Git, git_path);
+
+        let api_base = format!("http://{addr}");
+        let calls = Arc::new(AtomicUsize::new(0));
+        let signed_in = Arc::new(AtomicBool::new(true));
+        let calls_auth = calls.clone();
+        let signed_in_auth = signed_in.clone();
+        let records_lock_dir = records_dir.clone();
+
+        let merges = Arc::new(Merges::default());
+        merges.keep_in(records_dir.clone());
+        merges.add(&merge).unwrap();
+        merges.follow(Follow {
+            target: Target::at(&root.to_string_lossy()),
+            finder,
+            network: Duration::from_secs(10),
+            every: Duration::from_millis(20),
+            auth: Some(Arc::new(move |own_copy| {
+                assert!(own_copy);
+                let n = calls_auth.fetch_add(1, Ordering::SeqCst);
+                if !signed_in_auth.load(Ordering::SeqCst) {
+                    return Err("sign in to GitHub before publishing".into());
+                }
+                if n == 1 {
+                    // Pre-keep check inside `take_in`: hold the records lock so `keep()` blocks,
+                    // flip to signed-out while `keep()` waits, then release the lock.
+                    let lock = left::lock(&records_lock_dir).unwrap();
+                    let signed_in_bg = signed_in_auth.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_millis(40));
+                        signed_in_bg.store(false, Ordering::SeqCst);
+                        drop(lock);
+                    });
+                }
+                Ok(PublishAuth::AppToken {
+                    login: "device-user".into(),
+                    token: Arc::new(|| Ok(Token::new("sample-device-token".into()).unwrap())),
+                    api_base: api_base.clone(),
+                })
+            })),
+        });
+
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let final_merge = loop {
+            let all = merges.all();
+            if let Some(m) = all.first() {
+                if matches!(m.stage, Stage::Stopped { .. })
+                    || matches!(&m.stage, Stage::Waiting { why: Some(w), .. } if w == NOT_STARTED)
+                {
+                    break m.clone();
+                }
+            }
+            assert!(Instant::now() < deadline, "timed out: {:?}", merges.all());
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        merges.close();
+        merges.end(Duration::from_secs(5));
+        stop_server.store(true, Ordering::Relaxed);
+        server.join().unwrap();
+
+        match &final_merge.stage {
+            Stage::Stopped { why, again } => {
+                assert!(*again);
+                assert!(why.to_lowercase().contains("sign in"), "{why}");
+            }
+            other => panic!("expected Stopped after sign-out during keep(), got {other:?}"),
+        }
+        assert_eq!(
+            final_merge.next, None,
+            "persisted merge.next must be reverted when sign-out happens during keep()"
+        );
+        let remote_tip = git(&bare, &["rev-parse", &format!("refs/heads/{branch}")]);
+        assert_eq!(
+            remote_tip, head_sha,
+            "branch must NOT be pushed when sign-out happens during keep()"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn sign_out_during_keep_before_merge_reverts_merging_and_prevents_merge() {
+        use std::sync::atomic::AtomicUsize;
+        let root = std::env::temp_dir().join(format!(
+            "flow-editor-merge-keep-merge-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let bare = root.join("Tam-ma").join("flows.git");
+        let work = root.join("work");
+        let records_dir = root.join("records");
+        fs::create_dir_all(&bare).unwrap();
+        fs::create_dir_all(&work).unwrap();
+        fs::create_dir_all(&records_dir).unwrap();
+
+        git(&bare, &["init", "--bare", "--initial-branch=main"]);
+        git(&work, &["init", "--initial-branch=main"]);
+        git(&work, &["remote", "add", "origin", &bare.to_string_lossy()]);
+        fs::write(work.join("flows.json"), r#"{"layout_version":1}"#).unwrap();
+        git(&work, &["add", "flows.json"]);
+        git(&work, &["commit", "-m", "init"]);
+        git(&work, &["push", "origin", "main"]);
+        let main_sha = git(&work, &["rev-parse", "HEAD"]);
+
+        let branch = "flow/lite-sample-1.0.0";
+        let file = "lite/sample/1.0.0.json";
+        let content = r#"{"pack_id":"sample","version":"1.0.0"}"#;
+        git(&work, &["checkout", "-b", branch]);
+        fs::create_dir_all(work.join("lite/sample")).unwrap();
+        fs::write(work.join(file), content).unwrap();
+        git(&work, &["add", file]);
+        git(&work, &["commit", "-m", "add flow"]);
+        git(&work, &["push", "origin", branch]);
+        let head_sha = git(&work, &["rev-parse", "HEAD"]);
+
+        let (merge, pr_body) = make_own_copy_merge(branch, &head_sha, file, content, "device-user");
+
+        let merge_put_called = Arc::new(AtomicBool::new(false));
+        let merge_put_srv = merge_put_called.clone();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let stop_server = Arc::new(AtomicBool::new(false));
+        let stop_srv = stop_server.clone();
+        let bare_srv = bare.clone();
+        let head_srv = head_sha.clone();
+        let main_srv = main_sha.clone();
+        let branch_srv = branch.to_owned();
+        let body_srv = pr_body.clone();
+        let server = std::thread::spawn(move || {
+            listener.set_nonblocking(true).unwrap();
+            let mut merged_sha: Option<String> = None;
+            while !stop_srv.load(Ordering::Relaxed) {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    std::thread::sleep(Duration::from_millis(5));
+                    continue;
+                };
+                stream.set_nonblocking(false).unwrap();
+                let mut buf = [0u8; 8192];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let first = req.lines().next().unwrap_or("");
+                let resp_body = if first.starts_with("GET /user ") {
+                    r#"{"login":"device-user","id":42}"#.to_owned()
+                } else if first.starts_with("GET /repos/Tam-ma/flows/rules/branches/main") {
+                    serde_json::json!([{
+                        "type": "required_status_checks",
+                        "ruleset_id": 1,
+                        "parameters": {
+                            "strict_required_status_checks_policy": true,
+                            "required_status_checks": [{ "context": "ok", "integration_id": 15368 }]
+                        }
+                    }])
+                    .to_string()
+                } else if first.starts_with("GET /repos/Tam-ma/flows/rulesets/1 ") {
+                    r#"{"enforcement":"active","current_user_can_bypass":"never"}"#.to_owned()
+                } else if first.starts_with("PUT /repos/Tam-ma/flows/pulls/7/merge ") {
+                    merge_put_srv.store(true, Ordering::SeqCst);
+                    let out = Command::new("git")
+                        .current_dir(&bare_srv)
+                        .args(["update-ref", "refs/heads/main", &head_srv])
+                        .output()
+                        .unwrap();
+                    assert!(out.status.success());
+                    merged_sha = Some(head_srv.clone());
+                    serde_json::json!({ "merged": true, "sha": head_srv }).to_string()
+                } else if first.starts_with("POST /graphql ") {
+                    let (state, main_now, merge_commit) = match &merged_sha {
+                        Some(m) => ("MERGED", m.as_str(), serde_json::json!({ "oid": m })),
+                        None => ("OPEN", main_srv.as_str(), serde_json::Value::Null),
+                    };
+                    serde_json::json!({
+                        "data": {
+                            "repository": {
+                                "main": { "target": { "oid": main_now } },
+                                "pullRequest": {
+                                    "state": state,
+                                    "isDraft": false,
+                                    "baseRefName": "main",
+                                    "headRefOid": head_srv,
+                                    "mergeStateStatus": "CLEAN",
+                                    "reviewDecision": null,
+                                    "author": { "login": "device-user" },
+                                    "headRefName": branch_srv,
+                                    "headRepository": { "nameWithOwner": "Tam-ma/flows" },
+                                    "isCrossRepository": false,
+                                    "body": body_srv,
+                                    "mergeCommit": merge_commit,
+                                    "reviewThreads": { "pageInfo": { "hasNextPage": false }, "nodes": [] },
+                                    "commits": {
+                                        "nodes": [{
+                                            "commit": {
+                                                "oid": head_srv,
+                                                "statusCheckRollup": {
+                                                    "contexts": {
+                                                        "pageInfo": { "hasNextPage": false },
+                                                        "nodes": [{
+                                                            "__typename": "CheckRun",
+                                                            "name": "ok",
+                                                            "status": "COMPLETED",
+                                                            "conclusion": "SUCCESS",
+                                                            "detailsUrl": "https://github.com/Tam-ma/flows/actions/runs/1",
+                                                            "checkSuite": { "app": { "databaseId": 15368 } }
+                                                        }]
+                                                    }
+                                                }
+                                            }
+                                        }]
+                                    }
+                                }
+                            }
+                        }
+                    })
+                    .to_string()
+                } else {
+                    "{}".to_owned()
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    resp_body.len(),
+                    resp_body
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+
+        let git_path = Finder::system()
+            .find(&[Need::Git], &|_, _| Some("git version 2.40.0".into()))
+            .unwrap()
+            .get(Need::Git)
+            .clone();
+        let mut finder = Finder::default();
+        finder.given.insert(Need::Git, git_path);
+
+        let api_base = format!("http://{addr}");
+        let calls = Arc::new(AtomicUsize::new(0));
+        let signed_in = Arc::new(AtomicBool::new(true));
+        let calls_auth = calls.clone();
+        let signed_in_auth = signed_in.clone();
+        let records_lock_dir = records_dir.clone();
+
+        let merges = Arc::new(Merges::default());
+        merges.keep_in(records_dir.clone());
+        merges.add(&merge).unwrap();
+        merges.follow(Follow {
+            target: Target::at(&root.to_string_lossy()),
+            finder,
+            network: Duration::from_secs(10),
+            every: Duration::from_millis(20),
+            auth: Some(Arc::new(move |own_copy| {
+                assert!(own_copy);
+                let n = calls_auth.fetch_add(1, Ordering::SeqCst);
+                if !signed_in_auth.load(Ordering::SeqCst) {
+                    return Err("sign in to GitHub before publishing".into());
+                }
+                if n == 1 {
+                    // Pre-keep check inside `merge()`: hold the records lock so `keep(true)` blocks,
+                    // flip to signed-out while `keep(true)` waits, then release the lock.
+                    let lock = left::lock(&records_lock_dir).unwrap();
+                    let signed_in_bg = signed_in_auth.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_millis(40));
+                        signed_in_bg.store(false, Ordering::SeqCst);
+                        drop(lock);
+                    });
+                }
+                Ok(PublishAuth::AppToken {
+                    login: "device-user".into(),
+                    token: Arc::new(|| Ok(Token::new("sample-device-token".into()).unwrap())),
+                    api_base: api_base.clone(),
+                })
+            })),
+        });
+
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let final_merge = loop {
+            let all = merges.all();
+            if let Some(m) = all.first() {
+                if matches!(m.stage, Stage::Merged { .. } | Stage::Stopped { .. }) {
+                    break m.clone();
+                }
+            }
+            assert!(Instant::now() < deadline, "timed out: {:?}", merges.all());
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        merges.close();
+        merges.end(Duration::from_secs(5));
+        stop_server.store(true, Ordering::Relaxed);
+        server.join().unwrap();
+
+        match &final_merge.stage {
+            Stage::Stopped { why, again } => {
+                assert!(*again);
+                assert!(why.to_lowercase().contains("sign in"), "{why}");
+            }
+            other => panic!("expected Stopped after sign-out during keep(true), got {other:?}"),
+        }
+        assert!(
+            !merge_put_called.load(Ordering::SeqCst),
+            "PR must NOT be merged when sign-out happens during keep(true)"
         );
         let _ = fs::remove_dir_all(&root);
     }
