@@ -1,6 +1,7 @@
 import {
   type ActionCatalog,
   type ContractFile,
+  locate,
   maxSatisfying,
   type NodeKind,
   type SourceId,
@@ -55,6 +56,10 @@ import {
 } from "./host.ts";
 import { isShortcut } from "./keys.ts";
 import { useMode } from "./mode.ts";
+import type { ReviewFinding } from "./publish/host.ts";
+import { PublishDialog, publishLabel } from "./publish/PublishDialog.tsx";
+import { notesOf, placeIn, sentences } from "./publish/review.ts";
+import { PublishSession, useFound, useLeft, useMerges, usePublishJob } from "./publish/session.ts";
 import { RunMarksContext, SimulatedBadge } from "./run/marks.tsx";
 import { RunGoing } from "./run/RunGoing.tsx";
 import { RunPanel, runsAs } from "./run/RunPanel.tsx";
@@ -367,9 +372,8 @@ export function App(props: {
     running,
   );
   // Whether there is a runner depends on the checkout, and it may have been built meanwhile.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: another checkout may have another
   useEffect(() => {
-    if (running) void runs.look(sourceId);
+    if (running) void runs.look(sourceId, product);
   }, [running, runs, sourceId, product]);
   /** Bumped when the checkout changes: answers asked for before then are dropped. */
   const epoch = useRef(0);
@@ -397,9 +401,16 @@ export function App(props: {
 
   const error = useCallback((text: string) => setNote({ kind: "error", text }), []);
 
+  const [publisher] = useState(() => new PublishSession(host.publisher));
+  const publishJob = usePublishJob(publisher);
+  const unfinished = useLeft(publisher).length > 0;
+  const merges = useMerges(publisher);
+  const found = useFound(publisher);
+  useEffect(() => void publisher.lookForLeft(), [publisher]);
+  const [publishing, setPublishing] = useState(false);
   /** A dialog of the Versions view. */
   const [dialog, setDialog] = useState<ReactNode>(null);
-  const asking = question !== null || dupOpen || dialog !== null;
+  const asking = question !== null || dupOpen || dialog !== null || publishing;
   useFocusBack(asking, "main");
   useFocusBack(browsing, "main");
   useFocusInView();
@@ -946,6 +957,34 @@ export function App(props: {
       const checked = await checkVersion(s, to);
       if (at !== epoch.current || checked === "refused") return;
       if (checked === "raised" || checked === "settled") return saveNow(s, times);
+      // What is replaced is what this editor saved or opened last: nobody else's. It is read again
+      // now, and the host writes over nothing but that very text.
+      let seen = checked.seen;
+      let base: string | undefined;
+      if (!(moved || state.isNew)) {
+        let read: string;
+        try {
+          read = await host.readFlow(s.source, s.flowId, s.version, s.file);
+        } catch (e) {
+          if (at !== epoch.current) return;
+          error(
+            `Not saved: ${to.id} ${to.version} could not be read again, so it is not known whether another program changed it. Your changes are still here: try again (${failure(e)})`,
+          );
+          return;
+        }
+        if (at !== epoch.current) return;
+        base = read;
+        if (!s.store.hasSaved(read)) {
+          error(
+            `Not saved: ${to.id} ${to.version} was saved by another program since it was opened here. Your changes are still here: export them, and open the flow again to see the other ones`,
+          );
+          return;
+        }
+        seen = seen && {
+          ...seen,
+          files: seen.files.map((f) => (f.file === s.file ? { ...f, text: read } : f)),
+        };
+      }
       const again = async () => {
         if (times > 0) return saveNow(s, times - 1);
         error(`Not saved: the folder of ${to.id} keeps changing. Try again when it is still`);
@@ -962,7 +1001,8 @@ export function App(props: {
             point.bytes,
             mode,
             s.folder,
-            checked.seen,
+            seen,
+            base,
           );
         } finally {
           delete s.writing;
@@ -1076,6 +1116,15 @@ export function App(props: {
     savesOf.current.set(key, s.saving);
     return s.saving;
   }, [open, saveNow]);
+
+  /**
+   * Writes the open flow's changelog from the publish dialog: one edit of the field, as the
+   * Inspector's. It is saved with the rest of the flow, by Save or when the check starts.
+   */
+  const writeNote = useCallback(
+    (text: string) => void open?.store.setField(["changelog"], text, "flow:changelog"),
+    [open],
+  );
 
   /** Tells, later on, what is no longer as it is now: the checkout, or what is shown of it. */
   const sinceNow = useCallback(() => {
@@ -1529,6 +1578,114 @@ export function App(props: {
   const texts = useSame(changed.map((s) => s.store.getState()));
   // biome-ignore lint/correctness/useExhaustiveDependencies: a draft is made of its store's state
   const drafts = useMemo(() => changed.map(draftOf), [changed, texts]);
+  const { title } = source.head(now?.doc ?? null);
+  // The open flow's changelog, where its format has one.
+  const flowDoc = now?.doc == null ? null : (store?.editor?.flow?.(now.doc) ?? now.doc);
+  const takesNote = !!now?.doc && (adapter?.versions?.takesNote?.(now.doc) ?? true);
+  const noteOf = (flow: unknown) => {
+    const note =
+      flow && typeof flow === "object" ? (flow as Record<string, unknown>).changelog : "";
+    return typeof note === "string" ? note : "";
+  };
+  const changelog =
+    open && takesNote && flowDoc && typeof flowDoc === "object"
+      ? {
+          value: noteOf(flowDoc),
+          part: partsOf(open)[open.part]?.id ?? null,
+          set: writeNote,
+        }
+      : null;
+  /** The open flow, saved as Save does before it is checked. */
+  const own = open
+    ? {
+        unsaved: !!now?.dirty,
+        save: async () => {
+          await save();
+          // The save may have made another version of it, or put it in another file.
+          if (sessions.current.get(open.path) !== open || open.store.getState().dirty) return null;
+          return { id: open.flowId, version: open.version, file: open.file };
+        },
+        isSaved: (text: string) => !open.store.getState().dirty && open.store.hasSaved(text),
+      }
+    : null;
+  // Only a file of the flows checkout goes to the flows repository.
+  const toPublish =
+    open && entry?.folder && !isNew && contract && listing && state
+      ? {
+          from: {
+            source,
+            contract,
+            listing,
+            reader,
+            drafts,
+            onSaved: () => setListTick((n) => n + 1),
+            unsaved: (path: string) => sessions.current.get(path)?.store.getState().dirty ?? false,
+          },
+          open: {
+            folder: entry.folder,
+            id: open.flowId,
+            version: open.version,
+            ...(title ? { title } : {}),
+            file: entry.versions.find((v) => v.version === open.version)?.file ?? "",
+            published: state.published === true,
+          },
+          ...(changelog ? { changelog } : {}),
+          ...(own ? { own } : {}),
+        }
+      : null;
+  // What a review found is shown beside the steps it is about.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another flow that is open is another store
+  useEffect(() => {
+    if (!contract) return;
+    for (const s of sessions.current.values()) {
+      const own = s.source === sourceId ? found.get(s.file) : undefined;
+      if (s.source === sourceId) s.store.setReview(own ? notesOf(source, contract, own) : []);
+    }
+  }, [found, contract, source, sourceId, open?.path]);
+  /** Opens the flow a finding is in, at its step. */
+  /**
+   * The open flow of a file that a publish sends, whichever source shows it: by the checkout it was
+   * started from, and the file's place in it.
+   */
+  const publishedFrom = (from: { checkout: string } | null, file: string) =>
+    [...sessions.current.values()].find(
+      (s) => s.file === file && (from === null || s.checkout === from.checkout),
+    );
+  /** A thing to fix that is shown once its source is. */
+  const pendingFinding = useRef<ReviewFinding | null>(null);
+  const showFinding = async (f: ReviewFinding) => {
+    // The flow is shown in the source the publish was started from.
+    const from = publishJob?.from ?? null;
+    const own = publishedFrom(from, f.file)?.source ?? from?.source ?? sourceId;
+    if (own !== sourceId && SOURCES.some((d) => d.id === own)) {
+      pendingFinding.current = f;
+      showSource(own as SourceId);
+      return;
+    }
+    const at = entries.flatMap((e) =>
+      e.versions.filter((v) => v.file === f.file).map((v) => ({ id: e.id, file: v })),
+    )[0];
+    if (!at || !contract) return;
+    await openVersion(at.id, at.file);
+    const s = sessions.current.get(at.file.path);
+    if (!s) return;
+    const { text } = s.store.getState();
+    const place = placeIn(source, contract, text, f.pointer);
+    showPart(s, place.part);
+    if (tab === "versions") setTab("graph");
+    const pointer = f.pointer ?? "";
+    const { line, column } = locate(text, pointer);
+    const issue = { code: "review", severity: "error", message: sentences(f), pointer } as const;
+    s.store.revealIssue({ ...issue, line, column });
+  };
+  // Once the source of a thing to fix is shown, with its flows and contract.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: shown when the list of the source is
+  useEffect(() => {
+    const f = pendingFinding.current;
+    if (!f || !listing || !contract) return;
+    pendingFinding.current = null;
+    void showFinding(f);
+  }, [listing, contract]);
   const openId = open?.flowId;
   const openAt = open?.path;
   const raise = useMemo(() => {
@@ -1618,6 +1775,15 @@ export function App(props: {
             openSeq.current++;
             setDupOpen(true);
           }}
+          {...(toPublish || publishJob || unfinished || merges.length
+            ? { onPublish: () => setPublishing(true) }
+            : {})}
+          publishLabel={publishLabel(
+            publishJob,
+            toPublish?.open.published ?? false,
+            unfinished,
+            merges,
+          )}
           canImport={!!checkout && !switching}
           engines={engines}
           engine={engine}
@@ -1881,6 +2047,17 @@ export function App(props: {
             if (!why) setDupOpen(false);
             return why;
           }}
+        />
+      ) : null}
+      {publishing ? (
+        <PublishDialog
+          host={host}
+          session={publisher}
+          target={toPublish}
+          merges={merges}
+          textOf={(file) => publishedFrom(publishJob?.from ?? null, file)?.store.getState().text}
+          onShow={(f) => void showFinding(f)}
+          onClose={() => setPublishing(false)}
         />
       ) : null}
       {dialog}

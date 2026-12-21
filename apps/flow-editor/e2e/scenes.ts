@@ -2,12 +2,18 @@ import { expect, type Page } from "@playwright/test";
 import { ACTION_SCENES } from "./actions.ts";
 import { openBuild } from "./brain.ts";
 import {
+  asPaused,
+  asSandbox,
   changedReview,
   crowded,
   keptRoute,
+  liteNeeds,
+  liteNotAvailable,
+  liteRun,
   long,
   nobodyKnows,
   openFlow,
+  openLite,
   openRunPanel,
   recordRun,
   seed,
@@ -15,6 +21,21 @@ import {
   tidies,
   tidy,
 } from "./flows.ts";
+import {
+  act,
+  brainPublished,
+  deployFailed,
+  deploying,
+  desktopPublished,
+  findings,
+  live,
+  liveUnknown,
+  nobody,
+  openDraftPack,
+  openTidyWithEngine,
+  refused,
+  unreviewed,
+} from "./publishing.ts";
 import { onlyThere, openSheet, openTidy, versionsPage } from "./versions.ts";
 
 /**
@@ -57,6 +78,16 @@ async function review(page: Page, tab: "graph" | "split" | "json" = "graph") {
 async function listing(page: Page) {
   await page.goto("/");
   await openFlow(page, "sample.repos.list");
+}
+
+/**
+ * Clicks a file command (Import…, Export…, Duplicate…): in a window of 1560 px or less it is in the
+ * File menu, which is opened first, as a person would.
+ */
+async function fileCommand(page: Page, name: string) {
+  const menu = page.getByRole("button", { name: "File", exact: true });
+  if (await menu.isVisible()) await menu.click();
+  await page.getByRole("button", { name, exact: true }).click();
 }
 
 const title = (page: Page, text: string) => page.getByLabel("Title").fill(text);
@@ -160,6 +191,51 @@ async function compareTidy(page: Page) {
   await page.getByRole("button", { name: "What changed in 2.0.0" }).click();
   await expect(page.getByTestId("verdict")).toContainText("major");
 }
+
+/** The publish dialog of the made-up pack's draft, with the publisher changed as asked. */
+async function publishing(page: Page, change: object = {}) {
+  await openDraftPack(page);
+  await act(page, change);
+  await page.getByTestId("publish-open").click();
+  await expect(page.getByTestId("publish")).toBeVisible();
+}
+
+const publishState = (page: Page, state: string) =>
+  expect(page.getByTestId("publish")).toHaveAttribute("data-state", state);
+
+/** Checked and reviewed, and asked yes or no. */
+async function asked(page: Page, change: object = {}) {
+  await publishing(page, change);
+  await page.getByTestId("publish-check").click();
+  await publishState(page, "confirm");
+}
+
+/** Said yes to, and on its way: each merge stage in turn, the last one stays. */
+async function sent(page: Page, stages: object[], github?: object) {
+  await asked(page, { stages });
+  await page.getByTestId("publish-yes").click();
+  await publishState(page, "opened");
+  if (!github) return;
+  // What GitHub says once it is merged: asked again, as the button does.
+  await act(page, github);
+  const again = page.getByRole("button", { name: "Look again" });
+  await expect(again).toBeEnabled();
+  await again.click();
+}
+
+/** One step of the publish, held there. */
+async function atStep(page: Page, step: string, said: string) {
+  await publishing(page, { pauseMs: 600_000, before: [{ state: "working", step, said }] });
+  await page.getByTestId("publish-check").click();
+  await expect(page.getByTestId("working")).toBeVisible();
+}
+
+const WAITING = { stage: "waiting", why: null, blocked: false, checks: [] };
+const MERGED = { stage: "merged", merged: "c".repeat(40) };
+
+/** What becomes of a version once it is published: in use, or not read by its product yet. */
+const reach = (page: Page, is: string) =>
+  expect(page.getByTestId("reach")).toHaveAttribute("data-is", is);
 
 export const SCENES: Scene[] = [
   {
@@ -314,7 +390,7 @@ export const SCENES: Scene[] = [
     says: "The dialog for a copy of a flow.",
     go: async (page) => {
       await listing(page);
-      await page.getByRole("button", { name: "Duplicate…" }).click();
+      await fileCommand(page, "Duplicate…");
       await dialog(page);
     },
     still: true,
@@ -563,7 +639,7 @@ export const SCENES: Scene[] = [
     says: "The dialog for a copy says that its id is used already.",
     go: async (page) => {
       await listing(page);
-      await page.getByRole("button", { name: "Duplicate…" }).click();
+      await fileCommand(page, "Duplicate…");
       await page.getByLabel("New flow id").fill("sample.review");
       await page.getByRole("button", { name: "Duplicate", exact: true }).click();
       await expect(page.getByRole("alert")).toBeVisible();
@@ -575,7 +651,7 @@ export const SCENES: Scene[] = [
     says: "The dialog for a copy where it can go in one of two folders.",
     go: async (page) => {
       await openTidy(page);
-      await page.getByRole("button", { name: "Duplicate…" }).click();
+      await fileCommand(page, "Duplicate…");
       await dialog(page);
     },
     still: true,
@@ -592,7 +668,7 @@ export const SCENES: Scene[] = [
           text: JSON.stringify({ id: "sample.new", version: "1.0.0", stages: [] }),
         };
       });
-      await page.getByRole("button", { name: "Import…" }).click();
+      await fileCommand(page, "Import…");
       await dialog(page, "Where does sample.new go?");
     },
     still: true,
@@ -602,7 +678,7 @@ export const SCENES: Scene[] = [
     says: "After the system's own file window: a flow is exported.",
     go: async (page) => {
       await listing(page);
-      await page.getByRole("button", { name: "Export…" }).click();
+      await fileCommand(page, "Export…");
       await expect(page.getByTestId("note")).toContainText("Exported to");
     },
   },
@@ -1082,8 +1158,330 @@ export const SCENES: Scene[] = [
       await versionsPage(page, "releases");
     },
   },
+  {
+    name: "publish-draft",
+    says: "Publish: what changed in plain words, and the coding agent that reviews it.",
+    go: async (page) => {
+      await publishing(page);
+      await expect(page.getByTestId("publish-check")).toBeEnabled();
+    },
+  },
+  {
+    name: "publish-on-hold",
+    says: "Publish: the folder is on hold, and why.",
+    go: async (page) => {
+      const why = "Publishing Lite flows is on hold for now: this is a made-up reason.";
+      await publishing(page, { holds: [{ folder: "lite", why }] });
+      await expect(page.getByTestId("held")).toBeVisible();
+    },
+  },
+  {
+    name: "publish-callers",
+    says: "Publish: the callers a new major version leaves behind, and a new version of one made to go along.",
+    go: async (page) => {
+      await openTidyWithEngine(page);
+      await page.getByTestId("publish-open").click();
+      await page.getByTestId("publish-caller-sample.digest").getByRole("button").click();
+      await expect(page.getByTestId("publish-also-sample.digest")).toBeChecked();
+      await page.getByTestId("publish-behind").scrollIntoViewIfNeeded();
+    },
+  },
+  {
+    name: "publish-unfinished",
+    says: "Publish: sent to GitHub and left without a pull request, in one sentence; finish publishing, or take it back.",
+    go: async (page) => {
+      await asked(page, { leaves: true });
+      await page.getByTestId("publish-yes").click();
+      await expect(page.getByTestId("unfinished")).toBeVisible();
+    },
+  },
+  {
+    name: "publish-finish-stale",
+    says: "Publish: left without a pull request, and something was found in it after it was approved; take it back and publish it again with a new review.",
+    go: async (page) => {
+      await asked(page, { leaves: true });
+      await page.getByTestId("publish-yes").click();
+      await expect(page.getByTestId("unfinished")).toBeVisible();
+      await act(page, { stale: true });
+      await page
+        .getByTestId("unfinished")
+        .getByRole("button", { name: "Finish publishing" })
+        .click();
+      await publishState(page, "confirm");
+      await page.getByTestId("publish-yes").click();
+      await expect(page.getByTestId("unfinished-stale")).toBeVisible();
+    },
+  },
+  {
+    name: "publish-review-again",
+    says: "Publish: what earlier reviews found could not be read on this computer; the one button reviews it again.",
+    go: async (page) => {
+      await asked(page, {
+        found: {
+          ...findings.found,
+          findings: [],
+          history: "What earlier reviews found was damaged on this computer, so it needs a review",
+        },
+      });
+      await expect(page.getByTestId("review-lost")).toBeVisible();
+    },
+  },
+  {
+    name: "publish-merge-damaged",
+    says: "Publish: the record of a publish on this computer is damaged; forgetting it closes its pull request, which it links to.",
+    go: async (page) => {
+      await sent(page, [WAITING]);
+      // The record is found damaged: all it still says is its pull request.
+      const why =
+        "what was noted of it on this computer is damaged, or from another version of the app";
+      await act(page, {
+        merge: {
+          ...{ pull: 7, url: "https://example.invalid/pull/7", account: "", branch: "" },
+          ...{ commit: "", files: [], updates: 0 },
+        },
+        stages: [{ stage: "stopped", why, again: false }],
+      });
+      await expect(
+        page.getByRole("button", { name: "Forget and close the pull request" }),
+      ).toBeVisible();
+    },
+  },
+  {
+    name: "publish-no-agent",
+    says: "Publish: no coding agent is ready to review, and why each one is not.",
+    go: async (page) => {
+      await publishing(page, nobody);
+      await expect(page.getByTestId("no-agent")).toBeVisible();
+    },
+  },
+  {
+    name: "publish-checking",
+    says: "Publish: the flows repository's checks at work.",
+    go: (page) => atStep(page, "check", "+ tools/check.py --json"),
+  },
+  {
+    name: "publish-reviewing",
+    says: "Publish: the coding agent reads what changed.",
+    go: (page) => atStep(page, "review", "+ claude --print"),
+  },
+  {
+    name: "publish-refused",
+    says: "Publish: the checks found a problem, shown under its file.",
+    go: async (page) => {
+      await publishing(page, refused);
+      await page.getByTestId("publish-check").click();
+      await expect(page.getByTestId("publish-failed")).toBeVisible();
+    },
+  },
+  {
+    name: "publish-clean",
+    says: "Publish: the review found nothing to fix; one yes sends it, and it is published by itself.",
+    go: (page) => asked(page),
+  },
+  {
+    name: "publish-findings",
+    says: "Publish: what the review found, at its step; the one button leads to it.",
+    go: async (page) => {
+      await asked(page, findings);
+      await expect(page.getByTestId("publish-fix")).toBeVisible();
+    },
+  },
+  {
+    name: "publish-anyway",
+    says: "Publish: out as it is, with a reason for what must be fixed.",
+    go: async (page) => {
+      await asked(page, findings);
+      await page.getByTestId("publish-anyway").click();
+      await page.getByTestId("finding-reason").fill("The owner asked for it as it is.");
+    },
+  },
+  {
+    name: "publish-unreviewed",
+    says: "Publish: nobody could review it; the agent's own words are under Details.",
+    go: async (page) => {
+      await asked(page, unreviewed);
+      await page.getByText("Details").click();
+      await expect(page.getByTestId("review-details")).toBeVisible();
+    },
+  },
+  {
+    name: "publish-waiting",
+    says: "Publish: on GitHub, waiting for the checks there; it goes on by itself.",
+    go: async (page) => {
+      await sent(page, [WAITING]);
+      await expect(page.getByTestId("merging")).toBeVisible();
+    },
+  },
+  {
+    name: "publish-held",
+    says: "Publish: GitHub holds it for somebody there; the one button opens it.",
+    go: async (page) => {
+      const why = "a review is required on GitHub";
+      await sent(page, [{ ...WAITING, blocked: true, why }]);
+      await expect(page.getByTestId("merge-held")).toBeVisible();
+    },
+  },
+  {
+    name: "publish-stopped",
+    says: "Publish: stopped, with why, and the one button that goes on.",
+    go: async (page) => {
+      await sent(page, [{ stage: "stopped", why: "you stopped it", again: true }]);
+      await expect(page.getByTestId("stopped")).toBeVisible();
+    },
+  },
+  {
+    name: "publish-deploying",
+    says: "Published, and being deployed now.",
+    go: async (page) => {
+      await sent(page, [MERGED], deploying);
+      await reach(page, "going");
+    },
+  },
+  {
+    name: "publish-deploy-failed",
+    says: "Published, and its deploy failed: why, and the one button to the run.",
+    go: async (page) => {
+      await sent(page, [MERGED], deployFailed);
+      await reach(page, "failed");
+    },
+  },
+  {
+    name: "publish-live",
+    says: "Published, and live: Lite reads it, and the deploy that waits for the gateway ended well.",
+    go: async (page) => {
+      await sent(page, [MERGED], live);
+      await reach(page, "live");
+    },
+  },
+  {
+    name: "publish-not-used",
+    says: "Published, and the Desktop app doesn't use it yet: neither an error nor a wait.",
+    go: async (page) => {
+      await page.goto("/?seed=versions");
+      await act(page, desktopPublished);
+      await page.getByTestId("flow-sample.digest").click();
+      await expect(page.getByTestId("flow-id")).toHaveText("sample.digest");
+      await page.getByTestId("publish-open").click();
+      await reach(page, "published");
+    },
+  },
+  {
+    name: "publish-not-used-brain",
+    says: "Published, and Brain's servers don't use it yet: it has no deploy of its own either.",
+    go: async (page) => {
+      await page.goto("/");
+      await act(page, brainPublished);
+      await page.getByTestId("source-brain").click();
+      await page.getByTestId("flow-sample-build").click();
+      await page.getByTestId("version-select").selectOption("1.0.0");
+      await expect(page.getByTestId("flow-version")).toHaveText("v1.0.0");
+      await page.getByTestId("publish-open").click();
+      await reach(page, "published");
+    },
+  },
+  {
+    name: "publish-use-unknown",
+    says: "Published, and nobody can tell yet whether the product uses it.",
+    go: async (page) => {
+      await sent(page, [MERGED], liveUnknown);
+      await reach(page, "published-unknown");
+    },
+  },
   ...ACTION_SCENES,
+  ...LITE_SCENES(),
 ];
+
+/** Lite's runs, each played from what its real runner wrote for the made-up pack. */
+function LITE_SCENES(): Scene[] {
+  const status = (page: Page) => page.getByTestId("run-status");
+  const paused = async (page: Page) => {
+    await openLite(page, { run: "paused-aborted", code: 3 });
+    await asPaused(page);
+    await page.getByTestId("run").click();
+    await expect(status(page)).toHaveText("Paused");
+  };
+  const sandbox = async (page: Page) => {
+    await openLite(page, { run: "sandbox" });
+    await asSandbox(page);
+  };
+  return (
+    [
+      {
+        name: "lite-run-ready",
+        says: "The Run tab of a Lite playbook, with the runner that came with the editor.",
+        go: async (page) => {
+          await openLite(page, {});
+          await expect(page.getByTestId("run-program")).toHaveText("Came with the editor");
+        },
+      },
+      {
+        name: "lite-run-paused",
+        says: "A dry run paused at a breakpoint, on the playbook's graph.",
+        go: paused,
+      },
+      {
+        name: "lite-run-aborted",
+        says: "The same run, stepped, resumed and then aborted: each step says how it ended.",
+        go: async (page) => {
+          await paused(page);
+          await page.getByTestId("order-step").click();
+          await expect(page.getByTestId("ran-fly-1")).toBeVisible();
+          await page.getByTestId("order-resume").click();
+          await expect(page.getByTestId("ran-judge-1")).toBeVisible();
+          await page.getByTestId("order-abort").click();
+          await expect(status(page)).toHaveText("Aborted");
+        },
+      },
+      {
+        name: "lite-run-sandbox-ready",
+        says: "A sandbox run before it starts, with a result for a step and a person's answer.",
+        go: sandbox,
+      },
+      {
+        name: "lite-run-sandbox-finished",
+        says: "That sandbox run, finished: a step that failed, and one that needs attention.",
+        go: async (page) => {
+          await sandbox(page);
+          await page.getByTestId("run").click();
+          await expect(status(page)).toHaveText("Finished");
+        },
+      },
+      {
+        name: "lite-run-replay-differs",
+        says: "A replay compared with its recording, with the differences at their visits.",
+        go: async (page) => {
+          await openLite(page, { run: "replay-differs", code: 1 });
+          await setNext(page, {
+            recording: {
+              path: "/Users/owner/recordings/paper-plane.jsonl",
+              text: liteRun("sandbox"),
+            },
+          });
+          await page.getByTestId("mode-replay").click();
+          await page.getByTestId("pick-recording").click();
+          await page.getByTestId("run").click();
+          await expect(page.getByTestId("diff-summary")).toContainText("difference");
+        },
+      },
+      {
+        name: "lite-run-not-available",
+        says: "When the runner that came with the editor is not whole: a plain reason, with the path under Details, and to try again.",
+        go: async (page) => {
+          await openLite(page, { status: liteNotAvailable });
+          await expect(page.getByTestId("look-again")).toHaveText("Try again");
+        },
+      },
+      {
+        name: "lite-run-not-built",
+        says: "With a developer folder, a tamma-brain checkout: what to build there, and its Node.",
+        go: async (page) => {
+          await openLite(page, { status: liteNeeds });
+          await expect(page.getByTestId("runner-need")).toHaveCount(3);
+        },
+      },
+    ] satisfies Scene[]
+  ).map((s) => ({ ...s, folder: "lite-runner" }));
+}
 
 /** The lists that a system draws itself when they open, and a page cannot be seen with open. */
 export const NOT_PICTURED = [

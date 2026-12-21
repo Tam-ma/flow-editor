@@ -27,7 +27,7 @@ import {
   startRun,
   toRunnerFile,
 } from "@flow-editor/runner";
-import { failure } from "../host.ts";
+import { failure, HostError } from "../host.ts";
 
 /** A recorded run the owner picked, read. */
 export interface Recording extends Picked {
@@ -110,8 +110,10 @@ export interface Draft {
 
 export interface RunSessionState {
   form: RunForm;
-  /** Null until the host has said whether there is a runner. */
+  /** Null until the host has said whether there is a runner, of the source asked about last. */
   status: RunnerStatus | null;
+  /** What was asked about last: a source, and the product checkout its runner is in. */
+  about: { source: SourceId; product: string | undefined } | null;
   project: Picked | null;
   recording: Recording | null;
   /** How much of a recording has been read, from 0 to 1; null when none is being read. */
@@ -171,6 +173,7 @@ export class RunSession {
   private state: RunSessionState = {
     form: { mode: null, version: null, against: null },
     status: null,
+    about: null,
     project: null,
     recording: null,
     readingRecording: null,
@@ -205,9 +208,23 @@ export class RunSession {
     for (const l of [...this.listeners]) l();
   }
 
-  /** Asks whether the source has a runner here. */
-  async look(source: SourceId): Promise<void> {
+  /** The product checkout last asked about, for this source. */
+  private productOf(source: SourceId): string | undefined {
+    return this.state.about?.source === source ? this.state.about.product : undefined;
+  }
+
+  /** Whether the source has a runner, as far as it is known; null until the answer is in. */
+  statusOf(source: SourceId): RunnerStatus | null {
+    return this.state.about?.source === source ? this.state.status : null;
+  }
+
+  /** Asks whether the source has a runner here. What another one can do says nothing of it. */
+  async look(source: SourceId, product = this.productOf(source)): Promise<void> {
     const at = ++this.looks;
+    const { about } = this.state;
+    if (about?.source !== source || about.product !== product) {
+      this.set({ status: null, about: { source, product } });
+    }
     let status: RunnerStatus;
     try {
       status = await this.runner.runnerStatus(source);
@@ -248,6 +265,8 @@ export class RunSession {
     try {
       if (from === "checkout") await this.runner.forgetRunner(source);
       else if (!(await this.runner.pickRunner(source))) return;
+      // Another source may be shown by now, whose answer this is not.
+      if (this.state.about?.source !== source) return;
       this.set({ error: null });
       await this.look(source);
     } catch (e) {
@@ -526,6 +545,9 @@ export class RunSession {
       await this.runAll(a, opts);
     } catch (e) {
       if (!a.cancelled) this.fail(`The run did not start: ${failure(e)}`);
+      // Something it needs is gone since it was looked for: the panel lists what it lacks now.
+      const gone = e instanceof HostError && e.kind === "no-runner";
+      if (gone && this.state.about?.source === opts.source) void this.look(opts.source);
     } finally {
       this.active = null;
       clearTimeout(this.holding);
@@ -535,7 +557,9 @@ export class RunSession {
   }
 
   private async runAll(a: Active, opts: StartOptions): Promise<void> {
-    const { project, recording, status } = this.state;
+    const { project, about } = this.state;
+    const status = about?.product === opts.product ? this.statusOf(opts.source) : null;
+    const recording = recordingOf(this.state, opts.source);
     const takes = status?.state === "ready" ? status.supports.modes[opts.mode] : undefined;
     if (!takes) throw new Error("this source has no runner for that here");
     const given = takes.standIns ? this.state.standIns.get(opts.flowId) : undefined;
@@ -687,6 +711,10 @@ export class RunSession {
     }
   }
 }
+
+/** The recorded run picked, when it is one of the source's. */
+export const recordingOf = (s: RunSessionState, source: SourceId): Recording | null =>
+  s.recording?.state.source === source ? s.recording : null;
 
 const ORDERS: Record<Exclude<OrderName, "abort">, string> = {
   resume: "Resume",

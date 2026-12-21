@@ -11,9 +11,49 @@ import {
   type Started,
 } from "@flow-editor/runner";
 import { type SimulatedRun, simulateRun } from "@flow-editor/runner/simulated";
+import { HostError } from "../host.ts";
+import { mismatch, playRun, type Recorded } from "./playedRun.ts";
+
+const APP = "/Applications/Tamma Flow Editor.app/Contents";
+
+/** Lite's runner as the installed app finds it, for a test that plays what it wrote. */
+export const liteReady = (): RunnerStatus => ({
+  state: "ready",
+  simulated: false,
+  program: {
+    path: `${APP}/MacOS/tamma-brain-flows`,
+    from: "editor",
+    version: "engine 3",
+    uses: [
+      { name: "Worker", path: `${APP}/Resources/lite-runner/lite-worker` },
+      { name: "Node", path: `${APP}/Resources/lite-runner/node` },
+    ],
+  },
+  supports: {
+    modes: {
+      "dry-run": other,
+      sandbox: {
+        ...other,
+        standIns: {
+          everyVisit: false,
+          eachVisit: true,
+          normalVisit: false,
+          answers: true,
+          whole: false,
+        },
+      },
+      replay: other,
+    },
+    engine: true,
+    validate: false,
+  },
+});
 
 interface Going {
-  sim: SimulatedRun;
+  source: SourceId;
+  sim: Pick<SimulatedRun, "done" | "inputEnded">;
+  /** Gives it an order, and the line it comes as. */
+  take: (order: Order, line: string) => void;
   out: RunOutput[];
   wake: () => void;
   /** Its process has ended, with this code. */
@@ -60,6 +100,8 @@ export class MemoryRunner implements RunnerHost {
     /** The status once the owner has picked a program, or why it is none. */
     runner?: RunnerStatus | Error | null;
   } = {};
+  /** What there is of Lite's: its status, and a recorded run to play, never one made up here. */
+  lite: { status: RunnerStatus; play: Recorded | null } | null = null;
   /** The stand-in results saved, by file name. */
   readonly saved = new Map<string, string>();
   /** What was asked to run, and the lines sent to the runner, in order. */
@@ -87,10 +129,9 @@ export class MemoryRunner implements RunnerHost {
   constructor(readonly stepMs = 0) {}
 
   async runnerStatus(source: SourceId): Promise<RunnerStatus> {
-    if (source !== "desktop") {
-      return { state: "missing", why: `The editor cannot run ${source} flows yet.` };
-    }
-    return this.status;
+    if (source === "desktop") return this.status;
+    if (source === "lite" && this.lite) return this.lite.status;
+    return { state: "missing", why: `Only the app can run ${source} flows, not this page.` };
   }
 
   async pickProject(): Promise<Picked | null> {
@@ -153,15 +194,20 @@ export class MemoryRunner implements RunnerHost {
     const why = this.failNext;
     this.failNext = null;
     if (why) throw why;
-    const { status } = this;
-    if (status.state !== "ready") throw new Error(status.why);
+    const status = await this.runnerStatus(request.source);
+    if (status.state !== "ready") {
+      const needs = status.state === "missing" ? (status.needs ?? []) : [];
+      throw new HostError("no-runner", [status.why, ...needs.map((n) => n.what)].join(" "));
+    }
     if (this.runs.get(run) !== null) throw new Error("the run was stopped before it started");
     const recording = this.recordings.get(request.recording ?? "");
     let ended = () => {};
     const going: Going = {
       out: [...this.extra],
       wake: () => {},
+      source: request.source,
       sim: undefined as never,
+      take: undefined as never,
       alive: true,
       ended: new Promise((r) => {
         ended = r;
@@ -178,20 +224,32 @@ export class MemoryRunner implements RunnerHost {
       going.wake();
     };
     const { hangs, silent } = this;
-    going.sim = simulateRun({
-      mode: request.mode,
-      definition: request.definition,
-      ...(request.against === undefined ? {} : { against: request.against }),
-      ...(request.engine === undefined ? {} : { engine: request.engine }),
-      breakpoints: request.breakpoints,
-      step: request.step,
-      stepMs: this.stepMs,
-      ...(recording === undefined ? {} : { recording }),
-      ...(request.standIns === undefined ? {} : { results: request.standIns }),
-      emit: (text) => {
-        if (!silent) put({ kind: "line", text });
-      },
-    });
+    const emit = (text: string) => {
+      if (!silent) put({ kind: "line", text });
+    };
+    const played = request.source === "lite" ? (this.lite?.play ?? { text: "", code: 2 }) : null;
+    if (played) {
+      const other = mismatch(played, request);
+      if (other) throw new Error(`the recorded run is not the one asked for: ${other}`);
+      const run = playRun(played, emit);
+      going.sim = run;
+      going.take = (order) => run.order(order);
+    } else {
+      const run = simulateRun({
+        mode: request.mode,
+        definition: request.definition,
+        ...(request.against === undefined ? {} : { against: request.against }),
+        ...(request.engine === undefined ? {} : { engine: request.engine }),
+        breakpoints: request.breakpoints,
+        step: request.step,
+        stepMs: this.stepMs,
+        ...(recording === undefined ? {} : { recording }),
+        ...(request.standIns === undefined ? {} : { results: request.standIns }),
+        emit,
+      });
+      going.sim = run;
+      going.take = (_, line) => run.order(line);
+    }
     // It may not go wrong, and if it does, the run has ended all the same.
     const over = (code: number | null) => {
       if (!hangs) going.end(code);
@@ -237,14 +295,14 @@ export class MemoryRunner implements RunnerHost {
   }
 
   async sendOrder(run: number, order: Order): Promise<string> {
-    const line = controlLine("desktop", order);
     const why = this.failOrder;
     this.failOrder = null;
     const going = this.runs.get(run);
+    const line = controlLine(going?.source ?? "desktop", order);
     if (why) throw why;
     if (!going?.alive) throw new Error("the runner takes no more orders");
+    going.take(order, line);
     this.orders.push(line);
-    going.sim.order(line);
     // As the host does after a while with one that does not end.
     if (order.type === "abort" && this.hangs) going.end(null);
     return line;

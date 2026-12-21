@@ -1,0 +1,299 @@
+.dialog.publish {
+  width: min(720px, calc(100vw - 48px));
+  max-height: calc(100vh - 48px);
+  overflow: auto;
+}
+
+.dialog.publish:focus {
+  outline: none;
+}
+
+.dialog.publish h2 {
+  overflow-wrap: anywhere;
+}
+
+.publish-part,
+.publish-progress {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.dialog.publish label:not(.check) {
+  display: grid;
+  gap: 4px;
+}
+
+.dialog.publish textarea,
+.dialog.publish input:not([type="checkbox"]) {
+  width: 100%;
+  font: inherit;
+  font-weight: 400;
+  resize: vertical;
+}
+
+.dialog.publish ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+}
+
+.banner-note {
+  border-radius: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+}
+
+.banner-note.warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.publish-others {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 12px;
+  margin: 0;
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.publish-others legend {
+  font-weight: 600;
+  font-size: 12px;
+}
+
+.publish-other {
+  display: grid;
+  gap: 6px;
+}
+
+.publish-other .check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
+/* Where it is of four: what is done, what goes on, waits for the person or went wrong. */
+.publish-stages {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  font-size: 12px;
+}
+
+.publish-stages li::before {
+  display: inline-block;
+  width: 16px;
+  content: "○";
+  color: var(--muted);
+}
+
+.publish-stages li[data-is="later"] {
+  color: var(--muted);
+}
+
+.publish-stages li:is([data-is="now"], [data-is="asks"], [data-is="wrong"]) {
+  font-weight: 600;
+}
+
+.publish-stages li[data-is="now"]::before,
+.publish-stages li[data-is="asks"]::before {
+  content: "●";
+  color: var(--accent);
+}
+
+.publish-stages li[data-is="wrong"]::before {
+  content: "!";
+  color: var(--danger-text);
+}
+
+.publish-stages li[data-is="done"]::before {
+  content: "✓";
+  color: var(--ok-text);
+}
+
+.dialog.publish p {
+  margin: 0;
+}
+
+.publish-what,
+.publish-review,
+.finding {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.publish-review {
+  gap: 8px;
+}
+
+.publish-what h3 {
+  margin: 0;
+  font-size: 13px;
+}
+
+.publish-what .note {
+  font-weight: 500;
+}
+
+.publish-clean {
+  color: var(--ok-text);
+}
+
+.dialog.publish ul.findings {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.finding {
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--line-strong);
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+
+.finding.must {
+  border-left-color: var(--danger);
+}
+
+.finding-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+
+.finding-kind {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.finding.must .finding-kind {
+  color: var(--danger-text);
+}
+
+.publish-details > div {
+  margin-top: 8px;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.publish-file strong {
+  display: block;
+}
+
+.dialog.publish .said {
+  min-height: 1.4em;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.publish-plan {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 14px;
+  margin: 0;
+}
+
+.publish-plan dt {
+  color: var(--muted);
+}
+
+.publish-plan dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.publish-plan dd code {
+  display: block;
+}
+
+.dialog.publish pre {
+  margin: 0;
+  max-height: 220px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--mono);
+  font-size: 12px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px;
+}
+
+.publish-checks li[data-status="failed"] {
+  color: var(--danger);
+}
+
+.publish-where {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.publish-where th,
+.publish-where td {
+  text-align: left;
+  vertical-align: top;
+  padding: 8px;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.publish-where td[data-at="active"][data-used="yes"] strong {
+  color: var(--ok);
+}
+
+.publish-where td[data-at="failed"] strong {
+  color: var(--danger);
+}
+
+.publish-where td[data-at="deploying"] strong {
+  color: var(--accent);
+}
+
+.publish-where td[data-at="unknown"] strong {
+  color: var(--warn);
+}
+
+.publish-caller {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 0;
+  overflow-wrap: anywhere;
+}
+.publish-caller button {
+  flex: 0 1 auto;
+  white-space: normal;
+}
+
+/* What only some want to know, closed at first: it answers the pointer as a link does. */
+.publish summary {
+  cursor: pointer;
+  color: var(--muted);
+  width: fit-content;
+}
+
+.publish summary:hover {
+  color: var(--text);
+  text-decoration: underline;
+}

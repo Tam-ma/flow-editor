@@ -55,8 +55,12 @@ export class MemoryPublisher implements PublishHost {
   moves = false;
   /** Asks again after the first yes, as when this account is signed in by then. */
   switches: string | null = null;
+  /** Who is signed in to GitHub: made up. Empty when that is not known. */
+  account = "sample-publisher";
   /** Leaves its branch behind instead of a pull request. */
   leaves = false;
+  /** Something was found in what was left since the yes to it: finishing it fails. */
+  stale = false;
   left: PublishPlan[] = [];
   others: OtherPull[] = [];
   /** What the next question says of the review. */
@@ -102,7 +106,7 @@ export class MemoryPublisher implements PublishHost {
     const folder = first?.file.split("/")[0] ?? "";
     return {
       ask: 0,
-      account: "someone",
+      account: this.account,
       was: null,
       repository: "Tam-ma/flows",
       author: "Some One <some.one@example.invalid>",
@@ -122,7 +126,10 @@ export class MemoryPublisher implements PublishHost {
         status: "passed",
       })),
       review: this.reviewed(request),
-      before: request.flows.map(() => null),
+      // A version with changes has one before it; the hash is made up.
+      before: request.flows.map((f) =>
+        f.changes?.length ? { path: f.file, sha256: "1".repeat(64) } : null,
+      ),
       others: this.others,
       moved,
       pushed: false,
@@ -189,15 +196,25 @@ export class MemoryPublisher implements PublishHost {
     return [this.merge];
   }
 
-  async tellMerge(pull: number, how: MergeOrder): Promise<void> {
+  /** What closing the pull request of a damaged record comes to: what GitHub said, or done. */
+  closes: { said: string | null } | { refused: string } = { said: null };
+
+  async tellMerge(pull: number, how: MergeOrder): Promise<string | null> {
     this.calls.push(`${how} ${pull}`);
     if (this.merge?.pull !== pull) throw new Error("that is not known");
+    if (how === "close") {
+      if (this.merge.commit) throw new Error("its record can be read: it is stopped, or merged");
+      if ("refused" in this.closes) throw new Error(this.closes.refused);
+      if (this.closes.said === null) this.merge = null;
+      return this.closes.said;
+    }
     if (how === "forget") this.merge = null;
     else if (how === "resume") {
       this.stages = [{ stage: "waiting", why: null, blocked: false, checks: [] }];
     } else if (this.merge.stage === "merging") {
       throw new Error("GitHub is merging it: it cannot be stopped any more");
     } else this.stages = [{ stage: "stopped", why: "You stopped it.", again: true }];
+    return null;
   }
 
   async confirm(_job: number, ask: number, answers: ReviewAnswers): Promise<void> {
@@ -217,6 +234,14 @@ export class MemoryPublisher implements PublishHost {
       const { account: was } = this.shown;
       this.next = [this.question({ ...this.shown, account: this.switches, was })];
       this.switches = null;
+      return;
+    }
+    if (this.shown.pushed && this.stale) {
+      const message =
+        "something was found in these files since it was said yes to, or what was found was damaged on this computer. Take it back, and publish it again, with a new review";
+      this.next = [
+        { state: "failed", step: "review", message, missing: [], report: null, log: [] },
+      ];
       return;
     }
     if (this.leaves) {
@@ -272,7 +297,7 @@ export class MemoryPublisher implements PublishHost {
     return { run, report: `${run?.id}/${run?.run_attempt}` === have ? null : report };
   }
 
-  async open(what: "pull" | "run", number: number): Promise<void> {
+  async open(what: "pull" | "run" | "pulls", number: number): Promise<void> {
     this.calls.push(`open ${what} ${number}`);
   }
 }

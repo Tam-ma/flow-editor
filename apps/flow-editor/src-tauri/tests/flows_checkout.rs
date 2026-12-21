@@ -696,8 +696,19 @@ fn a_published_version_cannot_be_written() {
         assert_eq!(e.kind, ErrorKind::Published, "{mode:?}: {e}");
     }
     assert_eq!(p.read("sample-pack", "1.0.0").unwrap(), "old");
-    p.write("sample-pack", "1.1.0", "newer", WriteMode::Replace, None)
-        .unwrap();
+    // Replaced only with the text it has, as the page read it.
+    let base = p.read("sample-pack", "1.1.0").unwrap();
+    let replace = WriteMode::Replace;
+    p.write_over(
+        "sample-pack",
+        "1.1.0",
+        "newer",
+        replace,
+        None,
+        None,
+        Some(&base),
+    )
+    .unwrap();
 
     // Still published when the working tree does not have it: the branch is behind.
     fs::remove_file(root.join("lite/sample-pack/1.0.0.json")).unwrap();
@@ -736,12 +747,16 @@ fn unknown(root: &Path, says: &str) {
     assert!(e.message.contains(says), "{e}");
     assert_eq!(p.read("sample-pack", "1.0.0").unwrap(), "old");
     // The owner was told, and says so.
-    p.write(
+    let base = p.read("sample-pack", "1.0.0").unwrap();
+    let unchecked = WriteMode::ReplaceUnchecked;
+    p.write_over(
         "sample-pack",
         "1.0.0",
         "x",
-        WriteMode::ReplaceUnchecked,
+        unchecked,
         None,
+        None,
+        Some(&base),
     )
     .unwrap();
     // A new file replaces nothing here.
@@ -1211,8 +1226,19 @@ fn runs_no_program_the_checkout_names() {
         p.read_published("sample-pack", "1.0.0", &at).unwrap(),
         "old\n"
     );
-    p.write("sample-pack", "1.1.0", "newer", WriteMode::Replace, None)
-        .unwrap();
+    // Replaced only with the text it has, as the page read it.
+    let base = p.read("sample-pack", "1.1.0").unwrap();
+    let replace = WriteMode::Replace;
+    p.write_over(
+        "sample-pack",
+        "1.1.0",
+        "newer",
+        replace,
+        None,
+        None,
+        Some(&base),
+    )
+    .unwrap();
     assert!(!marker.exists(), "a program of the checkout ran");
 }
 

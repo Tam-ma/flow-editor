@@ -8,6 +8,7 @@
 pub mod agent;
 pub mod block;
 mod check;
+pub mod commands;
 mod hub;
 mod job;
 mod left;
@@ -407,6 +408,7 @@ impl Publisher {
         left::tidy(&dir.join("publishes"));
         *self.notes.lock().unwrap() = Notes(Some(dir.join("publishes")));
         self.merges.keep_in(dir.join("merges"));
+        self.past.lock().unwrap().keep_in(dir.join("merges"));
     }
 
     /// The agents that can review, and why one cannot now.
@@ -440,6 +442,12 @@ impl Publisher {
     /// Forgets one that is merged or stopped: GitHub has it still.
     pub fn forget_merge(&self, pull: u64) -> Result<(), HostError> {
         self.merges.forget(pull)
+    }
+
+    /// Closes the pull request of a record that cannot be read, and forgets the record; or says
+    /// what became of one that was merged.
+    pub fn close_merge(&self, follow: &Follow, pull: u64) -> Result<Option<String>, HostError> {
+        self.merges.close_pull(follow, pull)
     }
 
     /// Starts to publish. Its number is what the rest is asked with.

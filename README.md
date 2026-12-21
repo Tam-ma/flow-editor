@@ -4,7 +4,7 @@ An owner-only desktop app (macOS and Windows) for editing and testing every Tamm
 
 | Source      | What it edits                                       | Lives in                         | Runs against                                                                 | Publishes to            |
 | ----------- | --------------------------------------------------- | -------------------------------- | ---------------------------------------------------------------------------- | ----------------------- |
-| **Desktop** | Tamma Desktop's local flows (shared and not shared) | `Tam-ma/tamma-desktop`           | Desktop's headless runner (#963): dry run, sandbox, replay                   | a PR in `tamma-desktop` |
+| **Desktop** | Tamma Desktop's local flows (shared and not shared) | `Tam-ma/tamma-desktop`           | Desktop's headless runner (#963): dry run, sandbox, replay                   | a PR in the flows repo  |
 | **Lite**    | Lite tier playbooks (pack JSON)                     | `Tam-ma/tamma-brain`             | tamma-brain's offline workerd test path (never Cloudflare)                   | a PR in the flows repo  |
 | **Brain**   | Full-mode Elsa workflows (Desktop pool)             | `Tam-ma/tamma` `apps/tamma-elsa` | Tamma's headless runner, in memory, no Docker (never live cells)             | a PR in the flows repo  |
 
@@ -63,11 +63,22 @@ when it asks first, what it takes, and which flows use it. See [Actions](docs/DE
 The app is light or dark: as the system, or as picked at the top right of the sidebar, which it
 remembers. See [Light and dark](docs/DESIGN.md#light-and-dark).
 
-The **Run** tab beside the inspector runs the open flow, unsaved edits included: a dry run against a
-project you pick, a sandbox run in a new empty folder, or a replay of a recorded run, with
-breakpoints and steps. It needs a runner: the one built in the source's checkout, or a program you
-choose. Desktop's is being built (tamma-desktop#963), and until then the tab says there is none. To work on the tab, `pnpm dev` has a
-**simulated** runner, and so does the app in a development build:
+The **Run** tab beside the inspector runs the open flow, unsaved edits included: a dry run, a sandbox
+run or a replay of a recorded run, with breakpoints and steps. It needs a runner: the one built in
+the source's checkout, or a program you choose.
+
+- **Lite** uses `tamma-brain-flows`, which comes with the editor on macOS and Windows with the Node
+  it runs on: the release and the Node pinned in `apps/flow-editor/lite-runner.json`. Nothing needs
+  installing. It runs on this computer only; the first run fetches the runner's wrangler through
+  npm, once. A build for development uses the one built in the `tamma-brain` checkout, with its Lite
+  Worker and the computer's Node 22.12 or newer, and the tab lists what is missing there and the
+  commands that build it. To pin another release: `node apps/flow-editor/scripts/lite-runner.ts pin
+  <commit>`; another Node: `… node <version>`.
+- **Desktop's** runs a dry run against a project you pick, and a sandbox run in a new empty folder.
+  It is being built (tamma-desktop#963), and until then the tab says there is none.
+
+To work on the tab, `pnpm dev` has a **simulated** runner for Desktop, and so does the app in a
+development build:
 
 ```sh
 FLOW_EDITOR_SIMULATED_RUNNER=1 pnpm app
@@ -103,6 +114,13 @@ The **Versions** tab has the history of the open flow, a comparison of any two v
 as text, going back to an old one as a new version, who calls the flow, and which product releases
 can run each version. `pnpm dev` with `?seed=versions` opens made-up flows that have a history.
 See [docs/DESIGN.md](docs/DESIGN.md#versions).
+
+**Publish** opens a pull request in the flows repository with the open version, and later shows where
+it is in use. It runs that repository's checks first, then shows all that it would send and asks.
+It needs git, the GitHub CLI (`gh`, signed in), Python 3.10 or newer and Node; also Rust for Lite
+and the .NET SDK for Brain. It asks GitHub for the products itself, so it needs no checkout of them.
+Brain flows are on hold for now. See
+[docs/DESIGN.md](docs/DESIGN.md#publish).
 
 Definitions are checked against the schemas and the action catalog of the product checkout, read by
 fixed name. A file the checkout does not have is replaced by the bundled copy, and

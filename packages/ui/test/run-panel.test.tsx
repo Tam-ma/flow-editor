@@ -453,7 +453,11 @@ describe("the Run panel", () => {
   });
 
   it("names the program that runs the flows, and takes another", async () => {
-    const program = { path: "/m/desktop/target/debug/tamma", picked: false, version: "tamma 1" };
+    const program = {
+      path: "/m/desktop/target/debug/tamma",
+      from: "checkout" as const,
+      version: "tamma 1",
+    };
     const host = await start((h) => {
       if (h.runner.status.state === "ready") h.runner.status = { ...h.runner.status, program };
     });
@@ -463,7 +467,7 @@ describe("the Run panel", () => {
     click("pick-runner");
     expect((await screen.findByTestId("run-error")).textContent).toContain("cannot run flows yet");
     if (host.runner.status.state !== "ready") throw new Error("it is");
-    const picked = { ...program, path: "/opt/tamma", picked: true };
+    const picked = { ...program, path: "/opt/tamma", from: "picked" as const };
     host.runner.next.runner = { ...host.runner.status, program: picked };
     click("pick-runner");
     await waitFor(() => expect(screen.getByTestId("run-program").textContent).toBe("/opt/tamma"));

@@ -1,6 +1,8 @@
 name: installers
 
-# Unsigned installers for macOS and Windows, kept as downloadable artifacts of the run.
+# Unsigned installers for macOS and Windows, kept as downloadable artifacts of the run. Each brings
+# Lite's runner of the release pinned in apps/flow-editor/lite-runner.json, and the Node pinned there
+# for it, each checked by its SHA-256: a Lite run needs nothing installed.
 on:
   workflow_dispatch:
   push:
@@ -28,11 +30,13 @@ jobs:
           - name: macos
             os: macos-latest
             targets: aarch64-apple-darwin,x86_64-apple-darwin
+            target: universal-apple-darwin
             args: --target universal-apple-darwin --bundles dmg
             files: apps/flow-editor/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
           - name: windows
             os: windows-latest
             targets: x86_64-pc-windows-msvc
+            target: x86_64-pc-windows-msvc
             args: --target x86_64-pc-windows-msvc --bundles nsis
             files: apps/flow-editor/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe
     runs-on: ${{ matrix.os }}
@@ -50,11 +54,14 @@ jobs:
         with:
           workspaces: apps/flow-editor/src-tauri
       - run: pnpm install --frozen-lockfile
+      - name: bring Lite's runner and its Node, as pinned
+        working-directory: apps/flow-editor
+        run: node scripts/lite-runner.ts fetch --target ${{ matrix.target }}
       - name: build the installer
         env:
           # Tauri leaves the DMG window plain on CI (no background, no places) unless told.
           TAURI_BUNDLER_DMG_IGNORE_CI: "true"
-        run: pnpm --filter @flow-editor/app tauri build ${{ matrix.args }} -- --locked
+        run: pnpm --filter @flow-editor/app tauri build ${{ matrix.args }} --config src-tauri/tauri.lite-runner.conf.json -- --locked
 
       # Real pictures of the installer's pages and of the DMG's window, for the README and for
       # review. A picture that cannot be taken never fails the build.
@@ -104,6 +111,30 @@ jobs:
           hdiutil detach "$RUNNER_TEMP/dmg"
           codesign --verify --deep --strict "$app"
           lipo "$app/Contents/MacOS/tamma-flow-editor" -verify_arch arm64 x86_64
+          # Lite's runner: every part the editor needs, as lite-bundle.json lists them, both
+          # processors, the pinned commit, and it speaks as Lite's.
+          bundle=apps/flow-editor/lite-bundle.json
+          for part in $(node -p "const b = require('./$bundle'); [...b.resources, ...b.unix].join(' ')"); do
+            test -f "$app/Contents/Resources/lite-runner/$part" || { echo "the runner has no $part"; exit 1; }
+          done
+          runner="$app/Contents/MacOS/$(node -p "require('./$bundle').program")"
+          lipo "$runner" -verify_arch arm64 x86_64
+          pinned=$(node -p "require('./apps/flow-editor/lite-runner.json').commit")
+          test "$(cat "$app/Contents/Resources/lite-runner/COMMIT")" = "$pinned"
+          # `run` alone is a mistake in its arguments: it says so as Lite's runner, with code 2.
+          code=0
+          said=$("$runner" run 2>/dev/null) || code=$?
+          test "$code" -eq 2 || { echo "the runner's usage exited with $code: $said"; exit 1; }
+          grep -q '"code":"RUNNER.USAGE"' <<<"$said"
+          grep -q '"schema":"tamma.flow-runner.v1"' <<<"$said"
+          # Its Node: both processors, the pinned version, and npx runs with it and no other.
+          node="$app/Contents/Resources/lite-runner/node"
+          lipo "$node/node" -verify_arch arm64 x86_64
+          mkdir "$RUNNER_TEMP/home"
+          bare=(env -i "PATH=$node:/usr/bin:/bin" "HOME=$RUNNER_TEMP/home")
+          version=$(node -p "'v' + require('./apps/flow-editor/lite-runner.json').node.version")
+          test "$("${bare[@]}" "$node/node" --version)" = "$version"
+          test "$("${bare[@]}" "$node/npx" -c 'node -p process.execPath')" = "$node/node"
           export FLOW_EDITOR_READY_FILE="$RUNNER_TEMP/ready"
           "$app/Contents/MacOS/tamma-flow-editor" &
           pid=$!
@@ -126,7 +157,32 @@ jobs:
           if ($setup.Count -ne 1) { throw "expected one installer, found $($setup.Count)" }
           $install = Start-Process $setup[0].FullName -ArgumentList '/S' -Wait -PassThru
           if ($install.ExitCode -ne 0) { throw "the installer exited with $($install.ExitCode)" }
-          $exe = Join-Path $env:LOCALAPPDATA 'Tamma Flow Editor\tamma-flow-editor.exe'
+          $dir = Join-Path $env:LOCALAPPDATA 'Tamma Flow Editor'
+          $exe = Join-Path $dir 'tamma-flow-editor.exe'
+          # Lite's runner: every part the editor needs, as lite-bundle.json lists them, the pinned
+          # commit, and it speaks as Lite's.
+          $bundle = Get-Content apps/flow-editor/lite-bundle.json -Raw | ConvertFrom-Json
+          foreach ($part in @($bundle.resources) + @($bundle.windows)) {
+            if (-not (Test-Path -PathType Leaf (Join-Path $dir "lite-runner/$part"))) { throw "the runner has no $part" }
+          }
+          $pinned = (Get-Content apps/flow-editor/lite-runner.json -Raw | ConvertFrom-Json).commit
+          $commit = (Get-Content (Join-Path $dir 'lite-runner\COMMIT') -Raw).Trim()
+          if ($commit -ne $pinned) { throw "the runner is of $commit, and $pinned is pinned" }
+          # `run` alone is a mistake in its arguments: it says so as Lite's runner, with code 2.
+          $said = (& (Join-Path $dir "$($bundle.program).exe") run 2>$null) -join "`n"
+          if ($LASTEXITCODE -ne 2) { throw "the runner's usage exited with $LASTEXITCODE`: $said" }
+          if (-not ($said -match '"code":"RUNNER.USAGE"')) { throw "the runner said: $said" }
+          if (-not ($said -match '"schema":"tamma.flow-runner.v1"')) { throw "the runner said: $said" }
+          # Its Node: the pinned version, and npx runs with it and no other.
+          $node = Join-Path $dir 'lite-runner\node'
+          $version = 'v' + (Get-Content apps/flow-editor/lite-runner.json -Raw | ConvertFrom-Json).node.version
+          $path = $env:PATH
+          $env:PATH = "$node;$env:SystemRoot\System32;$env:SystemRoot"
+          $got = & (Join-Path $node 'node.exe') --version
+          if ($got -ne $version) { throw "its Node is $got, and $version is pinned" }
+          $used = (& (Join-Path $node 'npx.cmd') -c 'node -p process.execPath' 2>$null | Select-Object -Last 1).Trim()
+          if ($used -ne (Join-Path $node 'node.exe')) { throw "npx ran $used" }
+          $env:PATH = $path
           $env:FLOW_EDITOR_READY_FILE = Join-Path $env:RUNNER_TEMP 'ready'
           $app = Start-Process $exe -PassThru
           for ($i = 0; $i -lt 60 -and -not (Test-Path $env:FLOW_EDITOR_READY_FILE); $i++) {
@@ -139,6 +195,10 @@ jobs:
           # waited for, as a person who closes it would, before the uninstall is checked.
           Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Wait-Process -Timeout 20 -ErrorAction SilentlyContinue
           Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+
+          # Each program's code was checked where it ran; the step would otherwise end with the code
+          # of the last one, the runner's 2 among them.
+          exit 0
 
       - name: uninstall it, and check nothing is left (Windows)
         if: runner.os == 'Windows'
