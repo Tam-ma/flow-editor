@@ -53,6 +53,13 @@ const more: Record<string, [change: (p: LitePack) => void, says: string]> = {
     },
     "Surprise field is not a field here",
   ],
+  "two fields the schema does not know, alike but for their units": [
+    (p) => {
+      st(p, "mark").bogus_ms = 1;
+      st(p, "mark").bogus_seconds = 1;
+    },
+    "Bogus ms is not a field here",
+  ],
   "a field the schema needs, missing": [
     (p) => {
       delete (st(p, "mark") as Record<string, unknown>).on_fail;
@@ -91,6 +98,25 @@ const said = (issues: readonly Issue[], doc: unknown) =>
   issues
     .map((i) => ({ message: i.message, shown: namesShown(i.message, doc, pinnedContract.schema) }))
     .filter((x) => x.shown.length);
+
+describe("two Lite problems that read alike", () => {
+  it("are both said, each with the file's name in its details", () => {
+    const doc = changed("1.1.1", (p) => {
+      st(p, "mark").bogus_ms = 1;
+      st(p, "mark").bogus_seconds = 1;
+    });
+    const unknown = validatePack(text(doc), { catalog }).filter((i) =>
+      /^Bogus .* is not a field here$/.test(i.message),
+    );
+    expect(unknown.map((i) => i.message).sort()).toEqual([
+      "Bogus ms is not a field here",
+      "Bogus seconds is not a field here",
+    ]);
+    expect(unknown.map((i) => i.detail ?? "").join(" ")).toMatch(
+      /bogus_ms[\s\S]*bogus_seconds|bogus_seconds[\s\S]*bogus_ms/,
+    );
+  });
+});
 
 describe("every Lite problem", () => {
   it("names no field the way the file does, in any agreement case", () => {

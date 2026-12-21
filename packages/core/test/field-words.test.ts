@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  amountText,
   boundText,
   checkBound,
   checkFloors,
+  checkSchema,
   END,
   fieldTitle,
   fieldValue,
@@ -197,5 +199,53 @@ describe("the shape of a limit problem", () => {
       "Wait time limit, 3 days, is longer than the run time limit, 2 hours",
     ])
       expect(wrong).not.toMatch(LIMIT_SENTENCE);
+  });
+});
+
+describe("a number in a problem", () => {
+  const worded = (message: string, pointer: string) =>
+    inFieldWords({ code: "schema", severity: "error", message, pointer }).message;
+
+  it("is exactly the bound the rules give, never read through a double", () => {
+    expect(worded("must be <= 18446744073709551615", "/stages/0/count")).toBe(
+      "must be at most 18,446,744,073,709,551,615",
+    );
+    expect(worded("must be >= -9223372036854775808", "/stages/0/count")).toBe(
+      "must be at least -9,223,372,036,854,775,808",
+    );
+    expect(worded("must be <= 18446744073709551615", "/limits/run_ttl_ms")).toBe(
+      "must be at most 18,446,744,073,709,551.615 seconds",
+    );
+  });
+
+  it("keeps its unit when it is a fraction", () => {
+    expect(amountText(1500.5, "ms")).toBe("1.5005 seconds");
+    expect(amountText(-1500.5, "ms")).toBe("-1.5005 seconds");
+    expect(amountText(2.5, "s")).toBe("2.5 seconds");
+    expect(fieldValue("step_ttl_ms", 1500.5)).toBe("1.5005 seconds");
+    expect(worded("must be >= 1000.5", "/limits/step_ttl_ms")).toBe(
+      "must be at least 1.0005 seconds",
+    );
+  });
+});
+
+describe("problems that read alike", () => {
+  it("stay apart when their rules are not the same", () => {
+    const found = checkSchema({ allOf: [false, { not: {} }] }, 1);
+    expect(found).toHaveLength(2);
+  });
+
+  it("stay apart when the fields are not the same, and keep the file's name in the details", () => {
+    const words = (f: string) =>
+      inFieldWords({
+        code: "schema",
+        severity: "error",
+        message: `unknown field "${f}"`,
+        pointer: "/stages/0",
+      });
+    const [ms, s] = [words("bogus_ms"), words("bogus_seconds")];
+    expect(ms.message).not.toBe(s.message);
+    expect(ms.detail).toContain("bogus_ms");
+    expect(s.detail).toContain("bogus_seconds");
   });
 });
