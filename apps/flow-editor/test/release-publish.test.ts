@@ -652,10 +652,45 @@ describe("publishRelease", () => {
     expect(state.log.some((e) => e.method === "PATCH")).toBe(false);
     expect(state.releases[0]?.draft).toBe(true);
   });
+
+  it("aborts without publishing if a previously verified asset digest disappears before final PATCH", async () => {
+    for (const disappeared of [null, ""] as const) {
+      const { assetsDir, notesFile } = makeReleaseDir("v0.2.0");
+      const { client, state } = makeMockGitHub({
+        tagSha: SHA,
+        latestResponse: () => jsonResponse(404, { message: "Not Found" }),
+        onRequest(method, url, st) {
+          if (method === "GET" && url.endsWith("/releases/latest")) {
+            const first = st.releases[0]!.assets[0]!;
+            st.releases[0]!.assets[0] = { ...first, digest: disappeared };
+          }
+        },
+      });
+
+      await expect(
+        publishRelease({
+          client,
+          tag: "v0.2.0",
+          expectedSha: SHA,
+          assetsDir,
+          notesFile,
+          pubkey: KEY.pub,
+        }),
+      ).rejects.toThrow(/digest/i);
+
+      expect(state.log.some((e) => e.method === "PATCH")).toBe(false);
+      expect(state.releases[0]?.draft).toBe(true);
+    }
+  });
 });
 
 describe("release.yml hardening", () => {
   const workflow = readFileSync(join(ROOT, ".github/workflows/release.yml"), "utf8");
+
+  it("brings only Node (no bundled Lite runner), matching #38 installers.yml", () => {
+    expect(workflow).toContain("bring the Node Lite's runner runs on, as pinned");
+    expect(workflow).not.toContain("bring Lite's runner and its Node");
+  });
 
   it("serializes publish jobs across all tags with a shared FIFO concurrency queue", () => {
     const publishSection = workflow.slice(workflow.indexOf("\n  publish:"));
