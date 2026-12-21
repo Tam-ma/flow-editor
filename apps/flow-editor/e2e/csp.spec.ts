@@ -114,9 +114,13 @@ test("checks flows against the schema and catalog of the folder", async ({ page 
   await expect(ownCopies(page)).resolves.toBe("");
 
   await switchTo("/memory/broken", { "flow-catalog.v1.json": '{ "actions": [' });
-  await expect(page.getByTestId("contract-error")).toContainText("flow-catalog.v1.json");
+  // Said once, in the problems, with Read again; the flow's own row of it is left out.
+  const said = page.getByTestId("issues").getByTestId("contract-error");
+  await expect(said).toContainText("Can't read flow-catalog.v1.json: line 1, column");
+  await expect(said.getByRole("button", { name: "Read again" })).toBeVisible();
+  await expect(page.locator(".banner.message")).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: /Problem: The rules could not be read/ }),
-  ).toBeVisible();
+  ).toHaveCount(0);
   expect(errors).toEqual([]);
 });

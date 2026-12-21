@@ -11,6 +11,20 @@ export const partOf = (parts: readonly FilePart[], issue: LocatedIssue): number 
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
+/** Whether any of an element is in view, inside every box around it that scrolls or clips. */
+function inView(el: Element): boolean {
+  const r = el.getBoundingClientRect();
+  let top = 0;
+  let bottom = window.innerHeight;
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    if (getComputedStyle(p).overflowY === "visible") continue;
+    const box = p.getBoundingClientRect();
+    top = Math.max(top, box.top);
+    bottom = Math.min(bottom, box.bottom);
+  }
+  return r.height > 0 && r.bottom > top && r.top < bottom;
+}
+
 /** What a tool calls a problem: the code, the source's rule and what it said itself. */
 function Details(props: { issue: LocatedIssue }) {
   const { code, rule, detail } = props.issue;
@@ -48,22 +62,23 @@ export function IssuesPanel(props: {
   const issues = covered.size ? props.issues.filter((i) => !covered.has(i.code)) : props.issues;
   const list = useRef<HTMLUListElement>(null);
   const { onSeen } = props;
-  // Before it is painted, so nothing above the work shows for a moment what the list says.
+  // Measured before it is painted, so nothing above the work shows for a moment what the list
+  // says; then watched as it scrolls.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the head of the list is watched anew when it changes
   useLayoutEffect(() => {
     if (!onSeen) return;
     const head = list.current?.firstElementChild;
     if (!head || typeof IntersectionObserver === "undefined") {
       onSeen("seen");
-      return () => onSeen(undefined);
+      return;
     }
+    onSeen(inView(head) ? "seen" : "away");
     const seen = new IntersectionObserver(([e]) => onSeen(e?.isIntersecting ? "seen" : "away"));
     seen.observe(head);
-    return () => {
-      seen.disconnect();
-      onSeen(undefined);
-    };
+    return () => seen.disconnect();
   }, [onSeen, said, rows[0]?.key]);
+  // Gone with the list.
+  useLayoutEffect(() => () => onSeen?.(undefined), [onSeen]);
   /** The codes are shown: what a tool, or a person asking about it, calls each problem. */
   const [details, setDetails] = useState(false);
   // Every row counts, the messages' too.
