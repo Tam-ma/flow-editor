@@ -898,12 +898,7 @@ function Steps(props: { state: RunState; flowId: string; store: AnyStore }) {
                   ) : (
                     sign.says
                   )}
-                  {s.from ? (
-                    <span className="muted small" title={tipOf(s.from, fromWords(s.from))}>
-                      {" "}
-                      · {fromWords(s.from)}
-                    </span>
-                  ) : null}
+                  {s.from ? <span className="muted small"> · {fromWords(s.from)}</span> : null}
                 </span>
               </button>
               {isOpen ? <StepDetail stage={s} /> : null}
