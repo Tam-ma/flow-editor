@@ -279,8 +279,10 @@ describe("a contract file that cannot be used", () => {
     expect(c.errors).toHaveLength(1);
     expect(c.errors[0]?.file).toBe(name);
     expect(c.errors[0]?.message).toMatch(says);
-    // It is there, so it is not one of the files the checkout does not have.
-    expect(c.ownCopies?.map((o) => o.file)).not.toContain(name);
+    // It is there, so the checkout does have it; the editor's own copy stands in all the same.
+    const copy = c.ownCopies?.find((o) => o.file === name);
+    expect(copy).toMatchObject({ unusable: true });
+    expect(copy?.missing).toBeUndefined();
     const found = issues(c);
     expect(found).toHaveLength(1);
     expect(found[0]).toMatchObject({ code: "contract", severity: "error" });

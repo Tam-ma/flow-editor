@@ -272,6 +272,24 @@ describe("Brain in the window", () => {
     expect(textOf(screen.getByTestId("issue-counts"))).toBe("0 errors · 0 warnings");
   });
 
+  it("names both copies in use when one contract file is broken and its partner is fine", async () => {
+    const host = new MemoryHost({
+      settings: { flows: ROOT, checkouts: { brain: TAMMA } },
+      ...brainSeed(ROOT, read),
+      files: { [`${ROOT}/flows.json`]: LAYOUT, ...brainSeed(ROOT, read).files },
+    });
+    const schema = sourceOf("brain").contractFiles.find((f) => f.includes("schema"))!;
+    const catalog = sourceOf("brain").contractFiles.find((f) => f.includes("catalog"))!;
+    host.files.set(`${TAMMA}/${schema}`, "{");
+    render(<App host={host} initialTab="json" />);
+    fireEvent.click(await screen.findByTestId("source-brain"));
+    const said = await waitFor(() => textOf(screen.getByTestId("contract-error")));
+    expect(said).toContain(`Can't read ${schema}`);
+    expect(said).toMatch(
+      new RegExp(`checked against the editor's own copies of ${schema} and ${catalog}\\.`),
+    );
+  });
+
   it("saves an edit to the file that is not published, changing that line only", async () => {
     const host = await opened();
     const before = host.files.get(`${BUILD}/1.1.0.json`)!.split("\n");

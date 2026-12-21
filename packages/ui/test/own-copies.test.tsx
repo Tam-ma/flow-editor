@@ -40,4 +40,37 @@ describe("the editor's own copies, in the settings", () => {
     expect(said).toContain("the list of activities");
     expect(said).not.toMatch(/does not have[^.]*activity-catalog/);
   });
+
+  it("say which file of the folder cannot be used, and apart from it, every copy in use", () => {
+    render(
+      <SettingsDialog
+        source={brain}
+        settings={{ checkouts: { brain: "/m/brain" } }}
+        listing={null}
+        ownCopies={[
+          {
+            file: "flows/schema/brain-flow.schema.json",
+            what: "the rules for Brain flows",
+            unusable: true,
+          },
+          { file: "flows/catalog/activity-catalog.json", what: "the list of activities" },
+        ]}
+        noFolder={false}
+        engines={[]}
+        engine={1}
+        onEngine={() => {}}
+        mode="system"
+        onMode={() => {}}
+        onChange={() => {}}
+        busy={false}
+        onClose={() => {}}
+      />,
+    );
+    const said = screen.getByTestId("own-copies").textContent ?? "";
+    expect(said).toContain(
+      "The Brain folder's flows/schema/brain-flow.schema.json cannot be used, so the open flow is checked by the editor's own copy of:",
+    );
+    expect(said).toContain("the list of activities");
+    expect(said).not.toContain("does not have");
+  });
 });

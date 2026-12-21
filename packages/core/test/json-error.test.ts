@@ -61,4 +61,13 @@ describe("a file that cannot be read", () => {
       "a.json in the Lite folder cannot be used, so the editor's own copy is used: a JSON Schema is an object",
     );
   });
+
+  it("claims no copy of a file the editor has none of", () => {
+    expect(contractIssue("a.json", "Lite", why, false).message).toBe(
+      "Can't read a.json: line 2, column 3 isn't valid JSON.",
+    );
+    expect(contractIssue("Cargo.toml", "Lite", "its version cannot be read", false).message).toBe(
+      "Cargo.toml in the Lite folder cannot be used: its version cannot be read",
+    );
+  });
 });

@@ -75,6 +75,15 @@ describe("Lite's contract, from the files the app's host read", () => {
     ]) {
       const c = liteCheckoutContract(checkout({ catalog: bad }));
       expect(c.errors.map((e) => e.file)).toEqual([LITE_CATALOG_PATH]);
+      // Both copies stand in: the one it cannot use, and its partner.
+      expect(c.ownCopies).toEqual([
+        { file: LITE_SCHEMA_PATH, what: "the rules for packs and their playbooks" },
+        {
+          file: LITE_CATALOG_PATH,
+          what: "the list of the kinds of stages a playbook can use",
+          unusable: true,
+        },
+      ]);
       const adapter = liteAdapter(0, c.catalog, c.errors);
       const { doc } = adapter.parse(packText["1.1.1"]);
       const issues = adapter.validateSource(doc!, { catalog: c.catalog });
@@ -99,6 +108,15 @@ describe("Lite's contract, from the files the app's host read", () => {
       "crates/tamma-brain-core/Cargo.toml",
     ]);
     expect(liteInfo(c.catalog).contract.build).toBeUndefined();
+    // The editor has no copy of either: none is claimed.
+    expect(c.ownCopies).toEqual([]);
+    const adapter = liteAdapter(0, c.catalog, c.errors);
+    const issues = adapter.validateSource(adapter.parse(packText["1.1.1"]).doc!, {
+      catalog: c.catalog,
+    });
+    const said = issues.filter((i) => i.code === "contract").map((i) => i.message);
+    expect(said).toHaveLength(2);
+    for (const m of said) expect(m).not.toMatch(/own copy/);
   });
 
   it("asks for the files with fixed names only", () => {
