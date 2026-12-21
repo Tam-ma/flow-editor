@@ -1413,6 +1413,65 @@ mod tests {
     }
 
     #[test]
+    fn lites_runner_comes_from_its_own_release_as_brains_does() {
+        let Some(system) = tools::system() else {
+            return;
+        };
+        let api = Arc::new(tools::tests::MemoryApi::default());
+        let (g, config, data) = with_tools("tools-lite", api.clone());
+        let lite = tools::tests::tooling("sample-org/lite");
+        let archive = tools::tests::archive_for(system);
+        tools::tests::published_for(&api, &lite, &archive, &tools::sha256_of(&archive), system);
+        let list = g.check_tools(&config, &data).unwrap();
+        assert_eq!(
+            *state_of(&list, "lite", "runner"),
+            FetchedState::Available {
+                asset: 8,
+                size: archive.len() as u64
+            }
+        );
+        g.get_runner(&config, &data, "lite", &shown(&lite, archive.len()))
+            .unwrap();
+        let program = g.runner(&data, "lite").unwrap().program;
+        assert!(program.starts_with(tooling_dir(&data).join("lite/runner")));
+        assert!(matches!(
+            state_of(&g.tools(&data), "lite", "runner"),
+            FetchedState::Kept { .. }
+        ));
+        assert!(
+            api.asked()
+                .iter()
+                .any(|a| a == "repos/sample-org/lite/releases/tags/flow-runner-0123456"),
+            "{:?}",
+            api.asked()
+        );
+    }
+
+    #[test]
+    fn a_lite_release_not_built_for_this_computer_is_a_plain_state() {
+        let Some(system) = tools::system() else {
+            return;
+        };
+        let other = if system == "x86_64-unknown-linux-gnu" {
+            "aarch64-apple-darwin"
+        } else {
+            "x86_64-unknown-linux-gnu"
+        };
+        let api = Arc::new(tools::tests::MemoryApi::default());
+        let (g, config, data) = with_tools("tools-lite-none", api.clone());
+        let lite = tools::tests::tooling("sample-org/lite");
+        let archive = tools::tests::archive_for(other);
+        tools::tests::published_for(&api, &lite, &archive, &tools::sha256_of(&archive), other);
+        let list = g.check_tools(&config, &data).unwrap();
+        assert_eq!(
+            *state_of(&list, "lite", "runner"),
+            FetchedState::Unpublished {
+                why: format!("not available for this version on this computer ({system})")
+            }
+        );
+    }
+
+    #[test]
     fn a_runner_changed_on_this_computer_is_offered_again() {
         let Some(system) = tools::system() else {
             return;
