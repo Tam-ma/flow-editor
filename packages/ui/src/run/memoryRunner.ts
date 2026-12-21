@@ -4,28 +4,34 @@ import {
   type Order,
   type Picked,
   type PickedRecording,
+  type RunnerGet,
   type RunnerHost,
   type RunnerStatus,
   type RunOutput,
   type RunRequest,
   type Started,
+  type ToolsProgress,
 } from "@flow-editor/runner";
 import { type SimulatedRun, simulateRun } from "@flow-editor/runner/simulated";
 import { HostError } from "../host.ts";
 import { mismatch, playRun, type Recorded } from "./playedRun.ts";
 
 const APP = "/Applications/Tamma Flow Editor.app/Contents";
+/** Where the editor keeps the release the flows name, made up. */
+const KEPT =
+  "/Users/owner/Library/Application Support/ma.tam.flow-editor/tooling/lite/runner/0123456789abcdef0123456789abcdef01234567.1/tamma-flow-runner-aarch64-apple-darwin";
 
-/** Lite's runner as the installed app finds it, for a test that plays what it wrote. */
-export const liteReady = (): RunnerStatus => ({
+/** Lite's runner as the installed app finds it, for a test that plays what it wrote: the release
+ * the flows name, with the Node that came with the editor. */
+export const liteReady = (): Extract<RunnerStatus, { state: "ready" }> => ({
   state: "ready",
   simulated: false,
   program: {
-    path: `${APP}/MacOS/tamma-brain-flows`,
-    from: "editor",
-    version: "engine 3",
+    path: `${KEPT}/tamma-brain-flows`,
+    from: "release",
+    version: "0123456, engine 3",
     uses: [
-      { name: "Worker", path: `${APP}/Resources/lite-runner/lite-worker` },
+      { name: "Worker", path: `${KEPT}/lite-worker` },
       { name: "Node", path: `${APP}/Resources/lite-runner/node` },
     ],
   },
@@ -100,8 +106,21 @@ export class MemoryRunner implements RunnerHost {
     /** The status once the owner has picked a program, or why it is none. */
     runner?: RunnerStatus | Error | null;
   } = {};
-  /** What there is of Lite's: its status, and a recorded run to play, never one made up here. */
-  lite: { status: RunnerStatus; play: Recorded | null } | null = null;
+  /**
+   * What there is of Lite's: its status, and a recorded run to play, never one made up here. `tools`:
+   * what getting an older release's tools says at each read, the last one for ever after.
+   * `getFails`: why downloading its release fails.
+   */
+  lite: {
+    status: RunnerStatus;
+    play: Recorded | null;
+    tools?: ToolsProgress[];
+    getFails?: string;
+  } | null = null;
+  /** The releases asked for. */
+  readonly got: { source: SourceId; get: RunnerGet }[] = [];
+  /** How many times the tools were asked for. */
+  toolsAsked = 0;
   /** The stand-in results saved, by file name. */
   readonly saved = new Map<string, string>();
   /** What was asked to run, and the lines sent to the runner, in order. */
@@ -167,6 +186,33 @@ export class MemoryRunner implements RunnerHost {
     if (!picked || source !== "desktop") return false;
     this.status = picked;
     return true;
+  }
+
+  async getRunner(source: SourceId, get: RunnerGet): Promise<void> {
+    this.got.push({ source, get });
+    const lite = source === "lite" ? this.lite : null;
+    if (!lite) throw new HostError("invalid", `${source} has no release to get`);
+    if (lite.getFails) throw new HostError("io", lite.getFails);
+    lite.status = liteReady();
+  }
+
+  async getTools(source: SourceId): Promise<void> {
+    if (source !== "lite" || !this.lite) throw new HostError("invalid", "only Lite's");
+    this.toolsAsked++;
+  }
+
+  async readTools(source: SourceId): Promise<ToolsProgress> {
+    const lite = source === "lite" ? this.lite : null;
+    if (!lite?.tools?.length) return { state: "ready" };
+    const said = lite.tools.length > 1 ? lite.tools.shift() : lite.tools[0];
+    const now = said ?? { state: "ready" };
+    if (now.state === "ready" && lite.status.state === "ready") {
+      const { tools: _, ...rest } = lite.status;
+      lite.status = rest;
+    }
+    // As a read waits a while for something new.
+    await new Promise((r) => setTimeout(r, 20));
+    return now;
   }
 
   async forgetRunner(): Promise<void> {

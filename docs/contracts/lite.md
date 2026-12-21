@@ -7,9 +7,8 @@ From the tamma-brain orchestrator, 2026-12-20. Its PRs, in order:
 - **P3, gateway and engine requirements:** https://github.com/Tam-ma/tamma-brain/pull/50, merged
   as `233f0da`.
 - **P4, offline workerd runner:** https://github.com/Tam-ma/tamma-brain/pull/51, merged as
-  `6388e1f`. The installers bring the release pinned, with each archive's SHA-256, in
-  `apps/flow-editor/lite-runner.json` (the first was `flow-runner-8caf437`), and CI runs it on
-  macOS and Windows. Before that
+  `6388e1f`. The editor downloads the release the flows name (`flows.json`'s `tooling`) and keeps
+  it; the installers bring only its Node. CI runs `flow-runner-8caf437` on macOS and Windows. Before that
   the editor's runs were tested with `7aa3167`
   (https://github.com/Tam-ma/tamma-brain/pull/58: `run --packs`, gateway 0.3.0).
 - **Checks on a plain folder of packs:** https://github.com/Tam-ma/tamma-brain/pull/55, merged as

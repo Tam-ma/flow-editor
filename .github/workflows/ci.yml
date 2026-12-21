@@ -98,10 +98,10 @@ jobs:
         run: cargo test --locked
 
   lite-runner:
-    # The real runner of the pinned release, with the pinned Node, as the installers bring them: a
-    # dry run, a sandbox, a replay, a pause, a step and an abort of the made-up pack, and nothing left
-    # after. The Node of this machine is not on the runner's PATH. Its gateway is
-    # `wrangler dev --local` on this machine: nothing is ever deployed.
+    # The real runner of a release, unpacked as the editor keeps one, with the pinned Node that the
+    # installers bring: a dry run, a sandbox, a replay, a pause, a step and an abort of the made-up
+    # pack, and nothing left after. The Node of this machine is not on the runner's PATH. Its
+    # gateway is `wrangler dev --local` on this machine: nothing is ever deployed.
     name: lite runner (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -110,6 +110,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     # A gateway that never answers stops the test at its own deadline; this is the last stop.
     timeout-minutes: 40
+    env:
+      # The release it runs, by its whole commit: one with an archive for every system.
+      LITE_RELEASE: 8caf437077de09f30c3c34797c61b91f8dc4be0b
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
@@ -126,12 +129,12 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: build the page the app embeds
         run: pnpm --filter @flow-editor/app build
-      - name: unpack the pinned runner and its Node, checked by their SHA-256
+      - name: unpack the release and the pinned Node, checked by their SHA-256
         shell: bash
         run: |
           set -euo pipefail
-          at=$(node apps/flow-editor/scripts/lite-runner.ts unpack --to "$RUNNER_TEMP/lite-runner")
-          echo "FLOW_EDITOR_LITE_BUNDLE=$at" >> "$GITHUB_ENV"
+          at=$(node apps/flow-editor/scripts/lite-runner.ts unpack --release "$LITE_RELEASE" --to "$RUNNER_TEMP/lite-runner")
+          echo "FLOW_EDITOR_LITE_RELEASE=$at" >> "$GITHUB_ENV"
       - name: run it
         working-directory: apps/flow-editor/src-tauri
         run: cargo test --locked --lib real_lite -- --ignored --nocapture

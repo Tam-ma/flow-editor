@@ -11,6 +11,7 @@ use super::lite::{self, Place};
 use super::process::{Output, Process, Spec, LIMITS};
 use super::{make_private, Found, Runner};
 use crate::flows::{ErrorKind, HostError};
+use crate::github::Ask;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha512};
 use std::ffi::OsString;
@@ -303,7 +304,7 @@ fn lite_found(
     if source != "lite" {
         return Err(only_lite());
     }
-    let found = runner.find(source, checkouts.product_checkout(source));
+    let found = runner.find(source, checkouts.product_checkout(source), Ask::Status);
     found.map_err(|status| status.refusal())
 }
 
@@ -408,6 +409,7 @@ mod tests {
             &format!("[ \"$1\" = --version ] && {{ echo 11.0.0; exit 0; }}\n{npx}"),
         );
         let runner = Runner::default();
+        fs::create_dir_all(dir.join("cache")).unwrap();
         *runner.npm_cache.lock().unwrap() = Some(dir.join("cache"));
         let found = runner.find_lite(Ask::Status, Ok(co), None, "macos", vec![node]);
         (runner, found.unwrap())
@@ -452,7 +454,7 @@ echo {version}"#,
             simulated: false,
             supports: found.supports.clone(),
             program: None,
-            tools: Some(need),
+            tools: Some(Box::new(need)),
         };
         let said = serde_json::to_value(&status).unwrap();
         assert_eq!(

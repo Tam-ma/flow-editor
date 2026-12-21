@@ -27,6 +27,7 @@ import {
   type RunRecord,
   type RunSession,
   recordingOf,
+  type ToolsState,
 } from "./session.ts";
 import { misfit, useRunSession } from "./useRunSession.ts";
 
@@ -101,6 +102,8 @@ export function RunPanel(props: RunPanelProps) {
           status={status}
           onLook={() => void session.look(source)}
           onPick={(from) => void session.pickRunner(source, from)}
+          onGet={() => void session.getRunner(source)}
+          getting={s.gettingRunner}
           run={run}
         />
       ) : (
@@ -119,6 +122,7 @@ export function RunPanel(props: RunPanelProps) {
           </button>
         </div>
       ) : null}
+      {s.tools && !run ? <Tools tools={s.tools} onAgain={() => session.toolsAgain()} /> : null}
       {run ? (
         <RunView key={run.id} run={run} session={session} source={source} flow={flow} />
       ) : (
@@ -135,12 +139,53 @@ export function RunPanel(props: RunPanelProps) {
   );
 }
 
+/** A size, as a person reads it: 4.8 MB, 80 MB. */
+export function megabytes(bytes: number): string {
+  const mb = bytes / 1_000_000;
+  return `${mb < 10 ? Math.round(mb * 10) / 10 : Math.round(mb)} MB`;
+}
+
+/** What an older release of the runner gets before its first run: how much and how far, or why it
+ * could not, with npm's own words only under Details. */
+function Tools(props: { tools: ToolsState; onAgain: () => void }) {
+  const { tools } = props;
+  const what = `Getting Lite's runner tools (once, about ${megabytes(tools.bytes)})`;
+  if (tools.state === "failed")
+    return (
+      <div className="no-runner" role="alert" data-testid="lite-tools-failed">
+        <strong>Not run</strong>
+        <p>Lite's runner tools could not be downloaded.</p>
+        <details className="need-details">
+          <summary>Details</summary>
+          <pre className="mono">{tools.details}</pre>
+        </details>
+        <div className="run-go">
+          <button type="button" onClick={props.onAgain} data-testid="tools-again">
+            Try again
+          </button>
+        </div>
+      </div>
+    );
+  const part = tools.total > 0 ? Math.min(1, tools.done / tools.total) : 0;
+  return (
+    <div className="lite-tools" role="status" data-testid="lite-tools">
+      <p>{what}</p>
+      <div className="lite-tools-bar">
+        <progress value={tools.done} max={tools.total || 1} aria-label={what} />
+        <span className="muted">{Math.round(part * 100)}%</span>
+      </div>
+    </div>
+  );
+}
+
 /** Whether there is a runner; and that what it does is made up, for as long as it is. */
 function RunnerNote(props: {
   status: RunnerStatus;
   run: RunRecord | undefined;
   onLook: () => void;
   onPick: (from: "dialog" | "checkout") => void;
+  onGet: () => void;
+  getting: boolean;
 }) {
   const { status, run, onPick } = props;
   const simulated = run ? isSimulated(run) : status.state === "ready" && status.simulated;
@@ -156,9 +201,10 @@ function RunnerNote(props: {
     );
   }
   if (status.state === "ready" || run) return null;
-  // The editor's own runner is none to build, install or put another in place of: it can only be
-  // tried again.
-  const own = status.state === "missing" && status.from === "editor";
+  // A release is none to build, install or put another in place of: it can only be got, or tried
+  // again.
+  const own = status.state === "missing" && status.from === "release";
+  const get = status.state === "missing" ? status.get : undefined;
   // Only of a source whose runner the editor knows: another program would be no use to it.
   const mayPick =
     status.state === "missing" &&
@@ -168,6 +214,12 @@ function RunnerNote(props: {
     <div className="no-runner" role="note" data-testid="no-runner">
       <strong>{status.state === "missing" ? "No runner" : "Not on this computer"}</strong>
       <p>{status.why}</p>
+      {status.state === "missing" && status.details ? (
+        <details className="need-details">
+          <summary>Details</summary>
+          <p className="mono">{status.details}</p>
+        </details>
+      ) : null}
       {status.state === "missing" && status.needs?.length ? (
         <ul className="runner-needs">
           {status.needs.map((n) => (
@@ -202,9 +254,21 @@ function RunnerNote(props: {
         </p>
       ) : null}
       <div className="run-go">
-        <button type="button" onClick={props.onLook} data-testid="look-again">
-          {own ? "Try again" : "Look again"}
-        </button>
+        {get ? (
+          <button
+            type="button"
+            className="primary"
+            onClick={props.onGet}
+            disabled={props.getting}
+            data-testid="get-runner"
+          >
+            {props.getting ? "Downloading…" : `Download it (${megabytes(get.size)})`}
+          </button>
+        ) : (
+          <button type="button" onClick={props.onLook} data-testid="look-again">
+            {own ? "Try again" : "Look again"}
+          </button>
+        )}
         {mayPick ? (
           <button type="button" onClick={() => onPick("dialog")} data-testid="pick-runner">
             Choose the program…
@@ -212,7 +276,7 @@ function RunnerNote(props: {
         ) : null}
         {status.state === "missing" && status.picked !== undefined ? (
           <button type="button" onClick={() => onPick("checkout")} data-testid="forget-runner">
-            {status.instead === "editor" ? "Use the editor's own" : "Use the checkout's"}
+            {status.instead === "release" ? "Use its release" : "Use the checkout's"}
           </button>
         ) : null}
       </div>
@@ -306,7 +370,7 @@ function RunForm(
         <div className="run-row">
           <span className="run-label">Runner</span>
           <span
-            className={status.program.from === "editor" ? "run-path" : "run-path mono"}
+            className={status.program.from === "release" ? "run-path" : "run-path mono"}
             title={[
               status.program.path,
               status.program.version,
@@ -316,8 +380,8 @@ function RunForm(
               .join("\n")}
             data-testid="run-program"
           >
-            {status.program.from === "editor" ? (
-              "Came with the editor"
+            {status.program.from === "release" ? (
+              "From its release"
             ) : (
               <bdi>{status.program.path}</bdi>
             )}

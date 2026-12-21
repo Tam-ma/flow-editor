@@ -736,6 +736,69 @@ impl GitHub {
             .map(|(program, lease)| RunnerLease { program, lease })
     }
 
+    /// `source`'s runner as a run finds it: kept, or what getting it takes. See [`Ask`] for what is
+    /// checked and asked each time.
+    pub fn launch(&self, config: &Path, data: &Path, source: &str, ask: Ask) -> Launch {
+        let t = match self.tooling(data).remove(source) {
+            None | Some(Ok(None)) => return Launch::NoneNamed,
+            Some(Err(why)) => {
+                return Launch::Failed {
+                    why: "the flows' flows.json names it in a way this editor cannot read".into(),
+                    detail: Some(why),
+                }
+            }
+            Some(Ok(Some(t))) => t,
+        };
+        let root = tooling_dir(data);
+        match ask {
+            Ask::Named => return Launch::NotKept,
+            Ask::Start => {
+                return match self.runner(data, source) {
+                    Some(RunnerLease { program, lease }) => Launch::Kept {
+                        program,
+                        lease: Some(lease),
+                    },
+                    None => Launch::NotKept,
+                }
+            }
+            Ask::Status => {}
+        }
+        let key = Self::key(source, "runner", &t);
+        let broken = self.known.lock().unwrap().broken.contains_key(&key);
+        if let (false, Some((program, _))) = (broken, tools::kept_runner(&root, source, &t, false))
+        {
+            return Launch::Kept {
+                program,
+                lease: None,
+            };
+        }
+        let Some(system) = tools::system() else {
+            return Launch::NotAvailable("there is none for this computer".into());
+        };
+        let api = match self.api(config) {
+            Ok(api) => api,
+            Err(why) => return Launch::Failed { why, detail: None },
+        };
+        match tools::release(api.as_ref(), &t, system) {
+            Ok(r) => {
+                let state = FetchedState::Available {
+                    asset: r.archive.id,
+                    size: r.archive.size,
+                };
+                self.remember(source, "runner", &t, state);
+                Launch::Get(Shown {
+                    repository: t.repository.clone(),
+                    commit: t.commit.clone(),
+                    asset: r.archive.id,
+                    size: r.archive.size,
+                })
+            }
+            Err(tools::Failure::Offline) => Launch::Offline,
+            Err(tools::Failure::Unpublished(why)) => Launch::NotAvailable(why),
+            Err(tools::Failure::Failed { why, detail }) => Launch::Failed { why, detail },
+        }
+    }
+
     /// Keeps a runner found changed from being shown as kept, until it is whole again.
     fn note_check<T>(&self, source: &str, t: &Tooling, check: &Result<T, tools::NotLaunchable>) {
         let key = Self::key(source, "runner", t);
@@ -759,8 +822,43 @@ pub struct RunnerLease {
     pub lease: tools::Lease,
 }
 
+/// How much a run's look for its runner checks and asks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ask {
+    /// Only whether the flows name one: nothing is read or asked.
+    Named,
+    /// For the page: the kept one by its files' names and sizes; when none is kept, GitHub is
+    /// asked what getting it takes.
+    Status,
+    /// For a start: every file of the kept one checked, and its version held for the run. GitHub
+    /// is asked nothing.
+    Start,
+}
+
+/// A source's runner as a run finds it.
+#[derive(Debug)]
+pub enum Launch {
+    /// The flows name none, or there is no copy of them.
+    NoneNamed,
+    /// Kept: its program, and for a start the lease that holds its version until the run ends.
+    Kept {
+        program: PathBuf,
+        lease: Option<tools::Lease>,
+    },
+    /// Not kept, and GitHub was not asked.
+    NotKept,
+    /// Not kept, and published: what to download, as the page shows it.
+    Get(Shown),
+    /// Not kept, and GitHub cannot be reached.
+    Offline,
+    /// Not kept, and there is none of this version for this computer, as said.
+    NotAvailable(String),
+    /// Not kept, and asking about it failed.
+    Failed { why: String, detail: Option<String> },
+}
+
 /// The runner the page showed, which it asks for.
-#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Shown {
     pub repository: String,

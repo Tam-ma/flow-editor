@@ -135,7 +135,16 @@ export interface RunSessionState {
   /** The run shown; null for the form that starts one. */
   shown: number | null;
   error: string | null;
+  /** The release the flows name is being downloaded. */
+  gettingRunner: boolean;
+  /** What an older release gets before its first run, while it is got, or why it could not be. */
+  tools: ToolsState | null;
 }
+
+/** How getting an older release's tools goes, as the panel shows it: `bytes` is about how much. */
+export type ToolsState =
+  | { state: "getting"; bytes: number; done: number; total: number }
+  | { state: "failed"; bytes: number; details: string };
 
 /** The runs kept. */
 export const MAX_RUNS = 20;
@@ -186,8 +195,12 @@ export class RunSession {
     held: false,
     shown: null,
     error: null,
+    gettingRunner: false,
+    tools: null,
   };
   private readonly listeners = new Set<() => void>();
+  /** Tries again what getting the tools held up. */
+  private afterTools: (() => void) | null = null;
   private looks = 0;
   private count = 0;
   private active: Active | null = null;
@@ -522,9 +535,68 @@ export class RunSession {
     this.change(id, (r) => ({ ...r, part }));
   }
 
+  /** Downloads the release of the source's runner that its status offers, once. */
+  async getRunner(source: SourceId): Promise<void> {
+    const status = this.statusOf(source);
+    const get = status?.state === "missing" ? status.get : undefined;
+    if (!get || !this.runner.getRunner || this.state.gettingRunner) return;
+    this.set({ gettingRunner: true, error: null });
+    try {
+      await this.runner.getRunner(source, get);
+      if (this.state.about?.source === source) await this.look(source);
+    } catch (e) {
+      this.fail(`This version's runner could not be downloaded: ${failure(e)}`);
+    } finally {
+      this.set({ gettingRunner: false });
+    }
+  }
+
+  /**
+   * Gets what an older release of the runner gets before its first run, saying how far it has
+   * come: whether they are there now. When they are not, `again` is what "Try again" does.
+   */
+  private async getTools(source: SourceId, bytes: number, again: () => void): Promise<boolean> {
+    const { getTools, readTools } = this.runner;
+    if (!getTools || !readTools) return true;
+    this.afterTools = null;
+    this.set({ tools: { state: "getting", bytes, done: 0, total: 0 }, error: null });
+    const failed = (details: string) => {
+      this.afterTools = again;
+      this.set({ tools: { state: "failed", bytes, details } });
+      return false;
+    };
+    try {
+      await getTools.call(this.runner, source);
+      for (;;) {
+        const p = await readTools.call(this.runner, source);
+        if (p.state === "failed") return failed(p.details);
+        if (p.state === "ready") break;
+        this.set({ tools: { state: "getting", bytes, done: p.done, total: p.total } });
+      }
+    } catch (e) {
+      return failed(failure(e));
+    }
+    this.set({ tools: null });
+    await this.look(source);
+    return true;
+  }
+
+  /** Tries again to get the tools, and then to run as was asked. */
+  toolsAgain(): void {
+    const again = this.afterTools;
+    this.afterTools = null;
+    again?.();
+  }
+
   /** Runs the flow, and follows it to its end. Does nothing while a run is going. */
   async start(opts: StartOptions): Promise<void> {
-    if (this.active) return;
+    if (this.active || this.state.tools?.state === "getting") return;
+    const status = this.statusOf(opts.source);
+    if (status?.state === "ready" && status.tools) {
+      const again = () => void this.start(opts);
+      if (!(await this.getTools(opts.source, status.tools.bytes, again))) return;
+      if (this.active) return;
+    }
     let finished = () => {};
     const a: Active = {
       source: opts.source,

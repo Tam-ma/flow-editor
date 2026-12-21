@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-tools-read"
+description = "Enables the tools_read command without any pre-configured scope."
+commands.allow = ["tools_read"]
+
+[[permission]]
+identifier = "deny-tools-read"
+description = "Denies the tools_read command without any pre-configured scope."
+commands.deny = ["tools_read"]

@@ -1,18 +1,18 @@
 /**
- * Lite's runner as the installers bring it: a release of tamma-brain, and the Node that its
- * wrangler runs on, so that a Lite run needs nothing installed. Both are pinned in
- * `apps/flow-editor/lite-runner.json`: the release by its commit, Node by its version, and each by
- * the SHA-256 of each system's archive. That file is the only place they are named.
+ * What Lite's runner runs on that the installers bring: Node, so that a Lite run needs nothing
+ * installed. The runner itself is not in them: the editor downloads the release the flows name.
+ * Node is pinned in `apps/flow-editor/lite-runner.json` by its version and the SHA-256 of each
+ * system's archive, with the wrangler an older release gets on its first run. That file is the
+ * only place they are named.
  *
- *   node scripts/lite-runner.ts pin <commit>                 pins the release flow-runner-<commit>
- *   node scripts/lite-runner.ts node <version>               pins Node <version> from nodejs.org
- *   node scripts/lite-runner.ts fetch [--target <triple>]    puts the pinned runner and Node where
- *       `tauri build --config src-tauri/tauri.lite-runner.conf.json` takes them from
- *   node scripts/lite-runner.ts unpack --to <dir> [--target <triple>]
- *       unpacks the pinned archive as it is, with its Node, for the test of the real runner
+ *   node scripts/lite-runner.ts node <version>              pins Node <version> from nodejs.org
+ *   node scripts/lite-runner.ts fetch [--target <triple>]   puts the pinned Node where
+ *       `tauri build --config src-tauri/tauri.lite-runner.conf.json` takes it from
+ *   node scripts/lite-runner.ts unpack --release <commit> --to <dir> [--target <triple>]
+ *       unpacks that release of the runner, checked by its SHA256SUMS and its COMMIT, with the
+ *       pinned Node in its folder `node`, for the test of the real runner
  *
- * Each archive is checked against its pinned checksum, and the runner's COMMIT against the pinned
- * commit, before anything is put in place. The target is the host's when it is not given.
+ * The target is the host's when it is not given. Each build is for one system.
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -21,13 +21,12 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { inflateRawSync } from "node:zlib";
 
@@ -41,13 +40,17 @@ export const SYSTEMS = [
 export type System = (typeof SYSTEMS)[number];
 
 export interface Pin {
-  repository: string;
-  /** `flow-runner-<the commit's first 7>`. */
-  release: string;
-  commit: string;
-  /** The SHA-256 of each system's archive. */
-  archives: Record<string, string>;
   node: NodePin;
+  wrangler: WranglerPin;
+}
+
+/** The wrangler an older release of the runner gets with npx on its first run, which the editor
+ * gets first: the package as the runner names it, and about how much it is, downloaded and
+ * unpacked. */
+export interface WranglerPin {
+  package: string;
+  download: number;
+  unpacked: number;
 }
 
 /** The Node the runner's `npx wrangler` runs on: its version, and the SHA-256 of each archive. */
@@ -142,73 +145,54 @@ export function nodePinFrom(version: string, sums: string): NodePin {
   return readNode({ version: checked, archives });
 }
 
-/** The program's name in an archive, and the one Tauri takes a sidecar by. */
 /**
- * The parts of Lite's runner that the editor needs, in `lite-bundle.json`: the program beside the
- * editor's, and in its resources folder `lite-runner/` the files under `resources` and those of the
- * system. The fetch, the installers' checks and the editor all go by that one list.
+ * The parts of Node that the editor needs, in `lite-bundle.json`, in its resources folder
+ * `lite-runner/`: the files under `resources` and those of the system. The fetch, the installers'
+ * checks and the editor all go by that one list.
  */
-const BUNDLE: { program: string; resources: string[]; unix: string[]; windows: string[] } =
-  JSON.parse(
-    readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "lite-bundle.json"), "utf8"),
-  );
-
-const PROGRAM = BUNDLE.program;
+const BUNDLE: { resources: string[]; unix: string[]; windows: string[] } = JSON.parse(
+  readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "lite-bundle.json"), "utf8"),
+);
 
 /** The files of `lite-runner/` that the editor needs on `system`, by their place in it. */
-export function bundleParts(system: string): string[] {
+export function nodeParts(system: string): string[] {
   return [...BUNDLE.resources, ...(system.includes("windows") ? BUNDLE.windows : BUNDLE.unix)];
 }
-const UNIVERSAL = "universal-apple-darwin";
+
 const HEX = (n: number) => new RegExp(`^[0-9a-f]{${n}}$`);
+
+/** Where the runner's releases are. */
+const RELEASES = "Tam-ma/tamma-brain";
 
 export const archiveOf = (system: string) => `tamma-flow-runner-${system}.tar.gz`;
 
-export const urlOf = (pin: Pin, system: string) =>
-  `https://github.com/${pin.repository}/releases/download/${pin.release}/${archiveOf(system)}`;
+/** A file of the release of `commit`. */
+export const releaseUrlOf = (commit: string, file: string) =>
+  `https://github.com/${RELEASES}/releases/download/flow-runner-${commit.slice(0, 7)}/${file}`;
 
-/** A pin, checked: one commit, its release, and a checksum for every system. */
+function readWrangler(wrangler: unknown): WranglerPin {
+  const w = (typeof wrangler === "object" && wrangler) as Partial<WranglerPin> | false;
+  if (
+    !w ||
+    typeof w.package !== "string" ||
+    !/^wrangler@\d+\.\d+\.\d+$/.test(w.package) ||
+    typeof w.download !== "number" ||
+    typeof w.unpacked !== "number"
+  )
+    throw new Error(`the pin names no wrangler, as wrangler@4.169.1 with its sizes`);
+  return { package: w.package, download: w.download, unpacked: w.unpacked };
+}
+
+/** A pin, checked: Node, with a checksum for every system, and the wrangler. */
 export function readPin(text: string): Pin {
   const pin = JSON.parse(text) as Partial<Pin>;
-  const { repository, release, commit, archives } = pin;
-  if (typeof repository !== "string" || !/^[\w.-]+\/[\w.-]+$/.test(repository))
-    throw new Error(`the pin names no repository: ${String(repository)}`);
-  if (typeof commit !== "string" || !HEX(40).test(commit))
-    throw new Error(`the pin's commit is not a whole one: ${String(commit)}`);
-  if (release !== `flow-runner-${commit.slice(0, 7)}`)
-    throw new Error(`the release ${String(release)} is not of the commit ${commit}`);
-  if (typeof archives !== "object" || archives === null) throw new Error("the pin has no archives");
-  const lacking = SYSTEMS.filter((s) => {
-    const hash = archives[s];
-    return typeof hash !== "string" || !HEX(64).test(hash);
-  });
-  if (lacking.length) throw new Error(`the pin has no SHA-256 for ${lacking.join(", ")}`);
-  return { repository, release, commit, archives: { ...archives }, node: readNode(pin.node) };
+  return { node: readNode(pin.node), wrangler: readWrangler(pin.wrangler) };
 }
 
-/** A pin made from a release's SHA256SUMS, with the Node pinned before. */
-export function pinFrom(
-  release: string,
-  commit: string,
-  sums: string,
-  node: NodePin,
-  repository = "Tam-ma/tamma-brain",
-): Pin {
-  const hashes = sumsOf(sums, "SHA256SUMS");
-  const archives: Record<string, string> = {};
-  for (const system of SYSTEMS) {
-    const hash = hashes.get(archiveOf(system));
-    if (!hash) throw new Error(`SHA256SUMS has no ${archiveOf(system)} (${system})`);
-    archives[system] = hash;
-  }
-  return readPin(JSON.stringify({ repository, release, commit, archives, node }));
-}
-
-/** The archives a build for `target` needs: a universal Mac build takes both of the Mac's. */
-export function archivesFor(target: string): System[] {
-  if (target === UNIVERSAL) return ["aarch64-apple-darwin", "x86_64-apple-darwin"];
+/** The systems a build for `target` is for: one. */
+export function systemsFor(target: string): System[] {
   const system = SYSTEMS.find((s) => s === target);
-  if (!system) throw new Error(`there is no runner for ${target}`);
+  if (!system) throw new Error(`there is no Node for ${target}`);
   return [system];
 }
 
@@ -221,33 +205,15 @@ export function hostTarget(platform: string, arch: string): System {
     "linux x64": "x86_64-unknown-linux-gnu",
   };
   const system = of[`${platform} ${arch}`];
-  if (!system) throw new Error(`there is no runner for ${platform} on ${arch}`);
+  if (!system) throw new Error(`there is no Node for ${platform} on ${arch}`);
   return system;
 }
 
 export interface Io {
   download: (url: string) => Promise<Uint8Array>;
-  /** Makes one program of several, each for one processor. */
-  merge?: (parts: string[], to: string) => void;
 }
 
 const sha = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
-const exe = (system: string) => (system.includes("windows") ? ".exe" : "");
-
-/** Whether two folders, as `filesOf` has them, have the same files. */
-const same = (a: Map<string, string>, b: Map<string, string>) =>
-  JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
-
-/** Each file under `dir`, by its path there, with its checksum. */
-function filesOf(dir: string, under = dir): Map<string, string> {
-  const files = new Map<string, string>();
-  for (const e of readdirSync(dir, { withFileTypes: true })) {
-    const path = join(dir, e.name);
-    if (e.isDirectory()) for (const [k, v] of filesOf(path, under)) files.set(k, v);
-    else files.set(relative(under, path).split("\\").join("/"), sha(readFileSync(path)));
-  }
-  return files;
-}
 
 /**
  * The files of a zip, by their paths in it; folders are left out. Node's for Windows comes only as
@@ -368,116 +334,65 @@ async function nodeFor(pin: Pin, system: System, to: string, work: string, io: I
     if (!existsSync(join(to, file))) throw new Error(`${name} has no ${file}`);
 }
 
-/** The archive of `system`, checked, unpacked in `dir`: the folder it makes. */
-async function unpacked(pin: Pin, system: System, dir: string, io: Io): Promise<string> {
-  const bytes = await io.download(urlOf(pin, system));
-  const got = sha(bytes);
-  if (got !== pin.archives[system])
-    throw new Error(
-      `${archiveOf(system)} has the SHA-256 ${got}, and ${pin.archives[system]} is pinned: it is not the archive of ${pin.release}`,
-    );
-  const file = archiveOf(system);
-  writeFileSync(join(dir, file), bytes);
-  // A name relative to the folder: tar in Git's shell on Windows takes `C:` for a host.
-  const tar = spawnSync("tar", ["-xzf", file], { cwd: dir, encoding: "utf8" });
-  if (tar.status !== 0) throw new Error(`tar could not unpack ${file}: ${tar.stderr || tar.error}`);
-  rmSync(join(dir, file));
-  const top = join(dir, `tamma-flow-runner-${system}`);
-  const commit = readFileSync(join(top, "COMMIT"), "utf8").trim();
-  if (commit !== pin.commit)
-    throw new Error(`${archiveOf(system)} is of ${commit}, and ${pin.commit} is pinned`);
-  return top;
-}
-
 /**
- * Puts the pinned runner for `target` in `out` (the `src-tauri` folder): each program as the
- * sidecar `binaries/tamma-brain-flows-<system>`, and the Worker it starts, its COMMIT and the
- * pinned Node in `lite-runner/`. Nothing is put in place unless every archive is the pinned one.
+ * Puts the pinned Node for `target` in `out` (the `src-tauri` folder), in `lite-runner/node`.
+ * Nothing is put in place unless it is the pinned one, whole.
  */
-export async function fetchRunner(pin: Pin, target: string, out: string, io: Io) {
-  const systems = archivesFor(target);
+export async function fetchNode(pin: Pin, target: string, out: string, io: Io) {
+  const [system] = systemsFor(target);
+  if (!system) throw new Error(`there is no Node for ${target}`);
   mkdirSync(out, { recursive: true });
   const stage = mkdtempSync(join(out, ".lite-runner-"));
   try {
-    const tops: string[] = [];
-    const nodes: string[] = [];
-    for (const system of systems) {
-      const dir = join(stage, system);
-      mkdirSync(dir);
-      const top = await unpacked(pin, system, dir, io);
-      const node = join(dir, "node");
-      await nodeFor(pin, system, node, join(dir, "node-archive"), io);
-      // Every part the editor needs, before anything is put in place.
-      const program = `${PROGRAM}${exe(system)}`;
-      if (!existsSync(join(top, program)))
-        throw new Error(`${archiveOf(system)} has no ${program}`);
-      for (const part of bundleParts(system)) {
-        const [first, ...rest] = part.split("/");
-        const inNode = first === "node";
-        if (!existsSync(inNode ? join(node, ...rest) : join(top, part)))
-          throw new Error(
-            `${inNode ? nodeArchiveOf(pin.node.version, system) : archiveOf(system)} has no ${part}`,
-          );
-      }
-      tops.push(top);
-      nodes.push(node);
-    }
-    const [worker, ...others] = tops.map((t) => filesOf(join(t, "lite-worker")));
-    if (worker && others.some((w) => !same(w, worker)))
-      throw new Error(`the archives of ${systems.join(" and ")} have different Workers`);
-    const [npm, ...otherNpms] = nodes.map((n) => filesOf(join(n, "node_modules", "npm")));
-    if (npm && otherNpms.some((n) => !same(n, npm)))
-      throw new Error(`the archives of Node for ${systems.join(" and ")} have different npm`);
-
-    const binaries = join(out, "binaries");
+    const node = join(stage, "node");
+    await nodeFor(pin, system, node, join(stage, "node-archive"), io);
+    for (const part of nodeParts(system))
+      if (!existsSync(join(stage, part)))
+        throw new Error(`${nodeArchiveOf(pin.node.version, system)} has no ${part}`);
     const resources = join(out, "lite-runner");
-    for (const old of readdirSync(out).includes("binaries") ? readdirSync(binaries) : [])
-      if (old.startsWith(`${PROGRAM}-`)) rmSync(join(binaries, old));
     rmSync(resources, { recursive: true, force: true });
-    mkdirSync(binaries, { recursive: true });
     mkdirSync(resources);
-    const programs = systems.map((system, i) => {
-      const to = join(binaries, `${PROGRAM}-${system}${exe(system)}`);
-      renameSync(join(tops[i] ?? "", `${PROGRAM}${exe(system)}`), to);
-      chmodSync(to, 0o755);
-      return to;
-    });
-    const merge = io.merge ?? lipo;
-    if (target === UNIVERSAL) {
-      const to = join(binaries, `${PROGRAM}-${UNIVERSAL}`);
-      merge(programs, to);
-      chmodSync(to, 0o755);
-    }
-    renameSync(join(tops[0] ?? "", "lite-worker"), join(resources, "lite-worker"));
-    writeFileSync(join(resources, "COMMIT"), `${pin.commit}\n`);
-    const node = join(resources, "node");
-    renameSync(nodes[0] ?? "", node);
-    if (target === UNIVERSAL) {
-      // One Node of the two, as of the runner.
-      const first = join(stage, "node-of-the-first");
-      renameSync(join(node, "node"), first);
-      merge([first, join(nodes[1] ?? "", "node")], join(node, "node"));
-      chmodSync(join(node, "node"), 0o755);
-    }
+    renameSync(node, join(resources, "node"));
   } finally {
     rmSync(stage, { recursive: true, force: true });
   }
 }
 
 /**
- * Unpacks the pinned archive of `system` in `to`, as it is, with the pinned Node in its folder
- * `node`, as the editor's resources have it: the folder it makes.
+ * Unpacks the release of `commit` for `system` in `to`, checked by its release's SHA256SUMS and by
+ * its COMMIT, with the pinned Node in its folder `node`: the folder it makes, as the editor keeps
+ * a release. For the test of the real runner.
  */
-export async function unpackRunner(pin: Pin, system: System, to: string, io: Io) {
+export async function unpackRelease(
+  pin: Pin,
+  commit: string,
+  system: System,
+  to: string,
+  io: Io,
+): Promise<string> {
+  if (!HEX(40).test(commit)) throw new Error(`name a release by its whole commit, not ${commit}`);
+  const file = archiveOf(system);
+  const sums = sumsOf(
+    new TextDecoder().decode(await io.download(releaseUrlOf(commit, "SHA256SUMS"))),
+    "SHA256SUMS",
+  );
+  const listed = sums.get(file);
+  if (!listed) throw new Error(`SHA256SUMS has no ${file}`);
+  const bytes = await io.download(releaseUrlOf(commit, file));
+  const got = sha(bytes);
+  if (got !== listed)
+    throw new Error(`${file} has the SHA-256 ${got}, and its release lists ${listed}`);
   mkdirSync(to, { recursive: true });
-  const top = await unpacked(pin, system, to, io);
+  writeFileSync(join(to, file), bytes);
+  // A name relative to the folder: tar in Git's shell on Windows takes `C:` for a host.
+  const tar = spawnSync("tar", ["-xzf", file], { cwd: to, encoding: "utf8" });
+  if (tar.status !== 0) throw new Error(`tar could not unpack ${file}: ${tar.stderr || tar.error}`);
+  rmSync(join(to, file));
+  const top = join(to, `tamma-flow-runner-${system}`);
+  const says = readFileSync(join(top, "COMMIT"), "utf8").trim();
+  if (says !== commit) throw new Error(`${file} is of ${says}, not ${commit}`);
   await nodeFor(pin, system, join(top, "node"), join(to, ".node-archive"), io);
   return top;
-}
-
-function lipo(parts: string[], to: string) {
-  const made = spawnSync("lipo", ["-create", "-output", to, ...parts], { encoding: "utf8" });
-  if (made.status !== 0) throw new Error(`lipo could not join ${parts.join(", ")}: ${made.stderr}`);
 }
 
 async function download(url: string): Promise<Uint8Array> {
@@ -498,39 +413,18 @@ async function main(args: string[]) {
   switch (args[0]) {
     case "fetch": {
       const pin = readPin(readFileSync(PIN, "utf8"));
-      await fetchRunner(pin, target, join(HERE, "..", "src-tauri"), { download });
-      console.log(
-        `Lite's runner of ${pin.release}, and Node ${pin.node.version}, are in place for ${target}.`,
-      );
+      await fetchNode(pin, target, join(HERE, "..", "src-tauri"), { download });
+      console.log(`Node ${pin.node.version} is in place for ${target}.`);
       return;
     }
     case "unpack": {
       const to = option("--to");
-      if (!to) throw new Error("say where: --to <dir>");
+      const release = option("--release");
+      if (!to || !release) throw new Error("say which and where: --release <commit> --to <dir>");
       const pin = readPin(readFileSync(PIN, "utf8"));
-      const [system, other] = archivesFor(target);
-      if (!system || other) throw new Error(`unpack one system's archive, not ${target}'s`);
-      console.log(await unpackRunner(pin, system, to, { download }));
-      return;
-    }
-    case "pin": {
-      const asked = args[1] ?? "";
-      if (!/^[0-9a-f]{7,40}$/.test(asked)) throw new Error("say which commit: pin <commit>");
-      const old = readPin(readFileSync(PIN, "utf8"));
-      const release = `flow-runner-${asked.slice(0, 7)}`;
-      const api = `https://api.github.com/repos/${old.repository}/releases/tags/${release}`;
-      const about = (await (await fetch(api)).json()) as { target_commitish?: string };
-      const commit = about.target_commitish ?? "";
-      if (!HEX(40).test(commit) || !commit.startsWith(asked))
-        throw new Error(`${release} is not a release of ${asked}: ${JSON.stringify(about)}`);
-      const sums = new TextDecoder().decode(
-        await download(
-          `https://github.com/${old.repository}/releases/download/${release}/SHA256SUMS`,
-        ),
-      );
-      const pin = pinFrom(release, commit, sums, old.node, old.repository);
-      writeFileSync(PIN, `${JSON.stringify(pin, null, 2)}\n`);
-      console.log(`Pinned ${release} (${commit}).`);
+      const [system] = systemsFor(target);
+      if (!system) throw new Error(`there is no runner for ${target}`);
+      console.log(await unpackRelease(pin, release, system, to, { download }));
       return;
     }
     case "node": {
@@ -548,7 +442,7 @@ async function main(args: string[]) {
     }
     default:
       throw new Error(
-        "lite-runner.ts pin <commit> | node <version> | fetch [--target <triple>] | unpack --to <dir>",
+        "lite-runner.ts node <version> | fetch [--target <triple>] | unpack --release <commit> --to <dir>",
       );
   }
 }

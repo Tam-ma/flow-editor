@@ -62,9 +62,25 @@ export interface Need {
   dir?: string;
 }
 
-/** Where a runner's program comes from: the owner picked it, it came with the editor, or it is
- * built in the source's checkout. */
-export type ProgramFrom = "picked" | "editor" | "checkout";
+/** Where a runner's program comes from: the owner picked it, it is the release the flows name, which
+ * the editor got, or it is built in the source's checkout. */
+export type ProgramFrom = "picked" | "release" | "checkout";
+
+/** A release of a runner to download, as the page shows it and asks for it. */
+export interface RunnerGet {
+  repository: string;
+  commit: string;
+  /** Its archive, as the release lists it, and its size in bytes. */
+  asset: number;
+  size: number;
+}
+
+/** How getting an older release's tools goes, before its first run on this computer. */
+export type ToolsProgress =
+  | { state: "getting"; done: number; total: number }
+  | { state: "ready" }
+  /** What npm said, for the details. */
+  | { state: "failed"; details: string };
 
 /** Whether a source's flows can be run here. */
 export type RunnerStatus =
@@ -75,16 +91,22 @@ export type RunnerStatus =
       supports: RunnerSupports;
       /** Where the program is, and where it comes from. */
       program?: { path: string; from: ProgramFrom; version?: string; uses?: readonly Used[] };
+      /** What an older release of Lite's runner downloads once before its first run: about how
+       * many bytes. */
+      tools?: { bytes: number };
     }
   /**
    * The checkout has no runner (yet). `picked`: the program the owner picked is not one, and
    * `instead` is what letting go of it goes back to. `needs`: what is missing of a runner the editor
-   * knows how to start. `from`: where the runner that is missing was to come from; the editor's own
-   * is none a person can build or install, so it can only be tried again.
+   * knows how to start. `from`: where the runner that is missing was to come from; a release is
+   * none a person can build or install, so it can only be got (`get`) or tried again. `details`:
+   * what is behind `why`, shown only when asked for.
    */
   | {
       state: "missing";
       why: string;
+      details?: string;
+      get?: RunnerGet;
       issue?: string;
       picked?: string;
       instead?: Exclude<ProgramFrom, "picked">;
@@ -178,6 +200,12 @@ export interface RunnerHost {
    */
   pickRunner(source: SourceId): Promise<boolean>;
   forgetRunner(source: SourceId): Promise<void>;
+  /** Downloads the release a status offered (`get`), once. Fails with why it could not. */
+  getRunner?(source: SourceId, get: RunnerGet): Promise<void>;
+  /** Starts getting what an older release of the runner gets before its first run. */
+  getTools?(source: SourceId): Promise<void>;
+  /** How getting them goes, waiting a while for something new. */
+  readTools?(source: SourceId): Promise<ToolsProgress>;
   /** Takes the one place for a run; its id. From then on {@link stopRun} ends whatever comes. */
   reserveRun(): Promise<number>;
   /** Starts the run in the place taken. Fails when it was stopped meanwhile. */

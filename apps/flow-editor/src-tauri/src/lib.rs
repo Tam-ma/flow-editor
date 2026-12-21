@@ -532,7 +532,9 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             runner::run_start,
             runner::run_read,
             runner::run_order,
-            runner::run_stop
+            runner::run_stop,
+            runner::tools::tools_start,
+            runner::tools::tools_read
         ])
 }
 
@@ -550,15 +552,25 @@ pub fn run() {
     if let Ok(dir) = app.path().app_local_data_dir() {
         app.state::<runner::Runner>().watch(dir.join("runs"));
     }
-    // Lite's runner, where an installer put it: beside the editor's program, and its Worker in the
-    // resources. A build for development has none there.
-    let programs = std::env::current_exe()
-        .ok()
-        .and_then(|p| Some(p.parent()?.to_owned()));
-    if let (Some(programs), Ok(resources)) = (programs, app.path().resource_dir()) {
-        let resources = resources.join("lite-runner");
-        app.state::<runner::Runner>().bundle_at(programs, resources);
+    // The Node Lite's runner runs on, where an installer put it in the resources. A build for
+    // development has none there, and uses the computer's.
+    if let Ok(resources) = app.path().resource_dir() {
+        let node = resources.join("lite-runner").join("node");
+        app.state::<runner::Runner>().node_at(node);
     }
+    // Lite's runner is the release the flows name, as GitHub's tooling keeps it.
+    let handle = app.handle().clone();
+    app.state::<runner::Runner>()
+        .releases_from(Arc::new(move |source: &str, ask: github::Ask| {
+            let github = handle.state::<Arc<github::GitHub>>();
+            match github_dirs(&handle, &github) {
+                Ok((config, data)) => github.launch(&config, &data, source, ask),
+                Err(e) => github::Launch::Failed {
+                    why: e.message,
+                    detail: None,
+                },
+            }
+        }));
     app.run(|app, event| {
         if let RunEvent::Exit = event {
             app.state::<runner::Runner>().stop();

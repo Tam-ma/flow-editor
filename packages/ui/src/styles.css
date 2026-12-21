@@ -2586,6 +2586,48 @@ textarea.condition {
   font-size: 12px;
 }
 
+/* npm's own words, which may be many lines. */
+.need-details pre {
+  max-height: 160px;
+  margin: 4px 0 0;
+  padding: 8px 10px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--code);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* What an older release of Lite's runner gets before its first run, and how far it has come. */
+.lite-tools {
+  flex: none;
+  margin: 16px;
+  padding: 14px 16px;
+  display: grid;
+  gap: 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.lite-tools p {
+  margin: 0;
+}
+
+.lite-tools-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.lite-tools-bar progress {
+  flex: 1;
+  height: 8px;
+  accent-color: var(--accent);
+}
+
 /* It may be the end of a gateway's log. */
 .run-panel .run-why {
   max-height: 160px;

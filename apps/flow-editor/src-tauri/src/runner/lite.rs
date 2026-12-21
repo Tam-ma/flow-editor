@@ -1,14 +1,16 @@
 //! Lite's runner, `tamma-brain-flows run`: the real Lite Worker on a gateway of its own, on this
-//! computer only. The installers bring the one of the release pinned in
-//! `apps/flow-editor/lite-runner.json`; a build for development uses the one built in a
-//! `tamma-brain` checkout, and the owner may pick another.
+//! computer only. It is the release the flows name, which the editor downloads once and keeps
+//! (GitHub's tooling, `crate::github`); with none named, a developer folder (a `tamma-brain`
+//! checkout) is used, and the owner may pick another program.
 //!
-//! The program is not enough: it needs its Worker, and Node for `npx wrangler`, which runs it. The
-//! installers bring a Node of their own with it, so a run of the editor's own runner needs nothing
-//! installed, and when it cannot be used the page only says so and offers to try again. A developer
-//! folder uses the computer's Node: an app opened from the Finder has none of the shell's PATH, so
-//! Node is looked for here, and what is missing there is said with the commands that bring it.
-//! Nothing is built or installed for the owner.
+//! The program is not enough: it needs its Worker, and Node for wrangler, which runs it. A release
+//! that brings its own wrangler (`wrangler/`) is given the editor's Node to run it on (`--node`);
+//! an older one runs `npx wrangler`. The installers bring a Node of their own, so a run needs nothing
+//! installed, and when the release cannot be had the page only says so and offers to get it or to
+//! try again. A developer folder, and a build for development, use the computer's Node: an app
+//! opened from the Finder has none of the shell's PATH, so Node is looked for here, and what is
+//! missing there is said with the commands that bring it. Nothing is built or installed for the
+//! owner.
 
 use super::process::{Limits, LIMITS};
 use super::{
@@ -53,19 +55,43 @@ const NODE: (u32, u32) = (22, 12);
 /// Node's program, and the `npx` beside it, as their installers name them.
 pub const NODE_FILE: &str = if cfg!(windows) { "node.exe" } else { "node" };
 const NPX_FILE: &str = if cfg!(windows) { "npx.cmd" } else { "npx" };
-/// npm's npx, which the `npx` beside the editor's own Node runs.
-#[cfg(test)]
-const NPX_CLI: &str = "node_modules/npm/bin/npx-cli.js";
+/// The wrangler a release brings, in its folder.
+pub const WRANGLER: &str = "wrangler/node_modules/wrangler/bin/wrangler.js";
 
-/// What the page says when the editor's own runner cannot be used, with why, and nothing to build
-/// or install.
+/// What the page says when the release the flows name cannot be used, with why under Details, and
+/// nothing to build or install.
 pub const NOT_AVAILABLE: &str = "This version's runner isn't available.";
+/// What it says of the release, when it is not on this computer yet: to download once.
+pub const GET_ONCE: &str = "This version's runner is downloaded once, then kept on this computer.";
+/// ... and when GitHub cannot be reached to get it.
+pub const INTERNET_ONCE: &str =
+    "Lite test runs need the internet once to get this version's runner.";
+/// ... and when asking for it failed otherwise.
+pub const COULD_NOT_GET: &str = "This version's runner could not be downloaded.";
+/// Why a run does not start with a release that is not kept: a start asks GitHub nothing.
+pub const NOT_KEPT: &str = "This version's runner is not on this computer: look again to get it.";
+/// Why, when the flows name none.
+pub const NONE_NAMED: &str = "The flows name no version of Lite's runner.";
 
-/// The release of Lite's runner that the installers bring, and the Node they bring with it.
+/// What was said, as a sentence of its own.
+pub fn sentence(said: &str) -> String {
+    let mut chars = said.trim().chars();
+    let mut out: String = chars
+        .next()
+        .into_iter()
+        .flat_map(char::to_uppercase)
+        .collect();
+    out.extend(chars);
+    if !out.ends_with('.') {
+        out.push('.');
+    }
+    out
+}
+
+/// What Lite's runner runs with that the installers bring: Node, and what an older release gets
+/// before its first run (`tools::tools`).
 #[derive(Debug, serde::Deserialize)]
 pub struct Pin {
-    pub release: String,
-    pub commit: String,
     pub node: NodePin,
 }
 
@@ -80,53 +106,34 @@ pub fn pin() -> Pin {
         .expect("lite-runner.json is a pin")
 }
 
-/// The runner that came with the editor, as an installer put it in place.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Bundled {
-    pub program: PathBuf,
-    pub worker: PathBuf,
-    /// Its folder in the editor's resources, which the runner takes for its root.
-    pub root: PathBuf,
-    pub commit: String,
-    /// The folder of the Node that came with it, with `npx` beside it.
-    pub node: PathBuf,
-}
-
-/// The parts of the runner that came with the editor, as `lite-bundle.json` lists them for the
-/// fetch and the installers' checks too: its program, and the files of its resources folder that
-/// every system has and those of each.
+/// The parts of the Node that came with the editor, as `lite-bundle.json` lists them for the
+/// fetch and the installers' checks too: those every system has, and those of each.
 #[derive(serde::Deserialize)]
 struct Parts {
-    program: String,
     resources: Vec<String>,
     unix: Vec<String>,
     windows: Vec<String>,
 }
 
-fn parts() -> Parts {
-    serde_json::from_str(include_str!("../../../lite-bundle.json"))
-        .expect("lite-bundle.json lists the parts")
-}
-
-/// The files of the runner's resources folder on this system, by their place in it.
-pub fn resource_parts() -> Vec<String> {
+/// The files of the editor's Node on this system, by their place in its folder.
+pub fn node_parts() -> Vec<String> {
     let Parts {
         mut resources,
         unix,
         windows,
-        ..
-    } = parts();
+    } = serde_json::from_str(include_str!("../../../lite-bundle.json"))
+        .expect("lite-bundle.json lists the parts");
     resources.extend(if cfg!(windows) { windows } else { unix });
-    resources
+    let in_node = |p: String| p.strip_prefix("node/").map(Into::into).unwrap_or(p);
+    resources.into_iter().map(in_node).collect()
 }
 
-/// What is wrong with the editor's own runner, plainly, with the one thing to do about it.
+/// What is wrong with the Node that came with the editor, plainly, with the one thing to do.
 pub const PART_MISSING: &str = "Part of the editor is missing.";
-pub const PART_OF_ANOTHER_VERSION: &str = "Part of the editor is of another version.";
 pub const PART_DOES_NOT_START: &str = "Part of the editor does not start.";
 
-/// `what` is wrong with the editor's own runner, as one of the lines above, and `details` the
-/// paths and versions behind it.
+/// `what` is wrong with the editor's Node, as one of the lines above, and `details` the paths and
+/// versions behind it.
 pub fn again(what: &str, details: String) -> Need {
     Need {
         details: Some(details),
@@ -134,52 +141,57 @@ pub fn again(what: &str, details: String) -> Need {
     }
 }
 
-/// The runner that came with the editor: its program beside the editor's, and the Worker it
-/// starts, its COMMIT and its Node in the editor's resources (`resources`). None when neither is
-/// there, as in a build for development; a part missing is a broken install, not such a build.
-pub fn bundled(programs: &Path, resources: &Path) -> Option<Result<Bundled, Need>> {
-    let program = programs.join(format!(
-        "{}{}",
-        parts().program,
-        std::env::consts::EXE_SUFFIX
-    ));
-    if !program.exists() && !resources.exists() {
+/// The Node that came with the editor, in `dir`, whole and starting (`ask` asks it its version).
+/// None when it is not there, as in a build for development; a part missing is a broken install,
+/// not such a build.
+pub fn editor_node(
+    dir: &Path,
+    ask: impl Fn(&Path) -> Result<String, String>,
+) -> Option<Result<PathBuf, Need>> {
+    if !dir.exists() {
         return None;
     }
-    let lacks = |file: &Path| again(PART_MISSING, format!("{} is missing.", file.display()));
-    if !program.is_file() {
-        return Some(Err(lacks(&program)));
-    }
-    for part in resource_parts() {
-        let file = resources.join(&part);
+    for part in node_parts() {
+        let file = dir.join(&part);
         if !file.is_file() {
-            return Some(Err(lacks(&file)));
+            let details = format!("{} is missing.", file.display());
+            return Some(Err(again(PART_MISSING, details)));
         }
     }
-    let file = resources.join("COMMIT");
-    let Ok(commit) = fs::read_to_string(&file) else {
-        return Some(Err(lacks(&file)));
-    };
-    let (commit, pin) = (commit.trim().to_owned(), pin());
-    if commit != pin.commit {
-        let short = |c: &str| c.chars().take(8).collect::<String>();
-        let details = format!(
-            "Its Lite runner, in {}, is of {}, not {} ({}), which the editor was made with.",
-            resources.display(),
-            short(&commit),
-            short(&pin.commit),
-            pin.release
-        );
-        return Some(Err(again(PART_OF_ANOTHER_VERSION, details)));
+    if let Err(why) = ask(&dir.join(NODE_FILE)) {
+        let node = pin().node.version;
+        let details = format!("The Node {node} that came with the editor will not do: {why}.");
+        return Some(Err(again(PART_DOES_NOT_START, details)));
     }
-    let (worker, node) = (resources.join("lite-worker"), resources.join("node"));
-    Some(Ok(Bundled {
-        program,
-        worker: crate::published::plain(&worker),
-        root: crate::published::plain(resources),
-        commit,
-        node: crate::published::plain(&node),
-    }))
+    Some(Ok(crate::published::plain(dir)))
+}
+
+/// A release of the runner as it is kept: the folder its program is in, which the runner takes for
+/// its root, the Worker it starts, whether it brings wrangler, and its commit.
+pub struct Released {
+    pub root: PathBuf,
+    pub worker: PathBuf,
+    pub wrangler: bool,
+    pub commit: String,
+}
+
+impl Released {
+    /// Its commit, as a version is shown.
+    pub fn short(&self) -> String {
+        self.commit.chars().take(7).collect()
+    }
+}
+
+/// The release that `program` is of, as GitHub's tooling keeps it, every file of it checked.
+pub fn released(program: &Path) -> Released {
+    let root = program.parent().unwrap_or(program).to_owned();
+    let commit = fs::read_to_string(root.join("COMMIT")).unwrap_or_default();
+    Released {
+        worker: root.join("lite-worker"),
+        wrangler: root.join(WRANGLER).is_file(),
+        commit: commit.trim().to_owned(),
+        root,
+    }
 }
 
 /// An abort is taken at the next stage, so one that comes while the gateway starts waits for it.
@@ -252,6 +264,8 @@ pub struct Place {
     pub worker: PathBuf,
     /// The folder with `node` and `npx`.
     pub node: PathBuf,
+    /// The runner brings its own wrangler, which it runs on this Node.
+    pub wrangler: bool,
 }
 
 impl Place {
@@ -585,6 +599,9 @@ pub fn arguments(
     with("--workflow", workflow.as_ref());
     with("--worker", place.worker.as_os_str());
     with("--root", place.root.as_os_str());
+    if place.wrangler {
+        with("--node", place.node.join(NODE_FILE).as_os_str());
+    }
     if request.mode == Mode::Sandbox {
         // It asks for the file, also when there is nothing to say in it.
         let text = request.stand_ins.as_deref().unwrap_or(NO_RECEIPTS);
@@ -709,6 +726,24 @@ fn try_turn(lock: &Path, build: &str) -> Result<Turn, HostError> {
     Ok(Turn { held, first: true })
 }
 
+/// The Lite runs' lock, held alone: no run of any editor goes meanwhile. It is not waited for.
+pub fn alone(lock: &Path) -> Result<File, HostError> {
+    if let Some(dir) = lock.parent() {
+        fs::create_dir_all(dir).map_err(io)?;
+    }
+    let mut options = File::options();
+    options.read(true).write(true).create(true).truncate(false);
+    let held = options.open(lock).map_err(io)?;
+    match held.try_lock() {
+        Ok(()) => Ok(held),
+        Err(TryLockError::Error(e)) => Err(io(e)),
+        Err(TryLockError::WouldBlock) => Err(HostError::new(
+            ErrorKind::Busy,
+            "another editor is running a Lite flow: try again when it is over",
+        )),
+    }
+}
+
 /// Whether the line says that the gateway started: the first run after a build got through.
 pub fn started(line: &str) -> bool {
     line.contains("\"type\":\"run.started\"")
@@ -717,6 +752,7 @@ pub fn started(line: &str) -> bool {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::github::{Ask, Launch};
     use crate::runner::tests::{request, scratch};
     use serde_json::json;
 
@@ -844,6 +880,7 @@ pub(crate) mod tests {
             root: "/co".into(),
             worker: "/co/worker".into(),
             node: "/node/bin".into(),
+            wrangler: false,
         }
     }
 

@@ -80,6 +80,20 @@ pub const PROGRAM: &str = if cfg!(windows) {
     "Tamma.FlowRunner"
 };
 
+/// Lite's runner's program, in the folder of Lite's releases.
+const LITE_PROGRAM: &str = "tamma-brain-flows";
+
+/// What GitHub out of reach is said as.
+const OFFLINE: &str = "GitHub cannot be reached";
+
+/// A source's runner's program in its folder: Lite's is its own, every other is Brain's.
+pub fn program_of(source: &str) -> String {
+    match source {
+        "lite" => format!("{LITE_PROGRAM}{}", std::env::consts::EXE_SUFFIX),
+        _ => PROGRAM.into(),
+    }
+}
+
 /// The name the release gives this computer's system, if it builds one.
 pub fn system() -> Option<&'static str> {
     if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
@@ -181,7 +195,7 @@ pub enum ApiError {
 impl ApiError {
     fn said(&self, repository: &str) -> String {
         match self {
-            ApiError::Offline => "GitHub cannot be reached".into(),
+            ApiError::Offline => OFFLINE.into(),
             ApiError::NoAccess => format!("this account cannot open {repository}"),
             ApiError::TooBig => "it was larger than it should be".into(),
             ApiError::Other(why) => why.clone(),
@@ -494,6 +508,8 @@ impl Api for GhApi {
 pub enum Failure {
     /// There is no release of it yet, or none for this computer.
     Unpublished(String),
+    /// GitHub cannot be reached: what is kept, if anything, is still used.
+    Offline,
     Failed {
         why: String,
         detail: Option<String>,
@@ -509,9 +525,12 @@ impl Failure {
     }
 
     fn api(e: ApiError, repository: &str) -> Failure {
-        Failure::Failed {
-            why: e.said(repository),
-            detail: e.detail(),
+        match e {
+            ApiError::Offline => Failure::Offline,
+            e => Failure::Failed {
+                why: e.said(repository),
+                detail: e.detail(),
+            },
         }
     }
 
@@ -525,6 +544,7 @@ impl Failure {
     pub fn why(&self) -> &str {
         match self {
             Failure::Unpublished(why) | Failure::Failed { why, .. } => why,
+            Failure::Offline => OFFLINE,
         }
     }
 }
@@ -743,6 +763,26 @@ impl Lease {
             commit: commit.to_owned(),
         })
     }
+}
+
+#[cfg(test)]
+impl Lease {
+    /// Holds `dir` as a run does, for a test of what holds it.
+    pub fn held(dir: &Path) -> Lease {
+        let file = open_lease(dir).unwrap();
+        file.try_lock_shared().unwrap();
+        Lease {
+            file: Some(file),
+            parent: dir.parent().unwrap().to_owned(),
+            commit: "held-by-a-test".into(),
+        }
+    }
+}
+
+/// Whether a run holds `dir`.
+#[cfg(test)]
+pub fn is_held(dir: &Path) -> bool {
+    open_lease(dir).is_ok_and(|f| f.try_lock().is_err())
 }
 
 impl Drop for Lease {
@@ -1555,8 +1595,12 @@ fn unquarantine(dir: &Path) {
 }
 
 /// Starts the runner as the release says to check it: `manifest --flows <an empty folder>`, which
-/// ends with 0.
+/// ends with 0. Lite's has no `manifest`: it says what it is when asked `run` alone.
 pub fn starts(program: &Path) -> Result<(), String> {
+    let lite = program.file_stem().is_some_and(|stem| stem == LITE_PROGRAM);
+    if lite {
+        return crate::runner::lite_speaks(program, START_AT_MOST);
+    }
     starts_within(program, START_AT_MOST)
 }
 
@@ -1915,12 +1959,13 @@ pub fn fetch_runner(
             t.commit
         )));
     }
-    let program = format!("{top}/{PROGRAM}");
+    let name = program_of(source);
+    let program = format!("{top}/{name}");
     if !made.files.iter().any(|f| f.path == program) {
-        return Err(Failure::not_expected(format!("it has no {PROGRAM}")));
+        return Err(Failure::not_expected(format!("it has no {name}")));
     }
     unquarantine(&unpacked);
-    start(&unpacked.join(&top).join(PROGRAM)).map_err(|why| Failure::Failed {
+    start(&unpacked.join(&top).join(&name)).map_err(|why| Failure::Failed {
         why: "did not start".into(),
         detail: Some(why),
     })?;
@@ -1952,7 +1997,7 @@ pub fn fetch_runner(
     }
     let dir = switch_to(&unpacked, &parent, &t.commit).map_err(io_fail)?;
     let sha = kept.archive.map(|a| a.sha256).unwrap_or_default();
-    Ok((dir.join(&top).join(PROGRAM), sha))
+    Ok((dir.join(&top).join(name), sha))
 }
 
 fn asset_path(t: &Tooling, a: &Asset) -> String {
@@ -2003,6 +2048,10 @@ impl From<Failure> for FetchedState {
         match f {
             Failure::Unpublished(why) => FetchedState::Unpublished { why },
             Failure::Failed { why, detail } => FetchedState::Failed { why, detail },
+            Failure::Offline => FetchedState::Failed {
+                why: OFFLINE.into(),
+                detail: None,
+            },
         }
     }
 }

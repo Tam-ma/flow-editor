@@ -1,8 +1,9 @@
 name: installers
 
-# Unsigned installers for macOS and Windows, kept as downloadable artifacts of the run. Each brings
-# Lite's runner of the release pinned in apps/flow-editor/lite-runner.json, and the Node pinned there
-# for it, each checked by its SHA-256: a Lite run needs nothing installed.
+# Unsigned installers for macOS and Windows, kept as downloadable artifacts of the run: one for each
+# kind of Mac, and one for Windows. Each brings the Node that Lite's runner runs on, pinned in
+# apps/flow-editor/lite-runner.json and checked by its SHA-256. The runner is not in them: the
+# editor downloads the release the flows name, once.
 on:
   workflow_dispatch:
   push:
@@ -27,12 +28,21 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: macos
+          - name: macos-apple-silicon
             os: macos-latest
-            targets: aarch64-apple-darwin,x86_64-apple-darwin
-            target: universal-apple-darwin
-            args: --target universal-apple-darwin --bundles dmg
-            files: apps/flow-editor/src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+            arch: arm64
+            targets: aarch64-apple-darwin
+            target: aarch64-apple-darwin
+            args: --target aarch64-apple-darwin --bundles dmg
+            files: apps/flow-editor/src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
+          # Built and checked on an Intel Mac: its Node and window run there as they will.
+          - name: macos-intel
+            os: macos-15-intel
+            arch: x86_64
+            targets: x86_64-apple-darwin
+            target: x86_64-apple-darwin
+            args: --target x86_64-apple-darwin --bundles dmg
+            files: apps/flow-editor/src-tauri/target/x86_64-apple-darwin/release/bundle/dmg/*.dmg
           - name: windows
             os: windows-latest
             targets: x86_64-pc-windows-msvc
@@ -54,7 +64,7 @@ jobs:
         with:
           workspaces: apps/flow-editor/src-tauri
       - run: pnpm install --frozen-lockfile
-      - name: bring Lite's runner and its Node, as pinned
+      - name: bring the Node Lite's runner runs on, as pinned
         working-directory: apps/flow-editor
         run: node scripts/lite-runner.ts fetch --target ${{ matrix.target }}
       - name: build the installer
@@ -64,36 +74,31 @@ jobs:
         if: runner.os == 'macOS'
         env:
           FILES: ${{ matrix.files }}
+          ARCH: ${{ matrix.arch }}
+          NAME: ${{ matrix.name }}
         run: |
           set -euo pipefail
           dmgs=($FILES)
           test "${#dmgs[@]}" -eq 1
+          size=$(stat -f %z "${dmgs[0]}")
+          echo "$NAME: $(basename "${dmgs[0]}"), $size bytes ($(( size / 1000000 )) MB)" | tee -a "$GITHUB_STEP_SUMMARY"
           mkdir "$RUNNER_TEMP/dmg"
           hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" "${dmgs[0]}"
           app="$RUNNER_TEMP/Tamma Flow Editor.app"
           cp -R "$RUNNER_TEMP/dmg/Tamma Flow Editor.app" "$app"
           hdiutil detach "$RUNNER_TEMP/dmg"
           codesign --verify --deep --strict "$app"
-          lipo "$app/Contents/MacOS/tamma-flow-editor" -verify_arch arm64 x86_64
-          # Lite's runner: every part the editor needs, as lite-bundle.json lists them, both
-          # processors, the pinned commit, and it speaks as Lite's.
+          # Of its own processor, and of no other.
+          test "$(lipo -archs "$app/Contents/MacOS/tamma-flow-editor")" = "$ARCH"
+          # Lite's runner's Node: every part the editor needs, as lite-bundle.json lists them, of this
+          # processor, the pinned version, and npx runs with it and no other.
           bundle=apps/flow-editor/lite-bundle.json
           for part in $(node -p "const b = require('./$bundle'); [...b.resources, ...b.unix].join(' ')"); do
-            test -f "$app/Contents/Resources/lite-runner/$part" || { echo "the runner has no $part"; exit 1; }
+            test -f "$app/Contents/Resources/lite-runner/$part" || { echo "Node has no $part"; exit 1; }
           done
-          runner="$app/Contents/MacOS/$(node -p "require('./$bundle').program")"
-          lipo "$runner" -verify_arch arm64 x86_64
-          pinned=$(node -p "require('./apps/flow-editor/lite-runner.json').commit")
-          test "$(cat "$app/Contents/Resources/lite-runner/COMMIT")" = "$pinned"
-          # `run` alone is a mistake in its arguments: it says so as Lite's runner, with code 2.
-          code=0
-          said=$("$runner" run 2>/dev/null) || code=$?
-          test "$code" -eq 2 || { echo "the runner's usage exited with $code: $said"; exit 1; }
-          grep -q '"code":"RUNNER.USAGE"' <<<"$said"
-          grep -q '"schema":"tamma.flow-runner.v1"' <<<"$said"
-          # Its Node: both processors, the pinned version, and npx runs with it and no other.
+          test ! -e "$app/Contents/MacOS/tamma-brain-flows"
           node="$app/Contents/Resources/lite-runner/node"
-          lipo "$node/node" -verify_arch arm64 x86_64
+          test "$(lipo -archs "$node/node")" = "$ARCH"
           mkdir "$RUNNER_TEMP/home"
           bare=(env -i "PATH=$node:/usr/bin:/bin" "HOME=$RUNNER_TEMP/home")
           version=$(node -p "'v' + require('./apps/flow-editor/lite-runner.json').node.version")
@@ -119,25 +124,19 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $setup = @(Get-ChildItem $env:FILES)
           if ($setup.Count -ne 1) { throw "expected one installer, found $($setup.Count)" }
+          $size = $setup[0].Length
+          "windows: $($setup[0].Name), $size bytes ($([math]::Floor($size / 1000000)) MB)" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
           $install = Start-Process $setup[0].FullName -ArgumentList '/S' -Wait -PassThru
           if ($install.ExitCode -ne 0) { throw "the installer exited with $($install.ExitCode)" }
           $dir = Join-Path $env:LOCALAPPDATA 'Tamma Flow Editor'
           $exe = Join-Path $dir 'tamma-flow-editor.exe'
-          # Lite's runner: every part the editor needs, as lite-bundle.json lists them, the pinned
-          # commit, and it speaks as Lite's.
+          # Lite's runner's Node: every part the editor needs, as lite-bundle.json lists them, the
+          # pinned version, and npx runs with it and no other. The runner itself is not there.
           $bundle = Get-Content apps/flow-editor/lite-bundle.json -Raw | ConvertFrom-Json
           foreach ($part in @($bundle.resources) + @($bundle.windows)) {
-            if (-not (Test-Path -PathType Leaf (Join-Path $dir "lite-runner/$part"))) { throw "the runner has no $part" }
+            if (-not (Test-Path -PathType Leaf (Join-Path $dir "lite-runner/$part"))) { throw "Node has no $part" }
           }
-          $pinned = (Get-Content apps/flow-editor/lite-runner.json -Raw | ConvertFrom-Json).commit
-          $commit = (Get-Content (Join-Path $dir 'lite-runner\COMMIT') -Raw).Trim()
-          if ($commit -ne $pinned) { throw "the runner is of $commit, and $pinned is pinned" }
-          # `run` alone is a mistake in its arguments: it says so as Lite's runner, with code 2.
-          $said = (& (Join-Path $dir "$($bundle.program).exe") run 2>$null) -join "`n"
-          if ($LASTEXITCODE -ne 2) { throw "the runner's usage exited with $LASTEXITCODE`: $said" }
-          if (-not ($said -match '"code":"RUNNER.USAGE"')) { throw "the runner said: $said" }
-          if (-not ($said -match '"schema":"tamma.flow-runner.v1"')) { throw "the runner said: $said" }
-          # Its Node: the pinned version, and npx runs with it and no other.
+          if (Test-Path (Join-Path $dir 'tamma-brain-flows.exe')) { throw 'the runner is in the installer' }
           $node = Join-Path $dir 'lite-runner\node'
           $version = 'v' + (Get-Content apps/flow-editor/lite-runner.json -Raw | ConvertFrom-Json).node.version
           $path = $env:PATH
@@ -156,7 +155,7 @@ jobs:
           if (-not (Test-Path $env:FLOW_EDITOR_READY_FILE)) { throw 'the app window never finished loading' }
           Stop-Process -Id $app.Id -Force
           # Each program's code was checked where it ran; the step would otherwise end with the code
-          # of the last one, the runner's 2 among them.
+          # of the last one.
           exit 0
 
       # Never from a fork: its run would offer an installer of code nobody here has read.

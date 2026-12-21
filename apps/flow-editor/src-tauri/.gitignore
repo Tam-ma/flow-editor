@@ -1,6 +1,5 @@
 /target/
 /gen/schemas
-# Lite runner fetched for an installer: scripts/lite-runner.ts fetch
-/binaries/
+# The Node Lite's runner runs on, fetched for an installer: scripts/lite-runner.ts fetch
 /lite-runner/
 /.lite-runner-*/

@@ -37,6 +37,8 @@ const COMMANDS: &[&str] = &[
     "github_tools",
     "github_check_tools",
     "github_get_runner",
+    "tools_start",
+    "tools_read",
 ];
 
 fn main() {

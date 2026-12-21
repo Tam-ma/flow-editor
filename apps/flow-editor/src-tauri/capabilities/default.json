@@ -28,6 +28,8 @@
     "allow-run-read",
     "allow-run-order",
     "allow-run-stop",
+    "allow-tools-start",
+    "allow-tools-read",
     "allow-run-reserve",
     "allow-pick-runner",
     "allow-forget-runner",
