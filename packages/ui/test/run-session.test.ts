@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { isOver } from "@flow-editor/runner";
+import { isOver, type RunnerStatus } from "@flow-editor/runner";
 import { describe, expect, it } from "vitest";
 import { liteOlder, liteReady, MemoryRunner } from "../src/run/memoryRunner.ts";
 import {
@@ -526,6 +526,8 @@ describe("a Lite run whose runner's tools are still being got", () => {
     await stopping;
     await started;
     expect(stopped).toBe(true);
+    // npm is stopped too, with all it started, and lets go of what it held.
+    expect(runner.toolsStopped).toBe(1);
     await wait(100);
     expect(runner.requests).toEqual([]);
     expect(session.getState().tools).toBeNull();
@@ -545,5 +547,52 @@ describe("a Lite run whose runner's tools are still being got", () => {
     session.toolsAgain();
     await wait(100);
     expect(runner.requests).toEqual([]);
+  });
+
+  it("once they could not be got, tries again what the release the flows name now needs", async () => {
+    const { runner, session } = await setupLite([
+      { state: "failed", details: "npm error" } as never,
+    ]);
+    await session.start(lite());
+    expect(session.getState().tools?.state).toBe("failed");
+    expect(runner.toolsAsked).toBe(1);
+    // Meanwhile the flows name a release that brings its own wrangler: nothing to get first.
+    if (runner.lite) runner.lite.status = liteReady();
+    session.toolsAgain();
+    await until(session, () => runner.requests.length === 1);
+    expect(runner.toolsAsked).toBe(1);
+    expect(session.getState().tools).toBeNull();
+  });
+});
+
+describe("the release the flows name, downloaded without asking", () => {
+  const offer = (asset: number) => ({
+    repository: "sample-org/lite",
+    commit: `${asset}`.repeat(40).slice(0, 40),
+    asset,
+    size: 70_000_000 + asset,
+  });
+  const missing = (get: ReturnType<typeof offer>): RunnerStatus => ({
+    state: "missing",
+    why: "This version's runner is downloaded once, then kept on this computer.",
+    from: "release",
+    needs: [],
+    get,
+  });
+
+  it("is the one the flows name now, also when they changed while another came", async () => {
+    const runner = new MemoryRunner();
+    const [a, b] = [offer(1), offer(2)];
+    runner.lite = { status: missing(a), play: null, holdGet: true, downloads: [0] };
+    const session = new RunSession(runner);
+    await session.look("lite", "/m/lite");
+    await until(session, () => session.getState().gettingRunner !== null);
+    // The flows now name another release, while the first still comes.
+    runner.lite.status = missing(b);
+    await session.look("lite");
+    runner.lite.holdGet = false;
+    await until(session, () => session.statusOf("lite")?.state === "ready");
+    expect(runner.got.map((g) => g.get.asset)).toEqual([1, 2]);
+    expect(session.getState().gettingRunner).toBeNull();
   });
 });

@@ -2135,14 +2135,13 @@ pub mod tests {
         source: &str,
         t: &Tooling,
         system: &str,
-        start: &dyn Fn(&Path) -> Result<(), String>,
     ) -> Result<(PathBuf, String), Failure> {
         let shown = release(api, t, system).map(|r| r.archive).unwrap_or(Asset {
             id: 0,
             name: String::new(),
             size: 0,
         });
-        fetch_runner(api, root, source, t, system, &shown, start, &LIMITS)
+        fetch_runner(api, root, source, t, system, &shown, &LIMITS)
     }
 
     fn unpack_at(archive: &Path, into: &Path, top: &str) -> Result<(), String> {
@@ -2498,13 +2497,6 @@ pub mod tests {
         );
     }
 
-    fn started() -> impl Fn(&Path) -> Result<(), String> {
-        |p: &Path| {
-            assert!(p.ends_with(PROGRAM));
-            Ok(())
-        }
-    }
-
     #[test]
     fn a_release_without_this_computers_archive_is_not_available_for_this_version() {
         // As Lite's releases before Windows was built: every other system, and no Windows.
@@ -2589,7 +2581,7 @@ pub mod tests {
             let root = temp(name);
             let archive = lite_archive_of(entries);
             published(&api, &t, &archive, &sha256_of(&archive));
-            run_fetch(&api, &root, "lite", &t, SYSTEM, &|_: &Path| Ok(()))
+            run_fetch(&api, &root, "lite", &t, SYSTEM)
         };
         // As db3f458 has it, and as the older ones, which bring no wrangler.
         let (program, _) = fetch(&lite_entries(SYSTEM, true), "lite-whole").unwrap();
@@ -2654,11 +2646,7 @@ pub mod tests {
         let t = tooling("sample-org/lite");
         let archive = lite_archive_for(SYSTEM, true);
         published(&api, &t, &archive, &sha256_of(&archive));
-        let tried = |p: &Path| {
-            assert!(p.ends_with(program_of("lite")), "{}", p.display());
-            Ok(())
-        };
-        let (program, _) = run_fetch(&api, &root, "lite", &t, SYSTEM, &tried).unwrap();
+        let (program, _) = run_fetch(&api, &root, "lite", &t, SYSTEM).unwrap();
         assert!(program.ends_with(program_of("lite")));
         assert!(program
             .with_file_name("lite-worker")
@@ -2674,7 +2662,7 @@ pub mod tests {
         let root = temp("lite-program-brains");
         let archive = good_archive();
         published(&api, &t, &archive, &sha256_of(&archive));
-        let e = run_fetch(&api, &root, "lite", &t, SYSTEM, &tried).unwrap_err();
+        let e = run_fetch(&api, &root, "lite", &t, SYSTEM).unwrap_err();
         assert_eq!(
             e,
             Failure::not_expected(format!("it has no {}", program_of("lite")))
@@ -2707,26 +2695,6 @@ pub mod tests {
             release(&api, &t, SYSTEM),
             Err(Failure::Failed { .. })
         ));
-    }
-
-    /// Lite's runner says what it is when asked `run` alone: its schema on stdout, its options on
-    /// stderr, and code 2. That is how it is tried, as `manifest` is no command of its.
-    #[cfg(unix)]
-    #[test]
-    fn lites_runner_is_tried_as_lites() {
-        let at = temp("lite-tried");
-        let usage = "--definition --workflow --receipts --events --engine --break --step --control --worker --root";
-        let line = r#"{"schema":"tamma.flow-runner.v1","engine":3,"type":"error"}"#;
-        let lite = script(
-            &at,
-            &program_of("lite"),
-            &format!("[ \"$*\" = run ] || exit 9\necho '{usage}' >&2\necho '{line}'\nexit 2"),
-        );
-        starts(&lite).unwrap();
-        let other = temp("lite-tried-other");
-        let quiet = script(&other, &program_of("lite"), "exit 0");
-        let e = starts(&quiet).unwrap_err();
-        assert!(e.contains("cannot run flows"), "{e}");
     }
 
     #[test]
@@ -2775,7 +2743,7 @@ pub mod tests {
         let t = tooling("sample-org/brain");
         let archive = good_archive();
         published(&api, &t, &archive, &sha256_of(&archive));
-        let (program, sha) = run_fetch(&api, &root, "brain", &t, SYSTEM, &started()).unwrap();
+        let (program, sha) = run_fetch(&api, &root, "brain", &t, SYSTEM).unwrap();
         assert_eq!(sha, sha256_of(&archive));
         assert_eq!(
             program,
@@ -2799,9 +2767,8 @@ pub mod tests {
         // Kept: not downloaded again, nor tried.
         let shown = release(&api, &t, SYSTEM).unwrap().archive;
         let before = api.asked().len();
-        let never = |_: &Path| -> Result<(), String> { panic!("tried again") };
         assert_eq!(
-            fetch_runner(&api, &root, "brain", &t, SYSTEM, &shown, &never, &LIMITS).unwrap(),
+            fetch_runner(&api, &root, "brain", &t, SYSTEM, &shown, &LIMITS).unwrap(),
             (program, sha)
         );
         assert_eq!(api.asked().len(), before);
@@ -2822,10 +2789,9 @@ pub mod tests {
     fn fails_and_keeps_nothing(
         api: &MemoryApi,
         t: &Tooling,
-        start: &dyn Fn(&Path) -> Result<(), String>,
     ) -> Failure {
         let root = temp("bad");
-        let e = run_fetch(api, &root, "brain", t, SYSTEM, start).unwrap_err();
+        let e = run_fetch(api, &root, "brain", t, SYSTEM).unwrap_err();
         assert!(kept_runner(&root, "brain", t, true).is_none());
         let left: Vec<_> = fs::read_dir(root.join("brain/runner"))
             .unwrap()
@@ -2843,7 +2809,7 @@ pub mod tests {
         let t = tooling("sample-org/brain");
         let archive = good_archive();
         published(&api, &t, &archive, &"a".repeat(64));
-        match fails_and_keeps_nothing(&api, &t, &started()) {
+        match fails_and_keeps_nothing(&api, &t) {
             Failure::Failed { why, detail } => {
                 assert_eq!(why, "was not the file expected");
                 let detail = detail.unwrap();
@@ -2864,14 +2830,14 @@ pub mod tests {
             &format!("repos/{}/releases/assets/8", t.repository),
             ApiError::Offline,
         );
-        let e = fails_and_keeps_nothing(&api, &t, &started());
+        let e = fails_and_keeps_nothing(&api, &t);
         assert_eq!(e.why(), "could not be downloaded");
 
         // More than the release says it has.
         let mut longer = archive.clone();
         longer.push(0);
         api.has(&format!("repos/{}/releases/assets/8", t.repository), longer);
-        let e = fails_and_keeps_nothing(&api, &t, &started());
+        let e = fails_and_keeps_nothing(&api, &t);
         assert_eq!(e.why(), "could not be downloaded");
     }
 
@@ -2895,25 +2861,31 @@ pub mod tests {
             let api = MemoryApi::default();
             let t = tooling("sample-org/brain");
             published(&api, &t, &archive, &sha256_of(&archive));
-            let e = fails_and_keeps_nothing(&api, &t, &started());
+            let e = fails_and_keeps_nothing(&api, &t);
             assert_eq!(e.why(), "was not the file expected");
         }
     }
 
+    /// Nothing of an archive is run as it is fetched: only once every file of it is checked and its
+    /// version held for a start (`GitHub::launch`), and then by the runner's own code.
+    #[cfg(unix)]
     #[test]
-    fn a_runner_that_does_not_start_is_not_kept() {
+    fn nothing_of_a_runner_is_run_as_it_is_fetched() {
         let api = MemoryApi::default();
-        let t = tooling("sample-org/brain");
-        let archive = good_archive();
-        published(&api, &t, &archive, &sha256_of(&archive));
-        let refuses = |_: &Path| Err("it ended with 2".to_owned());
-        match fails_and_keeps_nothing(&api, &t, &refuses) {
-            Failure::Failed { why, detail } => {
-                assert_eq!(why, "did not start");
-                assert_eq!(detail.as_deref(), Some("it ended with 2"));
+        let t = tooling("sample-org/lite");
+        let mut entries = lite_entries(SYSTEM, true);
+        let ran = temp("ran-marks").join("ran");
+        for (path, _, data) in &mut entries {
+            if path.ends_with(&format!("/{}", program_of("lite"))) {
+                *data = format!("#!/bin/sh\ntouch '{}'\nexit 0\n", ran.display()).into_bytes();
             }
-            e => panic!("{e:?}"),
         }
+        let archive = lite_archive_of(&entries);
+        published(&api, &t, &archive, &sha256_of(&archive));
+        let root = temp("run-nothing");
+        let (program, _) = run_fetch(&api, &root, "lite", &t, SYSTEM).unwrap();
+        assert!(program.is_file());
+        assert!(!ran.exists(), "it was run as it was fetched");
     }
 
     #[test]
@@ -3060,26 +3032,6 @@ pub mod tests {
         );
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn the_runner_is_tried_as_the_release_says() {
-        use std::os::unix::fs::PermissionsExt;
-        let at = temp("starts");
-        let program = at.join(PROGRAM);
-        // Ends with 0 only for `manifest --flows <an empty folder>`, as the runner does.
-        fs::write(
-            &program,
-            "#!/bin/sh\n[ \"$1\" = manifest ] && [ \"$2\" = --flows ] && [ -d \"$3\" ] \
-             && [ -z \"$(ls -A \"$3\")\" ] && exit 0\nexit 2\n",
-        )
-        .unwrap();
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
-        starts(&program).unwrap();
-
-        fs::write(&program, "#!/bin/sh\nexit 2\n").unwrap();
-        assert_eq!(starts(&program), Err("it ended with 2".into()));
-        assert!(starts(&at.join("missing")).is_err());
-    }
 
     // ----- what the review of #35 found: each fails on the code before it -----
 
@@ -3096,7 +3048,7 @@ pub mod tests {
             let t = tooling("sample-org/brain");
             let archive = good_archive();
             published(&api, &t, &archive, &sha256_of(&archive));
-            let (program, _) = run_fetch(&api, &root, "brain", &t, SYSTEM, &started()).unwrap();
+            let (program, _) = run_fetch(&api, &root, "brain", &t, SYSTEM).unwrap();
             match change {
                 "dependency" => spoil(&program.with_file_name("lib").join("sample.dll")),
                 "program" => spoil(&program),
@@ -3213,7 +3165,7 @@ pub mod tests {
         let api = MemoryApi::default();
         let t = tooling("sample-org/brain");
         published(&api, &t, &archive, &sha256_of(&archive));
-        let e = fails_and_keeps_nothing(&api, &t, &started());
+        let e = fails_and_keeps_nothing(&api, &t);
         assert_eq!(e.why(), "was not the file expected");
     }
 
@@ -3246,7 +3198,7 @@ pub mod tests {
             ]})
             .to_string(),
         );
-        let e = fails_and_keeps_nothing(&api, &t, &started());
+        let e = fails_and_keeps_nothing(&api, &t);
         assert_eq!(e.why(), "could not be downloaded");
     }
 
@@ -3257,22 +3209,6 @@ pub mod tests {
         fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
         fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
         p
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn the_runner_is_tried_without_the_editors_environment() {
-        assert!(
-            std::env::var_os("CARGO_MANIFEST_DIR").is_some(),
-            "cargo sets it for tests"
-        );
-        let at = temp("env");
-        let seen = at.join("seen");
-        let program = script(&at, PROGRAM, &format!("env > '{}'\nexit 0", seen.display()));
-        starts(&program).unwrap();
-        let env = fs::read_to_string(&seen).unwrap();
-        assert!(!env.contains("CARGO_MANIFEST_DIR="), "{env}");
-        assert!(env.contains("PATH="), "{env}");
     }
 
     #[cfg(unix)]
@@ -3350,9 +3286,9 @@ pub mod tests {
         let archive = good_archive();
         published(&api, &t, &archive, &sha256_of(&archive));
         FAIL_SWITCH.with(|f| f.set(true));
-        assert!(run_fetch(&api, &root, "brain", &t, SYSTEM, &started()).is_err());
+        assert!(run_fetch(&api, &root, "brain", &t, SYSTEM).is_err());
         assert_eq!(current(&root.join("brain/runner"), COMMIT), None);
-        run_fetch(&api, &root, "brain", &t, SYSTEM, &started()).unwrap();
+        run_fetch(&api, &root, "brain", &t, SYSTEM).unwrap();
     }
 
     #[test]
@@ -3373,7 +3309,6 @@ pub mod tests {
             &t,
             SYSTEM,
             &shown,
-            &started(),
             &LIMITS,
         )
         .unwrap_err();
@@ -3463,29 +3398,8 @@ pub mod tests {
         let t = tooling("sample-org/brain");
         let archive = good_archive();
         published(&api.0, &t, &archive, &sha256_of(&archive));
-        let (program, _) = run_fetch(&api, &root, "brain", &t, SYSTEM, &started()).unwrap();
+        let (program, _) = run_fetch(&api, &root, "brain", &t, SYSTEM).unwrap();
         assert_eq!(fs::read(&program).unwrap(), b"#!/bin/sh\nexit 0\n");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_runner_that_takes_too_long_is_stopped_with_what_it_started() {
-        let at = temp("tree");
-        let pid = at.join("pid");
-        let program = script(
-            &at,
-            PROGRAM,
-            &format!("sleep 300 &\necho $! > '{}'\nsleep 300", pid.display()),
-        );
-        let e = starts_within(&program, Duration::from_secs(1)).unwrap_err();
-        assert!(e.contains("did not end"), "{e}");
-        let pid: i32 = fs::read_to_string(&pid).unwrap().trim().parse().unwrap();
-        let until = Instant::now() + Duration::from_secs(5);
-        // SAFETY: signal 0 only asks whether the process is there.
-        while unsafe { libc::kill(pid, 0) } == 0 {
-            assert!(Instant::now() < until, "what it started is still running");
-            std::thread::sleep(Duration::from_millis(50));
-        }
     }
 
     #[test]
@@ -3582,21 +3496,19 @@ pub mod tests {
     }
 
     #[test]
-    fn a_trial_that_changes_the_runner_keeps_the_version_in_use() {
+    fn a_fetch_that_fails_keeps_the_version_in_use() {
         let root = temp("trial");
         let api = MemoryApi::default();
         let t = tooling("sample-org/brain");
         let archive = good_archive();
         published(&api, &t, &archive, &sha256_of(&archive));
-        let (first, _) = run_fetch(&api, &root, "brain", &t, SYSTEM, &started()).unwrap();
+        let (first, _) = run_fetch(&api, &root, "brain", &t, SYSTEM).unwrap();
         let first_dir = in_use(&root.join("brain/runner"));
-        // The version in use goes bad, so the next fetch downloads it again; its trial changes it.
+        // The version in use goes bad, so the next fetch downloads it again; what it gets is not
+        // the file the release lists.
         spoil_same_size(&first.with_file_name("lib").join("sample.dll"));
-        let changes = |p: &Path| {
-            spoil_same_size(&p.with_file_name("lib").join("sample.dll"));
-            Ok(())
-        };
-        assert!(run_fetch(&api, &root, "brain", &t, SYSTEM, &changes).is_err());
+        published(&api, &t, &archive, &"a".repeat(64));
+        assert!(run_fetch(&api, &root, "brain", &t, SYSTEM).is_err());
         assert_eq!(
             in_use(&root.join("brain/runner")),
             first_dir,
@@ -3612,7 +3524,7 @@ pub mod tests {
         let t = tooling("sample-org/brain");
         let archive = good_archive();
         published(&api, &t, &archive, &sha256_of(&archive));
-        run_fetch(&api, &root, "brain", &t, SYSTEM, &started()).unwrap();
+        run_fetch(&api, &root, "brain", &t, SYSTEM).unwrap();
         // The same commit, uploaded again as another asset.
         let name = format!("{}.tar.gz", folder_of(SYSTEM));
         api.has(
@@ -3639,7 +3551,6 @@ pub mod tests {
             &t,
             SYSTEM,
             &shown,
-            &started(),
             &LIMITS,
         )
         .unwrap();
@@ -3798,7 +3709,7 @@ pub mod tests {
         let t = tooling("sample-org/brain");
         let archive = good_archive();
         published(&api, &t, &archive, &sha256_of(&archive));
-        run_fetch(&api, &root, "brain", &t, SYSTEM, &started()).unwrap();
+        run_fetch(&api, &root, "brain", &t, SYSTEM).unwrap();
         let (program, lease) = launchable(&root, "brain", &t).unwrap();
         let held = in_use(&root.join("brain/runner"));
 
@@ -3828,7 +3739,6 @@ pub mod tests {
             &t,
             SYSTEM,
             &shown,
-            &started(),
             &LIMITS,
         )
         .unwrap();
@@ -3849,7 +3759,7 @@ pub mod tests {
     fn kept_runner_for(root: &Path, api: &MemoryApi, t: &Tooling) -> (PathBuf, PathBuf) {
         let archive = good_archive();
         published(api, t, &archive, &sha256_of(&archive));
-        run_fetch(api, root, "brain", t, SYSTEM, &started()).unwrap();
+        run_fetch(api, root, "brain", t, SYSTEM).unwrap();
         let parent = root.join("brain/runner");
         (in_use(&parent), parent)
     }
@@ -3876,7 +3786,7 @@ pub mod tests {
             name,
             size: archive.len() as u64,
         };
-        fetch_runner(api, root, "brain", t, SYSTEM, &shown, &started(), &LIMITS).unwrap();
+        fetch_runner(api, root, "brain", t, SYSTEM, &shown, &LIMITS).unwrap();
     }
 
     /// Another program holding `file` shared until it is killed: another instance of the app.
@@ -4048,7 +3958,7 @@ pub mod tests {
         let api = MemoryApi::default();
         let t = tooling("sample-org/brain");
         published(&api, &t, &archive, &sha256_of(&archive));
-        let e = fails_and_keeps_nothing(&api, &t, &started());
+        let e = fails_and_keeps_nothing(&api, &t);
         assert_eq!(e.why(), "was not the file expected");
     }
 
@@ -4080,7 +3990,7 @@ pub mod tests {
         let system = system().unwrap();
         let r = release(&api, &t, system).unwrap();
         eprintln!("{} is {} bytes", r.archive.name, r.archive.size);
-        let (program, sha) = run_fetch(&api, &root, "brain", &t, system, &starts).unwrap();
+        let (program, sha) = run_fetch(&api, &root, "brain", &t, system).unwrap();
         eprintln!("kept {} ({sha})", program.display());
         let (deep, _) = kept_runner(&root, "brain", &t, true).unwrap();
         assert_eq!(deep, program);
@@ -4107,7 +4017,7 @@ pub mod tests {
         let r = release(&api, &t, system).unwrap();
         eprintln!("{} is {} bytes", r.archive.name, r.archive.size);
         let began = std::time::Instant::now();
-        let (program, sha) = run_fetch(&api, &root, "lite", &t, system, &starts).unwrap();
+        let (program, sha) = run_fetch(&api, &root, "lite", &t, system).unwrap();
         eprintln!(
             "kept {} ({sha}) in {:?}",
             program.display(),

@@ -737,13 +737,19 @@ mod ipc_tests {
             ("run_read", json!({ "run": 1 }), "missing"),
             ("run_order", order, "missing"),
             ("pick_runner", json!({ "source": "brain" }), "invalid"),
+            // Lite's runner is the release the flows name: no other program is asked for.
+            ("pick_runner", json!({ "source": "lite" }), "invalid"),
             // Only Lite's runner has tools to get before its first run.
             ("tools_start", json!({ "source": "desktop" }), "invalid"),
             ("tools_read", json!({ "source": "desktop" }), "invalid"),
+            ("tools_stop", json!({ "source": "desktop" }), "invalid"),
         ] {
             let e = invoke(&w, cmd, body).unwrap_err();
             assert_eq!(e["kind"], kind, "{cmd}: {e}");
         }
+        // Nothing is being got, so there is nothing to stop.
+        let stopped = invoke(&w, "tools_stop", json!({ "source": "lite" }));
+        assert_eq!(stopped, Ok(Value::Null));
         assert_eq!(invoke(&w, "run_stop", json!({ "run": 1 })), Ok(Value::Null));
         // None of these gets as far as a program.
         let info = invoke(&w, "publish_info", json!({})).unwrap();

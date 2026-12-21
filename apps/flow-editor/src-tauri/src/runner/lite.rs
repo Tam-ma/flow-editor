@@ -1011,53 +1011,6 @@ pub(crate) mod tests {
         assert!(arguments_of(bad, None).is_err());
     }
 
-    #[test]
-    fn what_is_not_built_is_named_with_the_commands_that_build_it() {
-        let dir = fs::canonicalize(scratch("lite-needs")).unwrap();
-        let need = program(&dir, None).unwrap_err();
-        assert!(need.what.contains("tamma-brain-flows, is not built"));
-        assert_eq!(need.commands, ["cargo build -p tamma-brain-flows"]);
-        assert_eq!(need.dir, Some(text(&dir)));
-
-        let need = worker(&dir).unwrap_err();
-        assert!(need.what.contains("Worker is not built"), "{}", need.what);
-        assert!(need
-            .commands
-            .last()
-            .unwrap()
-            .contains("worker-build --release"));
-        let built = dir.join(WORKER);
-        fs::create_dir_all(&built).unwrap();
-        // A build that stopped half way.
-        fs::write(built.join("index.js"), "").unwrap();
-        assert!(!worker(&dir).unwrap_err().commands.is_empty());
-        fs::write(built.join("package.json"), "{}").unwrap();
-        assert_eq!(worker(&dir).unwrap(), built);
-
-        let inside = dir.join("target/debug/tamma-brain-flows");
-        assert_eq!(checkout_of(&inside), Some(dir.clone()));
-        assert_eq!(checkout_of(Path::new("/nowhere/tamma-brain-flows")), None);
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_worker_is_reached_through_no_link() {
-        let dir = fs::canonicalize(scratch("lite-link")).unwrap();
-        let (co, outside) = (dir.join("co"), dir.join("outside"));
-        fs::create_dir_all(&outside).unwrap();
-        for name in ["index.js", "package.json"] {
-            fs::write(outside.join(name), "{}").unwrap();
-        }
-        let built = co.join(WORKER);
-        fs::create_dir_all(built.parent().unwrap()).unwrap();
-        std::os::unix::fs::symlink(&outside, &built).unwrap();
-        let need = worker(&co).unwrap_err();
-        assert!(need.what.contains("outside the checkout"), "{}", need.what);
-        assert!(need.commands.is_empty());
-        let _ = fs::remove_dir_all(&dir);
-    }
-
     #[cfg(unix)]
     #[test]
     fn a_program_is_lites_runner_when_it_speaks_as_one_and_has_every_option() {
@@ -1365,64 +1318,61 @@ pub(crate) mod tests {
         }
     }
 
+    /// A runner kept as the release the flows name, found without the editor's Node, as in a build
+    /// for development, which uses the computer's.
+    #[cfg(unix)]
+    fn kept(dir: &Path, run: &str) -> Runner {
+        let program = put_release(&dir.join("kept"), false, run);
+        let runner = Runner::default();
+        releases(&runner, Some(program), || unreachable!());
+        runner
+    }
+
     #[cfg(unix)]
     #[test]
-    fn all_that_is_missing_is_said_at_once() {
-        let dir = fs::canonicalize(scratch("lite-find")).unwrap();
-        let (runner, co) = (Runner::default(), dir.join("co"));
-        let no_checkout = || Err(HostError::new(ErrorKind::NotACheckout, "none"));
-        // The flows name no version of the runner, and there is no developer folder.
-        let said =
-            not_available(runner.find_lite(Ask::Status, no_checkout(), None, "linux", vec![]));
-        assert_eq!(said, ["The flows name no version of Lite's runner."]);
-
-        // Only a developer folder is told what to build, and that it needs a Node of its own.
-        fs::create_dir_all(&co).unwrap();
-        let found = runner.find_lite(Ask::Status, Ok(co.clone()), None, "macos", vec![]);
-        assert_eq!(whence(&found), Some(Origin::Checkout));
-        let (_, needs, _) = missing(found);
-        let of: Vec<_> = needs
-            .iter()
-            .map(|n| n.what.split(',').next().unwrap())
-            .collect();
-        assert_eq!(of[0], "The runner");
-        assert!(of[1].contains("Worker"), "{of:?}");
-        assert!(of[2].starts_with("Node 22.12"), "{of:?}");
-
-        let program = put_checkout(&co, "exit 0");
+    fn the_runner_the_flows_name_is_the_only_one_run() {
+        let dir = fs::canonicalize(scratch("lite-only")).unwrap();
         let node = put_node(&dir.join("node"), "22.12.0");
-        let find = |runner: &Runner, co| {
-            runner.find_lite(Ask::Status, co, None, "macos", vec![node.clone()])
+        // A tamma-brain checkout with its runner built, and a program picked before, in settings:
+        // neither is run, nor asked anything.
+        let ran = dir.join("ran");
+        let touch = format!("touch '{}'\nexit 0", ran.display());
+        let built = put_checkout(&dir.join("co"), &touch);
+        let runner = Runner::default();
+        runner.adopt(&json!({ "runners": { "lite": built } }));
+        let found = runner.find_lite(Ask::Status, "macos", vec![node.clone()]);
+        assert_eq!(whence(&found), Some(Origin::Release), "{found:?}");
+        assert_eq!(details(&found), None);
+        let Err(Status::Missing {
+            picked, instead, ..
+        }) = &found
+        else {
+            panic!("{found:?}");
         };
-        let found = find(&runner, Ok(co.clone())).unwrap();
-        let place = found.lite.unwrap();
-        assert_eq!((found.program, &place.root), (program.clone(), &co));
-        let real = found.real.unwrap();
-        assert_eq!((real.from, &*real.version), (Origin::Checkout, "engine 3"));
-        assert_eq!(
-            real.uses.iter().map(|u| u.name).collect::<Vec<_>>(),
-            ["Worker", "Node"]
-        );
+        assert_eq!((picked, instead), (&None, &None));
+        let (why, needs, _) = missing(found);
+        assert_eq!(why, "These flows don't name a Lite runner yet.");
+        assert!(needs.is_empty(), "{needs:?}");
+        assert!(!ran.exists(), "something else was run");
+        let e = runner
+            .find_lite(Ask::Start, "macos", vec![node.clone()])
+            .unwrap_err()
+            .refusal();
+        assert_eq!(e.kind, ErrorKind::NoRunner);
 
-        // One the owner picked brings its own checkout's Worker.
-        runner.adopt(&json!({ "runners": { "lite": program } }));
-        let found = find(&runner, no_checkout()).unwrap();
-        assert_eq!(found.lite.unwrap().root, co);
-        assert_eq!(found.real.unwrap().from, Origin::Picked);
-        let alone = dir.join("alone").join(PROGRAM);
-        fs::create_dir_all(dir.join("alone")).unwrap();
-        fs::copy(&program, &alone).unwrap();
-        runner.adopt(&json!({ "runners": { "lite": alone } }));
-        let (_, needs, picked) = missing(find(&runner, no_checkout()));
-        assert!(needs[0].what.contains("in no tamma-brain checkout"));
-        assert_eq!(picked, Some(text(&alone)));
-        // Nor does it take the Worker of the checkout chosen for the flows: it may be of another
-        // version of the runner.
-        let (_, needs, _) = missing(find(&runner, Ok(co.clone())));
-        assert!(
-            needs[0].what.contains("in no tamma-brain checkout"),
-            "{needs:?}"
-        );
+        // Named and kept: that one, whatever was picked before.
+        let runner = kept(&dir, "exit 0");
+        runner.adopt(&json!({ "runners": { "lite": built } }));
+        let found = runner
+            .find_lite(Ask::Status, "macos", vec![node.clone()])
+            .unwrap();
+        assert_eq!(found.real.as_ref().unwrap().from, Origin::Release);
+        assert!(found.program.starts_with(dir.join("kept")), "{found:?}");
+        assert_ne!(found.program, built);
+        assert!(!ran.exists());
+        // No other program can be chosen for it.
+        assert!(pickable("lite").is_err());
+        assert!(pickable("desktop").is_ok());
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1430,14 +1380,12 @@ pub(crate) mod tests {
     #[test]
     fn a_node_whose_npx_went_away_will_not_do_any_more() {
         let dir = fs::canonicalize(scratch("lite-npx")).unwrap();
-        let co = dir.join("co");
-        put_checkout(&co, "exit 0");
+        let runner = kept(&dir, "exit 0");
         let one = put_node(&dir.join("one"), "22.12.0");
         let two = put_node(&dir.join("two"), "24.0.0");
-        let runner = Runner::default();
         let find = |places: &[&PathBuf]| {
             let places = places.iter().map(|p| (*p).clone()).collect();
-            runner.find_lite(Ask::Status, Ok(co.clone()), None, "macos", places)
+            runner.find_lite(Ask::Status, "macos", places)
         };
         assert_eq!(find(&[&one, &two]).unwrap().lite.unwrap().node, one);
         fs::remove_file(one.join("npx")).unwrap();
@@ -1451,30 +1399,30 @@ pub(crate) mod tests {
     #[test]
     fn a_start_that_finds_something_gone_says_what() {
         let dir = fs::canonicalize(scratch("lite-gone")).unwrap();
-        let co = dir.join("co");
-        put_checkout(&co, "exit 0");
+        let program = put_release(&dir.join("kept"), false, "exit 0");
         let node = put_node(&dir.join("node"), "22.12.0");
         let runner = Runner::default();
-        let find = || {
-            runner.find_lite(
-                Ask::Status,
-                Ok(co.clone()),
-                None,
-                "macos",
-                vec![node.clone()],
-            )
-        };
-        assert!(find().is_ok());
-        fs::remove_file(co.join(WORKER).join("index.js")).unwrap();
-        let e = find().unwrap_err().refusal();
+        // Found by its names and sizes; a start checks every file, and finds it changed.
+        let p = program.clone();
+        runner.releases_from(std::sync::Arc::new(move |_: &str, ask| match ask {
+            Ask::Start => Launch::NotKept,
+            _ => Launch::Kept {
+                program: p.clone(),
+                lease: None,
+            },
+        }));
+        let e = runner
+            .find_lite(Ask::Start, "macos", vec![node.clone()])
+            .unwrap_err()
+            .refusal();
         assert_eq!(e.kind, ErrorKind::NoRunner);
-        assert!(e.message.contains("The Lite Worker is not built"), "{e}");
+        assert!(e.message.contains(NOT_KEPT), "{e}");
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[cfg(unix)]
     #[test]
-    fn the_runner_of_the_version_the_flows_name_is_used_unless_one_was_picked() {
+    fn the_runner_of_the_version_the_flows_name_is_used_with_the_editors_node() {
         let dir = fs::canonicalize(scratch("lite-release")).unwrap();
         let program = put_release(&dir.join("kept"), false, "exit 0");
         let top = program.parent().unwrap().to_owned();
@@ -1483,18 +1431,12 @@ pub(crate) mod tests {
         let runner = Runner::default();
         runner.node_at(ours.clone());
         releases(&runner, Some(program.clone()), || unreachable!());
-        let no_checkout = || Err(HostError::new(ErrorKind::NotACheckout, "none"));
-        let find = |co, places| runner.find_lite(Ask::Status, co, None, "macos", places);
+        let find = |places| runner.find_lite(Ask::Status, "macos", places);
 
-        // No checkout is needed, and the checkout's own comes after it. Nor is a Node of the
-        // computer's: the one that came with the editor is used, also when there is one.
-        let co = dir.join("co");
-        let built = put_checkout(&co, "exit 0");
-        for (co, places) in [
-            (no_checkout(), vec![]),
-            (Ok(co.clone()), vec![system.clone()]),
-        ] {
-            let found = find(co, places).unwrap();
+        // No Node of the computer's is needed: the one that came with the editor is used, also
+        // when there is one.
+        for places in [vec![], vec![system.clone()]] {
+            let found = find(places).unwrap();
             assert_eq!(found.program, program);
             assert!(found.lease.is_none(), "only a start holds it");
             let place = found.lite.unwrap();
@@ -1511,7 +1453,7 @@ pub(crate) mod tests {
         }
         // A start holds the version for the run.
         let found = runner
-            .find_lite(Ask::Start, no_checkout(), None, "macos", vec![])
+            .find_lite(Ask::Start, "macos", vec![])
             .unwrap();
         assert!(found.lease.is_some());
 
@@ -1519,44 +1461,13 @@ pub(crate) mod tests {
         let dev = Runner::default();
         dev.node_at(dir.join("nowhere"));
         releases(&dev, Some(program.clone()), || unreachable!());
-        let found = dev.find_lite(
-            Ask::Status,
-            no_checkout(),
-            None,
-            "macos",
-            vec![system.clone()],
-        );
+        let found = dev.find_lite(Ask::Status, "macos", vec![system.clone()]);
         assert_eq!(found.unwrap().lite.unwrap().node, system);
-        let found = dev.find_lite(Ask::Status, no_checkout(), None, "macos", vec![]);
+        let found = dev.find_lite(Ask::Status, "macos", vec![]);
         assert_eq!(whence(&found), Some(Origin::Release));
         let (_, needs, _) = missing(found);
         assert!(needs[0].what.starts_with("Node 22.12"), "{needs:?}");
 
-        // One the owner picked comes first, with its own checkout's Worker and the computer's Node.
-        runner.adopt(&json!({ "runners": { "lite": built } }));
-        let found = find(no_checkout(), vec![system.clone()]).unwrap();
-        assert_eq!(found.lite.as_ref().unwrap().node, system);
-        assert_eq!((&found.program, found.lite.unwrap().root), (&built, co));
-        assert_eq!(found.real.unwrap().from, Origin::Picked);
-        let found = find(no_checkout(), vec![]);
-        assert_eq!(whence(&found), Some(Origin::Picked));
-        let (_, needs, _) = missing(found);
-        assert!(needs[0].what.starts_with("Node 22.12"), "{needs:?}");
-        // When it is no runner, forgetting it goes back to the version the flows name.
-        let alone = dir.join("alone").join(PROGRAM);
-        put_script(&alone, "exit 0");
-        runner.adopt(&json!({ "runners": { "lite": alone } }));
-        let gone = find(no_checkout(), vec![system.clone()]);
-        assert!(
-            matches!(
-                &gone,
-                Err(Status::Missing {
-                    instead: Some(Origin::Release),
-                    ..
-                })
-            ),
-            "{gone:?}"
-        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1577,13 +1488,7 @@ pub(crate) mod tests {
             runner.node_at(ours.clone());
             releases(&runner, Some(program.clone()), || unreachable!());
             let found = runner
-                .find_lite(
-                    Ask::Status,
-                    Err(HostError::new(ErrorKind::NotACheckout, "none")),
-                    None,
-                    "macos",
-                    vec![],
-                )
+                .find_lite(Ask::Status, "macos", vec![])
                 .unwrap();
             let place = found.lite.clone().unwrap();
             assert_eq!(place.wrangler, wrangler);
@@ -1619,7 +1524,7 @@ pub(crate) mod tests {
             let runner = Runner::default();
             runner.node_at(ours.clone());
             runner.releases_from(std::sync::Arc::new(move |_: &str, _| launch()));
-            runner.find_lite(Ask::Status, Ok(co.clone()), None, "macos", vec![])
+            runner.find_lite(Ask::Status, "macos", vec![])
         };
         // A new install, before the sign-in: no flows, so no version of the runner either.
         let found = find(|| Launch::NoFlows);
@@ -1663,7 +1568,6 @@ pub(crate) mod tests {
         );
         let runner = Runner::default();
         runner.node_at(put_editor_node(&dir.join("node")));
-        let no_checkout = || Err(HostError::new(ErrorKind::NotACheckout, "none"));
         // GitHub's tooling finds it by its names and sizes for a status; every file of it is
         // checked only for a start, which finds it changed.
         let p = program.clone();
@@ -1674,7 +1578,7 @@ pub(crate) mod tests {
             },
             _ => Launch::NotKept,
         }));
-        let found = runner.find_lite(Ask::Status, no_checkout(), None, "macos", vec![]);
+        let found = runner.find_lite(Ask::Status, "macos", vec![]);
         assert!(!ran.exists(), "it was run before it was checked");
         assert_eq!(whence(&found), Some(Origin::Release), "{found:?}");
         let (why, ..) = missing(found);
@@ -1692,14 +1596,14 @@ pub(crate) mod tests {
                 lease: Some(crate::github::tools::Lease::held(&t)),
             },
         }));
-        let found = runner.find_lite(Ask::Status, no_checkout(), None, "macos", vec![]);
+        let found = runner.find_lite(Ask::Status, "macos", vec![]);
         assert!(found.is_ok(), "{found:?}");
         assert!(ran.exists());
         assert!(!crate::github::tools::is_held(&top));
         // Its version is known now: the next status runs nothing.
         fs::remove_file(&ran).unwrap();
         runner
-            .find_lite(Ask::Status, no_checkout(), None, "macos", vec![])
+            .find_lite(Ask::Status, "macos", vec![])
             .unwrap();
         assert!(!ran.exists());
         let _ = fs::remove_dir_all(&dir);
@@ -1718,13 +1622,7 @@ pub(crate) mod tests {
             runner.node_at(ours.clone());
             releases(&runner, Some(program), || unreachable!());
             let found = runner
-                .find_lite(
-                    Ask::Start,
-                    Err(HostError::new(ErrorKind::NotACheckout, "none")),
-                    None,
-                    "macos",
-                    vec![],
-                )
+                .find_lite(Ask::Start, "macos", vec![])
                 .unwrap();
             let run = runner.reserve().unwrap();
             let dry = json!({ "source": "lite", "mode": "dry-run", "workflow": "p" });
@@ -1756,7 +1654,7 @@ pub(crate) mod tests {
             runner.node_at(ours.clone());
             releases(&runner, None, missing);
             // A developer folder is not used in its place.
-            runner.find_lite(ask, Ok(co.clone()), None, "macos", vec![])
+            runner.find_lite(ask, "macos", vec![])
         };
         let said = |found: Result<Found, Status>| {
             assert_eq!(whence(&found), Some(Origin::Release), "{found:?}");
@@ -1842,13 +1740,7 @@ pub(crate) mod tests {
             let runner = Runner::default();
             runner.node_at(node.into());
             releases(&runner, Some(program.clone()), || unreachable!());
-            let found = runner.find_lite(
-                Ask::Status,
-                Ok(dir.clone()),
-                None,
-                "macos",
-                vec![system.clone()],
-            );
+            let found = runner.find_lite(Ask::Status, "macos", vec![system.clone()]);
             not_available(found)
         };
         for (i, part) in node_parts().iter().enumerate() {
@@ -1881,13 +1773,7 @@ pub(crate) mod tests {
         runner.node_at(put_editor_node(&dir.join("node")));
         releases(&runner, Some(program), || unreachable!());
         let found = runner
-            .find_lite(
-                Ask::Start,
-                Err(HostError::new(ErrorKind::NotACheckout, "none")),
-                None,
-                "macos",
-                vec![],
-            )
+            .find_lite(Ask::Start, "macos", vec![])
             .unwrap();
         let run = runner.reserve().unwrap();
         let dry = json!({ "source": "lite", "mode": "dry-run", "workflow": "p" });
@@ -1906,7 +1792,7 @@ pub(crate) mod tests {
     #[test]
     fn on_another_system_it_is_unavailable_whatever_is_there() {
         let found =
-            Runner::default().find_lite(Ask::Status, Ok("/".into()), None, "freebsd", vec![]);
+            Runner::default().find_lite(Ask::Status, "freebsd", vec![]);
         assert!(
             matches!(found, Err(Status::Unavailable { .. })),
             "{found:?}"
@@ -1943,10 +1829,9 @@ pub(crate) mod tests {
     #[test]
     fn a_run_that_ends_before_what_is_waited_for_is_not_waited_for_any_more() {
         let dir = fs::canonicalize(scratch("lite-until")).unwrap();
-        put_checkout(&dir.join("co"), "echo '{\"type\":\"run.started\"}'; exit 1");
+        let runner = kept(&dir, "echo '{\"type\":\"run.started\"}'; exit 1");
         let node = put_node(&dir.join("node"), "22.12.0");
-        let runner = Runner::default();
-        let found = runner.find_lite(Ask::Status, Ok(dir.join("co")), None, "macos", vec![node]);
+        let found = runner.find_lite(Ask::Status, "macos", vec![node]);
         let run = runner.reserve().unwrap();
         let dry = json!({ "source": "lite", "mode": "dry-run", "workflow": "p" });
         runner.start(run, found.unwrap(), request(dry)).unwrap();
@@ -2039,8 +1924,8 @@ pub(crate) mod tests {
         let dir = fs::canonicalize(scratch("lite-env")).unwrap();
         // It names its variables, waits at a pause, and leaves something outside its own process
         // group that clears itself away, as the real one does.
-        let program = put_checkout(
-            &dir.join("co"),
+        let runner = kept(
+            &dir,
             r#"names=$(env | cut -d= -f1 | sort | tr '\n' ' ')
 echo "{\"type\":\"run.started\",\"names\":\"$names\",\"path\":\"$PATH\",\"temp\":\"$TMPDIR\"}"
 echo '{"type":"stage.paused"}'
@@ -2051,18 +1936,11 @@ perl -e 'setpgrp(0, 0); exit if fork; select(undef, undef, undef, 0.4); rmdir $A
   "$TMPDIR/tamma-flow-runner-1" >/dev/null 2>&1
 exit 3"#,
         );
-        let runner = Runner::default();
         let lock = marks(&runner, &dir);
         let node = put_node(&dir.join("node"), "22.12.0");
         let find = || {
             runner
-                .find_lite(
-                    Ask::Status,
-                    Ok(dir.join("co")),
-                    None,
-                    "macos",
-                    vec![node.clone()],
-                )
+                .find_lite(Ask::Status, "macos", vec![node.clone()])
                 .unwrap()
         };
         let began = Instant::now();
@@ -2093,7 +1971,7 @@ exit 3"#,
         );
         assert!(took < Duration::from_secs(5), "{took:?}");
         let build = fs::read_to_string(&lock).unwrap();
-        assert!(build.contains(&*text(&program)), "{build}");
+        assert!(build.contains(&*text(&find().program)), "{build}");
 
         // Another editor's first run holds this one off, and the place is free again.
         let other = fs::File::open(&lock).unwrap();
@@ -2302,13 +2180,7 @@ exit 3"#,
                 .clone()
                 .ok_or(HostError::new(ErrorKind::NotACheckout, "none"));
             let found = runner
-                .find_lite(
-                    Ask::Start,
-                    co,
-                    target.clone(),
-                    std::env::consts::OS,
-                    places.clone(),
-                )
+                .find_lite(Ask::Start, std::env::consts::OS, places.clone())
                 .unwrap_or_else(|s| panic!("{s:?}"));
             let from = found.real.as_ref().unwrap().from;
             assert_eq!(from == Origin::Release, release.is_some());

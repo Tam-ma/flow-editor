@@ -8,7 +8,7 @@ import {
   crowded,
   keptRoute,
   liteFirstRun,
-  liteNeeds,
+  liteNoneNamed,
   liteNotAvailable,
   liteOffline,
   liteRun,
@@ -1528,11 +1528,11 @@ function LITE_SCENES(): Scene[] {
         },
       },
       {
-        name: "lite-run-not-built",
-        says: "With a developer folder, a tamma-brain checkout: what to build there, and its Node.",
+        name: "lite-run-none-named",
+        says: "Flows that name no Lite runner yet: said plainly, nothing run, and no other offered.",
         go: async (page) => {
-          await openLite(page, { status: liteNeeds });
-          await expect(page.getByTestId("runner-need")).toHaveCount(3);
+          await openLite(page, { status: liteNoneNamed });
+          await expect(page.getByTestId("look-again")).toHaveText("Try again");
         },
       },
     ] satisfies Scene[]

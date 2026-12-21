@@ -3,7 +3,7 @@ import {
   asPaused,
   asSandbox,
   liteFirstRun,
-  liteNeeds,
+  liteNoneNamed,
   liteNotAvailable,
   liteOffline,
   liteRun,
@@ -123,12 +123,14 @@ test("with no internet and nothing kept, it says the internet is needed once", a
   await expect(page.getByTestId("get-runner")).toHaveCount(0);
 });
 
-test("what is missing in a developer folder is listed with its commands, and nothing is simulated", async ({
+test("flows that name no Lite runner yet say so, run nothing, and offer no other", async ({
   page,
 }) => {
-  await openLite(page, { status: liteNeeds });
-  await expect(page.getByTestId("runner-need")).toHaveCount(3);
-  await expect(page.getByTestId("no-runner")).toContainText("worker-build --release");
+  await openLite(page, { status: liteNoneNamed });
+  await expect(page.getByTestId("no-runner")).toContainText(
+    "These flows don't name a Lite runner yet.",
+  );
+  await expect(page.getByTestId("pick-runner")).toHaveCount(0);
   await expect(page.getByTestId("run")).toHaveCount(0);
   await expect(page.getByTestId("simulated")).toHaveCount(0);
 });

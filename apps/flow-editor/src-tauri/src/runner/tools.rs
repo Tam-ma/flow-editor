@@ -422,7 +422,7 @@ mod tests {
     use crate::github::Ask;
     #[cfg(unix)]
     use crate::runner::lite::tests::{
-        marks, put_checkout, put_editor_node, put_release, put_script, releases,
+        marks, put_editor_node, put_release, put_script, releases,
     };
     use crate::runner::tests::scratch;
     use crate::runner::{Found, Runner, Status};
@@ -476,7 +476,7 @@ mod tests {
         fs::create_dir_all(dir.join("cache")).unwrap();
         *runner.npm_cache.lock().unwrap() = Some(dir.join("cache"));
         let no_checkout = Err(HostError::new(ErrorKind::NotACheckout, "none"));
-        let found = runner.find_lite(Ask::Status, no_checkout, None, "macos", vec![]);
+        let found = runner.find_lite(Ask::Status, "macos", vec![]);
         (runner, found.unwrap())
     }
 
@@ -534,18 +534,42 @@ echo '{{}}' > "{at}/.package-lock.json""#,
             ..found
         };
         assert!(runner.tools_needed(&theirs).is_none());
-        // A developer folder's runner gets what it runs itself, whatever its program says.
-        let co = dir.join("co");
-        put_checkout(
-            &co,
-            &format!("# runs npx --yes {}\nexit 0", tools().package),
-        );
-        let node = dir.join("Tamma Flow Editor/lite-runner/node");
-        let dev = Runner::default();
-        let found = dev
-            .find_lite(Ask::Status, Ok(co), None, "macos", vec![node])
-            .unwrap();
-        assert!(dev.tools_needed(&found).is_none());
+        // Asked for all the same, as a page that still shows an older release asks: there is
+        // nothing to get, which is no failure, and nothing is started.
+        runner.get_tools(&theirs).unwrap();
+        assert!(runner.read_tools(Duration::ZERO).is_none());
+        assert!(!dir.join("cache/_npx").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stopping_them_stops_npm_and_all_it_started_and_lets_go_of_the_lock_and_its_home() {
+        let dir = std::fs::canonicalize(scratch("tools-stop")).unwrap();
+        // An install that stalls, with a process of its own beneath it.
+        let npx = r#"echo "$HOME" > "$npm_config_cache/home"
+sleep 60 &
+echo $! > "$npm_config_cache/child"
+wait"#;
+        let (runner, found) = first_run(&dir, npx);
+        let lock = dir.join("config/lite-runner.lock");
+        let cache = dir.join("cache");
+        runner.get_tools(&found).unwrap();
+        soon("npx started", || cache.join("child").is_file());
+        let read = |name: &str| fs::read_to_string(cache.join(name)).unwrap();
+        soon("npx said its home", || !read("home").trim().is_empty());
+        let home = PathBuf::from(read("home").trim());
+        let child: u32 = read("child").trim().parse().unwrap();
+        assert!(crate::runner::is_running(child));
+
+        runner.stop_tools();
+        soon("let go of the lock", || {
+            crate::runner::lite::turn(&lock, "another", Duration::ZERO).is_ok()
+        });
+        soon("removed its home", || !home.exists());
+        soon("stopped what it started", || !crate::runner::is_running(child));
+        assert!(runner.read_tools(Duration::ZERO).is_none());
+        assert!(runner.tools_needed(&found).is_some());
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -294,34 +294,12 @@ export const toolsFailed: ToolsProgress = {
   ].join("\n"),
 };
 
-/**
- * What Lite's runner lacks in a developer folder, a tamma-brain checkout where nothing of it is
- * built yet: only there are the commands that build it shown, and the Node of the computer used.
- */
-export const liteNeeds: RunnerStatus = {
+/** Flows whose flows.json names no Lite runner yet: nothing is run, and no other is offered. */
+export const liteNoneNamed: RunnerStatus = {
   state: "missing",
-  why: "Lite's runner cannot start yet:",
-  from: "checkout",
-  needs: [
-    {
-      what: "The runner, tamma-brain-flows, is not built.",
-      dir: "/Users/owner/code/tamma-brain",
-      commands: ["cargo build -p tamma-brain-flows"],
-    },
-    {
-      what: "The Lite Worker is not built: crates/tamma-brain-lite-worker/build is missing.",
-      dir: "/Users/owner/code/tamma-brain",
-      commands: [
-        "cargo install worker-build --version 0.9.0 --locked",
-        "rustup target add wasm32-unknown-unknown",
-        "(cd crates/tamma-brain-lite-worker && worker-build --release)",
-      ],
-    },
-    {
-      what: "Node 22.12 or newer, with npx, was not found. The runner starts its gateway with it.",
-      commands: ["brew install node"],
-    },
-  ],
+  why: "These flows don't name a Lite runner yet.",
+  from: "release",
+  needs: [],
 };
 
 /** The breakpoints that the recorded run `paused-aborted` was made with. */

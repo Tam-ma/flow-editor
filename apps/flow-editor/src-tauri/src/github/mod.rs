@@ -1396,7 +1396,6 @@ mod tests {
         let (config, data) = dirs(name);
         let mut g = nobody();
         g.api = Some(api);
-        g.start = |_| Ok(());
         settings::save_sign_in(&config, Some((SignedIn::Gh, "sample-owner"))).unwrap();
         let copy = copy_dir(&data);
         std::fs::create_dir_all(&copy).unwrap();

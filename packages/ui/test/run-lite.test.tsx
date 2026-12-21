@@ -56,31 +56,27 @@ async function asSandbox() {
 }
 
 describe("running a Lite flow", () => {
-  it("says all that its runner lacks, with the commands that build it", async () => {
-    await open({
+  it("says plainly that the flows name no runner yet, runs nothing, and offers no other", async () => {
+    const host = await open({
       state: "missing",
-      why: "Lite's runner cannot start yet:",
-      needs: [
-        {
-          what: "The Lite Worker is not built.",
-          dir: "/co/tamma-brain",
-          commands: ["cargo install worker-build", "(cd worker && worker-build --release)"],
-        },
-        { what: "Node 22.12 or newer was not found." },
-      ],
+      why: "These flows don't name a Lite runner yet.",
+      from: "release",
+      needs: [],
     });
     const note = await screen.findByTestId("no-runner");
-    expect(note.textContent).toContain("Lite's runner cannot start yet");
-    expect(screen.getAllByTestId("runner-need")).toHaveLength(2);
-    expect(screen.getAllByTestId("runner-need")[0]?.textContent).toContain("/co/tamma-brain");
-    expect(note.querySelector("pre")?.textContent).toBe(
-      "cargo install worker-build\n(cd worker && worker-build --release)",
-    );
-    expect(screen.getByTestId("pick-runner")).toBeTruthy();
-    expect(text("look-again")).toBe("Look again");
-    // Nothing is run in its place.
+    expect(note.textContent).toContain("These flows don't name a Lite runner yet.");
+    expect(note.querySelector("details")).toBeNull();
+    expect(note.querySelector("pre")).toBeNull();
+    // Nothing is run in its place, and no program is asked for.
+    expect(screen.queryByTestId("pick-runner")).toBeNull();
     expect(screen.queryByTestId("run")).toBeNull();
     expect(screen.queryByTestId("simulated")).toBeNull();
+    expect(text("look-again")).toBe("Try again");
+    // Once they name one, it is got.
+    if (!host.runner.lite) throw new Error("it is");
+    host.runner.lite.status = liteReady();
+    click("look-again");
+    expect((await screen.findByTestId("run-program")).textContent).toBe("From its release");
   });
 
   it("says only that this version's runner isn't available when part of the editor is missing, and tries again", async () => {
@@ -165,7 +161,7 @@ describe("running a Lite flow", () => {
     );
   });
 
-  it("names the runner of the release the flows name, and another can still be chosen", async () => {
+  it("names the runner of the release the flows name, and no other can be chosen", async () => {
     await open(liteReady());
     const program = await screen.findByTestId("run-program");
     expect(program.textContent).toBe("From its release");
@@ -175,26 +171,7 @@ describe("running a Lite flow", () => {
     );
     expect(version).toBe("db3f458, engine 3");
     expect(screen.queryByTestId("forget-runner")).toBeNull();
-    expect(text("pick-runner")).toBe("Change…");
-  });
-
-  it("names a program chosen in its place by its path, and can let go of it", async () => {
-    const ready = liteReady();
-    if (ready.state !== "ready" || !ready.program) throw new Error("it is");
-    const path = "/Users/owner/code/tamma-brain/target/release/tamma-brain-flows";
-    await open({ ...ready, program: { ...ready.program, path, from: "picked" } });
-    expect((await screen.findByTestId("run-program")).textContent).toBe(path);
-    expect(screen.getByTestId("forget-runner").title).toBe("Stop using the program you chose");
-  });
-
-  it("goes back to the release the flows name when a chosen program is no runner", async () => {
-    const picked = "/Users/owner/bin/old";
-    const why = `${picked} cannot run flows.`;
-    await open({ state: "missing", why, picked, instead: "release" });
-    expect((await screen.findByTestId("forget-runner")).textContent).toBe("Use its release");
-    cleanup();
-    await open({ state: "missing", why, picked, instead: "checkout" });
-    expect((await screen.findByTestId("forget-runner")).textContent).toBe("Use the checkout's");
+    expect(screen.queryByTestId("pick-runner")).toBeNull();
   });
 
   it("runs the playbook, pauses, steps and aborts, as its runner wrote it", async () => {
@@ -346,13 +323,18 @@ describe("running a Lite flow", () => {
   it("a runner that is gone by the time of the run is said to be, and nothing is made up", async () => {
     const host = await open(liteReady());
     await screen.findByTestId("run");
-    const needs = [{ what: "The Lite Worker is not built.", commands: ["worker-build --release"] }];
-    const gone = { state: "missing", why: "Lite's runner cannot start yet:", needs } as const;
+    const needs = [{ what: "Part of the editor is missing. Install the editor again." }];
+    const gone = {
+      state: "missing",
+      why: "This version's runner isn't available.",
+      from: "release",
+      needs,
+    } as const;
     host.runner.lite = { status: gone, play: null };
     click("run");
-    await waitFor(() => expect(text("run-error")).toContain("The Lite Worker is not built."));
-    // What it lacks now is listed, with the commands, as before any run.
-    await waitFor(() => expect(text("no-runner")).toContain("worker-build --release"));
+    await waitFor(() => expect(text("run-error")).toContain("Part of the editor is missing."));
+    // What it lacks now is listed, as before any run.
+    await waitFor(() => expect(text("no-runner")).toContain("Install the editor again."));
     expect(screen.queryByTestId("run")).toBeNull();
     expect(screen.queryByTestId("simulated")).toBeNull();
     expect(screen.queryByTestId("run-item")).toBeNull();
