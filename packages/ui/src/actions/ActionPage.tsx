@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { nameWords, RawName } from "../components/controls.tsx";
+import { nameWords, tipOf } from "../components/controls.tsx";
 import { plural } from "../versions/words.ts";
 import { type ActionEntry, missingWords, NO_STEP } from "./entries.ts";
 import type { Usage, UsedIn } from "./usage.ts";
@@ -189,12 +189,14 @@ export function ActionPage(props: {
   );
 }
 
-/** A name in words, with the one a flow uses beside it. */
+/** A name in words, with the one a flow uses in a tooltip on it. */
 function Name(props: { name: string; label?: string | undefined }) {
+  const words = props.label ?? nameWords(props.name);
   return (
     <span className="ap-named">
-      <span className="ap-name">{props.label ?? nameWords(props.name)}</span>
-      <RawName name={props.name} />
+      <span className="ap-name" title={tipOf(props.name, words)}>
+        {words}
+      </span>
     </span>
   );
 }

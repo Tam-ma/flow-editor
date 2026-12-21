@@ -87,14 +87,9 @@ function useDraft<T>(
  */
 export const nameWords = (name: string): string => fieldTitle(name);
 
-/** The name the flow's JSON has, under a field that is named in words. */
-export function RawName(props: { name: string }) {
-  return (
-    <span className="raw-name mono" title="The name in the flow's JSON">
-      {props.name}
-    </span>
-  );
-}
+/** The tooltip on a title in words: the name the flow's JSON has, where it says something more. */
+export const tipOf = (name: string | undefined, label: string): string | undefined =>
+  name && name !== label ? name : undefined;
 
 /**
  * A labelled control. What is wrong with it (`error`) is said under it, so that fields side by side
@@ -102,6 +97,8 @@ export function RawName(props: { name: string }) {
  */
 export function Field(props: {
   label: string;
+  /** The name the flow's JSON gives it: only in a tooltip on its title, as that is in words. */
+  name?: string | undefined;
   id: string;
   hint?: ReactNode;
   aside?: ReactNode;
@@ -118,7 +115,9 @@ export function Field(props: {
   return (
     <div className={wrong ? "field invalid" : "field"} data-testid={props.testId}>
       <div className="field-head">
-        <label htmlFor={props.id}>{props.label}</label>
+        <label htmlFor={props.id} title={tipOf(props.name, props.label)}>
+          {props.label}
+        </label>
         {props.aside}
       </div>
       <OwnNotes ids={[error, hint].filter(Boolean).join(" ")} invalid={Boolean(props.error)}>

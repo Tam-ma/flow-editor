@@ -476,10 +476,6 @@
   font-weight: 600;
 }
 
-.ap-named .raw-name {
-  color: var(--text-2);
-}
-
 .ap-takes {
   color: var(--text-2);
   font-size: 12px;

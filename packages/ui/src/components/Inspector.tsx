@@ -6,6 +6,7 @@ import {
   issueNodeId,
   issueWords,
   type LocatedIssue,
+  outcomeWords,
   requiredEngine,
   type SourceEditor,
   type StepField,
@@ -32,8 +33,8 @@ import {
   ListInput,
   NumberInput,
   nameWords,
-  RawName,
   TextInput,
+  tipOf,
 } from "./controls.tsx";
 import { WORDS } from "./fieldWords.ts";
 import { KindBadge } from "./kinds.tsx";
@@ -550,8 +551,8 @@ function StepFieldControl(props: StepFieldProps) {
             const several = Array.isArray(on[o]) ? (on[o] as unknown[]).map(String) : null;
             return (
               <div key={o} className="route-row">
-                <label htmlFor={`${fid}-${o}`} className="mono">
-                  {o}
+                <label htmlFor={`${fid}-${o}`} title={tipOf(o, outcomeWords(o))}>
+                  {outcomeWords(o)}
                 </label>
                 <TargetSelect
                   id={`${fid}-${o}`}
@@ -778,9 +779,9 @@ function Limits(props: {
               key={name}
               id={`${base}-l-${name}`}
               label={timeTitle(name)}
+              name={name}
               control={{ ...time, ...(zero ? { zero: true as const } : {}) }}
               value={limits[name]}
-              hint={<span className="mono">{name}</span>}
               aside={<FloorNote name={name} floor={floor} time={time.unit} />}
               problem={
                 (floor ? loosens(floor, limits[name], time.unit) : undefined) ?? beyond(name)
@@ -796,7 +797,7 @@ function Limits(props: {
             key={name}
             id={`${base}-l-${name}`}
             label={nameWords(name)}
-            hint={<RawName name={name} />}
+            name={name}
             error={(floor ? loosens(floor, value) : undefined) ?? beyond(name)}
             errorTestId={`loosened-${name}`}
             aside={<FloorNote name={name} floor={floor} />}

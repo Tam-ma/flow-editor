@@ -322,7 +322,7 @@ describe("the fields of a Desktop flow", () => {
     const at = group("Parameters");
     await within(at).findByLabelText("Depth");
     expect(at.textContent).toContain("not an input of sample.repos.list");
-    press("remove old", at);
+    press("remove Old", at);
     expect(call(now()).params).toEqual({});
   });
 
@@ -347,7 +347,7 @@ describe("the fields of a Desktop flow", () => {
     set("what Since is", "number", since);
     set("Since", "7", since);
     expect(call(now()).params).toEqual({ since: 7 });
-    press("remove since", at);
+    press("remove Since", at);
     expect(call(now()).params).toEqual({});
   });
 
@@ -593,7 +593,7 @@ describe("a value alone", () => {
       },
       { type: "a", both: "1", only: "2", odd: [3] },
     );
-    expect(JSON.parse(field("odd").value)).toEqual([3]);
+    expect(JSON.parse(field("Odd").value)).toEqual([3]);
     set("Kind", "b");
     expect(last()).toEqual({ type: "b", new: "", both: "1", odd: [3] });
   });
@@ -662,7 +662,8 @@ describe("a time", () => {
     ]);
     const run = field("Run time limit", at).closest(".field")!;
     expect(run.textContent).toContain("1 minute to 2 days");
-    expect(run.textContent).toContain("run_ttl_ms");
+    expect(run.textContent).not.toContain("run_ttl_ms");
+    expect(run.querySelector("label")?.getAttribute("title")).toBe("run_ttl_ms");
     expect(run.textContent).toContain("0 means no limit");
     expect(field("Step time limit", at).closest(".field")!.textContent).toContain(
       "10 seconds to 2 days",
@@ -1092,7 +1093,7 @@ describe("what a step gives the flow it calls", () => {
     expect(call(now()).params).toEqual({ dry_run: false });
     pick("Dry run", "yes", at);
     expect(call(now()).params).toEqual({ dry_run: true });
-    press("remove dry_run", at);
+    press("remove Dry run", at);
     expect(call(now()).params ?? {}).toEqual({});
   });
 
@@ -1104,7 +1105,7 @@ describe("what a step gives the flow it calls", () => {
     set("Folder", "", at);
     fireEvent.blur(field("Folder", at));
     expect(call(now()).params).toEqual({ folder: "" });
-    press("remove folder", at);
+    press("remove Folder", at);
     expect(call(now()).params ?? {}).toEqual({});
   });
 });
@@ -1175,7 +1176,7 @@ describe("what the review found again", () => {
     const { now, was } = show(brainFlow, "RunTask", dotted);
     expect(was).not.toBe(brainFlow.text);
     const before = activity(JSON.parse(was), "RunTask");
-    press("remove question.extra", group("Outputs"));
+    press("remove Question extra", group("Outputs"));
     const after = activity(now(), "RunTask");
     expect(after).not.toHaveProperty(["question.extra"]);
     expect(after.resultJson).toEqual(before.resultJson);

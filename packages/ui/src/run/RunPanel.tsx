@@ -1,4 +1,4 @@
-import type { ActionCatalog, SourceId } from "@flow-editor/core";
+import { type ActionCatalog, fieldTitle, outcomeWords, type SourceId } from "@flow-editor/core";
 import {
   clientOf,
   differs,
@@ -14,6 +14,7 @@ import {
   type StageRun,
 } from "@flow-editor/runner";
 import { type ReactNode, useEffect, useId, useState } from "react";
+import { tipOf } from "../components/controls.tsx";
 import { engineLabel } from "../engines.ts";
 import type { Host } from "../host.ts";
 import type { EditorStore } from "../store.ts";
@@ -671,7 +672,10 @@ function RunView(props: {
         ) : null}
         {state.status === "finished" && state.outcome ? (
           <div className="run-outcome">
-            Ended <span className="mono">{state.outcome}</span>
+            Ended{" "}
+            <span title={tipOf(state.outcome, outcomeWords(state.outcome))}>
+              {outcomeWords(state.outcome)}
+            </span>
           </div>
         ) : null}
         {state.why ? (
@@ -822,7 +826,13 @@ function Steps(props: { state: RunState; flowId: string; store: AnyStore }) {
                   {s.undeclared ? <span className="tag undeclared">not declared</span> : null}
                 </span>
                 <span className={`run-end ${s.status}`}>
-                  {s.outcome ?? sign.says}
+                  {s.outcome ? (
+                    <span title={tipOf(s.outcome, outcomeWords(s.outcome))}>
+                      {outcomeWords(s.outcome)}
+                    </span>
+                  ) : (
+                    sign.says
+                  )}
                   {s.from ? <span className="muted small"> · {s.from}</span> : null}
                 </span>
               </button>
@@ -879,6 +889,46 @@ function Json(props: { value: unknown }) {
   );
 }
 
+const LINE = 120;
+
+/** A value in a line: a text as it is, and what holds more as its JSON. */
+function lineOf(v: unknown): ReactNode {
+  if (typeof v === "string") return v === "" ? <span className="muted">empty</span> : v;
+  if (typeof v === "number" || typeof v === "boolean") return String(v);
+  if (v === null || v === undefined) return <span className="muted">nothing</span>;
+  const text = JSON.stringify(v) ?? "";
+  return <code className="mono">{text.length > LINE ? `${text.slice(0, LINE)}…` : text}</code>;
+}
+
+/**
+ * What a step took or gave: each by its title, with the name the file gives it in a tooltip, and
+ * all of it as JSON a click away.
+ */
+function Values(props: { value: unknown; label: string }) {
+  const v = props.value;
+  const o =
+    v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
+  if (!o) return <Json value={v} />;
+  const names = Object.keys(o);
+  if (!names.length) return <p className="muted small">None</p>;
+  return (
+    <>
+      <dl className="run-values">
+        {names.map((name) => (
+          <div key={name}>
+            <dt title={tipOf(name, fieldTitle(name))}>{fieldTitle(name)}</dt>
+            <dd>{lineOf(o[name])}</dd>
+          </div>
+        ))}
+      </dl>
+      <details className="run-raw">
+        <summary>{props.label} as JSON</summary>
+        <Json value={o} />
+      </details>
+    </>
+  );
+}
+
 function StepDetail(props: { stage: StageRun }) {
   const { stage: s } = props;
   return (
@@ -895,7 +945,7 @@ function StepDetail(props: { stage: StageRun }) {
         </p>
       ) : null}
       <h4>Inputs</h4>
-      <Json value={s.inputs} />
+      <Values value={s.inputs} label="Inputs" />
       {s.wait ? (
         <>
           <h4>Asked</h4>
@@ -911,7 +961,7 @@ function StepDetail(props: { stage: StageRun }) {
       {s.status === "finished" ? (
         <>
           <h4>Outputs</h4>
-          <Json value={s.outputs} />
+          <Values value={s.outputs} label="Outputs" />
         </>
       ) : null}
     </div>

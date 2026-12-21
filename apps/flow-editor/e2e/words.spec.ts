@@ -19,7 +19,7 @@ const CODES = new RegExp(`\\b(${ISSUE_CODES.filter((c) => c.includes("-")).join(
 const DETAILS = "[data-testid=issue-details], .cm-editor";
 
 /** What is shown as code: names to match, the JSON itself, and what the checks call a problem. */
-const CODE = "code, pre, .raw-name, .cm-editor, textarea, [data-testid=issue-details]";
+const CODE = "code, pre, .cm-editor, textarea, [data-testid=issue-details]";
 
 test.describe("every screen speaks plainly", () => {
   for (const scene of SCENES) {

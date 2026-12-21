@@ -240,10 +240,10 @@ export const flowFields = (
   },
 ];
 
-/** The name the file has for an output, after what the catalog says of it. */
+/** What the catalog says of an output, where it says more than its title. */
 const hintOf = (o: BrainActivityEntry["outputs"][number]) => {
   const about = o.description?.trim().replace(/\.$/, "");
-  return about && about !== titleFor(o) ? `${about} · ${o.name}` : o.name;
+  return about && about !== titleFor(o) ? about : undefined;
 };
 
 /** Where each output of a step goes: one of the flow's variables, or nowhere. */
@@ -266,7 +266,7 @@ export function outputsField(
         fields: (entry?.outputs ?? []).map((o) => ({
           name: o.name,
           label: titleFor(o),
-          hint: hintOf(o),
+          ...(hintOf(o) ? { hint: hintOf(o) } : {}),
           control: { type: "choice", options },
         })),
       },

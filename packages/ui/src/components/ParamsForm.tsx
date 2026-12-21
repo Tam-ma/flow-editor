@@ -121,16 +121,16 @@ const defaultText = (fallback: unknown, time?: TimeControl) =>
 const saysUnset = (schema: Schema) => Array.isArray(schema.enum) || schema.type !== "array";
 
 /**
- * What is said under an input: what is wrong or special first, then its own words, then the name
- * the file gives it, as its label is in words.
+ * What is said under an input: what is wrong or special first, then its own words. The name the
+ * file gives it is in a tooltip on its title, which is in words.
  */
-function hintOf(name: string, schema: Schema, first?: ReactNode): ReactNode {
+function hintOf(schema: Schema, first?: ReactNode): ReactNode {
   const about = typeof schema.description === "string" ? schema.description : undefined;
+  if (!first && !(about && about !== schema.title)) return undefined;
   return (
     <>
       {first ? <div>{first}</div> : null}
       {about && about !== schema.title ? <div>{about}</div> : null}
-      <div className="mono raw-name">{name}</div>
     </>
   );
 }
@@ -397,7 +397,8 @@ export function ParamsForm(props: {
               key={name}
               id={id}
               label={label}
-              hint={hintOf(name, schema)}
+              name={name}
+              hint={hintOf(schema)}
               invalid={!p}
               error={floor ? loosens(floor, resolved, time?.unit) : undefined}
               errorTestId={`loosened-${name}`}
@@ -433,6 +434,7 @@ export function ParamsForm(props: {
               key={name}
               id={id}
               label={label}
+              name={name}
               error={issue?.message}
               aside={
                 <button
@@ -444,7 +446,7 @@ export function ParamsForm(props: {
                   Write it out
                 </button>
               }
-              hint={hintOf(name, schema)}
+              hint={hintOf(schema)}
             >
               <select
                 id={id}
@@ -479,7 +481,7 @@ export function ParamsForm(props: {
             <button
               type="button"
               className="link"
-              aria-label={`remove ${name}`}
+              aria-label={`remove ${label}`}
               onClick={() => props.onChange(name, undefined)}
             >
               Remove
@@ -502,7 +504,6 @@ export function ParamsForm(props: {
         );
         const fallback = obj(schema)?.default;
         const hint = hintOf(
-          name,
           schema,
           raw === undefined && required.has(name) ? (
             <span className="warn-text">required: not set</span>
@@ -527,6 +528,7 @@ export function ParamsForm(props: {
               key={name}
               id={id}
               label={label}
+              name={name}
               control={control}
               value={raw}
               written={written}
@@ -544,6 +546,7 @@ export function ParamsForm(props: {
             key={name}
             id={id}
             label={label}
+            name={name}
             aside={aside}
             hint={hint}
             error={why}
@@ -566,12 +569,12 @@ export function ParamsForm(props: {
       {extra.map((name) => (
         <div key={name} className="field invalid">
           <div className="field-head">
-            <span className="mono">{name}</span>
+            <span title={name}>{fieldTitle(name)}</span>
             <button
               type="button"
               className="link"
               onClick={() => props.onChange(name, undefined)}
-              aria-label={`remove ${name}`}
+              aria-label={`remove ${fieldTitle(name)}`}
             >
               Remove
             </button>
