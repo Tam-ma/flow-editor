@@ -31,6 +31,15 @@ describe("the words for problems", () => {
     }
   });
 
+  it("are their own for a feature the engine lists that is not known, and a protocol too low", () => {
+    const unknown = issueWords({ code: "contract", rule: "unknown-feature" });
+    expect(unknown).not.toBe(ISSUE_WORDS.contract);
+    expect(unknown).toMatch(/engine/i);
+    const protocol = issueWords({ code: "format", rule: "min-protocol" });
+    expect(protocol).not.toBe(ISSUE_WORDS.format);
+    expect(protocol).toMatch(/protocol/i);
+  });
+
   it("are the rule's where a source names one, and the code's otherwise", () => {
     expect(issueWords({ code: "version-bump" })).toBe(ISSUE_WORDS["version-bump"]);
     expect(issueWords({ code: "version-bump", rule: "needless-bump" })).toBe(

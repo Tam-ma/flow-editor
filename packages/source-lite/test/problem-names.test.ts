@@ -103,6 +103,17 @@ const said = (issues: readonly Issue[], doc: unknown) =>
     }))
     .filter((x) => x.shown.length);
 
+describe("a protocol below what a kind of step needs", () => {
+  it("is a problem of its own, not one of a format", () => {
+    const doc = changed(pack("1.1.1"), (p) => {
+      p.workflows[0]!.min_protocol = any(0);
+    });
+    const found = validatePack(text(doc), { catalog }).filter((i) => i.code === "format");
+    expect(found.length).toBeGreaterThan(0);
+    for (const i of found) expect(i.rule).toBe("min-protocol");
+  });
+});
+
 describe("a reason for a version, from tamma-brain", () => {
   it("words its fields, and keeps the values a playbook writes as they are", () => {
     const [said] = versionIssues([

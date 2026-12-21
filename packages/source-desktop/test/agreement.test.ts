@@ -371,6 +371,7 @@ describe("the engine a flow needs", () => {
     expect(found(of)).toEqual([
       expect.objectContaining({
         severity: "warning",
+        rule: "unknown-feature",
         pointer: "/requires/engine",
         message: expect.stringMatching(new RegExp(`${name}.*own check of the flow decides`)),
       }),
