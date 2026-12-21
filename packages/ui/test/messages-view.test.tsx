@@ -52,7 +52,7 @@ describe("messages", () => {
     expect(screen.queryByRole("button", { name: /more below/ })).toBeNull();
   });
 
-  it("puts the others at the top of the problems list, the most serious first, each with what can be done", () => {
+  it("puts every problem at the top of the problems list, the most serious first, each with what can be done", () => {
     render(
       <IssuesPanel
         issues={[]}
@@ -62,12 +62,65 @@ describe("messages", () => {
         onPick={() => {}}
       />,
     );
-    const rows = screen.getAllByTestId(/^(rules|pub)$/);
-    expect(rows.map((r) => r.dataset.testid)).toEqual(["rules", "pub"]);
-    fireEvent.click(within(rows[0] as HTMLElement).getByRole("button", { name: "Read again" }));
+    const rows = screen.getAllByTestId(/^(note|rules|pub)$/);
+    expect(rows.map((r) => r.dataset.testid)).toEqual(["note", "rules", "pub"]);
+    fireEvent.click(within(rows[1] as HTMLElement).getByRole("button", { name: "Read again" }));
     expect(read).toHaveBeenCalled();
-    // The first is above the work, not twice.
-    expect(screen.queryByTestId("note")).toBeNull();
+  });
+
+  it("has no row of a flow's own that a message says already, and counts it once", () => {
+    const rules: Message = {
+      key: "contract",
+      level: "error",
+      text: "Can't read a.json: line 1, column 2 isn't valid JSON.",
+      testId: "contract-error",
+      covers: "contract",
+      action: { label: "Read again", run: read },
+    };
+    const issue = (code: "contract" | "schema") => ({
+      code,
+      severity: "error" as const,
+      message: code === "contract" ? "Can't read a.json, again" : "Owner is missing",
+      pointer: "",
+      line: 1,
+      column: 1,
+    });
+    render(
+      <IssuesPanel
+        issues={[issue("contract"), issue("schema")]}
+        graph={null}
+        stale={false}
+        messages={[rules]}
+        onPick={() => {}}
+      />,
+    );
+    const panel = screen.getByTestId("issues");
+    expect(panel.textContent).not.toContain("again");
+    expect(panel.textContent).toContain("Owner is missing");
+    expect(within(panel).getByTestId("contract-error").textContent).toContain("Can't read a.json");
+    expect(screen.getByTestId("issue-counts").textContent).toBe("2 errors · 0 warnings");
+  });
+
+  it("with the problems list there, says nothing above the work while the list is seen", () => {
+    render(<MessageBar messages={messages} onMore={() => {}} panel="seen" />);
+    expect(document.body.textContent).toBe("");
+  });
+
+  it("with the problems list scrolled away, says one short line above the work that goes to it", () => {
+    const onMore = vi.fn();
+    const rules: Message = { ...(messages[2] as Message), brief: "Can't read a.json" };
+    render(<MessageBar messages={[rules, messages[0] as Message]} onMore={onMore} panel="away" />);
+    const bar = screen.getByTestId("brief");
+    expect(bar.textContent).toBe("Can't read a.json · 1 more in Problems");
+    expect(within(bar).queryByRole("button", { name: "Read again" })).toBeNull();
+    fireEvent.click(within(bar).getByRole("button", { name: "Show in Problems" }));
+    expect(onMore).toHaveBeenCalled();
+  });
+
+  it("with the problems list there, still says a note with nothing to do above the work", () => {
+    const ok: Message = { key: "saved", level: "ok", text: "Saved", testId: "ok" };
+    render(<MessageBar messages={[ok]} onMore={() => {}} panel="seen" />);
+    expect(screen.getByTestId("ok").textContent).toContain("Saved");
   });
 
   it("counts its rows of messages too, and keeps to its height when there are only those", () => {

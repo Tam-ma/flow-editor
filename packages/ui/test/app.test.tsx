@@ -456,6 +456,11 @@ describe("the rules in the folder", () => {
     expect(problems()).toContain("checked against the editor's own copy");
     await openFlow("sample.repos.list");
     expect(screen.getByTestId("issue-counts").textContent).toMatch(/^1 error/);
+    // Said once, in the problems, with Read again: nothing above the work repeats it.
+    const panel = screen.getByTestId("issues");
+    expect(within(panel).getByTestId("contract-error")).toBeTruthy();
+    expect(document.querySelector(".banner.message")).toBeNull();
+    expect(panel.textContent).not.toContain("The rules could not be read");
     // Saving still works, and does not claim the flow was checked.
     fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Changed" } });
     fireEvent.blur(screen.getByLabelText("Title"));
