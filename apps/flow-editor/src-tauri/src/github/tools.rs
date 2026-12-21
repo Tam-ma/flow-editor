@@ -733,7 +733,13 @@ pub struct Lease {
     file: Option<fs::File>,
     parent: PathBuf,
     commit: String,
+    dir: PathBuf,
 }
+
+/// How long a lock that looks held is waited for, where it is only expected to be free: when a
+/// process starts anywhere in the app, it shares every file the app has open, the locks among
+/// them, until it runs its program. A lock let go in that moment is free a few milliseconds later.
+const SHARED_WHILE_STARTING: Duration = Duration::from_millis(500);
 
 impl Lease {
     /// Holds `dir`, a version of `commit` in `parent`. Waits a moment for a cleanup that holds it
@@ -741,7 +747,7 @@ impl Lease {
     fn take(parent: &Path, commit: &str, dir: &Path) -> io::Result<Lease> {
         let file = open_lease(dir)?;
         // Like the fetch lock, one let go is free a few milliseconds after a process starts.
-        let until = Instant::now() + Duration::from_millis(500);
+        let until = Instant::now() + SHARED_WHILE_STARTING;
         loop {
             match file.try_lock_shared() {
                 Ok(()) => break,
@@ -761,6 +767,7 @@ impl Lease {
             file: Some(file),
             parent: parent.to_path_buf(),
             commit: commit.to_owned(),
+            dir: dir.to_path_buf(),
         })
     }
 }
@@ -788,17 +795,40 @@ pub fn is_held(dir: &Path) -> bool {
 impl Drop for Lease {
     fn drop(&mut self) {
         drop(self.file.take());
-        // Without waiting: whoever holds the lock now removes what it can itself.
-        if let Ok(_lock) = Lock::try_now(&self.parent.join("fetch")) {
-            sweep(&self.parent, &self.commit);
+        // The locks are waited for a moment, as a process being started may share them: one
+        // that is really held is a fetch, which removes what it can itself, or another run of
+        // this version, which removes it when it lets go.
+        let Ok(_lock) = Lock::take(&self.parent.join("fetch")) else {
+            return;
+        };
+        match pointed(&self.parent, &self.commit) {
+            Pointer::At(dir) if dir == self.dir => {}
+            Pointer::Doubt => return,
+            _ => remove_unheld_within(&self.dir, SHARED_WHILE_STARTING),
         }
+        sweep(&self.parent, &self.commit);
     }
 }
 
 /// Removes `dir`, a version no longer in use, unless a run holds it.
 fn remove_unheld(dir: &Path) {
+    remove_unheld_within(dir, Duration::ZERO)
+}
+
+/// [`remove_unheld`], waiting up to `wait` for its lease file to be free.
+fn remove_unheld_within(dir: &Path, wait: Duration) {
     let Ok(file) = open_lease(dir) else { return };
-    if file.try_lock().is_ok() {
+    let until = Instant::now() + wait;
+    let free = loop {
+        match file.try_lock() {
+            Ok(()) => break true,
+            Err(fs::TryLockError::WouldBlock) if Instant::now() < until => {
+                std::thread::sleep(Duration::from_millis(5))
+            }
+            Err(_) => break false,
+        }
+    };
+    if free {
         if fs::symlink_metadata(dir).is_ok() {
             let _ = fs::remove_dir_all(dir);
         }
@@ -3817,6 +3847,58 @@ pub mod tests {
         assert!(first.is_dir());
         drop(held);
         assert!(!first.exists(), "it goes when the run lets go");
+    }
+
+    /// Programs started on other threads, as other tests and the app itself start them: while one
+    /// starts, it shares every file the app has open, the locks among them.
+    #[cfg(unix)]
+    fn starting_programs(
+        threads: usize,
+    ) -> (
+        std::sync::Arc<std::sync::atomic::AtomicBool>,
+        Vec<std::thread::JoinHandle<()>>,
+    ) {
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let handles = (0..threads)
+            .map(|_| {
+                let stop = stop.clone();
+                std::thread::spawn(move || {
+                    while !stop.load(Ordering::Relaxed) {
+                        let _ = Command::new("/usr/bin/true").status();
+                    }
+                })
+            })
+            .collect();
+        (stop, handles)
+    }
+
+    /// Lets a version go many times while other threads start programs:
+    /// `cargo test --lib -- --ignored a_version_let_go_while_programs_start`.
+    #[cfg(unix)]
+    #[test]
+    #[ignore]
+    fn a_version_let_go_while_programs_start_is_always_removed() {
+        let (stop, handles) = starting_programs(4);
+        let mut left = 0;
+        let rounds = 300;
+        for _ in 0..rounds {
+            let root = temp("let-go-busy");
+            let api = MemoryApi::default();
+            let t = tooling("sample-org/brain");
+            let (first, _) = kept_runner_for(&root, &api, &t);
+            let held = launchable(&root, "brain", &t).unwrap();
+            replaced(&root, &api, &t);
+            drop(held);
+            if first.exists() {
+                left += 1;
+            }
+            let _ = fs::remove_dir_all(&root);
+        }
+        stop.store(true, Ordering::Relaxed);
+        for h in handles {
+            h.join().unwrap();
+        }
+        assert_eq!(left, 0, "{left} of {rounds} versions let go were left");
     }
 
     #[test]
