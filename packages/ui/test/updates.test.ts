@@ -271,6 +271,117 @@ describe("restarting into it", () => {
     expect(host.restarts).toBe(1);
   });
 
+  it("retries immediately when a save starts during reserve() and finishes during unreserve()", async () => {
+    const { host, updates, page, state } = setup({ latest: NEW });
+    await updates.check();
+    let releaseReserve!: () => void;
+    let releaseUnreserve!: () => void;
+    let reserveCount = 0;
+    const origReserve = host.reserve.bind(host);
+    const origUnreserve = host.unreserve.bind(host);
+    host.reserve = async () => {
+      reserveCount++;
+      if (reserveCount === 1) {
+        await new Promise<void>((r) => {
+          releaseReserve = r;
+        });
+      }
+      return origReserve();
+    };
+    host.unreserve = async (token: string) => {
+      await new Promise<void>((r) => {
+        releaseUnreserve = r;
+      });
+      return origUnreserve(token);
+    };
+
+    const restarting = updates.restart();
+    await settle();
+    // Save starts while reserve() is in flight.
+    page.work = { unsaved: [], running: null, saving: ["sample.review 1.2.0"] };
+    updates.setWork(page.work);
+    releaseReserve();
+    await settle();
+    // Save finishes while unreserve() is in flight.
+    page.work = { unsaved: [], running: null, saving: [] };
+    updates.setWork(page.work);
+    releaseUnreserve();
+    await restarting;
+
+    expect(host.restarts).toBe(1);
+    expect(state().kind).toBe("restarting");
+  });
+
+  it("retries when publish preparation starts during reserve() and finishes during unreserve()", async () => {
+    const { host, clock, updates, page, state } = setup({ latest: NEW });
+    await updates.check();
+    let releaseReserve!: () => void;
+    let releaseUnreserve!: () => void;
+    let reserveCount = 0;
+    const origReserve = host.reserve.bind(host);
+    const origUnreserve = host.unreserve.bind(host);
+    host.reserve = async () => {
+      reserveCount++;
+      if (reserveCount === 1) {
+        await new Promise<void>((r) => {
+          releaseReserve = r;
+        });
+      }
+      return origReserve();
+    };
+    host.unreserve = async (token: string) => {
+      await new Promise<void>((r) => {
+        releaseUnreserve = r;
+      });
+      return origUnreserve(token);
+    };
+
+    const restarting = updates.restart();
+    await settle();
+    // Publish preparation starts while reserve() is in flight.
+    page.work = { unsaved: [], running: null, publishing: true };
+    updates.setWork(page.work);
+    releaseReserve();
+    await settle();
+    // Publish preparation finishes during unreserve(), handing the publish off to the host.
+    page.work = { unsaved: [], running: null, publishing: false };
+    host.busy = "a publish is under way";
+    updates.setWork(page.work);
+    releaseUnreserve();
+    await restarting;
+
+    // Must NOT sit stuck in waiting with stale "A publish is being prepared." and no retry.
+    expect(state()).toEqual({ kind: "waiting", release: NEW, why: ["A publish is under way."] });
+    expect(host.restarts).toBe(0);
+    host.busy = null;
+    await clock.pass(RETRY_MS);
+    expect(host.restarts).toBe(1);
+    expect(state().kind).toBe("restarting");
+  });
+
+  it("uses live reasons if work changed during unreserve(), and caps immediate retries on flip-flops", async () => {
+    const { host, clock, updates, page, state } = setup({ latest: NEW });
+    await updates.check();
+    let flipFlop = true;
+    const origUnreserve = host.unreserve.bind(host);
+    page.onFreeze = () => {
+      if (flipFlop) page.work = { unsaved: [], running: null, saving: ["sample.review 1.2.0"] };
+    };
+    host.unreserve = async (token: string) => {
+      await origUnreserve(token);
+      if (flipFlop) page.work = { unsaved: [], running: null, saving: [] };
+    };
+
+    await updates.restart();
+    // Bounded immediate retries: falls back to waiting + scheduled retry instead of looping forever.
+    expect(host.restarts).toBe(0);
+    expect(state().kind).toBe("waiting");
+    expect(clock.pending).toBe(1);
+    flipFlop = false;
+    await clock.pass(RETRY_MS);
+    expect(host.restarts).toBe(1);
+  });
+
   it("never in the middle of a publish: the host refuses, and it tries again until it may", async () => {
     const { host, clock, updates, page, state } = setup({ latest: NEW });
     await updates.check();

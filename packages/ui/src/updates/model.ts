@@ -203,6 +203,10 @@ export class Updates {
   private behind = false;
   /** A restart is being asked of the host. */
   private asking = false;
+  /** Bumped when a waiting restart is cancelled or stopped, so in-flight calls drop cleanly. */
+  private restartSeq = 0;
+  /** Unfreezes the page if the model is stopped while frozen. */
+  private unfreezePage: (() => void) | null = null;
 
   constructor(
     readonly host: ReleaseHost,
@@ -249,9 +253,12 @@ export class Updates {
 
   /** Stops looking, and stops waiting to restart. */
   stop(): void {
+    this.restartSeq++;
     this.stopNext?.();
     this.stopRetry?.();
     this.stopNext = this.stopRetry = null;
+    this.unfreezePage?.();
+    this.unfreezePage = null;
     this.started = false;
   }
 
@@ -365,47 +372,79 @@ export class Updates {
   }
 
   private async restarting(): Promise<void> {
-    const { state } = this;
-    if (state.kind !== "ready" && state.kind !== "waiting") return;
-    const release = this.ready ?? state.release;
-    this.stopRetry?.();
-    this.stopRetry = null;
-    // The page as it is now: what it says needs no word with the host.
-    const why = whyNot(this.pageOf.work());
-    if (why.length) return this.wait(release, why);
-    let token: string;
-    try {
-      token = await this.host.reserve();
-    } catch (e) {
-      if (e instanceof HostError && e.kind === "busy") return this.busy(release, e);
-      this.set({ kind: "failed", during: "restart", release, ...plain("restart", e) });
+    const seq = this.restartSeq;
+    let attempts = 0;
+    while (true) {
+      const { state } = this;
+      if (state.kind !== "ready" && state.kind !== "waiting") return;
+      const release = this.ready ?? state.release;
+      this.stopRetry?.();
+      this.stopRetry = null;
+      // The page as it is now: what it says needs no word with the host.
+      const why = whyNot(this.pageOf.work());
+      if (why.length) return this.wait(release, why);
+      let token: string;
+      try {
+        token = await this.host.reserve();
+      } catch (e) {
+        if (seq !== this.restartSeq) return;
+        if (e instanceof HostError && e.kind === "busy") return this.busy(release, e);
+        this.set({ kind: "failed", during: "restart", release, ...plain("restart", e) });
+        return;
+      }
+      if (seq !== this.restartSeq) {
+        await this.host.unreserve(token).catch(() => {});
+        return;
+      }
+      // No run or publish starts now. Nothing more is typed or done in the page either, and what
+      // it has is read once more: a box left as it froze may have written into a flow.
+      const unfreeze = this.pageOf.freeze();
+      this.unfreezePage = unfreeze;
+      const releasePage = () => {
+        if (this.unfreezePage === unfreeze) this.unfreezePage = null;
+        unfreeze();
+      };
+      const still = whyNot(this.pageOf.work());
+      if (still.length) {
+        releasePage();
+        await this.host.unreserve(token).catch(() => {});
+        if (seq !== this.restartSeq) return;
+        const latestRelease = this.ready ?? release;
+        const now = whyNot(this.pageOf.work());
+        if (now.length) return this.wait(latestRelease, now);
+        // The work that held us finished while we let go of the host's hold: retry immediately
+        // (up to a small cap so a flip-flopping page cannot spin forever).
+        attempts++;
+        if (attempts < 4) continue;
+        this.wait(latestRelease, still);
+        this.stopRetry = this.clock.later(RETRY_MS, () => void this.restart());
+        return;
+      }
+      const latestRelease = this.ready ?? release;
+      this.set({ kind: "restarting", release: latestRelease });
+      this.stopNext?.();
+      this.stopNext = null;
+      try {
+        await this.host.restart(token, true);
+      } catch (e) {
+        releasePage();
+        this.schedule();
+        if (e instanceof HostError && e.kind === "busy") return this.busy(latestRelease, e);
+        this.set({
+          kind: "failed",
+          during: "restart",
+          release: latestRelease,
+          ...plain("restart", e),
+        });
+      }
       return;
-    }
-    // No run or publish starts now. Nothing more is typed or done in the page either, and what
-    // it has is read once more: a box left as it froze may have written into a flow.
-    const unfreeze = this.pageOf.freeze();
-    const still = whyNot(this.pageOf.work());
-    if (still.length) {
-      unfreeze();
-      await this.host.unreserve(token).catch(() => {});
-      return this.wait(release, still);
-    }
-    this.set({ kind: "restarting", release });
-    this.stopNext?.();
-    this.stopNext = null;
-    try {
-      await this.host.restart(token, true);
-    } catch (e) {
-      unfreeze();
-      this.schedule();
-      if (e instanceof HostError && e.kind === "busy") return this.busy(release, e);
-      this.set({ kind: "failed", during: "restart", release, ...plain("restart", e) });
     }
   }
 
   /** The owner chose not to restart now: the update stays ready. */
   cancelRestart(): void {
     if (this.state.kind !== "waiting") return;
+    this.restartSeq++;
     this.stopRetry?.();
     this.stopRetry = null;
     this.set({ kind: "ready", release: this.state.release });

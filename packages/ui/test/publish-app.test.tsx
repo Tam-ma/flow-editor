@@ -718,6 +718,50 @@ describe("callers that a version leaves behind", () => {
     expect((await behind().findByRole("alert")).textContent).toContain("the disk is full");
     expect(screen.queryByTestId("publish-also-sample.digest")).toBe(null);
   });
+
+  it("holds a restart while a caller's new version is still being saved after the publish dialog closes", async () => {
+    const host = history();
+    host.release.latest = { version: "0.2.0", notes: null };
+    await publishTidy(host);
+    const writesBefore = host.calls.filter((c) => c === "writeFlow").length;
+    const releaseWrite = host.hold("writeFlow");
+    fireEvent.click(within(caller("sample.digest")).getByRole("button"));
+    await waitFor(() =>
+      expect(host.calls.filter((c) => c === "writeFlow").length).toBe(writesBefore + 1),
+    );
+    // Close the publish dialog while LeftBehind's writeFlow is still in flight.
+    fireEvent.click(button("Cancel"));
+    await waitFor(() => expect(screen.queryByTestId("publish")).toBe(null));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Restart to update" }));
+    await screen.findByText(/sample\.digest.*is still being saved\./);
+    expect(host.release.restarted).toEqual([]);
+
+    await act(async () => releaseWrite());
+    await waitFor(() => expect(host.release.restarted).toEqual(["0.2.0"]));
+  });
+
+  it("releases the restart hold when a caller's in-flight save fails after the publish dialog closes", async () => {
+    const host = history();
+    host.release.latest = { version: "0.2.0", notes: null };
+    await publishTidy(host);
+    const writesBefore = host.calls.filter((c) => c === "writeFlow").length;
+    const releaseWrite = host.hold("writeFlow");
+    host.failNext.writeFlow = new Error("the disk is full");
+    fireEvent.click(within(caller("sample.digest")).getByRole("button"));
+    await waitFor(() =>
+      expect(host.calls.filter((c) => c === "writeFlow").length).toBe(writesBefore + 1),
+    );
+    fireEvent.click(button("Cancel"));
+    await waitFor(() => expect(screen.queryByTestId("publish")).toBe(null));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Restart to update" }));
+    await screen.findByText(/sample\.digest.*is still being saved\./);
+    expect(host.release.restarted).toEqual([]);
+
+    await act(async () => releaseWrite());
+    await waitFor(() => expect(host.release.restarted).toEqual(["0.2.0"]));
+  });
 });
 
 describe("the note of what changed", () => {
