@@ -143,8 +143,9 @@ function checkWorkflow(
     if (kind && protocol < kind.minProtocol) {
       issues.push({
         code: "format",
+        rule: "min-protocol",
         severity: "error",
-        message: `Step ${stageId(s, index)} is a ${kind.id} step, which needs a ${fieldTitle("min_protocol").toLowerCase()} of ${kind.minProtocol}; the playbook has ${protocol}`,
+        message: `Step ${stageId(s, index)} is a ${kind.title.toLowerCase()} step, which needs a ${fieldTitle("min_protocol").toLowerCase()} of ${kind.minProtocol}; the playbook has ${protocol}`,
         pointer: joinPointer(W, "stages", index, "kind"),
         nodeId: stageId(s, index),
       });

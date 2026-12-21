@@ -105,7 +105,7 @@ const said = (issues: readonly Issue[], doc: unknown) =>
 
 describe("a protocol below what a kind of step needs", () => {
   it("is a problem of its own, not one of a format", () => {
-    const doc = changed(pack("1.1.1"), (p) => {
+    const doc = changed("1.1.1", (p) => {
       p.workflows[0]!.min_protocol = any(0);
     });
     const found = validatePack(text(doc), { catalog }).filter((i) => i.code === "format");

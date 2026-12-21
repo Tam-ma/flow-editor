@@ -40,13 +40,14 @@ export const ISSUE_WORDS: Record<IssueCode, string> = {
 
 /**
  * Where a source's own check says more than the code does (`Issue.rule`), what that is called:
- * today the version rules of Lite and Brain.
+ * the version rules of Lite and Brain, and a few problems the code alone says too little of.
  */
 export const RULE_WORDS: Readonly<Record<string, string>> = {
   "bump-too-small": "The version number is too low for the change",
   "changelog-missing": "A note about the change is missing",
   duplicate: "Two files have the same version",
   "history-position": "The version's place in the history is wrong",
+  "min-protocol": "The playbook's protocol is too old for a step",
   mutated: "A published version was changed",
   "needless-bump": "A new version without a change",
   "not-semver": "The version is not three numbers",
@@ -57,6 +58,7 @@ export const RULE_WORDS: Readonly<Record<string, string>> = {
   "requires-missing": "It does not say what it needs",
   "requires-too-low": "It needs a newer engine or gateway than it says",
   "requires-unverified": "What it needs cannot be checked",
+  "unknown-feature": "The engine lists something the editor does not know",
   "workflow-version-reused": "The version number is used already",
 };
 

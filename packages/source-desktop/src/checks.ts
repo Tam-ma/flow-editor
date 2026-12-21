@@ -146,7 +146,7 @@ export function engineIssues(doc: object, catalog: ActionCatalog): Issue[] {
   const message = engineDoubt(catalog);
   if (message === undefined) return [];
   const pointer = obj((doc as Json).requires) ? "/requires/engine" : "";
-  return [{ code: "contract", severity: "warning", message, pointer }];
+  return [{ code: "contract", rule: "unknown-feature", severity: "warning", message, pointer }];
 }
 
 /** Every trigger is one that something fires. */
