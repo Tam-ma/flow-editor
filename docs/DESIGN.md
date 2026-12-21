@@ -1008,6 +1008,39 @@ run, or was stopped), and the orders, one JSON object a line: `{"control":"pause
 Lite's and Brain's runners are not started by the app yet; their lines, orders and files are covered
 by tests with made-up flows.
 
+## Rules and runners from GitHub
+
+Each source's rules and runner come from the repository and commit that `flows.json` names
+(`src-tauri/src/github/tools.rs`), and are kept in the app's own folder in the person's app data.
+
+- **Rules** are read from the repository at that commit and kept with the SHA-256 of each file.
+  They are handed out only as read back and checked: every expected file, and nothing more.
+- **A runner** comes from the release `flow-runner-<short commit>`, whose tag must be on that
+  commit. Its size is shown first; it is downloaded only when asked, as it was shown, and must be
+  that size and the checksum `SHA256SUMS` lists. It is unpacked from the file that was checked,
+  with nothing outside its folder, must say the whole commit in `COMMIT`, and is started once with
+  `manifest --flows <empty folder>`, with only a run's environment. It is kept, with the SHA-256 of
+  every file, only once all of them check after that start.
+- **Versions.** Each version is a folder of its own; `<commit>.current` names the one in use, and a
+  new one replaces it in one step. A run holds its version with a lease: a shared lock of the
+  system's own on `<version>.lease`, so that it holds across every instance of the app. A launch
+  takes it before it checks the version, and then makes sure the version is still the one in use.
+  A version is removed only by whoever holds its lease file alone, and is skipped while any run
+  holds it. What is no longer in use is removed after a switch, when the last lease lets go, and
+  the first time the app looks at its tools, each without waiting for a lock that is busy.
+- **Changed or unreadable.** Only a version found changed for certain (a file missing, added, of
+  another size or SHA-256) is taken out of use. One that cannot be read now is left as it is, and
+  a pointer that cannot be read stops every cleanup. A runner found changed is not shown as kept
+  again, even if it could not be taken out of use, until it is fetched again or found whole.
+- **Trust boundary.** The checks before every launch read the app's own folder, which only the
+  person's own programs can change. They find what changed there by accident (a broken disk, a
+  stray program) before a run starts, and a version found changed is taken out of use and offered
+  again. They cannot stop a program of the person's from changing a file between the check and
+  the launch: nothing short of the system's code signing could, and the runners are not signed.
+- **Not yet wired:** the Brain runner client still starts a runner from a folder the person chose
+  (`runner.rs`). It is to take `GitHub::runner()` instead, before every launch, and hold the lease
+  it gives for the whole run.
+
 ## Safety
 
 - No secrets in code, logs or PRs. `gh` and git use the owner's existing sign-in.

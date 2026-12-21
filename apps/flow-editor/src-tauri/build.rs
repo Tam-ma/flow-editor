@@ -48,6 +48,9 @@ const COMMANDS: &[&str] = &[
     "github_sign_out",
     "github_check",
     "github_update",
+    "github_tools",
+    "github_check_tools",
+    "github_get_runner",
 ];
 
 fn main() {

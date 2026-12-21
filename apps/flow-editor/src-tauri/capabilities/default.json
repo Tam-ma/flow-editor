@@ -50,6 +50,9 @@
     "allow-github-start-sign-in",
     "allow-github-sign-out",
     "allow-github-check",
-    "allow-github-update"
+    "allow-github-update",
+    "allow-github-tools",
+    "allow-github-check-tools",
+    "allow-github-get-runner"
   ]
 }
