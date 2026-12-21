@@ -23,14 +23,14 @@ import {
   type Mode,
   type OpenedFile,
   type Panels,
-  type Release,
-  type ReleaseHost,
   type PublishHost,
   type PublishInfo,
   type PublishMerge,
   type PublishPlan,
   type PublishRequest,
   type PublishState,
+  type Release,
+  type ReleaseHost,
   type ReviewAgent,
   type ReviewAnswers,
   type Settings,
@@ -83,6 +83,8 @@ const release: ReleaseHost = {
   unreserve: (token) => call<void>("release_unreserve", { token }),
   firstRun: () => call<boolean>("release_first_run"),
   sawFirstRun: () => call<void>("release_saw_first_run"),
+};
+
 /** Publishing, which the host does step by step (src-tauri/src/publish). */
 const publisher: PublishHost = {
   info: () => call<PublishInfo>("publish_info"),
