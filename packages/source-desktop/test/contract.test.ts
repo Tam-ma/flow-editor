@@ -286,7 +286,9 @@ describe("a contract file that cannot be used", () => {
     expect(found[0]).toMatchObject({ code: "contract", severity: "error" });
     expect(found[0]?.message).toContain(name);
     if (typeof content === "string" && content.length < 2) {
-      expect(found[0]?.message).toMatch(/^Can't read .+\.json: line 1, column \d+ isn't valid JSON\. The editor's own copy is used\.$/);
+      expect(found[0]?.message).toMatch(
+        /^Can't read .+\.json: line 1, column \d+ isn't valid JSON\. The editor's own copy is used\.$/,
+      );
     }
   });
 });

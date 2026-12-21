@@ -3,6 +3,7 @@ import {
   adoptSource,
   applyStyle,
   cloneTracked,
+  contractIssue,
   type Issue,
   type LocatedIssue,
   locate,
@@ -68,14 +69,7 @@ export function createBrainAdapter(
   errors: readonly { file: string; message: string }[] = [],
 ): SourceAdapter<BrainFlow> {
   // What was checked is not what Tamma checks, whatever else is found.
-  const broken = errors.map(
-    (e): Issue => ({
-      code: "contract",
-      severity: "error",
-      message: `${e.file} in the Brain folder cannot be used, so the editor's own copy is used: ${e.message}`,
-      pointer: "",
-    }),
-  );
+  const broken = errors.map((e) => contractIssue(e.file, "Brain", e.message));
   return {
     source: "brain",
     displayName: "Brain",

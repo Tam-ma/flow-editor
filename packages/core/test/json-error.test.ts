@@ -31,7 +31,9 @@ describe("text that is not JSON", () => {
   }
 
   it("is found at its line", () => {
-    expect(() => jsonOf('{\n  "a": 1,\n  "b": x\n}')).toThrow(/^line 3, column 8 isn't valid JSON$/);
+    expect(() => jsonOf('{\n  "a": 1,\n  "b": x\n}')).toThrow(
+      /^line 3, column 8 isn't valid JSON$/,
+    );
     expect(jsonOf('\ufeff{"a": 1}')).toEqual({ a: 1 });
   });
 });
@@ -43,13 +45,16 @@ describe("a file that cannot be read", () => {
     expect(readJson('{\n  x"')).toEqual({ error: why });
     expect(cantRead("a.json", why)).toBe("Can't read a.json: line 2, column 3 isn't valid JSON.");
     expect(cantRead("a.json", "permission denied")).toBeUndefined();
+    // A file named already is not named twice.
+    expect(cantRead("a.json", `Can't read a.json: ${why}.`)).toBe(cantRead("a.json", why));
   });
 
   it("is a problem of every flow that says so, and that the editor's own copy is used", () => {
     expect(contractIssue("a.json", "Desktop", why)).toEqual({
       code: "contract",
       severity: "error",
-      message: "Can't read a.json: line 2, column 3 isn't valid JSON. The editor's own copy is used.",
+      message:
+        "Can't read a.json: line 2, column 3 isn't valid JSON. The editor's own copy is used.",
       pointer: "",
     });
     expect(contractIssue("a.json", "Lite", "a JSON Schema is an object").message).toBe(

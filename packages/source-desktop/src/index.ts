@@ -7,6 +7,7 @@ import {
   checkSchema,
   checkVersion,
   compareVersions,
+  contractIssue,
   END,
   type FlowEdge,
   type FlowGraph,
@@ -423,14 +424,7 @@ export function desktopAdapterFor(
   errors: readonly ContractError[] = [],
   offers: Offers = ALL_OFFERED,
 ): SourceAdapter<DesktopDoc> {
-  const broken = errors.map(
-    (e): Issue => ({
-      code: "contract",
-      severity: "error",
-      message: `${e.file} in the Desktop folder cannot be used, so the editor's own copy is used: ${e.message}`,
-      pointer: "",
-    }),
-  );
+  const broken = errors.map((e) => contractIssue(e.file, "Desktop", e.message));
   const adapter: SourceAdapter<DesktopDoc> = {
     source: "desktop",
     displayName: "Desktop",

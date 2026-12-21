@@ -4,6 +4,7 @@ import {
   applyStyle,
   type Bump,
   cloneTracked,
+  contractIssue,
   fieldTitle,
   type Issue,
   joinPointer,
@@ -162,14 +163,7 @@ export function liteAdapter(
 ): SourceAdapter<LitePack> {
   // A contract file the checkout has but that cannot be used: what was checked is not what
   // tamma-brain checks, whatever else is found.
-  const broken = errors.map(
-    (e): Issue => ({
-      code: "contract",
-      severity: "error",
-      message: `${e.file} in the Lite folder cannot be used, so the editor's own copy is used: ${e.message}`,
-      pointer: "",
-    }),
-  );
+  const broken = errors.map((e) => contractIssue(e.file, "Lite", e.message));
   const index = (doc: LitePack) => selectWorkflow(doc, which)?.index;
   const pick = (doc: LitePack) => selectWorkflow(doc, which)?.w;
   return {

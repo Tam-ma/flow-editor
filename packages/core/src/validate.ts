@@ -124,15 +124,55 @@ export function parseJson(text: string): { value: unknown; issues: Issue[] } {
   return { value, issues: duplicateKeys(body, bom) };
 }
 
+const NOT_JSON = /^(?:Can't read .+: )?(line \d+, column \d+ isn't valid JSON)\.?$/;
+
+/** Why a text is not JSON, by where it goes wrong: "line 2, column 3 isn't valid JSON". */
+function notJsonAt(text: string, issue: Issue): string {
+  const { line, column } = positionAt(text, issue.offset ?? 0);
+  return issue.message.startsWith("not valid JSON")
+    ? `line ${line}, column ${column} isn't valid JSON`
+    : `${issue.message} at line ${line}, column ${column}`;
+}
+
 /** The value of a JSON text. An error says what is wrong and where, and nothing of the text. */
 export function jsonOf(text: string): unknown {
   const { value, issues } = parseJson(text);
   const [first] = issues;
-  if (value === undefined && first) {
-    const { line, column } = positionAt(text, first.offset ?? 0);
-    throw new Error(`${first.message} at line ${line}, column ${column}`);
-  }
+  if (value === undefined && first) throw new Error(notJsonAt(text, first));
   return value;
+}
+
+/** JSON from a file, or why it cannot be read: where it is not JSON, or a key it repeats. */
+export function readJson(text: string): { value: unknown } | { error: string } {
+  const { value, issues } = parseJson(text);
+  const [first] = issues;
+  if (!first) return { value };
+  return { error: value === undefined ? notJsonAt(text, first) : first.message };
+}
+
+/** Where a file is not JSON, from why it cannot be read; undefined when that is not why. */
+export const notJsonWhere = (why: string): string | undefined => NOT_JSON.exec(why)?.[1];
+
+/** A file that cannot be read as JSON, in a sentence; undefined when that is not why. */
+export const cantRead = (file: string, why: string): string | undefined => {
+  const where = notJsonWhere(why);
+  return where ? `Can't read ${file}: ${where}.` : undefined;
+};
+
+/**
+ * A file of a source's folder that the editor's own copy stands in for, as it cannot be used: an
+ * error of every flow, as what was checked is not what the source checks.
+ */
+export function contractIssue(file: string, folder: string, why: string): Issue {
+  const read = cantRead(file, why);
+  return {
+    code: "contract",
+    severity: "error",
+    message: read
+      ? `${read} The editor's own copy is used.`
+      : `${file} in the ${folder} folder cannot be used, so the editor's own copy is used: ${why}`,
+    pointer: "",
+  };
 }
 
 function duplicateKeys(body: string, shift: number): Issue[] {

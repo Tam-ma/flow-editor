@@ -4,7 +4,7 @@
  * branch never changes. They say which gateway an engine came with, and so the gateway a playbook
  * needs, and they are the columns of the release matrix.
  */
-import { canonicalSource, parseJson, trackSource, U32_MAX } from "@flow-editor/core";
+import { canonicalSource, cantRead, readJson, trackSource, U32_MAX } from "@flow-editor/core";
 import { compareLiteVersions, parseLiteVersion } from "./semver.ts";
 import { type LiteRequires, obj, parseRequires, str } from "./types.ts";
 
@@ -64,9 +64,14 @@ export function parseLiteRelease(path: string, text: string): LiteRelease {
   const bad = (why: string): never => {
     throw new Error(`${path} is not a ${LITE_RELEASE_SCHEMA} manifest: ${why}`);
   };
-  // A repeated key is an issue too: Rust refuses it.
-  const { value, issues } = parseJson(text);
-  if (issues[0]) bad(issues[0].message);
+  // A repeated key is an issue too: Rust refuses it. Where a file is not JSON is said alone.
+  const read = readJson(text);
+  if ("error" in read) {
+    const said = cantRead(path, read.error);
+    if (said) throw new Error(said);
+    bad(read.error);
+  }
+  const { value } = read as { value: unknown };
   if (text.startsWith("\uFEFF")) bad("it starts with a byte order mark");
   const text_ = (v: unknown, what: string): string => str(v) ?? bad(`${what} is not text`);
   const items = (v: unknown, what: string): Record<string, unknown>[] => {

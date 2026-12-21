@@ -3,6 +3,7 @@ import {
   type ContractFile,
   maxSatisfying,
   type NodeKind,
+  notJsonWhere,
   type SourceId,
   type Stamped,
   supportedKinds,
@@ -1682,8 +1683,16 @@ export function App(props: {
               <>
                 {contract.errors.map((e) => (
                   <span key={e.file} className="contract-file">
-                    <code>{e.file}</code> in the {source.displayName} folder cannot be used:{" "}
-                    {e.message}
+                    {notJsonWhere(e.message) ? (
+                      <>
+                        Can't read <code>{e.file}</code>: {notJsonWhere(e.message)}.
+                      </>
+                    ) : (
+                      <>
+                        <code>{e.file}</code> in the {source.displayName} folder cannot be used:{" "}
+                        {e.message}
+                      </>
+                    )}
                   </span>
                 ))}
                 <span className="contract-file">
