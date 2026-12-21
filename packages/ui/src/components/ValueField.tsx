@@ -30,6 +30,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useTyping } from "../typing.ts";
 import {
   Field,
   FieldError,
@@ -733,6 +734,7 @@ function Entries(props: Props & { control: Of<"entries"> }) {
   const { control: c, id, onChange } = props;
   const [draft, setDraft] = useState("");
   const [wrong, setWrong] = useState("");
+  useTyping(draft !== "");
   const list = useId();
   const own = useId();
   const holder = obj(props.value) ?? {};

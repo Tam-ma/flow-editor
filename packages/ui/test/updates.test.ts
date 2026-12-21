@@ -7,6 +7,7 @@ import {
   plain,
   RETRY_MS,
   Updates,
+  type Work,
   whyNot,
 } from "../src/updates/model.ts";
 
@@ -41,7 +42,25 @@ function setup(seed: ConstructorParameters<typeof MemoryRelease>[0] = {}) {
   const host = new MemoryRelease(seed);
   const clock = new FakeClock();
   const updates = new Updates(host, clock);
-  return { host, clock, updates, state: () => updates.get().state };
+  /** What the page is doing, as it is read when the editor is about to restart. */
+  const page: { work: Work; frozen: number; log: string[]; onFreeze?: () => void } = {
+    work: { unsaved: [], running: null },
+    frozen: 0,
+    log: [],
+  };
+  updates.page({
+    work: () => page.work,
+    freeze: () => {
+      page.frozen++;
+      page.log.push("freeze");
+      page.onFreeze?.();
+      return () => {
+        page.frozen--;
+        page.log.push("unfreeze");
+      };
+    },
+  });
+  return { host, clock, updates, page, state: () => updates.get().state };
 }
 
 describe("looking for a newer version", () => {
@@ -57,8 +76,8 @@ describe("looking for a newer version", () => {
     await clock.pass(1);
     expect(state()).toEqual({ kind: "ready", release: NEW });
     expect(noted(updates.get())).toBe(true);
-    // Once one is ready it stops looking.
-    expect(clock.pending).toBe(0);
+    // It goes on looking, for a newer one may come out before the restart.
+    expect(clock.pending).toBe(1);
   });
 
   it("downloads what it finds, and tells how far it has come", async () => {
@@ -103,28 +122,117 @@ describe("looking for a newer version", () => {
     expect(state()).toEqual({ kind: "ready", release: NEW });
   });
 
-  it("a check asked for while one is found already changes nothing", async () => {
-    const { host, updates, state } = setup({ latest: NEW });
-    await updates.check();
-    host.latest = { version: "0.3.0", notes: null };
-    await updates.check();
+  it("put away with Later, it goes on looking, and a newer one takes the place of the one ready", async () => {
+    const { host, clock, updates, state } = setup({ latest: NEW });
+    updates.start();
+    await settle();
+    updates.hide();
+    await clock.pass(EVERY_MS);
     expect(state()).toEqual({ kind: "ready", release: NEW });
+    expect(host.checks).toBe(2);
+    const newer = { version: "0.3.0", notes: null };
+    host.latest = newer;
+    await clock.pass(EVERY_MS);
+    expect(state()).toEqual({ kind: "ready", release: newer });
+    expect(noted(updates.get())).toBe(true);
+    await updates.restart();
+    expect(host.restarted).toEqual(["0.3.0"]);
+  });
+
+  it("a newer one that fails to download leaves the one ready as it was", async () => {
+    const { host, clock, updates, state } = setup({ latest: NEW });
+    updates.start();
+    await settle();
+    host.latest = { version: "0.3.0", notes: null };
+    host.failNext.download = new Error("error sending request");
+    await clock.pass(EVERY_MS);
+    expect(state()).toEqual({ kind: "ready", release: NEW });
+    await updates.restart();
+    expect(host.restarted).toEqual(["0.2.0"]);
+    expect(clock.pending).toBe(0);
+  });
+
+  it("a build that is not installed does not look, and says so", async () => {
+    const { host, clock, updates, state } = setup({ latest: NEW, installed: false });
+    updates.start();
+    await settle();
+    expect(state()).toEqual({ kind: "off" });
+    await updates.check();
+    await clock.pass(EVERY_MS);
+    expect(host.checks).toBe(0);
   });
 });
 
 describe("restarting into it", () => {
-  it("restarts at once when nothing would be lost", async () => {
-    const { host, updates, state } = setup({ latest: NEW });
+  it("restarts at once when nothing would be lost: the host holds its work, then the page is frozen and read again", async () => {
+    const { host, updates, page, state } = setup({ latest: NEW });
     await updates.check();
+    page.onFreeze = () => page.log.push(`frozen, host ${host.reserved ? "held" : "free"}`);
     await updates.restart();
     expect(host.restarts).toBe(1);
     expect(state().kind).toBe("restarting");
+    // Frozen once the host holds, and never unfrozen: the editor ends.
+    expect(page.log).toEqual(["freeze", "frozen, host held"]);
+    expect(page.frozen).toBe(1);
+  });
+
+  it("asks the host only with the token of its hold and the word that nothing is unsaved", async () => {
+    const { host, updates } = setup({ latest: NEW });
+    await updates.check();
+    await expect(host.restart("made-up", true)).rejects.toThrow("no restart was asked for");
+    const token = await host.reserve();
+    await expect(host.restart(token, false)).rejects.toMatchObject({ kind: "busy" });
+    expect(host.reserved).toBeNull();
+    expect(host.restarts).toBe(0);
+    await updates.restart();
+    expect(host.restarts).toBe(1);
+  });
+
+  it("what is typed and not written yet, or stand-ins not saved, holds the restart too", async () => {
+    const { host, updates, page, state } = setup({ latest: NEW });
+    await updates.check();
+    page.work = {
+      unsaved: [],
+      running: null,
+      typing: ["The rollback's changelog note"],
+      standIns: ["sample.review"],
+    };
+    await updates.restart();
+    expect(host.restarts).toBe(0);
+    expect(state()).toMatchObject({
+      kind: "waiting",
+      why: [
+        "The rollback's changelog note has text that is not written yet.",
+        "The stand-in results of sample.review are not saved.",
+      ],
+    });
+    // The page was read as it is now, without freezing it or asking the host.
+    expect(page.log).toEqual([]);
+    expect(host.reserved).toBeNull();
+  });
+
+  it("work that comes while the host is asked is found once the page is frozen: it lets go and waits", async () => {
+    const { host, updates, page, state } = setup({ latest: NEW });
+    await updates.check();
+    // Leaving the box being typed in writes it: the flow is unsaved now.
+    page.onFreeze = () => {
+      page.work = { unsaved: ["sample.review 1.2.0"], running: null };
+    };
+    await updates.restart();
+    expect(host.restarts).toBe(0);
+    expect(host.reserved).toBeNull();
+    expect(page.log).toEqual(["freeze", "unfreeze"]);
+    expect(state()).toMatchObject({
+      kind: "waiting",
+      why: ["sample.review 1.2.0 has unsaved changes."],
+    });
   });
 
   it("never in the middle of unsaved work: it waits, says why, and goes on once it is saved", async () => {
-    const { host, updates, state } = setup({ latest: NEW });
+    const { host, updates, page, state } = setup({ latest: NEW });
     await updates.check();
-    updates.setWork({ unsaved: ["sample.review 1.2.0"], running: null });
+    page.work = { unsaved: ["sample.review 1.2.0"], running: null };
+    updates.setWork(page.work);
     await updates.restart();
     expect(host.restarts).toBe(0);
     expect(state()).toEqual({
@@ -133,29 +241,33 @@ describe("restarting into it", () => {
       why: ["sample.review 1.2.0 has unsaved changes."],
     });
     expect(noted(updates.get())).toBe(true);
-    updates.setWork({ unsaved: [], running: "sample.review" });
+    page.work = { unsaved: [], running: "sample.review" };
+    updates.setWork(page.work);
     await settle();
     expect(state()).toMatchObject({ why: ["A run of sample.review is going."] });
-    updates.setWork({ unsaved: [], running: null });
+    page.work = { unsaved: [], running: null };
+    updates.setWork(page.work);
     await settle();
     expect(host.restarts).toBe(1);
   });
 
   it("never in the middle of a publish: the host refuses, and it tries again until it may", async () => {
-    const { host, clock, updates, state } = setup({ latest: NEW });
+    const { host, clock, updates, page, state } = setup({ latest: NEW });
     await updates.check();
     host.busy = "a publish is under way";
     await updates.restart();
     expect(state()).toEqual({ kind: "waiting", release: NEW, why: ["A publish is under way."] });
     await clock.pass(RETRY_MS);
     expect(host.restarts).toBe(0);
+    // Asking again and again never freezes the page.
+    expect(page.log).toEqual([]);
     host.busy = null;
     await clock.pass(RETRY_MS);
     expect(host.restarts).toBe(1);
   });
 
   it("the owner can choose not to restart after all", async () => {
-    const { host, clock, updates, state } = setup({ latest: NEW });
+    const { host, clock, updates, page, state } = setup({ latest: NEW });
     await updates.check();
     host.busy = "a publish is under way";
     await updates.restart();
@@ -164,14 +276,16 @@ describe("restarting into it", () => {
     host.busy = null;
     await clock.pass(RETRY_MS);
     expect(host.restarts).toBe(0);
-    updates.setWork({ unsaved: ["sample.review 1.2.0"], running: null });
-    updates.setWork({ unsaved: [], running: null });
+    page.work = { unsaved: ["sample.review 1.2.0"], running: null };
+    updates.setWork(page.work);
+    page.work = { unsaved: [], running: null };
+    updates.setWork(page.work);
     await settle();
     expect(host.restarts).toBe(0);
   });
 
   it("a failed install says so, and can be tried again", async () => {
-    const { host, updates, state } = setup({ latest: NEW });
+    const { host, updates, page, state } = setup({ latest: NEW });
     await updates.check();
     host.failNext.restart = new Error("Access is denied. (os error 5)");
     await updates.restart();
@@ -180,16 +294,19 @@ describe("restarting into it", () => {
       during: "restart",
       says: "Could not install the update. The editor may not write where it is installed. Install the new version by hand.",
     });
+    // The host let go of its hold, and the page can be used again.
+    expect(host.reserved).toBeNull();
+    expect(page.frozen).toBe(0);
     await updates.retry();
     expect(host.restarts).toBe(1);
   });
 
   it("the note can be put away, and comes back when something changes", async () => {
-    const { updates } = setup({ latest: NEW });
+    const { updates, page } = setup({ latest: NEW });
     await updates.check();
     updates.hide();
     expect(noted(updates.get())).toBe(false);
-    updates.setWork({ unsaved: ["sample.review 1.2.0"], running: null });
+    page.work = { unsaved: ["sample.review 1.2.0"], running: null };
     await updates.restart();
     expect(noted(updates.get())).toBe(true);
   });
@@ -201,6 +318,17 @@ describe("in words", () => {
     expect(whyNot({ unsaved: ["a 1.0.0", "b 2.0.0", "c 1.1.0"], running: "a" })).toEqual([
       "a 1.0.0, b 2.0.0 and c 1.1.0 have unsaved changes.",
       "A run of a is going.",
+    ]);
+    expect(
+      whyNot({
+        unsaved: [],
+        running: null,
+        typing: ["A box you are typing in", "The rollback's changelog note"],
+        standIns: ["a", "b"],
+      }),
+    ).toEqual([
+      "A box you are typing in and the rollback's changelog note have text that is not written yet.",
+      "The stand-in results of a and b are not saved.",
     ]);
   });
 

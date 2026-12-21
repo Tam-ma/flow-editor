@@ -90,6 +90,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: build the page the app embeds
         run: pnpm --filter @flow-editor/app build
+      - name: the page the app embeds has nothing of the in-memory host
+        run: node apps/flow-editor/scripts/check-dist.ts apps/flow-editor/dist
       - name: cargo check
         working-directory: apps/flow-editor/src-tauri
         run: cargo check --locked --all-targets
