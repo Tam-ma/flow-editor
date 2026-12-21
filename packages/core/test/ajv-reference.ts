@@ -48,7 +48,7 @@ function message(e: ErrorObject): string {
     case "propertyNames":
       return "has a field whose name is not allowed";
     case "not":
-      return "is not allowed here";
+      return "has a shape that is ruled out here";
     case "unevaluatedProperties":
       return "has a field that is not known here";
     case "false schema":

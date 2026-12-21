@@ -28,13 +28,38 @@ const number = (n: number) =>
  * never in milliseconds, which are seconds then ("1.5 seconds"); below 0 too.
  */
 export function amountText(value: number, unit?: StoredUnit): string {
-  if (!unit || !Number.isSafeInteger(value)) return number(value);
+  if (!Number.isSafeInteger(value)) return exactAmount(String(value), unit) ?? number(value);
+  if (!unit) return number(value);
   if (value < 0) return `-${amountText(-value, unit)}`;
   if (value === 0) return "0 seconds";
   const text = timeText(value, unit);
   if (unit !== "ms" || !text.endsWith(" ms")) return text;
   const s = exactIn(value, "ms", "s") ?? String(value / 1000);
   return `${number(Number(s))} ${s === "1" ? "second" : "seconds"}`;
+}
+
+/** A decimal with its thousands marked, as it is written: `90500.25` is "90,500.25". */
+const grouped = (int: string, frac: string) =>
+  `${int.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}${frac ? `.${frac}` : ""}`;
+
+/**
+ * A number as it is written, in its unit when it is a time, with no double in between: a bound of
+ * 18446744073709551615 stays that, and 1500.5 ms is "1.5005 seconds". Undefined for what is no
+ * plain decimal.
+ */
+export function exactAmount(text: string, unit?: StoredUnit): string | undefined {
+  const m = /^(-?)(\d+)(?:\.(\d+))?$/.exec(text);
+  if (!m) return undefined;
+  const [, sign = "", int = "", frac = ""] = m;
+  if (!frac && Number.isSafeInteger(Number(text))) return amountText(Number(text), unit);
+  if (!unit) return `${sign}${grouped(int, frac)}`;
+  // Milliseconds are said in seconds: the point moves three places.
+  const digits = `${int}${frac}`.padStart(int.length + 3, "0");
+  const at = unit === "ms" ? digits.length - frac.length - 3 : int.length;
+  const whole = (unit === "ms" ? digits.slice(0, at) : int).replace(/^0+(?=\d)/, "");
+  const part = (unit === "ms" ? digits.slice(at) : frac).replace(/0+$/, "");
+  const one = whole === "1" && !part;
+  return `${sign}${grouped(whole, part)} ${one ? "second" : "seconds"}`;
 }
 
 /** An outcome as words: `depth_limit` is "depth limit"; an outcome the file names is not changed otherwise. */
@@ -179,14 +204,16 @@ export function inFieldWords(issue: Issue): Issue {
   const m = issue.message;
   const field = (issue.pointer ?? "").split("/").at(-1) ?? "";
   const unit = timeIn(field);
-  const said = (n: string) => (Number.isFinite(Number(n)) ? amountText(Number(n), unit) : n);
+  const said = (n: string) => exactAmount(n, unit) ?? n;
   const HOW = { ">=": "at least", "<=": "at most", ">": "more than", "<": "less than" };
   // Each rule: the schema's message (after what a caller put before it), and the same in words.
   const rules: [RegExp, (g: string[]) => string | undefined][] = [
     [/^(.*)missing field "([^"]+)"$/s, ([, b = "", f = ""]) => `${b}${fieldTitle(f)} is missing`],
     [
+      // No field has this name, so it has no title: its words, all of them, unit too.
       /^(.*)unknown field "([^"]+)"$/s,
-      ([, b = "", f = ""]) => `${b}${fieldTitle(f)} is not a field here`,
+      ([, b = "", f = ""]) =>
+        `${b}${f.length > NAME_MAX ? f : sentenceOf(wordsOf(f)) || f} is not a field here`,
     ],
     [
       /^(.*)must have propert(?:y|ies) (.+) when property (.+) is present$/s,
@@ -209,5 +236,8 @@ export function inFieldWords(issue: Issue): Issue {
   ];
   const rule = rules.find(([re]) => re.test(m));
   const message = rule ? rule[1]([...(m.match(rule[0]) ?? [])]) : undefined;
-  return message === undefined || message === m ? issue : { ...issue, message };
+  // What the rules said, with the file's names, stays in the details.
+  return message === undefined || message === m
+    ? issue
+    : { ...issue, message, detail: issue.detail ?? m };
 }

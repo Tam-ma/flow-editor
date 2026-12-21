@@ -624,7 +624,7 @@ function messages(keyword: string, schema: Json, value: unknown): string[] {
     case "propertyNames":
       return ["has a field whose name is not allowed"];
     case "not":
-      return ["is not allowed here"];
+      return ["has a shape that is ruled out here"];
     case "anyOf":
       return ["has none of the shapes allowed here"];
     case "oneOf":
@@ -836,7 +836,8 @@ export function checkSchema(
   const issues: Issue[] = [];
   for (const f of specific.length ? specific : all) {
     const pointer = base + f.path.map((t) => `/${encodeToken(t)}`).join("");
-    const key = `${pointer}\u0000${f.message}`;
+    // Alike in words is not the same problem: each rule says its own.
+    const key = `${pointer}\u0000${f.keyword}\u0000${f.message}`;
     if (seen.has(key)) continue;
     seen.add(key);
     issues.push({ code, severity: "error", message: f.message, pointer });

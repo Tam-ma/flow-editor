@@ -293,7 +293,9 @@ function packIssues(text: string, ctx: ValidationContext): LocatedIssue[] {
   }
   const seen = new Set<string>();
   return issues.filter((i) => {
-    const key = `${i.code}\u0000${i.severity}\u0000${i.pointer ?? i.offset ?? ""}\u0000${i.message}`;
+    const key = [i.code, i.severity, i.pointer ?? i.offset ?? "", i.message, i.detail ?? ""].join(
+      "\u0000",
+    );
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
