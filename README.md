@@ -56,10 +56,14 @@ The first time the editor opens, it says the same, once.
 ### Releases
 
 A release is made by the `release` workflow from a tag `v<major>.<minor>.<patch>` that is the version
-in `tauri.conf.json`, `Cargo.toml` and `apps/flow-editor/package.json`. It builds both installers,
-signs the updates with the flow editor's own updater key (repository secrets
-`TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`), writes `latest.json`, and
-publishes the release. On a pull request that changes it, it does all but publish.
+in `tauri.conf.json`, `Cargo.toml` and `apps/flow-editor/package.json`; only a pushed tag releases.
+It builds the installers and signs the updates with the flow editor's own updater key, secrets of
+the `release` environment (`TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`)
+that only a tag's build jobs get. It writes `latest.json` and `SHA256SUMS.txt`, checks every
+update's signature against the key the editor trusts, uploads all to a draft, checks the draft's
+files again, and publishes it; it is Latest only when no newer release is. It never touches a
+release it did not make. On a pull request that changes it, it does all but publish, with a
+throwaway key made in the run.
 
 The `installers` workflow still builds both installers on every push, as artifacts of the run, to
 try a change before it is released.

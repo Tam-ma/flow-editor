@@ -908,7 +908,9 @@ The editor updates itself from the releases of this repository, as Tamma Desktop
 - **Where from.** The Tauri updater reads `latest.json` of the newest GitHub release
   (`plugins.updater` in `tauri.conf.json`). It installs only what is signed with the editor's own
   updater key: the public half is in that config, and the private half is a secret of this
-  repository's (`TAURI_SIGNING_PRIVATE_KEY` and its `_PASSWORD`). It is never Desktop's key. The
+  repository's `release` environment (`TAURI_SIGNING_PRIVATE_KEY` and its `_PASSWORD`), which
+  only a tag's build jobs get. It is never Desktop's key. The release workflow checks every
+  update's signature against that public half before it publishes. The
   file must be in this repository's release downloads, on https, or it is refused.
 - **Which builds.** Only an installed release updates itself: a release build in a `.app` on macOS,
   or in a folder with its uninstaller on Windows. A build of `tauri dev`, or one cargo left anywhere

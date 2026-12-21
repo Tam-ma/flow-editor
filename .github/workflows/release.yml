@@ -4,18 +4,17 @@ name: release
 # updates and latest.json, which every installed editor reads (plugins.updater in tauri.conf.json).
 # After Tamma Desktop's release workflow.
 #
-# On a pull request that changes it, everything but the publish runs: the installers are built
-# and signed, latest.json is made from them, and all is kept as the run's artifacts. Nothing is
-# published.
+# Only a pushed tag releases, and only its own commit is built. The updates are signed with the
+# editor's key in the build jobs of a tag alone, which run in the `release` environment: its
+# secrets are no other job's.
+#
+# On a pull request that changes it, everything but the publish runs, with a throwaway key made
+# in the run: the installers are built and signed, latest.json is made from them, every signature
+# is checked, and all is kept as the run's artifacts. It needs no secret, from a fork too, and
+# nothing is published.
 on:
   push:
     tags: ["v*"]
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: "The tag to release, made already (e.g. v0.2.0)"
-        required: true
-        type: string
   pull_request:
     paths:
       - .github/workflows/release.yml
@@ -27,7 +26,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: release-${{ github.event.pull_request.number || inputs.tag || github.ref_name }}
+  group: release-${{ github.event.pull_request.number || github.ref_name }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -39,28 +38,71 @@ jobs:
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
       - id: tag
         env:
           EVENT: ${{ github.event_name }}
-          INPUT_TAG: ${{ inputs.tag }}
           REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           case "$EVENT" in
             pull_request) tag="v$(node -p 'require("./apps/flow-editor/src-tauri/tauri.conf.json").version')" ;;
-            workflow_dispatch) tag="$INPUT_TAG" ;;
             *) tag="$REF_NAME" ;;
           esac
           node apps/flow-editor/scripts/release-manifest.ts check "$tag"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
+  # A pull request's dry run signs with a key of its own, made here and thrown away with the
+  # run: its builds need no secret, and the editor's key is never in a pull request's job.
+  throwaway-key:
+    name: a throwaway signing key (dry run)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: make the key, and the editor's config that trusts it
+        working-directory: apps/flow-editor
+        run: |
+          set -euo pipefail
+          key="$RUNNER_TEMP/throwaway/throwaway.key"
+          mkdir -p "$RUNNER_TEMP/throwaway"
+          pnpm -s tauri signer generate --ci -w "$key" -p throwaway > /dev/null
+          node -e 'const fs = require("fs"); const pub = fs.readFileSync(process.argv[1], "utf8").trim();
+            fs.writeFileSync(process.argv[2], JSON.stringify({ plugins: { updater: { pubkey: pub } } }));' \
+            "$key.pub" "$RUNNER_TEMP/throwaway/trusts-throwaway.conf.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: throwaway-key
+          path: ${{ runner.temp }}/throwaway
+          if-no-files-found: error
+          retention-days: 1
+
   build:
     name: build (${{ matrix.name }})
-    needs: version
+    needs: [version, throwaway-key]
+    # A tag's build, after the version check; a pull request's, after its throwaway key too.
+    if: >-
+      !cancelled() && needs.version.result == 'success' &&
+      (github.event_name == 'push' || needs.throwaway-key.result == 'success')
+    # The editor's signing key is a secret of this environment alone; only a tag's build is in it.
+    environment: ${{ github.event_name == 'push' && 'release' || '' }}
     permissions:
       contents: read
     strategy:
@@ -87,18 +129,20 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && needs.version.outputs.tag || '' }}
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
           cache: pnpm
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable, 2026-12
         with:
+          toolchain: stable
           targets: ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/flow-editor/src-tauri
           key: release-${{ matrix.name }}
@@ -110,25 +154,44 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: node scripts/lite-runner.ts fetch --target "$TARGET"
 
-      # The updater's files are signed with the flow editor's own key, a secret of this
-      # repository; the installers themselves are signed by no known publisher.
+      - if: github.event_name == 'pull_request'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: throwaway-key
+          path: ${{ runner.temp }}/throwaway
+
+      # A tag's updates are signed with the editor's own key; a pull request's with the throwaway
+      # key, and its app trusts that key. The installers themselves are signed by no known
+      # publisher.
       - name: build the installer and the signed update
         working-directory: apps/flow-editor
         env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          EVENT: ${{ github.event_name }}
+          RELEASE_KEY: ${{ github.event_name == 'push' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          RELEASE_KEY_PASSWORD: ${{ github.event_name == 'push' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
           TAURI_BUNDLER_DMG_IGNORE_CI: "true"
           TARGET: ${{ matrix.target }}
           ARGS: ${{ matrix.args }}
         run: |
           set -euo pipefail
-          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
-            echo "::error::TAURI_SIGNING_PRIVATE_KEY is not set: the updates cannot be signed"
-            exit 1
+          trust=()
+          if [ "$EVENT" = push ]; then
+            if [ -z "$RELEASE_KEY" ]; then
+              echo "::error::TAURI_SIGNING_PRIVATE_KEY is not set in the release environment: the updates cannot be signed"
+              exit 1
+            fi
+            export TAURI_SIGNING_PRIVATE_KEY="$RELEASE_KEY"
+            export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$RELEASE_KEY_PASSWORD"
+          else
+            export TAURI_SIGNING_PRIVATE_KEY="$RUNNER_TEMP/throwaway/throwaway.key"
+            export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=throwaway
+            trust=(--config "$RUNNER_TEMP/throwaway/trusts-throwaway.conf.json")
           fi
-          pnpm tauri build --target "$TARGET" $ARGS \
+          unset RELEASE_KEY RELEASE_KEY_PASSWORD
+          read -ra args <<< "$ARGS"
+          pnpm tauri build --target "$TARGET" "${args[@]}" \
             --config src-tauri/tauri.lite-runner.conf.json \
-            --config src-tauri/tauri.release.conf.json -- --locked
+            --config src-tauri/tauri.release.conf.json "${trust[@]}" -- --locked
 
       - name: name the files as the release has them
         env:
@@ -156,7 +219,7 @@ jobs:
           esac
           ls -l dist
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-${{ matrix.name }}
           path: dist/*
@@ -166,48 +229,65 @@ jobs:
   feed:
     name: latest.json
     needs: [version, build]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: assets
           pattern: release-*
           merge-multiple: true
+      - if: github.event_name == 'pull_request'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: throwaway-key
+          path: ${{ runner.temp }}/throwaway
 
+      # The commits since the last release's tag. The release's page can be edited after.
       - name: the notes
         env:
-          GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.version.outputs.tag }}
           EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
           if [ "$EVENT" = pull_request ]; then
             echo "Made-up notes of a dry run: nothing is published." > notes.md
-          elif gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > notes.md 2>/dev/null && [ -s notes.md ]; then
-            :
-          else
-            gh api --method POST "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$TAG" --jq .body > notes.md \
-              || echo "Tamma Flow Editor $TAG." > notes.md
+            exit 0
           fi
+          since=$(git describe --tags --abbrev=0 --match 'v*' "$GITHUB_SHA^" 2>/dev/null || true)
+          {
+            echo "Tamma Flow Editor $TAG."
+            echo
+            git log --no-merges --format='- %s' "${since:+$since..}$GITHUB_SHA"
+          } > notes.md
 
-      - name: latest.json and SHA256SUMS
+      # Every update's signature is checked against the key the editor's updater trusts (a pull
+      # request's: the throwaway key), as the updater checks it.
+      - name: latest.json and SHA256SUMS, and the release checked whole
         env:
           TAG: ${{ needs.version.outputs.tag }}
+          EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
-          node apps/flow-editor/scripts/release-manifest.ts feed assets "$TAG" notes.md
-          (cd assets && sha256sum -- * > SHA256SUMS.txt)
+          key=()
+          if [ "$EVENT" = pull_request ]; then key=("$RUNNER_TEMP/throwaway/throwaway.key.pub"); fi
+          node apps/flow-editor/scripts/release-manifest.ts feed assets "$TAG" notes.md "${key[@]}"
+          node apps/flow-editor/scripts/release-manifest.ts verify assets "$TAG" "${key[@]}"
           ls -l assets
           cat assets/latest.json
 
       - name: keep what is to be published
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-assets
           path: |
@@ -216,28 +296,65 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # Made as a draft with every file, then published at once: latest.json never points at a file
-  # that is not there yet. Never on a pull request.
+  # Made as a draft with every file, checked as uploaded, then published at once: latest.json
+  # never points at a file that is not there yet. Only from a pushed tag. It never touches a
+  # release it did not make: one published already, a prerelease, or a draft of someone's.
   publish:
     name: publish the release
     needs: [version, feed]
-    if: github.event_name != 'pull_request'
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.feed.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: release-assets
       - env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.version.outputs.tag }}
+          MARK: "<!-- a draft of the release workflow (release.yml) -->"
         run: |
           set -euo pipefail
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG" assets/* --repo "$GITHUB_REPOSITORY" --clobber
-          else
-            gh release create "$TAG" assets/* --repo "$GITHUB_REPOSITORY" --draft \
-              --title "Tamma Flow Editor $TAG" --notes-file notes.md --verify-tag
+          repo=$GITHUB_REPOSITORY
+          # The tag still names the commit that was built.
+          tagged=$(gh api "repos/$repo/commits/$TAG" --jq .sha)
+          if [ "$tagged" != "$GITHUB_SHA" ]; then
+            echo "::error::$TAG now names $tagged, and $GITHUB_SHA was built: nothing is published"
+            exit 1
           fi
-          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+
+          # A release of the tag already: only a draft this workflow made is taken up again.
+          found=$(gh api --paginate "repos/$repo/releases?per_page=100" \
+            --jq '.[] | select(.tag_name == env.TAG) | [.draft, .prerelease, ((.body // "") | contains(env.MARK))] | @tsv')
+          if [ -z "$found" ]; then
+            { cat notes.md; echo; echo "$MARK"; } > body.md
+            gh release create "$TAG" assets/* --repo "$repo" --draft --verify-tag \
+              --title "Tamma Flow Editor $TAG" --notes-file body.md
+          elif [ "$found" = "$(printf 'true\tfalse\ttrue')" ]; then
+            echo "taking up this workflow's draft of $TAG"
+            gh release upload "$TAG" assets/* --repo "$repo" --clobber
+          else
+            echo "::error::$TAG has a release this workflow cannot take up (draft, prerelease, made by it: $found): nothing is published"
+            exit 1
+          fi
+
+          # What the release has is checked as it will be published: every file and no other,
+          # each as summed, each update signed by the key the editor trusts.
+          mkdir uploaded
+          gh release download "$TAG" --repo "$repo" --dir uploaded
+          node apps/flow-editor/scripts/release-manifest.ts verify uploaded "$TAG"
+          cmp uploaded/SHA256SUMS.txt assets/SHA256SUMS.txt
+
+          # Latest only over an older release: an older version never takes it.
+          current=$(gh api "repos/$repo/releases/latest" --jq .tag_name 2>/dev/null || true)
+          latest=$(node apps/flow-editor/scripts/release-manifest.ts latest "$TAG" "$current")
+          echo "the latest release is ${current:-none}; $TAG is Latest: $latest"
+          gh release edit "$TAG" --repo "$repo" --draft=false --latest="$latest"
