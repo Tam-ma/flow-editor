@@ -21,6 +21,8 @@ on:
       - .github/workflows/release.yml
       - apps/flow-editor/scripts/release-manifest.ts
       - apps/flow-editor/src-tauri/tauri.release.conf.json
+      - apps/flow-editor/src-tauri/tauri.lite-runner.conf.json
+      - apps/flow-editor/lite-runner.json
 
 permissions: {}
 
@@ -101,6 +103,12 @@ jobs:
           workspaces: apps/flow-editor/src-tauri
           key: release-${{ matrix.name }}
       - run: pnpm install --frozen-lockfile
+      # Each build brings Lite's runner and Node of its own processor, each checked by its SHA-256.
+      - name: bring Lite's runner and its Node, as pinned
+        working-directory: apps/flow-editor
+        env:
+          TARGET: ${{ matrix.target }}
+        run: node scripts/lite-runner.ts fetch --target "$TARGET"
 
       # The updater's files are signed with the flow editor's own key, a secret of this
       # repository; the installers themselves are signed by no known publisher.
@@ -118,7 +126,9 @@ jobs:
             echo "::error::TAURI_SIGNING_PRIVATE_KEY is not set: the updates cannot be signed"
             exit 1
           fi
-          pnpm tauri build --target "$TARGET" $ARGS --config src-tauri/tauri.release.conf.json -- --locked
+          pnpm tauri build --target "$TARGET" $ARGS \
+            --config src-tauri/tauri.lite-runner.conf.json \
+            --config src-tauri/tauri.release.conf.json -- --locked
 
       - name: name the files as the release has them
         env:
