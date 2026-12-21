@@ -1148,12 +1148,22 @@ fn what_must_be_fixed_is_kept_when_what_was_found_before_cannot_be_read() {
         assert!(w.publisher.confirm(job, plan.ask, answers).is_err());
     }
     stop(&w, job);
+    // A review again, which finds nothing in the same contents: what was found while the note
+    // was damaged was noted all the same, and still needs a reason.
     answers(&w, json!([]));
     let (job, plan) = w.asked();
-    assert_eq!(plan.review.why, None);
+    assert_eq!((&plan.review.why, &plan.review.history), (&None, &None));
+    let [found] = &plan.review.findings[..] else {
+        panic!("{:?}", plan.review)
+    };
+    assert!(found.earlier && found.finding.message == "It says nothing.");
     assert!(w
         .publisher
         .confirm(job, plan.ask, Answers::default())
+        .is_err());
+    assert!(w
+        .publisher
+        .confirm(job, plan.ask, kept("It is meant so."))
         .is_ok());
     w.until(job, |s| matches!(s, State::Opened { .. }));
 }
@@ -1295,4 +1305,40 @@ fn a_yes_after_another_account_is_signed_in_is_for_what_is_known_then() {
     assert!(message.contains("publish it again"), "{message}");
     assert!(!a.gh("opened").exists());
     assert_eq!(a.publisher.unfinished().len(), 1);
+}
+
+#[test]
+fn what_another_editor_found_while_the_branch_was_sent_holds_the_pull_request() {
+    let a = World::new("pushed-and-found");
+    a.noted(&a.publisher);
+    answers(&a, json!([]));
+    // Another editor's note of what must be fixed in the very same file, made elsewhere, comes in
+    // while the branch is being sent.
+    let b = World::new("pushed-and-found-other");
+    b.noted(&b.publisher);
+    answers(
+        &b,
+        json!([finding(json!("/title"), "must_fix", "It says nothing.")]),
+    );
+    let (other, _) = b.asked();
+    stop(&b, other);
+    let theirs = a.dir.join("theirs.json");
+    fs::copy(b.dir.join("data/merges/findings.json"), &theirs).unwrap();
+    let note = a.dir.join("data/merges/findings.json");
+    let (job, plan) = a.asked();
+    a.hook(
+        "post-receive",
+        &format!("cp '{}' '{}'", theirs.display(), note.display()),
+    );
+    let state = said_yes(&a, job, &plan, Answers::default());
+    let State::Failed {
+        step: Step::Review, ..
+    } = &state
+    else {
+        panic!("{state:?}")
+    };
+    // The branch is left, to be taken back.
+    assert!(!a.gh("opened").exists());
+    assert_eq!(a.publisher.unfinished().len(), 1);
+    assert!(a.branches().contains(BRANCH));
 }

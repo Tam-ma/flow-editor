@@ -996,6 +996,32 @@ describe("what the check starts from", () => {
     expect(host.publisher.request).toBe(null);
   });
 
+  it("does not save over what another program saved right before, also when the folder could not be listed", async () => {
+    const host = withDraft();
+    await changed(host);
+    const path = `${LOCAL}/1.0.1.json`;
+    const theirs = draft().replace("Find the sample", "Their sample");
+    // The folder cannot be listed this once, and another program saves just before the write.
+    const list = host.listFlows.bind(host);
+    let fails = true;
+    host.listFlows = async (...args: Parameters<typeof list>) => {
+      if (fails) {
+        fails = false;
+        throw new Error("the folder is busy");
+      }
+      return list(...args);
+    };
+    const write = host.writeFlow.bind(host);
+    host.writeFlow = async (...args: Parameters<typeof write>) => {
+      host.files.set(path, theirs);
+      return write(...args);
+    };
+    click("publish-check");
+    await screen.findByTestId("publish-unsaved");
+    expect(host.files.get(path)).toBe(theirs);
+    expect(host.publisher.request).toBe(null);
+  });
+
   it("goes on with the check when the save gives the flow another id", async () => {
     const host = withDraft();
     await start(host);
@@ -1127,7 +1153,9 @@ describe("finishing a publish that is stale", () => {
     click("publish-yes");
     await until("failed");
     const dialog = screen.getByTestId("publish");
-    expect(plain(dialog)).toContain("something was found in it since");
+    expect(plain(dialog)).toContain(
+      "was sent to GitHub but not finished. Something was found in it after it was approved. Take it back and publish it again with a new review.",
+    );
     const names = within(dialog)
       .getAllByRole("button")
       .map((b) => b.textContent);

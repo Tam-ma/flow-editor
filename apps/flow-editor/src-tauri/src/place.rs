@@ -947,8 +947,22 @@ mod tests {
             seen: Option<&Seen>,
             meanwhile: &dyn Fn(),
         ) -> Result<FlowVersionFile, HostError> {
+            // What it replaces is what is there now, as the page reads it just before.
+            let base = fs::read_to_string(self.pack(version)).ok();
+            let base = base.filter(|_| mode != WriteMode::Create);
+            self.write_over(version, mode, seen, base.as_deref(), meanwhile)
+        }
+        fn write_over(
+            &self,
+            version: &str,
+            mode: WriteMode,
+            seen: Option<&Seen>,
+            base: Option<&str>,
+            meanwhile: &dyn Fn(),
+        ) -> Result<FlowVersionFile, HostError> {
             let place = of("lite", Some(&self.0), None).unwrap();
-            place.write_while("sample-pack", version, "mine", mode, None, seen, meanwhile)
+            let file = "sample-pack";
+            place.write_while(file, version, "mine", mode, None, seen, base, meanwhile)
         }
         /// The pack's folder as the page read it, with the text of each file that is not published.
         fn seen(&self) -> Seen {
@@ -1054,6 +1068,28 @@ mod tests {
         let e = c.write_as_read("1.1.0", WriteMode::Replace, Some(&seen), &changed);
         assert_eq!(e.unwrap_err().kind, ErrorKind::FolderChanged);
         assert_eq!(fs::read_to_string(c.pack("1.1.0")).unwrap(), "other");
+    }
+
+    /// What is replaced is only ever the text that was read just before, whatever else was read:
+    /// that is asked under the lock, right before the file takes its place.
+    #[test]
+    fn replaces_a_file_only_while_it_has_the_text_that_was_read_last() {
+        let c = Checkout::new("base");
+        fs::write(c.pack("1.1.0"), "draft").unwrap();
+        let now = || fs::read_to_string(c.pack("1.1.0")).unwrap();
+        for mode in [WriteMode::Replace, WriteMode::ReplaceUnchecked] {
+            let changed = || fs::write(c.pack("1.1.0"), "other").unwrap();
+            let e = c.write_over("1.1.0", mode, None, Some("draft"), &changed);
+            assert_eq!(e.unwrap_err().kind, ErrorKind::FolderChanged);
+            assert_eq!(now(), "other");
+            // Nor is anything replaced that was not read.
+            assert!(c.write_over("1.1.0", mode, None, None, &|| {}).is_err());
+            assert_eq!(now(), "other");
+            fs::write(c.pack("1.1.0"), "draft").unwrap();
+        }
+        c.write_over("1.1.0", WriteMode::Replace, None, Some("draft"), &|| {})
+            .unwrap();
+        assert_eq!(now(), "mine");
     }
 
     /// Another editor's save waits for this one's to end, from the last question to the file in

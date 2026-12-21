@@ -942,3 +942,94 @@ fn is_not_published_when_its_own_merge_went_into_another_branch() {
     );
     assert_eq!(calls(&w, "/merge"), 1);
 }
+
+/// Its record, damaged on this computer: all that is known of it is its number.
+fn damaged(name: &str) -> World {
+    let w = opened(name);
+    fs::write(note(&w), "{ damaged").unwrap();
+    let [m] = &w.publisher.merges()[..] else {
+        panic!()
+    };
+    assert!(m.commit.is_empty() && m.pull == 7, "{m:?}");
+    w
+}
+
+fn closes(w: &World) -> usize {
+    calls(w, "state=closed")
+}
+
+#[test]
+fn a_damaged_record_closes_its_open_pull_request_and_is_forgotten() {
+    let w = damaged("damaged-open");
+    assert_eq!(w.publisher.close_merge(&follow(&w), 7).unwrap(), None);
+    assert_eq!(closes(&w), 1);
+    assert!(w.publisher.merges().is_empty());
+}
+
+#[test]
+fn a_damaged_record_of_a_closed_pull_request_is_only_forgotten() {
+    let w = damaged("damaged-closed");
+    pull(&w, json!({ "state": "CLOSED" }));
+    assert_eq!(w.publisher.close_merge(&follow(&w), 7).unwrap(), None);
+    assert_eq!(closes(&w), 0);
+    assert!(w.publisher.merges().is_empty());
+}
+
+#[test]
+fn a_damaged_record_of_a_merged_pull_request_says_what_became_of_it() {
+    for (into, says) in [("main", "merged into main"), ("other", "not into main")] {
+        let w = damaged(&format!("damaged-merged-{into}"));
+        let head = w.hub(&["rev-parse", BRANCH]);
+        let main = w.hub(&["rev-parse", "refs/heads/main"]);
+        let tree = format!("{head}^{{tree}}");
+        let merged = w.hub(&[
+            "commit-tree",
+            "-p",
+            &main,
+            "-p",
+            &head,
+            "-m",
+            "Merge",
+            &tree,
+        ]);
+        w.hub(&["update-ref", &format!("refs/heads/{into}"), &merged]);
+        fs::write(w.gh("merged"), json!(merged).to_string()).unwrap();
+        pull(&w, json!({ "baseRefName": into }));
+        let said = w.publisher.close_merge(&follow(&w), 7).unwrap();
+        assert!(
+            said.as_deref().is_some_and(|s| s.contains(says)),
+            "{said:?}"
+        );
+        // Nothing to close: the record stays until it is forgotten.
+        assert_eq!(closes(&w), 0);
+        assert_eq!(w.publisher.merges().len(), 1);
+    }
+}
+
+#[test]
+fn a_damaged_record_is_kept_when_its_pull_request_cannot_be_closed() {
+    let w = damaged("damaged-refused");
+    fs::write(w.gh("refuses-close"), "").unwrap();
+    let e = w.publisher.close_merge(&follow(&w), 7).unwrap_err();
+    assert!(e.message.contains("HTTP 422"), "{e}");
+    assert_eq!(w.publisher.merges().len(), 1);
+}
+
+#[test]
+fn a_damaged_record_closes_nothing_that_is_not_its_own() {
+    let w = damaged("damaged-theirs");
+    // Another account opened the pull request of that number.
+    pull(&w, json!({ "author": { "login": "another" } }));
+    let e = w.publisher.close_merge(&follow(&w), 7).unwrap_err();
+    assert!(e.message.contains("another"), "{e}");
+    assert_eq!(closes(&w), 0);
+    assert_eq!(w.publisher.merges().len(), 1);
+}
+
+#[test]
+fn closes_only_what_a_damaged_record_is_of() {
+    let w = opened("whole-record");
+    assert!(w.publisher.close_merge(&follow(&w), 7).is_err());
+    assert_eq!(closes(&w), 0);
+    assert_eq!(w.publisher.merges().len(), 1);
+}

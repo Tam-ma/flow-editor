@@ -117,6 +117,11 @@ elif args[0] == "api" and args[1].startswith(REPO + "/rules/branches/main"):
 elif args[0] == "api" and args[1].startswith(REPO + "/rulesets/"):
     pause()
     print(json.dumps(read("ruleset", {"enforcement": "active", "current_user_can_bypass": "never"})))
+elif args[:4] == ["api", "--method", "PATCH", REPO + "/pulls/7"] and "state=closed" in args:
+    if (home / "refuses-close").exists():
+        fail("gh: Validation Failed (HTTP 422)")
+    (home / "pull").write_text(json.dumps({**read("pull", {}), "state": "CLOSED"}), "utf-8")
+    print(json.dumps({"number": 7, "state": "closed"}))
 elif args[:4] == ["api", "--method", "PUT", REPO + "/pulls/7/merge"]:
     pause()
     branch = read("opened", {})["head"]
