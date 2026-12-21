@@ -1030,6 +1030,7 @@ export function App(props: {
           if (at !== epoch.current) return;
           error(
             `Not saved: ${to.id} ${to.version} could not be read again, so it is not known whether another program changed it. Your changes are still here: try again (${failure(e)})`,
+            saveAbout(s),
           );
           return;
         }
@@ -1038,6 +1039,7 @@ export function App(props: {
         if (!s.store.hasSaved(read)) {
           error(
             `Not saved: ${to.id} ${to.version} was saved by another program since it was opened here. Your changes are still here: export them, and open the flow again to see the other ones`,
+            saveAbout(s),
           );
           return;
         }
@@ -1050,6 +1052,7 @@ export function App(props: {
         if (times > 0) return saveNow(s, times - 1);
         error(
           `Not saved, ${s.flowId} ${s.version}: its folder keeps changing. Try again when it is still`,
+          saveAbout(s),
         );
       };
       const opened = { checkout: s.checkout, id: s.flowId, version: s.version, file: s.file };
@@ -1423,6 +1426,8 @@ export function App(props: {
       }
       epoch.current++;
       openSeq.current++;
+      // Only the closed flows' saves are no longer said.
+      const gone = new Set(concerned.map(saveAbout));
       for (const s of concerned) sessions.current.delete(s.path);
       publishedTexts.current.clear();
       if (what === "flows") shown.current.clear();
@@ -1438,7 +1443,10 @@ export function App(props: {
       // What was said of the folder before no longer holds.
       setNotes((all) =>
         addNote(
-          dropNotes(all, (n) => isSave(n) || ["folder", "list", "open", "add"].includes(n.about)),
+          dropNotes(
+            all,
+            (n) => gone.has(n.about) || ["folder", "list", "open", "add"].includes(n.about),
+          ),
           {
             about: "folder",
             level: "ok",

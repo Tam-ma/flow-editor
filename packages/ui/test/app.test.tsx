@@ -104,7 +104,8 @@ describe("a save's failure and other folders", () => {
     host.next.folder = "/m/brain";
     clickSetting("change-brain");
     await waitFor(async () => expect((await host.loadSettings()).checkouts.brain).toBe("/m/brain"));
-    await waitFor(() => expect(document.body.textContent).toContain("Brain folder"));
+    // The open flow is closed by the switch, after the folder is kept.
+    await waitFor(() => expect(screen.queryByTestId("flow-id")).toBeNull());
     expect(document.body.textContent).toContain(failed);
   });
 });
