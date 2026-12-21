@@ -138,7 +138,9 @@ describe("an update's signature", () => {
     const conf = JSON.parse(
       readFileSync(join(ROOT, "apps/flow-editor/src-tauri/tauri.conf.json"), "utf8"),
     );
-    expect(publicKey(conf.plugins.updater.pubkey).id).toMatch(/^[0-9A-F]{16}$/);
+    // The key made for the first release (rotated before it, on 2026-12-21); its private half is a
+    // secret of the `release` environment alone.
+    expect(publicKey(conf.plugins.updater.pubkey).id).toBe("68FF85E687F40529");
   });
 });
 
