@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-publish-open"
+description = "Enables the publish_open command without any pre-configured scope."
+commands.allow = ["publish_open"]
+
+[[permission]]
+identifier = "deny-publish-open"
+description = "Denies the publish_open command without any pre-configured scope."
+commands.deny = ["publish_open"]

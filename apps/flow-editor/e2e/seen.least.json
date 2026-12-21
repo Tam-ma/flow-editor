@@ -1553,6 +1553,180 @@
     "picked under the pointer": 3,
     "focus": 17
   },
+  "publish-draft": {
+    "text": 6,
+    "value": 3,
+    "edge of a control": 4,
+    "pointer": 88,
+    "picked under the pointer": 3,
+    "focus": 4
+  },
+  "publish-on-hold": {
+    "text": 7,
+    "value": 3,
+    "edge of a control": 4,
+    "pointer": 87,
+    "picked under the pointer": 3,
+    "focus": 3
+  },
+  "publish-callers": {
+    "text": 26,
+    "value": 3,
+    "edge of a control": 6,
+    "tick": 1,
+    "pointer": 32,
+    "picked under the pointer": 3,
+    "focus": 6
+  },
+  "publish-unfinished": {
+    "text": 5,
+    "edge of a control": 3,
+    "pointer": 90,
+    "picked under the pointer": 3,
+    "focus": 3
+  },
+  "publish-finish-stale": {
+    "text": 5,
+    "edge of a control": 2,
+    "pointer": 89,
+    "picked under the pointer": 3,
+    "focus": 3
+  },
+  "publish-review-again": {
+    "text": 16,
+    "edge of a control": 2,
+    "pointer": 90,
+    "picked under the pointer": 3,
+    "focus": 3
+  },
+  "publish-merge-damaged": {
+    "text": 5,
+    "edge of a control": 2,
+    "pointer": 89,
+    "picked under the pointer": 3,
+    "focus": 3
+  },
+  "publish-no-agent": {
+    "text": 11,
+    "value": 2,
+    "edge of a control": 3,
+    "pointer": 88,
+    "picked under the pointer": 3,
+    "focus": 3
+  },
+  "publish-checking": {
+    "text": 7,
+    "edge of a control": 2,
+    "pointer": 89,
+    "picked under the pointer": 3,
+    "focus": 3
+  },
+  "publish-reviewing": {
+    "text": 7,
+    "edge of a control": 2,
+    "pointer": 89,
+    "picked under the pointer": 3,
+    "focus": 3
+  },
+  "publish-refused": {
+    "text": 8,
+    "edge of a control": 2,
+    "pointer": 89,
+    "picked under the pointer": 3,
+    "focus": 3
+  },
+  "publish-clean": {
+    "text": 12,
+    "edge of a control": 2,
+    "pointer": 89,
+    "picked under the pointer": 3,
+    "focus": 3
+  },
+  "publish-findings": {
+    "text": 23,
+    "edge of a control": 3,
+    "pointer": 92,
+    "picked under the pointer": 3,
+    "focus": 5
+  },
+  "publish-anyway": {
+    "text": 24,
+    "value": 1,
+    "edge of a control": 3,
+    "pointer": 92,
+    "picked under the pointer": 3,
+    "focus": 5
+  },
+  "publish-unreviewed": {
+    "text": 26,
+    "edge of a control": 3,
+    "pointer": 89,
+    "picked under the pointer": 3,
+    "focus": 5
+  },
+  "publish-waiting": {
+    "text": 7,
+    "edge of a control": 2,
+    "pointer": 89,
+    "picked under the pointer": 3,
+    "focus": 3
+  },
+  "publish-held": {
+    "text": 9,
+    "edge of a control": 3,
+    "pointer": 89,
+    "picked under the pointer": 3,
+    "focus": 3
+  },
+  "publish-stopped": {
+    "text": 7,
+    "edge of a control": 2,
+    "pointer": 89,
+    "picked under the pointer": 3,
+    "focus": 3
+  },
+  "publish-deploying": {
+    "text": 21,
+    "edge of a control": 2,
+    "pointer": 90,
+    "picked under the pointer": 3,
+    "focus": 4
+  },
+  "publish-deploy-failed": {
+    "text": 23,
+    "edge of a control": 3,
+    "pointer": 91,
+    "picked under the pointer": 3,
+    "focus": 5
+  },
+  "publish-live": {
+    "text": 18,
+    "edge of a control": 2,
+    "pointer": 89,
+    "picked under the pointer": 3,
+    "focus": 3
+  },
+  "publish-not-used": {
+    "text": 12,
+    "edge of a control": 2,
+    "pointer": 28,
+    "picked under the pointer": 3,
+    "focus": 3
+  },
+  "publish-not-used-brain": {
+    "text": 12,
+    "edge of a control": 2,
+    "pointer": 54,
+    "picked under the pointer": 3,
+    "focus": 3
+  },
+  "publish-use-unknown": {
+    "text": 19,
+    "edge of a control": 2,
+    "pointer": 89,
+    "picked under the pointer": 3,
+    "focus": 3
+  },
   "one-open": {
     "text": 126,
     "edge of a control": 14,

@@ -463,6 +463,17 @@ const ASIDE: &str = ".flow-editor";
 /// All that its `.gitignore` says: git is to see nothing of it, nor of what a crash leaves in it.
 const IGNORE_ALL: &str = "*\n";
 
+/// The lock of the writes into a checkout, in [`ASIDE`].
+const LOCK: &str = "write.lock";
+
+/// It is held for as long as this is there.
+struct Locked(fs::File);
+impl Drop for Locked {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 /// A file in [`ASIDE`], removed when dropped. Only this user can read it.
 struct Aside(PathBuf);
 impl Aside {
@@ -486,6 +497,36 @@ impl Aside {
             }
         }
         Aside::put(&dir, text)
+    }
+
+    /// Held by whoever writes into the checkout, also in another editor, for a moment. The system
+    /// lets go of it when the editor ends in any way.
+    fn lock(root: &Path) -> Result<Locked, HostError> {
+        let dir = folder_inside(root, Path::new(ASIDE), false)?;
+        let path = dir.join(LOCK);
+        let mut how = fs::File::options();
+        how.create(true).truncate(false).write(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut how, 0o600);
+        let file = how.open(&path).map_err(|e| io_error(e, &path))?;
+        // Made before with another mode, it is only ever made narrower.
+        mode::set(&path, 0o600);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(Locked(file)),
+                Err(fs::TryLockError::WouldBlock) if std::time::Instant::now() < until => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                Err(fs::TryLockError::WouldBlock) => {
+                    return Err(HostError::new(
+                        ErrorKind::Io,
+                        "another editor is saving in this checkout, and does not end: try again",
+                    ))
+                }
+                Err(fs::TryLockError::Error(e)) => return Err(io_error(e, &path)),
+            }
+        }
     }
 
     /// A file of its own, under a name that nothing else has or can foresee.
@@ -665,6 +706,9 @@ pub fn write_file(
         Err(e) => return Err(e),
     }
     let aside = Aside::write(root, text)?;
+    // From the last question to the file in its place, no other editor writes in this checkout:
+    // what that question found stays true until this is written.
+    let _one = Aside::lock(root)?;
     last()?;
     let file = folder_inside(root, dir, true)?.join(name);
     aside.take_mode(&file);
@@ -797,11 +841,14 @@ mod tests {
         text: &str,
         mode: WriteMode,
     ) -> Result<PathBuf, HostError> {
-        Ok(PathBuf::from(
-            place(source, root)?
-                .write(id, version, text, mode, None)?
-                .path,
-        ))
+        let place = place(source, root)?;
+        // What it replaces is what is there now, as the page reads it just before.
+        let base = match mode {
+            WriteMode::Create => None,
+            _ => place.read(id, version).ok(),
+        };
+        let written = place.write_over(id, version, text, mode, None, None, base.as_deref())?;
+        Ok(PathBuf::from(written.path))
     }
 
     #[test]

@@ -117,6 +117,11 @@ elif args[0] == "api" and args[1].startswith(REPO + "/rules/branches/main"):
 elif args[0] == "api" and args[1].startswith(REPO + "/rulesets/"):
     pause()
     print(json.dumps(read("ruleset", {"enforcement": "active", "current_user_can_bypass": "never"})))
+elif args[:4] == ["api", "--method", "PATCH", REPO + "/pulls/7"] and "state=closed" in args:
+    if (home / "refuses-close").exists():
+        fail("gh: Validation Failed (HTTP 422)")
+    (home / "pull").write_text(json.dumps({**read("pull", {}), "state": "CLOSED"}), "utf-8")
+    print(json.dumps({"number": 7, "state": "closed"}))
 elif args[:4] == ["api", "--method", "PUT", REPO + "/pulls/7/merge"]:
     pause()
     branch = read("opened", {})["head"]
@@ -129,6 +134,13 @@ elif args[:4] == ["api", "--method", "PUT", REPO + "/pulls/7/merge"]:
         fail("gh: Head branch is out of date (HTTP 405)")
     tree = hub("merge-tree", "--write-tree", "main", branch)
     merge = hub("commit-tree", tree, "-p", main, "-p", head, "-m", "Merge")
+    if (home / "retargeted").exists():
+        # Somebody pointed it at another branch just before, and that is where it goes.
+        hub("update-ref", "refs/heads/other", merge)
+        (home / "pull").write_text(json.dumps({"baseRefName": "other"}), "utf-8")
+        (home / "merged").write_text(json.dumps(merge), "utf-8")
+        print(json.dumps({"merged": True, "sha": merge}))
+        sys.exit(0)
     hub("update-ref", "refs/heads/main", merge, main)
     (home / "merged").write_text(json.dumps(merge), "utf-8")
     if (home / "loses-merge").exists():
