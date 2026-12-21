@@ -86,7 +86,11 @@ pub async fn publish_start<R: Runtime>(
     request: Request,
 ) -> Result<u32, HostError> {
     blocking(move || {
-        let flows = app.state::<crate::Checkouts>().for_publishing(&checkout)?;
+        let github = app.state::<std::sync::Arc<crate::github::GitHub>>();
+        let copy = crate::own_copy(&app, &github);
+        let flows = app
+            .state::<crate::Checkouts>()
+            .for_publishing_with(&checkout, copy.as_deref())?;
         app.state::<Publisher>().start(setup(flows), request)
     })
     .await

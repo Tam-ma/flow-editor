@@ -1,8 +1,10 @@
 import type { OwnCopy, SourceId } from "@flow-editor/core";
 import { type EngineChoice, engineLabel } from "../engines.ts";
 import { trapTab } from "../focus.ts";
+import type { GitHubStatus } from "../github.ts";
 import type { CheckoutOf, Listing, Mode, Settings } from "../host.ts";
 import { SOURCES, type SourceDef } from "../sources.ts";
+import { type GitHubActions, GitHubSettingsSection } from "./GitHub.tsx";
 
 const MODES: [Mode, string][] = [
   ["system", "As the system"],
@@ -141,6 +143,12 @@ export function SettingsDialog(props: {
   onChange: (what: CheckoutOf) => void;
   /** A folder is being changed. */
   busy: boolean;
+  /** Real GitHub sign-in and app's own copy, when the host provides one. */
+  github?: {
+    status: GitHubStatus;
+    actions: GitHubActions;
+    onDetails: () => void;
+  };
   /** Something else is asked first. */
   inert?: boolean;
   onClose: () => void;
@@ -167,10 +175,18 @@ export function SettingsDialog(props: {
         <h2 id="settings-title">Settings</h2>
         <section aria-labelledby="settings-github">
           <h3 id="settings-github">Flows from GitHub</h3>
-          {/* Sign-in and the editor's own copy of the flows go here. */}
-          <p className="muted" data-testid="github-slot">
-            Sign in with GitHub to get the flows. The editor keeps its own copy of them.
-          </p>
+          {props.github ? (
+            <GitHubSettingsSection
+              status={props.github.status}
+              actions={props.github.actions}
+              ownFolders={ownFolders}
+              onDetails={props.github.onDetails}
+            />
+          ) : (
+            <p className="muted" data-testid="github-slot">
+              Sign in with GitHub to get the flows. The editor keeps its own copy of them.
+            </p>
+          )}
         </section>
         <details className="own-folders" data-testid="own-folders" open={props.folders}>
           <summary>For developers: use your own folders</summary>

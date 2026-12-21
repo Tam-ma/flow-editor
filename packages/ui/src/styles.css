@@ -3385,6 +3385,237 @@ textarea.condition {
   font-size: 12px;
 }
 
+/* ---------- the copy from GitHub: signing in, its state, settings and details ---------- */
+
+.app.gate-app {
+  display: block;
+  background: var(--bg);
+}
+
+.gate {
+  height: 100vh;
+  display: grid;
+  place-items: center;
+  position: relative;
+}
+
+.gate-card {
+  width: min(520px, calc(100vw - 48px));
+  display: grid;
+  gap: 14px;
+  padding: 32px;
+  background: var(--raised);
+  border-radius: 14px;
+  box-shadow:
+    0 0 0 1px var(--line-strong),
+    0 24px 64px var(--shade-2);
+}
+
+.gate-card h1 {
+  margin: 0;
+  font-size: 20px;
+}
+
+.gate-card p {
+  margin: 0;
+}
+
+.gate-brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-weight: 650;
+  color: var(--muted);
+}
+
+.gate-choice {
+  display: grid;
+  gap: 8px;
+  padding: 14px 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--panel);
+}
+
+.gate-choice h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.gate-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+
+.gate-actions.start {
+  justify-content: flex-start;
+}
+
+.gate-code {
+  font-size: 28px;
+  letter-spacing: 0.12em;
+  text-align: center;
+  padding: 8px 0;
+}
+
+.gate-progress {
+  width: 100%;
+  height: 8px;
+  accent-color: var(--accent-control);
+}
+
+.gate-settings {
+  position: absolute;
+  right: 20px;
+  bottom: 16px;
+}
+
+.copy-status {
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+.copy-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px;
+  font-size: 12.5px;
+}
+
+.copy-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--side-ok);
+}
+
+.copy-dot.warn {
+  background: var(--side-warn);
+}
+
+.copy-dot.off {
+  background: var(--side-muted);
+}
+
+/* The words are whole: the buttons go to the next line when they do not fit. */
+.copy-words {
+  flex: 1 0 auto;
+}
+
+.copy-row button {
+  background: var(--side-2);
+  border-color: var(--side-control);
+  color: var(--side-text);
+  font-size: 12px;
+  padding: 3px 9px;
+}
+
+.sidebar .copy-row button:hover:not(:disabled) {
+  background: var(--side-open);
+  border-color: var(--side-focus);
+}
+
+.github-settings {
+  display: grid;
+  gap: 10px;
+}
+
+.github-sign-in-box {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.github-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.dialog.wide {
+  width: min(760px, calc(100vw - 48px));
+  max-height: calc(100vh - 64px);
+  overflow: auto;
+  gap: 14px;
+}
+
+.details-part {
+  display: grid;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.details-part h3 {
+  margin: 0;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: var(--muted);
+}
+
+.details-list {
+  display: grid;
+  grid-template-columns: 110px 1fr;
+  gap: 4px 12px;
+  margin: 0;
+  font-size: 12.5px;
+}
+
+.details-list dt {
+  color: var(--muted);
+}
+
+.details-list dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.details-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.details-table th {
+  text-align: left;
+  font-weight: 600;
+  color: var(--muted);
+  padding: 4px 8px 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.details-table td {
+  padding: 6px 8px 6px 0;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+
+.fetched-ok {
+  color: var(--ok-text);
+}
+
+.fetched-failed {
+  color: var(--danger-text);
+}
+
+.fetched-available {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 /* ---------- the contrast themes of Windows ---------- */
 
 /* The system picks the colours there, and takes fills and shadows away. What says something by one
@@ -3464,6 +3695,7 @@ textarea.condition {
 
   .sev,
   .run-dot,
+  .copy-dot,
   .dirty-dot {
     forced-color-adjust: none;
     outline: 1px solid CanvasText;

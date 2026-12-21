@@ -60,19 +60,29 @@ impl Checkouts {
         })
     }
 
-    /// Where the source's flows are now.
-    fn place(&self, source: &str) -> Result<Place, HostError> {
+    /// Where the source's flows are now, falling back to the app's own GitHub copy when no
+    /// developer flows folder is chosen.
+    fn place_with(&self, source: &str, own_copy: Option<&Path>) -> Result<Place, HostError> {
         let (flows, product) = {
             let roots = self.0.lock().unwrap();
             (roots.flows.clone(), roots.products.get(source).cloned())
         };
-        place::of(source, flows.as_deref(), product.as_deref())
+        place::of(source, flows.as_deref().or(own_copy), product.as_deref())
+    }
+
+    #[cfg(test)]
+    fn place(&self, source: &str) -> Result<Place, HostError> {
+        self.place_with(source, None)
     }
 
     /// The flows checkout, when it is still the one the page means.
-    fn for_publishing(&self, checkout: &str) -> Result<PathBuf, HostError> {
+    fn for_publishing_with(
+        &self,
+        checkout: &str,
+        own_copy: Option<&Path>,
+    ) -> Result<PathBuf, HostError> {
         let roots = self.0.lock().unwrap();
-        let flows = roots.flows.as_deref().ok_or_else(|| {
+        let flows = roots.flows.as_deref().or(own_copy).ok_or_else(|| {
             HostError::new(ErrorKind::NotACheckout, "choose the flows checkout first")
         })?;
         let root = Layout::open(flows)?.root;
@@ -88,15 +98,26 @@ impl Checkouts {
     /// The source's place, when it still has the file the page `opened`: the same checkout, and
     /// the same folder of it. The page only names what it means: the path written to is always
     /// made from the root kept here.
+    fn bound_with(
+        &self,
+        source: &str,
+        opened: &Opened,
+        folder: Option<&str>,
+        own_copy: Option<&Path>,
+    ) -> Result<Place, HostError> {
+        let place = self.place_with(source, own_copy)?;
+        place.still_has(opened, folder)?;
+        Ok(place)
+    }
+
+    #[cfg(test)]
     fn bound(
         &self,
         source: &str,
         opened: &Opened,
         folder: Option<&str>,
     ) -> Result<Place, HostError> {
-        let place = self.place(source)?;
-        place.still_has(opened, folder)?;
-        Ok(place)
+        self.bound_with(source, opened, folder, None)
     }
 }
 
@@ -340,48 +361,81 @@ fn save_mode<R: Runtime>(app: AppHandle<R>, mode: settings::Mode) -> Result<(), 
     settings::save_mode(&config_dir(&app)?, mode).map_err(io)
 }
 
+/// The app's own copy of the flows repository when it has been cloned.
+pub(crate) fn own_copy<R: Runtime>(app: &AppHandle<R>, github: &github::GitHub) -> Option<PathBuf> {
+    let (_, data) = github_dirs(app, github).ok()?;
+    let copy = github::copy::Copy::new(github::copy_dir(&data), github::url());
+    copy.exists().then_some(copy.dir)
+}
+
 /// The source's contract files (schemas and catalog) by their fixed names, from its product
-/// checkout. Reads only.
+/// checkout, or from the rules fetched for the app's own copy when no developer folder is chosen.
+/// Reads only.
 #[tauri::command(async)]
-fn read_contract(
+fn read_contract<R: Runtime>(
+    app: AppHandle<R>,
     checkouts: State<Checkouts>,
+    github: State<'_, Arc<github::GitHub>>,
     source: String,
 ) -> Result<Vec<flows::ContractFile>, HostError> {
-    flows::read_contract(&source, &checkouts.product_checkout(&source)?)
+    match checkouts.product_checkout(&source) {
+        Ok(root) => flows::read_contract(&source, &root),
+        Err(e) if e.kind == ErrorKind::NotACheckout => {
+            if let Ok((_, data)) = github_dirs(&app, &github) {
+                if let Some(files) = github.rules(&data, &source) {
+                    return Ok(files);
+                }
+            }
+            Err(e)
+        }
+        Err(e) => Err(e),
+    }
 }
 
 // Those that ask git run off the main thread: it may have to wait for it.
 
 /// The source's flows, where they are, and which versions are published.
 #[tauri::command(async)]
-fn list_flows(checkouts: State<Checkouts>, source: String) -> Result<place::Listing, HostError> {
-    checkouts.place(&source)?.list()
+fn list_flows<R: Runtime>(
+    app: AppHandle<R>,
+    checkouts: State<Checkouts>,
+    github: State<'_, Arc<github::GitHub>>,
+    source: String,
+) -> Result<place::Listing, HostError> {
+    let copy = own_copy(&app, &github);
+    checkouts.place_with(&source, copy.as_deref())?.list()
 }
 
 /// Where a flow version is, or would be: in `folder` of `flows.json`, when the flow is new.
 #[tauri::command(async)]
-fn flow_path(
+fn flow_path<R: Runtime>(
+    app: AppHandle<R>,
     checkouts: State<Checkouts>,
+    github: State<'_, Arc<github::GitHub>>,
     source: String,
     id: String,
     version: String,
     folder: Option<String>,
 ) -> Result<FlowVersionFile, HostError> {
+    let copy = own_copy(&app, &github);
     checkouts
-        .place(&source)?
+        .place_with(&source, copy.as_deref())?
         .path(&id, &version, folder.as_deref())
 }
 
 /// A flow version's text; refused when it is not `file` now, the one a listing named.
 #[tauri::command(async)]
-fn read_flow(
+fn read_flow<R: Runtime>(
+    app: AppHandle<R>,
     checkouts: State<Checkouts>,
+    github: State<'_, Arc<github::GitHub>>,
     source: String,
     id: String,
     version: String,
     file: Option<String>,
 ) -> Result<String, HostError> {
-    let place = checkouts.place(&source)?;
+    let copy = own_copy(&app, &github);
+    let place = checkouts.place_with(&source, copy.as_deref())?;
     if let Some(file) = file {
         let opened = Opened {
             checkout: text(&place.root),
@@ -396,15 +450,18 @@ fn read_flow(
 
 /// A published version's text, at the commit a listing named.
 #[tauri::command(async)]
-fn read_published(
+fn read_published<R: Runtime>(
+    app: AppHandle<R>,
     checkouts: State<Checkouts>,
+    github: State<'_, Arc<github::GitHub>>,
     source: String,
     id: String,
     version: String,
     revision: String,
 ) -> Result<String, HostError> {
+    let copy = own_copy(&app, &github);
     checkouts
-        .place(&source)?
+        .place_with(&source, copy.as_deref())?
         .read_published(&id, &version, &revision)
 }
 
@@ -412,8 +469,10 @@ fn read_published(
 /// that is another file now, and when the version is published.
 #[tauri::command(async)]
 #[allow(clippy::too_many_arguments)]
-fn write_flow(
+fn write_flow<R: Runtime>(
+    app: AppHandle<R>,
     checkouts: State<Checkouts>,
+    github: State<'_, Arc<github::GitHub>>,
     source: String,
     opened: Opened,
     id: String,
@@ -424,7 +483,8 @@ fn write_flow(
     seen: Option<place::Seen>,
     base: Option<String>,
 ) -> Result<FlowVersionFile, HostError> {
-    let place = checkouts.bound(&source, &opened, folder.as_deref())?;
+    let copy = own_copy(&app, &github);
+    let place = checkouts.bound_with(&source, &opened, folder.as_deref(), copy.as_deref())?;
     let (folder, seen, base) = (folder.as_deref(), seen.as_ref(), base.as_deref());
     place.write_over(&id, &version, &text, mode, folder, seen, base)
 }
@@ -891,6 +951,26 @@ mod ipc_tests {
         }
         assert_eq!(invoke(&w, "github_sign_out", json!({})), Ok(Value::Null));
         assert_eq!(invoke(&w, "github_tools", json!({})), Ok(json!([])));
+    }
+
+    #[test]
+    fn own_copy_is_used_when_no_developer_flows_folder_is_chosen() {
+        let dir = std::env::temp_dir().join(format!("flow-editor-own-copy-{}", std::process::id()));
+        let copy = dir.join("copy");
+        let dev = dir.join("dev");
+        let layout = json!({ "layout_version": 1, "sources": { "local": { "path": "local" } } });
+        for root in [&copy, &dev] {
+            std::fs::create_dir_all(root.join("local")).unwrap();
+            std::fs::write(root.join("flows.json"), layout.to_string()).unwrap();
+        }
+        let checkouts = Checkouts::default();
+        let p = checkouts.place_with("desktop", Some(&copy)).unwrap();
+        assert_eq!(p.root, std::fs::canonicalize(&copy).unwrap());
+        // Choosing a developer flows folder takes precedence over the app's own copy.
+        checkouts.0.lock().unwrap().flows = Some(dev.clone());
+        let p = checkouts.place_with("desktop", Some(&copy)).unwrap();
+        assert_eq!(p.root, std::fs::canonicalize(&dev).unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

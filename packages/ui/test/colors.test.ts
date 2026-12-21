@@ -102,6 +102,10 @@ const SIGNS: [string[], string[]][] = [
   ],
   [["info"], ["panel"]],
   [["unsaved"], ["side", "side-2", "side-open"]],
+  [
+    ["side-ok", "side-warn"],
+    ["side", "side-2"],
+  ],
   [["side-control"], ["side", "side-2"]],
   [
     ["side-open-line", "side-focus", "side-drop"],
