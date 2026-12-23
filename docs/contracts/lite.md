@@ -8,9 +8,10 @@ From the tamma-brain orchestrator, 2026-12-20. Its PRs, in order:
   as `233f0da`.
 - **P4, offline workerd runner:** https://github.com/Tam-ma/tamma-brain/pull/51, merged as
   `6388e1f`. The editor downloads the release the flows name (`flows.json`'s `tooling`) and keeps
-  it; the installers bring only its Node. CI runs `flow-runner-db3f458`, the first whose archives bring
-  their own wrangler and the one the flows name, and the older `flow-runner-8caf437`, on macOS and
-  Windows. Before that
+  it; the installers bring only its Node. CI runs `flow-runner-e4a2f4a`
+  (https://github.com/Tam-ma/tamma-brain/pull/109: action approvals answered with
+  `answered_by: user`, archives bringing their own wrangler since `db3f458`), and the older
+  `flow-runner-8caf437`, on macOS and Windows. Before that
   the editor's runs were tested with `7aa3167`
   (https://github.com/Tam-ma/tamma-brain/pull/58: `run --packs`, gateway 0.3.0).
 - **Checks on a plain folder of packs:** https://github.com/Tam-ma/tamma-brain/pull/55, merged as
@@ -266,7 +267,11 @@ tamma-brain-flows run replay  --events recorded.jsonl --definition my-pack.json
   A pause longer than the playbook's `step_ttl_ms` lets the step expire.
 - **Receipts file (`tamma.flow-receipts.v1`):** `stages` maps a stage id, or `playbook/stage`, to
   a list with one entry for each visit: `{"outcome": …}` or a whole `{"receipt": …}`. `waits` maps
-  a stage to the answers to its questions, `{"choice": …, "answer": …}`. A stage, outcome or field
+  a stage to the answers to its questions, `{"choice": …, "answer": …}`. From `e4a2f4a`, Lite
+  refuses `answered_by: auto` when approving an action approval (`400 bad_request`,
+  `approval_requires_user`), so the runner sends `answered_by: user` for action approvals and
+  `answered_by: auto` for every other wait; replay leaves `answered_by` out of its comparison so
+  older recordings still replay without differences. A stage, outcome or field
   that cannot apply is an error. `exhausted` is only for a stage that retries and has an
   `on_exhausted` to go to; a fan-out takes only `cancel` and `abort`.
 - **Replay** takes this runner's output, which holds the receipts, or the gateway's run events for

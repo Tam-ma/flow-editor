@@ -350,11 +350,11 @@ describe("the job that runs the real runner", () => {
     expect(text).toContain("FLOW_EDITOR_LITE_RELEASE=");
   });
 
-  it("runs the release the flows name, which brings its wrangler, and an older one that gets it", () => {
+  it("runs the current release, which brings its wrangler, and an older one that gets it", () => {
     const text = job();
-    // flow-runner-db3f458, with wrangler/ in every archive, run on the editor's Node with --node.
+    // flow-runner-e4a2f4a, with wrangler/ in every archive, run on the editor's Node with --node.
     expect(text).toMatch(
-      /- commit: db3f458cf528c262adcd00e78d3bef94f92423a8\n\s+short: db3f458\n\s+wrangler: brings\n/,
+      /- commit: e4a2f4a51d04c65a8d073d4f460b71a2c82be836\n\s+short: e4a2f4a\n\s+wrangler: brings\n/,
     );
     // flow-runner-8caf437, older: the editor gets its wrangler first, once, as the page shows.
     expect(text).toMatch(

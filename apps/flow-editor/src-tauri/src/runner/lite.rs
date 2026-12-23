@@ -2205,6 +2205,61 @@ exit 3"#,
                     (&last["type"], &last["differences"]),
                     (&json!("replay.finished"), &json!(0))
                 );
+
+                // Approving an action approval: from flow-runner-e4a2f4a the runner sends
+                // answered_by: "user" (Lite refuses "auto" approvals), and replay ignores
+                // answered_by so older recordings with "auto" still replay cleanly.
+                let approve_receipts = json!({
+                    "schema": "tamma.flow-receipts.v1",
+                    "stages": { "show": [{ "outcome": "needs_approval" }] },
+                    "waits": { "show": [{ "choice": "approve", "answer": "go ahead" }] }
+                });
+                let ask = json!({ "mode": "sandbox", "standIns": approve_receipts.to_string() });
+                let (lines, code, ran) = go("sandbox approve", ask, None, &[]);
+                assert_eq!(code, Some(0), "{lines:?}");
+                assert_eq!(lines.last().unwrap()["outcome"], "succeeded");
+                assert!(ran.iter().any(|r| r == "show needs_approval"), "{ran:?}");
+                assert!(ran.iter().any(|r| r == "show pass"), "{ran:?}");
+                let is_e4a2f4a = release.as_ref().is_some_and(|top| {
+                    released(&top.join(format!("{PROGRAM}{}", std::env::consts::EXE_SUFFIX))).commit
+                        == "e4a2f4a51d04c65a8d073d4f460b71a2c82be836"
+                });
+                let resumed = lines
+                    .iter()
+                    .find(|l| {
+                        l["type"] == "engine.event"
+                            && l["event"]["kind"] == "run.resumed"
+                            && l["event"]["stage_id"] == "show"
+                    })
+                    .unwrap_or_else(|| panic!("no run.resumed for show: {lines:?}"));
+                if is_e4a2f4a {
+                    assert_eq!(resumed["event"]["answered_by"], "user", "{resumed:?}");
+                }
+                let old_recording: String = lines
+                    .iter()
+                    .map(|l| {
+                        let mut line = l.clone();
+                        if line["type"] == "engine.event"
+                            && line["event"]["kind"] == "run.resumed"
+                            && line["event"]["stage_id"] == "show"
+                        {
+                            line["event"]["answered_by"] = json!("auto");
+                        }
+                        format!("{line}\n")
+                    })
+                    .collect();
+                let (lines, code, _) = go(
+                    "replay approve (pre-e4a2f4a answered_by)",
+                    json!({ "mode": "replay" }),
+                    Some(old_recording),
+                    &[],
+                );
+                assert_eq!(code, Some(0), "{lines:?}");
+                let last = lines.last().unwrap();
+                assert_eq!(
+                    (&last["type"], &last["differences"]),
+                    (&json!("replay.finished"), &json!(0))
+                );
             });
             s.spawn(|| {
                 let ask = json!({ "mode": "dry-run", "breakpoints": ["fold"] });

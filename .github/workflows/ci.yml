@@ -111,10 +111,11 @@ jobs:
         os: [macos-latest, windows-latest]
         # Each release by its whole commit.
         release:
-          # The one the flows name, with an archive for every system that brings its own
-          # wrangler, run on the editor's Node with --node: nothing is downloaded.
-          - commit: db3f458cf528c262adcd00e78d3bef94f92423a8
-            short: db3f458
+          # Current release (with an archive for every system that brings its own wrangler, and
+          # action approvals answered as user), run on the editor's Node with --node: nothing is
+          # downloaded.
+          - commit: e4a2f4a51d04c65a8d073d4f460b71a2c82be836
+            short: e4a2f4a
             wrangler: brings
           # An older one, whose npx gets its wrangler on its first run on a computer: the editor
           # gets it first, once, as the page does.
