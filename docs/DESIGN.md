@@ -1150,7 +1150,7 @@ in `src-tauri/src/runner/lite.rs`, and differs from Desktop's in what it needs:
   release needs them is read from the release (no `wrangler/` in it), never from its program.
   Such a release still needs the network at the start
   of each run: offline, its npx waits about 70 s for npm's registry before it uses what it has.
-  Once no release in use is older (the flows name `db3f458`), the module's doc lists what to remove.
+  Once no release in use is older than `db3f458`, the module's doc lists what to remove.
 - **The pin** is `apps/flow-editor/lite-runner.json`: Node's version and the SHA-256 of each of its
   archives from nodejs.org, and the wrangler that older releases get, with about how much it is.
   `node apps/flow-editor/scripts/lite-runner.ts node <version>` pins another Node from nodejs.org's
