@@ -1150,7 +1150,7 @@ in `src-tauri/src/runner/lite.rs`, and differs from Desktop's in what it needs:
   release needs them is read from the release (no `wrangler/` in it), never from its program.
   Such a release still needs the network at the start
   of each run: offline, its npx waits about 70 s for npm's registry before it uses what it has.
-  Once no release in use is older (the flows name `db3f458`), the module's doc lists what to remove.
+  Once no release in use is older than `db3f458`, the module's doc lists what to remove.
 - **The pin** is `apps/flow-editor/lite-runner.json`: Node's version and the SHA-256 of each of its
   archives from nodejs.org, and the wrangler that older releases get, with about how much it is.
   `node apps/flow-editor/scripts/lite-runner.ts node <version>` pins another Node from nodejs.org's
@@ -1161,9 +1161,9 @@ in `src-tauri/src/runner/lite.rs`, and differs from Desktop's in what it needs:
   every system and on each. The installers check each is in the installed app, of that processor,
   the pinned version, that its `npx` runs with that Node when nothing else is on the PATH, and that
   no runner is in it. The editor checks each before it uses its Node. CI's `lite runner` job runs
-  the real test below on macOS and Windows with two releases: `flow-runner-db3f458`, which the flows
-  name and which brings its own wrangler, and `flow-runner-8caf437`, older, whose wrangler the
-  editor gets first.
+  the real test below on macOS and Windows with two releases: `flow-runner-e4a2f4a`, which brings
+  its own wrangler and answers action approvals as `user`, and `flow-runner-8caf437`, older, whose
+  wrangler the editor gets first.
 - **The Worker** is the release's own. Whether it fits its source and the program is the
   runner's own check: it refuses at the start, and the panel shows that.
 - **Node.** wrangler needs Node 22.12 or newer, and an older release its `npx`. The installers

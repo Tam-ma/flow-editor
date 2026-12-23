@@ -3899,7 +3899,7 @@ pub mod tests {
         let t = Tooling {
             repository: "Tam-ma/tamma-brain".into(),
             commit: std::env::var("FLOW_EDITOR_LIVE_LITE")
-                .unwrap_or_else(|_| "db3f458cf528c262adcd00e78d3bef94f92423a8".into()),
+                .unwrap_or_else(|_| "e4a2f4a51d04c65a8d073d4f460b71a2c82be836".into()),
         };
         let root = temp("live-lite");
         let system = system().unwrap();
