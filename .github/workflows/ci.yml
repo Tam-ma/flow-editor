@@ -112,10 +112,10 @@ jobs:
         # Each release by its whole commit.
         release:
           # Current release (with an archive for every system that brings its own wrangler, and
-          # action approvals answered as user), run on the editor's Node with --node: nothing is
-          # downloaded.
-          - commit: e4a2f4a51d04c65a8d073d4f460b71a2c82be836
-            short: e4a2f4a
+          # every answer Lite keeps for the person sent as user), run on the editor's Node with
+          # --node: nothing is downloaded.
+          - commit: bdf546f2ca28cbee4d183a9703488998b950e56a
+            short: bdf546f
             wrangler: brings
           # An older one, whose npx gets its wrangler on its first run on a computer: the editor
           # gets it first, once, as the page does.

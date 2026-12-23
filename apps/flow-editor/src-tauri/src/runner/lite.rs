@@ -2074,6 +2074,14 @@ exit 3"#,
         count()
     }
 
+    /// Releases whose runner answers an action approval's `approve` as `user` (tamma-brain #109).
+    const APPROVES_AS_USER: &[&str] = &[
+        "e4a2f4a51d04c65a8d073d4f460b71a2c82be836",
+        "bdf546f2ca28cbee4d183a9703488998b950e56a",
+    ];
+    /// Releases whose runner also answers a `deny` as `user` (tamma-brain #126, #130).
+    const DENIES_AS_USER: &[&str] = &["bdf546f2ca28cbee4d183a9703488998b950e56a"];
+
     /// The real runner, with a made-up pack and the PATH an app opened from the Finder has (on
     /// Windows, the PATH it has): a release's, unpacked as its archive is, which is how the
     /// editor keeps it (CI takes the releases it names):
@@ -2196,6 +2204,31 @@ exit 3"#,
                 ] {
                     assert!(ran.iter().any(|r| r == did), "{did}: {ran:?}");
                 }
+                // Releases from e4a2f4a send an action approval's answer as the person; from
+                // e637cd8 (and so bdf546f), a deny too, and every other answer Lite keeps for
+                // the person (abort, use_fallback, a retry at a spent limit, halt, …).
+                let answers_as_user = |at_least: &[&str]| {
+                    release.as_ref().is_some_and(|top| {
+                        let program =
+                            top.join(format!("{PROGRAM}{}", std::env::consts::EXE_SUFFIX));
+                        at_least.contains(&released(&program).commit.as_str())
+                    })
+                };
+                let resumed_at = |lines: &[serde_json::Value], stage: &str| {
+                    lines
+                        .iter()
+                        .find(|l| {
+                            l["type"] == "engine.event"
+                                && l["event"]["kind"] == "run.resumed"
+                                && l["event"]["stage_id"] == stage
+                        })
+                        .cloned()
+                        .unwrap_or_else(|| panic!("no run.resumed for {stage}: {lines:?}"))
+                };
+                if answers_as_user(DENIES_AS_USER) {
+                    let denied = resumed_at(&lines, "show");
+                    assert_eq!(denied["event"]["answered_by"], "user", "{denied:?}");
+                }
                 let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
                 let replay = json!({ "mode": "replay" });
                 let (lines, code, _) = go("replay", replay, Some(text), &[]);
@@ -2220,19 +2253,8 @@ exit 3"#,
                 assert_eq!(lines.last().unwrap()["outcome"], "succeeded");
                 assert!(ran.iter().any(|r| r == "show needs_approval"), "{ran:?}");
                 assert!(ran.iter().any(|r| r == "show pass"), "{ran:?}");
-                let is_e4a2f4a = release.as_ref().is_some_and(|top| {
-                    released(&top.join(format!("{PROGRAM}{}", std::env::consts::EXE_SUFFIX))).commit
-                        == "e4a2f4a51d04c65a8d073d4f460b71a2c82be836"
-                });
-                let resumed = lines
-                    .iter()
-                    .find(|l| {
-                        l["type"] == "engine.event"
-                            && l["event"]["kind"] == "run.resumed"
-                            && l["event"]["stage_id"] == "show"
-                    })
-                    .unwrap_or_else(|| panic!("no run.resumed for show: {lines:?}"));
-                if is_e4a2f4a {
+                let resumed = resumed_at(&lines, "show");
+                if answers_as_user(APPROVES_AS_USER) {
                     assert_eq!(resumed["event"]["answered_by"], "user", "{resumed:?}");
                 }
                 let old_recording: String = lines
