@@ -272,11 +272,13 @@ tamma-brain-flows run replay  --events recorded.jsonl --definition my-pack.json
   recorded and the wait stays open): from `e4a2f4a`, approving an action approval; from `e637cd8`,
   also `abort`, `deny` on an action approval, `approve` on `review_approval_unknown`,
   `use_fallback`, `reverify`, `retry` at `retries_exhausted` or `loop_budget_exhausted`, and
-  `repair` at `done_checks_failed`; from `bdf546f`, also sending a run back once
-  `loop_count >= max_loops`, a route that ends the run (`halt`, or an escalate that ends it), and
-  completing with open findings. The runner sends exactly those as `answered_by: user` (the
-  engine's `auto_may_choose`) and every other answer as `auto`; if Lite still refuses one, it
-  resends once as `user` and logs `wait.answered_as_user`. From `bdf546f`, an `auto` retry or
+  `repair` at `done_checks_failed`; from `bdf546f`, also routes that retry past `max_retries` or
+  send a run back once `loop_count >= max_loops`, a route that ends the run (`halt`, or an escalate
+  that ends it), and completing with open findings. The runner checks each answer up front with the
+  engine's `auto_may_answer` (at zero loop count, retry count, and depth), sending refused choices
+  as `answered_by: user` and others as `auto`; if Lite still refuses an `auto` answer (for example
+  when actual budgets or child depth are exceeded), the runner resends once as `user` and logs
+  `wait.answered_as_user`. From `bdf546f`, an `auto` retry or
   resume on a wait not raised by a spent limit counts as a failed attempt, and at `max_retries`
   Lite answers with the person's `retries_exhausted` wait. Replay leaves `answered_by` out of its
   comparison, so older recordings still replay without differences. A stage, outcome or field
