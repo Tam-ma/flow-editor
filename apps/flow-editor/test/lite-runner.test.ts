@@ -352,9 +352,9 @@ describe("the job that runs the real runner", () => {
 
   it("runs the current release, which brings its wrangler, and an older one that gets it", () => {
     const text = job();
-    // flow-runner-e4a2f4a, with wrangler/ in every archive, run on the editor's Node with --node.
+    // flow-runner-bdf546f, with wrangler/ in every archive, run on the editor's Node with --node.
     expect(text).toMatch(
-      /- commit: e4a2f4a51d04c65a8d073d4f460b71a2c82be836\n\s+short: e4a2f4a\n\s+wrangler: brings\n/,
+      /- commit: bdf546f2ca28cbee4d183a9703488998b950e56a\n\s+short: bdf546f\n\s+wrangler: brings\n/,
     );
     // flow-runner-8caf437, older: the editor gets its wrangler first, once, as the page shows.
     expect(text).toMatch(

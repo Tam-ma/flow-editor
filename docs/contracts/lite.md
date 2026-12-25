@@ -8,8 +8,8 @@ From the tamma-brain orchestrator, 2026-12-20. Its PRs, in order:
   as `233f0da`.
 - **P4, offline workerd runner:** https://github.com/Tam-ma/tamma-brain/pull/51, merged as
   `6388e1f`. The editor downloads the release the flows name (`flows.json`'s `tooling`) and keeps
-  it; the installers bring only its Node. CI runs `flow-runner-e4a2f4a`
-  (https://github.com/Tam-ma/tamma-brain/pull/109: action approvals answered with
+  it; the installers bring only its Node. CI runs `flow-runner-bdf546f`
+  (tamma-brain #109, #126, #129 and #130: every answer Lite keeps for the person sent with
   `answered_by: user`, archives bringing their own wrangler since `db3f458`), and the older
   `flow-runner-8caf437`, on macOS and Windows. Before that
   the editor's runs were tested with `7aa3167`
@@ -267,11 +267,21 @@ tamma-brain-flows run replay  --events recorded.jsonl --definition my-pack.json
   A pause longer than the playbook's `step_ttl_ms` lets the step expire.
 - **Receipts file (`tamma.flow-receipts.v1`):** `stages` maps a stage id, or `playbook/stage`, to
   a list with one entry for each visit: `{"outcome": …}` or a whole `{"receipt": …}`. `waits` maps
-  a stage to the answers to its questions, `{"choice": …, "answer": …}`. From `e4a2f4a`, Lite
-  refuses `answered_by: auto` when approving an action approval (`400 bad_request`,
-  `approval_requires_user`), so the runner sends `answered_by: user` for action approvals and
-  `answered_by: auto` for every other wait; replay leaves `answered_by` out of its comparison so
-  older recordings still replay without differences. A stage, outcome or field
+  a stage to the answers to its questions, `{"choice": …, "answer": …}`. Lite refuses some
+  answers given with `answered_by: auto` (`400 bad_request`, `approval_requires_user`; nothing is
+  recorded and the wait stays open): from `e4a2f4a`, approving an action approval; from `e637cd8`,
+  also `abort`, `deny` on an action approval, `approve` on `review_approval_unknown`,
+  `use_fallback`, `reverify`, `retry` at `retries_exhausted` or `loop_budget_exhausted`, and
+  `repair` at `done_checks_failed`; from `bdf546f`, also routes that retry past `max_retries` or
+  send a run back once `loop_count >= max_loops`, a route that ends the run (`halt`, or an escalate
+  that ends it), and completing with open findings. The runner checks each answer up front with the
+  engine's `auto_may_answer` (at zero loop count, retry count, and depth), sending refused choices
+  as `answered_by: user` and others as `auto`; if Lite still refuses an `auto` answer (for example
+  when actual budgets or child depth are exceeded), the runner resends once as `user` and logs
+  `wait.answered_as_user`. From `bdf546f`, an `auto` retry or
+  resume on a wait not raised by a spent limit counts as a failed attempt, and at `max_retries`
+  Lite answers with the person's `retries_exhausted` wait. Replay leaves `answered_by` out of its
+  comparison, so older recordings still replay without differences. A stage, outcome or field
   that cannot apply is an error. `exhausted` is only for a stage that retries and has an
   `on_exhausted` to go to; a fan-out takes only `cancel` and `abort`.
 - **Replay** takes this runner's output, which holds the receipts, or the gateway's run events for
