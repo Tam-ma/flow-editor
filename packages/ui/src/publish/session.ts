@@ -1,6 +1,6 @@
 /** The publish under way: it goes on while its dialog is closed. */
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { failure } from "../host.ts";
+import { failure, HostError } from "../host.ts";
 import type {
   DeployAnswer,
   MergeOrder,
@@ -46,6 +46,10 @@ export interface PublishJob {
   telling: boolean;
   /** Why the host did not take it. */
   refused: string | null;
+  /** Why the host does not say now how it stands. It is asked again. */
+  unread: string | null;
+  /** The person's yes went to the host, so there may be a pull request until the host says more. */
+  sent: boolean;
   /** The flows checkout and the source it was started from, when it was started here. */
   from: { checkout: string; source: string | null } | null;
   /** It clears up what an earlier publish left. */
@@ -67,9 +71,11 @@ const failed = (message: string, fate: PublishFate): PublishFailure => ({
   log: [],
 });
 
-/** What is known of the pull request when the host itself cannot be asked. */
-const fateOf = ({ finishes, state }: PublishJob): PublishFate =>
-  finishes || (state.state === "working" && (state.step === "push" || state.step === "open"))
+/** What is known of the pull request when the host knows nothing of the publish any more. */
+const fateOf = ({ finishes, sent, state }: PublishJob): PublishFate =>
+  finishes ||
+  sent ||
+  (state.state === "working" && (state.step === "push" || state.step === "open"))
     ? "unknown"
     : "not-opened";
 
@@ -163,10 +169,19 @@ export class PublishSession {
   }
 
   /** Why the host did not take it, or null. */
-  async tellMerge(pull: number, how: MergeOrder): Promise<string | null> {
+  tellMerge(pull: number, how: MergeOrder): Promise<string | null> {
+    return this.order(() => this.host.tellMerge(pull, how));
+  }
+
+  /** Forgets on this computer what was left, as it was shown. Why that was not done, or null. */
+  forget({ commit, mark }: PublishPlan): Promise<string | null> {
+    return this.order(() => this.host.forget(commit, mark ?? ""));
+  }
+
+  private async order(what: () => Promise<void>): Promise<string | null> {
     let refused: string | null = null;
     try {
-      await this.host.tellMerge(pull, how);
+      await what();
     } catch (e) {
       refused = failure(e);
     }
@@ -190,7 +205,7 @@ export class PublishSession {
     return this.begin(versions, async () => this.host.start(checkout, await request), from);
   }
 
-  /** Follows the pull request of what was left, or takes its branch back when it has none. */
+  /** Follows the pull request of what was left, or takes its branch back when none was asked for. */
   finish(left: PublishPlan) {
     this.clear();
     return this.begin(left.files.map(versionOf), () => this.host.finish(left.commit), null, true);
@@ -211,6 +226,8 @@ export class PublishSession {
       state: { state: "working", step: "tools", said: null },
       telling: false,
       refused: null,
+      unread: null,
+      sent: false,
     };
     this.stopping = false;
     this.set({});
@@ -228,28 +245,43 @@ export class PublishSession {
   }
   private stopping = false;
 
-  /** Looks again and again until it is over, or waits for the person. */
+  /**
+   * Looks again and again until it is over, or waits for the person. A look that fails says nothing
+   * of the publish, which goes on in the host: the same one is asked for again.
+   */
   private async follow(id: number) {
     while (this.job?.id === id) {
-      let state: PublishState;
+      let state: PublishState | null = null;
+      let unread: string | null = null;
       try {
         state = await this.host.read(id);
       } catch (e) {
-        state = failed(failure(e), this.job ? fateOf(this.job) : "unknown");
+        // The host is there, and knows nothing of it any more.
+        const gone = e instanceof HostError && e.kind === "missing";
+        if (gone) state = failed(failure(e), fateOf(this.job));
+        else unread = failure(e);
       }
       if (this.job?.id !== id) return;
-      this.keepFound(state);
-      this.set({ state });
-      if (isOver(state)) await this.refresh();
-      if (state.state !== "working") return;
+      if (state) {
+        this.keepFound(state);
+        // It asks again, so nothing was sent with the last yes.
+        const sent = this.job.sent && state.state !== "confirm";
+        this.set({ state, unread, sent });
+        if (isOver(state)) await this.refresh();
+        if (state.state !== "working") return;
+      } else this.set({ unread });
       await new Promise((r) => setTimeout(r, this.host.pauseMs ?? PAUSE_MS));
     }
   }
 
-  /** What a review found is told beside the steps, until the next one or until it is sent. */
+  /**
+   * What a review found is told beside the steps, until the next one, or until a pull request is
+   * known to have been opened with what was reviewed.
+   */
   private keepFound(state: PublishState) {
     const review = state.state === "confirm" && !state.plan.pushed ? state.plan.review : null;
-    if (state.state !== "opened" && (!review || review.why !== null)) return;
+    const done = state.state === "opened" && state.opened === "reviewed";
+    if (!done && (!review || review.why !== null)) return;
     const found = new Map(this.found);
     for (const { file, text } of this.job?.versions ?? []) {
       const findings = review?.findings.filter((f) => f.file === file) ?? [];
@@ -275,7 +307,12 @@ export class PublishSession {
 
   /** The person's yes to the plan shown, with what they say of its review. */
   confirm(answers: ReviewAnswers): Promise<void> {
-    return this.reply((id, ask) => this.host.confirm(id, ask, answers));
+    return this.reply(async (id, ask) => {
+      // Before it goes: its answer may be what is lost.
+      this.set({ sent: true });
+      await this.host.confirm(id, ask, answers);
+      this.set({ state: { state: "working", step: "push", said: null } });
+    });
   }
 
   /** Has the plan shown reviewed again, by this agent. */
@@ -318,7 +355,7 @@ export const usePublishJob = (session: PublishSession) =>
 export const useLeft = (session: PublishSession) =>
   useSyncExternalStore(session.subscribe, session.getLeft, session.getLeft);
 
-const goesOn = (m: PublishMerge) => m.stage === "waiting" || m.stage === "merging";
+const goesOn = (m: PublishMerge) => m.stage === "waiting";
 
 /**
  * The merges, looked at again and again while one goes on and this is shown. Whenever the person

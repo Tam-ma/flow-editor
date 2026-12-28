@@ -119,6 +119,7 @@ const publisher: PublishHost = {
   cancel: (job: number) => call<void>("publish_cancel", { job }),
   unfinished: () => call<PublishPlan[]>("publish_unfinished"),
   finish: (commit: string) => call<number>("publish_finish", { commit }),
+  forget: (commit: string, mark: string) => call<void>("publish_forget", { commit, mark }),
   progress: (folder: string, id: string, version: string, file: string) =>
     call<unknown>("publish_progress", { folder, id, version, file }),
   deploy: (commit: string, have: string | null) =>

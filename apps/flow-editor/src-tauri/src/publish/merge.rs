@@ -8,7 +8,9 @@
 
 use super::block::Block;
 use super::hub::{self, Check, Copy, Request};
-use super::left::{self, fits, is_hash, noted, read, write, Lock, BROKEN};
+use super::left::{
+    self, fits, is_hash, noted, read, remove, text, write, Lock, Notes, BROKEN, UNREAD,
+};
 use super::review::FileHash;
 use super::shell::{End, Shell, Stop};
 use super::tools::{Finder, Need};
@@ -41,8 +43,8 @@ pub enum Stage {
         unknown: bool,
         checks: Vec<Check>,
     },
-    /// Only in a note of an earlier version of the app, which merged by itself. The next look says
-    /// how it stands.
+    /// Only in a note of an earlier version of the app, which merged by itself: it is read when such
+    /// a note is moved, and never kept.
     Merging,
     Merged {
         /// The commit on main.
@@ -57,7 +59,7 @@ pub enum Stage {
 
 impl Stage {
     fn goes_on(&self) -> bool {
-        matches!(self, Stage::Waiting { .. } | Stage::Merging)
+        matches!(self, Stage::Waiting { .. })
     }
 }
 
@@ -105,6 +107,10 @@ fn ends(why: impl Into<String>) -> Stage {
     }
 }
 
+pub(super) fn closed() -> Stage {
+    ends("it was closed on GitHub without a merge")
+}
+
 /// A pull request that this app has opened, until it has ended.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Merge {
@@ -117,6 +123,12 @@ pub struct Merge {
     pub branch: String,
     /// What the branch is at, as far as this app has put it there.
     pub commit: String,
+    /// The commit that GitHub answered to have opened it at; none when that is not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opened: Option<String>,
+    /// The commit that GitHub has now, by the last look; none when that is not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
     /// What it was about to be put at, when the answer got lost.
     next: Option<String>,
     /// The main that the branch is known to have.
@@ -143,7 +155,12 @@ fn page(pull: u64) -> String {
 
 impl Merge {
     /// None when the plan is not whole.
-    pub(super) fn new(plan: &Plan, pull: &Pull) -> Option<Merge> {
+    pub(super) fn new(
+        plan: &Plan,
+        pull: &Pull,
+        opened: Option<&str>,
+        head: Option<&str>,
+    ) -> Option<Merge> {
         let merge = Merge {
             pull: pull.number,
             url: page(pull.number),
@@ -151,6 +168,8 @@ impl Merge {
             author: plan.author.clone(),
             branch: plan.branch.clone(),
             commit: plan.commit.clone(),
+            opened: opened.map(str::to_owned),
+            head: head.map(str::to_owned),
             next: None,
             base: None,
             block: Block::mark(&plan.body)?,
@@ -173,6 +192,8 @@ impl Merge {
         };
         let commits = [
             Some(&self.commit),
+            self.opened.as_ref(),
+            self.head.as_ref(),
             self.next.as_ref(),
             self.base.as_ref(),
             merged,
@@ -190,6 +211,17 @@ impl Merge {
 
     /// What is shown of a note that cannot be used.
     fn broken(pull: u64) -> Merge {
+        Merge::bare(
+            pull,
+            ends(format!(
+                "{BROKEN}, so it cannot be watched, and how its pull request stands is not known \
+                 here"
+            )),
+        )
+    }
+
+    /// One of which no more is known than its number.
+    fn bare(pull: u64, stage: Stage) -> Merge {
         Merge {
             pull,
             url: page(pull),
@@ -197,6 +229,8 @@ impl Merge {
             author: String::new(),
             branch: String::new(),
             commit: String::new(),
+            opened: None,
+            head: None,
             next: None,
             base: None,
             block: String::new(),
@@ -205,10 +239,7 @@ impl Merge {
             before: vec![],
             updates: 0,
             own_copy: false,
-            stage: ends(format!(
-                "{BROKEN}, so it cannot be watched, and how its pull request stands is not known \
-                 here"
-            )),
+            stage,
         }
     }
 
@@ -259,6 +290,8 @@ struct Records {
     /// Where earlier versions of the app keep theirs. Those merge by themselves what they find
     /// there, so nothing new is ever put in it.
     old: PathBuf,
+    /// The notes of publishes that were left, which are moved in the same way.
+    left: Notes,
 }
 
 /// The pull requests that a folder has notes of.
@@ -276,15 +309,6 @@ fn pulls(dir: &Path) -> Vec<u64> {
 
 fn note(pull: u64) -> String {
     format!("{pull}.json")
-}
-
-/// A note as it is, letter by letter; none when there is none.
-fn text(file: &Path) -> io::Result<Option<Vec<u8>>> {
-    match fs::read(file) {
-        Ok(text) => Ok(Some(text)),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e),
-    }
 }
 
 impl Records {
@@ -306,17 +330,19 @@ impl Records {
         text(&self.file(pull))
     }
 
-    /// Moves the notes of an earlier version of the app here, letter by letter, damaged ones too:
-    /// only while no such editor goes on with them. Each is written here before it is removed
-    /// there, so when this breaks off, the next one ends it.
+    /// Moves the notes of an earlier version of the app here, damaged ones letter by letter: only
+    /// while no such editor goes on with them. What it said of how one stands is not taken over: that
+    /// is asked of GitHub anew. Each is written here before it is removed there, so when this breaks
+    /// off, the next one ends it.
     fn take_over(&self) -> io::Result<()> {
-        if pulls(&self.old).is_empty() {
+        if pulls(&self.old).is_empty() && !self.left.has_old() {
             return Ok(());
         }
         // The lock that those editors hold for as long as they go on with the merges.
         let Some(_lead) = left::try_lock(&self.old, "merges.lock")? else {
             return Ok(());
         };
+        self.left.take_over()?;
         let _old = left::lock(&self.old)?;
         let _one = self.lock()?;
         for pull in pulls(&self.old) {
@@ -326,9 +352,15 @@ impl Records {
             };
             // One that is here already is the newer one.
             if !now.is_some_and(|now| is_note(pull, &now) || !is_note(pull, &was)) {
-                write(&self.file(pull), &was)?;
+                match read::<Merge>(&was).filter(|m| m.is_whole(pull)) {
+                    Some(merge) => drop(self.write(&Merge {
+                        stage: NEW,
+                        ..merge
+                    })?),
+                    None => write(&self.file(pull), &was)?,
+                }
             }
-            fs::remove_file(&from)?;
+            remove(&from)?;
         }
         Ok(())
     }
@@ -349,7 +381,8 @@ impl Records {
     fn all(&self) -> Vec<Merge> {
         let of = |pull| match self.text(pull) {
             Ok(text) => Some(Self::of(pull, &text?)),
-            Err(_) => Some(Merge::broken(pull)),
+            // That is not damage: the next look may read it.
+            Err(_) => Some(Merge::bare(pull, unknown_now(UNREAD.into()))),
         };
         pulls(&self.dir).into_iter().filter_map(of).collect()
     }
@@ -396,7 +429,8 @@ impl Merges {
         let (dir, old) = (data.join("pulls"), data.join("merges"));
         left::tidy(&dir);
         left::tidy(&old);
-        self.0.lock().unwrap().records = Some(Records { dir, old });
+        let left = Notes(Some(data.to_owned()));
+        self.0.lock().unwrap().records = Some(Records { dir, old, left });
         self.1.notify_all();
     }
 
@@ -439,6 +473,7 @@ impl Merges {
                 _ => {}
             }
             merge.stage = stops("You stopped watching it, so how it stands now is not known here.");
+            merge.head = None;
             records.write(&merge).map_err(crate::io)?;
         }
         // What runs for it here ends at once, and in another editor before its next step.
@@ -464,13 +499,24 @@ impl Merges {
         Ok(())
     }
 
-    pub fn forget(&self, pull: u64) -> Result<(), HostError> {
+    /// Refuses while it goes on.
+    pub fn may_forget(&self, pull: u64) -> Result<(), HostError> {
         let records = self.records().ok_or_else(unknown)?;
-        let _one = records.lock().map_err(crate::io)?;
         if records.get(pull)?.stage.goes_on() {
             return Err(invalid("stop it first"));
         }
-        fs::remove_file(records.file(pull)).map_err(crate::io)
+        Ok(())
+    }
+
+    /// One that is gone already is forgotten too.
+    pub fn forget(&self, pull: u64) -> Result<(), HostError> {
+        let records = self.records().ok_or_else(unknown)?;
+        let _one = records.lock().map_err(crate::io)?;
+        match self.may_forget(pull) {
+            Err(e) if e.kind == ErrorKind::Missing => Ok(()),
+            Err(e) => Err(e),
+            Ok(()) => remove(&records.file(pull)).map_err(crate::io),
+        }
     }
 
     /// Goes on with all of them, on a thread of its own, until [`Merges::close`]; or waits to do so
@@ -636,6 +682,7 @@ impl Look<'_> {
     }
 
     fn look(&mut self) -> Result<Stage, End> {
+        self.merge.head = None;
         let auth = match self.follow.resolve_auth(self.merge.own_copy) {
             Ok(auth) => auth,
             Err(why) => return Ok(stops(why)),
@@ -655,6 +702,7 @@ impl Look<'_> {
         let shell =
             &Shell::open(finder, needs, target.protocol, *network, None, stop)?.with_auth(auth);
         let seen = hub::request(shell, self.merge.pull)?;
+        self.merge.head = Some(seen.head.clone()).filter(|c| is_revision(c));
         Ok(match self.ended(shell, &seen)? {
             Some(stage) => stage,
             None => stands(&self.merge, &seen),
@@ -731,7 +779,7 @@ fn over(merge: &mut Merge, seen: &Request) -> Option<Stage> {
         });
     }
     if seen.state != "OPEN" {
-        return Some(ends("it was closed on GitHub without a merge"));
+        return Some(closed());
     }
     if merge.next.as_ref() == Some(&seen.head) {
         merge.taken(seen.head.clone());
@@ -789,7 +837,8 @@ fn stands(merge: &Merge, seen: &Request) -> Stage {
     } else {
         match &*seen.status {
             "BEHIND" => held("main has moved, so its branch needs the newest main first"),
-            "BLOCKED" => held("GitHub does not allow the merge yet"),
+            // Nothing that was read says who or what could change that.
+            "BLOCKED" => waits("GitHub holds it back and doesn't say why"),
             "CLEAN" | "HAS_HOOKS" | "UNSTABLE" => {
                 held("none of its checks has failed, and GitHub allows the merge")
             }
@@ -884,7 +933,8 @@ mod tests {
             number: 7,
             url: page(7),
         };
-        (Merge::new(&plan, &pull).expect("whole merge"), body)
+        let at = Some(commit);
+        (Merge::new(&plan, &pull, at, at).expect("whole merge"), body)
     }
 
     #[test]

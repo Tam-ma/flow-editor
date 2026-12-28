@@ -139,6 +139,7 @@ describe("a publish", () => {
   it("that left a branch is found again, and is only cleared up, with no question", async () => {
     const { host, s, state, until, start } = session();
     host.leaves = true;
+    host.unasked = true;
     await start();
     await s.confirm(YES);
     await until("failed");
@@ -160,19 +161,55 @@ describe("a publish", () => {
     expect(s.getLeft()).toEqual([]);
   });
 
-  it("whose end cannot be read says so of the pull request too, once it is being sent", async () => {
-    for (const [step, fate] of [
-      ["check", "not-opened"],
-      ["open", "unknown"],
+  it("is asked for again when a look fails, also the first one after the yes", async () => {
+    const { host, s, state, until, start } = session();
+    await start();
+    await until("confirm");
+    const read = host.read.bind(host);
+    const asked: number[] = [];
+    let answers = false;
+    host.read = (async (id: number) => {
+      asked.push(id);
+      if (!answers) throw new Error("no answer");
+      return read();
+    }) as typeof host.read;
+    const yes = s.confirm(YES);
+    await waitFor(() => expect(s.getState()?.unread).toBe("no answer"));
+    // It may have been sent, so this is no end, and never that nothing was opened.
+    expect(state()).toEqual({ state: "working", step: "push", said: null });
+    answers = true;
+    await yes;
+    await until("opened");
+    expect(s.getState()?.unread).toBe(null);
+    expect(new Set(asked)).toEqual(new Set([1]));
+    expect(host.calls.filter((c) => c === "start")).toHaveLength(1);
+    expect(host.calls.filter((c) => c.startsWith("confirm"))).toHaveLength(1);
+  });
+
+  it("that the host knows nothing of any more may have a pull request once there was a yes", async () => {
+    const gone = () => Promise.reject(new HostError("missing", "that publish is over"));
+    for (const [yes, fate] of [
+      [false, "not-opened"],
+      [true, "unknown"],
     ] as const) {
-      const { host, state, start } = session();
-      const read = host.read.bind(host);
-      let reads = 0;
-      host.before = [{ state: "working", step, said: null }];
-      host.read = () => (reads++ ? Promise.reject(new Error("gone")) : read());
+      const { host, s, state, until, start } = session();
+      if (!yes) host.read = gone;
       await start();
-      expect(state()).toMatchObject({ state: "failed", fate, message: "gone" });
+      if (yes) {
+        await until("confirm");
+        host.read = gone;
+        await s.confirm(YES);
+      }
+      expect(state()).toMatchObject({ state: "failed", fate, message: "that publish is over" });
     }
+    // Also when the answer to the yes itself is what was lost.
+    const lost = session();
+    await lost.start();
+    await lost.until("confirm");
+    lost.host.confirm = () => Promise.reject(new Error("no answer"));
+    lost.host.read = gone;
+    await lost.s.confirm(YES);
+    expect(lost.state()).toMatchObject({ state: "failed", fate: "unknown" });
     // What an earlier publish left may have one, until GitHub is asked.
     const { host, s, state } = session();
     host.finish = () => Promise.reject(new Error("sign in first"));

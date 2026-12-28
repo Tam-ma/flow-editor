@@ -19,7 +19,7 @@ use tamma_flow_editor_lib::flows::ErrorKind;
 use tamma_flow_editor_lib::publish::{
     review::Answers,
     tools::{Finder, Need, Tool},
-    Chosen, Contents, Fate, Publisher, Request, Settled, Setup, State, Target,
+    Chosen, Contents, Fate, Publisher, Request, Settled, Setup, Standing, State, Target,
 };
 use world::*;
 
@@ -43,7 +43,7 @@ fn opens_a_pull_request_with_the_chosen_file_and_leaves_the_checkout_alone() {
         .body
         .starts_with("The card says more.\n\nIt is longer too.\n"));
     // GitHub opens it for a branch, so the text says which commit was reviewed.
-    let reviewed = format!("is of commit `{}`. It does not cover later", plan.commit);
+    let reviewed = format!("is of commit `{}`. It covers no other commit", plan.commit);
     assert!(plan.body.contains(&reviewed), "{}", plan.body);
     assert_eq!(plan.files, [FILE]);
     let checked: Vec<_> = plan
@@ -79,15 +79,17 @@ fn opens_a_pull_request_with_the_chosen_file_and_leaves_the_checkout_alone() {
     });
     let State::Opened {
         pull,
-        already,
-        contents,
+        standing,
+        opened,
+        now,
         unnoted,
     } = state
     else {
         panic!("{state:?}");
     };
-    assert_eq!((pull.number, already), (7, false));
-    assert_eq!((contents, unnoted), (Contents::Reviewed, None));
+    assert_eq!((pull.number, standing), (7, Standing::Open));
+    let reviewed = Contents::Reviewed;
+    assert_eq!((opened, now, unnoted), (reviewed, reviewed, None));
 
     assert_eq!(w.hub(&["rev-parse", BRANCH]), plan.commit);
     let changed = w.hub(&["diff", "--name-status", "main", BRANCH]);
@@ -285,15 +287,26 @@ fn a_cancel_stops_everything_and_leaves_nothing() {
 }
 
 #[test]
-fn takes_its_branch_back_when_no_pull_request_comes_of_it() {
+fn takes_its_branch_back_only_when_no_pull_request_was_asked_for() {
+    // The account cannot be read any more once the branch is there: GitHub is told nothing.
+    let w = World::new("not-asked");
+    w.hook("post-receive", "echo x > ../../../gh/signed-out");
+    let State::Failed { message, fate, .. } = w.confirmed() else {
+        panic!();
+    };
+    assert!(message.contains("was not opened"), "{message}");
+    assert_eq!(fate, Fate::NotOpened);
+    assert_eq!((posts(&w), &*w.branches()), (0, "main"));
+
+    // GitHub said no, or so it seems: the branch stays.
     let w = World::new("refused");
     fs::write(w.gh("refuses"), "").unwrap();
     let State::Failed { message, fate, .. } = w.confirmed() else {
         panic!();
     };
     assert!(message.contains("Validation Failed"), "{message}");
-    assert_eq!(fate, Fate::NotOpened);
-    assert_eq!(w.branches(), "main");
+    assert_eq!(fate, Fate::Unknown);
+    assert!(w.branches().contains(BRANCH));
 
     // Nobody knows whether there is one: the branch stays, and the person is told.
     let w = World::new("unknown");
@@ -320,7 +333,7 @@ fn takes_its_branch_back_when_no_pull_request_comes_of_it() {
     let State::Confirm { plan } = w.rest(job) else {
         panic!();
     };
-    fs::write(w.gh("loses-answer"), "").unwrap();
+    fs::write(w.gh("loses-answer"), "{}").unwrap();
     w.publisher
         .confirm(job, plan.ask, Answers::default())
         .unwrap();
@@ -328,7 +341,15 @@ fn takes_its_branch_back_when_no_pull_request_comes_of_it() {
         !matches!(s, State::Working { .. } | State::Confirm { .. })
     });
     assert!(
-        matches!(&state, State::Opened { pull, .. } if pull.number == 7),
+        matches!(
+            &state,
+            State::Opened {
+                pull,
+                opened: Contents::Unknown,
+                now: Contents::Reviewed,
+                ..
+            } if pull.number == 7
+        ),
         "{state:?}"
     );
 }
@@ -373,14 +394,14 @@ fn finds_the_pull_request_that_is_there_and_never_pushes_over_a_branch() {
     refused();
     pull(&push("main", "fine", true));
     refused();
-    // This very publish, from before.
+    // The same files, from whoever it is, and without a word of a review.
     let tip = push("main", "fine", false);
     pull(&main);
     refused();
     pull(&tip);
     let state = w.rest(w.start());
     assert!(
-        matches!(&state, State::Opened { pull, already: true, .. } if pull.number == 5),
+        matches!(&state, State::Exists { pull } if pull.number == 5),
         "{state:?}"
     );
     assert_eq!(w.hub(&["rev-parse", BRANCH]), tip);
@@ -544,18 +565,17 @@ fn posts(w: &World) -> usize {
 
 #[test]
 fn clears_up_what_a_failure_left_and_opens_nothing_from_a_note() {
+    // GitHub was told to open one, and names none: one may still come, so the branch stays, also
+    // when it is looked for again, and in the next editor.
     let w = World::new("left");
     w.noted(&w.publisher);
-    // No pull request, and the branch cannot be taken back.
     fs::write(w.gh("refuses"), "").unwrap();
-    w.hook("update", "case $3 in 0000000*) exit 1;; esac");
     let (job, plan) = w.asked();
     assert!(w.publisher.unfinished().is_empty());
     let State::Failed { message, fate, .. } = w.yes(job, &plan) else {
         panic!();
     };
     assert!(message.contains(BRANCH), "{message}");
-    // The branch is there, so the one that was asked for may still come.
     assert_eq!(fate, Fate::Unknown);
     let left = w.publisher.unfinished();
     assert_eq!(left.len(), 1);
@@ -563,71 +583,54 @@ fn clears_up_what_a_failure_left_and_opens_nothing_from_a_note() {
         (&*left[0].branch, &*left[0].commit, &left[0].files),
         (BRANCH, &*plan.commit, &plan.files)
     );
-    // The next editor finds it too. GitHub has no pull request of it, so the branch goes, and
-    // nothing is opened, though GitHub would do it now.
-    let next = Publisher::default();
-    w.noted(&next);
-    assert_eq!(next.unfinished(), left);
     fs::remove_file(w.gh("refuses")).unwrap();
-    fs::remove_file(w.dir.join("hub/Tam-ma/flows.git/hooks/update")).unwrap();
-    let w = World {
-        publisher: next,
-        dir: w.dir.clone(),
-        python: w.python.clone(),
-    };
+    let w = w.restarted();
+    assert_eq!(w.publisher.unfinished(), left);
     let before = posts(&w);
-    let settled = |w: &World, commit: &str| w.rest(w.publisher.finish(w.setup(), commit).unwrap());
-    let how = |how| State::Settled { how };
-    assert_eq!(settled(&w, &plan.commit), how(Settled::TakenBack));
-    assert_eq!((posts(&w), &*w.branches()), (before, "main"));
-    assert!(w.publisher.unfinished().is_empty() && w.publisher.merges().is_empty());
-    // Once more, as from a window that has not looked since.
-    assert_eq!(settled(&w, &plan.commit), how(Settled::Already));
+    for _ in 0..2 {
+        let state = w.finished(&plan);
+        let fate = Fate::Unknown;
+        assert!(
+            matches!(&state, State::Failed { fate: f, .. } if *f == fate),
+            "{state:?}"
+        );
+        assert!(w.branches().contains(BRANCH));
+        assert_eq!(w.publisher.unfinished(), left);
+    }
+    assert_eq!(posts(&w), before);
 
-    // Its pull request is there already, and this editor does not know: it follows it.
-    let w = World::new("finish-there");
-    w.noted(&w.publisher);
-    fs::write(w.gh("refuses"), "").unwrap();
-    w.hub(&["config", "receive.denyDeletes", "true"]);
-    assert!(matches!(w.confirmed(), State::Failed { .. }));
-    let [plan] = &w.publisher.unfinished()[..] else {
-        panic!();
-    };
-    let there = json!([{ "number": 7, "html_url": "https://github.com/Tam-ma/flows/pull/7", "head": { "sha": plan.commit } }]);
-    fs::write(w.gh("pulls"), there.to_string()).unwrap();
-    // Another account is signed in by now: the pull request is still known as the first one's.
-    fs::write(w.gh("login"), "\"another\"").unwrap();
-    let state = settled(&w, &plan.commit);
-    assert!(
-        matches!(
-            state,
-            State::Opened {
-                already: true,
-                contents: Contents::Reviewed,
-                ..
-            }
-        ),
-        "{state:?}"
-    );
-    assert_eq!(w.publisher.merges().len(), 1);
+    // GitHub was never told, so the branch goes, and nothing is opened, though it would do it now.
+    let (w, plan) = World::unasked("left-unasked");
+    let w = w.restarted();
+    w.takes_back(&plan);
+    assert_eq!(posts(&w), 0);
+    // Once more, as from a window that has not looked since.
+    let how = Settled::Already;
+    assert_eq!(w.finished(&plan), State::Settled { how });
 
     // Only the branch that was pushed is removed.
-    let w = World::new("finish-moved");
-    w.noted(&w.publisher);
-    fs::write(w.gh("refuses"), "").unwrap();
-    fs::write(w.gh("no-answer"), "").unwrap();
-    let (job, plan) = w.asked();
-    assert!(matches!(w.yes(job, &plan), State::Failed { .. }));
-    assert_eq!(w.publisher.unfinished().len(), 1);
-    fs::remove_file(w.gh("no-answer")).unwrap();
+    let (w, plan) = World::unasked("finish-moved");
     w.hub(&["branch", "-f", BRANCH, "main"]);
-    let State::Failed { message, fate, .. } = settled(&w, &plan.commit) else {
+    let State::Failed { message, fate, .. } = w.finished(&plan) else {
         panic!();
     };
     assert!(message.contains("omebody changed the branch"), "{message}");
     assert_eq!(fate, Fate::NotOpened);
     assert!(w.branches().contains(BRANCH));
     assert!(w.publisher.unfinished().is_empty());
+
+    // Another account is signed in by now: the pull request is still known as the first one's.
+    let w = World::new("finish-there");
+    w.noted(&w.publisher);
+    fs::write(w.gh("refuses"), "").unwrap();
+    assert!(matches!(w.confirmed(), State::Failed { .. }));
+    let plan = w.publisher.unfinished().remove(0);
+    let there = json!([{ "number": 7, "html_url": "https://github.com/Tam-ma/flows/pull/7", "head": { "sha": plan.commit } }]);
+    fs::write(w.gh("pulls"), there.to_string()).unwrap();
+    fs::write(w.gh("login"), "\"another\"").unwrap();
+    let state = w.finished(&plan);
+    assert!(matches!(state, State::Opened { .. }), "{state:?}");
+    assert_eq!(w.publisher.merges().len(), 1);
 }
 
 /// Waits until the stand-in for `gh` stands still, as `pause` asks of it.

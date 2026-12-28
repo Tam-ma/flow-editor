@@ -5,7 +5,7 @@ use super::block::Block;
 use super::check::sha256;
 use super::shell::{End, Said, Shell, SHORT};
 use super::tools::Need;
-use super::{Other, Plan, PublishAuth, Pull, FLOWS};
+use super::{Other, Plan, PublishAuth, Pull, Standing, FLOWS};
 use crate::flows::semver;
 use crate::github::copy::{app_helper_for, credential_config, gh_helper};
 use crate::published::is_revision;
@@ -141,13 +141,8 @@ impl<'a> Copy<'a> {
         self.shell.bytes(&self.dir, &args, &[], b"")
     }
 
-    /// The versions of a flow in a commit that are next to the one in `file`: the newest before it,
-    /// and the newest of all when that is after it.
-    pub fn around(
-        &self,
-        commit: &str,
-        file: &str,
-    ) -> Result<(Option<String>, Option<String>), End> {
+    /// The newest version of a flow in a commit that comes before the one in `file`.
+    pub fn before(&self, commit: &str, file: &str) -> Result<Option<String>, End> {
         let (dir, _) = file.rsplit_once('/').unwrap_or_default();
         let version = |path: &str| {
             let name = path.strip_prefix(dir)?.strip_prefix('/')?;
@@ -156,19 +151,8 @@ impl<'a> Copy<'a> {
         let dir = format!("{dir}/");
         let all = self.git("git", &["ls-tree", "--name-only", "-z", commit, "--", &dir])?;
         let all = all.split('\0').filter_map(|p| Some((version(p)?, p)));
-        let (mut before, mut after) = (None, None);
-        for one in all {
-            let to = if Some(one.0) < version(file) {
-                &mut before
-            } else if Some(one.0) > version(file) {
-                &mut after
-            } else {
-                continue;
-            };
-            *to = (*to).max(Some(one));
-        }
-        let path = |one: Option<(_, &str)>| one.map(|(_, p)| p.to_owned());
-        Ok((path(before), path(after)))
+        let before = all.filter(|(v, _)| Some(*v) < version(file)).max();
+        Ok(before.map(|(_, path)| path.to_owned()))
     }
 
     /// Makes a commit: its tree is that of `from` with these files on top, each as the number git
@@ -402,11 +386,10 @@ pub fn sign_in(shell: &Shell) -> Result<Account, End> {
     Ok(account)
 }
 
-/// An open pull request, where it goes, and the commit its branch is at.
-#[derive(Deserialize)]
-pub struct Opened {
-    #[serde(flatten)]
+/// A pull request of a branch, where it goes, and the commit its branch is at.
+pub struct Found {
     pub pull: Pull,
+    pub standing: Standing,
     pub head: String,
     /// The branch it goes into.
     pub base: String,
@@ -416,72 +399,83 @@ pub struct Opened {
     body: Option<String>,
 }
 
-impl Opened {
-    /// Whether it is what this app opens for a plan: the person's, from its branch, and with its
-    /// review in the text. Its branch may be at another commit by now.
-    pub fn is_of(&self, plan: &Plan) -> bool {
-        self.base == "main"
-            && self.is_by(&plan.account)
-            && self.from.as_deref() == Some(FLOWS)
-            && self.body.as_deref().is_some_and(|b| {
-                let block = Block::mark(b);
-                block.is_some() && block == Block::mark(&plan.body)
-            })
+impl Found {
+    /// None when GitHub does not say which it is, how it stands or where its branch is.
+    fn read(pull: &Value) -> Option<Found> {
+        let text = |v: &Value| v.as_str().map(str::to_owned);
+        Some(Found {
+            pull: Pull {
+                number: pull["number"].as_u64()?,
+                url: text(&pull["html_url"])?,
+            },
+            standing: match pull["state"].as_str()? {
+                "open" => Standing::Open,
+                "closed" if pull.get("merged_at")?.is_null() => Standing::Closed,
+                "closed" => Standing::Merged,
+                _ => return None,
+            },
+            head: text(&pull["head"]["sha"]).filter(|c| is_revision(c))?,
+            base: text(&pull["base"]["ref"])?,
+            author: text(&pull["user"]["login"]),
+            from: text(&pull["head"]["repo"]["full_name"]),
+            body: text(&pull["body"]),
+        })
     }
 
-    pub fn is_by(&self, account: &str) -> bool {
-        self.author.as_deref() == Some(account)
+    /// Whether it is what this app opens for a plan: the person's, from its branch, and with its
+    /// review in the text. Its branch may be at another commit by now. None when GitHub leaves out
+    /// anything of that: only a whole answer says that it is not ours.
+    pub fn is_of(&self, plan: &Plan) -> Option<bool> {
+        let (author, from, body) = (
+            self.author.as_ref()?,
+            self.from.as_ref()?,
+            self.body.as_ref()?,
+        );
+        let block = Block::mark(body);
+        // One that has ended may be of an earlier publish of the same files, with the same review.
+        let this = self.standing == Standing::Open
+            || self.head == plan.commit
+            || body.contains(&plan.commit);
+        Some(
+            self.base == "main"
+                && *author == plan.account
+                && from == FLOWS
+                && block.is_some()
+                && block == Block::mark(&plan.body)
+                && this,
+        )
     }
 }
 
-/// The open pull request of a branch, wherever it goes: somebody may have pointed it at another
-/// branch. Of several, the one into `main`.
-pub fn pull(shell: &Shell, branch: &str) -> Result<Option<Opened>, End> {
+/// The pull requests of a branch, the open ones or `all`, wherever they go: somebody may have
+/// pointed one at another branch. Those into `main` come first.
+pub fn pulls(shell: &Shell, branch: &str, state: &str) -> Result<Vec<Found>, End> {
     let owner = FLOWS.split('/').next().unwrap_or_default();
-    let at = format!("repos/{FLOWS}/pulls?state=open&head={owner}:{branch}");
-    if let PublishAuth::AppToken {
+    let at = format!("repos/{FLOWS}/pulls?state={state}&head={owner}:{branch}");
+    let answer = if let PublishAuth::AppToken {
         token, api_base, ..
     } = &shell.auth
     {
-        let arr = token_api(token.as_ref(), api_base, "GET", &at, None, SHORT)?;
-        let Some(all) = arr.as_array() else {
-            return Err("GitHub's answer could not be read".into());
-        };
-        let main = all.iter().find(|p| p["base"]["ref"] == "main");
-        let Some(first) = main.or(all.first()) else {
-            return Ok(None);
-        };
-        let text = |v: &Value| {
-            v.as_str()
-                .map(str::to_owned)
-                .ok_or_else(|| End::from("GitHub's answer could not be read"))
-        };
-        let pull = Pull {
-            number: first["number"]
-                .as_u64()
-                .ok_or_else(|| End::from("GitHub's answer could not be read"))?,
-            url: text(&first["html_url"])?,
-        };
-        return Ok(Some(Opened {
-            pull,
-            head: text(&first["head"]["sha"])?,
-            base: text(&first["base"]["ref"])?,
-            author: first["user"]["login"].as_str().map(str::to_owned),
-            from: first["head"]["repo"]["full_name"]
-                .as_str()
-                .map(str::to_owned),
-            body: first["body"].as_str().map(str::to_owned),
-        }));
-    }
-    let only = "map({number, html_url, head: .head.sha, base: .base.ref, author: .user.login, \
-                from: .head.repo.full_name, body})";
-    let said = shell.gh(&["api", &at, "--jq", only], SHORT)?;
-    let mut pulls: Vec<Opened> = serde_json::from_str(&said.out)
-        .ok()
-        .filter(|_| said.ok())
-        .ok_or_else(|| format!("GitHub does not answer: {}", said.why()))?;
-    pulls.sort_by_key(|p| p.base != "main");
-    Ok(pulls.into_iter().next())
+        token_api(token.as_ref(), api_base, "GET", &at, None, SHORT)?
+    } else {
+        // The same names as in the answer itself, and no more of it than is read. A key that is not
+        // there would come out as null, which `merged_at` may be: without it the state is not known.
+        let only = "map({number, html_url, merged_at, body, base: {ref: .base.ref}, \
+                    state: (if has(\"merged_at\") then .state else null end), \
+                    user: {login: .user.login}, \
+                    head: {sha: .head.sha, repo: {full_name: .head.repo.full_name}}})";
+        let said = shell.gh(&["api", &at, "--jq", only], SHORT)?;
+        serde_json::from_str(&said.out)
+            .ok()
+            .filter(|_| said.ok())
+            .ok_or_else(|| format!("GitHub does not answer: {}", said.why()))?
+    };
+    let all = answer.as_array().map(|all| all.iter().map(Found::read));
+    let mut all: Vec<Found> = all
+        .and_then(Iterator::collect::<Option<_>>)
+        .ok_or("GitHub's answer could not be read")?;
+    all.sort_by_key(|p| p.base != "main");
+    Ok(all)
 }
 
 /// Opens the pull request, or says why GitHub did not. With the commit that GitHub opened it at,
@@ -747,7 +741,10 @@ pub fn request(shell: &Shell, number: u64) -> Result<Request, End> {
 fn read(pull: &Value) -> Option<Request> {
     let text = |v: &Value| v.as_str().map(str::to_owned);
     let (state, head) = (text(&pull["state"])?, text(&pull["headRefOid"])?);
-    let merged = text(&pull["mergeCommit"]["oid"]).filter(|c| state == "MERGED" && is_revision(c));
+    // A key that is missing is not one that is null.
+    let merged = text(&pull.get("mergeCommit")?["oid"]);
+    let merged = merged.filter(|c| state == "MERGED" && is_revision(c));
+    let review = pull.get("reviewDecision")?;
     if !matches!(&*state, "OPEN" | "CLOSED" | "MERGED") || (state == "MERGED") != merged.is_some() {
         return None;
     }
@@ -760,13 +757,15 @@ fn read(pull: &Value) -> Option<Request> {
     }
     let last = &pull["commits"]["nodes"][0]["commit"];
     // The checks of another commit say nothing of this one, and one without any has no rollup.
-    let ours = last["oid"].as_str()? == head;
-    let rollup = &last["statusCheckRollup"];
-    let (checks, more_checks) = if ours && !rollup.is_null() {
+    if last["oid"].as_str()? != head {
+        return None;
+    }
+    let rollup = last.get("statusCheckRollup")?;
+    let (checks, more_checks) = if rollup.is_null() {
+        (vec![], false)
+    } else {
         let (nodes, more) = page(&rollup["contexts"])?;
         (nodes.iter().map(check).collect::<Option<_>>()?, more)
-    } else {
-        (vec![], false)
     };
     Some(Request {
         merged,
@@ -779,7 +778,11 @@ fn read(pull: &Value) -> Option<Request> {
         from: if elsewhere { String::new() } else { from },
         body: text(&pull["body"])?,
         status: text(&pull["mergeStateStatus"])?,
-        review: text(&pull["reviewDecision"]),
+        review: if review.is_null() {
+            None
+        } else {
+            Some(text(review)?)
+        },
         talks: open,
         more_talks,
         checks,
@@ -791,7 +794,83 @@ fn read(pull: &Value) -> Option<Request> {
 mod tests {
     use super::*;
     use crate::publish::tools::Finder;
+    use serde_json::json;
     use std::sync::Arc;
+
+    #[test]
+    fn app_token_says_not_known_when_github_leaves_something_out_of_a_pull_request() {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let commit = "a".repeat(40);
+        let block = Block::new(&Default::default(), &Default::default());
+        let body = format!("Of {commit}.\n\n{}", block.text());
+        let whole = json!({
+            "number": 7, "html_url": "https://github.com/Tam-ma/flows/pull/7", "state": "closed",
+            "merged_at": null, "body": body, "user": { "login": "device-user" },
+            "base": { "ref": "main" }, "head": { "sha": commit, "repo": { "full_name": FLOWS } },
+        });
+        let without = |path: &[&str]| {
+            let mut pull = whole.clone();
+            let (last, on) = path.split_last().unwrap();
+            let at = on.iter().fold(&mut pull, |at, key| &mut at[*key]);
+            at.as_object_mut().unwrap().remove(*last);
+            pull
+        };
+        // Whether it is this app's is not known, and the whole answer says that it is.
+        let whose = [
+            without(&["user", "login"]),
+            without(&["head", "repo", "full_name"]),
+            without(&["body"]),
+        ];
+        // Nothing is known of what the branch has.
+        let none = [
+            without(&["number"]),
+            without(&["head", "sha"]),
+            without(&["merged_at"]),
+            without(&["state"]),
+            without(&["base", "ref"]),
+        ];
+        let answers: Vec<Value> = [&whole]
+            .into_iter()
+            .chain(&whose)
+            .chain(&none)
+            .cloned()
+            .collect();
+        let server = std::thread::spawn(move || {
+            for pull in answers {
+                let (mut stream, _) = listener.accept().unwrap();
+                let asks = crate::stand_in::whole(&mut stream);
+                assert!(asks.starts_with("GET /repos/Tam-ma/flows/pulls?state=all"));
+                let body = json!([pull]).to_string();
+                let head = "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length:";
+                write!(stream, "{head} {}\r\n\r\n{body}", body.len()).unwrap();
+            }
+        });
+        let token = || Ok(crate::github::secret::Token::new("sample-device-token".into()).unwrap());
+        let finder = Finder::default();
+        let shell = Shell::open(&finder, &[], "none", SHORT, None, Default::default()).unwrap();
+        let shell = shell.with_auth(PublishAuth::AppToken {
+            login: "device-user".into(),
+            token: Arc::new(token),
+            api_base: format!("http://{addr}"),
+        });
+        let plan = Plan {
+            account: "device-user".into(),
+            commit,
+            body,
+            ..Plan::default()
+        };
+        let look = || pulls(&shell, "flow/lite-sample-1.0.0", "all");
+        assert_eq!(look().unwrap()[0].is_of(&plan), Some(true));
+        for _ in &whose {
+            assert_eq!(look().unwrap()[0].is_of(&plan), None);
+        }
+        for _ in &none {
+            assert!(look().is_err());
+        }
+        server.join().unwrap();
+    }
 
     #[test]
     fn app_token_auth_queries_github_api_without_gh() {
@@ -850,7 +929,9 @@ mod tests {
         .with_auth(auth);
         let acc = sign_in(&shell).unwrap();
         assert_eq!(acc.login, "device-user");
-        assert!(pull(&shell, "flow/lite-sample-1.0.0").unwrap().is_none());
+        assert!(pulls(&shell, "flow/lite-sample-1.0.0", "all")
+            .unwrap()
+            .is_empty());
         let opened = open(&shell, "Title", "Body", "flow/lite-sample-1.0.0").unwrap();
         assert_eq!(opened.0.number, 12);
         let other = others(&shell, &BTreeSet::from(["lite/a/1.0.0.json"])).unwrap();

@@ -1,12 +1,13 @@
-//! What a publish may leave in the flows repository: a branch without a pull request. It is noted
-//! on this computer from just before the push until the pull request is open and noted in its turn,
-//! or the branch is gone, so that the next look finds it, also after a crash.
+//! What a publish may leave in the flows repository: a branch, and nobody knows whether with a pull
+//! request. It is noted on this computer from just before the push until the pull request is noted in
+//! its turn, or the branch is gone, so that the next look finds it, also after a crash.
 //!
 //! A note is written whole or not at all, and read back with every part of it checked: one that is
 //! damaged, or from another version of the app, is named to the person and not acted on.
 
 use super::agent::is_known;
 use super::block::Block;
+use super::check::sha256;
 use super::review::FileHash;
 use super::shell::End;
 use super::{branch_of, strict, Failure, Fate, Plan, HOLDS};
@@ -190,8 +191,23 @@ pub fn fits(
 pub const BROKEN: &str =
     "what was noted of it on this computer is damaged, or from another version of the app";
 
+/// A note as it is, letter by letter; none when there is none.
+pub fn text(file: &Path) -> io::Result<Option<Vec<u8>>> {
+    match fs::read(file) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// The plan in a note, when the note says all of it.
+fn whole(text: &[u8], commit: &str) -> Option<Plan> {
+    read::<Plan>(text).filter(|p| is_whole(p, commit))
+}
+
 /// Whether a note says all that a publish is, as it was said yes to.
 fn is_whole(plan: &Plan, commit: &str) -> bool {
+    let at = plan.opened_at.as_deref();
     let review = &plan.review;
     let paths = review.files.iter().map(|f| &f.path);
     let Some(block) = Block::read(&plan.body) else {
@@ -203,6 +219,8 @@ fn is_whole(plan: &Plan, commit: &str) -> bool {
         && says(&review.model)
         && review.history.is_none();
     plan.broken.is_none()
+        && plan.mark.is_none()
+        && at.is_none_or(is_revision)
         && plan.commit == commit
         && is_revision(commit)
         && !plan.account.is_empty()
@@ -213,13 +231,87 @@ fn is_whole(plan: &Plan, commit: &str) -> bool {
         && block.ends(review)
 }
 
-/// The folder of the notes; none in a publish that keeps none.
+/// Why a note says nothing for now. That is not damage: the next look may read it.
+pub const UNREAD: &str = "what was noted of it on this computer cannot be read now";
+
+/// The commit of a note, by the name of its file.
+fn commit_of(path: &Path) -> Option<&str> {
+    let commit = path.file_name()?.to_str()?.strip_suffix(".json")?;
+    is_revision(commit).then_some(commit)
+}
+
+/// The commits that a folder has notes of.
+fn commits(dir: &Path) -> Vec<String> {
+    let files = fs::read_dir(dir).into_iter().flatten().flatten();
+    files
+        .filter_map(|e| commit_of(&e.path()).map(str::to_owned))
+        .collect()
+}
+
+/// Removes a file. One that is gone already is as good.
+pub fn remove(file: &Path) -> io::Result<()> {
+    match fs::remove_file(file) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// The app's folder, with the notes in one of their own; none in a publish that keeps none.
 #[derive(Debug, Clone, Default)]
 pub struct Notes(pub Option<PathBuf>);
 
 impl Notes {
+    /// Where the notes are.
+    fn dir(&self) -> Option<PathBuf> {
+        Some(self.0.as_ref()?.join("unfinished"))
+    }
+
+    /// Where earlier versions of the app keep theirs. Those can finish what they find there, and
+    /// then merge it by themselves, so no note is ever put in it.
+    fn old(&self) -> Option<PathBuf> {
+        Some(self.0.as_ref()?.join("publishes"))
+    }
+
+    pub fn tidy(&self) {
+        for dir in [self.dir(), self.old()].iter().flatten() {
+            tidy(dir);
+        }
+    }
+
     fn file(&self, commit: &str) -> Option<PathBuf> {
-        Some(self.0.as_ref()?.join(format!("{commit}.json")))
+        let file = self.dir()?.join(format!("{commit}.json"));
+        commit_of(&file).is_some().then_some(file)
+    }
+
+    /// Whether an earlier version of the app left any.
+    pub fn has_old(&self) -> bool {
+        self.old().is_some_and(|old| !commits(&old).is_empty())
+    }
+
+    /// Moves the notes of an earlier version of the app here, letter by letter, damaged ones too. The
+    /// caller holds what such a version holds while it is open. Each is written here before it is
+    /// removed there, so when this breaks off, the next one ends it.
+    pub fn take_over(&self) -> io::Result<()> {
+        let (Some(dir), Some(old)) = (self.dir(), self.old()) else {
+            return Ok(());
+        };
+        let Some(_one) = try_lock(&dir, "sending.lock")? else {
+            return Ok(());
+        };
+        for commit in commits(&old) {
+            let name = format!("{commit}.json");
+            let (from, to) = (old.join(&name), dir.join(&name));
+            let (Ok(Some(was)), Ok(now)) = (text(&from), text(&to)) else {
+                continue;
+            };
+            // One that is here already is the newer one.
+            let whole = |text: &[u8]| whole(text, &commit).is_some();
+            if !now.is_some_and(|now| whole(&now) || !whole(&was)) {
+                write(&to, &was)?;
+            }
+            remove(&from)?;
+        }
+        Ok(())
     }
 
     /// Notes what is about to be sent. It may hold text of the flows, so only this user can read it.
@@ -227,19 +319,22 @@ impl Notes {
         let Some(file) = self.file(&plan.commit) else {
             return Ok(());
         };
-        let text = noted(plan)?;
-        if !read::<Plan>(&text).is_some_and(|p| is_whole(&p, &plan.commit)) {
+        let text = noted(&Plan {
+            mark: None,
+            ..plan.clone()
+        })?;
+        if whole(&text, &plan.commit).is_none() {
             return Err(io::Error::other("it could not be read again"));
         }
         write(&file, &text)
     }
 
     fn word(&self, name: &str) -> Option<String> {
-        fs::read_to_string(self.0.as_ref()?.join(name)).ok()
+        fs::read_to_string(self.old()?.join(name)).ok()
     }
 
     fn keep_word(&self, name: &str, word: &str) {
-        if let Some(dir) = &self.0 {
+        if let Some(dir) = &self.old() {
             // Nothing that is sent hangs on it.
             let _ = write(&dir.join(name), word.as_bytes());
         }
@@ -266,10 +361,10 @@ impl Notes {
     /// Held by the one publish that writes to GitHub, or clears up there, in all editors: until that
     /// has ended. The notes are read again once it is held.
     pub fn sending(&self) -> Result<Option<Lock>, End> {
-        let Some(dir) = &self.0 else {
+        let Some(dir) = self.dir() else {
             return Ok(None);
         };
-        match try_lock(dir, "sending.lock") {
+        match try_lock(&dir, "sending.lock") {
             Ok(Some(lock)) => Ok(Some(lock)),
             Ok(None) => Err(Failure {
                 message: "another editor window is publishing now: nothing was sent from here"
@@ -284,35 +379,34 @@ impl Notes {
         }
     }
 
-    pub fn drop(&self, commit: &str) {
-        if let Some(file) = self.file(commit) {
-            let _ = fs::remove_file(file);
-        }
+    /// Removes a note, which may be gone already.
+    pub fn drop(&self, commit: &str) -> io::Result<()> {
+        self.file(commit).map_or(Ok(()), |file| remove(&file))
     }
 
-    /// All of them. One that is not whole says so, and has only the commit in its name.
-    pub fn all(&self) -> Vec<Plan> {
-        let files = self.0.iter().filter_map(|dir| fs::read_dir(dir).ok());
-        let of = |e: fs::DirEntry| -> Option<Plan> {
-            let path = e.path();
-            let commit = path
-                .file_name()?
-                .to_str()?
-                .strip_suffix(".json")?
-                .to_owned();
-            let text = match fs::read(&path) {
-                // It was finished meanwhile.
-                Err(e) if e.kind() == io::ErrorKind::NotFound => return None,
-                text => text.unwrap_or_default(),
-            };
-            let plan = read::<Plan>(&text).filter(|p| is_whole(p, &commit));
-            Some(plan.unwrap_or_else(|| Plan {
-                commit,
-                broken: Some(BROKEN.into()),
-                ..Plan::default()
-            }))
+    /// The note of a commit, when there is one. One that is not whole says so, and has only the
+    /// commit in its name.
+    pub fn get(&self, commit: &str) -> Option<Plan> {
+        let says = |why: &str, mark| Plan {
+            commit: commit.into(),
+            broken: Some(why.into()),
+            mark,
+            ..Plan::default()
         };
-        let mut all: Vec<Plan> = files.flatten().flatten().filter_map(of).collect();
+        let Ok(text) = text(&self.file(commit)?) else {
+            return Some(says(UNREAD, None));
+        };
+        let text = text?;
+        let mark = Some(sha256(&text));
+        Some(match whole(&text, commit) {
+            Some(plan) => Plan { mark, ..plan },
+            None => says(BROKEN, mark),
+        })
+    }
+
+    pub fn all(&self) -> Vec<Plan> {
+        let commits = self.dir().map_or(vec![], |dir| commits(&dir));
+        let mut all: Vec<Plan> = commits.iter().filter_map(|c| self.get(c)).collect();
         all.sort_by(|a, b| (&a.branch, &a.commit).cmp(&(&b.branch, &b.commit)));
         all
     }

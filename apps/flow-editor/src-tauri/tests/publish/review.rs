@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use std::fs;
 use std::time::Duration;
 use tamma_flow_editor_lib::publish::review::{Answers, Kept, Severity};
-use tamma_flow_editor_lib::publish::{tools::Need, Plan, Settled, State, Step};
+use tamma_flow_editor_lib::publish::{tools::Need, Plan, State, Step};
 
 fn answers(w: &World, findings: Value) {
     let answer = json!({ "files": [FILE], "findings": findings });
@@ -748,16 +748,43 @@ fn shows_what_an_agent_complained_of_only_on_this_computer() {
     let shown = serde_json::to_value(&plan).unwrap()["review"]["details"].to_string();
     assert!(shown.contains("made-up complaint of the agent"), "{shown}");
     assert!(!plan.body.contains("complaint"));
-    // And it is in no note on this computer.
-    w.publisher.cancel(job).unwrap();
-    w.until(job, |s| matches!(s, State::Cancelled));
-    for note in fs::read_dir(w.dir.join("data/merges"))
-        .into_iter()
-        .flatten()
-    {
-        let text = fs::read_to_string(note.unwrap().path()).unwrap_or_default();
-        assert!(!text.contains("complaint"), "{text}");
-    }
+    // The agent answers the next time, and the publish is sent: the complaint is not in what GitHub
+    // gets, nor in what is noted while GitHub does not say what became of it.
+    answers(
+        &w,
+        json!([finding(json!("/title"), "must_fix", "It says nothing.")]),
+    );
+    w.publisher.review(job, plan.ask, "claude").unwrap();
+    let State::Confirm { plan } = w.until(
+        job,
+        |s| matches!(s, State::Confirm { plan: p } if p.ask > plan.ask),
+    ) else {
+        panic!()
+    };
+    fs::write(w.gh("loses-answer"), "null").unwrap();
+    w.publisher.confirm(job, plan.ask, kept("Meant.")).unwrap();
+    w.until(job, |s| matches!(s, State::Failed { .. }));
+    let body = w.opened()["body"].as_str().unwrap().to_owned();
+    assert!(body.contains("It says nothing.") && !body.contains("complaint"));
+    // Then it appears, and is followed.
+    let there = json!([{ "number": 7, "html_url": "https://github.com/Tam-ma/flows/pull/7",
+        "head": { "sha": plan.commit } }]);
+    let silent = |folder: &str, file: &str| {
+        let dir = w.dir.join("data").join(folder);
+        let all: Vec<_> = fs::read_dir(&dir).unwrap().map(|e| e.unwrap()).collect();
+        assert!(all.iter().any(|e| e.file_name() == file), "{folder}/{file}");
+        for note in all {
+            let text = fs::read_to_string(note.path()).unwrap();
+            assert!(!text.contains("complaint"), "{folder}: {text}");
+        }
+    };
+    silent("unfinished", &format!("{}.json", plan.commit));
+    silent("merges", "findings.json");
+    fs::write(w.gh("pulls"), there.to_string()).unwrap();
+    assert!(matches!(w.finished(&plan), State::Opened { .. }));
+    silent("pulls", "7.json");
+    // The account and the agent that were used last.
+    silent("publishes", "account");
 }
 
 #[test]
@@ -778,7 +805,7 @@ fn finds_a_publish_again_with_all_that_was_said_of_its_review() {
         .confirm(job, plan.ask, kept("It is meant so."))
         .unwrap();
     w.until(job, |s| matches!(s, State::Failed { .. }));
-    let file = w.dir.join(format!("data/publishes/{}.json", plan.commit));
+    let file = w.left(&plan.commit);
     let text = fs::read_to_string(&file).unwrap();
     let [left] = &w.publisher.unfinished()[..] else {
         panic!()
@@ -841,9 +868,8 @@ fn finds_a_publish_again_with_all_that_was_said_of_its_review() {
     }
     // Its note can be put away, also while GitHub does not answer; what is there stays.
     fs::write(w.gh("signed-out"), "").unwrap();
-    let job = w.publisher.finish(w.setup(), &plan.commit).unwrap();
-    let how = Settled::Forgotten;
-    assert_eq!(w.rest(job), State::Settled { how });
+    let mark = w.publisher.unfinished()[0].mark.clone().unwrap();
+    w.publisher.forget(&plan.commit, &mark).unwrap();
     assert!(w.publisher.unfinished().is_empty() && w.branches().contains(BRANCH));
 }
 

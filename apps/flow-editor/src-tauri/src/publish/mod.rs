@@ -251,6 +251,18 @@ pub struct Plan {
     pub pushed: bool,
     /// Why nothing more is known of it than its commit: its note cannot be used.
     pub broken: Option<String>,
+    /// Whether GitHub may have been told to open the pull request: noted before it is. None in a note
+    /// of an earlier version of the app, which did not say, so it may have been.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attempted: Option<bool>,
+    /// The commit that GitHub said it opened the pull request at, when that is all that could be
+    /// noted of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opened_at: Option<String>,
+    /// The note as it was read, by its hash: only that one is forgotten. Never in the note itself, and
+    /// none when it could not be read now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mark: Option<String>,
     /// Whether this publish started from the app's own GitHub copy (not developer folders).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub own_copy: bool,
@@ -306,15 +318,24 @@ pub enum Fate {
     Busy,
 }
 
-/// What an open pull request has, next to what was reviewed.
+/// What a pull request has at some moment, next to what was reviewed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Contents {
     Reviewed,
-    /// Its branch is at another commit.
+    /// Another commit.
     Other,
-    /// GitHub did not say what commit it opened.
+    /// GitHub did not say which commit, or was not asked at that moment.
     Unknown,
+}
+
+/// How GitHub has a pull request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Standing {
+    Open,
+    Merged,
+    Closed,
 }
 
 /// How something that an earlier publish left was cleared up, with no pull request to follow.
@@ -323,8 +344,6 @@ pub enum Contents {
 pub enum Settled {
     /// Its branch is not on GitHub any more.
     TakenBack,
-    /// Only the damaged note is gone.
-    Forgotten,
     /// It was done before, here or in another editor.
     Already,
 }
@@ -354,13 +373,20 @@ pub enum State {
     Confirm {
         plan: Box<Plan>,
     },
+    /// Its pull request was opened, now or by what GitHub has of it.
     Opened {
         pull: Pull,
-        /// It was there before.
-        already: bool,
-        contents: Contents,
+        standing: Standing,
+        /// What it was opened with, by what GitHub answered to that.
+        opened: Contents,
+        /// What it has now.
+        now: Contents,
         /// Why it could not be noted on this computer, and so is not followed.
         unnoted: Option<String>,
+    },
+    /// Nothing was sent: there is an open pull request with the same files already.
+    Exists {
+        pull: Pull,
     },
     /// Something that was left is cleared up.
     Settled {
@@ -483,8 +509,9 @@ impl Publisher {
     /// and removed when the editor starts again, and of what may be left on GitHub.
     pub fn watch(&self, dir: PathBuf) {
         *self.marks.lock().unwrap() = Some(dir.join("runs"));
-        left::tidy(&dir.join("publishes"));
-        *self.notes.lock().unwrap() = Notes(Some(dir.join("publishes")));
+        let notes = Notes(Some(dir.clone()));
+        notes.tidy();
+        *self.notes.lock().unwrap() = notes;
         self.merges.keep_in(&dir);
         self.past.lock().unwrap().keep_in(dir.join("merges"));
     }
@@ -517,9 +544,37 @@ impl Publisher {
         self.merges.resume(pull)
     }
 
-    /// Forgets one that is merged or stopped, or whose note is damaged: GitHub has it still.
+    /// Forgets one that is merged or stopped, or whose note is damaged: GitHub has it still. When the
+    /// note of its publish is there too, that one goes first, or it would come back as unfinished.
     pub fn forget_merge(&self, pull: u64) -> Result<(), HostError> {
+        let notes = self.places().1;
+        let merges = self.merges.all();
+        let commit = merges.iter().find(|m| m.pull == pull).map(|m| &m.commit);
+        let _one = match commit.filter(|c| notes.get(c).is_some()) {
+            Some(commit) => {
+                let one = notes.sending().map_err(progress::failed)?;
+                self.merges.may_forget(pull)?;
+                notes.drop(commit).map_err(io)?;
+                one
+            }
+            None => None,
+        };
         self.merges.forget(pull)
+    }
+
+    /// Forgets the note of a publish that was left, on this computer only: there is nothing here to
+    /// reach GitHub with. Only the note that was shown, by its mark.
+    pub fn forget(&self, commit: &str, mark: &str) -> Result<(), HostError> {
+        let notes = self.places().1;
+        let _one = notes.sending().map_err(progress::failed)?;
+        match notes.get(commit) {
+            None => Ok(()),
+            Some(Plan { mark: None, .. }) => Err(HostError::new(ErrorKind::Io, left::UNREAD)),
+            Some(plan) if plan.mark.as_deref() != Some(mark) => {
+                Err(invalid("this has changed since it was shown: look again"))
+            }
+            Some(_) => notes.drop(commit).map_err(io),
+        }
     }
 
     /// Starts to publish. Its number is what the rest is asked with.
@@ -555,7 +610,7 @@ impl Publisher {
     }
 
     /// Clears up what an earlier publish left, by what GitHub has now: its pull request is followed
-    /// when there is one, and else its branch is taken back.
+    /// when there is one. Its branch is taken back only when GitHub was never told to open one.
     pub fn finish(&self, setup: Setup, commit: &str) -> Result<u32, HostError> {
         let (marks, notes) = self.places();
         let commit = commit.to_owned();
@@ -679,16 +734,15 @@ impl Publisher {
             .end(until.saturating_duration_since(Instant::now()));
     }
 
-    /// Whether a publish is under way, or a pull request it opened is being looked at (merged,
-    /// among others): the editor is not restarted over either.
+    /// Whether a publish is under way, or a pull request it opened is being looked at: the editor is
+    /// not restarted over either.
     pub fn is_busy(&self) -> bool {
         let job = self.job.lock().unwrap();
         job.as_ref().is_some_and(|j| !j.is_over()) || self.merges.is_busy()
     }
 
-    /// Holds off publishes and merges for a restart into a new version: refused while one is
-    /// under way, a look at a pull request on its own thread among them; from then on
-    /// none starts, until [`Publisher::let_go`].
+    /// Holds off publishes, and looks at pull requests, for a restart into a new version: refused
+    /// while one is under way; from then on none starts, until [`Publisher::let_go`].
     pub fn hold(&self) -> Result<(), &'static str> {
         let job = self.job.lock().unwrap();
         if job.as_ref().is_some_and(|j| !j.is_over()) {
@@ -699,7 +753,7 @@ impl Publisher {
         Ok(())
     }
 
-    /// Publishes and merges may start again: the restart did not happen.
+    /// Publishes and looks may start again: the restart did not happen.
     pub fn let_go(&self) {
         let _job = self.job.lock().unwrap();
         self.held.store(false, std::sync::atomic::Ordering::SeqCst);

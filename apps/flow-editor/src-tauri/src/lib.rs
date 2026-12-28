@@ -642,7 +642,7 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             github::GitHub::default()
         }))
         .manage(runner::Runner::default())
-        // What a restart into a new version asks, too: whether a publish or its merge is under way.
+        // What a restart into a new version asks, too: whether a publish, or a look at its pull request, is under way.
         .manage(publish::Publisher::default())
         // A page that loads, again or anew, follows no run, and holds nothing for a restart.
         .on_page_load(|webview, load| {
@@ -714,6 +714,7 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             publish::commands::publish_start,
             publish::commands::publish_unfinished,
             publish::commands::publish_finish,
+            publish::commands::publish_forget,
             publish::commands::publish_read,
             publish::commands::publish_confirm,
             publish::commands::publish_review,
@@ -983,6 +984,12 @@ mod ipc_tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         };
         assert_eq!(state, json!({ "state": "settled", "how": "already" }));
+        let gone = invoke(
+            &w,
+            "publish_forget",
+            json!({ "commit": "a".repeat(40), "mark": "x" }),
+        );
+        assert_eq!(gone, Ok(Value::Null));
         let e = invoke(&w, "publish_open", json!({ "what": "pull", "number": "x" })).unwrap_err();
         assert!(e.to_string().contains("number"), "{e}");
         let _ = std::fs::remove_dir_all(&dir);

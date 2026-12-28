@@ -165,7 +165,10 @@ Brain flows are on hold for now. See
 
 **Publish** asks one model for a review, and sends nothing without one. It opens the pull request and
 does not merge it: people do that, once all three reviews and the checks have passed.
-The app opens pull requests and never merges or closes one.
+The review is of one commit, which the pull request names; when the branch has another one, the app
+says so. The app never merges a pull request, and removes a branch of its own only when it never asked
+for a pull request for it. Should somebody open one from that branch by hand at that very moment,
+GitHub closes it with the branch.
 [AGENTS.md](AGENTS.md) holds the rule.
 
 Definitions are checked against the schemas and the action catalog of the product checkout, read by

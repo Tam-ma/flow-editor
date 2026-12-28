@@ -338,13 +338,44 @@ describe("publishing a draft", () => {
     click("publish-open");
     const left = await screen.findByTestId("unfinished");
     expect(plain(left)).toContain("The record of a publish on this computer is damaged");
-    expect(within(left).queryByText("Follow it or take it back")).toBe(null);
+    expect(within(left).queryByText("Look for it on GitHub")).toBe(null);
     fireEvent.click(within(left).getByRole("button", { name: "See the branches on GitHub" }));
     expect(next.publisher.calls).toContain("open branches 0");
+    // It may have changed since it was shown, or not be removed: that is said, with why.
+    next.publisher.keeps = "this has changed since it was shown: look again";
     fireEvent.click(within(left).getByRole("button", { name: "Forget this record" }));
-    await until("settled");
-    expect(next.publisher.calls).toContain("finish");
-    expect(screen.getByTestId("settled").textContent).toContain("GitHub was left as it is");
+    const kept = await screen.findByTestId("not-forgotten");
+    expect(plain(kept)).toBe("It was not forgotten.");
+    expect(kept.textContent).toContain("look again");
+    next.publisher.keeps = null;
+    fireEvent.click(within(left).getByRole("button", { name: "Forget this record" }));
+    await waitFor(() => expect(screen.queryByTestId("unfinished")).toBe(null));
+    const { commit } = host.publisher.left[0]!;
+    expect(next.publisher.calls).toContain(`forget ${commit} a-made-up-mark`);
+    expect(next.publisher.calls).not.toContain("finish");
+  });
+
+  it("offers to forget nothing that only cannot be read now", async () => {
+    const host = withDraft();
+    host.publisher.leaves = true;
+    await checked(host);
+    click("publish-yes");
+    await screen.findByTestId("unfinished");
+    cleanup();
+    const next = withDraft();
+    const why = "what was noted of it on this computer cannot be read now";
+    const { left } = host.publisher;
+    next.publisher.left = left.map((p) => ({ ...p, broken: why, mark: null }));
+    await start(next);
+    await waitFor(() => expect(label()).toBe("Not finished…"));
+    click("publish-open");
+    const said = await screen.findByTestId("unfinished");
+    expect(plain(said)).toContain("cannot be read now");
+    expect(plain(said)).not.toContain("damaged");
+    expect(within(said).queryByRole("button", { name: /Forget/ })).toBe(null);
+    next.publisher.left = left;
+    fireEvent.click(within(said).getByRole("button", { name: "Look again" }));
+    await screen.findByRole("button", { name: "Look for it on GitHub" });
   });
 
   it("shows why it failed: what is missing, and each problem under its file", async () => {
@@ -471,9 +502,13 @@ describe("publishing a draft", () => {
     expect(within(dialog).getByRole("alert").textContent).toContain(fate);
     expect(said).not.toContain("No pull request was opened");
     const buttons = within(dialog).getAllByRole("button");
-    expect(buttons.map((b) => b.textContent)).toEqual(["Close", "Follow it or take it back"]);
+    expect(buttons.map((b) => b.textContent)).toEqual([
+      "Close",
+      "Forget it here",
+      "Look for it on GitHub",
+    ]);
     expect(dialog.querySelectorAll("button.primary")).toHaveLength(1);
-    expect(button("Follow it or take it back").classList.contains("primary")).toBe(true);
+    expect(button("Look for it on GitHub").classList.contains("primary")).toBe(true);
     expect(within(dialog).getByTestId("unfinished-why").textContent).toContain("is still there");
     expect(label()).toBe("Not finished…");
     cleanup();
@@ -483,29 +518,50 @@ describe("publishing a draft", () => {
     await start(next);
     await waitFor(() => expect(label()).toBe("Not finished…"));
     click("publish-open");
-    expect(plain(await screen.findByTestId("unfinished"))).toContain(
-      "if its pull request is open, the app follows it. If not, it takes the branch back",
+    expect(plain(await screen.findByTestId("unfinished"))).toContain("may be there or still come");
+    // GitHub names none now: it is still not known, and the branch and the record stay.
+    fireEvent.click(button("Look for it on GitHub"));
+    await until("failed");
+    expect((await screen.findByTestId("unfinished-fate")).textContent).toContain(
+      `The app looked again. ${fate}`,
     );
-    // GitHub has its pull request: nothing is asked, and nothing is opened anew.
+    expect(next.publisher.left).toHaveLength(1);
+    // GitHub has its pull request: nothing is asked, and nothing is opened anew. What it was opened
+    // with nobody can say, whatever it has now.
     const pull = { number: 7, url: "u" };
-    next.publisher.finishes = [{ state: "opened", pull, already: true, contents: "reviewed" }];
-    fireEvent.click(button("Follow it or take it back"));
+    const now = { state: "opened", standing: "open", opened: "unknown", now: "reviewed" } as const;
+    next.publisher.finishes = [{ ...now, pull }];
+    fireEvent.click(button("Look for it on GitHub"));
     await until("opened");
-    expect(next.publisher.calls).toContain("finish");
     expect(next.publisher.calls.some((c) => c.startsWith("confirm"))).toBe(false);
-    expect(screen.getByTestId("opened").textContent).toContain(
-      "has a pull request on GitHub already",
-    );
+    const opened = screen.getByTestId("opened").textContent;
+    expect(opened).toContain("not known with which contents its pull request was opened");
+    expect(opened).toContain("It now has what was reviewed.");
   });
 
-  it("takes back the branch that was left, and can publish again", async () => {
+  it("forgets what a failure left on this computer only, when the person says so", async () => {
     const host = withDraft();
     host.publisher.leaves = true;
     await checked(host);
     click("publish-yes");
-    await until("failed");
     await screen.findByTestId("unfinished");
-    fireEvent.click(button("Follow it or take it back"));
+    fireEvent.click(button("Forget it here"));
+    await waitFor(() => expect(screen.queryByTestId("unfinished")).toBe(null));
+    expect(host.publisher.calls.some((c) => c.startsWith("forget "))).toBe(true);
+    expect(host.publisher.calls).not.toContain("finish");
+  });
+
+  it("takes back a branch whose pull request was never asked for, and can publish again", async () => {
+    const host = withDraft();
+    host.publisher.leaves = true;
+    host.publisher.unasked = true;
+    await checked(host);
+    click("publish-yes");
+    await until("failed");
+    const left = await screen.findByTestId("unfinished");
+    expect(left.textContent).toContain("was never asked for");
+    expect(within(left).queryByRole("button", { name: "Forget it here" })).toBe(null);
+    fireEvent.click(button("Take it back"));
     await until("settled");
     await waitFor(() => expect(screen.queryByTestId("unfinished")).toBe(null));
     expect(screen.getByTestId("settled").textContent).toContain(
@@ -1259,11 +1315,17 @@ describe("what came of the pull request", () => {
     return host;
   }
   const pull = { number: 7, url: "u" };
-  const opened = { state: "opened", pull, already: false } as const;
+  const opened = {
+    state: "opened",
+    pull,
+    standing: "open",
+    opened: "reviewed",
+    now: "reviewed",
+  } as const;
   const alerts = () => screen.queryAllByRole("alert").map((a) => plain(a));
 
   it("says that it was opened, with what was reviewed", async () => {
-    await ends({ ...opened, contents: "reviewed" });
+    await ends(opened);
     const said = screen.getByTestId("opened");
     expect(said.textContent).toContain("was opened, with what was reviewed");
     expect(alerts()).toEqual([]);
@@ -1271,29 +1333,142 @@ describe("what came of the pull request", () => {
 
   it("says no more that it was opened once it is merged", async () => {
     const merged: MergeStage = { stage: "merged", merged: "c".repeat(40) };
-    await ends({ ...opened, contents: "other" }, [merged]);
+    await ends({ ...opened, opened: "other" }, [merged]);
     await screen.findByText("Merged as");
     expect(screen.queryByTestId("opened")).toBe(null);
   });
 
-  it("warns when it has other contents, or when nobody knows, and never calls that a failure", async () => {
-    for (const [contents, says] of [
-      ["other", "was opened with other contents than were reviewed"],
-      ["unknown", "was opened, and it is not known with which contents"],
+  it("warns when it has other contents, or when nobody knows, at once and from its record later", async () => {
+    for (const [is, now, says, has] of [
+      ["other", "other", "was opened with other contents than were reviewed", "other contents"],
+      ["other", "reviewed", "was opened with other contents", "It now has what was reviewed."],
+      ["unknown", "reviewed", "not known with which contents", "It now has what was reviewed."],
+      ["unknown", "unknown", "not known with which contents", "What it has now is not known."],
+      ["reviewed", "other", "was changed after it was opened", "the review doesn't cover them"],
     ] as const) {
-      const host = await ends({ ...opened, contents });
-      const [said] = alerts();
-      expect(said).toContain(says);
-      expect(said).toContain("before anybody merges it");
+      const host = await ends({ ...opened, opened: is, now });
+      const warned = async () => {
+        const said = plain(await screen.findByTestId("opened"));
+        expect(alerts()[0]).toBe(said);
+        expect(said).toContain(says);
+        expect(said).toContain(has);
+        expect(said).toContain("before anybody merges it");
+        expect(said).not.toContain("with what was reviewed");
+      };
+      await warned();
       expect(plain(screen.getByTestId("publish"))).not.toContain("could not be sent");
       fireEvent.click(button("See pull request #7"));
       expect(host.publisher.calls).toContain("open pull 7");
+      // The app starts again, and has only the record.
+      cleanup();
+      await start(host);
+      await waitFor(() => expect(label()).toBe("Publishing…"));
+      click("publish-open");
+      const other = screen.queryByRole("button", { name: "See where it is" });
+      if (other) {
+        expect(screen.getByTestId("on-its-way").textContent).toContain("may have other contents");
+        fireEvent.click(other);
+      }
+      await warned();
       cleanup();
     }
   });
 
+  it("keeps what was found when it was not opened with what was reviewed", async () => {
+    for (const is of ["other", "unknown", "reviewed"] as const) {
+      const host = withDraft();
+      const at = { file: "local/sample.one/1.0.1.json", pointer: "/title", earlier: false };
+      const found = {
+        ...at,
+        severity: "note" as const,
+        message: "It is short.",
+        change: "Say more.",
+      };
+      host.publisher.found = { ...cleanReview(), findings: [found] };
+      host.publisher.after = [{ ...opened, opened: is }];
+      await checked(host);
+      click("publish-yes");
+      await until("opened");
+      fireEvent.click(button("Close"));
+      if (is === "reviewed") expect(screen.queryByText(/It is short/)).toBe(null);
+      else expect((await screen.findAllByText(/It is short/)).length).toBeGreaterThan(0);
+      cleanup();
+    }
+  });
+
+  it("says when it is merged or closed already", async () => {
+    const lost = { ...opened, opened: "unknown", unnoted: "the disk is full" } as const;
+    await ends({ ...lost, standing: "merged" });
+    expect(screen.getByTestId("opened").textContent).toContain("It is merged on GitHub already.");
+    cleanup();
+    await ends({ ...lost, standing: "closed" });
+    const said = screen.getByTestId("opened").textContent;
+    expect(said).toContain("It was closed on GitHub without a merge. Its branch is left as it is.");
+  });
+
+  it("says that there is one already, and nothing of a review", async () => {
+    const host = await ends({ state: "exists", pull });
+    const said = screen.getByTestId("exists").textContent;
+    expect(said).toContain("There is one already.");
+    expect(said).toContain("nothing was sent");
+    expect(said).not.toMatch(/review/i);
+    expect(screen.queryByTestId("opened")).toBe(null);
+    fireEvent.click(button("See pull request #7"));
+    expect(host.publisher.calls).toContain("open pull 7");
+    fireEvent.click(button("Back"));
+    await until("draft");
+  });
+
+  it("says when the record of what was published could not be removed, and closes the next time", async () => {
+    const host = await ends(opened, [{ stage: "merged", merged: "c".repeat(40) }]);
+    await screen.findByText("Merged as");
+    host.publisher.keeps = "the folder is read-only";
+    fireEvent.keyDown(screen.getByTestId("publish"), { key: "Escape" });
+    const said = await screen.findByTestId("kept");
+    expect(plain(said)).toContain("could not be removed from this computer");
+    expect(said.textContent).toContain("The folder is read-only.");
+    fireEvent.keyDown(screen.getByTestId("publish"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("publish")).toBe(null));
+  });
+
+  it("says nothing of the contents of one whose record is damaged", async () => {
+    const host = await ends(opened, [{ stage: "stopped", why: "damaged", again: false }]);
+    Object.assign(host.publisher, { merge: { pull: 7, url: "u", commit: "", files: [] } });
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await screen.findByText(/is damaged/);
+    expect(screen.queryByTestId("opened")).toBe(null);
+  });
+
+  it("does not publish again over a record that could not be removed", async () => {
+    const host = await ends(opened, [{ stage: "stopped", why: "it conflicts", again: false }]);
+    await screen.findByTestId("stopped");
+    host.publisher.keeps = "the folder is read-only";
+    fireEvent.click(button("Publish it again"));
+    expect((await screen.findByTestId("merge-refused")).textContent).toContain("read-only");
+    expect(state()).toBe("opened");
+    host.publisher.keeps = null;
+    fireEvent.click(button("Publish it again"));
+    await until("draft");
+  });
+
+  it("goes on with the same publish when how far it is cannot be read", async () => {
+    const host = withDraft();
+    await checked(host);
+    const read = host.publisher.read.bind(host.publisher);
+    host.publisher.read = () => Promise.reject(new Error("no answer"));
+    click("publish-yes");
+    const said = await screen.findByTestId("unread");
+    expect(plain(said)).toContain("looks again by itself");
+    expect(said.textContent).toContain("No answer.");
+    expect(state()).toBe("working");
+    expect(screen.getByTestId("publish").textContent).not.toContain("No pull request was opened");
+    host.publisher.read = read;
+    await until("opened");
+    expect(screen.queryByTestId("unread")).toBe(null);
+  });
+
   it("says when it is open and could not be noted here", async () => {
-    await ends({ ...opened, contents: "reviewed", unnoted: "the disk is full" });
+    await ends({ ...opened, unnoted: "the disk is full" });
     const said = screen.getByTestId("unnoted");
     expect(plain(said)).toContain("the app doesn't follow it");
     expect(plain(said)).not.toContain("disk");
@@ -1345,7 +1520,7 @@ describe("what came of the pull request", () => {
   });
 
   it("does not call it open before the first look, nor live or not while it is stopped", async () => {
-    const host = await ends({ ...opened, contents: "reviewed" }, [UNSEEN]);
+    const host = await ends(opened, [UNSEEN]);
     host.publisher.stages = [UNSEEN];
     const unseen = await screen.findByTestId("merge-unseen");
     expect(unseen.textContent).toContain("was not looked at yet");
@@ -1386,7 +1561,7 @@ describe("what came of the pull request", () => {
   });
 
   it("says when the browser could not be opened, with the address under Details", async () => {
-    const host = await ends({ ...opened, contents: "reviewed" });
+    const host = await ends(opened);
     host.publisher.noBrowser = "open the address yourself, https://example.invalid/pull/7";
     fireEvent.click(button("See pull request #7"));
     const said = await screen.findByTestId("browser-failed");

@@ -611,8 +611,9 @@ GitHub says of it.
    must be allowed to push there.
 3. **Fetch `main`** into a repository of its own, in a temporary folder, and put the chosen files
    on it. The person's flows checkout is only read: its branch, index, stash, files and fetched
-   state stay as they are. A version that `main` has already is refused. When its pull request is
-   open with the same files and the same commit on its branch, that one is shown instead.
+   state stay as they are. A version that `main` has already is refused. When an open pull request
+   has these very files already, nothing is sent: the window says that there is one, with a link. It
+   does not look at who opened it or whether it was reviewed, and says nothing of that.
 4. **Run the flows repository's own check**, as it is on `main`. The products it needs are cloned by
    the host, straight from GitHub, at two commits: the released one and `main`. A product checkout
    of the person's is not used. Only a full check without a problem goes on, and only when it was
@@ -629,25 +630,29 @@ GitHub says of it.
    needs a new review.
 7. **Push** one new branch and **open** the pull request. The push can only make the branch: one
    that is there already is never moved. The account is read again right before. The commit has the
-   address that GitHub gives the account, never a private one. When no pull request comes of it, the
-   branch is removed, if it is still at the commit that was pushed and has no open pull request,
-   wherever that goes; when GitHub cannot say, it stays. Right before the pull request is opened the
-   branch is read once more: one that somebody changed meanwhile is left as it is, and nothing is
-   opened. A pull request that is there already is only taken for this one when it is the account's,
-   from this branch, and has this very review in its text; another one is linked to, and left alone.
+   address that GitHub gives the account, never a private one. Right before the pull request is opened
+   the branch is read once more: one that somebody changed meanwhile is left as it is, and nothing is
+   opened. That GitHub is about to be told is noted first; when that cannot be written, GitHub is not
+   told. Only a branch whose pull request was never asked for is removed again, if it is still at the
+   commit that was pushed and has no open pull request, wherever that goes. Once it was asked for, the
+   branch stays, whatever GitHub answers: one may still appear.
 8. **Look** at it until it has ended, as told below.
 
 **GitHub opens a pull request for a branch, not for a commit,** so somebody who may push can change
 the branch at the very moment it is opened, and the app cannot rule that out. The text of the pull
 request therefore names the commit that was reviewed, by its full hash, and says that the review
-does not cover later commits. The commit that GitHub answers with is compared with it: when they
-differ, or GitHub names none, the pull request is followed all the same, and the window says that it
-was opened with other contents than were reviewed, or that it is not known with which.
+covers no other commit that the branch has or gets. Two facts are kept apart, in the window and in the
+record: the commit it was opened with, which only GitHub's answer to that tells, and the commit it has
+now. When the first is another one, or GitHub names none, that is no success: the window warns before
+anything else, now and each time it is shown later, what the review found is kept, and the pull
+request is followed all the same. What it has now never says what it was opened with.
 
-**How it ends** is one of three, said before anything else and never mixed: the pull request was
-opened (as reviewed, or with other contents), it was not opened, or it is not known whether it was.
-The pull request is linked to whenever its number is known, also when it could not be noted on this
-computer.
+**How it ends** is said before anything else and never mixed: the pull request was opened (with what
+was reviewed, with other contents, or nobody knows with which), there was one already, it was not
+opened, or it is not known whether it was. The pull request is linked to whenever its number is known,
+also when it could not be noted on this computer. Once the yes was given it may have been opened, until
+the host says otherwise: when the window cannot read how far it is, also at the first look, it says so
+and asks for the same publish again.
 
 **The review** (`review.rs`, `agent.rs`) is made by a coding agent that is installed and signed in
 on the computer, through its own command line: Claude Code or Codex. Another one is a new entry in
@@ -700,8 +705,8 @@ for the sign-in itself.
   asked again, and so after every yes that comes once the branch is sent, as when another account
   signed in meanwhile; and once more right before the pull request is opened, for another editor
   may have noted something while the branch was sent. Then the branch is left, to be taken
-  back, and it is published again with a new review. When the pull request opens, only what that review showed is
-  forgotten, and only for the contents that were sent: found in other contents too, it stays with
+  back, and it is published again with a new review. When the pull request was opened with what was
+  reviewed, as GitHub answers, only what that review showed is forgotten, and only for the contents that were sent: found in other contents too, it stays with
   those. Once the note was damaged, an answer the agent gave before is no review: "Review it
   again" asks the agent anew, and only once what that review found is noted is no review needed
   any more.
@@ -724,10 +729,10 @@ kept on this computer, and at each look everything in it is asked of GitHub agai
 sends no merge, pushes nothing to the branch when `main` moves, and leaves nothing for GitHub to do
 later. It says how the pull request stands: which checks run or did not pass, that somebody asked for
 changes or left a conversation open, that it conflicts with `main`, that its branch was changed on
-GitHub, that GitHub does not allow the merge yet, or that it does. It cannot tell whether the
+GitHub, that GitHub holds it back and does not say why, or that it allows the merge. It cannot tell whether the
 three reviews are done, and does not claim it. When GitHub cannot be asked, answers with an error, or
 leaves out anything of what was asked, it says that how it stands is not known, and asks again: only a
-whole answer can end the watching. It reads the first 100 conversations and the first 100 checks; when
+whole answer can end the watching. A part that is missing is not one that is empty. It reads the first 100 conversations and the first 100 checks; when
 there are more, it says so, and that it is not known whether all of them are resolved or have passed.
 Before the first look, and while it is not watched, the window says just that, and not how the pull
 request stands. One that was closed, pointed
@@ -744,16 +749,21 @@ over, damaged ones too, only while this editor holds the lock that such a versio
 it goes on with them (`merges.lock`), and the locks to write in both folders. Each is written in
 `pulls` first and removed from `merges` after that; when that breaks off in between, the next move
 ends it, and the record in `pulls` counts unless only the old one is whole. Until they are moved, this
-version does not show them: the older one that is open does. A moved record is followed in the same
-way as any other, also one that was left in the middle of a merge.
+version does not show them: the older one that is open does. A moved record starts as not looked at
+yet, whatever it said before: what it waited for, why it stopped and that it was in the middle of a
+merge are not carried over. What it was opened with is not known, as the older version did not note it.
 
 Several editors may be open. The records on the disk are the only ones: they are written by one at a
 time, under a lock that other programs heed too, and one editor of all goes on with the looks until
 it ends, and then another one. A stop in one editor counts in all. A record has the number of its format and is checked whole when it is read:
 every file with its folder and the version before it, every hash and commit, also that of the merge.
 One that is damaged or from another version of the app is shown as stopped, with a link to its pull
-request, and can always be forgotten. That is all that is done with it: the app closes no pull
-request. The note of the publish goes only once the record of the pull request is on the disk.
+request, and can always be forgotten. One that cannot be read just now is not damaged: that is said,
+and it is read again. The note of the publish goes only once the record of the pull request is on the
+disk. When the app ended between the two, both are there: the record counts, and the note is removed
+for good before the record can be forgotten, so that a finished publish does not come back as an
+unfinished one. When a record or a note cannot be removed the window says so, with why; one that is
+gone already is as good.
 
 The windows read the records and what was left again when the person comes back to them, when the
 dialog opens, and after something was refused, since another editor may have changed them.
@@ -767,23 +777,45 @@ computer's settings, runs no hook and no filter, and follows no redirect. Right 
 git itself is asked which address it would use, for reading and for sending, since a setting such as
 `pushInsteadOf` can change it.
 
-**What may stay behind** is noted on this computer before the push, and the note goes once GitHub is
-known to have a pull request or no branch. When an answer is missing, GitHub is asked what is there.
-A note that is left is never opened as a pull request later: what it was reviewed against may be old
-by then. It has one button, "Follow it or take it back". GitHub is asked for its pull request; when it is
-open and this app's, it is followed, and else the branch is taken back, and the person can publish
-again with a new check and a new review. A damaged note can only be forgotten here, always, next to a
-link to the branches on GitHub.
+**What may stay behind** is noted on this computer before the push, and the note goes once a pull
+request is recorded or the branch is gone. It says whether GitHub was told to open the pull request
+(`attempted`); a note that does not say it counts as told. A note that is left is never opened as a
+pull request later: what it was reviewed against may be old by then. What its button does hangs on
+that:
+
+- **Never told:** "Take it back" removes the branch, as in step 7, and the person can publish again,
+  with a new check and a new review.
+- **Told, or not known:** "Look for it on GitHub" asks for all pull requests of the branch, whatever
+  became of them. One is this app's when it is the account's, from this branch into `main`, and has
+  this very review in its text; one that has ended also has to be of this commit, since a branch of
+  this name may have been published before. An open one is followed. A merged or closed one is said to
+  be that, and the branch is left. When GitHub names none, or leaves out anything of what tells whose
+  it is, it is not known: the branch and the note stay, always, since the pull request may still
+  appear. The person can look again, or forget the note here.
+
+Forgetting removes one note from this computer and does nothing else: it needs no sign-in, and GitHub
+is neither asked nor told. Under the lock below the note is read again, and when it is not letter by
+letter the one that was shown, it stays, and the window says to look again. That is all that can be
+done with a damaged note, next to a link to the branches on GitHub.
 
 One editor at a time writes to GitHub: from before the push until the pull request is open or the
-branch is gone, and while something that was left is cleared up, it holds a lock
-(`publishes/sending.lock`), which the system lets go of when the program ends in any way. After it
+branch is gone, and while something that was left is cleared up or forgotten, it holds a lock
+(`unfinished/sending.lock`), which the system lets go of when the program ends in any way. After it
 has the lock it reads the note again. Another editor that wants to write says that one is publishing.
-Versions of the app from before this lock do not know it.
+
+These notes are in the folder `unfinished`. Earlier versions of the app keep theirs in `publishes`, can
+finish what they find there, and then merge it by themselves. So no note is ever put in it now; only the
+last account and the chosen agent are still kept there, in a file each. Old notes are moved in the same
+way and under the same `merges.lock` as the records above, letter by letter, damaged ones too. What is
+left open: as long as such an older version is open its notes stay where they are, and it can still
+finish one of them: open or follow its pull request and merge it, or remove its branch. It does not know the
+lock above either. Nobody can take that from it from here; closing it ends it. Gone back to an older
+version, a person does not see there what this one left.
 
 **What is left open:** git can make sure that a branch is still at our commit when it removes it, but
 not that nobody opens a pull request from it by hand in the second between the question and the
-removal. Such a pull request is closed by GitHub with the branch. "Restore branch" on its page on
+removal. That is only so for a branch whose pull request this app never asked for. Such a pull request
+is closed by GitHub with the branch. "Restore branch" on its page on
 GitHub brings the branch back, and then it can be opened again.
 
 A cancel, a failure and the end of the app stop every program it started and delete the
@@ -848,8 +880,8 @@ again), and checks the version the save made, only when what it read
 is what was saved, also when the save gave the flow another id. Closing the window while it saves
 starts nothing. A publish left unfinished is
 "Not finished…" in the top bar. In the window it says first whether a pull request was opened, as far
-as that is known, then what its one button does, "Follow it or take it back", with the exact words of
-the failure under Details. A pull request or a run on GitHub is shown with the system's own browser
+as that is known, then what its main button does, "Look for it on GitHub" or "Take it back", with the
+exact words of the failure under Details. A pull request or a run on GitHub is shown with the system's own browser
 (`src-tauri/src/browser.rs`), only at addresses that the app makes from the name of the repository and
 a number; when that does not work, the window says so, with the address under Details. Each state has one button that goes on, and a scene of its own in `e2e/scenes.ts`, pictured in both modes. Below the drafts are the callers that the version
 leaves behind. Each can come along in the new version that the Callers page makes for it, which is

@@ -56,9 +56,12 @@ elif args[0] == "api" and args[1].startswith(REPO + "/pulls?"):
     if (home / "no-answer").exists():
         fail("connection reset")
     ours = whose(read("opened", {}).get("body"))
-    only = [{"number": p["number"], "html_url": p["html_url"], "head": p["head"]["sha"],
-             **{k: p.get(k, ours[k]) for k in ours}} for p in read("pulls", [])]
-    print(json.dumps(only))
+    all = [{"state": "open", "merged_at": None, **ours, **p} for p in read("pulls", [])]
+    # As GitHub names them, and as `gh` gives what is asked for: null where there is nothing.
+    print(json.dumps([{**{k: p.get(k) for k in ("number", "html_url", "state", "merged_at", "body")},
+                       "base": {"ref": p["base"]}, "user": {"login": p["author"]},
+                       "head": {"sha": p["head"]["sha"], "repo": {"full_name": p["from"]}}}
+                      for p in all if "state=all" in args[1] or p["state"] == "open"]))
 elif args[:4] == ["api", "--method", "POST", REPO + "/pulls"]:
     pause()
     body = json.loads(Path(args[args.index("--input") + 1]).read_text("utf-8"))
@@ -67,7 +70,10 @@ elif args[:4] == ["api", "--method", "POST", REPO + "/pulls"]:
     if (home / "refuses").exists():
         fail("gh: Validation Failed (HTTP 422)")
     if (home / "loses-answer").exists():
-        (home / "pulls").write_text(json.dumps([{**pull, "head": {"sha": pull["head"]}}]), "utf-8")
+        # It is there, however it stands by now, or only appears later.
+        says = read("loses-answer", {})
+        if says is not None:
+            (home / "pulls").write_text(json.dumps([{**pull, "head": {"sha": pull["head"]}, **says}]), "utf-8")
         fail("connection reset")
     print(json.dumps({**pull, **read("opens", {})}))
 elif args[:2] == ["api", "graphql"] and not args[3].startswith("query=query"):
@@ -87,7 +93,11 @@ elif args[:2] == ["api", "graphql"] and "pullRequest(number" in args[3]:
             "author": {"login": ours["author"]}, "body": ours["body"], "headRefName": read("opened", {})["head"],
             "isCrossRepository": False, "headRepository": {"nameWithOwner": ours["from"]},
             "commits": {"nodes": [{"commit": {"oid": head, "statusCheckRollup": rollup}}]}}
-    print(json.dumps({"data": {"repository": {"main": {"target": {"oid": hub("rev-parse", "main")}}, "pullRequest": {**pull, **read("pull", {})}}},
+    pull = {**pull, **read("pull", {})}
+    # A key that GitHub leaves out altogether.
+    for part in (pull, *(n["commit"] for n in (pull["commits"] or {"nodes": []})["nodes"])):
+        part.pop(read("without", None), None)
+    print(json.dumps({"data": {"repository": {"main": {"target": {"oid": hub("rev-parse", "main")}}, "pullRequest": pull}},
                       **read("errors", {})}))
 elif args[:2] == ["api", "graphql"]:
     none = {"nodes": [], "pageInfo": {"hasNextPage": False, "endCursor": None}}

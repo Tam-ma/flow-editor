@@ -118,7 +118,7 @@ Every screen, dialog and state at 1440×900, with made-up flows. Runs are simula
 - [publish-draft.png](publish-draft.png): Publish: what changed in plain words, and the coding agent that reviews it.
 - [publish-on-hold.png](publish-on-hold.png): Publish: the folder is on hold, and why.
 - [publish-callers.png](publish-callers.png): Publish: the callers a new major version leaves behind, and a new version of one made to go along.
-- [publish-unfinished.png](publish-unfinished.png): Publish: sent to GitHub and not known whether its pull request was opened; the one button asks GitHub, and follows it or takes the branch back.
+- [publish-unfinished.png](publish-unfinished.png): Publish: sent to GitHub and not known whether its pull request was opened; the main button looks for it on GitHub, and the branch stays.
 - [publish-review-again.png](publish-review-again.png): Publish: what earlier reviews found could not be read on this computer; the one button reviews it again.
 - [publish-merge-damaged.png](publish-merge-damaged.png): Publish: the record of a publish on this computer is damaged; it can only be forgotten here, next to a link to its pull request.
 - [publish-no-agent.png](publish-no-agent.png): Publish: no coding agent is ready to review, and why each one is not.

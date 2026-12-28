@@ -48,6 +48,7 @@
     "allow-publish-start",
     "allow-publish-unfinished",
     "allow-publish-finish",
+    "allow-publish-forget",
     "allow-publish-read",
     "allow-publish-confirm",
     "allow-publish-review",

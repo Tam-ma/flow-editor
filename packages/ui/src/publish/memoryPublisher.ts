@@ -13,6 +13,7 @@ import type {
   PublishReview,
   PublishState,
   PublishStep,
+  PullContents,
   ReviewAgent,
   ReviewAnswers,
 } from "./host.ts";
@@ -73,11 +74,15 @@ export class MemoryPublisher implements PublishHost {
   switches: string | null = null;
   /** Who is signed in to GitHub: made up. Empty when that is not known. */
   account = "sample-publisher";
-  /** Leaves its branch behind instead of a pull request. */
+  /** Leaves its branch behind, and nobody knows whether with a pull request. */
   leaves = false;
+  /** That one's pull request was never asked for. */
+  unasked = false;
   left: PublishPlan[] = [];
-  /** What finishing it comes to; else its branch is taken back. */
+  /** What finishing it comes to; else its branch is taken back, if no pull request was asked for. */
   finishes: PublishState[] | null = null;
+  /** Why nothing is forgotten. */
+  keeps: string | null = null;
   /** What the browser says when it shows no page. */
   noBrowser: string | null = null;
   others: OtherPull[] = [];
@@ -177,13 +182,21 @@ export class MemoryPublisher implements PublishHost {
     this.calls.push("finish");
     const plan = this.left.find((p) => p.commit === commit);
     this.leaves = false;
-    this.next = [working("push"), ...(this.finishes ?? [])];
-    if (!this.finishes) {
+    this.next = [working("open"), ...(this.finishes ?? [])];
+    if (!this.finishes && plan && plan.attempted !== false) {
+      const message = "GitHub names no pull request of this publish now";
+      this.next.push({ ...FAILED, step: "open", message, fate: "unknown" });
+    } else if (!this.finishes) {
       this.left = this.left.filter((p) => p !== plan);
-      const how = !plan ? "already" : plan.broken ? "forgotten" : "taken-back";
-      this.next.push({ state: "settled", how });
+      this.next.push({ state: "settled", how: plan ? "taken-back" : "already" });
     }
     return ++this.job;
+  }
+
+  async forget(commit: string, mark: string): Promise<void> {
+    this.calls.push(`forget ${commit} ${mark}`);
+    if (this.keeps) throw new Error(this.keeps);
+    this.left = this.left.filter((p) => p.commit !== commit);
   }
 
   async read(): Promise<PublishState> {
@@ -208,16 +221,18 @@ export class MemoryPublisher implements PublishHost {
     const [now, ...next] = this.stages;
     if (!this.merge || !now) return [];
     if (next.length) this.stages = next;
-    const { pull, url, account, branch, commit, files, updates } = this.merge;
-    this.merge = { pull, url, account, branch, commit, files, updates, ...now };
+    const { pull, url, account, branch, commit, opened, head, files, updates } = this.merge;
+    this.merge = { pull, url, account, branch, commit, opened, head, files, updates, ...now };
     return [this.merge];
   }
 
   async tellMerge(pull: number, how: MergeOrder): Promise<void> {
     this.calls.push(`${how} ${pull}`);
     if (this.merge?.pull !== pull) throw new Error("that is not known");
-    if (how === "forget") this.merge = null;
-    else if (how === "resume") {
+    if (how === "forget") {
+      if (this.keeps) throw new Error(this.keeps);
+      this.merge = null;
+    } else if (how === "resume") {
       this.stages = [UNSEEN, SEEN];
     } else this.stages = [{ stage: "stopped", why: "You stopped watching it.", again: true }];
   }
@@ -242,27 +257,32 @@ export class MemoryPublisher implements PublishHost {
       return;
     }
     if (this.leaves) {
-      this.left = [this.shown];
+      this.left = [{ ...this.shown, attempted: !this.unasked, mark: "a-made-up-mark" }];
       const message = `the branch ${this.shown.branch} is still there`;
-      this.next = [{ ...FAILED, step: "open", message, fate: "unknown" }];
+      const fate = this.unasked ? "not-opened" : "unknown";
+      this.next = [{ ...FAILED, step: "open", message, fate }];
       return;
     }
-    if (this.after?.some((s) => s.state === "failed")) {
+    if (this.after?.some((s) => s.state === "failed" || s.state === "exists")) {
       this.next = [...this.after];
       return;
     }
     this.left = [];
     const pull = { number: 7, url: "https://example.invalid/pull/7" };
     const { account, branch, commit, review } = this.shown;
+    const end = this.after?.find((s) => s.state === "opened");
+    const at = (is: PullContents = "reviewed") =>
+      is === "reviewed" ? commit : is === "other" ? "d".repeat(40) : null;
     this.merge = {
       ...{ pull: pull.number, url: pull.url, account, branch, commit, files: review.files },
-      ...{ updates: 0, ...UNSEEN },
+      ...{ opened: at(end?.opened), head: at(end?.now), updates: 0, ...UNSEEN },
     };
+    if (end?.unnoted) this.merge = null;
     this.next = [
       ...(this.after ?? [
         working("push"),
         working("open"),
-        { state: "opened", pull, already: false, contents: "reviewed" },
+        { state: "opened", pull, standing: "open", opened: "reviewed", now: "reviewed" },
       ]),
     ];
     if (!this.after) {

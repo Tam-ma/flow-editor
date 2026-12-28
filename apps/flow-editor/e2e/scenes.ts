@@ -1252,7 +1252,7 @@ export const SCENES: Scene[] = [
   },
   {
     name: "publish-unfinished",
-    says: "Publish: sent to GitHub and not known whether its pull request was opened; the one button asks GitHub, and follows it or takes the branch back.",
+    says: "Publish: sent to GitHub and not known whether its pull request was opened; the main button looks for it on GitHub, and the branch stays.",
     go: async (page) => {
       await asked(page, { leaves: true });
       await page.getByTestId("publish-yes").click();
@@ -1373,7 +1373,7 @@ export const SCENES: Scene[] = [
       const why =
         "its branch on GitHub was changed since it was reviewed, so the review does not cover what it has now";
       await asked(page, {
-        after: [{ state: "opened", pull, already: false, contents: "other" }],
+        after: [{ state: "opened", pull, standing: "open", opened: "other", now: "other" }],
         stages: [{ ...WAITING, blocked: true, why }],
       });
       await page.getByTestId("publish-yes").click();

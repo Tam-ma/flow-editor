@@ -27,7 +27,7 @@ fn setup(flows: PathBuf, auth: PublishAuth) -> Setup {
     }
 }
 
-/// How what was published is brought into main while the app is open.
+/// How the pull requests that were opened are looked at while the app is open.
 pub fn follow<R: Runtime>(app: AppHandle<R>) -> Follow {
     let Setup {
         target,
@@ -138,7 +138,7 @@ pub async fn publish_finish<R: Runtime>(
             .into_iter()
             .find(|p| p.commit == commit);
         let auth = match pending {
-            // A damaged note is only forgotten: that asks nothing of GitHub.
+            // Of a damaged note nothing is asked of GitHub.
             Some(ref p)
                 if p.broken.is_none() && (p.own_copy || !checkouts.has_developer_folders()) =>
             {
@@ -154,6 +154,16 @@ pub async fn publish_finish<R: Runtime>(
         publisher.finish(setup, &commit)
     })
     .await
+}
+
+/// Forgets the note of what was left, on this computer only. Nothing in it can ask GitHub anything.
+#[tauri::command]
+pub async fn publish_forget<R: Runtime>(
+    app: AppHandle<R>,
+    commit: String,
+    mark: String,
+) -> Result<(), HostError> {
+    blocking(move || app.state::<Publisher>().forget(&commit, &mark)).await
 }
 
 #[tauri::command]

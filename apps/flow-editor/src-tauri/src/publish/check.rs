@@ -183,7 +183,7 @@ impl Bench<'_> {
         let mut out = vec![];
         for f in self.flows {
             let c = &f.chosen;
-            let before = self.copy.around(base, &c.file)?.0;
+            let before = self.copy.before(base, &c.file)?;
             out.push(match before {
                 None => None,
                 Some(path) => {

@@ -106,8 +106,8 @@ export function Merging(props: {
   session: PublishSession;
   merge: PublishMerge;
   versions: readonly PublishedVersion[];
-  /** Publishes it anew. */
-  onAgain: () => void;
+  /** Publishes it anew; why it cannot be, or null. */
+  onAgain: () => Promise<string | null>;
   onClose: () => void;
 }) {
   const { host, session, merge, versions, onClose } = props;
@@ -150,9 +150,13 @@ export function Merging(props: {
         <Row name="Branch">
           <code>{merge.branch}</code>
         </Row>
-        <Row name="Commit">
+        <Row name="Reviewed commit">
           <code>{merge.commit}</code>
         </Row>
+        <Row name="Opened with">
+          {merge.opened ? <code>{merge.opened}</code> : "This is not known"}
+        </Row>
+        <Row name="Has now">{merge.head ? <code>{merge.head}</code> : "This is not known now"}</Row>
         {merge.stage === "waiting" && merge.why ? <Row name="Now">{merge.why}</Row> : null}
         {merge.stage === "waiting" && merge.checks.length ? (
           <Row name="Checks">
@@ -216,7 +220,11 @@ export function Merging(props: {
               Watch it again
             </button>
           ) : (
-            <button type="button" className="primary" onClick={props.onAgain}>
+            <button
+              type="button"
+              className="primary"
+              onClick={async () => setRefused(await props.onAgain())}
+            >
               Publish it again
             </button>
           )}
@@ -224,10 +232,8 @@ export function Merging(props: {
       </>
     );
   }
-  const held = merge.stage === "waiting" && merge.blocked;
-  // A record of an earlier version that was merging says no more than that, until GitHub is asked.
-  const unknown = merge.stage === "merging" || merge.unknown === true;
-  const why = merge.stage === "waiting" && merge.why ? sentence(merge.why) : null;
+  const held = merge.blocked;
+  const why = merge.why ? sentence(merge.why) : null;
   return (
     <>
       <Stages at="Publishing" is={held ? "asks" : "now"} />
@@ -235,7 +241,7 @@ export function Merging(props: {
         <div className="banner-note warn" role="status" data-testid="merge-held">
           <strong>It is open on GitHub, and waits for people there.</strong> {why} {WHO}
         </div>
-      ) : unknown ? (
+      ) : merge.unknown ? (
         <div className="banner-note warn" role="status" data-testid="merge-unknown">
           <strong>How it stands on GitHub is not known now.</strong> {why} The app asks again by
           itself. You can close this window.

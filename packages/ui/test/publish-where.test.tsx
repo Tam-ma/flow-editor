@@ -132,7 +132,7 @@ describe("a merge whose record is damaged", () => {
         session={session}
         merge={damaged(7)}
         versions={[]}
-        onAgain={() => {}}
+        onAgain={async () => null}
         onClose={() => {}}
       />,
     );

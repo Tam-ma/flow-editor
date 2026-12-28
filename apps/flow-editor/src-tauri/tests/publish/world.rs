@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use tamma_flow_editor_lib::publish::{
     review::Answers,
     tools::{Finder, Need, Tool},
-    Chosen, Plan, Publisher, Request, Setup, State, Target,
+    Chosen, Fate, Plan, Publisher, Request, Settled, Setup, State, Target,
 };
 
 pub struct World {
@@ -372,6 +372,56 @@ impl World {
     /// Keeps a note of what is under way from now on, as the app does.
     pub fn noted(&self, publisher: &Publisher) {
         publisher.watch(self.dir.join("data"));
+    }
+
+    /// The note of a publish that was left.
+    pub fn left(&self, commit: &str) -> PathBuf {
+        self.dir.join(format!("data/unfinished/{commit}.json"))
+    }
+
+    /// The editor starts again, with what is on the disk.
+    pub fn restarted(&self) -> World {
+        self.publisher.stop(Duration::from_secs(10));
+        let next = World {
+            publisher: Publisher::default(),
+            dir: self.dir.clone(),
+            python: self.python.clone(),
+        };
+        next.noted(&next.publisher);
+        next
+    }
+
+    /// Clears up what was left, and gives how that ended.
+    pub fn finished(&self, plan: &Plan) -> State {
+        self.rest(self.publisher.finish(self.setup(), &plan.commit).unwrap())
+    }
+
+    /// A publish whose branch was sent, and that ended before GitHub was told to open anything.
+    pub fn unasked(name: &str) -> (World, Plan) {
+        let w = World::new(name);
+        w.noted(&w.publisher);
+        w.hook("post-receive", "echo x > ../../../gh/signed-out");
+        w.hub(&["config", "receive.denyDeletes", "true"]);
+        let state = w.confirmed();
+        let fate = Fate::NotOpened;
+        assert!(
+            matches!(&state, State::Failed { fate: f, .. } if *f == fate),
+            "{state:?}"
+        );
+        assert!(!w.gh("opened").exists());
+        fs::remove_file(w.gh("signed-out")).unwrap();
+        fs::remove_file(w.dir.join("hub/Tam-ma/flows.git/hooks/post-receive")).unwrap();
+        w.hub(&["config", "receive.denyDeletes", "false"]);
+        let plan = w.publisher.unfinished().remove(0);
+        (w, plan)
+    }
+
+    /// Its branch is taken back, and nothing is left of it.
+    pub fn takes_back(&self, plan: &Plan) {
+        let how = Settled::TakenBack;
+        assert_eq!(self.finished(plan), State::Settled { how });
+        assert_eq!(self.branches(), "main");
+        assert!(self.publisher.unfinished().is_empty() && self.publisher.merges().is_empty());
     }
 
     pub fn fails(&self) -> (String, State) {

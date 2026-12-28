@@ -135,11 +135,12 @@ export interface PublishPlan {
   moved: boolean;
   /** The branch is there already, and only the pull request is to be opened. */
   pushed: boolean;
-  /**
-   * Why nothing more is known of what was left than its commit: its note cannot be used. It can
-   * only be forgotten, which leaves GitHub as it is.
-   */
+  /** Whether GitHub was told to open its pull request. It may have been, when this is not said. */
+  attempted?: boolean | null;
+  /** Why nothing more is known of what was left than its commit: its note cannot be used. */
   broken: string | null;
+  /** Which note this was read from, to forget that one only; none when it cannot be read now. */
+  mark?: string | null;
 }
 
 export interface PublishReport {
@@ -174,13 +175,17 @@ export interface PublishFailure {
   log: string[];
 }
 
+/** What a pull request has, next to what was reviewed. */
+export type PullContents = "reviewed" | "other" | "unknown";
+
 export interface PublishOpened {
   state: "opened";
   pull: PullRef;
-  /** It was there before. */
-  already: boolean;
-  /** What it has, next to what was reviewed. */
-  contents: "reviewed" | "other" | "unknown";
+  /** How GitHub has it. */
+  standing: "open" | "merged" | "closed";
+  /** What it was opened with, by what GitHub answered to that. */
+  opened: PullContents;
+  now: PullContents;
   /** Why it could not be noted on this computer, and so is not followed. */
   unnoted?: string | null;
 }
@@ -189,11 +194,10 @@ export type PublishState =
   | { state: "working"; step: PublishStep; said: string | null }
   | { state: "confirm"; plan: PublishPlan }
   | PublishOpened
-  /**
-   * What was left is cleared up: its branch is not on GitHub any more, only the damaged record is
-   * gone, or it was done before.
-   */
-  | { state: "settled"; how: "taken-back" | "forgotten" | "already" }
+  /** Nothing was sent: an open pull request has the same files already. */
+  | { state: "exists"; pull: PullRef }
+  /** What was left is cleared up: its branch is not on GitHub any more, or it was done before. */
+  | { state: "settled"; how: "taken-back" | "already" }
   | PublishFailure
   | { state: "cancelled" };
 
@@ -216,8 +220,6 @@ export type MergeStage =
       unknown?: boolean;
       checks: PullCheck[];
     }
-  /** Only in a note of an earlier version of the app, which merged by itself. */
-  | { stage: "merging" }
   /** With the commit on `main`. */
   | { stage: "merged"; merged: string }
   /** With `again` it can go on as it is, else it is to be published again. */
@@ -229,8 +231,11 @@ export type PublishMerge = MergeStage & {
   url: string;
   account: string;
   branch: string;
-  /** What its branch is at. */
+  /** The one that was reviewed. */
   commit: string;
+  /** The one that it was opened with, and the one that it has now; none when that is not known. */
+  opened?: string | null;
+  head?: string | null;
   files: FileHash[];
   /** How many times an earlier version of the app took `main` in. */
   updates: number;
@@ -285,13 +290,18 @@ export interface PublishHost {
   tellMerge(pull: number, how: MergeOrder): Promise<void>;
   /** Stops it and removes what it made; refused once the branch is being sent. */
   cancel(job: number): Promise<void>;
-  /** What earlier publishes left in the repository: a branch without a pull request. */
+  /** What earlier publishes left in the repository: a branch, and no pull request that is known. */
   unfinished(): Promise<PublishPlan[]>;
   /**
-   * Clears up what was left, by what GitHub has: its pull request is followed when there is one,
-   * and else its branch is taken back. Nothing is opened.
+   * Clears up what was left, by what GitHub has: its pull request is followed when there is one.
+   * Its branch is taken back only when no pull request was asked for. Nothing is opened.
    */
   finish(commit: string): Promise<number>;
+  /**
+   * Removes the note of something that was left from this computer, when it is still the one with
+   * this `mark`. GitHub is neither asked nor told.
+   */
+  forget(commit: string, mark: string): Promise<void>;
   /** The pull requests the version may be in and the latest deploys, as GitHub answers. */
   progress(folder: string, id: string, version: string, file: string): Promise<unknown>;
   /** The latest deploy run of a commit of `main`. The page has the report of `have`, `id/attempt`. */
