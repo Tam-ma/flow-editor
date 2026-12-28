@@ -16,7 +16,7 @@ import type {
   ReviewAnswers,
 } from "./host.ts";
 import { answersOf } from "./review.ts";
-import { isIn, versionOf } from "./session.ts";
+import { blocks, isIn, versionOf } from "./session.ts";
 
 const working = (step: PublishStep, said: string | null = null): PublishState => ({
   state: "working",
@@ -39,12 +39,14 @@ export const cleanReview = (agent: "claude" | "codex" = "claude"): PublishReview
 
 /** The note of a publish. */
 export const noteOf = ({
+  publish = "another-publish",
   branch,
   commit,
   files,
-}: Pick<PublishPlan, "branch" | "commit" | "files">): PublishNote => ({
+}: Pick<PublishPlan, "branch" | "commit" | "files"> & { publish?: string }): PublishNote => ({
   place: "unfinished",
   id: commit,
+  publish,
   name: commit,
   branch,
   versions: files.map(versionOf).map(({ file: _, ...v }) => v),
@@ -115,7 +117,7 @@ export class MemoryPublisher implements PublishHost {
   private shown: PublishPlan | null = null;
   private now: PublishState = working("tools");
   /** The publish it is at, or was at last. */
-  private job: string | null = null;
+  job: string | null = null;
   /** Those that were cancelled before they started. */
   private readonly never = new Set<string>();
 
@@ -190,7 +192,7 @@ export class MemoryPublisher implements PublishHost {
     }
     this.request = request;
     const notes = this.left.filter((n) => n.place === "unfinished");
-    if (notes.some((n) => n.broken)) {
+    if (this.left.some(blocks)) {
       throw new HostError("io", "Nobody can say what a note is of.");
     }
     if (request.flows.some((f) => notes.some((n) => isIn(n, versionOf(f.file))))) {
@@ -221,10 +223,10 @@ export class MemoryPublisher implements PublishHost {
     this.left = rest;
   }
 
-  async setAside(id: string): Promise<void> {
-    this.calls.push(`set aside ${id}`);
+  async setAside(place: PublishNote["place"], id: string): Promise<void> {
+    this.calls.push(`set aside ${place} ${id}`);
     if (this.keeps) throw new Error(this.keeps);
-    this.left = this.left.filter((n) => n.id !== id);
+    this.left = this.left.filter((n) => n.place !== place || n.id !== id);
   }
 
   async read(job: string): Promise<PublishState> {
@@ -262,7 +264,7 @@ export class MemoryPublisher implements PublishHost {
       this.next = [working("fetch"), this.question(this.plan(this.request, true))];
       return;
     }
-    const note = noteOf(this.shown);
+    const note = noteOf({ ...this.shown, publish: job });
     const others = this.left.filter((n) => n.name !== note.name);
     if (this.leaves) {
       this.left = [...others, note];

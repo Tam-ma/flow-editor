@@ -38,6 +38,8 @@ export interface FoundIn {
 }
 
 export interface PublishJob {
+  /** Its number, which its own note has too. */
+  id: string;
   /** What is published, the one that names the pull request first. */
   versions: JobVersion[];
   state: PublishState;
@@ -49,8 +51,8 @@ export interface PublishJob {
   unread: string | null;
   /** The person's yes went to the host, so there may be a pull request until the host says more. */
   sent: boolean;
-  /** The commit that was shown last, by which its own note is known. */
-  commit: string | null;
+  /** The host still asks what was answered already, so a cancel may come before that answer. */
+  still: boolean;
   /** The flows checkout and the source it was started from, when it was started here. */
   from: { checkout: string; source: string | null } | null;
 }
@@ -102,6 +104,10 @@ export function versionOf(file: string): PublishedVersion {
 export const isIn = (note: PublishNote, v: Omit<PublishedVersion, "file">) =>
   note.versions.some((n) => n.folder === v.folder && n.id === v.id && n.version === v.version);
 
+/** Whether nothing can be published because of what a note, or what is in place of one, may be. */
+export const blocks = (note: PublishNote) =>
+  note.broken === "no-note" || (note.place === "unfinished" && note.broken !== null);
+
 /** A look that takes longer than this says nothing, and the next one is made. */
 export const LOOK_MS = 10_000;
 
@@ -109,12 +115,12 @@ export const LOOK_MS = 10_000;
 interface Told {
   start?: boolean;
   cancel?: boolean;
-  /** The question that it answers. */
+  /** The question that it answers, or ends. */
   ask?: number;
 }
 
 export class PublishSession {
-  private job: (PublishJob & { id: string }) | null = null;
+  private job: PublishJob | null = null;
   private told: Told | null = null;
   /** The host was given the request, and has said that it knows this publish. */
   private given = false;
@@ -199,7 +205,7 @@ export class PublishSession {
   ): Promise<string | null> {
     let refused: string | null = null;
     try {
-      if (broken === "no-note") await this.host.setAside(id);
+      if (broken === "no-note") await this.host.setAside(place, id);
       else await this.host.forget(place, name, mark ?? "");
       done();
     } catch (e) {
@@ -232,7 +238,7 @@ export class PublishSession {
       refused: null,
       unread: null,
       sent: false,
-      commit: null,
+      still: false,
     };
     this.told = null;
     this.lost = null;
@@ -290,9 +296,11 @@ export class PublishSession {
         }
       }
       if (!this.job || my !== this.follows) return false;
-      if (state?.state === "confirm" && this.told?.ask === state.plan.ask) {
-        // It does not have the answer to that question yet, which is not asked again.
-        if (looks > 0) this.set({ unread: "It has not taken the answer yet" });
+      const stands =
+        this.stopped || (state?.state === "confirm" && this.told?.ask === state.plan.ask);
+      if (state?.state === "confirm" && stands) {
+        // It has not done yet what it was told, so the question is not asked again.
+        if (looks > 0) this.set({ unread: "It has not taken the answer yet", still: true });
       } else if (state) {
         this.known = true;
         this.lost = null;
@@ -301,8 +309,7 @@ export class PublishSession {
         this.keepFound(state);
         // It asks again, so nothing was sent with the last yes.
         const sent = this.job.sent && state.state !== "confirm";
-        const commit = state.state === "confirm" ? state.plan.commit : this.job.commit;
-        this.set({ state, unread, sent, commit, telling: this.told !== null });
+        this.set({ state, unread, sent, still: false, telling: this.told !== null });
         if (isOver(state)) {
           void this.refresh();
           return true;
@@ -338,8 +345,10 @@ export class PublishSession {
   private async tell(told: Told, what: () => Promise<void>, done: Partial<PublishJob> = {}) {
     const id = this.job?.id;
     if (!id) return;
+    // A cancel may come while an answer is on its way, which still is when the cancel is refused.
+    const before = told.cancel && this.told?.ask !== undefined ? this.told : null;
     this.told = told;
-    this.set({ telling: !told.start, refused: null });
+    this.set({ telling: !told.start, refused: null, still: false });
     const answered = async () => {
       let looked: Promise<void> | null = null;
       try {
@@ -347,20 +356,25 @@ export class PublishSession {
         if (this.told !== told) return;
         this.known = true;
         if (told.cancel) this.stopped = true;
-        this.set({ ...done, telling: false });
+        this.set({ ...done, telling: this.stopped });
+        this.told = null;
       } catch (e) {
         if (this.told !== told) return;
         // The host refuses in its own words. Else the answer was lost, and it may be done all the
         // same: what the host says next tells.
         const no = e instanceof HostError && e.kind !== "io";
-        this.told = null;
+        this.told = before;
         if (told.start) {
           if (no) return this.refuse(failure(e), e.kind === "held" ? "held" : "not-opened");
           this.lost = { why: failure(e) };
-        } else this.set(no ? { refused: failure(e), telling: false } : { unread: failure(e) });
+        } else
+          this.set(
+            no
+              ? { refused: failure(e), telling: before !== null || this.stopped }
+              : { unread: failure(e) },
+          );
         looked = this.refresh();
       }
-      this.told = null;
       await this.follow(id);
       await looked;
     };
@@ -396,12 +410,15 @@ export class PublishSession {
 
   async cancel(): Promise<void> {
     const job = this.job;
-    if (!job || job.telling || isOver(job.state)) return;
+    if (!job || (job.telling && !job.still) || isOver(job.state)) return;
     if (!this.given) {
       // The host was not asked for anything, and will not be.
       this.follows++;
       this.set({ state: { state: "cancelled" } });
-    } else await this.tell({ cancel: true }, () => this.host.cancel(job.id));
+    } else {
+      const ask = job.state.state === "confirm" ? { ask: job.state.plan.ask } : {};
+      await this.tell({ cancel: true, ...ask }, () => this.host.cancel(job.id));
+    }
   }
 
   /** Ends it at the question, to change something first. */

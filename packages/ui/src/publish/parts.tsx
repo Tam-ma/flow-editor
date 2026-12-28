@@ -92,7 +92,7 @@ export function Others(props: {
               #{o.number}
             </button>{" "}
             {o.title}
-            {o.sure ? null : " (it has too many files to tell)"}
+            {o.sure ? null : " (GitHub doesn't give all its files, so it may not have them)"}
           </li>
         ))}
       </ul>

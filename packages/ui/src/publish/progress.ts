@@ -44,6 +44,8 @@ export interface PullStatus {
   commit: string | null;
   mergedAt: string | null;
   files: string[];
+  /** Those are all its files, as far as GitHub's answer says so. */
+  whole: boolean;
 }
 
 /** Where a version is in one channel of its product. */
@@ -144,6 +146,9 @@ function readPull(node: unknown): PullStatus | null {
   const number = p?.number;
   if (!p || typeof number !== "number") return null;
   const state = str(p.state);
+  const paths = obj(p.files)?.nodes;
+  const files = list(paths).map((f) => str(obj(f)?.path));
+  const last = obj(obj(p.files)?.pageInfo)?.hasNextPage === false;
   return {
     number,
     url: str(p.url) ?? "",
@@ -152,7 +157,8 @@ function readPull(node: unknown): PullStatus | null {
       state === "MERGED" ? "merged" : state === "CLOSED" ? "closed" : p.isDraft ? "draft" : "open",
     commit: str(obj(p.mergeCommit)?.oid) ?? null,
     mergedAt: str(p.mergedAt) ?? null,
-    files: nodes(p.files).flatMap((f) => str(obj(f)?.path) ?? []),
+    files: files.flatMap((f) => f ?? []),
+    whole: Array.isArray(paths) && last && !files.includes(undefined),
   };
 }
 

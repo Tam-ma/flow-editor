@@ -164,7 +164,7 @@ exit 1"#;
 
 /// Git, which notes in `calls` what it is asked for over the network, next to what `gh` is.
 const GIT: &str = r#"
-import json, subprocess, sys, time
+import json, os, subprocess, sys, time
 from pathlib import Path
 home, git, args = Path(sys.argv[1]), sys.argv[2], sys.argv[3:]
 if any(a in ("push", "fetch", "ls-remote") for a in args):
@@ -173,6 +173,13 @@ if any(a in ("push", "fetch", "ls-remote") for a in args):
     while (home / "pause").exists() and (home / "pause").read_text("utf-8").strip() in args:
         (home / "paused").touch()
         time.sleep(0.01)
+    # Somebody else sends the very same just before.
+    if "push" in args and (home / "twice").exists():
+        subprocess.run([git, *args], capture_output=True)
+# The time of every commit.
+if (home / "date").exists():
+    date = (home / "date").read_text("utf-8")
+    os.environ.update(GIT_AUTHOR_DATE=date, GIT_COMMITTER_DATE=date)
 sys.exit(subprocess.run([git, *args]).returncode)
 "#;
 

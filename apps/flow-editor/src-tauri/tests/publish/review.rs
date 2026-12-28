@@ -1344,17 +1344,14 @@ fn a_last_damage_that_cannot_be_read_holds_nothing_for_good() {
         let a = World::new(&format!("last-damage-{i}"));
         a.noted(&a.publisher);
         let dir = a.dir.join("data/merges");
-        fs::create_dir_all(&dir).unwrap();
         let (job, plan) = a.asked();
-        // Another editor finds it, with a review that is none then, and its next one counts.
+        // Another editor finds it before it asks for its review, which counts then.
+        fs::remove_file(dir.join("findings.damages")).unwrap();
         odd(&dir.join("findings.damages"), how);
         let b = a.beside();
         let (other, first) = b.asked();
-        assert!(first.review.history.is_some(), "{how}");
         assert!(dir.join("findings.set-aside-1").exists(), "{how}");
-        assert!(dir.join("findings.review-needed").exists(), "{how}");
-        b.publisher.review(other, first.ask, "claude").unwrap();
-        assert_eq!(b.next(other, first.ask).review.history, None, "{how}");
+        assert_eq!(first.review.history, None, "{how}");
         assert!(!dir.join("findings.review-needed").exists());
         stop(&b, other);
         // The answer from before does not fit by chance.
@@ -1372,22 +1369,68 @@ fn a_last_damage_that_cannot_be_read_holds_nothing_for_good() {
 }
 
 #[test]
-fn a_last_damage_that_is_gone_while_a_review_is_needed_is_a_new_one() {
-    let a = World::new("damage-gone");
-    a.noted(&a.publisher);
-    let (job, plan) = a.asked();
-    let dir = a.dir.join("data/merges");
-    fs::write(dir.join("findings.review-needed"), "").unwrap();
-    let b = a.beside();
-    for _ in 0..2 {
-        let (other, _) = b.asked();
-        stop(&b, other);
+fn a_last_damage_that_is_gone_is_a_new_one() {
+    // The number is there before anything is noted, so a missing one is never the first.
+    for (i, gone) in [
+        &["findings.damages"][..],
+        &["findings.damages", "findings.json"],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let a = World::new(&format!("damage-gone-{i}"));
+        a.noted(&a.publisher);
+        let (job, plan) = a.asked();
+        // Another editor finds a damage, and does the review again that is needed then.
+        damaged_and_cleared(&a);
+        let dir = a.dir.join("data/merges");
+        for name in gone {
+            fs::remove_file(dir.join(name)).unwrap();
+        }
+        let State::Confirm { plan: again } = said_yes(&a, job, &plan, Answers::default()) else {
+            panic!("it was taken: {gone:?}")
+        };
+        assert!(again.review.history.is_some(), "{gone:?}");
+        assert!(dir.join("findings.review-needed").exists());
+        // A review that is asked for after that counts.
+        a.publisher.review(job, again.ask, "claude").unwrap();
+        let fresh = a.next(job, again.ask);
+        assert_eq!(fresh.review.history, None);
+        assert!(matches!(a.yes(job, &fresh), State::Opened { .. }));
     }
+}
+
+#[test]
+fn what_was_noted_without_a_last_damage_needs_a_review() {
+    let w = World::new("no-first-number");
+    w.noted(&w.publisher);
+    // Nothing is there: that is no damage.
+    let pause = w.gh("agent-pause");
+    fs::write(&pause, "").unwrap();
+    let job = w.start();
+    w.paused();
+    let dir = w.dir.join("data/merges");
+    assert!(dir.join("findings.damages").exists());
     assert!(!dir.join("findings.review-needed").exists());
-    std::mem::forget(b);
-    let after = said_yes(&a, job, &plan, Answers::default());
-    assert!(matches!(after, State::Confirm { .. }), "it was taken");
-    stop(&a, job);
+    fs::remove_file(&pause).unwrap();
+    assert_eq!(w.plan(job).review.history, None);
+    stop(&w, job);
+    // Its note is there without the number, as another program may leave it.
+    fs::remove_file(dir.join("findings.damages")).unwrap();
+    let next = w.beside();
+    for file in ["reviews", "paused"] {
+        fs::remove_file(next.gh(file)).unwrap();
+    }
+    fs::write(&pause, "").unwrap();
+    let job = next.start();
+    next.paused();
+    assert!(dir.join("findings.review-needed").exists());
+    fs::remove_file(&pause).unwrap();
+    // The review that is asked for next is the one that is needed.
+    assert_eq!(next.plan(job).review.history, None);
+    assert!(!dir.join("findings.review-needed").exists());
+    stop(&next, job);
+    std::mem::forget(next);
 }
 
 /// `a`, asked with nothing found, and where another editor's note of what must be fixed in the very

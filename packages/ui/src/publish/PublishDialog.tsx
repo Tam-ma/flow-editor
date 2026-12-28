@@ -22,6 +22,7 @@ import { Details, Stages, sentence, stageOf, useBrowser } from "./parts.tsx";
 import type { PublishedVersion } from "./progress.ts";
 import { placeIn } from "./review.ts";
 import {
+  blocks,
   isIn,
   type PublishJob,
   type PublishSession,
@@ -150,27 +151,37 @@ export function PublishDialog(props: Props) {
   const over = !job || !["working", "confirm"].includes(job.state.state);
   const about = job ? job.versions[0] : target?.open;
   const versions = job?.versions ?? (target ? [target.open] : []);
-  const unfinished = over ? left.filter((n) => n.place === "unfinished") : [];
+  const isNow = (n: PublishNote) => n.place === "unfinished" || blocks(n);
+  const unfinished = over ? left.filter(isNow) : [];
   /** The note that held it, until the person goes on. */
   const [stopped, setStopped] = useState<PublishNote | null>(null);
-  /** The note of this very publish, by what was reviewed. */
-  const mine = unfinished.find((n) => !!job && n.name === job.commit);
+  /** The note of this very publish, by its number: another one may be of the same commit. */
+  const mine = unfinished.find((n) => !!job && n.publish === job.id);
+  /**
+   * Whether a note is still the one that held it, as far as it says which one it is; or their whole
+   * folder, with that one in it.
+   */
+  const isStopped = (n: PublishNote) =>
+    !!stopped &&
+    n.place === stopped.place &&
+    (n.id === "" ||
+      (n.name === stopped.name && (n.publish ?? stopped.publish) === stopped.publish));
   /**
    * That; or the one with any of these versions, which holds them; or that very one, when nobody can
    * read any more what it has. One that was opened is held by none.
    */
   const named =
     mine ?? (opened ? undefined : unfinished.find((n) => versions.some((v) => isIn(n, v))));
-  const own =
-    named ??
-    unfinished.find(
-      (n) => n.name === stopped?.name || (stopped && n.broken === "unread" && n.name === ""),
-    );
+  const own = named ?? unfinished.find(isStopped);
   const failed = job?.state.state === "failed" ? job.state : null;
   /** Its note comes first: this version is not published again before that is forgotten. */
   const holds =
     !!own && (failed ? fateOf(failed) !== "busy" : !job && !!target && !target.open.published);
-  if (holds && named && named.name !== stopped?.name) setStopped(named);
+  if (holds && named && named.publish !== stopped?.publish) {
+    setStopped(named);
+    // What was done with another one is not said of this one.
+    setForgotten(null);
+  }
   // The person goes on from there: a draft asks GitHub, and forgetting a note never does.
   const ended = !!stopped && !own && over;
   const state = holds
@@ -226,9 +237,9 @@ export function PublishDialog(props: Props) {
         </Note>
       ) : null}
       {others.map((note) => (
-        <Note key={note.id} {...notes} note={note} />
+        <Note key={`${note.place} ${note.id}`} {...notes} note={note} />
       ))}
-      {over ? <Earlier {...notes} notes={left.filter((n) => n.place !== "unfinished")} /> : null}
+      {over ? <Earlier {...notes} notes={left.filter((n) => !isNow(n))} /> : null}
     </>
   );
   const done = state === "published" || state === "opened" || !about;
@@ -276,7 +287,7 @@ export function PublishDialog(props: Props) {
             <Unnoted why={failed.unnoted} />
           </div>
         ) : null}
-        {!ended ? null : forgotten?.name === stopped.name && forgotten.place === stopped.place ? (
+        {!ended ? null : forgotten && isStopped(forgotten) ? (
           <Forgotten note={forgotten} />
         ) : (
           <Gone host={host} branch={stopped.branch} />
@@ -422,6 +433,7 @@ function Part(
             versions={versions}
             agents={agents}
             telling={job?.telling ?? false}
+            still={job?.still ?? false}
             changed={changed}
             sent={!job?.sent ? null : job.unread ? FATE.unknown : STEPS.push[0]}
             onClose={onClose}

@@ -121,6 +121,7 @@ Every screen, dialog and state at 1440×900, with made-up flows. Runs are simula
 - [publish-unfinished.png](publish-unfinished.png): Publish: started and not finished: a link to GitHub, and the way to forget its note here.
 - [publish-elsewhere.png](publish-elsewhere.png): Publish: the notes are in use, so this publish may be going on: a link to GitHub, and nothing to forget.
 - [publish-no-note.png](publish-no-note.png): Publish: something has the name of a note and can never be read as one: a link to GitHub, and the way to set it aside.
+- [publish-no-folder.png](publish-no-folder.png): Publish: something is where the folder of the notes belongs: a link to GitHub, and the way to set it aside.
 - [publish-earlier-version.png](publish-earlier-version.png): Publish: what an earlier version of the app noted, a line for each, above a draft that can be published.
 - [publish-review-again.png](publish-review-again.png): Publish: what reviews found could not be read or noted on this computer; the one button reviews it again.
 - [publish-no-agent.png](publish-no-agent.png): Publish: no coding agent is ready to review, and why each one is not.

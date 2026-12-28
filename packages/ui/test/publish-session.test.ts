@@ -18,9 +18,14 @@ import { EVERY_MS, LOOK_MS, PublishSession, useProgress } from "../src/publish/s
 import { type SourceDef, sourceOf } from "../src/sources.ts";
 import { flow, LOCAL, ROOT, seeded } from "./flows-app.tsx";
 
+/** The hosts of a test. */
+const hosts: MemoryPublisher[] = [];
+
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  // A publish that a test left goes on looking, also in the time that a later test makes up.
+  for (const host of hosts.splice(0)) host.read = () => new Promise(() => {});
 });
 
 const version = {
@@ -42,6 +47,7 @@ const NOTE = noteOf({
 });
 function session() {
   const host = new MemoryPublisher();
+  hosts.push(host);
   host.pauseMs = 1;
   const s = new PublishSession(host);
   const state = () => s.getState()?.state;
@@ -427,6 +433,60 @@ describe("a publish", () => {
     expect(state()).toEqual(opened);
     s.clear();
     expect(s.getState()).toBe(null);
+  });
+
+  it("can be cancelled while the host stays at a question that was answered", async () => {
+    for (const how of ["confirm", "review"] as const) {
+      const { host, s, state, until, start } = session();
+      await start();
+      await until("confirm");
+      const question = state()!;
+      let now: PublishState = question;
+      at(host, () => now);
+      host[how] = never;
+      void (how === "confirm" ? s.confirm(YES) : s.review("codex"));
+      const cancel = vi.fn<(job: string) => Promise<void>>(never);
+      host.cancel = cancel;
+      // Not before the host was seen to stay there.
+      await s.cancel();
+      expect(cancel).not.toHaveBeenCalled();
+      const sent = how === "confirm";
+      const still = () =>
+        waitFor(() => expect(s.getState()).toMatchObject({ still: true, telling: true, sent }));
+      await still();
+      // The first cancel is lost too, and the host refuses the second one.
+      void s.cancel();
+      expect(s.getState()).toMatchObject({ still: false, telling: true, sent });
+      await still();
+      cancel.mockRejectedValueOnce(new HostError("busy", "it is too late"));
+      void s.cancel();
+      await waitFor(() => expect(s.getState()?.refused).toBe("it is too late"));
+      await still();
+      // It takes the third one, and is seen at the question once more: that is not asked again.
+      cancel.mockResolvedValueOnce();
+      void s.cancel();
+      await still();
+      expect(state()).toEqual(question);
+      expect(cancel).toHaveBeenCalledTimes(3);
+      now = { state: "cancelled" };
+      await until("cancelled");
+      expect(s.getState()).toMatchObject({ still: false, telling: false });
+    }
+  });
+
+  it("does not ask again when the host is seen at its question right after a cancel", async () => {
+    const { host, s, state, until, start } = session();
+    await start();
+    await until("confirm");
+    const question = state()!;
+    const next: PublishState[] = [question];
+    at(host, () => next.shift() ?? { state: "cancelled" });
+    host.cancel = async () => {};
+    const seen: unknown[] = [];
+    s.subscribe(() => seen.push([state()?.state, s.getState()?.telling]));
+    await s.cancel();
+    expect(state()).toEqual({ state: "cancelled" });
+    expect(seen).not.toContainEqual(["confirm", false]);
   });
 
   it("asks a new question all the same when the answer to the last one never comes", async () => {

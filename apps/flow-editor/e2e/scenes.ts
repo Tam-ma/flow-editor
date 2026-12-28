@@ -1263,6 +1263,7 @@ export const SCENES: Scene[] = [
       const note = {
         place: "unfinished" as const,
         id: "a",
+        publish: "another-publish",
         name: "a".repeat(40),
         branch: "flow/lite-sample-pack-1.1.1",
         versions: [{ folder: "lite", id: "sample-pack", version: "1.1.1" }],
@@ -1286,6 +1287,7 @@ export const SCENES: Scene[] = [
       const note = {
         place: "unfinished" as const,
         id: "a",
+        publish: null,
         name: "a".repeat(40),
         branch: null,
         versions: [],
@@ -1303,10 +1305,35 @@ export const SCENES: Scene[] = [
     },
   },
   {
+    name: "publish-no-folder",
+    says: "Publish: something is where the folder of the notes belongs: a link to GitHub, and the way to set it aside.",
+    go: async (page) => {
+      const note = {
+        place: "unfinished" as const,
+        id: "",
+        publish: null,
+        name: "",
+        branch: null,
+        versions: [],
+        never: null,
+        pull: null,
+        contents: null,
+        stranger: false,
+        broken: "no-note" as const,
+        path: "/made-up/unfinished",
+        busy: null,
+        mark: null,
+      };
+      await publishing(page, { left: [note] });
+      await expect(page.getByRole("button", { name: "Set it aside" })).toBeVisible();
+    },
+  },
+  {
     name: "publish-earlier-version",
     says: "Publish: what an earlier version of the app noted, a line for each, above a draft that can be published.",
     go: async (page) => {
       const note = {
+        publish: null,
         versions: [],
         never: null,
         contents: null,

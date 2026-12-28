@@ -230,7 +230,7 @@ pub enum Broken {
     /// It cannot be read now. That is not damage: the next look may read it.
     Unread,
     /// What is there can never be read as one: it is no file, or too large, or its name is not the
-    /// name of one.
+    /// name of one; or it is where the folder of the notes belongs, and is no folder.
     NoNote,
 }
 
@@ -274,9 +274,16 @@ pub enum Never {
     Unasked,
 }
 
+/// Whether this can be the number of a publish.
+pub fn is_number(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64
+}
+
 /// What a note holds: nothing of a flow's text, and nothing that could be sent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Note {
+    /// The number of the publish it is of, which the window made: two may have the same commit.
+    pub publish: String,
     pub branch: String,
     /// Each version that was chosen. The first gives the branch its name.
     pub versions: Vec<Version>,
@@ -301,6 +308,7 @@ impl Note {
         let first = self.versions.first();
         let mut each = self.versions.iter().enumerate();
         self.commit == commit
+            && is_number(&self.publish)
             && first.is_some_and(|v| v.branch() == self.branch)
             && each.all(|(i, v)| v.fits() && !self.versions[..i].contains(v))
             && opened.is_none_or(|o| {
@@ -316,6 +324,8 @@ pub struct Left {
     pub place: Place,
     /// The name of its file byte by byte, for two that look alike; none of the whole folder.
     pub id: String,
+    /// The number of the publish it is of, when it says one: a file's name is only of its commit.
+    pub publish: Option<String>,
     /// The name of its file, without the end, as it is shown.
     pub name: String,
     pub branch: Option<String>,
@@ -327,8 +337,8 @@ pub struct Left {
     /// GitHub named another account than the one that was said yes to.
     pub stranger: bool,
     pub broken: Option<Broken>,
-    /// Where that is which the person has to look at, when it is no note, or when the lock cannot
-    /// be used: for the window, and nowhere else. It is only shown, so it may be no exact path.
+    /// Where that is which the person has to look at, when it is no note or cannot be read, or when
+    /// the lock cannot be used: for the window, and nowhere else. It is only shown, so it may be no exact path.
     pub path: Option<String>,
     /// The notes are in use, and nothing is known of how this one ended: it may go on.
     pub busy: Option<Busy>,
@@ -344,6 +354,7 @@ impl Left {
             place,
             id: bytes.map(|b| format!("{b:02x}")).collect(),
             name: shown(entry),
+            publish: None,
             branch: None,
             versions: vec![],
             never: None,
@@ -367,8 +378,9 @@ const UNREAD: &str = "A note can't be read right now. Try again.";
 const DAMAGED: &str = "The note of a publish is damaged, and nothing is published before it is \
                        forgotten.";
 
-const NO_NOTE: &str = "Something in the app's folder has the name of a note and can't be read as \
-                       one. Nothing is published before it is set aside.";
+const NO_NOTE: &str = "Something in the app's folder has the name of a note, or of a folder of \
+                       notes, and can't be read as one. Nothing is published before it is set \
+                       aside.";
 
 const NO_FOLDER: &str = "the app's folder on this computer can't be found or made, and nothing is \
                          published without it";
@@ -430,6 +442,15 @@ pub fn is_no_note(file: &Path) -> bool {
     fs::symlink_metadata(file).is_ok_and(|m| !m.is_file() || m.len() > LIMIT)
 }
 
+/// Whether something is where a folder belongs that is none, and does not lead to one: no later look
+/// finds one there. Of what cannot be looked at now, nobody knows.
+fn is_in_the_way(dir: &Path) -> bool {
+    match fs::metadata(dir) {
+        Ok(is) => !is.is_dir(),
+        Err(e) => e.kind() == io::ErrorKind::NotFound && dir.is_symlink(),
+    }
+}
+
 /// The name of an entry without the end, as it is shown: what is no text in it is written out.
 fn shown(entry: &OsStr) -> String {
     let written = || format!("{entry:?}").trim_matches('"').to_owned();
@@ -450,6 +471,8 @@ fn remove(file: &Path) -> io::Result<()> {
 #[derive(Debug, Clone, Default)]
 pub struct Notes(pub Option<PathBuf>);
 
+const PLACES: [Place; 3] = [Place::Unfinished, Place::Publishes, Place::Merges];
+
 impl Notes {
     fn dir(&self, place: Place) -> Option<PathBuf> {
         let name = match place {
@@ -461,7 +484,7 @@ impl Notes {
     }
 
     pub fn tidy(&self) {
-        for dir in [Place::Unfinished, Place::Publishes].map(|p| self.dir(p)) {
+        for dir in PLACES.map(|p| self.dir(p)) {
             dir.iter().for_each(|dir| tidy(dir));
         }
     }
@@ -496,8 +519,10 @@ impl Notes {
             return Err(HostError::new(ErrorKind::Io, NO_FOLDER));
         };
         let all = self.of(Place::Unfinished);
+        let blocked = PLACES.iter().any(|p| self.in_the_way(*p).is_some());
         // Whatever they are of may be one of these versions.
-        if let Some(broken) = all.iter().find_map(|l| l.broken) {
+        let broken = all.iter().find_map(|l| l.broken);
+        if let Some(broken) = blocked.then_some(Broken::NoNote).or(broken) {
             let why = match broken {
                 Broken::Damaged => DAMAGED,
                 Broken::Unread => UNREAD,
@@ -520,6 +545,7 @@ impl Notes {
     fn get(&self, place: Place, entry: &OsStr) -> Option<Left> {
         let file = self.dir(place)?.join(entry);
         let mut left = Left::unread(place, entry);
+        left.path = Some(file.display().to_string());
         let name = &*left.name.clone();
         let fits = self.file(place, name).as_ref() == Some(&file);
         match place {
@@ -528,7 +554,6 @@ impl Notes {
                     return None;
                 }
                 left.broken = Some(Broken::NoNote);
-                left.path = Some(file.display().to_string());
                 return Some(left);
             }
             _ if !fits => return None,
@@ -541,7 +566,7 @@ impl Notes {
                 return Some(left);
             };
             left.mark = Some(mark?);
-            left.broken = None;
+            (left.broken, left.path) = (None, None);
             let text = text(&file).ok().flatten();
             let same = text.filter(|t| left.mark == Some(sha256(t)));
             left.branch = same.and_then(|t| old_branch(&t));
@@ -551,9 +576,10 @@ impl Notes {
             return Some(left);
         };
         let text = text?;
-        left.broken = None;
+        (left.broken, left.path) = (None, None);
         left.mark = Some(sha256(&text));
         if let Some(note) = read_note(&text).filter(|n| n.fits(name)) {
+            left.publish = Some(note.publish);
             left.branch = Some(note.branch);
             left.versions = note.versions;
             left.never = note.never;
@@ -586,10 +612,22 @@ impl Notes {
         Ok(names)
     }
 
+    /// What is where the folder of a place belongs, when it is none.
+    fn in_the_way(&self, place: Place) -> Option<PathBuf> {
+        self.dir(place).filter(|dir| is_in_the_way(dir))
+    }
+
     fn of(&self, place: Place) -> Vec<Left> {
-        let Ok(names) = self.entries(place) else {
+        let blocked = self.in_the_way(place).is_some();
+        let names = self.entries(place);
+        let Some(names) = names.ok().filter(|_| !blocked) else {
             // There may be any note in it.
-            return vec![Left::unread(place, OsStr::new(""))];
+            let mut left = Left::unread(place, OsStr::new(""));
+            left.path = self.dir(place).map(|d| d.display().to_string());
+            if blocked {
+                left.broken = Some(Broken::NoNote);
+            }
+            return vec![left];
         };
         let names = names.iter();
         let mut all: Vec<Left> = names.filter_map(|name| self.get(place, name)).collect();
@@ -633,18 +671,26 @@ impl Notes {
 
     /// Gives what can never be read as a note another name in the same folder, under which it is
     /// none, and changes nothing in it. The id is only compared with what is in the folder, and
-    /// never made into a path: it comes from the window.
-    pub fn set_aside(&self, id: &str) -> Result<(), HostError> {
+    /// never made into a path: it comes from the window. Without one it is what is in the way of the
+    /// folder itself.
+    pub fn set_aside(&self, place: Place, id: &str) -> Result<(), HostError> {
         let changed = || invalid("this has changed since it was shown: look again");
-        let dir = self.dir(Place::Unfinished).ok_or_else(changed)?;
-        let _ours = self.sending().map_err(super::progress::failed)?;
         let failed = |e: io::Error| crate::io(format!("it could not be renamed: {e}"));
-        let all = self.entries(Place::Unfinished).map_err(failed)?;
-        let entry = all.iter().find(|entry| {
-            let left = self.get(Place::Unfinished, entry);
-            left.is_some_and(|l| l.id == id && l.broken == Some(Broken::NoNote))
-        });
-        let file = dir.join(entry.ok_or_else(changed)?);
+        let dir = self.dir(place).ok_or_else(changed)?;
+        let _one;
+        let file = if id.is_empty() {
+            // The locks of the notes are in the folder that is not there.
+            _one = lock(self.0.as_ref().ok_or_else(changed)?).map_err(failed)?;
+            self.in_the_way(place).ok_or_else(changed)?
+        } else {
+            _one = self.sending().map_err(super::progress::failed)?;
+            let all = self.entries(place).map_err(failed)?;
+            let entry = all.iter().find(|entry| {
+                let left = self.get(place, entry);
+                left.is_some_and(|l| l.id == id && l.broken == Some(Broken::NoNote))
+            });
+            dir.join(entry.ok_or_else(changed)?)
+        };
         let done = super::review::set_aside(&file, "set-aside");
         done.map(|_| ()).map_err(failed)
     }

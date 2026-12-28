@@ -59,7 +59,7 @@ fn a_pull_request_with_what_was_reviewed_leaves_no_note() {
     assert_eq!(
         fs::read_to_string(copy).unwrap(),
         summed(
-            json!({ "branch": BRANCH, "versions": [lite("sample-pack", "1.1.0")],
+            json!({ "publish": job, "branch": BRANCH, "versions": [lite("sample-pack", "1.1.0")],
                 "commit": plan.commit, "never": null, "opened": null })
         )
         .to_string()
@@ -216,8 +216,10 @@ fn a_note_that_came_after_the_question_holds_the_yes() {
     // It is named for another one of its versions.
     let other = "flow/lite-other-pack-1.0.0";
     let versions = [lite("other-pack", "1.0.0"), lite("sample-pack", "1.1.0")];
-    let note = summed(json!({ "branch": other, "versions": versions,
-        "commit": theirs, "never": null, "opened": null }));
+    let note = summed(
+        json!({ "publish": "x", "branch": other, "versions": versions,
+        "commit": theirs, "never": null, "opened": null }),
+    );
     fs::write(w.left(&theirs), note.to_string()).unwrap();
     let State::Failed { message, fate, .. } = w.yes(job, &plan) else {
         panic!();
@@ -288,8 +290,9 @@ fn a_version_with_a_note_does_not_go_along_with_another() {
 }
 
 const UNREAD: &str = "A note can't be read right now. Try again.";
-const NO_NOTE: &str = "Something in the app's folder has the name of a note and can't be read as \
-                       one. Nothing is published before it is set aside.";
+const NO_NOTE: &str = "Something in the app's folder has the name of a note, or of a folder of \
+                       notes, and can't be read as one. Nothing is published before it is set \
+                       aside.";
 
 #[test]
 fn nothing_is_published_while_a_note_or_their_folder_cannot_be_read() {
@@ -304,15 +307,12 @@ fn nothing_is_published_while_a_note_or_their_folder_cannot_be_read() {
         fs::remove_dir_all(&dir).unwrap();
         fs::write(&dir, "").unwrap();
     };
-    for (cannot, is, why) in [
-        (&note as &dyn Fn(), Broken::NoNote, NO_NOTE),
-        (&folder, Broken::Unread, UNREAD),
-    ] {
+    for cannot in [&note as &dyn Fn(), &folder] {
         cannot();
         let e = starts(&w.publisher, w.setup(), w.request()).unwrap_err();
-        assert_eq!((e.kind, &*e.message), (ErrorKind::Io, why));
+        assert_eq!((e.kind, &*e.message), (ErrorKind::Io, NO_NOTE));
         let shown = w.publisher.unfinished().remove(0);
-        assert_eq!((shown.broken, shown.mark), (Some(is), None));
+        assert_eq!((shown.broken, shown.mark), (Some(Broken::NoNote), None));
     }
     assert!(w.calls().is_empty());
     // Nor after the yes.
@@ -359,7 +359,7 @@ fn what_can_never_be_a_note_is_only_set_aside_by_the_person() {
             let shown = editor.unfinished().remove(0);
             let no = starts(&editor, setup, request).unwrap_err();
             let kept = editor.forget(shown.place, &shown.name, "").unwrap_err();
-            editor.set_aside(&shown.id).unwrap();
+            editor.set_aside(Place::Unfinished, &shown.id).unwrap();
             (shown, no, kept, editor.unfinished())
         });
         assert_eq!((shown.broken, shown.mark), (Some(Broken::NoNote), None));
@@ -384,17 +384,20 @@ fn only_what_can_never_be_a_note_is_set_aside() {
     // A note, a damaged one, and one that is gone.
     for text in [fs::read_to_string(&file).unwrap(), "{ damaged".into()] {
         fs::write(&file, &text).unwrap();
-        assert!(w.publisher.set_aside(&note.id).is_err());
+        assert!(w.publisher.set_aside(Place::Unfinished, &note.id).is_err());
         assert_eq!(fs::read_to_string(&file).unwrap(), text);
     }
     fs::remove_file(&file).unwrap();
-    assert!(w.publisher.set_aside(&note.id).is_err());
-    assert!(w.publisher.set_aside("../merges/findings").is_err());
+    assert!(w.publisher.set_aside(Place::Unfinished, &note.id).is_err());
+    assert!(w
+        .publisher
+        .set_aside(Place::Unfinished, "../merges/findings")
+        .is_err());
     fs::create_dir(&file).unwrap();
     // Not while another editor writes to GitHub.
     let lock = fs::File::create(file.with_file_name("sending.lock")).unwrap();
     lock.lock().unwrap();
-    assert!(w.publisher.set_aside(&note.id).is_err());
+    assert!(w.publisher.set_aside(Place::Unfinished, &note.id).is_err());
     assert!(file.exists());
     lock.unlock().unwrap();
     #[cfg(unix)]
@@ -403,7 +406,7 @@ fn only_what_can_never_be_a_note_is_set_aside() {
         let dir = file.parent().unwrap();
         let allow = |mode| fs::set_permissions(dir, fs::Permissions::from_mode(mode)).unwrap();
         allow(0o500);
-        let done = w.publisher.set_aside(&note.id);
+        let done = w.publisher.set_aside(Place::Unfinished, &note.id);
         allow(0o700);
         let e = done.unwrap_err();
         assert_eq!(e.kind, ErrorKind::Io);
@@ -525,6 +528,9 @@ fn a_note_that_says_something_else_is_damaged_and_holds_every_publish() {
             json!([own, { "folder": "more", "id": "other-pack", "version": "1.0.0" }]),
         ),
         with("commit", json!("e".repeat(40))),
+        with("publish", json!("")),
+        with("publish", json!("x".repeat(65))),
+        with("publish", Value::Null),
         alone(opened(0, "other")),
         alone(opened(7, "reviewed")),
         with("more", json!(1)),
@@ -561,11 +567,25 @@ fn a_note_that_cannot_be_read_now_is_not_damaged_and_stays() {
     allow(0o000);
     let shown = w.publisher.unfinished().remove(0);
     assert_eq!((shown.broken, &shown.mark), (Some(Broken::Unread), &None));
+    assert_eq!(shown.path, Some(file.display().to_string()));
     assert_eq!(forget(&w, &shown).unwrap_err().kind, ErrorKind::Io);
     // It may be read again, so it is not set aside either.
-    assert!(w.publisher.set_aside(&note.id).is_err());
+    assert!(w.publisher.set_aside(Place::Unfinished, &note.id).is_err());
     assert!(file.exists());
     allow(0o600);
+    assert_eq!(w.publisher.unfinished(), std::slice::from_ref(&note));
+    // Nor is their folder in the way of one when it cannot be read now.
+    let dir = w.unfinished();
+    let allow = |mode| fs::set_permissions(&dir, fs::Permissions::from_mode(mode)).unwrap();
+    allow(0o300);
+    let shown = w.publisher.unfinished().remove(0);
+    let e = starts(&w.publisher, w.setup(), w.request()).unwrap_err();
+    let aside = w.publisher.set_aside(Place::Unfinished, "");
+    allow(0o700);
+    assert_eq!((shown.broken, &*shown.id), (Some(Broken::Unread), ""));
+    assert_eq!(shown.path, Some(dir.display().to_string()));
+    assert_eq!((e.kind, &*e.message), (ErrorKind::Io, UNREAD));
+    assert!(aside.is_err());
     assert_eq!(w.publisher.unfinished(), [note]);
 }
 
@@ -749,9 +769,11 @@ fn a_note_says_while_another_editor_may_be_at_it() {
     w.paused();
     // An earlier one, of which it is known how it ended, is not what goes on now.
     let known = "d".repeat(40);
-    let note = summed(json!({ "branch": "flow/lite-other-pack-1.0.0",
+    let note = summed(
+        json!({ "publish": "x", "branch": "flow/lite-other-pack-1.0.0",
         "versions": [lite("other-pack", "1.0.0")], "commit": known, "never": "refused",
-        "opened": null }));
+        "opened": null }),
+    );
     fs::write(w.left(&known), note.to_string()).unwrap();
     let other = w.beside();
     let busy = || {
@@ -795,9 +817,11 @@ fn a_look_at_the_notes_is_no_miss_when_nobody_can_say_who_publishes() {
     assert!(first.publisher.unfinished().is_empty());
     assert!(lock.is_file());
     let name = "d".repeat(40);
-    let note = summed(json!({ "branch": "flow/lite-other-pack-1.0.0",
+    let note = summed(
+        json!({ "publish": "x", "branch": "flow/lite-other-pack-1.0.0",
         "versions": [lite("other-pack", "1.0.0")], "commit": name, "never": null,
-        "opened": null }));
+        "opened": null }),
+    );
     fs::write(w.left(&name), note.to_string()).unwrap();
     // It cannot be opened, by anybody. That is no other editor, and is said as what it is.
     fs::remove_file(&lock).unwrap();
@@ -816,9 +840,11 @@ fn a_pipe_in_place_of_a_lock_holds_up_no_look_and_no_write() {
     let lock = dir.join("sending.lock");
     let (job, plan) = w.asked();
     let name = "d".repeat(40);
-    let note = summed(json!({ "branch": "flow/lite-other-pack-1.0.0",
+    let note = summed(
+        json!({ "publish": "x", "branch": "flow/lite-other-pack-1.0.0",
         "versions": [lite("other-pack", "1.0.0")], "commit": name, "never": null,
-        "opened": null }));
+        "opened": null }),
+    );
     fs::write(w.left(&name), note.to_string()).unwrap();
     let elsewhere = w.dir.join("elsewhere");
     let link = || std::os::unix::fs::symlink(&elsewhere, &lock).unwrap();
@@ -1050,9 +1076,14 @@ fn whatever_ends_as_a_note_does_and_is_none_holds_every_publish() {
             "notes/../notes",
             "x",
         ] {
-            assert!(w.publisher.set_aside(name).is_err(), "{name}");
+            assert!(
+                w.publisher.set_aside(Place::Unfinished, name).is_err(),
+                "{name}"
+            );
         }
-        w.publisher.set_aside(&shown[0].id).unwrap();
+        w.publisher
+            .set_aside(Place::Unfinished, &shown[0].id)
+            .unwrap();
     }
     assert!(w.publisher.unfinished().is_empty());
     assert_eq!(fs::read(&outside).unwrap(), b"theirs");
@@ -1082,11 +1113,18 @@ fn of_two_names_that_look_alike_only_the_one_that_was_chosen_is_set_aside() {
     let shown = w.publisher.unfinished();
     assert_eq!(shown[0].name, shown[1].name);
     let hex = |name: &[u8]| -> String { name.iter().map(|b| format!("{b:02x}")).collect() };
-    w.publisher.set_aside(&hex(b"a\xffb.json")).unwrap();
+    w.publisher
+        .set_aside(Place::Unfinished, &hex(b"a\xffb.json"))
+        .unwrap();
     assert!(text.exists() && !odd.exists());
     // The name that is shown is not what it is known by.
-    assert!(w.publisher.set_aside(&shown[0].name).is_err());
-    w.publisher.set_aside(&hex(br"a\xFFb.json")).unwrap();
+    assert!(w
+        .publisher
+        .set_aside(Place::Unfinished, &shown[0].name)
+        .is_err());
+    w.publisher
+        .set_aside(Place::Unfinished, &hex(br"a\xFFb.json"))
+        .unwrap();
     assert!(w.publisher.unfinished().is_empty());
 }
 
@@ -1102,7 +1140,7 @@ fn a_name_as_long_as_can_be_is_set_aside_under_a_short_one() {
     fs::write(&file, "theirs").unwrap();
     assert!(starts(&w.publisher, w.setup(), w.request()).is_err());
     let shown = w.publisher.unfinished().remove(0);
-    w.publisher.set_aside(&shown.id).unwrap();
+    w.publisher.set_aside(Place::Unfinished, &shown.id).unwrap();
     assert!(!file.exists());
     let there = |n: usize| fs::read(dir.join(format!("long-name.set-aside-{n}"))).unwrap();
     assert_eq!((&*there(1), &*there(2)), (&b"earlier"[..], &b"theirs"[..]));
@@ -1118,9 +1156,166 @@ fn a_folder_of_notes_that_leads_nowhere_is_not_an_empty_one() {
     std::os::unix::fs::symlink(w.dir.join("nowhere"), &dir).unwrap();
     w.noted(&w.publisher);
     let shown = w.publisher.unfinished();
-    assert_eq!(shown[0].broken, Some(Broken::Unread));
+    assert_eq!(shown[0].broken, Some(Broken::NoNote));
     let e = starts(&w.publisher, w.setup(), w.request()).unwrap_err();
-    assert_eq!((e.kind, &*e.message), (ErrorKind::Io, UNREAD));
+    assert_eq!((e.kind, &*e.message), (ErrorKind::Io, NO_NOTE));
+    // The link is set aside, and nothing is made where it leads.
+    w.publisher.set_aside(Place::Unfinished, "").unwrap();
+    assert!(dir.with_extension("set-aside-1").is_symlink());
+    assert!(matches!(w.confirmed(), State::Opened { .. }));
+    assert!(!w.dir.join("nowhere").exists());
+}
+
+#[test]
+fn what_is_in_the_way_of_a_folder_of_notes_is_set_aside_by_the_person() {
+    for (i, (place, name)) in [
+        (Place::Unfinished, "unfinished"),
+        (Place::Publishes, "publishes"),
+        (Place::Merges, "merges"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let w = World::new(&format!("in-the-way-{i}"));
+        w.noted(&w.publisher);
+        let data = w.dir.join("data");
+        let dir = data.join(name);
+        fs::create_dir_all(&data).unwrap();
+        fs::write(&dir, "theirs").unwrap();
+        // What was set aside before is not written over.
+        let aside = |n: usize| data.join(format!("{name}.set-aside-{n}"));
+        fs::write(aside(1), "earlier").unwrap();
+        let shown = w.publisher.unfinished();
+        assert_eq!(shown.len(), 1, "{shown:?}");
+        let what = (shown[0].place, &*shown[0].id, shown[0].broken);
+        assert_eq!(what, (place, "", Some(Broken::NoNote)));
+        assert_eq!(shown[0].path, Some(dir.display().to_string()));
+        // It blocks until it was set aside, by nobody but the person.
+        for _ in 0..2 {
+            let e = starts(&w.publisher, w.setup(), w.request()).unwrap_err();
+            assert_eq!((e.kind, &*e.message), (ErrorKind::Io, NO_NOTE));
+        }
+        assert!(w.calls().is_empty() && dir.is_file());
+        w.publisher.set_aside(place, "").unwrap();
+        let there = |n: usize| fs::read_to_string(aside(n)).unwrap();
+        assert_eq!((&*there(1), &*there(2)), ("earlier", "theirs"));
+        assert!(w.publisher.unfinished().is_empty());
+        assert!(matches!(w.confirmed(), State::Opened { .. }), "{name}");
+        // A folder that is one is in the way of nothing.
+        assert!(dir.is_dir());
+        let e = w.publisher.set_aside(place, "").unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Invalid);
+        assert!(dir.is_dir() && !aside(3).exists());
+    }
+}
+
+#[test]
+fn two_publishes_of_one_commit_are_told_apart() {
+    let a = World::new("one-commit");
+    a.noted(&a.publisher);
+    let b = a.beside();
+    // The same files, author, message and parent, in the same second.
+    fs::write(a.gh("date"), "2026-01-02T03:04:05Z").unwrap();
+    let first = a.start_with(a.watched());
+    let plan = a.plan(first);
+    let second = b.start_with(b.watched());
+    assert_eq!(b.plan(second).commit, plan.commit);
+    // Both end without a word of GitHub's, so that their notes say the same but for the number.
+    fs::write(a.gh("refuses"), "connection reset").unwrap();
+    a.yes(first, &plan);
+    let [mine] = &a.publisher.unfinished()[..] else {
+        panic!()
+    };
+    assert_eq!(mine.publish.as_deref(), Some(first));
+    // The other one neither goes on over that note, nor removes it.
+    let state = b.yes(second, &plan);
+    assert!(
+        matches!(&state, State::Failed { fate, .. } if *fate == Fate::Held),
+        "{state:?}"
+    );
+    assert_eq!(a.publisher.unfinished(), std::slice::from_ref(mine));
+    // Once it is forgotten there may be a note of that very name again, of another publish.
+    forget(&a, mine).unwrap();
+    a.hub(&["branch", "-D", BRANCH]);
+    let third = b.start_with(b.watched());
+    let again = b.plan(third);
+    assert_eq!(again.commit, plan.commit);
+    b.yes(third, &again);
+    let [theirs] = &a.publisher.unfinished()[..] else {
+        panic!()
+    };
+    assert_eq!((&theirs.name, theirs.never), (&mine.name, mine.never));
+    assert_eq!(theirs.publish.as_deref(), Some(third));
+    // What was shown of the first does not forget it.
+    let e = forget(&a, mine).unwrap_err();
+    assert!(e.message.contains("look again"), "{e}");
+    assert_eq!(a.publisher.unfinished(), std::slice::from_ref(theirs));
+    std::mem::forget(b);
+}
+
+#[test]
+fn a_branch_that_somebody_else_made_of_the_same_commit_is_not_taken_for_its_own() {
+    let w = World::new("same-branch");
+    // Git finds the very commit there already, and is content.
+    fs::write(w.gh("twice"), "").unwrap();
+    let job = w.start_with(w.watched());
+    let plan = w.plan(job);
+    let state = w.yes(job, &plan);
+    assert!(
+        matches!(&state, State::Exists { pull: None, .. }),
+        "{state:?}"
+    );
+    // Its note would say that the branch may be left from this publish.
+    assert!(w.publisher.unfinished().is_empty());
+    assert_eq!(w.hub(&["rev-parse", BRANCH]), plan.commit);
+    assert!(!w.gh("opened").exists());
+}
+
+#[test]
+fn what_a_crash_left_half_written_goes_and_no_record_does() {
+    let w = World::new("half-written");
+    let data = w.dir.join("data");
+    let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(7200);
+    let put = |dir: &str, name: &str| {
+        let file = data.join(dir).join(name);
+        fs::create_dir_all(data.join(dir)).unwrap();
+        fs::write(&file, name).unwrap();
+        let open = fs::File::options().write(true).open(&file).unwrap();
+        open.set_modified(long_ago).unwrap();
+        file
+    };
+    let commit = format!("{}.json", "d".repeat(40));
+    let mut half = vec![];
+    let mut whole = vec![];
+    for (dir, names) in [
+        ("unfinished", &[&*commit, "sending.lock"][..]),
+        ("publishes", &[&commit, "account", "agent"]),
+        (
+            "merges",
+            &[
+                "findings.json",
+                "findings.damages",
+                "findings.review-needed",
+                "findings.damaged-1",
+                "findings.set-aside-1",
+                "7.json",
+                "notes.lock",
+                "merges.lock",
+            ],
+        ),
+    ] {
+        for name in names {
+            half.push(put(dir, &format!(".{name}.1-0.next")));
+            whole.push(put(dir, name));
+        }
+    }
+    // Another editor may be writing this one right now.
+    let new = data.join("merges").join(".findings.json.2-0.next");
+    fs::write(&new, "").unwrap();
+    w.noted(&w.publisher);
+    assert!(half.iter().all(|f| !f.exists()), "{half:?}");
+    assert!(whole.iter().all(|f| f.exists()), "{whole:?}");
+    assert!(new.exists());
 }
 
 #[test]

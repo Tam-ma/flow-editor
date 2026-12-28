@@ -475,12 +475,25 @@ fn shows_the_open_pull_requests_with_the_same_files() {
             node(3, files(&["lite/other-pack/1.0.0.json"], false)),
             node(4, files(&["lite/other-pack/1.0.0.json", FILE], false)),
             node(6, files(&["README.md"], true)),
+            // Nobody can tell what these have.
+            node(7, Value::Null),
+            node(8, json!({ "nodes": null, "pageInfo": { "hasNextPage": false } })),
+            node(9, json!({ "nodes": [null], "pageInfo": { "hasNextPage": false } })),
+            node(10, json!({ "nodes": [{ "path": "README.md" }, {}],
+                "pageInfo": { "hasNextPage": false } })),
+            node(11, json!({ "nodes": [null, { "path": FILE }],
+                "pageInfo": { "hasNextPage": false } })),
+            node(12, files(&[], false)),
         ] } } } });
     fs::write(w.gh("graphql"), reply.to_string()).unwrap();
     w.hub(&["branch", "flow/lite-other-pack-1.0.0", "main"]);
+    // Its name only ends as that of the branch does.
+    let ends_so = format!("refs/a/refs/heads/{BRANCH}");
+    w.hub(&["update-ref", &ends_so, "main"]);
     let (job, plan) = w.asked();
     let others: Vec<_> = plan.others.iter().map(|o| (o.number, o.sure)).collect();
-    assert_eq!(others, [(4, true), (6, false)]);
+    let unsure = [6, 7, 8, 9, 10].map(|n| (n, false));
+    assert_eq!(others, [&[(4, true)], &unsure[..], &[(11, true)]].concat());
     no_part_is_taken_for_all(&w, job, reply);
     let (job, plan) = w.asked();
     // It is a warning only: on another branch, as when another flow was the first in it, they stop

@@ -173,10 +173,14 @@ export function Draft(props: {
     chosen.length > 0 &&
     summary.trim() !== "" &&
     chosen.every((c) => problemsOf(c).length === 0 && noteOf(c).trim() !== "");
-  /** Pull requests with what goes along. One with the main flow keeps it from starting. */
-  const same = (there.progress?.others ?? []).filter(
-    (p) => p.number !== pull?.number && chosen.some((c) => p.files.includes(c.file)),
-  );
+  /**
+   * Pull requests with what goes along, or that nobody can tell of. One with the main flow keeps it
+   * from starting.
+   */
+  const same = (there.progress?.others ?? [])
+    .filter((p) => p.number !== pull?.number)
+    .map((p) => ({ ...p, sure: chosen.some((c) => p.files.includes(c.file)) }))
+    .filter((p) => p.sure || !p.whole);
   /**
    * Saves the open flow first, when it has changes, and reads all again: what is checked is what
    * is saved, and nothing else.
@@ -384,10 +388,7 @@ export function Draft(props: {
         gone={before && before.why !== null ? before : null}
         onPick={(picked) => type({ picked })}
       />
-      <Others
-        of={same.map(({ number, title }) => ({ number, title, sure: true }))}
-        onPull={(number) => show("pull", number)}
-      />
+      <Others of={same} onPull={(number) => show("pull", number)} />
       {notShown}
       <div className="dialog-actions">
         <button

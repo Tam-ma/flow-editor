@@ -966,7 +966,8 @@ mod ipc_tests {
         let body = json!({ "place": "unfinished", "name": "../x", "mark": "x" });
         let e = invoke(&w, "publish_forget", body).unwrap_err();
         assert_eq!(e["kind"], "invalid", "{e}");
-        let e = invoke(&w, "publish_set_aside", json!({ "id": "../x" })).unwrap_err();
+        let body = json!({ "place": "unfinished", "id": "../x" });
+        let e = invoke(&w, "publish_set_aside", body).unwrap_err();
         assert_eq!(e["kind"], "invalid", "{e}");
         let e = invoke(&w, "publish_open", json!({ "page": { "branch": "main" } })).unwrap_err();
         assert_eq!(e["kind"], "invalid", "{e}");

@@ -94,6 +94,22 @@ describe("the pull request", () => {
     expect(
       read({ ...answer(null, []), ...open(pull({ files: files("x") }), other) }),
     ).toMatchObject({ pull: { number: 8 }, others: [{ number: 7 }, { number: 8 }] });
+    // Whether those are all its files is known only when GitHub says each, and that no more follow.
+    const last = { hasNextPage: false };
+    const one = { path: FILE };
+    for (const [all, whole] of [
+      [{ nodes: [one], pageInfo: last }, true],
+      [{ nodes: [], pageInfo: last }, true],
+      [{ nodes: [one], pageInfo: { hasNextPage: true } }, false],
+      [{ nodes: [one] }, false],
+      [{ nodes: [one, null], pageInfo: last }, false],
+      [{ nodes: [one, {}], pageInfo: last }, false],
+      [{ nodes: null, pageInfo: last }, false],
+      [null, false],
+    ] as const) {
+      const { others } = read({ ...answer(null, []), ...open(pull({ files: all })) });
+      expect(others).toMatchObject([{ number: 7, whole }]);
+    }
     // Its branch may hold something else.
     expect(read(answer(pull({ files: files("lite/other-pack/1.0.0.json") }), [])).pull).toBe(null);
     // What put the file on main counts for more than a branch of the name.

@@ -619,13 +619,14 @@ where a published version is in use.
    is on GitHub already, nothing is sent; when its open pull request has these very files, the
    window says that there is one, with a link. It does not look at who opened it or whether it was
    reviewed, and says nothing of that. An open pull request on another branch with one of the files
-   is a warning at the question, where all open ones are looked at. One with more files than GitHub
-   gives at once is named there too, as one that nobody can tell of, and an answer that ends before
-   the last one ends the publish. The draft looks as well, before anything starts, but only as far
-   as one answer goes: the newest 50, the first 100 files of each, and only with `gh`. When it finds
-   the file of the flow that names this publish, its button stays off, with a way to that pull
-   request; a file that goes along is just a warning. It waits for no answer, and promises nothing
-   when it finds none.
+   is a warning at the question, where all open ones are looked at. One whose files GitHub does not
+   all give, because there are more than it gives at once or because one is left out, is named there
+   too, as one that nobody can tell of, and an answer that ends before the last one ends the
+   publish. The draft looks as well, before anything starts, but only as far as one answer goes: the
+   newest 50, the first 100 files of each, and only with `gh`. When it finds the file of the flow
+   that names this publish, its button stays off, with a way to that pull request; a file that goes
+   along is just a warning, and so is one whose files are not all given. It waits for no answer, and
+   promises nothing when it finds none.
 4. **Run the flows repository's own check**, as it is on `main`. The products it needs are cloned by
    the host, straight from GitHub, at two commits: the released one and `main`. A product checkout
    of the person's is not used. Only a full check without a problem goes on, and only when it was
@@ -647,12 +648,14 @@ where a published version is in use.
    the push: when one is not what was checked any more, nothing is sent, and it needs a new review.
 7. **Push** one new branch and **open** the pull request. A branch of that name that is on GitHub
    already is never touched: the window says so, with a link to its pull requests, and nothing is
-   sent. The commit has the address that GitHub gives the account, never a private one. The publish
-   is noted on this computer first, as told below; when that cannot be done, nothing is sent.
-   Without the app's folder, or when it cannot be made, a publish does not even start. Right before
-   the pull request is opened the account and the branch are read once more, and then what reviews
-   found: when one of them is not as it was, nothing is opened. Whatever goes wrong once the push
-   began, the branch is left as it is.
+   sent. That holds too when it is made meanwhile at the very same commit, which two computers can
+   make in the same second: git would be content with it, so the app looks whether git says that it
+   made the branch. The commit has the address that GitHub gives the account, never a private one.
+   The publish is noted on this computer first, as told below; when that cannot be done, nothing is
+   sent. Without the app's folder, or when it cannot be made, a publish does not even start. Right
+   before the pull request is opened the account and the branch are read once more, and then what
+   reviews found: when one of them is not as it was, nothing is opened. Whatever goes wrong once the
+   push began, the branch is left as it is.
 
 **GitHub opens a pull request for a branch, not for a commit,** so somebody who may push can change
 the branch at the very moment it is opened, and the app cannot rule that out. The text of the pull
@@ -693,12 +696,14 @@ had before. A start of a page that was loaded again before the publish began is 
 nobody would see its question. While an answer to the start, to a yes, to another review or to a
 cancel is still to come, the window reads on: what the host says it is at counts, also when that
 answer never comes. The same question once more is then no new one, and the yes is not sent again:
-the window says that it is not known how far it is. A cancel of a publish that the host does not
-know keeps its number from being started later, so the window can end it at once, also when its
-start was refused and the answer to that never comes. When the answer to the start is what was lost,
-the window asks for just that number. The host knows it, or says that it does not, and then nothing
-was started. So a yes reaches only the publish whose changes are shown. An error while the request
-is still being made never reaches the host: it is a start that failed.
+the window says that it is not known how far it is, and offers to cancel for as long as the host
+stays at that question. The host itself says when it is too late for that. Once it took a cancel, no
+question is shown any more. A cancel of a publish that the host does not know keeps its number from
+being started later, so the window can end it at once, also when its start was refused and the
+answer to that never comes. When the answer to the start is what was lost, the window asks for just
+that number. The host knows it, or says that it does not, and then nothing was started. So a yes
+reaches only the publish whose changes are shown. An error while the request is still being made
+never reaches the host: it is a start that failed.
 
 **The review** (`review.rs`, `agent.rs`) is made by a coding agent that is installed and signed in
 on the computer, through its own command line: Claude Code or Codex. Another one is a new entry in
@@ -741,14 +746,16 @@ for the sign-in itself.
   what is found, so its size has no limit: only a file that is none, such as a pipe, is not read. A
   note that cannot be read is set aside under a name of its own (`findings.damaged-1`, `-2`, …, none
   written over), and `findings.damages` gets a new random number, which tells reviews from before
-  apart from those after. When that file itself cannot be read as such a number, or is missing while
-  a review is needed, it is set aside too (`findings.set-aside-1`), gets a new number that no review
-  from before has, and a review is needed. What the agent found is shown all the same, and noted in
-  a new note, so that a later review that finds nothing does not let it go without a reason; and
-  nothing goes out with that review, whatever reason is given: only a review again can say what was
-  lost. Until one is done, `findings.review-needed` says so; both are written and removed only under
-  the lock. What would not read back is never written. What was found and could not be noted holds
-  that review in the same way, and is noted with the next one, for as long as the app is open.
+  apart from those after. The first number is written before the first review is asked for. So a
+  file that is missing where anything is noted, or where the app has read it before, is a damage
+  like one that cannot be read as such a number, which is set aside too (`findings.set-aside-1`):
+  there is a new number that no review from before has, and a review is needed. What the agent found
+  is shown all the same, and noted in a new note, so that a later review that finds nothing does not
+  let it go without a reason; and nothing goes out with that review, whatever reason is given: only
+  a review again can say what was lost. Until one is done, `findings.review-needed` says so; both
+  are written and removed only under the lock. What would not read back is never written. What was
+  found and could not be noted holds that review in the same way, and is noted with the next one,
+  for as long as the app is open.
 - What must be fixed is known by its file, its place and its words, and by the contents it was found
   in: a note in the same words is something else. Two editors may review the same files. Before a
   yes is taken, the note is read again under the lock: when another review has found something in
@@ -788,18 +795,21 @@ git itself is asked which address it would use, for reading and for sending, sin
 `pushInsteadOf` can change it.
 
 **The note of a publish** (`left.rs`) is written in the folder `unfinished` on this computer before
-the push: the branch, every version that was chosen by its source, id and version, wherever its file
-is, and the commit, and no text of a flow. A hash over all of that stands beside it, and a note that
-does not fit its hash, or has none, is damaged. The branch is that of the first version, and none is
-named twice; a note that says otherwise is damaged. It goes when GitHub answers that the pull
-request was opened with the reviewed commit, and names no other account. In every other case it
-stays: a lost answer, a refusal, a crash, or a pull request with other contents or by another
-account, whose number is added when GitHub named it. That GitHub refused, or was never asked, is
-added too, and then the note says so. When that cannot be written, the window says it, and for as
-long as it knows, it says of that note, which it tells by the commit, that no pull request was
-opened. Else the app does not know, and does not try to find out: "This publish was started and
-didn't finish. Look on GitHub whether its pull request was opened." It names what was chosen and the
-commit that was reviewed, and nothing of what the branch has now, with two things to do:
+the push: the number of the publish that the window made, the branch, every version that was chosen
+by its source, id and version, wherever its file is, and the commit, and no text of a flow. A hash
+over all of that stands beside it, and a note that does not fit its hash, or has none, is damaged.
+The branch is that of the first version, and none is named twice; a note that says otherwise is
+damaged. It goes when GitHub answers that the pull request was opened with the reviewed commit, and
+names no other account. In every other case it stays: a lost answer, a refusal, a crash, or a pull
+request with other contents or by another account, whose number is added when GitHub named it. That
+GitHub refused, or was never asked, is added too, and then the note says so. When that cannot be
+written, the window says it, and for as long as it knows, it says of that note that no pull request
+was opened. It tells its own note by the number of the publish alone: the file has the name of the
+commit, and two publishes can make the same one. What the note itself says counts more, and so does
+that the notes are in use. Else the app does not know, and does not try to find out: "This publish
+was started and didn't finish. Look on GitHub whether its pull request was opened." It names what
+was chosen and the commit that was reviewed, and nothing of what the branch has now, with two things
+to do:
 
 - **A link** to all pull requests, open and ended, that a branch of this name has had in the flows
   repository, or to the pull request when its number is known. The branch may still be there, and
@@ -812,8 +822,8 @@ commit that was reviewed, and nothing of what the branch has now, with two thing
   keeps it until the pull request was opened or the dialog is closed. A note that is gone without
   that click, or before it, was not forgotten here: "The note is gone. Another editor window may
   have published this version, or forgotten the note. Look on GitHub.", with the link. It is gone
-  when no note of its name is listed any more: one that is damaged, or cannot be read just now, is
-  still there.
+  when no note of its name and its publish is listed any more: one that is damaged, or cannot be
+  read just now, is still there.
 
 While a version is in a note, whichever place it had there, it is not published again, neither by
 itself nor along with others: the note comes first in the window, another draft that is in one
@@ -821,16 +831,21 @@ cannot be ticked, and the host refuses, at the start and again right before anyt
 of another version holds nothing. A damaged one names no version, so it may be of any, and holds
 every publish until it is forgotten. A note that cannot be read just now, or a folder of notes that
 cannot be read, holds every publish too: "A note can't be read right now. Try again." It is not
-called damaged, and can be forgotten only once it is read. Whatever else ends in `.json` in that
-folder holds every publish as well, for it can never be read as a note: it is no file, or a link,
-wherever that leads, or larger than 4 MiB, or its name is not that of a commit. Only an entry that
-is not there is missing. The window names its file, with the whole path only under Details, says
-that nobody knows which publish it was of and to look on GitHub first, and offers "Set it aside".
-Only that click gives it another name in the same folder (`<name>.set-aside-1`, `-2`, …, or
-`long-name.set-aside-1` when there is no room for that), under the lock below, with nothing written
-over and nothing in it changed. What the window asks for is the name byte by byte, since two names
-may be shown alike; it is only compared with those in the folder, and never made into a path. The
-app's own other files there have other ends: the lock, what was set aside, and what is half written.
+called damaged, can be forgotten only once it is read, and is named under Details. Whatever else
+ends in `.json` in that folder holds every publish as well, for it can never be read as a note: it
+is no file, or a link, wherever that leads, or larger than 4 MiB, or its name is not that of a
+commit. Only an entry that is not there is missing. The window names its file, with the whole path
+only under Details, says that nobody knows which publish it was of and to look on GitHub first, and
+offers "Set it aside". Only that click gives it another name in the same folder
+(`<name>.set-aside-1`, `-2`, …, or `long-name.set-aside-1` when there is no room for that), under
+the lock below, with nothing written over and nothing in it changed. What the window asks for is the
+name byte by byte, since two names may be shown alike; it is only compared with those in the folder,
+and never made into a path. The app's own other files there have other ends: the lock, what was set
+aside, and what is half written, which goes at a start of the app once it is an hour old, in all
+three folders of notes. Something that is no folder, or a link that leads nowhere, where one of
+these three belongs (`unfinished`, `publishes` or `merges`) does not go away by itself either. It
+holds every publish and is set aside in the same way and by the same click, beside where it was,
+under a lock of the app's folder.
 
 One editor at a time writes to GitHub: from before the push until GitHub has answered, and while a
 note is forgotten, it holds a lock (`unfinished/sending.lock`), which the system lets go of when the

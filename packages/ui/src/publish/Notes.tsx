@@ -71,7 +71,7 @@ const NEVER = {
   unasked: "This publish was started, and ended before GitHub was asked to open its pull request.",
 };
 
-/** The same, while this window knows it and the note does not say it. */
+/** The same, while this window knows it and its own note says nothing of how it ended. */
 const NONE = "This publish was started, and no pull request was opened for it.";
 
 /** How a pull request was opened that is to be looked at: with what, and by whom. */
@@ -86,10 +86,12 @@ export function openedAs({ contents, stranger }: Pick<PublishOpened, "contents" 
 }
 
 /** What a note says, as far as it can be read. */
-function saysOf({ busy, broken, never, pull, contents, stranger }: PublishNote): string {
+function saysOf({ id, busy, broken, never, pull, contents, stranger }: PublishNote): string {
   if (broken === "unread") return "A note can't be read right now. Try again.";
   if (broken === "no-note")
-    return "Something in the app's folder has the name of a note and can't be read as one.";
+    return id === ""
+      ? "Something in the app's folder is where a folder of notes belongs, and is no folder."
+      : "Something in the app's folder has the name of a note and can't be read as one.";
   if (broken) return "The note of a publish is damaged, so nobody can say which one it was.";
   if (busy) return BUSY[busy];
   if (never) return NEVER[never];
@@ -124,14 +126,15 @@ export const Forgotten = (props: { note: PublishNote }) => (
 export function Note(
   props: Props & {
     note: PublishNote;
-    /** This window knows that no pull request was opened, whatever the note says. */
+    /** It is of this window's own publish, of which it knows that no pull request was opened. */
     none?: boolean;
     children?: ReactNode;
   },
 ) {
   const { note } = props;
-  const none = props.none && !note.never && !note.broken;
-  const busy = none ? null : note.busy;
+  const { busy } = note;
+  // What the note says counts more.
+  const none = props.none && !note.never && !note.broken && !busy && note.pull === null;
   const [open, notOpened] = useBrowser(props.host.publisher);
   return (
     <div className="banner-note warn" role="alert" data-testid="note">
@@ -141,7 +144,9 @@ export function Note(
           {busy
             ? null
             : note.broken === "no-note"
-              ? "Nobody knows which publish it was of: look on GitHub first. "
+              ? note.id === ""
+                ? "Nobody can say whether a publish was noted there: look on GitHub first. "
+                : "Nobody knows which publish it was of: look on GitHub first. "
               : "Its branch may still be there, and can be removed on GitHub. "}
           <SeeBranch branch={note.branch} open={open} />
         </>
@@ -186,15 +191,21 @@ export function Note(
           {note.broken === "no-note" ? (
             <>
               <p>
-                It is <code>{note.name}.json</code>. Nothing can be published until it is set aside:
-                it gets another name there, and nothing in it is changed.
+                It is <code>{note.id === "" ? note.place : `${note.name}.json`}</code>. Nothing can
+                be published until it is set aside: it gets another name there, and nothing in it is
+                changed.
               </p>
               <Details>
                 <code>{note.path}</code>
               </Details>
             </>
           ) : note.mark === null ? (
-            <p>Nothing can be published until it is read.</p>
+            <>
+              <p>Nothing can be published until it is read.</p>
+              <Details>
+                <code>{note.path}</code>
+              </Details>
+            </>
           ) : (
             <p>
               {note.broken ? "Nothing can be published until it is forgotten. " : null}
@@ -238,6 +249,11 @@ export function Earlier(props: Props & { notes: readonly PublishNote[] }) {
               Look on GitHub
             </button>{" "}
             <Forget {...rest} note={note} label="Forget" />
+            {note.path === null ? null : (
+              <Details>
+                <code>{note.path}</code>
+              </Details>
+            )}
           </li>
         ))}
       </ul>

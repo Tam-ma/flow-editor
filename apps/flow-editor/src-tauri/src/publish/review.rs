@@ -410,7 +410,7 @@ pub struct Past {
     kept: Vec<Old>,
     /// What was found and could not be noted: it is noted before anything else is done here.
     unnoted: Vec<Old>,
-    /// Which damage of the note was the last, as it was read last; empty before the first.
+    /// Which damage of the note was the last, as it was read last; empty before it was read.
     damages: String,
     /// That a review was done again, and once what it found is noted, none is needed any more.
     clearing: bool,
@@ -422,9 +422,13 @@ impl Past {
     }
 
     /// The last damage of what was found until now, for a review that is asked for next.
-    pub(super) fn known(&self) -> Option<String> {
-        let read = |dir: &PathBuf| damages(dir).ok().flatten();
-        self.dir.as_ref().map_or(Some(String::new()), read)
+    pub(super) fn known(&mut self) -> Option<String> {
+        let Some(dir) = self.dir.clone() else {
+            return Some(String::new());
+        };
+        let _one = left::lock(&dir).ok()?;
+        self.damages = last_damage(&dir, &self.damages).ok()?;
+        Some(self.damages.clone())
     }
 
     /// Takes in a new review, and gives it with what is left of those before. What must be fixed in
@@ -585,11 +589,7 @@ impl Past {
         self.clearing = false;
         let one = left::lock(&dir).map_err(failed)?;
         let file = dir.join(NOTE);
-        self.damages = match damages(&dir).map_err(failed)? {
-            Some(last) => last,
-            // Nobody can say which reviews were asked for after it, so none was.
-            None => damaged_again(&dir).map_err(failed)?,
-        };
+        self.damages = last_damage(&dir, &self.damages).map_err(failed)?;
         let mut damaged = false;
         self.kept = match left::text_of_any_size(&file).map_err(failed)? {
             Some(text) => {
@@ -696,7 +696,8 @@ const NEEDED: &str = "findings.review-needed";
 const LOST: &str = "What earlier reviews found was damaged on this computer, so it needs a review";
 
 /// Which damage of the note was the last, by a number that is made up for each: beside the note, so
-/// that a review from before is told apart from one that was asked for after it.
+/// that a review from before is told apart from one that was asked for after it. The first one is
+/// there before anything is noted, so that it is never missing without a reason.
 const DAMAGES: &str = "findings.damages";
 
 /// Whether that is there. When nobody can say, one is needed.
@@ -704,31 +705,42 @@ fn is_needed(dir: Option<&PathBuf>) -> bool {
     dir.is_some_and(|d| left::is_there(&d.join(NEEDED)).unwrap_or(true))
 }
 
-/// The last damage, which is empty before the first; none when what is there is no number of one,
-/// or when it is missing though there was one.
-fn damages(dir: &Path) -> io::Result<Option<String>> {
+/// The number of the last damage, under the lock of the notes. `before` is the one that was read here
+/// last, or empty. One that is no number, or is missing where it was or where anything is noted, is
+/// itself a damage: nobody can say which reviews were asked for after the last one, so none was.
+fn last_damage(dir: &Path, before: &str) -> io::Result<String> {
     let file = dir.join(DAMAGES);
-    if left::is_no_note(&file) {
-        return Ok(None);
+    if !left::is_no_note(&file) {
+        match left::text(&file)?.map(String::from_utf8) {
+            Some(Ok(id)) if left::is_hash(&id) => return Ok(id),
+            Some(_) => {}
+            None => {
+                let noted = left::is_there(&dir.join(NOTE))? || left::is_there(&dir.join(NEEDED))?;
+                if before.is_empty() && !noted {
+                    return numbered(&file);
+                }
+            }
+        }
     }
-    let Some(text) = left::text(&file)? else {
-        let needed = left::is_there(&dir.join(NEEDED))?;
-        return Ok((!needed).then(String::new));
-    };
-    Ok(String::from_utf8(text).ok().filter(|id| left::is_hash(id)))
+    left::write(&dir.join(NEEDED), b"")?;
+    if left::is_there(&file)? {
+        set_aside(&file, "set-aside")?;
+    }
+    numbered(&file)
 }
 
 /// Notes that something was damaged, under a number of its own. That a review is needed is noted
 /// first: until one is done again, a yes to a review from before is not taken.
 fn damaged_again(dir: &Path) -> io::Result<String> {
     left::write(&dir.join(NEEDED), b"")?;
-    let file = dir.join(DAMAGES);
-    if damages(dir)?.is_none() && left::is_there(&file)? {
-        set_aside(&file, "set-aside")?;
-    }
+    numbered(&dir.join(DAMAGES))
+}
+
+/// Writes a new number of a damage.
+fn numbered(file: &Path) -> io::Result<String> {
     let random = [(); 4].map(|_| RandomState::new().hash_one(0));
     let id = random.map(|n| format!("{n:016x}")).concat();
-    left::write(&file, id.as_bytes())?;
+    left::write(file, id.as_bytes())?;
     Ok(id)
 }
 
@@ -994,7 +1006,12 @@ mod tests {
         let anew = |asked: bool| {
             let mut past = Past::default();
             past.keep_in(dir.clone());
-            past.with(reviewed("a", vec![]), &[], asked)
+            let damages = past.known();
+            let review = Review {
+                damages,
+                ..reviewed("a", vec![])
+            };
+            past.with(review, &[], asked)
         };
         let fresh = || {
             let _ = fs::remove_dir_all(&dir);
@@ -1013,9 +1030,10 @@ mod tests {
         // One to the last damage is set aside, and a review is needed.
         fresh();
         symlink(dir.join("nowhere"), dir.join(DAMAGES)).unwrap();
-        assert!(anew(true).history.is_some());
-        assert!(dir.join("findings.set-aside-1").is_symlink());
         assert!(anew(false).history.is_some());
+        assert!(dir.join("findings.set-aside-1").is_symlink());
+        assert_eq!(anew(true).history, None);
+        assert_eq!(anew(false).history, None);
         // A pipe in place of that sign is not waited for when what was found is damaged.
         fresh();
         fs::write(dir.join(NOTE), "{ damaged").unwrap();
@@ -1026,7 +1044,11 @@ mod tests {
         std::thread::spawn(move || {
             let mut past = Past::default();
             past.keep_in(at);
-            let _ = tell.send(past.with(reviewed("a", vec![]), &[], true));
+            let review = Review {
+                damages: past.known(),
+                ..reviewed("a", vec![])
+            };
+            let _ = tell.send(past.with(review, &[], true));
         });
         let said = told.recv_timeout(std::time::Duration::from_secs(20));
         assert!(said.unwrap().history.is_some());

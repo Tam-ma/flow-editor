@@ -91,6 +91,8 @@ export function Confirm(props: {
   versions: readonly JobVersion[];
   agents: readonly ReviewAgent[] | null;
   telling: boolean;
+  /** The host still asks what was answered already: it may be cancelled all the same. */
+  still: boolean;
   /** The file was changed after it was checked. */
   changed: boolean;
   /** What to say once the yes went to the host: then it asks nothing, until the host does. */
@@ -149,6 +151,11 @@ export function Confirm(props: {
           {props.sent}
         </p>
         <div className="dialog-actions">
+          {props.still ? (
+            <button type="button" onClick={props.onCancel}>
+              Cancel
+            </button>
+          ) : null}
           <button type="button" onClick={props.onClose}>
             Go on in the background
           </button>
@@ -249,7 +256,7 @@ export function Confirm(props: {
         />
       </Details>
       <div className="dialog-actions">
-        <button type="button" onClick={props.onCancel} disabled={telling}>
+        <button type="button" onClick={props.onCancel} disabled={telling && !props.still}>
           Cancel
         </button>
         {must && !lost && !unreviewed ? (

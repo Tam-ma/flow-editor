@@ -513,9 +513,9 @@ impl Publisher {
         self.places().1.forget(place, name, mark)
     }
 
-    /// Sets aside what has the name of a note and can never be read as one.
-    pub fn set_aside(&self, id: &str) -> Result<(), HostError> {
-        self.places().1.set_aside(id)
+    /// Sets aside what has the name of a note, or of their folder, and can never be read as one.
+    pub fn set_aside(&self, place: Place, id: &str) -> Result<(), HostError> {
+        self.places().1.set_aside(place, id)
     }
 
     /// The turn of the page that is there now, which a start from it is given with.
@@ -612,7 +612,7 @@ impl Publisher {
 
     /// Whether the number of a publish was not taken before. It is from here on. Asked with `job` held.
     fn take(&self, id: &str) -> Result<bool, HostError> {
-        if id.is_empty() || id.len() > 64 {
+        if !left::is_number(id) {
             return Err(invalid("a publish needs a number of its own"));
         }
         Ok(self.had.lock().unwrap().insert(id.into()))

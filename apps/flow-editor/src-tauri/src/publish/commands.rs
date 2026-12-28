@@ -112,10 +112,14 @@ pub async fn publish_forget<R: Runtime>(
     blocking(move || app.state::<Publisher>().forget(place, &name, &mark)).await
 }
 
-/// Sets aside what has the name of a note and can never be read as one.
+/// Sets aside what has the name of a note, or of their folder, and can never be read as one.
 #[tauri::command]
-pub async fn publish_set_aside<R: Runtime>(app: AppHandle<R>, id: String) -> Result<(), HostError> {
-    blocking(move || app.state::<Publisher>().set_aside(&id)).await
+pub async fn publish_set_aside<R: Runtime>(
+    app: AppHandle<R>,
+    place: Place,
+    id: String,
+) -> Result<(), HostError> {
+    blocking(move || app.state::<Publisher>().set_aside(place, &id)).await
 }
 
 #[tauri::command]

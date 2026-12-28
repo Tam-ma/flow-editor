@@ -223,18 +223,27 @@ impl<'a> Copy<'a> {
     /// The commit a branch is at on GitHub, when it is there.
     pub fn branch(&self, name: &str) -> Result<Option<String>, End> {
         let name = format!("refs/heads/{name}");
+        // Also gives others that only end so.
         let said = self.remote(&["ls-remote", "origin", &name])?;
         if !said.ok() {
             return Err(format!("{} does not answer: {}", self.name, said.why()).into());
         }
-        Ok(said.out.split_whitespace().next().map(str::to_owned))
+        let mut all = said.out.lines().filter_map(|l| l.split_once('\t'));
+        Ok(all.find(|(_, r)| *r == name).map(|(at, _)| at.to_owned()))
     }
 
-    /// Makes a branch at the commit. One that is there, wherever it is, makes this fail.
-    pub fn create(&self, name: &str, commit: &str) -> Result<Said, End> {
+    /// Makes a branch at the commit, and says whether it did: git is content with one that is at
+    /// this very commit already, which another publish made. One that is anywhere else makes this
+    /// fail.
+    pub fn create(&self, name: &str, commit: &str) -> Result<bool, End> {
         let lease = format!("--force-with-lease=refs/heads/{name}:");
         let to = format!("{commit}:refs/heads/{name}");
-        self.remote(&["push", "-q", "--no-verify", &lease, "origin", &to])
+        let args = ["push", "--porcelain", "--no-verify", &lease, "origin", &to];
+        let said = self.remote(&args)?;
+        if !said.ok() {
+            return Err(format!("the branch could not be sent: {}", said.why()).into());
+        }
+        Ok(said.out.lines().any(|l| l.starts_with("*\t")))
     }
 }
 
@@ -580,8 +589,8 @@ pub fn open_ones(fields: &str) -> String {
 
 const NOT_SAID: &str = "GitHub does not say what else is open";
 
-/// The open pull requests with any of the files. One with too many files to read may have them,
-/// and is named too.
+/// The open pull requests with any of the files. One whose files GitHub does not all give may have
+/// them, and is named too.
 pub fn others(shell: &Shell, files: &BTreeSet<&str>) -> Result<Vec<Other>, End> {
     let (owner, name) = FLOWS.split_once('/').unwrap_or_default();
     let open = open_ones(&format!("number title {FILES}"));
@@ -627,13 +636,14 @@ pub fn others(shell: &Shell, files: &BTreeSet<&str>) -> Result<Vec<Other>, End> 
             return Err(NOT_SAID.into());
         };
         for n in nodes {
-            let paths = n["files"]["nodes"].as_array();
-            let has = paths
-                .into_iter()
-                .flatten()
-                .filter_map(|f| f["path"].as_str())
-                .any(|p| files.contains(p));
-            let more = n["files"]["pageInfo"]["hasNextPage"] != Value::Bool(false);
+            // Each file with its path, or none of them is known to be all.
+            let paths: Option<Vec<Option<&str>>> = n["files"]["nodes"]
+                .as_array()
+                .map(|all| all.iter().map(|f| f["path"].as_str()).collect());
+            let paths = paths.unwrap_or(vec![None]);
+            let has = paths.iter().flatten().any(|p| files.contains(p));
+            let more = paths.contains(&None)
+                || n["files"]["pageInfo"]["hasNextPage"] != Value::Bool(false);
             let Some(number) = n["number"].as_u64() else {
                 return Err(NOT_SAID.into());
             };

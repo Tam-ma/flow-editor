@@ -106,7 +106,7 @@ export interface ReviewAnswers {
 export interface OtherPull {
   number: number;
   title: string;
-  /** Not when it has too many files to read them all. */
+  /** Not when GitHub does not give all its files. */
   sure: boolean;
 }
 
@@ -200,8 +200,10 @@ export type PublishState =
 export interface PublishNote {
   /** Whose it is: this version's, or an earlier version's, which has two kinds. */
   place: "unfinished" | "publishes" | "merges";
-  /** The name of its file, byte by byte: two may be shown alike. */
+  /** The name of its file, byte by byte: two may be shown alike. Empty for their whole folder. */
   id: string;
+  /** The number of the publish it is of, when it says one: two may have the same commit. */
+  publish: string | null;
   name: string;
   branch: string | null;
   /** Each version in it, wherever its file is now. */
@@ -214,9 +216,12 @@ export interface PublishNote {
   contents: PullContents | null;
   /** GitHub named another account than the one that was said yes to. */
   stranger: boolean;
-  /** With "no-note", what has its name can never be read as one: it is only to be set aside. */
+  /**
+   * With "no-note", what has its name, or is where their folder belongs, can never be read as one:
+   * it is only to be set aside.
+   */
   broken: "damaged" | "unread" | "no-note" | null;
-  /** Where that is on this computer; or the lock, when nobody can say who publishes. */
+  /** Where it is when it can't be read; or the lock, when nobody can say who publishes. */
   path: string | null;
   /**
    * The notes are in use now, or nobody can say whether they are, and nothing is known of how this
@@ -282,7 +287,7 @@ export interface PublishHost {
    */
   forget(place: PublishNote["place"], name: string, mark: string): Promise<void>;
   /** Gives what can never be read as a note another name, and changes nothing in it. */
-  setAside(id: string): Promise<void>;
+  setAside(place: PublishNote["place"], id: string): Promise<void>;
   /** The pull requests the version may be in and the latest deploys, as GitHub answers. */
   progress(folder: string, id: string, version: string, file: string): Promise<unknown>;
   /** The latest deploy run of a commit of `main`. The page has the report of `have`, `id/attempt`. */

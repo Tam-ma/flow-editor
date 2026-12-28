@@ -1633,6 +1633,13 @@
     "picked under the pointer": 3,
     "focus": 4
   },
+  "publish-no-folder": {
+    "text": 10,
+    "edge of a control": 3,
+    "pointer": 80,
+    "picked under the pointer": 3,
+    "focus": 4
+  },
   "publish-earlier-version": {
     "text": 12,
     "edge of a control": 5,

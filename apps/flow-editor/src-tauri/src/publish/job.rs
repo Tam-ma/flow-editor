@@ -483,6 +483,7 @@ impl Send<'_> {
         unedited()?;
         self.job.step(Step::Push);
         let note = Note {
+            publish: self.job.id.clone(),
             branch: branch.clone(),
             versions: self.versions.clone(),
             commit: commit.clone(),
@@ -528,9 +529,15 @@ impl Send<'_> {
             account,
             ..
         } = self.plan;
-        let said = self.copy.create(branch, commit)?;
-        if !said.ok() {
-            return Err(format!("the branch could not be sent: {}", said.why()).into());
+        if !self.copy.create(branch, commit)? {
+            // Nothing of this publish is on GitHub, so nothing is to be noted of it.
+            self.notes.drop(commit).map_err(|e| {
+                End::from(format!(
+                    "nothing was sent, and its note cannot be removed: {e}"
+                ))
+            })?;
+            let branch = branch.clone();
+            return Ok(Done::Exists { branch, pull: None });
         }
         self.job.step(Step::Open);
         self.same_account()?;
