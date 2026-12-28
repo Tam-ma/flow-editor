@@ -250,12 +250,6 @@ impl<'a> Copy<'a> {
         self.remote(&["push", "-q", "--no-verify", &lease, "origin", &to])
     }
 
-    /// Adds to a branch. GitHub takes only what goes on from where the branch is.
-    pub fn add_to(&self, name: &str, commit: &str) -> Result<Said, End> {
-        let to = format!("{commit}:refs/heads/{name}");
-        self.remote(&["push", "-q", "--no-verify", "origin", &to])
-    }
-
     /// Removes a branch, when it is at the commit still.
     pub fn delete(&self, name: &str, commit: &str) -> Result<Said, End> {
         let lease = format!("--force-with-lease=refs/heads/{name}:{commit}");
@@ -290,7 +284,11 @@ fn token_api(
     at_most: Duration,
 ) -> Result<Value, End> {
     let token = token_fn().map_err(End::from)?;
-    let url = format!("{}/{}", api_base.trim_end_matches('/'), path.trim_start_matches('/'));
+    let url = format!(
+        "{}/{}",
+        api_base.trim_end_matches('/'),
+        path.trim_start_matches('/')
+    );
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(at_most))
         .max_redirects(0)
@@ -327,10 +325,7 @@ fn token_api(
     };
     let mut answer = answer.map_err(|_| End::from("GitHub cannot be reached"))?;
     let status = answer.status().as_u16();
-    let text = answer
-        .body_mut()
-        .read_to_string()
-        .unwrap_or_default();
+    let text = answer.body_mut().read_to_string().unwrap_or_default();
     if status == 401 {
         return Err("the GitHub sign-in is no longer accepted: sign in again".into());
     }
@@ -550,7 +545,14 @@ pub fn others(shell: &Shell, files: &BTreeSet<&str>, ours: Option<u64>) -> Resul
                 "query": raw_query,
                 "variables": { "after": after },
             });
-            token_api(token.as_ref(), api_base, "POST", "graphql", Some(&body), SHORT)?
+            token_api(
+                token.as_ref(),
+                api_base,
+                "POST",
+                "graphql",
+                Some(&body),
+                SHORT,
+            )?
         } else {
             let mut args = vec!["api", "graphql", "-f", &query];
             let at = after.as_ref().map(|a| format!("after={a}"));
@@ -559,7 +561,9 @@ pub fn others(shell: &Shell, files: &BTreeSet<&str>, ours: Option<u64>) -> Resul
             }
             let said = shell.gh(&args, SHORT)?;
             if !said.ok() {
-                return Err(format!("GitHub does not say what else is open: {}", said.why()).into());
+                return Err(
+                    format!("GitHub does not say what else is open: {}", said.why()).into(),
+                );
             }
             serde_json::from_str(&said.out).unwrap_or_default()
         };
@@ -608,9 +612,6 @@ pub struct Check {
     pub name: String,
     pub passed: Passed,
     pub url: Option<String>,
-    /// The app on GitHub that made it.
-    #[serde(skip)]
-    pub app: Option<u64>,
 }
 
 /// A pull request as GitHub has it now.
@@ -619,9 +620,8 @@ pub struct Request {
     /// The commit of the merge.
     pub merged: Option<String>,
     pub draft: bool,
-    /// The branch it goes into, and the commit main is at.
+    /// The branch it goes into.
     pub base: String,
-    pub main: String,
     pub head: String,
     /// Who opened it, and from which branch of which repository.
     pub author: Option<String>,
@@ -643,7 +643,7 @@ const REQUEST: &str = "state isDraft baseRefName headRefOid mergeStateStatus rev
     mergeCommit { oid } reviewThreads(first: 100) { pageInfo { hasNextPage } nodes { isResolved } } \
     commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(first: 100) { \
     pageInfo { hasNextPage } nodes { __typename \
-    ... on CheckRun { name status conclusion detailsUrl checkSuite { app { databaseId } } } \
+    ... on CheckRun { name status conclusion detailsUrl } \
     ... on StatusContext { context state targetUrl } } } } } } }";
 
 fn check(node: &Value) -> Check {
@@ -657,7 +657,6 @@ fn check(node: &Value) -> Check {
                 _ => Passed::No,
             },
             url: text("targetUrl"),
-            app: None,
         };
     }
     Check {
@@ -669,7 +668,6 @@ fn check(node: &Value) -> Check {
             _ => Passed::NotYet,
         },
         url: text("detailsUrl"),
-        app: node["checkSuite"]["app"]["databaseId"].as_u64(),
     }
 }
 
@@ -678,7 +676,6 @@ pub fn request(shell: &Shell, number: u64) -> Result<Request, End> {
     let (owner, name) = FLOWS.split_once('/').unwrap_or_default();
     let raw_query = format!(
         "query {{ repository(owner: \"{owner}\", name: \"{name}\") {{ \
-         main: ref(qualifiedName: \"refs/heads/main\") {{ target {{ oid }} }} \
          pullRequest(number: {number}) {{ {REQUEST} }} }} }}"
     );
     let (answer, why): (Value, String) = if let PublishAuth::AppToken {
@@ -686,7 +683,14 @@ pub fn request(shell: &Shell, number: u64) -> Result<Request, End> {
     } = &shell.auth
     {
         let body = serde_json::json!({ "query": raw_query });
-        let v = token_api(token.as_ref(), api_base, "POST", "graphql", Some(&body), SHORT)?;
+        let v = token_api(
+            token.as_ref(),
+            api_base,
+            "POST",
+            "graphql",
+            Some(&body),
+            SHORT,
+        )?;
         (v, "unexpected answer".into())
     } else {
         let query = format!("query={raw_query}");
@@ -702,11 +706,10 @@ pub fn request(shell: &Shell, number: u64) -> Result<Request, End> {
     let repository = &answer["data"]["repository"];
     let pull = &repository["pullRequest"];
     let text = |v: &Value| v.as_str().map(str::to_owned);
-    let (Some(state), Some(base), Some(head), Some(main)) = (
+    let (Some(state), Some(base), Some(head)) = (
         text(&pull["state"]),
         text(&pull["baseRefName"]),
         text(&pull["headRefOid"]),
-        text(&repository["main"]["target"]["oid"]),
     ) else {
         return Err(format!("GitHub does not answer: {why}").into());
     };
@@ -725,7 +728,6 @@ pub fn request(shell: &Shell, number: u64) -> Result<Request, End> {
         state,
         draft: pull["isDraft"] != Value::Bool(false),
         base,
-        main,
         head,
         author: text(&pull["author"]["login"]),
         branch: text(&pull["headRefName"]).unwrap_or_default(),
@@ -739,94 +741,6 @@ pub fn request(shell: &Shell, number: u64) -> Result<Request, End> {
     })
 }
 
-/// What main asks of a pull request.
-#[derive(Default)]
-pub struct Required {
-    /// The checks, each with the app that must make it when main says which.
-    pub checks: Vec<(String, Option<u64>)>,
-    /// It is merged by a queue.
-    pub queue: bool,
-    /// The rulesets by which a branch must have main's newest state to be merged.
-    pub strict: Vec<u64>,
-}
-
-/// The rules of main, or why they cannot be read.
-pub fn required(shell: &Shell) -> Result<Result<Required, String>, End> {
-    let at = format!("repos/{FLOWS}/rules/branches/main?per_page=100");
-    let rules: Vec<Value> = if let PublishAuth::AppToken {
-        token, api_base, ..
-    } = &shell.auth
-    {
-        match token_api(token.as_ref(), api_base, "GET", &at, None, SHORT) {
-            Ok(Value::Array(arr)) => arr,
-            Ok(_) => return Ok(Err("GitHub's answer could not be read".into())),
-            Err(End::Failed(f)) => return Ok(Err(f.message)),
-            Err(End::Cancelled) => return Err(End::Cancelled),
-        }
-    } else {
-        let said = shell.gh(&["api", &at], SHORT)?;
-        let rules: Option<Vec<Value>> = serde_json::from_str(&said.out).ok();
-        let Some(rules) = rules.filter(|_| said.ok()) else {
-            return Ok(Err(said.why()));
-        };
-        rules
-    };
-    let mut out = Required::default();
-    for rule in rules {
-        match rule["type"].as_str() {
-            Some("merge_queue") => out.queue = true,
-            Some("required_status_checks") => {
-                let all = &rule["parameters"]["required_status_checks"];
-                let strict = &rule["parameters"]["strict_required_status_checks_policy"];
-                // Without a check it asks for nothing.
-                if *strict == Value::Bool(true) && all.as_array().is_some_and(|a| !a.is_empty()) {
-                    out.strict.extend(rule["ruleset_id"].as_u64());
-                }
-                for check in all.as_array().into_iter().flatten() {
-                    let Some(name) = check["context"].as_str() else {
-                        return Ok(Err("a check in them has no name".into()));
-                    };
-                    out.checks
-                        .push((name.into(), check["integration_id"].as_u64()));
-                }
-            }
-            _ => {}
-        }
-    }
-    Ok(Ok(out))
-}
-
-/// Whether one of these rulesets is in force, and the person signed in cannot get round it.
-pub fn binds(shell: &Shell, rulesets: &[u64]) -> Result<bool, End> {
-    for id in rulesets {
-        let at = format!("repos/{FLOWS}/rulesets/{id}");
-        let rules: Value = if let PublishAuth::AppToken {
-            token, api_base, ..
-        } = &shell.auth
-        {
-            match token_api(token.as_ref(), api_base, "GET", &at, None, SHORT) {
-                Ok(v) => v,
-                Err(End::Cancelled) => return Err(End::Cancelled),
-                Err(End::Failed(_)) => continue,
-            }
-        } else {
-            let said = shell.gh(&["api", &at], SHORT)?;
-            if !said.ok() {
-                continue;
-            }
-            serde_json::from_str(&said.out).unwrap_or_default()
-        };
-        let never = rules["current_user_can_bypass"] == "never";
-        if rules["enforcement"] == "active" && never {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-/// Merges a pull request when its branch is at this commit, with a merge commit: that one is the
-/// answer. No rule is got round, and nothing is left for GitHub to do later. What the commit says
-/// is ours, or GitHub may take the text of the pull request for it.
 /// Closes a pull request without a merge.
 pub fn close(shell: &Shell, number: u64) -> Result<(), End> {
     let at = format!("repos/{FLOWS}/pulls/{number}");
@@ -857,65 +771,6 @@ pub fn close(shell: &Shell, number: u64) -> Result<(), End> {
         return Ok(());
     }
     Err(format!("pull request #{number} could not be closed: {}", said.why()).into())
-}
-
-pub fn merge(
-    shell: &Shell,
-    number: u64,
-    branch: &str,
-    commit: &str,
-    files: &[&str],
-) -> Result<String, End> {
-    let at = format!("repos/{FLOWS}/pulls/{number}/merge");
-    let owner = FLOWS.split('/').next().unwrap_or_default();
-    let commit_title = format!("Merge pull request #{number} from {owner}/{branch}");
-    let commit_message = format!("Publishes {}", files.join(", "));
-    if let PublishAuth::AppToken {
-        token, api_base, ..
-    } = &shell.auth
-    {
-        let body = serde_json::json!({
-            "sha": commit,
-            "merge_method": "merge",
-            "commit_title": commit_title,
-            "commit_message": commit_message,
-        });
-        let answer = token_api(
-            token.as_ref(),
-            api_base,
-            "PUT",
-            &at,
-            Some(&body),
-            shell.network.min(SHORT),
-        )?;
-        return match (answer["merged"].as_bool(), answer["sha"].as_str()) {
-            (Some(true), Some(merged)) if is_revision(merged) => Ok(merged.into()),
-            _ => Err("GitHub did not merge it".into()),
-        };
-    }
-    let sha = format!("sha={commit}");
-    let title = format!("commit_title={commit_title}");
-    let message = format!("commit_message={commit_message}");
-    let args = [
-        "api",
-        "--method",
-        "PUT",
-        &at,
-        "-f",
-        &sha,
-        "-f",
-        "merge_method=merge",
-        "-f",
-        &title,
-        "-f",
-        &message,
-    ];
-    let said = shell.gh(&args, shell.network.min(SHORT))?;
-    let answer: Value = serde_json::from_str(&said.out).unwrap_or_default();
-    match (answer["merged"].as_bool(), answer["sha"].as_str()) {
-        (Some(true), Some(merged)) if said.ok() && is_revision(merged) => Ok(merged.into()),
-        _ => Err(said.why().into()),
-    }
 }
 
 #[cfg(test)]
@@ -971,9 +826,16 @@ mod tests {
             api_base: format!("http://{addr}"),
         };
         // No `gh` in Finder at all — only git is needed!
-        let shell = Shell::open(&Finder::default(), &[], "none", SHORT, None, Default::default())
-            .unwrap()
-            .with_auth(auth);
+        let shell = Shell::open(
+            &Finder::default(),
+            &[],
+            "none",
+            SHORT,
+            None,
+            Default::default(),
+        )
+        .unwrap()
+        .with_auth(auth);
         let acc = sign_in(&shell).unwrap();
         assert_eq!(acc.login, "device-user");
         assert!(pull(&shell, "flow/lite-sample-1.0.0").unwrap().is_none());
@@ -992,7 +854,11 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let gh = dir.join("gh");
-        fs::write(&gh, "#!/bin/sh\necho '{\"login\":\"account-b\",\"id\":2}'\n").unwrap();
+        fs::write(
+            &gh,
+            "#!/bin/sh\necho '{\"login\":\"account-b\",\"id\":2}'\n",
+        )
+        .unwrap();
         fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
         let mut finder = Finder::default();
         finder.given.insert(
@@ -1002,17 +868,27 @@ mod tests {
                 first: vec![],
             },
         );
-        let shell = Shell::open(&finder, &[Need::Gh], "none", SHORT, None, Default::default())
-            .unwrap()
-            .with_auth(PublishAuth::ApprovedGh {
-                login: "account-a".into(),
-            });
+        let shell = Shell::open(
+            &finder,
+            &[Need::Gh],
+            "none",
+            SHORT,
+            None,
+            Default::default(),
+        )
+        .unwrap()
+        .with_auth(PublishAuth::ApprovedGh {
+            login: "account-a".into(),
+        });
         let err = account(&shell).unwrap_err();
         let msg = match err {
             End::Failed(f) => f.message,
             End::Cancelled => panic!("unexpected cancel"),
         };
-        assert!(msg.contains("account-b") && msg.contains("account-a"), "{msg}");
+        assert!(
+            msg.contains("account-b") && msg.contains("account-a"),
+            "{msg}"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1029,17 +905,14 @@ mod tests {
         let seen = request(&shell, number).unwrap();
         let passed = seen.checks.iter().filter(|c| c.passed == Passed::Yes);
         println!(
-            "{} {} talks {} merged {} checks {} passed {} all {} apps {:?}",
+            "{} {} talks {} merged {} checks {} passed {} all {}",
             seen.state,
             seen.status,
             seen.talks,
             seen.merged.is_some(),
             seen.checks.len(),
             passed.count(),
-            seen.all,
-            seen.checks.iter().map(|c| c.app).collect::<BTreeSet<_>>()
+            seen.all
         );
-        let required = required(&shell).unwrap().unwrap();
-        println!("requires {:?}, queue {}", required.checks, required.queue);
     }
 }

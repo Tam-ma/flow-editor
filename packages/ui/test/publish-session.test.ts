@@ -29,7 +29,7 @@ const request: PublishRequest = {
   flows: [{ ...version, text: "{}", note: "Folds it twice.", changes: [] }],
   reference: [],
 };
-const YES = { kept: [], skipped: null };
+const YES = { kept: [] };
 function session() {
   const host = new MemoryPublisher();
   host.pauseMs = 1;
@@ -181,7 +181,7 @@ describe("a review", () => {
     await s.confirm(YES);
     expect(s.getState()?.refused).toContain("why");
     expect(state()?.state).toBe("confirm");
-    const answers = (...reasons: [number, string][]) => answersOf(host.found, new Map(reasons), "");
+    const answers = (...reasons: [number, string][]) => answersOf(host.found, new Map(reasons));
     expect(answers([1, "Meant."])).toBe(null);
     expect(answers([1, "Meant."], [2, "  "])).toBe(null);
     const all = answers([1, " Meant. "], [2, "Later."], [0, ""]);
@@ -190,20 +190,21 @@ describe("a review", () => {
         { finding: 1, reason: "Meant." },
         { finding: 2, reason: "Later." },
       ],
-      skipped: null,
     });
     await s.confirm(all!);
     await until("opened");
     expect(host.answers).toEqual(all);
   });
 
-  it("that there is none of needs a reason too, or another agent", async () => {
+  it("that there is none of is not sent, whatever is said, but reviewed by another agent", async () => {
     const { host, s, state, until, start } = session();
     host.found = { ...cleanReview(), agent: null, name: null, model: null, why: "not signed in" };
     await start();
     await until("confirm");
-    expect(answersOf(host.found, new Map(), " ")).toBe(null);
-    expect(answersOf(host.found, new Map(), " Urgent. ")).toEqual({ kept: [], skipped: "Urgent." });
+    expect(answersOf(host.found, new Map([[0, "Urgent."]]))).toBe(null);
+    await s.confirm(YES);
+    expect(s.getState()?.refused).toBeTruthy();
+    expect(state()?.state).toBe("confirm");
     host.found = cleanReview("codex");
     await s.review("codex");
     await until("confirm");
@@ -211,7 +212,7 @@ describe("a review", () => {
     expect(state()).toMatchObject({ plan: { ask: 2, review: { agent: "codex", why: null } } });
     expect((await host.agents()).filter((a) => a.chosen).map((a) => a.id)).toEqual(["codex"]);
     // What is not asked for is not told.
-    expect(answersOf(host.found, new Map([[0, "x"]]), "Urgent.")).toEqual(YES);
+    expect(answersOf(host.found, new Map([[0, "x"]]))).toEqual(YES);
     await s.confirm(YES);
     await until("opened");
   });
@@ -230,7 +231,7 @@ describe("a merge", () => {
   const waiting: MergeStage = { stage: "waiting", why: "a check", blocked: false, checks: [] };
 
   it("is followed until it is there, also after the window was closed", async () => {
-    const { host, s } = await opened([waiting, waiting, { stage: "merging" }]);
+    const { host, s } = await opened([waiting, waiting, { ...waiting, blocked: true }]);
     expect(s.getMerges()).toMatchObject([{ pull: 7, stage: "waiting" }]);
     host.stages.push({ stage: "merged", merged: "c".repeat(40) });
     // Another editor, with the same records.
@@ -245,16 +246,12 @@ describe("a merge", () => {
     expect(next.getMerges()).toEqual([]);
   });
 
-  it("is stopped and goes on, and says when it is too late to stop", async () => {
-    const { host, s } = await opened([waiting]);
+  it("is watched no more, and again when told", async () => {
+    const { s } = await opened([waiting]);
     expect(await s.tellMerge(7, "stop")).toBe(null);
     expect(s.getMerges()).toMatchObject([{ stage: "stopped", again: true }]);
     expect(await s.tellMerge(7, "resume")).toBe(null);
     expect(s.getMerges()).toMatchObject([{ stage: "waiting" }]);
-    host.stages = [{ stage: "merging" }];
-    await s.lookAtMerges();
-    expect(await s.tellMerge(7, "stop")).toContain("cannot be stopped");
-    expect(s.getMerges()).toMatchObject([{ stage: "merging" }]);
   });
 });
 

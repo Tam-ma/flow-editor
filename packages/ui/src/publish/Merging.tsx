@@ -1,4 +1,4 @@
-/** After the yes: on its way, live, or what holds it. */
+/** After the yes: open on GitHub, live, or what it waits for. */
 import { useEffect, useRef, useState } from "react";
 import type { Host } from "../host.ts";
 import type { PublishMerge } from "./host.ts";
@@ -8,6 +8,10 @@ import type { PublishedVersion } from "./progress.ts";
 import { type Looked, type PublishSession, useProgress } from "./session.ts";
 
 const CHECK = { yes: "passed", no: "failed", "not-yet": "is running", skipped: "was skipped" };
+
+/** Who merges it, and why the app does not. */
+const WHO =
+  "The app doesn't merge it, because one review here is not enough: people do that on GitHub, once its three reviews and its checks have passed.";
 
 /** What came of a version that is published, and where it is in use. */
 export function Published(props: {
@@ -94,7 +98,7 @@ function Reach(props: { looked: Looked; host: Host; merge?: PublishMerge; onClos
   );
 }
 
-/** A pull request on its way into main, and from there to where it is used. */
+/** A pull request that people merge on GitHub, and from there its way to where it is used. */
 export function Merging(props: {
   host: Host;
   session: PublishSession;
@@ -168,7 +172,7 @@ export function Merging(props: {
           {close}
           {merge.again ? (
             <button type="button" className="primary" onClick={() => tell("resume")}>
-              Go on with it
+              Watch it again
             </button>
           ) : (
             <button type="button" className="primary" onClick={props.onAgain}>
@@ -182,27 +186,22 @@ export function Merging(props: {
   const held = merge.stage === "waiting" && merge.blocked;
   return (
     <>
-      <Stages at="Publishing" is={held ? "wrong" : "now"} />
+      <Stages at="Publishing" is={held ? "asks" : "now"} />
       {held ? (
         <div className="banner-note warn" role="status" data-testid="merge-held">
-          <strong>It waits for somebody on GitHub.</strong> {sentence(merge.why ?? "")} It goes on
-          by itself after that.
+          <strong>It is open on GitHub, and waits for people there.</strong>{" "}
+          {sentence(merge.why ?? "")} {WHO}
         </div>
       ) : (
         <p role="status" data-testid="merging">
-          <strong>
-            {merge.stage === "merging"
-              ? "GitHub is taking it in."
-              : "It is on GitHub, and waits for the checks there."}
-          </strong>{" "}
-          It is published by itself when they are green. You can close this window. If you quit the
-          app, it goes on when you open it again.
+          <strong>It is open on GitHub, and its checks run there.</strong> {WHO} You can close this
+          window.
         </p>
       )}
       {details}
       <div className="dialog-actions">
-        <button type="button" onClick={() => tell("stop")} disabled={merge.stage === "merging"}>
-          Stop it
+        <button type="button" onClick={() => tell("stop")}>
+          Stop watching it
         </button>
         {held ? close : null}
         {held ? (
@@ -251,8 +250,8 @@ function Damaged(props: {
   return (
     <>
       <div className="error-note" role="alert" data-testid="stopped">
-        <strong>The record of this publish on this computer is damaged,</strong> so it is not merged
-        by itself.{" "}
+        <strong>The record of this publish on this computer is damaged,</strong> so it cannot be
+        watched.{" "}
         {closes
           ? "Forgetting it closes its pull request on GitHub, if that is still open."
           : pull

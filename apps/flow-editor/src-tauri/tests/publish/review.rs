@@ -43,14 +43,6 @@ fn kept(reason: &str) -> Answers {
             finding: 0,
             reason: reason.into(),
         }],
-        skipped: None,
-    }
-}
-
-fn skipped(reason: &str) -> Answers {
-    Answers {
-        kept: vec![],
-        skipped: Some(reason.into()),
     }
 }
 
@@ -149,12 +141,7 @@ fn a_must_fix_needs_a_reason_and_a_note_does_not() {
     assert_eq!(found.len(), 2);
     assert_eq!(found[0].finding.severity, Severity::MustFix);
     assert_eq!(found[0].finding.pointer.as_deref(), Some("/title"));
-    for no in [
-        Answers::default(),
-        kept("  "),
-        kept(&"x".repeat(2000)),
-        skipped("No time."),
-    ] {
+    for no in [Answers::default(), kept("  "), kept(&"x".repeat(2000))] {
         assert!(w.publisher.confirm(job, plan.ask, no).is_err());
     }
     assert_eq!(w.branches(), "main");
@@ -244,25 +231,18 @@ fn an_answer_that_is_not_as_asked_is_no_review() {
             w.until(job, |s| matches!(s, State::Cancelled));
         }
     }
-    // It is never taken for a clean one: it goes out only as not reviewed, with a reason.
+    // It is never taken for a clean one, and nothing goes out without a review, whatever is said.
     fs::write(w.gh("answer"), "NONE").unwrap();
     let (job, plan) = w.asked();
-    assert!(w
-        .publisher
-        .confirm(job, plan.ask, Answers::default())
-        .is_err());
-    assert!(w.publisher.confirm(job, plan.ask, skipped(" ")).is_err());
-    let opened = opens(&w, job, &plan, skipped("A person has read it."));
-    let there = block(opened["body"].as_str().unwrap());
-    assert_eq!(
-        there["skipped"],
-        json!({ "reason": "A person has read it." })
-    );
-    assert_eq!(
-        (&there["model"], &there["agent"]),
-        (&Value::Null, &Value::Null)
-    );
-    assert_eq!(there["findings"], json!([]));
+    for no in [Answers::default(), kept("A person has read it.")] {
+        let e = w.publisher.confirm(job, plan.ask, no).unwrap_err();
+        assert!(e.message.contains("without a review"), "{e}");
+    }
+    // Nor by a page of an earlier version, which gave a reason for that.
+    let old = json!({ "kept": [], "skipped": "A person has read it." });
+    let old: Answers = serde_json::from_value(old).unwrap();
+    assert!(w.publisher.confirm(job, plan.ask, old).is_err());
+    assert_eq!(w.branches(), "main");
 }
 
 #[test]
@@ -768,19 +748,16 @@ fn shows_what_an_agent_complained_of_only_on_this_computer() {
     let shown = serde_json::to_value(&plan).unwrap()["review"]["details"].to_string();
     assert!(shown.contains("made-up complaint of the agent"), "{shown}");
     assert!(!plan.body.contains("complaint"));
-    // What is noted while it is sent is no place for it either.
-    fs::write(w.gh("refuses"), "").unwrap();
-    w.hub(&["config", "receive.denyDeletes", "true"]);
-    w.publisher
-        .confirm(job, plan.ask, skipped("A person has read it."))
-        .unwrap();
-    w.until(job, |s| matches!(s, State::Failed { .. }));
-    assert!(!w.opened().to_string().contains("complaint"));
-    let left = serde_json::to_string(&w.publisher.unfinished()).unwrap();
-    assert!(
-        left.contains(BRANCH) && !left.contains("complaint"),
-        "{left}"
-    );
+    // And it is in no note on this computer.
+    w.publisher.cancel(job).unwrap();
+    w.until(job, |s| matches!(s, State::Cancelled));
+    for note in fs::read_dir(w.dir.join("data/merges"))
+        .into_iter()
+        .flatten()
+    {
+        let text = fs::read_to_string(note.unwrap().path()).unwrap_or_default();
+        assert!(!text.contains("complaint"), "{text}");
+    }
 }
 
 #[test]
@@ -1144,7 +1121,7 @@ fn what_must_be_fixed_is_kept_when_what_was_found_before_cannot_be_read() {
     };
     assert_eq!(found.finding.message, "It says nothing.");
     // And nothing goes out, whatever is said, until a review is done with what was found before.
-    for answers in [skipped("It is only an example."), kept("It is meant so.")] {
+    for answers in [Answers::default(), kept("It is meant so.")] {
         assert!(w.publisher.confirm(job, plan.ask, answers).is_err());
     }
     stop(&w, job);
@@ -1187,7 +1164,7 @@ fn a_yes_is_not_taken_when_what_was_found_was_damaged_meanwhile() {
     };
     assert!(a
         .publisher
-        .confirm(job, again.ask, skipped("It is only an example."))
+        .confirm(job, again.ask, Answers::default())
         .is_err());
     stop(&a, job);
 }

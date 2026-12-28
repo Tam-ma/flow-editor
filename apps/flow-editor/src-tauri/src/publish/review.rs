@@ -100,9 +100,6 @@ pub struct Kept {
 pub struct Answers {
     #[serde(default)]
     pub kept: Vec<Kept>,
-    /// Why it goes out without a review.
-    #[serde(default)]
-    pub skipped: Option<String>,
 }
 
 /// Text of a model or a person on one line, without anything that shows as something else, and
@@ -150,12 +147,11 @@ impl Review {
             all.next().is_some_and(|k| reason(&k.reason).is_some()) && all.next().is_none()
         };
         let must = |f: &Found| f.finding.severity == Severity::MustFix;
-        let skipped = answers.skipped.as_deref().and_then(reason);
         if self.history.is_some() {
             return Some("review it again: what earlier reviews found could not be read");
         }
-        if self.why.is_some() && skipped.is_none() {
-            return Some("say in a short line why it is published without a review");
+        if self.why.is_some() {
+            return Some("review it again: nothing goes out without a review");
         }
         if self
             .findings

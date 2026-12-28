@@ -102,7 +102,6 @@ export function Confirm(props: {
   const { plan, versions, telling, agents } = props;
   const { review } = plan;
   const [reasons, setReasons] = useState<ReadonlyMap<number, string>>(new Map());
-  const [without, setWithout] = useState("");
   /** The person wants it out as it is, and is asked why. */
   const [anyway, setAnyway] = useState(false);
   const unreviewed = !plan.pushed && review.why !== null;
@@ -112,7 +111,7 @@ export function Confirm(props: {
   const notes = plan.pushed ? [] : review.findings.filter((f) => f.severity === "note");
   const [must] = musts;
   const holds = lost || unreviewed || musts.length > 0;
-  const answers = plan.pushed ? { kept: [], skipped: null } : answersOf(review, reasons, without);
+  const answers = plan.pushed ? { kept: [] } : answersOf(review, reasons);
   const ready = agents?.find((a) => a.why === null && a.chosen) ?? agents?.find((a) => !a.why);
   const several = versions.length > 1;
   const finding = (f: ReviewFinding) => {
@@ -158,9 +157,7 @@ export function Confirm(props: {
         </div>
       ) : null}
       <Others of={plan.others} onPull={props.onPull} />
-      {plan.pushed ? (
-        <p>It is on GitHub already. It is published by itself once the checks there are green.</p>
-      ) : null}
+      {plan.pushed ? <p>It is on GitHub already. Its pull request is still to be opened.</p> : null}
       {versions.map((v, i) => (
         <What key={v.file} of={v} named={several} first={plan.before[i] === null} />
       ))}
@@ -175,7 +172,8 @@ export function Confirm(props: {
           ) : null}
           {unreviewed ? (
             <div className="banner-note warn">
-              <strong>Nobody has reviewed it.</strong> {sentence(review.why ?? "")}
+              <strong>Nobody has reviewed it, so it cannot be sent.</strong>{" "}
+              {sentence(review.why ?? "")}
             </div>
           ) : must ? (
             <p>
@@ -201,23 +199,13 @@ export function Confirm(props: {
               {notes.map(finding)}
             </ul>
           ) : null}
-          {unreviewed && anyway ? (
-            <label>
-              Why it goes out without a review
-              <input
-                value={without}
-                maxLength={300}
-                onChange={(e) => setWithout(e.target.value)}
-                data-testid="skip-reason"
-              />
-            </label>
-          ) : null}
         </section>
       )}
       <p data-testid="sends">
-        {holds && !anyway ? "Nothing has been sent yet. Publishing" : "Publishing"} sends it to
-        GitHub as {plan.account ? <strong>{plan.account}</strong> : "your GitHub account"}. It is
-        then published by itself, as soon as the checks there are green.
+        {holds && !anyway ? "Nothing has been sent yet. This" : "This"} opens a pull request on
+        GitHub as {plan.account ? <strong>{plan.account}</strong> : "your GitHub account"}. The app
+        doesn't merge it, because one review here is not enough: people merge it once its three
+        reviews and its checks have passed.
       </p>
       <Details>
         <Plan plan={plan} versions={versions} />
@@ -226,14 +214,14 @@ export function Confirm(props: {
         <button type="button" onClick={props.onCancel} disabled={telling}>
           Cancel
         </button>
-        {holds && !lost ? (
+        {must && !lost && !unreviewed ? (
           <button
             type="button"
             onClick={() => (anyway && answers ? props.onYes(answers) : setAnyway(true))}
             disabled={telling || (anyway && !answers)}
             data-testid="publish-anyway"
           >
-            {anyway ? "Publish anyway" : "Publish anyway…"}
+            {anyway ? "Open it anyway" : "Open it anyway…"}
           </button>
         ) : null}
         {lost ? (
@@ -246,7 +234,7 @@ export function Confirm(props: {
           >
             Review it again
           </button>
-        ) : must ? (
+        ) : must && !unreviewed ? (
           <button
             type="button"
             className="primary"
@@ -274,7 +262,7 @@ export function Confirm(props: {
             disabled={telling}
             data-testid="publish-yes"
           >
-            Publish
+            Open the pull request
           </button>
         )}
       </div>

@@ -100,8 +100,6 @@ export interface PublishReview {
 export interface ReviewAnswers {
   /** Why a finding, by its place in the list, is published as it is. */
   kept: { finding: number; reason: string }[];
-  /** Why it is published without a review. */
-  skipped: string | null;
 }
 
 /** An open pull request that has some of the files too. */
@@ -186,18 +184,18 @@ export type MergeStage =
       stage: "waiting";
       /** What for; null before the first look. */
       why: string | null;
-      /** It does not end by itself: a person or a rule of the repository holds it. */
+      /** It waits for people on GitHub: for a repair, its reviews, or somebody who merges it. */
       blocked: boolean;
       checks: PullCheck[];
     }
-  /** GitHub is being told: from here on it cannot be stopped. */
+  /** Only in a note of an earlier version of the app, which merged by itself. */
   | { stage: "merging" }
   /** With the commit on `main`. */
   | { stage: "merged"; merged: string }
   /** With `again` it can go on as it is, else it is to be published again. */
   | { stage: "stopped"; why: string; again: boolean };
 
-/** A pull request that the person said yes to, on its way into `main`. */
+/** A pull request that the person said yes to. People merge it on GitHub: the app never does. */
 export type PublishMerge = MergeStage & {
   pull: number;
   url: string;
@@ -206,7 +204,7 @@ export type PublishMerge = MergeStage & {
   /** What its branch is at. */
   commit: string;
   files: FileHash[];
-  /** How many times `main` was taken in. */
+  /** How many times an earlier version of the app took `main` in. */
   updates: number;
 };
 
@@ -240,8 +238,8 @@ export interface PublishHost {
   start(checkout: string, request: PublishRequest): Promise<number>;
   read(job: number): Promise<PublishState>;
   /**
-   * The person's yes to the question with this number: it is sent, and merged by itself once every
-   * check on GitHub has passed. Nothing is sent before.
+   * The person's yes to the question with this number: it is sent, and its pull
+   * request opened. Nothing is sent before.
    */
   confirm(job: number, ask: number, answers: ReviewAnswers): Promise<void>;
   /** The agents that can review, and why one cannot now. */
@@ -251,7 +249,7 @@ export interface PublishHost {
   /** What was published and not forgotten, and how far each has come. */
   merges(): Promise<PublishMerge[]>;
   /**
-   * Leaves a pull request unmerged, goes on with one that was stopped, or forgets one that is
+   * Watches a pull request no more, goes on with one that was stopped, or forgets one that is
    * merged or stopped. A record that cannot be read is forgotten with its pull request closed, when
    * that is still open; of one that was merged, what became of it is said instead, and the record
    * stays.

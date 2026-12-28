@@ -211,9 +211,7 @@ export class MemoryPublisher implements PublishHost {
     if (how === "forget") this.merge = null;
     else if (how === "resume") {
       this.stages = [{ stage: "waiting", why: null, blocked: false, checks: [] }];
-    } else if (this.merge.stage === "merging") {
-      throw new Error("GitHub is merging it: it cannot be stopped any more");
-    } else this.stages = [{ stage: "stopped", why: "You stopped it.", again: true }];
+    } else this.stages = [{ stage: "stopped", why: "You stopped watching it.", again: true }];
     return null;
   }
 
@@ -221,7 +219,7 @@ export class MemoryPublisher implements PublishHost {
     this.calls.push(`confirm ${ask}`);
     if (!this.shown || this.shown.ask !== ask) throw new Error("that is not what was asked");
     const reasons = new Map(answers.kept.map((k) => [k.finding, k.reason]));
-    if (!this.shown.pushed && !answersOf(this.shown.review, reasons, answers.skipped ?? "")) {
+    if (!this.shown.pushed && !answersOf(this.shown.review, reasons)) {
       throw new Error("say in a short line why it is published as it is");
     }
     this.answers = answers;

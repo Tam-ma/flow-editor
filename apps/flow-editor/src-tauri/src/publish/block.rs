@@ -19,7 +19,7 @@ pub struct Block {
     pub model: Option<String>,
     pub files: Vec<FileHash>,
     pub findings: Vec<Ended>,
-    /// Why it was published without a review.
+    /// Why it was published without a review: only an earlier version of the app could do that.
     pub skipped: Option<Skipped>,
 }
 
@@ -79,15 +79,15 @@ impl Block {
                 Severity::Note => ended(f, Outcome::Kept, None),
             }
         });
-        let why = answers.skipped.as_deref().and_then(reason);
         Block {
             schema: SCHEMA.into(),
             agent: review.name.clone(),
             model: review.model.clone(),
             files: review.files.clone(),
             findings: fixed.chain(left).collect(),
+            // Such a block is only shown: it is not what became of a review, so it is never sent.
             skipped: review.why.as_ref().map(|_| Skipped {
-                reason: why.unwrap_or_default(),
+                reason: String::new(),
             }),
         }
     }
@@ -143,11 +143,8 @@ impl Block {
                 == (&f.file, &f.pointer, &f.severity, &f.message);
             ended && same
         };
-        let skipped = match &self.skipped {
-            Some(s) => review.why.is_some() && !s.reason.trim().is_empty(),
-            None => review.why.is_none(),
-        };
-        skipped
+        self.skipped.is_none()
+            && review.why.is_none()
             && (&self.agent, &self.model, &self.files)
                 == (&review.name, &review.model, &review.files)
             && self.findings.len() == review.fixed.len() + review.findings.len()

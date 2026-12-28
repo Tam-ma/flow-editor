@@ -120,14 +120,14 @@ describe("publishing a draft", () => {
     // Plain words first: which account it goes as, and that it goes on by itself.
     const sends = screen.getByTestId("sends").textContent;
     expect(sends).toContain("as sample-publisher");
-    expect(sends).toContain("published by itself");
+    expect(sends).toContain("doesn't merge it, because one review here is not enough");
     expect(screen.getByTestId("plan").closest("details")?.open).toBe(false);
     expect(host.publisher.calls.some((c) => c.startsWith("confirm"))).toBe(false);
     click("publish-yes");
     await until("opened");
     expect(host.publisher.calls).toContain("confirm 1");
     const merging = await screen.findByTestId("merging");
-    expect(merging.textContent).toContain("published by itself when they are green");
+    expect(merging.textContent).toContain("The app doesn't merge it");
     // Where it is on GitHub is only for those who look.
     expect(screen.getByTestId("merge-details").closest("details")?.open).toBe(false);
     fireEvent.click(button("#7"));
@@ -538,14 +538,13 @@ describe("the review", () => {
     expect(screen.queryByTestId("publish-yes")).toBe(null);
     click("publish-anyway");
     const reason = await screen.findByTestId("finding-reason");
-    expect(button("Publish anyway").disabled).toBe(true);
+    expect(button("Open it anyway").disabled).toBe(true);
     fireEvent.change(reason, { target: { value: "The owner wants it so." } });
-    expect(button("Publish anyway").disabled).toBe(false);
+    expect(button("Open it anyway").disabled).toBe(false);
     click("publish-anyway");
     await until("opened");
     expect(host.publisher.answers).toEqual({
       kept: [{ finding: 0, reason: "The owner wants it so." }],
-      skipped: null,
     });
   });
 
@@ -560,7 +559,12 @@ describe("the review", () => {
       details: ["error: a made-up complaint"],
     };
     await checked(host);
-    expect(screen.getByTestId("review").textContent).toContain("Nobody has reviewed it.");
+    expect(screen.getByTestId("review").textContent).toContain(
+      "Nobody has reviewed it, so it cannot be sent.",
+    );
+    // No way round it: only a review sends it.
+    expect(screen.queryByTestId("publish-anyway")).toBe(null);
+    expect(screen.queryByTestId("publish-yes")).toBe(null);
     const details = screen.getByTestId("review-details");
     expect(details.textContent).toBe("error: a made-up complaint");
     expect(details.closest("details")?.open).toBe(false);
@@ -616,7 +620,7 @@ describe("the review", () => {
     host.publisher.account = "";
     await checked(host);
     const sends = screen.getByTestId("sends").textContent;
-    expect(sends).toContain("sends it to GitHub as your GitHub account.");
+    expect(sends).toContain("opens a pull request on GitHub as your GitHub account.");
   });
 
   it("says there is nobody to review it, and why each one cannot", async () => {
@@ -628,7 +632,7 @@ describe("the review", () => {
     await dialog(host);
     const none = await screen.findByTestId("no-agent");
     expect(none.textContent).toContain("Codex is not installed");
-    expect(none.textContent).toContain("say why it goes out without a review");
+    expect(none.textContent).toContain("nothing is sent without a review");
   });
 });
 

@@ -26,33 +26,12 @@ def hub(*args):
     return out.stdout.decode().strip()
 
 
-RULES = [{"type": "pull_request", "parameters": {}}, {
-    "type": "required_status_checks", "ruleset_id": 1,
-    "parameters": {"strict_required_status_checks_policy": True,
-                   "required_status_checks": [{"context": "ok", "integration_id": 15368}]}}]
-
-
-def strict():
-    return any(r.get("parameters", {}).get("strict_required_status_checks_policy") for r in read("rules", RULES))
-
-
 def pause():
     """Waits where `pause` says, for as long as it does."""
     file = home / "pause"
     while file.exists() and any(file.read_text("utf-8") in a for a in args):
         (home / "paused").touch()
         time.sleep(0.01)
-
-
-def move_main():
-    """Somebody else's commit on main, right after the calls that `moves-main` counts."""
-    file = home / "moves-main"
-    left = read("moves-main", 0)
-    if left > 1:
-        file.write_text(str(left - 1), "utf-8")
-    elif left:
-        file.unlink()
-        hub("update-ref", "refs/heads/main", hub("commit-tree", "main^{tree}", "-p", "main", "-m", "theirs"))
 
 
 def whose(body):
@@ -108,44 +87,11 @@ elif args[:2] == ["api", "graphql"] and "pullRequest(number" in args[3]:
             "isCrossRepository": False, "headRepository": {"nameWithOwner": ours["from"]},
             "commits": {"nodes": [{"commit": {"oid": head, "statusCheckRollup": rollup}}]}}
     print(json.dumps({"data": {"repository": {"main": {"target": {"oid": hub("rev-parse", "main")}}, "pullRequest": {**pull, **read("pull", {})}}}}))
-elif args[0] == "api" and args[1].startswith(REPO + "/rules/branches/main"):
-    if (home / "rules").exists() and (home / "rules").read_text("utf-8") == "no":
-        fail("gh: Not Found (HTTP 404)")
-    pause()
-    print(json.dumps(read("rules", RULES)))
-    move_main()
-elif args[0] == "api" and args[1].startswith(REPO + "/rulesets/"):
-    pause()
-    print(json.dumps(read("ruleset", {"enforcement": "active", "current_user_can_bypass": "never"})))
 elif args[:4] == ["api", "--method", "PATCH", REPO + "/pulls/7"] and "state=closed" in args:
     if (home / "refuses-close").exists():
         fail("gh: Validation Failed (HTTP 422)")
     (home / "pull").write_text(json.dumps({**read("pull", {}), "state": "CLOSED"}), "utf-8")
     print(json.dumps({"number": 7, "state": "closed"}))
-elif args[:4] == ["api", "--method", "PUT", REPO + "/pulls/7/merge"]:
-    pause()
-    branch = read("opened", {})["head"]
-    head, main = hub("rev-parse", branch), hub("rev-parse", "main")
-    if f"sha={head}" not in args:
-        fail("gh: Head branch was modified. Review and try the merge again. (HTTP 409)")
-    if (home / "refuses-merge").exists():
-        fail("gh: Repository rule violations found (HTTP 405)")
-    if strict() and hub("merge-base", "main", branch) != main:
-        fail("gh: Head branch is out of date (HTTP 405)")
-    tree = hub("merge-tree", "--write-tree", "main", branch)
-    merge = hub("commit-tree", tree, "-p", main, "-p", head, "-m", "Merge")
-    if (home / "retargeted").exists():
-        # Somebody pointed it at another branch just before, and that is where it goes.
-        hub("update-ref", "refs/heads/other", merge)
-        (home / "pull").write_text(json.dumps({"baseRefName": "other"}), "utf-8")
-        (home / "merged").write_text(json.dumps(merge), "utf-8")
-        print(json.dumps({"merged": True, "sha": merge}))
-        sys.exit(0)
-    hub("update-ref", "refs/heads/main", merge, main)
-    (home / "merged").write_text(json.dumps(merge), "utf-8")
-    if (home / "loses-merge").exists():
-        fail("connection reset")
-    print(json.dumps({"merged": True, "sha": merge}))
 elif args[:2] == ["api", "graphql"]:
     none = {"nodes": [], "pageInfo": {"hasNextPage": False, "endCursor": None}}
     print(json.dumps(read("graphql", {"data": {"repository": {"open": none}}})))

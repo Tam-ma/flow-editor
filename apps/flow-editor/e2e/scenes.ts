@@ -1338,7 +1338,7 @@ export const SCENES: Scene[] = [
   },
   {
     name: "publish-clean",
-    says: "Publish: the review found nothing to fix; one yes sends it, and it is published by itself.",
+    says: "Publish: the review found nothing to fix; one yes opens its pull request, which people merge.",
     go: (page) => asked(page),
   },
   {
@@ -1351,7 +1351,7 @@ export const SCENES: Scene[] = [
   },
   {
     name: "publish-anyway",
-    says: "Publish: out as it is, with a reason for what must be fixed.",
+    says: "Publish: its pull request is opened as it is, with a reason for what must be fixed.",
     go: async (page) => {
       await asked(page, findings);
       await page.getByTestId("publish-anyway").click();
@@ -1360,7 +1360,7 @@ export const SCENES: Scene[] = [
   },
   {
     name: "publish-unreviewed",
-    says: "Publish: nobody could review it; the agent's own words are under Details.",
+    says: "Publish: nobody could review it, so it cannot be sent; the agent's own words are under Details.",
     go: async (page) => {
       await asked(page, unreviewed);
       await page.getByText("Details").click();
@@ -1369,7 +1369,7 @@ export const SCENES: Scene[] = [
   },
   {
     name: "publish-waiting",
-    says: "Publish: on GitHub, waiting for the checks there; it goes on by itself.",
+    says: "Publish: open on GitHub, where its checks run; people merge it there.",
     go: async (page) => {
       await sent(page, [WAITING]);
       await expect(page.getByTestId("merging")).toBeVisible();
@@ -1377,7 +1377,7 @@ export const SCENES: Scene[] = [
   },
   {
     name: "publish-held",
-    says: "Publish: GitHub holds it for somebody there; the one button opens it.",
+    says: "Publish: open on GitHub, and waiting for people there; the one button opens it.",
     go: async (page) => {
       const why = "a review is required on GitHub";
       await sent(page, [{ ...WAITING, blocked: true, why }]);
@@ -1386,9 +1386,9 @@ export const SCENES: Scene[] = [
   },
   {
     name: "publish-stopped",
-    says: "Publish: stopped, with why, and the one button that goes on.",
+    says: "Publish: not watched any more, with why, and the one button that watches it again.",
     go: async (page) => {
-      await sent(page, [{ stage: "stopped", why: "you stopped it", again: true }]);
+      await sent(page, [{ stage: "stopped", why: "you stopped watching it", again: true }]);
       await expect(page.getByTestId("stopped")).toBeVisible();
     },
   },

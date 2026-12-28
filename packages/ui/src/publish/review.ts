@@ -6,14 +6,14 @@ import type { PublishReview, ReviewAnswers, ReviewFinding } from "./host.ts";
 import type { FoundIn } from "./session.ts";
 
 /**
- * The answers to a review, from what was written for its findings, by their places, and for there
- * being no review; null while something is still to be said. The host asks for the same.
+ * The answers to a review, from what was written for its findings, by their places; null while
+ * something is still to be said, and without a review. The host asks for the same.
  */
 export function answersOf(
   review: PublishReview,
   reasons: ReadonlyMap<number, string>,
-  without: string,
 ): ReviewAnswers | null {
+  if (review.why !== null) return null;
   const kept: ReviewAnswers["kept"] = [];
   for (const [finding, { severity }] of review.findings.entries()) {
     if (severity !== "must_fix") continue;
@@ -21,8 +21,7 @@ export function answersOf(
     if (!reason) return null;
     kept.push({ finding, reason });
   }
-  const skipped = review.why === null ? null : without.trim();
-  return skipped === "" ? null : { kept, skipped };
+  return { kept };
 }
 
 /** Where in a file something is. */

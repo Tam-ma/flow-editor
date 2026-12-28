@@ -826,14 +826,14 @@ mod unit_tests {
     }
 
     #[test]
-    fn the_merge_that_follows_a_publish_holds_the_restart_after_the_publish_ended() {
+    fn the_look_that_follows_a_publish_holds_the_restart_after_the_publish_ended() {
         let publisher = Publisher::default();
         // The publish opened its pull request and ended; the thread that follows it took it up.
         publisher.launch(|_| Ok(job::Done::Removed)).unwrap();
         ends(&publisher);
         assert!(publisher.merges.looks_at(7));
         assert!(publisher.is_busy());
-        assert_eq!(publisher.hold(), Err("a pull request is being merged"));
+        assert_eq!(publisher.hold(), Err("a pull request is being looked at"));
         publisher.merges.looked();
         assert!(!publisher.is_busy());
         assert_eq!(publisher.hold(), Ok(()));

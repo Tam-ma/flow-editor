@@ -1,5 +1,5 @@
-//! After the pull request is open: the app merges it by itself, once all that was agreed to still
-//! holds. `gh` is the stand-in, which merges in the folder that GitHub is here.
+//! After the pull request is open: the app only looks at it, and says how it stands. People merge it
+//! on GitHub. `gh` is the stand-in for that.
 
 use crate::world::*;
 use serde_json::{json, Value};
@@ -99,18 +99,46 @@ fn opened(name: &str) -> World {
 
 const PASSED: Option<&str> = Some("SUCCESS");
 
+/// Somebody merges it on GitHub, as it is there.
+fn merged_there(w: &World) -> String {
+    let (main, head) = (w.hub(&["rev-parse", "main"]), w.hub(&["rev-parse", BRANCH]));
+    let tree = w.hub(&["merge-tree", "--write-tree", "main", BRANCH]);
+    let merged = w.hub(&[
+        "commit-tree",
+        "-p",
+        &main,
+        "-p",
+        &head,
+        "-m",
+        "Merge",
+        &tree,
+    ]);
+    w.hub(&["update-ref", "refs/heads/main", &merged]);
+    let next = w.gh("merged.next");
+    fs::write(&next, json!(merged).to_string()).unwrap();
+    fs::rename(next, w.gh("merged")).unwrap();
+    merged
+}
+
+/// Nothing was sent since the pull request was opened: no merge, and nothing on a branch.
+fn sent_nothing(w: &World, main: &str, tip: &str) {
+    assert_eq!(calls(w, "PUT"), 0);
+    assert_eq!(calls(w, "/merge"), 0);
+    assert_eq!(calls(w, "PATCH"), 0);
+    assert_eq!(calls(w, "POST"), 1, "the one that opened it");
+    assert_eq!(w.hub(&["rev-parse", "main"]), main);
+    assert_eq!(w.hub(&["rev-parse", BRANCH]), tip);
+}
+
 #[test]
-fn merges_the_reviewed_files_once_every_check_has_passed() {
-    let w = opened("merges");
-    let tip = w.hub(&["rev-parse", BRANCH]);
+fn never_merges_and_says_how_it_stands() {
+    let w = opened("never-merges");
+    let (main, tip) = (w.hub(&["rev-parse", "main"]), w.hub(&["rev-parse", BRANCH]));
     w.publisher.follow(follow(&w));
-    // No check yet is no pass, and neither is one that main does not ask for.
     let m = waits(&w.publisher, "have not started");
     assert_eq!((m.pull, &m.commit, &*m.account), (7, &tip, "someone"));
-    checks(&w, "*", json!([check("other", PASSED)]));
-    waits(&w.publisher, "ok");
     checks(&w, "*", json!([check("ok", PASSED), check("other", None)]));
-    let m = waits(&w.publisher, "other");
+    let m = waits(&w.publisher, "waiting for other");
     let Stage::Waiting {
         checks: shown,
         blocked,
@@ -124,165 +152,87 @@ fn merges_the_reviewed_files_once_every_check_has_passed() {
         [Passed::Yes, Passed::NotYet]
     );
     assert!(!blocked);
-    looks(&w);
-    assert_eq!(calls(&w, "/merge"), 0);
-
+    checks(&w, "*", json!([check("ok", Some("FAILURE"))]));
+    waits(&w.publisher, "did not pass: ok");
+    // Everything is green, and nothing on GitHub holds it: it still waits for people.
     checks(
         &w,
         "*",
-        json!([check("ok", PASSED), check("other", Some("SKIPPED"))]),
+        json!([check("ok", PASSED), check("other", PASSED)]),
     );
+    let m = waits(&w.publisher, "for somebody to merge it");
+    assert!(matches!(m.stage, Stage::Waiting { blocked: true, .. }));
+    looks(&w);
+    sent_nothing(&w, &main, &tip);
+
+    let merged = merged_there(&w);
     let m = until(&w.publisher, |m| matches!(m.stage, Stage::Merged { .. }));
-    assert_eq!(
-        serde_json::to_value(&m).unwrap()["merged"],
-        json!(w.hub(&["rev-parse", "main"]))
-    );
-    assert_eq!(w.hub(&["rev-parse", "main^2"]), tip);
-    let [call] = &fs::read_to_string(w.gh("calls"))
-        .unwrap()
-        .lines()
-        .filter(|l| l.contains("/merge"))
-        .map(str::to_owned)
-        .collect::<Vec<_>>()[..]
-    else {
-        panic!()
-    };
-    assert!(
-        call.contains(&format!("sha={tip}")) && call.contains("merge_method=merge"),
-        "{call}"
-    );
-    assert!(!call.contains("--admin") && !call.contains("--auto"));
+    assert_eq!(serde_json::to_value(&m).unwrap()["merged"], json!(merged));
     // Nothing more is asked of it, and it can be forgotten.
     w.publisher.forget_merge(7).unwrap();
     assert!(w.publisher.merges().is_empty());
 }
 
 #[test]
-fn stops_at_a_failed_check_and_goes_on_when_told() {
-    let w = opened("check-fails");
-    checks(&w, "*", json!([check("ok", Some("FAILURE"))]));
-    w.publisher.follow(follow(&w));
-    let m = stops(&w.publisher, "ok");
-    assert!(matches!(m.stage, Stage::Stopped { again: true, .. }));
-    checks(&w, "*", json!([check("ok", PASSED)]));
-    std::thread::sleep(Duration::from_millis(200));
-    assert_eq!(
-        w.hub(&["rev-parse", "main"]),
-        w.hub(&["rev-parse", &format!("{BRANCH}^")])
-    );
-    w.publisher.resume_merge(7).unwrap();
-    until(&w.publisher, |m| matches!(m.stage, Stage::Merged { .. }));
-}
-
-#[test]
-fn never_merges_what_it_did_not_send() {
+fn follows_a_branch_that_somebody_changed_and_looks_at_what_was_merged() {
     let w = opened("head-changed");
     checks(&w, "*", json!([check("ok", PASSED)]));
-    // Somebody adds to the branch.
+    // Somebody takes main into the branch, as GitHub's own button does.
+    w.push("README.md", "more");
+    let main = w.hub(&["rev-parse", "main"]);
+    let tree = w.hub(&["merge-tree", "--write-tree", "main", BRANCH]);
     let other = w.hub(&[
         "commit-tree",
         "-p",
         BRANCH,
+        "-p",
+        &main,
         "-m",
-        "more",
-        &format!("{BRANCH}^{{tree}}"),
+        "Update",
+        &tree,
     ]);
     w.hub(&["update-ref", &format!("refs/heads/{BRANCH}"), &other]);
     w.publisher.follow(follow(&w));
-    let m = stops(&w.publisher, "somebody");
-    assert!(matches!(m.stage, Stage::Stopped { again: false, .. }));
-    assert_eq!(calls(&w, "/merge"), 0);
-    assert!(w.publisher.resume_merge(7).is_err());
+    let m = waits(&w.publisher, "changed its branch");
+    assert!(matches!(m.stage, Stage::Waiting { blocked: true, .. }));
+    looks(&w);
+    sent_nothing(&w, &main, &other);
+    // The files are still those that were reviewed.
+    merged_there(&w);
+    until(&w.publisher, |m| matches!(m.stage, Stage::Merged { .. }));
 }
 
 #[test]
-fn takes_in_main_when_it_moved_and_waits_for_the_checks_of_that() {
+fn leaves_the_branch_alone_when_main_moves() {
     let w = opened("main-moved");
     let tip = w.hub(&["rev-parse", BRANCH]);
     w.push("README.md", "more");
     let main = w.hub(&["rev-parse", "main"]);
     checks(&w, &tip, json!([check("ok", PASSED)]));
     w.publisher.follow(follow(&w));
-    let m = until(&w.publisher, |m| m.commit != tip);
-    assert_eq!(m.updates, 1);
-    waits(&w.publisher, "have not started");
-    // A merge of main, over what was there: nothing is sent by force.
-    assert_eq!(w.hub(&["rev-parse", BRANCH]), m.commit);
-    assert_eq!(w.hub(&["rev-parse", &format!("{BRANCH}^1")]), tip);
-    assert_eq!(w.hub(&["rev-parse", &format!("{BRANCH}^2")]), main);
-    assert_eq!(
-        w.hub(&["diff", "--name-status", "main", BRANCH]),
-        format!("A\t{FILE}")
-    );
-    let by = w.hub(&["log", "-1", "--format=%ae %ce", BRANCH]);
-    assert_eq!(
-        by,
-        "1+someone@users.noreply.github.com 1+someone@users.noreply.github.com"
-    );
+    let m = waits(&w.publisher, "for somebody to merge it");
+    assert_eq!((m.updates, &m.commit), (0, &tip));
     looks(&w);
-    assert_eq!(calls(&w, "/merge"), 0);
-    checks(&w, &m.commit, json!([check("ok", PASSED)]));
-    until(&w.publisher, |m| matches!(m.stage, Stage::Merged { .. }));
-    assert!(w.hub(&["show", "main:README.md"]).contains("more"));
+    sent_nothing(&w, &main, &tip);
+    pull(&w, json!({ "mergeStateStatus": "DIRTY" }));
+    waits(&w.publisher, "conflicts with main");
 }
 
 #[test]
-fn asks_for_a_new_review_when_main_changed_what_it_was_about() {
-    // The version before it; the same version; and a newer one.
-    for (version, says) in [
-        ("1.0.1", "review"),
-        ("1.1.0", "already"),
-        ("1.2.0", "newer"),
-    ] {
-        let w = opened(&format!("main-changed-{version}"));
-        checks(&w, "*", json!([check("ok", PASSED)]));
-        w.push(
-            &format!("lite/sample-pack/{version}.json"),
-            &text("sample-pack", version, "theirs"),
-        );
-        w.publisher.follow(follow(&w));
-        let m = stops(&w.publisher, says);
-        assert!(
-            matches!(m.stage, Stage::Stopped { again: false, .. }),
-            "{m:?}"
-        );
-        assert_eq!((m.updates, calls(&w, "/merge")), (0, 0));
-    }
-}
-
-#[test]
-fn takes_in_main_only_so_many_times() {
-    let w = opened("rounds");
-    w.publisher.follow(follow(&w));
-    for n in 1.. {
-        w.push("README.md", &format!("more {n}"));
-        let m = until(&w.publisher, |m| {
-            m.updates == n || matches!(m.stage, Stage::Stopped { .. })
-        });
-        if let Stage::Stopped { why, again, .. } = &m.stage {
-            assert!(why.contains("keeps changing") && *again, "{why}");
-            assert_eq!(m.updates, 5);
-            break;
-        }
-        assert!(n < 7);
-    }
-}
-
-#[test]
-fn the_person_can_stop_it_and_it_stays_stopped() {
+fn the_person_can_stop_watching_it_and_it_stays_stopped() {
     let w = opened("stopped");
     w.publisher.follow(follow(&w));
     waits(&w.publisher, "have not started");
     w.publisher.stop_merge(7).unwrap();
-    stops(&w.publisher, "You stopped it");
-    checks(&w, "*", json!([check("ok", PASSED)]));
+    stops(&w.publisher, "You stopped watching it");
+    merged_there(&w);
     std::thread::sleep(Duration::from_millis(200));
-    assert_eq!(calls(&w, "/merge"), 0);
+    stops(&w.publisher, "You stopped watching it");
     // Also in the next editor.
     let next = Publisher::default();
     w.noted(&next);
     next.follow(follow(&w));
-    stops(&next, "You stopped it");
+    stops(&next, "You stopped watching it");
     next.resume_merge(7).unwrap();
     until(&next, |m| matches!(m.stage, Stage::Merged { .. }));
     assert!(next.stop_merge(7).is_err(), "it is merged");
@@ -312,7 +262,7 @@ fn goes_on_in_the_next_editor_from_a_note_without_any_flow_text() {
         !text.contains("fine") && !text.contains("The card"),
         "{text}"
     );
-    checks(&w, "*", json!([check("ok", PASSED)]));
+    merged_there(&w);
     // What it says is not taken on trust: these are not the files that were reviewed.
     let mut other: Value = serde_json::from_str(&text).unwrap();
     other["kept"]["files"][0]["sha256"] = json!("0".repeat(64));
@@ -320,8 +270,7 @@ fn goes_on_in_the_next_editor_from_a_note_without_any_flow_text() {
     let next = Publisher::default();
     w.noted(&next);
     next.follow(follow(&w));
-    stops(&next, "review");
-    assert_eq!(calls(&w, "/merge"), 0);
+    stops(&next, "other contents");
     next.stop(Duration::from_secs(10));
 
     fs::write(note, text).unwrap();
@@ -332,7 +281,7 @@ fn goes_on_in_the_next_editor_from_a_note_without_any_flow_text() {
 }
 
 #[test]
-fn says_what_holds_it_and_gets_round_nothing() {
+fn says_what_holds_it() {
     let w = opened("held");
     checks(&w, "*", json!([check("ok", PASSED)]));
     let held = |says: Value, why: &str| {
@@ -358,66 +307,15 @@ fn says_what_holds_it_and_gets_round_nothing() {
         json!({ "reviewThreads": { "nodes": [{ "isResolved": false }] }, "mergeStateStatus": "BLOCKED" }),
         "conversation",
     );
-    held(json!({ "mergeStateStatus": "BLOCKED" }), "rule");
-    // Another account than the one that said yes.
-    fs::write(w.gh("login"), "\"other\"").unwrap();
-    held(json!({}), "other");
-    // What main asks for cannot be read, or is nothing, or a queue merges. At no moment is nothing
-    // in its way, or it would be merged, and rightly.
-    fs::write(w.gh("rules"), "no").unwrap();
-    fs::remove_file(w.gh("login")).unwrap();
-    for (rules, why) in [
-        ("no", "cannot be read"),
-        ("[]", "asks for no check"),
-        (
-            r#"[{"type":"merge_queue"},{"type":"required_status_checks","ruleset_id":1,"parameters":{"strict_required_status_checks_policy":true,"required_status_checks":[{"context":"ok"}]}}]"#,
-            "queue",
-        ),
-    ] {
-        fs::write(w.gh("rules.next"), rules).unwrap();
-        fs::rename(w.gh("rules.next"), w.gh("rules")).unwrap();
-        waits(&w.publisher, why);
-    }
-    looks(&w);
-    assert_eq!(calls(&w, "/merge"), 0);
-    // A check of the right name that another app made is not the one main asks for.
-    let mut other = check("ok", PASSED);
-    other["checkSuite"]["app"]["databaseId"] = json!(1);
-    checks(&w, "*", json!([other]));
-    looks(&w);
-    fs::remove_file(w.gh("rules")).unwrap();
-    waits(&w.publisher, "has not started");
     // Closed is the end of it.
     pull(&w, json!({ "state": "CLOSED" }));
     stops(&w.publisher, "closed");
     assert_eq!(calls(&w, "/merge"), 0);
 }
 
-#[test]
-fn knows_that_it_was_merged_when_the_answer_got_lost() {
-    let w = opened("merge-lost");
-    checks(&w, "*", json!([check("ok", PASSED)]));
-    fs::write(w.gh("loses-merge"), "").unwrap();
-    w.publisher.follow(follow(&w));
-    until(&w.publisher, |m| matches!(m.stage, Stage::Merged { .. }));
-    assert_eq!(calls(&w, "/merge"), 1);
-    // A refusal is told in GitHub's words.
-    let w = opened("merge-refused");
-    checks(&w, "*", json!([check("ok", PASSED)]));
-    fs::write(w.gh("refuses-merge"), "").unwrap();
-    w.publisher.follow(follow(&w));
-    stops(&w.publisher, "Repository rule violations");
-}
-
 /// The note of the one merge.
 fn note(w: &World) -> std::path::PathBuf {
     w.dir.join("data/merges/7.json")
-}
-
-fn rules(w: &World, strict: bool, check: Value) {
-    let rules = json!([{ "type": "required_status_checks", "ruleset_id": 1, "parameters": {
-        "strict_required_status_checks_policy": strict, "required_status_checks": [check] } }]);
-    fs::write(w.gh("rules"), rules.to_string()).unwrap();
 }
 
 /// Has another editor look at it once, as if for the first time, and gives how it stood then.
@@ -446,165 +344,38 @@ fn another(w: &World) -> Publisher {
 }
 
 #[test]
-fn nothing_but_a_success_of_ok_itself_lets_it_through() {
-    let w = opened("only-ok");
-    let wrong = |conclusion: &str| check("ok", Some(conclusion));
-    let mut theirs = check("ok", PASSED);
-    theirs["checkSuite"]["app"]["databaseId"] = json!(1);
-    let mut nobodys = check("ok", PASSED);
-    nobodys["checkSuite"] = Value::Null;
-    let status = json!({ "__typename": "StatusContext", "context": "ok", "state": "SUCCESS", "targetUrl": null });
-    let all = [
-        json!([wrong("SKIPPED")]),
-        json!([wrong("NEUTRAL")]),
-        json!([theirs, check("other", PASSED)]),
-        json!([nobodys]),
-        json!([status]),
-        // One of two runs is not both.
-        json!([check("ok", PASSED), wrong("SKIPPED")]),
-        json!([check("OK", PASSED), check("ok ", PASSED)]),
-    ];
-    let fresh = fs::read(note(&w)).unwrap();
-    // Whatever main's rules ask for.
-    for (asked, some) in [
-        (
-            json!({ "context": "ok", "integration_id": 15368 }),
-            all.len(),
-        ),
-        (json!({ "context": "ok" }), 3),
-        (json!({ "context": "other" }), 3),
-    ] {
-        rules(&w, true, asked);
-        for nodes in &all[..some] {
-            checks(&w, "*", nodes.clone());
-            let m = look(&w, &fresh);
-            assert_eq!(calls(&w, "/merge"), 0, "{nodes}");
-            assert!(!matches!(m.stage, Stage::Merged { .. }), "{nodes}");
-        }
-    }
-    checks(
-        &w,
-        "*",
-        json!([check("ok", PASSED), check("other", PASSED)]),
-    );
-    let m = look(&w, &fresh);
-    assert!(matches!(m.stage, Stage::Merged { .. }), "{m:?}");
-}
-
-#[test]
-fn merges_only_where_a_branch_must_have_mains_newest() {
-    let w = opened("not-strict");
-    checks(&w, "*", json!([check("ok", PASSED)]));
-    let ok = json!({ "context": "ok", "integration_id": 15368 });
-    rules(&w, false, ok.clone());
-    w.publisher.follow(follow(&w));
-    waits(&w.publisher, "newest");
-    // Nor where the person can get round that, or nobody can say so.
-    for ruleset in [
-        json!({ "enforcement": "active", "current_user_can_bypass": "always" }),
-        json!({ "enforcement": "active", "current_user_can_bypass": "pull_requests_only" }),
-        json!({ "enforcement": "evaluate", "current_user_can_bypass": "never" }),
-        json!({}),
-    ] {
-        fs::write(w.gh("ruleset"), ruleset.to_string()).unwrap();
-        rules(&w, true, ok.clone());
-        looks(&w);
-        assert_eq!(calls(&w, "/merge"), 0, "{ruleset}");
-    }
-    fs::remove_file(w.gh("ruleset")).unwrap();
-    until(&w.publisher, |m| matches!(m.stage, Stage::Merged { .. }));
-}
-
-#[test]
-fn takes_in_a_main_that_moves_at_the_last_moment() {
-    // After the first time the rules are read, and after the last.
-    for after in [1, 2] {
-        let w = opened(&format!("last-moment-{after}"));
-        let tip = w.hub(&["rev-parse", BRANCH]);
-        checks(&w, "*", json!([check("ok", PASSED)]));
-        fs::write(w.gh("moves-main"), after.to_string()).unwrap();
-        w.publisher.follow(follow(&w));
-        let m = until(&w.publisher, |m| {
-            !matches!(m.stage, Stage::Waiting { .. } | Stage::Merging)
-        });
-        assert!(matches!(m.stage, Stage::Merged { .. }), "{m:?}");
-        assert_eq!(m.updates, 1);
-        assert!(!w.gh("moves-main").exists());
-        // What is merged has the main that moved.
-        assert_eq!(w.hub(&["rev-parse", "main^2^1"]), tip);
-        assert_eq!(w.hub(&["log", "-1", "--format=%s", "main^1"]), "theirs");
-    }
-}
-
-#[test]
 fn a_stop_in_one_editor_stops_the_other() {
     let w = opened("two-stop");
     let next = another(&w);
     w.publisher.follow(follow(&w));
     waits(&next, "have not started");
-    // One of them is as far as the rules, and knows of no stop.
-    fs::write(w.gh("pause"), "rules/branches").unwrap();
-    checks(&w, "*", json!([check("ok", PASSED)]));
-    let end = Instant::now() + Duration::from_secs(30);
-    let _ = fs::remove_file(w.gh("paused"));
-    while !w.gh("paused").exists() {
-        assert!(Instant::now() < end);
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    // Whichever of the two it is: the other one is told.
     let idle = Publisher::default();
     w.noted(&idle);
     idle.stop_merge(7).unwrap();
-    fs::remove_file(w.gh("pause")).unwrap();
+    merged_there(&w);
     std::thread::sleep(Duration::from_millis(1500));
     for p in [&w.publisher, &next, &idle] {
-        stops(p, "You stopped it");
+        stops(p, "You stopped watching it");
     }
-    assert_eq!(calls(&w, "/merge"), 0);
     // And goes on in both when one of them says so.
     next.resume_merge(7).unwrap();
     until(&w.publisher, |m| matches!(m.stage, Stage::Merged { .. }));
     until(&next, |m| matches!(m.stage, Stage::Merged { .. }));
-    assert_eq!(calls(&w, "/merge"), 1);
 }
 
 #[test]
-fn two_editors_do_everything_once() {
-    let w = opened("two-editors");
-    let next = another(&w);
-    w.publisher.follow(follow(&w));
-    waits(&next, "have not started");
-    w.push("README.md", "more");
-    let m = until(&next, |m| m.updates > 0);
-    looks(&w);
-    let now = until(&w.publisher, |_| true);
-    assert_eq!((now.updates, &now.commit), (1, &m.commit));
-    assert_eq!(w.hub(&["rev-parse", BRANCH]), m.commit);
-    // Both would merge now, and are held right before.
-    fs::write(w.gh("pause"), "rules/branches").unwrap();
-    checks(&w, &m.commit, json!([check("ok", PASSED)]));
-    let end = Instant::now() + Duration::from_secs(30);
-    while !w.gh("paused").exists() {
-        assert!(Instant::now() < end);
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    std::thread::sleep(Duration::from_millis(500));
-    fs::remove_file(w.gh("pause")).unwrap();
-    until(&next, |m| matches!(m.stage, Stage::Merged { .. }));
-    std::thread::sleep(Duration::from_millis(500));
-    assert_eq!(calls(&w, "/merge"), 1);
-    // The one that goes on ends, and the other one takes over.
+fn the_next_editor_takes_over_when_one_ends() {
     let w = opened("two-editors-next");
     let first = another(&w);
     looks(&w);
     let next = another(&w);
     first.stop(Duration::from_secs(10));
-    checks(&w, "*", json!([check("ok", PASSED)]));
+    merged_there(&w);
     until(&next, |m| matches!(m.stage, Stage::Merged { .. }));
 }
 
 #[test]
-fn merges_nothing_by_a_note_that_is_not_whole() {
+fn follows_nothing_by_a_note_that_is_not_whole() {
     let w = opened("note-damaged");
     // It has looked once: the note has all there can be in it.
     w.publisher.follow(follow(&w));
@@ -692,20 +463,6 @@ fn merges_nothing_by_a_note_that_is_not_whole() {
 }
 
 #[test]
-fn merges_nothing_of_a_source_that_is_on_hold_now() {
-    let w = opened("held-source");
-    let mut held: Value = serde_json::from_slice(&fs::read(note(&w)).unwrap()).unwrap();
-    held["kept"]["folders"] = json!(["brain"]);
-    held["kept"]["branch"] = json!("flow/brain-sample-pack-1.1.0");
-    fs::write(note(&w), held.to_string()).unwrap();
-    checks(&w, "*", json!([check("ok", PASSED)]));
-    let _p = another(&w);
-    let m = stops(&w.publisher, "on hold");
-    assert!(matches!(m.stage, Stage::Stopped { again: true, .. }));
-    assert_eq!(calls(&w, "/merge"), 0);
-}
-
-#[test]
 fn keeps_the_first_note_until_the_next_one_is_there() {
     let w = World::new("no-note");
     w.noted(&w.publisher);
@@ -755,20 +512,23 @@ fn finds_every_stage_again_in_the_next_editor() {
     waits(&w.publisher, "waiting for ok");
     w.publisher.stop_merge(7).unwrap();
     again(&w, |s| matches!(s, Stage::Stopped { again: true, .. }));
-    checks(&w, "*", json!([check("ok", PASSED)]));
-    // The editor ends while GitHub is told.
-    fs::write(w.gh("pause"), "/merge").unwrap();
-    w.publisher.resume_merge(7).unwrap();
-    until(&w.publisher, |m| m.stage == Stage::Merging);
-    again(&w, |s| *s == Stage::Merging);
-    assert!(w.publisher.stop_merge(7).is_err(), "it is too late");
-    fs::remove_file(w.gh("pause")).unwrap();
+    // An earlier version of the app ended while it merged by itself: this one only looks.
+    let mut old: Value = serde_json::from_slice(&fs::read(note(&w)).unwrap()).unwrap();
+    let kept = old["kept"].as_object_mut().unwrap();
+    kept.remove("why");
+    kept.remove("again");
+    kept.insert("stage".into(), json!("merging"));
+    let (main, tip) = (w.hub(&["rev-parse", "main"]), w.hub(&["rev-parse", BRANCH]));
+    fs::write(note(&w), old.to_string()).unwrap();
+    until(&w.publisher, |m| matches!(m.stage, Stage::Waiting { .. }));
+    sent_nothing(&w, &main, &tip);
+    merged_there(&w);
     until(&w.publisher, |m| matches!(m.stage, Stage::Merged { .. }));
     again(&w, |s| matches!(s, Stage::Merged { .. }));
 }
 
 #[test]
-fn merges_only_the_pull_request_that_it_opened() {
+fn follows_only_the_pull_request_that_it_opened() {
     let w = opened("not-ours");
     let body = w.opened()["body"].as_str().unwrap().to_owned();
     checks(&w, "*", json!([check("ok", PASSED)]));
@@ -803,7 +563,7 @@ fn merges_only_the_pull_request_that_it_opened() {
         json!({ "body": format!("Typo fixed. {}", body.replace('\n', "\r\n")) }),
     );
     let m = look(&w, &fresh);
-    assert!(matches!(m.stage, Stage::Merged { .. }), "{m:?}");
+    assert!(matches!(m.stage, Stage::Waiting { .. }), "{m:?}");
 }
 
 #[test]
@@ -890,7 +650,7 @@ fn says_when_somebody_else_merged_other_files_and_not_that_it_is_published() {
         matches!(m.stage, Stage::Merged { .. } | Stage::Stopped { .. })
     });
     assert!(
-        matches!(&m.stage, Stage::Stopped { why, again: false } if why.contains("somebody else")),
+        matches!(&m.stage, Stage::Stopped { why, again: false } if why.contains("other contents")),
         "{m:?}"
     );
     assert_eq!(calls(&w, "/merge"), 0);
@@ -925,23 +685,6 @@ fn is_not_published_when_it_was_merged_into_another_branch() {
         matches!(&m.stage, Stage::Stopped { why, again: false } if why.contains("main")),
         "{m:?}"
     );
-}
-
-#[test]
-fn is_not_published_when_its_own_merge_went_into_another_branch() {
-    let w = opened("retargeted");
-    // Somebody points it at another branch right before the app merges it: GitHub says yes.
-    fs::write(w.gh("retargeted"), "").unwrap();
-    checks(&w, "*", json!([check("ok", PASSED)]));
-    w.publisher.follow(follow(&w));
-    let m = until(&w.publisher, |m| {
-        matches!(m.stage, Stage::Merged { .. } | Stage::Stopped { .. })
-    });
-    assert!(
-        matches!(&m.stage, Stage::Stopped { why, again: false } if why.contains("not into main")),
-        "{m:?}"
-    );
-    assert_eq!(calls(&w, "/merge"), 1);
 }
 
 /// Its record, damaged on this computer: all that is known of it is its number.

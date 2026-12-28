@@ -253,12 +253,13 @@ export function Draft(props: {
       ) : (
         <p className="muted">
           It is checked and reviewed here first, which may take some minutes. Nothing is sent before
-          you have seen the result and said yes. Then it is published by itself.
+          you have seen the result and said yes. Then the app opens a pull request, and people merge
+          it on GitHub.
         </p>
       )}
       {pull ? (
         <div className="banner-note" role="status" data-testid="has-pull">
-          {pull.state === "merged" ? "It is published already." : "It is on its way already."}{" "}
+          {pull.state === "merged" ? "It is published already." : "It has a pull request already."}{" "}
           <button type="button" className="link" onClick={() => setLook(true)}>
             See where it is
           </button>
@@ -411,7 +412,7 @@ function AgentPick(props: {
             </li>
           ))}
         </ul>
-        You can still go on, and say why it goes out without a review.
+        You can still have it checked, but nothing is sent without a review.
       </div>
     );
   }

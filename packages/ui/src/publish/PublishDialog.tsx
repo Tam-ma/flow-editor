@@ -233,8 +233,8 @@ export function PublishDialog(props: Props) {
 }
 
 const WAY: Record<PublishMerge["stage"], string> = {
-  waiting: "is on its way",
-  merging: "is on its way",
+  waiting: "is open on GitHub",
+  merging: "is open on GitHub",
   merged: "was published",
   stopped: "is not live",
 };

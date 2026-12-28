@@ -582,10 +582,12 @@ own .NET tests on the flows folder, and a run that did not check everything is a
 
 ## Publish
 
-Publishing opens a pull request in the flows repository, for every source, and merges it once its
-checks have passed. Nothing is opened in a product's repository. A coding agent on the person's own
-computer reviews the flows before anything is sent. The person's one yes is for the pull request and
-for its merge.
+Publishing opens a pull request in the flows repository, for every source. Nothing is opened in a
+product's repository. A coding agent on the person's own computer reviews the flows before anything
+is sent, and without a review nothing is sent. The person's one yes is for the pull request only.
+The app never merges it and never changes its branch: one review is not the three that the flows
+repository asks for, and the app cannot tell whether the others exist. People merge it on GitHub.
+The window says so before the yes and after it.
 
 **The page's part** (`packages/ui/src/publish`) says what is wrong before anything runs. `rules.ts`
 has no rules of its own: it asks the source's adapter, with every published version as `origin/main`
@@ -595,7 +597,7 @@ come along (`candidates.ts`). The pull request is then named for the first flow;
 note of each flow, that one first, and lists every file. With them go what changed in words, as the
 Versions view has it, and for the review the schema of their format and what they name of the
 catalog (`reference.ts`), and no other file of the checkout. `session.ts` follows a
-publish and its merge, `review.ts` holds what the person has to answer, and `progress.ts` reads what
+publish and its pull request, `review.ts` holds what the person has to answer, and `progress.ts` reads what
 GitHub says of it.
 
 **The host** (`src-tauri/src/publish`) does the rest, one publish at a time:
@@ -631,7 +633,7 @@ GitHub says of it.
    branch is removed, if it is still at the commit that was pushed. A pull request that is there
    already is only taken for this one when it is the account's, from this branch and commit, and has
    this very review in its text; another one is linked to, and left alone.
-8. **Merge** it when GitHub has checked it, as told below.
+8. **Look** at it until it has ended, as told below.
 
 **The review** (`review.rs`, `agent.rs`) is made by a coding agent that is installed and signed in
 on the computer, through its own command line: Claude Code or Codex. Another one is a new entry in
@@ -690,47 +692,38 @@ for the sign-in itself.
   those. Once the note was damaged, an answer the agent gave before is no review: "Review it
   again" asks the agent anew, and only once what that review found is noted is no review needed
   any more.
-- What must be fixed holds the publish until the person says in a line why it goes out as it is, and
-  so does having no review. Notes hold nothing.
+- What must be fixed holds the publish until the person says in a line why it goes out as it is.
+  Notes hold nothing. Having no review holds it whatever is said: only a review lets it go on.
 
 **The pull request's text** ends with a block of JSON, `tamma.flow-review.v1`: the agent and its
 model, the files with their hashes, each finding and how it ended (`fixed`, `published_anyway` with
-the reason, or `kept` for a note), or why there was no review. `block.rs` both writes and reads it.
+the reason, or `kept` for a note). `block.rs` both writes and reads it. Its field `skipped`, why there
+was no review, is only in texts of earlier versions of the app.
 Texts of a model or a person are put on one line, without signs that do not show, sign-ins or places
 on this computer, and cannot close the block. In the summary and the changelog notes, which GitHub
 also gets as the title and as the message of the commit, an `@name`, `closes #1`, a link to an issue
 and `[skip ci]` are broken by a sign that does not show, so that they read the same and do nothing.
 
-**The merge** (`merge.rs`) goes on after the dialog and the app are closed. A record of it (the pull
-request, the branch, its commit, the hashes, the stage, and no text of a flow) is kept on this
-computer, and at each look everything in it is asked of GitHub again. Nothing counts as fine because
-nothing speaks against it: what is not clear stops it, with the reason. It is merged with the
-person's `gh`, as a merge commit and only for the exact commit, when:
+**The look** (`merge.rs`) goes on after the dialog and the app are closed. A record of the pull
+request (its number, the branch, its commit, the hashes, the stage, and no text of a flow) is kept on
+this computer, and at each look everything in it is asked of GitHub again. The app only reads: it
+sends no merge, pushes nothing to the branch when `main` moves, and leaves nothing for GitHub to do
+later. It says how the pull request stands: which checks run or did not pass, that somebody asked for
+changes or left a conversation open, that it conflicts with `main`, that its branch was changed on
+GitHub, or that it waits for its reviews and for somebody who merges it. One that was closed, pointed
+at another branch, or is not as this app opened it (another account, branch or review in its text) is
+left to the people there. The person can stop watching it, and watch it again.
 
-- the pull request is open, into `main`, and still at the commit that this app put there; it is the
-  person's own, from that branch of the flows repository, and the review in its text is the one that
-  was sent;
-- its files are the ones that were reviewed, by their hashes, and it changes nothing else;
-- it has the newest `main`, fetched after everything else was found to be fine. When `main` moved,
-  it is merged into the branch, never rebased or forced, and the checks start over; after five times
-  it stops. When `main` has one of the versions by now, a newer one, or another one before it, it
-  stops, since the review was about something else;
-- the rules of `main` ask that a branch has its newest state, and the person cannot get round them.
-  Only GitHub can make sure that `main` does not move between the last look and the merge;
-- the check `ok` of GitHub Actions has succeeded at that commit, whatever the rules ask for. Every
-  other check has passed too, and those that the rules ask for are among them. One that is missing
-  is waited for. One that was skipped is a pass only where nobody asks for it;
-- GitHub says that it can be merged, and the account is the one that said yes;
-- its source is not on hold.
-
-Merged on GitHub, by this app or by somebody else, perhaps while the editor was closed, it counts as
+Merged on GitHub, perhaps while the editor was closed, it counts as
 published only when GitHub says, when asked again, that it was merged into `main`, its merge is in `main`'s history, and that merge has
 the very files that were reviewed, by their hashes. Otherwise it says why it is not published.
 
+A record of an earlier version of the app, which merged by itself, is followed in the same way, also
+one that was left in the middle of a merge.
+
 Several editors may be open. The records on the disk are the only ones: they are written by one at a
-time, under a lock that other programs heed too, and one editor of all goes on with the merges until
-it ends, and then another one. It reads the record again before each thing it sends, so a stop in
-one editor counts in all. A record has the number of its format and is checked whole when it is read:
+time, under a lock that other programs heed too, and one editor of all goes on with the looks until
+it ends, and then another one. A stop in one editor counts in all. A record has the number of its format and is checked whole when it is read:
 every file with its folder and the version before it, every hash and commit. One that is damaged or
 from another version of the app is shown as stopped, with a link to its pull request; forgetting it
 closes that pull request on GitHub first. GitHub is asked about it then: one that is open, and was
@@ -739,17 +732,11 @@ closed, and the record forgotten; one that is closed already is only forgotten; 
 merged is not closed, and the window says where it was merged and whether main has it, which is all
 that can be told without the record; the record stays until it is forgotten. When closing fails,
 the record stays, and the window says so, with GitHub's words under Details. The note
-of the publish goes only once the record of the merge is on the disk.
-
-What a person or a rule holds, such as an open conversation, is named and left to them. Nothing is
-bypassed, and no merge is left to GitHub to do later. The person can stop it until GitHub is told.
+of the publish goes only once the record of the pull request is on the disk.
 
 **Brain's results** (not built) will need one more question after the yes: a change of a Brain flow
 changes the recorded results, and a person confirms those. The run on GitHub says itself when
-nothing but the results differ, and only that may ask the question. It is another `Stage` of a merge, with the
-run's files and their hashes beside it, so that closing the app is fine there as well. A merge takes
-the new files in as it takes in `main`: as one more commit on top, after which the checks start over.
-`Copy::adds` lets a branch only add files for now, and has to learn of results that change.
+nothing but the results differ, and only that may ask the question.
 
 **Git is told everything.** In every repository of a publish it reads neither the person's nor the
 computer's settings, runs no hook and no filter, and follows no redirect. Right before each contact
@@ -921,9 +908,9 @@ The editor updates itself from the releases of this repository, as Tamma Desktop
   stand-in results are not saved to a file, a save is still writing (an undo back to the text saved
   before looks saved until its write lands), a publish is being prepared (from the yes until the
   host has it), or a run is going; the page knows all of these. The host
-  knows the rest: a publish, and the merge of a pull request it opened, which goes on by itself
-  after the publish ends. A restart is one move: the page reads its work as it is; the host holds
-  its own (`release_reserve`: refused, `busy`, while a run, a publish or a merge is under way, and
+  knows the rest: a publish, and a look at a pull request it opened, which goes on after the
+  publish ends. A restart is one move: the page reads its work as it is; the host holds
+  its own (`release_reserve`: refused, `busy`, while a run, a publish or such a look is under way, and
   from then on none starts); the page freezes at once (the box being typed in is left, nothing takes
   a click, a key or the focus) and reads its work once more; and only then does the host install,
   with the token of the hold and the page's word that nothing is unsaved (`release_restart`). It

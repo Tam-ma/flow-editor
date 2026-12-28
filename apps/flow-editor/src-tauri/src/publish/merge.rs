@@ -1,15 +1,10 @@
-//! What happens once a pull request is open. The person's yes was also to the merge: the app does
-//! it by itself, with their `gh`, once GitHub says that its check has passed, and only for the very
-//! files that were reviewed. Until then each pull request is noted on this computer, without any
-//! text of a flow, so that the next editor goes on. What the note says is asked of GitHub again
-//! before anything is done.
-//!
-//! Nothing here is taken as fine because nothing speaks against it: a check, a rule, an answer or a
-//! note that is not clear stops the merge, and the person is told why.
+//! What happens once a pull request is open. The app never merges it, and never changes its branch:
+//! people do that on GitHub, after the reviews. It looks at the pull request until that has ended,
+//! and tells the person how it stands. Until then each one is noted on this computer, without any
+//! text of a flow, so that the next editor goes on. What the note says is asked of GitHub again.
 //!
 //! The notes are the truth, and several editors may be open with the same ones. One at a time
-//! writes them, one of all goes on with the merges, and it reads the note again before each thing
-//! it does: what is said in one editor counts in all.
+//! writes them, one of all goes on with the looks: what is said in one editor counts in all.
 
 use super::block::Block;
 use super::hub::{self, Check, Copy, Request};
@@ -17,7 +12,7 @@ use super::left::{self, fits, is_hash, noted, read, write, Lock, BROKEN};
 use super::review::FileHash;
 use super::shell::{End, Shell, Stop};
 use super::tools::{Finder, Need};
-use super::{hold, invalid, Plan, PublishAuth, Pull, Target, FLOWS};
+use super::{invalid, Plan, PublishAuth, Pull, Target, FLOWS};
 use crate::flows::{ErrorKind, HostError};
 use crate::published::is_revision;
 use serde::{Deserialize, Serialize};
@@ -30,7 +25,7 @@ use std::time::Duration;
 
 pub use super::hub::Passed;
 
-/// How many times main is taken into a branch before the person is asked.
+/// How many times an earlier version of the app took main into a branch, at most.
 const ROUNDS: u32 = 5;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,7 +38,8 @@ pub enum Stage {
         blocked: bool,
         checks: Vec<Check>,
     },
-    /// GitHub is being told. From here on it cannot be stopped.
+    /// Only in a note of an earlier version of the app, which merged by itself. The next look says
+    /// how it stands.
     Merging,
     Merged {
         /// The commit on main.
@@ -94,12 +90,12 @@ fn ends(why: impl Into<String>) -> Stage {
     }
 }
 
-/// A pull request on its way into main.
+/// A pull request that this app has opened, until it has ended.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Merge {
     pub pull: u64,
     pub url: String,
-    /// Who said yes, and who merges it.
+    /// Who said yes to it.
     pub account: String,
     /// Whose commits they are: `Name <address>`.
     pub author: String,
@@ -190,7 +186,7 @@ impl Merge {
             updates: 0,
             own_copy: false,
             stage: ends(format!(
-                "{BROKEN}, so it is not merged by itself. The pull request is still open on GitHub, \
+                "{BROKEN}, so it cannot be watched. The pull request is still open on GitHub, \
                  if nobody has closed it"
             )),
         }
@@ -244,9 +240,9 @@ impl Follow {
             {
                 Ok(())
             }
-            PublishAuth::ApprovedGh { login } | PublishAuth::AppToken { login, .. } => Err(format!(
-                "{expected} said yes to it, and {login} is signed in to GitHub now"
-            )),
+            PublishAuth::ApprovedGh { login } | PublishAuth::AppToken { login, .. } => Err(
+                format!("{expected} said yes to it, and {login} is signed in to GitHub now"),
+            ),
             PublishAuth::DefaultGh => Ok(()),
         }
     }
@@ -381,17 +377,10 @@ impl Merges {
             let mut merge = records.get(pull)?;
             match merge.stage {
                 Stage::Merged { .. } => return Err(invalid("it is merged already")),
-                // One that nobody goes on with was left by an editor that ended.
-                Stage::Merging if !matches!(records.lead(), Ok(Some(_))) => {
-                    return Err(HostError::new(
-                        ErrorKind::Busy,
-                        "it is being merged: it cannot be stopped any more",
-                    ));
-                }
                 _ if !merge.stage.goes_on() => return Ok(()),
                 _ => {}
             }
-            merge.stage = stops("You stopped it. The pull request is still open.");
+            merge.stage = stops("You stopped watching it. The pull request is still open.");
             records.write(&merge).map_err(crate::io)?;
         }
         // What runs for it here ends at once, and in another editor before its next step.
@@ -572,7 +561,7 @@ impl Merges {
     pub fn hold(&self) -> Result<(), &'static str> {
         let mut now = self.0.lock().unwrap();
         if now.at.is_some() {
-            return Err("a pull request is being merged");
+            return Err("a pull request is being looked at");
         }
         now.held = true;
         Ok(())
@@ -640,21 +629,17 @@ impl Look<'_> {
             Err(End::Failed(f)) => waits(f.message),
         };
         // When it cannot be noted, the next look finds the same.
-        let _ = self.keep(false);
+        let _ = self.keep();
     }
 
-    /// Notes how far it is. Before anything is sent this comes first, and it ends the look when the
-    /// note is not as this look has left it: somebody has stopped it, or changed it. After the
-    /// `last` one it cannot be stopped any more.
-    fn keep(&mut self, last: bool) -> Result<(), End> {
+    /// Notes how it stands, unless the note is not as this look has read it: then somebody has
+    /// stopped it, or changed it.
+    fn keep(&mut self) -> Result<(), End> {
         let cannot = |e: io::Error| End::from(format!("it could not be noted here: {e}"));
         let _one = self.records.lock().map_err(cannot)?;
         let now = self.records.text(self.merge.pull).map_err(cannot)?;
         if self.stop.asked() || now.as_ref() != Some(&self.was) {
             return Err(End::Cancelled);
-        }
-        if last {
-            self.stop.too_late()?;
         }
         if noted(&self.merge).map_err(cannot)? != self.was {
             self.was = self.records.write(&self.merge).map_err(cannot)?;
@@ -663,9 +648,6 @@ impl Look<'_> {
     }
 
     fn look(&mut self) -> Result<Stage, End> {
-        if let Some(why) = self.merge.folders.iter().find_map(|f| hold(f)) {
-            return Ok(stops(why));
-        }
         let auth = match self.follow.resolve_auth(self.merge.own_copy) {
             Ok(auth) => auth,
             Err(why) => return Ok(stops(why)),
@@ -685,58 +667,21 @@ impl Look<'_> {
         let shell =
             &Shell::open(finder, needs, target.protocol, *network, None, stop)?.with_auth(auth);
         let seen = hub::request(shell, self.merge.pull)?;
-        if let Some(stage) = self.ended(shell, &seen, None)? {
-            return Ok(stage);
-        }
-        if let Some(stage) = self.account(shell)? {
-            return Ok(stage);
-        }
-        // What may only be answered by a person does not need main's newest first.
-        let held = held_by_somebody(&seen);
-        let mut copy = None;
-        if held.is_none() && self.merge.base.as_ref() != Some(&seen.main) {
-            let copy = copy.insert(self.copy(shell)?);
-            self.fetch(copy)?;
-            if let Some(stage) = self.take_in(copy)? {
-                return Ok(stage);
-            }
-        }
-        if let Some(stage) = passes(&seen, &hub::required(shell)?) {
-            return Ok(stage);
-        }
-        // So far nothing speaks against it. Now with the files, and main as it is at this moment.
-        let copy = match copy {
-            Some(copy) => copy,
-            None => self.copy(shell)?,
-        };
-        self.fetch(&copy)?;
-        match self.take_in(&copy)? {
-            Some(stage) => Ok(stage),
-            None => self.merge(shell, &copy),
-        }
+        Ok(match self.ended(shell, &seen)? {
+            Some(stage) => stage,
+            None => stands(&self.merge, &seen),
+        })
     }
 
     /// Whether it has ended on GitHub, as `over` tells. Merged, it is published only when its
     /// merge is in main and has the very files that were reviewed, whoever merged it from where.
-    /// `copy` is the copy of the flows that was made for this look already, if one was.
-    fn ended(
-        &mut self,
-        shell: &Shell,
-        seen: &Request,
-        copy: Option<&Copy>,
-    ) -> Result<Option<Stage>, End> {
+    fn ended(&mut self, shell: &Shell, seen: &Request) -> Result<Option<Stage>, End> {
         let stage = over(&mut self.merge, seen);
         let Some(Stage::Merged { merged }) = &stage else {
             return Ok(stage);
         };
-        let made;
-        let copy = match copy {
-            Some(copy) => copy,
-            None => {
-                made = self.copy(shell)?;
-                &made
-            }
-        };
+        let dir = shell.files.dir.join("flows");
+        let copy = Copy::new(shell, dir, FLOWS, self.follow.target.url(FLOWS), &[])?;
         let main = copy.main(false)?;
         let all = copy.git("git", &["rev-list", &main])?;
         if !all.lines().any(|c| c == merged) {
@@ -753,197 +698,6 @@ impl Look<'_> {
             }
         }
         Ok(stage)
-    }
-
-    /// Nothing is done for anybody but the one who said yes.
-    fn account(&self, shell: &Shell) -> Result<Option<Stage>, End> {
-        let account = hub::account(shell)?.login;
-        let other = account != self.merge.account;
-        Ok(other.then(|| {
-            held(format!(
-                "{} said yes to it, and {account} is signed in to GitHub now",
-                self.merge.account
-            ))
-        }))
-    }
-
-    fn copy<'s>(&self, shell: &'s Shell) -> Result<Copy<'s>, End> {
-        let dir = shell.files.dir.join("flows");
-        Copy::new(shell, dir, FLOWS, self.follow.target.url(FLOWS), &[])
-    }
-
-    /// The branch as GitHub has it now, and main.
-    fn fetch(&self, copy: &Copy) -> Result<(), End> {
-        copy.main(false)?;
-        let from = format!("+refs/heads/{}:{THERE}", self.merge.branch);
-        copy.fetch(&[&from], false)?;
-        if copy.at(THERE)? != self.merge.commit {
-            return Err("the branch is changing on GitHub".into());
-        }
-        Ok(())
-    }
-
-    /// Takes main into the branch when it has moved, and nothing in it is against that: always a
-    /// merge on top of what is there. Nothing when the branch has it already, and has the files
-    /// that were reviewed and no others.
-    fn take_in(&mut self, copy: &Copy) -> Result<Option<Stage>, End> {
-        let main = copy.at(hub::MAIN)?;
-        let merge = &mut self.merge;
-        if merge.files.len() != merge.before.len() {
-            return Ok(Some(ends(BROKEN)));
-        }
-        for (file, before) in merge.files.iter().zip(&merge.before) {
-            let path = &*file.path;
-            let there = ["ls-tree", "--name-only", &main, "--", path];
-            if !copy.git("git", &there)?.is_empty() {
-                let why = "main has this version already, from somebody else: make a new version";
-                return Ok(Some(ends(why)));
-            }
-            let (was, newer) = copy.around(&main, path)?;
-            if newer.is_some() {
-                let why = "main has a newer version now: make one that comes after it";
-                return Ok(Some(ends(why)));
-            }
-            let same = match (&was, before) {
-                (None, None) => true,
-                (Some(path), Some(b)) => {
-                    *path == b.path && super::check::sha256(&copy.blob(&main, path)?) == b.sha256
-                }
-                _ => false,
-            };
-            if !same {
-                let why = "main has another version before this one now, so it needs a new review";
-                return Ok(Some(ends(why)));
-            }
-        }
-        if !copy.adds(&format!("{main}...{THERE}"), THERE, &merge.want())? {
-            return Ok(Some(ends(OTHERS)));
-        }
-        if copy.git("git", &["merge-base", &main, THERE])? == main {
-            merge.base = Some(main);
-            return Ok(None);
-        }
-        if merge.updates >= ROUNDS {
-            return Ok(Some(stops(format!(
-                "main keeps changing: it was taken in {ROUNDS} times, and has moved again"
-            ))));
-        }
-        let mut blobs = vec![];
-        for f in &merge.files {
-            let blob = copy.git("git", &["rev-parse", &format!("{THERE}:{}", f.path)])?;
-            blobs.push((blob, &*f.path));
-        }
-        let who = merge.author.trim_end_matches('>').split_once(" <");
-        let who = who.ok_or("nobody knows whose commit it is")?;
-        let parents = [&*merge.commit, &*main];
-        let message = format!("Merge main into {}\n", merge.branch);
-        let commit = copy.commit(&main, &blobs, &parents, who, &message)?;
-        if !copy.adds(&format!("{main}..{commit}"), &commit, &merge.want())? {
-            return Ok(Some(ends(OTHERS)));
-        }
-        // Re-verify app sign-in right before recording and pushing a branch update so sign-out
-        // during fetch/local-merge never pushes to GitHub.
-        if self.merge.own_copy {
-            if let Err(why) = self.follow.verify_own_copy_mutation(&self.merge.account) {
-                return Ok(Some(stops(why)));
-            }
-        }
-        // Noted first: a push whose answer gets lost is known again by it.
-        self.merge.next = Some(commit.clone());
-        self.keep(false)?;
-        // Re-verify immediately after `keep()` (which may have waited for the records lock)
-        // so sign-out during `keep()` reverts `merge.next` and never pushes to GitHub.
-        if self.merge.own_copy {
-            if let Err(why) = self.follow.verify_own_copy_mutation(&self.merge.account) {
-                self.merge.next = None;
-                return Ok(Some(stops(why)));
-            }
-        }
-        let said = copy.add_to(&self.merge.branch, &commit)?;
-        if !said.ok() {
-            let why = format!("main could not be taken in: {}", said.why());
-            return Ok(Some(waits(why)));
-        }
-        self.merge.taken(commit);
-        self.merge.base = Some(main);
-        Ok(Some(waits(NOT_STARTED)))
-    }
-
-    /// Merges it, when all of it still holds right before. From then on GitHub sees to it that the
-    /// commit is this one, by its number, and that main has not moved, by main's own rule.
-    fn merge(&mut self, shell: &Shell, copy: &Copy) -> Result<Stage, End> {
-        let seen = hub::request(shell, self.merge.pull)?;
-        if let Some(stage) = self.ended(shell, &seen, Some(copy))? {
-            return Ok(stage);
-        }
-        if self.merge.base.as_ref() != Some(&seen.main) {
-            return Ok(waits(MOVED));
-        }
-        let required = hub::required(shell)?;
-        if let Some(stage) = passes(&seen, &required) {
-            return Ok(stage);
-        }
-        if !hub::binds(shell, &required.unwrap_or_default().strict)? {
-            return Ok(held(
-                "GitHub does not say that main's rules hold for you too, so main could move unseen",
-            ));
-        }
-        if let Some(stage) = self.account(shell)? {
-            return Ok(stage);
-        }
-        // Re-verify app sign-in right before telling GitHub to merge so signing out mid-look
-        // never completes a merge.
-        if self.merge.own_copy {
-            if let Err(why) = self.follow.verify_own_copy_mutation(&self.merge.account) {
-                return Ok(stops(why));
-            }
-        }
-        self.merge.stage = Stage::Merging;
-        self.keep(true)?;
-        // Re-verify immediately after `keep(true)` (which may have waited for the records lock)
-        // so sign-out during `keep(true)` releases `stop`, reverts `Stage::Merging`, and never merges.
-        if self.merge.own_copy {
-            if let Err(why) = self.follow.verify_own_copy_mutation(&self.merge.account) {
-                self.stop.early();
-                return Ok(stops(why));
-            }
-        }
-        let Merge {
-            pull,
-            branch,
-            commit,
-            files,
-            ..
-        } = &self.merge;
-        let files: Vec<&str> = files.iter().map(|f| &*f.path).collect();
-        let why = match hub::merge(shell, *pull, branch, commit, &files) {
-            // Merged, it is published only when the merge is where anybody's would have to be:
-            // somebody may have pointed it at another branch right before.
-            Ok(_) => {
-                let seen = hub::request(shell, self.merge.pull)?;
-                return Ok(match self.ended(shell, &seen, Some(copy))? {
-                    Some(stage) => stage,
-                    None => waits("GitHub says it merged it, and does not show that yet"),
-                });
-            }
-            Err(End::Failed(f)) => f.message,
-            Err(end) => return Err(end),
-        };
-        // GitHub knows better: the answer may be what went missing.
-        let seen = hub::request(shell, self.merge.pull)?;
-        if let Some(stage) = self.ended(shell, &seen, Some(copy))? {
-            return Ok(stage);
-        }
-        if self.merge.base.as_ref() != Some(&seen.main) {
-            return Ok(waits(MOVED));
-        }
-        Ok(if why.contains("(HTTP 4") {
-            stops(format!("GitHub did not merge it: {why}"))
-        } else {
-            waits(format!(
-                "nobody can say yet whether GitHub merged it: {why}"
-            ))
-        })
     }
 }
 
@@ -998,30 +752,17 @@ fn held_by_somebody(seen: &Request) -> Option<Stage> {
     Some(held(why))
 }
 
-/// Where the branch is kept in a copy.
-const THERE: &str = "refs/publish/there";
-
-const OTHERS: &str =
-    "its files on GitHub are not those that were reviewed, so it needs a new review";
-
-const NOT_STARTED: &str = "the checks have not started yet";
-
-const MOVED: &str = "main has just moved, and is taken in first";
-
-/// The check that says that all of the flows repository's checks have passed, and the app on
-/// GitHub that makes it: GitHub Actions. Without it nothing is merged, whatever main asks for.
-const OK: (&str, u64) = ("ok", 15368);
-
 impl Merge {
-    /// The branch is at the commit that was made for it.
+    /// The branch is at the commit that an earlier version of the app made for it.
     fn taken(&mut self, commit: String) {
         (self.commit, self.next) = (commit, None);
-        self.updates += 1;
+        self.updates = ROUNDS.min(self.updates + 1);
     }
 }
 
-const BY_ANOTHER: &str = "it was merged on GitHub by somebody else, with other contents than were \
-                          reviewed, so it is not what you published. Look at it there";
+const BY_ANOTHER: &str =
+    "it was merged on GitHub with other contents than were reviewed here, so it is \
+                          not what you published. Look at it there";
 
 /// Whether it has ended on GitHub, or is not what was sent any more.
 fn over(merge: &mut Merge, seen: &Request) -> Option<Stage> {
@@ -1042,9 +783,9 @@ fn over(merge: &mut Merge, seen: &Request) -> Option<Stage> {
     if merge.next.as_ref() == Some(&seen.head) {
         merge.taken(seen.head.clone());
     }
-    if seen.head != merge.commit || seen.base != "main" {
+    if seen.base != "main" {
         return Some(ends(
-            "somebody changed the pull request on GitHub, so it is left to them",
+            "somebody pointed the pull request at another branch on GitHub, so it is left to them",
         ));
     }
     let ours = seen.author.as_deref() == Some(&*merge.account)
@@ -1058,89 +799,39 @@ fn over(merge: &mut Merge, seen: &Request) -> Option<Stage> {
     })
 }
 
-/// What still holds it, by its checks, the rules of main and what GitHub makes of it. The check
-/// `ok` must have passed, and so must every other one: one that is missing, or was skipped where
-/// it is asked for, is not a pass.
-fn passes(seen: &Request, required: &Result<hub::Required, String>) -> Option<Stage> {
-    let says = |stage: Stage| match stage {
+/// How an open one stands. Whatever it is, people merge it, not this app.
+fn stands(merge: &Merge, seen: &Request) -> Stage {
+    let of = |passed: Passed| -> Vec<&str> {
+        let all = seen.checks.iter().filter(|c| c.passed == passed);
+        all.map(|c| &*c.name).collect()
+    };
+    let (failed, running) = (of(Passed::No), of(Passed::NotYet));
+    let stage = if seen.head != merge.commit {
+        held("somebody has changed its branch on GitHub since it was sent")
+    } else if !failed.is_empty() {
+        held(format!("a check did not pass: {}", failed.join(", ")))
+    } else if let Some(stage) = held_by_somebody(seen) {
+        stage
+    } else if seen.checks.is_empty() {
+        waits("the checks have not started yet")
+    } else if !running.is_empty() {
+        waits(format!("waiting for {}", running.join(", ")))
+    } else if !seen.all {
+        held("it has more checks than this app can read")
+    } else if seen.status == "DIRTY" {
+        held("it conflicts with main now")
+    } else {
+        held(
+            "none of its checks has failed: it waits for its reviews, and for somebody to merge it",
+        )
+    };
+    match stage {
         Stage::Waiting { why, blocked, .. } => Stage::Waiting {
             why,
             blocked,
             checks: seen.checks.clone(),
         },
         stage => stage,
-    };
-    let required = match required {
-        Ok(required) => required,
-        Err(why) => {
-            return Some(says(held(format!(
-                "what main asks for cannot be read: {why}"
-            ))))
-        }
-    };
-    let asks = if required.queue {
-        "main merges with a queue, which this app does not know"
-    } else if required.checks.is_empty() {
-        "main asks for no check, so nothing says that it may be merged"
-    } else if required.strict.is_empty() {
-        "main does not ask that a branch has its newest state, so it could move unseen"
-    } else {
-        ""
-    };
-    if !asks.is_empty() {
-        return Some(says(held(asks)));
-    }
-    let names = |all: Vec<&str>| all.join(", ");
-    let of = |passed: Passed| -> Vec<&str> {
-        let all = seen.checks.iter().filter(|c| c.passed == passed);
-        all.map(|c| &*c.name).collect()
-    };
-    let failed = of(Passed::No);
-    if !failed.is_empty() {
-        return Some(stops(format!("a check did not pass: {}", names(failed))));
-    }
-    if seen.checks.is_empty() {
-        return Some(says(waits(NOT_STARTED)));
-    }
-    if !seen.all {
-        return Some(says(held("it has more checks than this app can read")));
-    }
-    let (mut missing, mut skipped) = (vec![], vec![]);
-    let asked = required.checks.iter().map(|(name, app)| (&**name, *app));
-    for (name, app) in [(OK.0, Some(OK.1))].into_iter().chain(asked) {
-        let is = |c: &&Check| c.name == name && (app.is_none() || c.app == app);
-        let mut runs = seen.checks.iter().filter(is).peekable();
-        if runs.peek().is_none() && !missing.contains(&name) {
-            missing.push(name);
-        }
-        if runs.any(|c| c.passed == Passed::Skipped) && !skipped.contains(&name) {
-            skipped.push(name);
-        }
-    }
-    if !skipped.is_empty() {
-        let why = format!("a check was skipped that must pass: {}", names(skipped));
-        return Some(stops(why));
-    }
-    if !missing.is_empty() {
-        return Some(says(waits(format!(
-            "{} has not started yet",
-            names(missing)
-        ))));
-    }
-    let running = of(Passed::NotYet);
-    if !running.is_empty() {
-        return Some(says(waits(format!("waiting for {}", names(running)))));
-    }
-    if let Some(stage) = held_by_somebody(seen) {
-        return Some(stage);
-    }
-    match &*seen.status {
-        "CLEAN" => None,
-        "BLOCKED" => Some(held(
-            "a rule of the repository holds it: GitHub says which on its page",
-        )),
-        "DIRTY" => Some(ends("it conflicts with main now: publish it again")),
-        _ => Some(waits("GitHub is working out whether it can be merged")),
     }
 }
 
@@ -1195,7 +886,10 @@ mod tests {
             }],
             ..Review::default()
         };
-        let body = format!("Note\n\n{}", Block::new(&review, &Answers::default()).text());
+        let body = format!(
+            "Note\n\n{}",
+            Block::new(&review, &Answers::default()).text()
+        );
         let plan = Plan {
             account: account.into(),
             author: format!("Sample <42+{account}@users.noreply.github.com>"),
@@ -1217,11 +911,9 @@ mod tests {
     }
 
     #[test]
-    fn device_code_merge_completes_without_gh() {
-        let root = std::env::temp_dir().join(format!(
-            "flow-editor-merge-apptoken-{}",
-            std::process::id()
-        ));
+    fn device_code_look_sees_a_merge_on_github_without_gh() {
+        let root =
+            std::env::temp_dir().join(format!("flow-editor-merge-apptoken-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let bare = root.join("Tam-ma").join("flows.git");
         let work = root.join("work");
@@ -1252,7 +944,8 @@ mod tests {
 
         let (merge, pr_body) = make_own_copy_merge(branch, &head_sha, file, content, "device-user");
 
-        // Local mock GitHub API server requiring Bearer token; merges branch into bare main on PUT.
+        // Local mock GitHub API server requiring Bearer token. Somebody merges
+        // the branch there after the app has looked twice; the app only reads.
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let stop_server = Arc::new(AtomicBool::new(false));
@@ -1265,6 +958,7 @@ mod tests {
         let server = std::thread::spawn(move || {
             listener.set_nonblocking(true).unwrap();
             let mut merged_sha: Option<String> = None;
+            let mut looks = 0;
             while !stop_srv.load(Ordering::Relaxed) {
                 let Ok((mut stream, _)) = listener.accept() else {
                     std::thread::sleep(Duration::from_millis(5));
@@ -1282,29 +976,18 @@ mod tests {
                 let first = req.lines().next().unwrap_or("");
                 let resp_body = if first.starts_with("GET /user ") {
                     r#"{"login":"device-user","id":42}"#.to_owned()
-                } else if first.starts_with("GET /repos/Tam-ma/flows/rules/branches/main") {
-                    serde_json::json!([{
-                        "type": "required_status_checks",
-                        "ruleset_id": 1,
-                        "parameters": {
-                            "strict_required_status_checks_policy": true,
-                            "required_status_checks": [{ "context": "ok", "integration_id": 15368 }]
-                        }
-                    }])
-                    .to_string()
-                } else if first.starts_with("GET /repos/Tam-ma/flows/rulesets/1 ") {
-                    r#"{"enforcement":"active","current_user_can_bypass":"never"}"#.to_owned()
-                } else if first.starts_with("PUT /repos/Tam-ma/flows/pulls/7/merge ") {
-                    // Advance bare main to the feature commit so `Look::ended` verifies real git.
-                    let out = Command::new("git")
-                        .current_dir(&bare_srv)
-                        .args(["update-ref", "refs/heads/main", &head_srv])
-                        .output()
-                        .unwrap();
-                    assert!(out.status.success());
-                    merged_sha = Some(head_srv.clone());
-                    serde_json::json!({ "merged": true, "sha": head_srv }).to_string()
                 } else if first.starts_with("POST /graphql ") {
+                    looks += 1;
+                    if looks == 3 {
+                        // Advance bare main to the feature commit so `Look::ended` verifies real git.
+                        let out = Command::new("git")
+                            .current_dir(&bare_srv)
+                            .args(["update-ref", "refs/heads/main", &head_srv])
+                            .output()
+                            .unwrap();
+                        assert!(out.status.success());
+                        merged_sha = Some(head_srv.clone());
+                    }
                     let (state, main_now, merge_commit) = match &merged_sha {
                         Some(m) => ("MERGED", m.as_str(), serde_json::json!({ "oid": m })),
                         None => ("OPEN", main_srv.as_str(), serde_json::Value::Null),
@@ -1353,7 +1036,7 @@ mod tests {
                     })
                     .to_string()
                 } else {
-                    "{}".to_owned()
+                    panic!("the app only reads: {first}")
                 };
                 let resp = format!(
                     "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -1419,7 +1102,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn signed_out_own_copy_merge_stops_even_when_gh_is_signed_in() {
+    fn signed_out_own_copy_look_stops_even_when_gh_is_signed_in() {
         use std::os::unix::fs::PermissionsExt;
         let root = std::env::temp_dir().join(format!(
             "flow-editor-merge-signedout-{}",
@@ -1514,178 +1197,6 @@ mod tests {
         assert!(
             !gh_log.exists(),
             "gh must NEVER be called when the app is signed out"
-        );
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn sign_out_during_branch_update_fetch_prevents_push() {
-        let root = std::env::temp_dir().join(format!(
-            "flow-editor-merge-signout-push-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&root);
-        let bare = root.join("Tam-ma").join("flows.git");
-        let work = root.join("work");
-        let records_dir = root.join("records");
-        fs::create_dir_all(&bare).unwrap();
-        fs::create_dir_all(&work).unwrap();
-        fs::create_dir_all(&records_dir).unwrap();
-
-        git(&bare, &["init", "--bare", "--initial-branch=main"]);
-        git(&work, &["init", "--initial-branch=main"]);
-        git(&work, &["remote", "add", "origin", &bare.to_string_lossy()]);
-        fs::write(work.join("flows.json"), r#"{"layout_version":1}"#).unwrap();
-        git(&work, &["add", "flows.json"]);
-        git(&work, &["commit", "-m", "init"]);
-        git(&work, &["push", "origin", "main"]);
-
-        let branch = "flow/lite-sample-1.0.0";
-        let file = "lite/sample/1.0.0.json";
-        let content = r#"{"pack_id":"sample","version":"1.0.0"}"#;
-        git(&work, &["checkout", "-b", branch]);
-        fs::create_dir_all(work.join("lite/sample")).unwrap();
-        fs::write(work.join(file), content).unwrap();
-        git(&work, &["add", file]);
-        git(&work, &["commit", "-m", "add flow"]);
-        git(&work, &["push", "origin", branch]);
-        let head_sha = git(&work, &["rev-parse", "HEAD"]);
-
-        // Advance main so `Look::take_in` needs to create a merge commit and push to the branch.
-        git(&work, &["checkout", "main"]);
-        fs::write(work.join("README.md"), "moved main\n").unwrap();
-        git(&work, &["add", "README.md"]);
-        git(&work, &["commit", "-m", "advance main"]);
-        git(&work, &["push", "origin", "main"]);
-        let moved_main = git(&work, &["rev-parse", "HEAD"]);
-
-        let (merge, pr_body) = make_own_copy_merge(branch, &head_sha, file, content, "device-user");
-        let signed_in = Arc::new(AtomicBool::new(true));
-        let signed_in_srv = signed_in.clone();
-
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        let stop_server = Arc::new(AtomicBool::new(false));
-        let stop_srv = stop_server.clone();
-        let head_srv = head_sha.clone();
-        let main_srv = moved_main.clone();
-        let branch_srv = branch.to_owned();
-        let body_srv = pr_body.clone();
-        let server = std::thread::spawn(move || {
-            listener.set_nonblocking(true).unwrap();
-            while !stop_srv.load(Ordering::Relaxed) {
-                let Ok((mut stream, _)) = listener.accept() else {
-                    std::thread::sleep(Duration::from_millis(5));
-                    continue;
-                };
-                stream.set_nonblocking(false).unwrap();
-                let mut buf = [0u8; 8192];
-                let n = stream.read(&mut buf).unwrap_or(0);
-                let req = String::from_utf8_lossy(&buf[..n]);
-                let first = req.lines().next().unwrap_or("");
-                let resp_body = if first.starts_with("GET /user ") {
-                    // Simulate the user signing out right as `Look` moves into fetching `main`
-                    // to update the branch.
-                    signed_in_srv.store(false, Ordering::SeqCst);
-                    r#"{"login":"device-user","id":42}"#.to_owned()
-                } else if first.starts_with("POST /graphql ") {
-                    serde_json::json!({
-                        "data": {
-                            "repository": {
-                                "main": { "target": { "oid": main_srv } },
-                                "pullRequest": {
-                                    "state": "OPEN",
-                                    "isDraft": false,
-                                    "baseRefName": "main",
-                                    "headRefOid": head_srv,
-                                    "mergeStateStatus": "CLEAN",
-                                    "reviewDecision": null,
-                                    "author": { "login": "device-user" },
-                                    "headRefName": branch_srv,
-                                    "headRepository": { "nameWithOwner": "Tam-ma/flows" },
-                                    "isCrossRepository": false,
-                                    "body": body_srv,
-                                    "mergeCommit": null,
-                                    "reviewThreads": { "pageInfo": { "hasNextPage": false }, "nodes": [] },
-                                    "commits": { "nodes": [{ "commit": { "oid": head_srv, "statusCheckRollup": { "contexts": { "pageInfo": { "hasNextPage": false }, "nodes": [] } } } }] }
-                                }
-                            }
-                        }
-                    })
-                    .to_string()
-                } else {
-                    "{}".to_owned()
-                };
-                let resp = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                    resp_body.len(),
-                    resp_body
-                );
-                let _ = stream.write_all(resp.as_bytes());
-            }
-        });
-
-        let git_path = Finder::system()
-            .find(&[Need::Git], &|_, _| Some("git version 2.40.0".into()))
-            .unwrap()
-            .get(Need::Git)
-            .clone();
-        let mut finder = Finder::default();
-        finder.given.insert(Need::Git, git_path);
-
-        let api_base = format!("http://{addr}");
-        let signed_in_auth = signed_in.clone();
-        let merges = Arc::new(Merges::default());
-        merges.keep_in(records_dir);
-        merges.add(&merge).unwrap();
-        merges.follow(Follow {
-            target: Target::at(&root.to_string_lossy()),
-            finder,
-            network: Duration::from_secs(10),
-            every: Duration::from_millis(20),
-            auth: Some(Arc::new(move |own_copy| {
-                assert!(own_copy);
-                if !signed_in_auth.load(Ordering::SeqCst) {
-                    return Err("sign in to GitHub before publishing".into());
-                }
-                Ok(PublishAuth::AppToken {
-                    login: "device-user".into(),
-                    token: Arc::new(|| Ok(Token::new("sample-device-token".into()).unwrap())),
-                    api_base: api_base.clone(),
-                })
-            })),
-        });
-
-        let deadline = Instant::now() + Duration::from_secs(15);
-        let stage = loop {
-            let all = merges.all();
-            if let Some(m) = all.first() {
-                if matches!(m.stage, Stage::Stopped { .. })
-                    || matches!(&m.stage, Stage::Waiting { why: Some(w), .. } if w == NOT_STARTED)
-                {
-                    break m.stage.clone();
-                }
-            }
-            assert!(Instant::now() < deadline, "timed out: {:?}", merges.all());
-            std::thread::sleep(Duration::from_millis(20));
-        };
-        merges.close();
-        merges.end(Duration::from_secs(5));
-        stop_server.store(true, Ordering::Relaxed);
-        server.join().unwrap();
-
-        // Must stop with sign-in-required and NEVER push a merge commit to the remote branch!
-        match stage {
-            Stage::Stopped { why, again } => {
-                assert!(again);
-                assert!(why.to_lowercase().contains("sign in"), "{why}");
-            }
-            other => panic!("expected Stopped after sign-out before push, got {other:?}"),
-        }
-        let remote_tip = git(&bare, &["rev-parse", &format!("refs/heads/{branch}")]);
-        assert_eq!(
-            remote_tip, head_sha,
-            "branch must NOT be pushed after sign-out"
         );
         let _ = fs::remove_dir_all(&root);
     }
@@ -1810,417 +1321,6 @@ mod tests {
         assert!(
             records_dir.join("7.json").exists(),
             "record must remain when close was refused"
-        );
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn sign_out_during_keep_before_branch_push_reverts_next_and_prevents_push() {
-        use std::sync::atomic::AtomicUsize;
-        let root = std::env::temp_dir().join(format!(
-            "flow-editor-merge-keep-push-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&root);
-        let bare = root.join("Tam-ma").join("flows.git");
-        let work = root.join("work");
-        let records_dir = root.join("records");
-        fs::create_dir_all(&bare).unwrap();
-        fs::create_dir_all(&work).unwrap();
-        fs::create_dir_all(&records_dir).unwrap();
-
-        git(&bare, &["init", "--bare", "--initial-branch=main"]);
-        git(&work, &["init", "--initial-branch=main"]);
-        git(&work, &["remote", "add", "origin", &bare.to_string_lossy()]);
-        fs::write(work.join("flows.json"), r#"{"layout_version":1}"#).unwrap();
-        git(&work, &["add", "flows.json"]);
-        git(&work, &["commit", "-m", "init"]);
-        git(&work, &["push", "origin", "main"]);
-
-        let branch = "flow/lite-sample-1.0.0";
-        let file = "lite/sample/1.0.0.json";
-        let content = r#"{"pack_id":"sample","version":"1.0.0"}"#;
-        git(&work, &["checkout", "-b", branch]);
-        fs::create_dir_all(work.join("lite/sample")).unwrap();
-        fs::write(work.join(file), content).unwrap();
-        git(&work, &["add", file]);
-        git(&work, &["commit", "-m", "add flow"]);
-        git(&work, &["push", "origin", branch]);
-        let head_sha = git(&work, &["rev-parse", "HEAD"]);
-
-        // Advance main so `Look::take_in` wants to push a merge commit.
-        git(&work, &["checkout", "main"]);
-        fs::write(work.join("README.md"), "moved main\n").unwrap();
-        git(&work, &["add", "README.md"]);
-        git(&work, &["commit", "-m", "advance main"]);
-        git(&work, &["push", "origin", "main"]);
-        let moved_main = git(&work, &["rev-parse", "HEAD"]);
-
-        let (merge, pr_body) = make_own_copy_merge(branch, &head_sha, file, content, "device-user");
-
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        let stop_server = Arc::new(AtomicBool::new(false));
-        let stop_srv = stop_server.clone();
-        let head_srv = head_sha.clone();
-        let main_srv = moved_main.clone();
-        let branch_srv = branch.to_owned();
-        let body_srv = pr_body.clone();
-        let server = std::thread::spawn(move || {
-            listener.set_nonblocking(true).unwrap();
-            while !stop_srv.load(Ordering::Relaxed) {
-                let Ok((mut stream, _)) = listener.accept() else {
-                    std::thread::sleep(Duration::from_millis(5));
-                    continue;
-                };
-                stream.set_nonblocking(false).unwrap();
-                let mut buf = [0u8; 8192];
-                let n = stream.read(&mut buf).unwrap_or(0);
-                let req = String::from_utf8_lossy(&buf[..n]);
-                let first = req.lines().next().unwrap_or("");
-                let resp_body = if first.starts_with("GET /user ") {
-                    r#"{"login":"device-user","id":42}"#.to_owned()
-                } else if first.starts_with("POST /graphql ") {
-                    serde_json::json!({
-                        "data": {
-                            "repository": {
-                                "main": { "target": { "oid": main_srv } },
-                                "pullRequest": {
-                                    "state": "OPEN",
-                                    "isDraft": false,
-                                    "baseRefName": "main",
-                                    "headRefOid": head_srv,
-                                    "mergeStateStatus": "CLEAN",
-                                    "reviewDecision": null,
-                                    "author": { "login": "device-user" },
-                                    "headRefName": branch_srv,
-                                    "headRepository": { "nameWithOwner": "Tam-ma/flows" },
-                                    "isCrossRepository": false,
-                                    "body": body_srv,
-                                    "mergeCommit": null,
-                                    "reviewThreads": { "pageInfo": { "hasNextPage": false }, "nodes": [] },
-                                    "commits": { "nodes": [{ "commit": { "oid": head_srv, "statusCheckRollup": { "contexts": { "pageInfo": { "hasNextPage": false }, "nodes": [] } } } }] }
-                                }
-                            }
-                        }
-                    })
-                    .to_string()
-                } else {
-                    "{}".to_owned()
-                };
-                let resp = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                    resp_body.len(),
-                    resp_body
-                );
-                let _ = stream.write_all(resp.as_bytes());
-            }
-        });
-
-        let git_path = Finder::system()
-            .find(&[Need::Git], &|_, _| Some("git version 2.40.0".into()))
-            .unwrap()
-            .get(Need::Git)
-            .clone();
-        let mut finder = Finder::default();
-        finder.given.insert(Need::Git, git_path);
-
-        let api_base = format!("http://{addr}");
-        let calls = Arc::new(AtomicUsize::new(0));
-        let signed_in = Arc::new(AtomicBool::new(true));
-        let calls_auth = calls.clone();
-        let signed_in_auth = signed_in.clone();
-        let records_lock_dir = records_dir.clone();
-
-        let merges = Arc::new(Merges::default());
-        merges.keep_in(records_dir.clone());
-        merges.add(&merge).unwrap();
-        merges.follow(Follow {
-            target: Target::at(&root.to_string_lossy()),
-            finder,
-            network: Duration::from_secs(10),
-            every: Duration::from_millis(20),
-            auth: Some(Arc::new(move |own_copy| {
-                assert!(own_copy);
-                let n = calls_auth.fetch_add(1, Ordering::SeqCst);
-                if !signed_in_auth.load(Ordering::SeqCst) {
-                    return Err("sign in to GitHub before publishing".into());
-                }
-                if n == 1 {
-                    // Pre-keep check inside `take_in`: hold the records lock so `keep()` blocks,
-                    // flip to signed-out while `keep()` waits, then release the lock.
-                    let lock = left::lock(&records_lock_dir).unwrap();
-                    let signed_in_bg = signed_in_auth.clone();
-                    std::thread::spawn(move || {
-                        std::thread::sleep(Duration::from_millis(40));
-                        signed_in_bg.store(false, Ordering::SeqCst);
-                        drop(lock);
-                    });
-                }
-                Ok(PublishAuth::AppToken {
-                    login: "device-user".into(),
-                    token: Arc::new(|| Ok(Token::new("sample-device-token".into()).unwrap())),
-                    api_base: api_base.clone(),
-                })
-            })),
-        });
-
-        let deadline = Instant::now() + Duration::from_secs(15);
-        let final_merge = loop {
-            let all = merges.all();
-            if let Some(m) = all.first() {
-                if matches!(m.stage, Stage::Stopped { .. })
-                    || matches!(&m.stage, Stage::Waiting { why: Some(w), .. } if w == NOT_STARTED)
-                {
-                    break m.clone();
-                }
-            }
-            assert!(Instant::now() < deadline, "timed out: {:?}", merges.all());
-            std::thread::sleep(Duration::from_millis(20));
-        };
-        merges.close();
-        merges.end(Duration::from_secs(5));
-        stop_server.store(true, Ordering::Relaxed);
-        server.join().unwrap();
-
-        match &final_merge.stage {
-            Stage::Stopped { why, again } => {
-                assert!(*again);
-                assert!(why.to_lowercase().contains("sign in"), "{why}");
-            }
-            other => panic!("expected Stopped after sign-out during keep(), got {other:?}"),
-        }
-        assert_eq!(
-            final_merge.next, None,
-            "persisted merge.next must be reverted when sign-out happens during keep()"
-        );
-        let remote_tip = git(&bare, &["rev-parse", &format!("refs/heads/{branch}")]);
-        assert_eq!(
-            remote_tip, head_sha,
-            "branch must NOT be pushed when sign-out happens during keep()"
-        );
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn sign_out_during_keep_before_merge_reverts_merging_and_prevents_merge() {
-        use std::sync::atomic::AtomicUsize;
-        let root = std::env::temp_dir().join(format!(
-            "flow-editor-merge-keep-merge-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&root);
-        let bare = root.join("Tam-ma").join("flows.git");
-        let work = root.join("work");
-        let records_dir = root.join("records");
-        fs::create_dir_all(&bare).unwrap();
-        fs::create_dir_all(&work).unwrap();
-        fs::create_dir_all(&records_dir).unwrap();
-
-        git(&bare, &["init", "--bare", "--initial-branch=main"]);
-        git(&work, &["init", "--initial-branch=main"]);
-        git(&work, &["remote", "add", "origin", &bare.to_string_lossy()]);
-        fs::write(work.join("flows.json"), r#"{"layout_version":1}"#).unwrap();
-        git(&work, &["add", "flows.json"]);
-        git(&work, &["commit", "-m", "init"]);
-        git(&work, &["push", "origin", "main"]);
-        let main_sha = git(&work, &["rev-parse", "HEAD"]);
-
-        let branch = "flow/lite-sample-1.0.0";
-        let file = "lite/sample/1.0.0.json";
-        let content = r#"{"pack_id":"sample","version":"1.0.0"}"#;
-        git(&work, &["checkout", "-b", branch]);
-        fs::create_dir_all(work.join("lite/sample")).unwrap();
-        fs::write(work.join(file), content).unwrap();
-        git(&work, &["add", file]);
-        git(&work, &["commit", "-m", "add flow"]);
-        git(&work, &["push", "origin", branch]);
-        let head_sha = git(&work, &["rev-parse", "HEAD"]);
-
-        let (merge, pr_body) = make_own_copy_merge(branch, &head_sha, file, content, "device-user");
-
-        let merge_put_called = Arc::new(AtomicBool::new(false));
-        let merge_put_srv = merge_put_called.clone();
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        let stop_server = Arc::new(AtomicBool::new(false));
-        let stop_srv = stop_server.clone();
-        let bare_srv = bare.clone();
-        let head_srv = head_sha.clone();
-        let main_srv = main_sha.clone();
-        let branch_srv = branch.to_owned();
-        let body_srv = pr_body.clone();
-        let server = std::thread::spawn(move || {
-            listener.set_nonblocking(true).unwrap();
-            let mut merged_sha: Option<String> = None;
-            while !stop_srv.load(Ordering::Relaxed) {
-                let Ok((mut stream, _)) = listener.accept() else {
-                    std::thread::sleep(Duration::from_millis(5));
-                    continue;
-                };
-                stream.set_nonblocking(false).unwrap();
-                let mut buf = [0u8; 8192];
-                let n = stream.read(&mut buf).unwrap_or(0);
-                let req = String::from_utf8_lossy(&buf[..n]);
-                let first = req.lines().next().unwrap_or("");
-                let resp_body = if first.starts_with("GET /user ") {
-                    r#"{"login":"device-user","id":42}"#.to_owned()
-                } else if first.starts_with("GET /repos/Tam-ma/flows/rules/branches/main") {
-                    serde_json::json!([{
-                        "type": "required_status_checks",
-                        "ruleset_id": 1,
-                        "parameters": {
-                            "strict_required_status_checks_policy": true,
-                            "required_status_checks": [{ "context": "ok", "integration_id": 15368 }]
-                        }
-                    }])
-                    .to_string()
-                } else if first.starts_with("GET /repos/Tam-ma/flows/rulesets/1 ") {
-                    r#"{"enforcement":"active","current_user_can_bypass":"never"}"#.to_owned()
-                } else if first.starts_with("PUT /repos/Tam-ma/flows/pulls/7/merge ") {
-                    merge_put_srv.store(true, Ordering::SeqCst);
-                    let out = Command::new("git")
-                        .current_dir(&bare_srv)
-                        .args(["update-ref", "refs/heads/main", &head_srv])
-                        .output()
-                        .unwrap();
-                    assert!(out.status.success());
-                    merged_sha = Some(head_srv.clone());
-                    serde_json::json!({ "merged": true, "sha": head_srv }).to_string()
-                } else if first.starts_with("POST /graphql ") {
-                    let (state, main_now, merge_commit) = match &merged_sha {
-                        Some(m) => ("MERGED", m.as_str(), serde_json::json!({ "oid": m })),
-                        None => ("OPEN", main_srv.as_str(), serde_json::Value::Null),
-                    };
-                    serde_json::json!({
-                        "data": {
-                            "repository": {
-                                "main": { "target": { "oid": main_now } },
-                                "pullRequest": {
-                                    "state": state,
-                                    "isDraft": false,
-                                    "baseRefName": "main",
-                                    "headRefOid": head_srv,
-                                    "mergeStateStatus": "CLEAN",
-                                    "reviewDecision": null,
-                                    "author": { "login": "device-user" },
-                                    "headRefName": branch_srv,
-                                    "headRepository": { "nameWithOwner": "Tam-ma/flows" },
-                                    "isCrossRepository": false,
-                                    "body": body_srv,
-                                    "mergeCommit": merge_commit,
-                                    "reviewThreads": { "pageInfo": { "hasNextPage": false }, "nodes": [] },
-                                    "commits": {
-                                        "nodes": [{
-                                            "commit": {
-                                                "oid": head_srv,
-                                                "statusCheckRollup": {
-                                                    "contexts": {
-                                                        "pageInfo": { "hasNextPage": false },
-                                                        "nodes": [{
-                                                            "__typename": "CheckRun",
-                                                            "name": "ok",
-                                                            "status": "COMPLETED",
-                                                            "conclusion": "SUCCESS",
-                                                            "detailsUrl": "https://github.com/Tam-ma/flows/actions/runs/1",
-                                                            "checkSuite": { "app": { "databaseId": 15368 } }
-                                                        }]
-                                                    }
-                                                }
-                                            }
-                                        }]
-                                    }
-                                }
-                            }
-                        }
-                    })
-                    .to_string()
-                } else {
-                    "{}".to_owned()
-                };
-                let resp = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                    resp_body.len(),
-                    resp_body
-                );
-                let _ = stream.write_all(resp.as_bytes());
-            }
-        });
-
-        let git_path = Finder::system()
-            .find(&[Need::Git], &|_, _| Some("git version 2.40.0".into()))
-            .unwrap()
-            .get(Need::Git)
-            .clone();
-        let mut finder = Finder::default();
-        finder.given.insert(Need::Git, git_path);
-
-        let api_base = format!("http://{addr}");
-        let calls = Arc::new(AtomicUsize::new(0));
-        let signed_in = Arc::new(AtomicBool::new(true));
-        let calls_auth = calls.clone();
-        let signed_in_auth = signed_in.clone();
-        let records_lock_dir = records_dir.clone();
-
-        let merges = Arc::new(Merges::default());
-        merges.keep_in(records_dir.clone());
-        merges.add(&merge).unwrap();
-        merges.follow(Follow {
-            target: Target::at(&root.to_string_lossy()),
-            finder,
-            network: Duration::from_secs(10),
-            every: Duration::from_millis(20),
-            auth: Some(Arc::new(move |own_copy| {
-                assert!(own_copy);
-                let n = calls_auth.fetch_add(1, Ordering::SeqCst);
-                if !signed_in_auth.load(Ordering::SeqCst) {
-                    return Err("sign in to GitHub before publishing".into());
-                }
-                if n == 1 {
-                    // Pre-keep check inside `merge()`: hold the records lock so `keep(true)` blocks,
-                    // flip to signed-out while `keep(true)` waits, then release the lock.
-                    let lock = left::lock(&records_lock_dir).unwrap();
-                    let signed_in_bg = signed_in_auth.clone();
-                    std::thread::spawn(move || {
-                        std::thread::sleep(Duration::from_millis(40));
-                        signed_in_bg.store(false, Ordering::SeqCst);
-                        drop(lock);
-                    });
-                }
-                Ok(PublishAuth::AppToken {
-                    login: "device-user".into(),
-                    token: Arc::new(|| Ok(Token::new("sample-device-token".into()).unwrap())),
-                    api_base: api_base.clone(),
-                })
-            })),
-        });
-
-        let deadline = Instant::now() + Duration::from_secs(15);
-        let final_merge = loop {
-            let all = merges.all();
-            if let Some(m) = all.first() {
-                if matches!(m.stage, Stage::Merged { .. } | Stage::Stopped { .. }) {
-                    break m.clone();
-                }
-            }
-            assert!(Instant::now() < deadline, "timed out: {:?}", merges.all());
-            std::thread::sleep(Duration::from_millis(20));
-        };
-        merges.close();
-        merges.end(Duration::from_secs(5));
-        stop_server.store(true, Ordering::Relaxed);
-        server.join().unwrap();
-
-        match &final_merge.stage {
-            Stage::Stopped { why, again } => {
-                assert!(*again);
-                assert!(why.to_lowercase().contains("sign in"), "{why}");
-            }
-            other => panic!("expected Stopped after sign-out during keep(true), got {other:?}"),
-        }
-        assert!(
-            !merge_put_called.load(Ordering::SeqCst),
-            "PR must NOT be merged when sign-out happens during keep(true)"
         );
         let _ = fs::remove_dir_all(&root);
     }
