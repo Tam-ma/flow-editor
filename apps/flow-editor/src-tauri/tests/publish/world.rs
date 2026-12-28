@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use tamma_flow_editor_lib::publish::{
     review::Answers,
     tools::{Finder, Need, Tool},
-    Chosen, Fate, Plan, Publisher, Request, Settled, Setup, State, Target,
+    Chosen, Plan, Publisher, Request, Setup, State, Target,
 };
 
 pub struct World {
@@ -23,7 +23,11 @@ pub struct World {
 impl Drop for World {
     fn drop(&mut self) {
         self.publisher.stop(Duration::from_secs(10));
+        let forbidden = fs::read_to_string(self.gh("forbidden"));
         let _ = fs::remove_dir_all(&self.dir);
+        if !std::thread::panicking() {
+            assert!(forbidden.is_err(), "{forbidden:?}");
+        }
     }
 }
 
@@ -39,6 +43,7 @@ pub fn git(dir: &Path, args: &[&str]) -> String {
         .args(args)
         .current_dir(dir)
         .env_remove("XDG_CONFIG_HOME")
+        .env("BY_THE_TEST", "1")
         .output()
         .unwrap();
     assert!(
@@ -113,6 +118,26 @@ pub fn hook_ran() -> bool {
         .exists()
 }
 
+/// What GitHub refuses and notes when it is not a test that does it: all but a new branch.
+const REFUSES: &str = r#"[ -n "$BY_THE_TEST" ] && exit 0
+case "$1 $2" in "refs/heads/flow/"*" 0000000000000000000000000000000000000000") exit 0 ;; esac
+echo "git: $*" >> ../../../gh/forbidden
+exit 1"#;
+
+/// Git, which notes in `calls` what it is asked for over the network, next to what `gh` is.
+const GIT: &str = r#"
+import json, subprocess, sys, time
+from pathlib import Path
+home, git, args = Path(sys.argv[1]), sys.argv[2], sys.argv[3:]
+if any(a in ("push", "fetch", "ls-remote") for a in args):
+    with (home / "calls").open("a", encoding="utf-8") as f:
+        f.write(json.dumps(["git", *args]) + "\n")
+    while (home / "pause").exists() and (home / "pause").read_text("utf-8").strip() in args:
+        (home / "paused").touch()
+        time.sleep(0.01)
+sys.exit(subprocess.run([git, *args]).returncode)
+"#;
+
 pub const BRANCH: &str = "flow/lite-sample-pack-1.1.0";
 pub const FILE: &str = "lite/sample-pack/1.1.0.json";
 
@@ -183,6 +208,7 @@ impl World {
         for repo in ["flows.git", "tamma-brain.git"] {
             git(&hub, &["clone", "-q", "--bare", "../../seed", repo]);
         }
+        w.hook("update", REFUSES);
         git(&w.dir, &["clone", "-q", "--bare", "seed", "elsewhere.git"]);
         let from = hub.join("flows.git");
         git(&w.dir, &["clone", "-q", from.to_str().unwrap(), "checkout"]);
@@ -283,6 +309,20 @@ impl World {
         }
     }
 
+    /// The same, with every call of git over the network noted as well.
+    pub fn watched(&self) -> Setup {
+        let mut setup = self.setup();
+        let real = Finder::system()
+            .find(&[Need::Git], &|_, _| Some("git version 2.50.0".into()))
+            .unwrap();
+        let mut git = self.python.clone();
+        let program = real.get(Need::Git).program.clone();
+        git.first
+            .extend(["-c".into(), GIT.into(), self.gh("").into(), program.into()]);
+        setup.finder.given.insert(Need::Git, git);
+        setup
+    }
+
     pub fn chosen(&self, file: &str, note: &str) -> Chosen {
         let parts: Vec<&str> = file.split('/').collect();
         Chosen {
@@ -305,7 +345,13 @@ impl World {
     }
 
     pub fn start(&self) -> u32 {
-        self.publisher.start(self.setup(), self.request()).unwrap()
+        self.start_with(self.setup())
+    }
+
+    /// Another publish may ask GitHub again.
+    pub fn start_with(&self, setup: Setup) -> u32 {
+        let _ = fs::remove_file(self.gh("opened"));
+        self.publisher.start(setup, self.request()).unwrap()
     }
 
     /// Waits until there is nothing left for the job to do by itself.
@@ -379,9 +425,8 @@ impl World {
         self.dir.join(format!("data/unfinished/{commit}.json"))
     }
 
-    /// The editor starts again, with what is on the disk.
-    pub fn restarted(&self) -> World {
-        self.publisher.stop(Duration::from_secs(10));
+    /// Another editor on the same computer, with what is on the disk.
+    pub fn beside(&self) -> World {
         let next = World {
             publisher: Publisher::default(),
             dir: self.dir.clone(),
@@ -391,37 +436,25 @@ impl World {
         next
     }
 
-    /// Clears up what was left, and gives how that ended.
-    pub fn finished(&self, plan: &Plan) -> State {
-        self.rest(self.publisher.finish(self.setup(), &plan.commit).unwrap())
+    /// The editor starts again.
+    pub fn restarted(&self) -> World {
+        self.publisher.stop(Duration::from_secs(10));
+        self.beside()
     }
 
-    /// A publish whose branch was sent, and that ended before GitHub was told to open anything.
-    pub fn unasked(name: &str) -> (World, Plan) {
-        let w = World::new(name);
-        w.noted(&w.publisher);
-        w.hook("post-receive", "echo x > ../../../gh/signed-out");
-        w.hub(&["config", "receive.denyDeletes", "true"]);
-        let state = w.confirmed();
-        let fate = Fate::NotOpened;
-        assert!(
-            matches!(&state, State::Failed { fate: f, .. } if *f == fate),
-            "{state:?}"
-        );
-        assert!(!w.gh("opened").exists());
-        fs::remove_file(w.gh("signed-out")).unwrap();
-        fs::remove_file(w.dir.join("hub/Tam-ma/flows.git/hooks/post-receive")).unwrap();
-        w.hub(&["config", "receive.denyDeletes", "false"]);
-        let plan = w.publisher.unfinished().remove(0);
-        (w, plan)
+    /// Waits until a stand-in stands still, as `pause` asks of it.
+    pub fn paused(&self) {
+        let end = Instant::now() + Duration::from_secs(30);
+        while !self.gh("paused").exists() {
+            assert!(Instant::now() < end);
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
-    /// Its branch is taken back, and nothing is left of it.
-    pub fn takes_back(&self, plan: &Plan) {
-        let how = Settled::TakenBack;
-        assert_eq!(self.finished(plan), State::Settled { how });
-        assert_eq!(self.branches(), "main");
-        assert!(self.publisher.unfinished().is_empty() && self.publisher.merges().is_empty());
+    /// Each call of `gh`, and of git when it is watched.
+    pub fn calls(&self) -> Vec<String> {
+        let all = fs::read_to_string(self.gh("calls")).unwrap_or_default();
+        all.lines().map(str::to_owned).collect()
     }
 
     pub fn fails(&self) -> (String, State) {

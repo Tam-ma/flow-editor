@@ -585,9 +585,9 @@ own .NET tests on the flows folder, and a run that did not check everything is a
 Publishing opens a pull request in the flows repository, for every source. Nothing is opened in a
 product's repository. A coding agent on the person's own computer reviews the flows before anything
 is sent, and without a review nothing is sent. The person's one yes is for the pull request only.
-The app never merges it and never changes its branch: one review is not the three that the flows
-repository asks for, and the app cannot tell whether the others exist. People merge it on GitHub.
-The window says so before the yes and after it.
+Once that is open the app is done: people do the rest on GitHub. The app never merges or closes a
+pull request, never removes a branch, and never pushes to one again: one review is not the three
+that the flows repository asks for. The window says so before the yes and after it.
 
 **The page's part** (`packages/ui/src/publish`) says what is wrong before anything runs. `rules.ts`
 has no rules of its own: it asks the source's adapter, with every published version as `origin/main`
@@ -596,19 +596,22 @@ the Versions view show. Other drafts do not count, since `main` does not have th
 come along (`candidates.ts`). The pull request is then named for the first flow; its text has the
 note of each flow, that one first, and lists every file. With them go what changed in words, as the
 Versions view has it, and for the review the schema of their format and what they name of the
-catalog (`reference.ts`), and no other file of the checkout. `session.ts` follows a
-publish and its pull request, `review.ts` holds what the person has to answer, and `progress.ts` reads what
-GitHub says of it.
+catalog (`reference.ts`), and no other file of the checkout. `session.ts` follows a publish until
+its pull request is open, `review.ts` holds what the person has to answer, and `progress.ts` reads
+where a published version is in use.
 
 **The host** (`src-tauri/src/publish`) does the rest, one publish at a time:
 
-1. **Look for the programs:** git 2.32 or newer, `gh`, Python 3.10 or newer and Node; also Rust for
-   Lite and .NET for Brain, whose products are built for the checks. An app opened from the Finder
-   has no shell's `PATH`, so each is looked for where its installers put it as well. What is missing
-   is named.
-2. **Sign in** with the person's own `gh`, which git uses as well. The app never reads, keeps or
-   logs a token. The checkout's `origin` must be the flows repository at github.com, and the account
-   must be allowed to push there.
+1. **Look for the programs:** git 2.32 or newer, `gh` when its sign-in is used, Python 3.10 or newer
+   and Node; also Rust for Lite and .NET for Brain, whose products are built for the checks. An app
+   opened from the Finder has no shell's `PATH`, so each is looked for where its installers put it
+   as well. What is missing is named.
+2. **Sign in** in the way the person chose in the settings. With their own `gh`, which git uses as
+   well, the app never reads, keeps or logs a token. With the app's own sign-in no `gh` is needed:
+   the app reads its own token from the system's keychain and asks GitHub with it itself, and git
+   gets it from this same program as its credential helper. It is in no argument, note or log. The
+   checkout's `origin` must be the flows repository at github.com, and the account must be allowed
+   to push there.
 3. **Fetch `main`** into a repository of its own, in a temporary folder, and put the chosen files
    on it. The person's flows checkout is only read: its branch, index, stash, files and fetched
    state stay as they are. A version that `main` has already is refused. When an open pull request
@@ -621,38 +624,35 @@ GitHub says of it.
    from the texts in memory, and git is asked what is in it. A problem is shown under its file, and
    a check that could not do everything is no pass.
 5. **Review** them, as told below.
-6. **Ask.** The plan has the review, the account, the repository, the author, the branch, the commit,
-   the files, the title, the whole text, the products' commits, and other open pull requests with the
-   same files. Nothing has been sent until the person says yes, and a yes is to one question only:
-   when `main` moved or another account is signed in, it asks anew. It names the account of the last
-   publish when that was another one. The person's files are read again before the question, at the
-   yes and right before the push: when one is not what was checked any more, nothing is sent, and it
-   needs a new review.
-7. **Push** one new branch and **open** the pull request. The push can only make the branch: one
-   that is there already is never moved. The account is read again right before. The commit has the
-   address that GitHub gives the account, never a private one. Right before the pull request is opened
-   the branch is read once more: one that somebody changed meanwhile is left as it is, and nothing is
-   opened. That GitHub is about to be told is noted first; when that cannot be written, GitHub is not
-   told. Only a branch whose pull request was never asked for is removed again, if it is still at the
-   commit that was pushed and has no open pull request, wherever that goes. Once it was asked for, the
-   branch stays, whatever GitHub answers: one may still appear.
-8. **Look** at it until it has ended, as told below.
+6. **Ask.** The plan has the review, the account, the repository, the author, the branch, the
+   commit, the files, the title, the whole text, the products' commits, and other open pull requests
+   with the same files. Nothing has been sent until the person says yes, and a yes is to one
+   question only: when `main` moved, it asks anew. It names the account of the last publish when
+   that was another one. When another account is signed in after the yes, the publish ends. The
+   person's files are read again before the question, at the yes and right before the push: when one
+   is not what was checked any more, nothing is sent, and it needs a new review.
+7. **Push** one new branch and **open** the pull request. A branch of that name that is on GitHub
+   already is never touched: the window says so, with a link to its pull requests, and nothing is
+   sent. The commit has the address that GitHub gives the account, never a private one. The publish
+   is noted on this computer first, as told below; when that cannot be done, nothing is sent. Right
+   before the pull request is opened the account and the branch are read once more, and then what
+   reviews found: when one of them is not as it was, nothing is opened. Whatever goes wrong once the
+   push began, the branch is left as it is.
 
 **GitHub opens a pull request for a branch, not for a commit,** so somebody who may push can change
 the branch at the very moment it is opened, and the app cannot rule that out. The text of the pull
 request therefore names the commit that was reviewed, by its full hash, and says that the review
-covers no other commit that the branch has or gets. Two facts are kept apart, in the window and in the
-record: the commit it was opened with, which only GitHub's answer to that tells, and the commit it has
-now. When the first is another one, or GitHub names none, that is no success: the window warns before
-anything else, now and each time it is shown later, what the review found is kept, and the pull
-request is followed all the same. What it has now never says what it was opened with.
+covers no other commit that the branch has or gets. After opening it the app compares the commit in
+GitHub's answer with the one that was reviewed. When that is another one, or GitHub names none, it
+is no success: the window warns before anything else, with the link, and what the review found is
+kept.
 
 **How it ends** is said before anything else and never mixed: the pull request was opened (with what
 was reviewed, with other contents, or nobody knows with which), there was one already, it was not
-opened, or it is not known whether it was. The pull request is linked to whenever its number is known,
-also when it could not be noted on this computer. Once the yes was given it may have been opened, until
-the host says otherwise: when the window cannot read how far it is, also at the first look, it says so
-and asks for the same publish again.
+opened, or it is not known whether it was. The pull request is linked to whenever its number is
+known. Once the yes was given it may have been opened, until the host says otherwise: when the
+window cannot read how far it is, also at the first look, it says so and asks for the same publish
+again.
 
 **The review** (`review.rs`, `agent.rs`) is made by a coding agent that is installed and signed in
 on the computer, through its own command line: Claude Code or Codex. Another one is a new entry in
@@ -689,84 +689,38 @@ for the sign-in itself.
   note at the same place does not make it go away. The same question is not asked twice (that
   one is remembered only while the app is open).
 - What must be fixed is noted on this computer, in `merges/findings.json`, where earlier versions of
-  the app look for it too, under a lock of that folder, and read as strictly as the records. Closing the app forgets none of it. Only
-  the findings and the hashes of the files are in it, never a flow's text, and a finding of the
-  whole file has no place rather than an empty one. A note that cannot be read is set aside under a
-  name of its own (`findings.damaged-1`, `-2`, …, none written over), and `findings.damages`
-  counts how many times that happened. What the agent found is shown all the same, and noted in a
-  new note, so that a later review that finds nothing does not let it go without a reason; and
-  nothing goes out with that review, whatever reason is given: only a review again can say what was lost. Until
-  one is done, `findings.review-needed` says so; both are written and removed only under the lock.
-  What would not read back is never written.
-- What must be fixed is known by its file, its place and its words, and by the contents it was
-  found in: a note in the same words is something else. Two editors may review the same files.
-  Before a yes is taken, the note is read again under the lock: when another review has found
-  something in these very contents since, or the note was damaged since that review, the person is
-  asked again, and so after every yes that comes once the branch is sent, as when another account
-  signed in meanwhile; and once more right before the pull request is opened, for another editor
-  may have noted something while the branch was sent. Then the branch is left, to be taken
-  back, and it is published again with a new review. When the pull request was opened with what was
-  reviewed, as GitHub answers, only what that review showed is forgotten, and only for the contents that were sent: found in other contents too, it stays with
-  those. Once the note was damaged, an answer the agent gave before is no review: "Review it
-  again" asks the agent anew, and only once what that review found is noted is no review needed
-  any more.
+  the app look for it too, under a lock of that folder, and read as strictly as the notes. Closing
+  the app forgets none of it. Only the findings and the hashes of the files are in it, never a
+  flow's text, and a finding of the whole file has no place rather than an empty one. A note that
+  cannot be read is set aside under a name of its own (`findings.damaged-1`, `-2`, …, none written
+  over), and `findings.damages` counts how many times that happened. What the agent found is shown
+  all the same, and noted in a new note, so that a later review that finds nothing does not let it
+  go without a reason; and nothing goes out with that review, whatever reason is given: only a
+  review again can say what was lost. Until one is done, `findings.review-needed` says so; both are
+  written and removed only under the lock. What would not read back is never written.
+- What must be fixed is known by its file, its place and its words, and by the contents it was found
+  in: a note in the same words is something else. Two editors may review the same files. Before a
+  yes is taken, the note is read again under the lock: when another review has found something in
+  these very contents since, or the note was damaged since that review, the person is asked again.
+  It is read once more after the last thing that is asked of GitHub, right before the pull request
+  is opened, for another editor may have noted something while the branch was sent: then nothing is
+  opened. The lock is held from that look until GitHub has answered, so what another editor finds in
+  that time is noted after it. When the pull request was opened with what was reviewed, as GitHub
+  answers, only what that review showed is forgotten, and only for the contents that were sent:
+  found in other contents too, it stays with those. Once the note was damaged, an answer the agent
+  gave before is no review: "Review it again" asks the agent anew, and only once what that review
+  found is noted is no review needed any more.
 - What must be fixed holds the publish until the person says in a line why it goes out as it is.
   Notes hold nothing. Having no review holds it whatever is said: only a review lets it go on.
 
 **The pull request's text** ends with a block of JSON, `tamma.flow-review.v1`: the agent and its
 model, the files with their hashes, each finding and how it ended (`fixed`, `published_anyway` with
-the reason, or `kept` for a note). `block.rs` both writes and reads it. Its field `skipped`, why there
+the reason, or `kept` for a note). `block.rs` writes it. Its field `skipped`, why there
 was no review, is `null`: only texts of earlier versions of the app have a reason there.
 Texts of a model or a person are put on one line, without signs that do not show, sign-ins or places
 on this computer, and cannot close the block. In the summary and the changelog notes, which GitHub
 also gets as the title and as the message of the commit, an `@name`, `closes #1`, a link to an issue
 and `[skip ci]` are broken by a sign that does not show, so that they read the same and do nothing.
-
-**The look** (`merge.rs`) goes on after the dialog is closed, for as long as the app is open, and
-again when it is opened the next time: while the app is closed, nothing is looked at. A record of the
-pull request (its number, the branch, its commit, the hashes, the stage, and no text of a flow) is
-kept on this computer, and at each look everything in it is asked of GitHub again. The app only reads: it
-sends no merge, pushes nothing to the branch when `main` moves, and leaves nothing for GitHub to do
-later. It says how the pull request stands: which checks run or did not pass, that somebody asked for
-changes or left a conversation open, that it conflicts with `main`, that its branch was changed on
-GitHub, that GitHub holds it back and does not say why, or that it allows the merge. It cannot tell whether the
-three reviews are done, and does not claim it. When GitHub cannot be asked, answers with an error, or
-leaves out anything of what was asked, it says that how it stands is not known, and asks again: only a
-whole answer can end the watching. A part that is missing is not one that is empty. It reads the first 100 conversations and the first 100 checks; when
-there are more, it says so, and that it is not known whether all of them are resolved or have passed.
-Before the first look, and while it is not watched, the window says just that, and not how the pull
-request stands. One that was closed, pointed
-at another branch, or is not as this app opened it (another account, branch or review in its text) is
-left to the people there. The person can stop watching it, and watch it again.
-
-Merged on GitHub, perhaps while the editor was closed, it counts as
-published only when GitHub says, when asked again, that it was merged into `main`, its merge is in `main`'s history, and that merge has
-the very files that were reviewed, by their hashes. Otherwise it says why it is not published.
-
-Records are in the folder `pulls`. Earlier versions of the app keep theirs in `merges`, and merge by
-themselves what they find there, so a new record is never put in it. Records that are there are moved
-over, damaged ones too, only while this editor holds the lock that such a version holds for as long as
-it goes on with them (`merges.lock`), and the locks to write in both folders. Each is written in
-`pulls` first and removed from `merges` after that; when that breaks off in between, the next move
-ends it, and the record in `pulls` counts unless only the old one is whole. Until they are moved, this
-version does not show them: the older one that is open does. A moved record starts as not looked at
-yet, whatever it said before: what it waited for, why it stopped and that it was in the middle of a
-merge are not carried over. What it was opened with is not known, as the older version did not note it.
-
-Several editors may be open. The records on the disk are the only ones: they are written by one at a
-time, under a lock that other programs heed too, and one editor of all goes on with the looks until
-it ends, and then another one. A stop in one editor counts in all. A record has the number of its format and is checked whole when it is read:
-every file with its folder and the version before it, every hash and commit, also that of the merge.
-One that is damaged or from another version of the app is shown as stopped, with a link to its pull
-request, and can always be forgotten. One that cannot be read just now is not damaged: that is said,
-and it is read again. The note of the publish goes only once the record of the pull request is on the
-disk. When the app ended between the two, both are there: the record counts, and the note is removed
-for good before the record can be forgotten, so that a finished publish does not come back as an
-unfinished one. When a record or a note cannot be removed the window says so, with why; one that is
-gone already is as good.
-
-The windows read the records and what was left again when the person comes back to them, when the
-dialog opens, and after something was refused, since another editor may have changed them.
 
 **Brain's results** (not built) will need one more question after the yes: a change of a Brain flow
 changes the recorded results, and a person confirms those. The run on GitHub says itself when
@@ -777,46 +731,37 @@ computer's settings, runs no hook and no filter, and follows no redirect. Right 
 git itself is asked which address it would use, for reading and for sending, since a setting such as
 `pushInsteadOf` can change it.
 
-**What may stay behind** is noted on this computer before the push, and the note goes once a pull
-request is recorded or the branch is gone. It says whether GitHub was told to open the pull request
-(`attempted`); a note that does not say it counts as told. A note that is left is never opened as a
-pull request later: what it was reviewed against may be old by then. What its button does hangs on
-that:
+**The note of a publish** (`left.rs`) is written in the folder `unfinished` on this computer before
+the push: the branch and the commit, and no text of a flow. It goes when GitHub answers that the
+pull request was opened with the reviewed commit. In every other case it stays: a lost answer, a
+refusal, a crash, or a pull request with other contents, whose number is added when GitHub named it.
+What was sent then is not known, and the app does not try to find out. It shows the note with two
+things to do:
 
-- **Never told:** "Take it back" removes the branch, as in step 7, and the person can publish again,
-  with a new check and a new review.
-- **Told, or not known:** "Look for it on GitHub" asks for all pull requests of the branch, whatever
-  became of them. One is this app's when it is the account's, from this branch into `main`, and has
-  this very review in its text; one that has ended also has to be of this commit, since a branch of
-  this name may have been published before. An open one is followed. A merged or closed one is said to
-  be that, and the branch is left. When GitHub names none, or leaves out anything of what tells whose
-  it is, it is not known: the branch and the note stay, always, since the pull request may still
-  appear. The person can look again, or forget the note here.
+- **A link** to all pull requests, open and ended, that a branch of this name has had in the flows
+  repository, or to the pull request when its number is known. The branch may still be there, and
+  can be removed on GitHub.
+- **"Forget this note"** removes the note on this computer. It needs no sign-in, and GitHub is
+  neither asked nor told. The note is read again first, and when it is not letter by letter the one
+  that was shown, it stays, and the window says to look again.
 
-Forgetting removes one note from this computer and does nothing else: it needs no sign-in, and GitHub
-is neither asked nor told. Under the lock below the note is read again, and when it is not letter by
-letter the one that was shown, it stays, and the window says to look again. That is all that can be
-done with a damaged note, next to a link to the branches on GitHub.
+While there is a note of a version, that version is not published again: the note comes first in the
+window, and the host refuses, at the start and again right before anything is sent. A note of
+another version holds nothing, and a damaged one, which names no version, holds nothing either. One
+that cannot be read just now is not called damaged, and can be forgotten only once it is read.
 
-One editor at a time writes to GitHub: from before the push until the pull request is open or the
-branch is gone, and while something that was left is cleared up or forgotten, it holds a lock
-(`unfinished/sending.lock`), which the system lets go of when the program ends in any way. After it
-has the lock it reads the note again. Another editor that wants to write says that one is publishing.
+One editor at a time writes to GitHub: from before the push until GitHub has answered, and while a
+note is forgotten, it holds a lock (`unfinished/sending.lock`), which the system lets go of when the
+program ends in any way. Another editor that wants to write says that one is publishing. The window
+reads the notes again when the person comes back to it, when the dialog opens, and after something
+was refused, since another editor may have changed them.
 
-These notes are in the folder `unfinished`. Earlier versions of the app keep theirs in `publishes`, can
-finish what they find there, and then merge it by themselves. So no note is ever put in it now; only the
-last account and the chosen agent are still kept there, in a file each. Old notes are moved in the same
-way and under the same `merges.lock` as the records above, letter by letter, damaged ones too. What is
-left open: as long as such an older version is open its notes stay where they are, and it can still
-finish one of them: open or follow its pull request and merge it, or remove its branch. It does not know the
-lock above either. Nobody can take that from it from here; closing it ends it. Gone back to an older
-version, a person does not see there what this one left.
-
-**What is left open:** git can make sure that a branch is still at our commit when it removes it, but
-not that nobody opens a pull request from it by hand in the second between the question and the
-removal. That is only so for a branch whose pull request this app never asked for. Such a pull request
-is closed by GitHub with the branch. "Restore branch" on its page on
-GitHub brings the branch back, and then it can be opened again.
+**Earlier versions of the app** kept their notes in `publishes` and `merges`. They are read where
+they are, only for a line each: "Published with an earlier version", with a link to GitHub, and
+"Forget". That is done only while this editor holds the locks of such a version; when one is open,
+the window says to close it. An earlier version that is opened still goes on with its own notes as
+it always did: it can finish a publish, remove its branch, and merge its pull request. The last
+account, the chosen agent and what reviews found stay in those folders, where both read them.
 
 A cancel, a failure and the end of the app stop every program it started and delete the
 temporary folder. Once the branch is being sent the app waits at most 30 seconds for the end, and 5
@@ -832,25 +777,25 @@ editor. Brain is on hold until the results above are built, and until a publish 
 a Brain definition against `main` again, right before the review: two people who count from the same
 version get the same number. A test fails when Brain's line goes without that.
 
-**Afterwards** GitHub tells of the pull request (checks, review, merged) and, for each product, of
-its staging and its production: the version in use is that of the newest deploy that worked, and the
-last deploy is named beside it. This comes from GitHub's deployments and from the report of the
-deploy run. A Lite version is in use only when the whole run has ended, for that waits until the
-gateway has read it. The report of a run that ended is fetched once for each attempt. What GitHub
-does not say, or says in two ways, is "not known", with the reason and the run. It is asked every
-minute, or every 20 seconds during a deploy, and no more when nothing will change.
+**Where a published version is in use** is asked of GitHub when a version that is on `main` is
+opened: for each product, its staging and its production. The version in use is that of the newest
+deploy that worked, and the last deploy is named beside it. This comes from GitHub's deployments and
+from the report of the deploy run. A Lite version is in use only when the whole run has ended, for
+that waits until the gateway has read it. The report of a run that ended is fetched once for each
+attempt. What GitHub does not say, or says in two ways, is "not known", with the reason and the run.
+It is asked every minute, or every 20 seconds during a deploy, and no more when nothing will change.
 
 **Live** is said only where the product reads what is deployed to it. The same answer brings
 `flows.json` of `main` as it is at that moment, and each target there has `read_by_product`, with a
 `note` exactly when that is false. Deployed, and the product reads it: "It is live", with the
 version (for Lite only once the run that waits for the gateway ended well). The product does not
-read it yet: "Published. Brain's servers don't use it yet." (or the Desktop app), neither an error nor
-a wait, and the note under Details. Nothing says: "Published. We can't tell whether … uses it yet."
-A target without the field goes by one small table in `progress.ts` (Lite yes, the others no); a
-`flows.json` that cannot be read, or that says it another way, is "not known", never live. Once it
-is merged, and until it is live, the dialog says "published", and before the merge neither. In the table, a target the product does not
-read says "Published, not used yet" once it is on `main`, and shows a channel and its last deploy
-only where it has one: Desktop and Brain have no deploy of their own.
+read it yet: "Published. Brain's servers don't use it yet." (or the Desktop app), neither an error
+nor a wait, and the note under Details. Nothing says: "Published. We can't tell whether … uses it
+yet." A target without the field goes by one small table in `progress.ts` (Lite yes, the others no);
+a `flows.json` that cannot be read, or that says it another way, is "not known", never live. In the
+table, a target the product does not read says "Published, not used yet" once it is on `main`, and
+shows a channel and its last deploy only where it has one: Desktop and Brain have no deploy of their
+own.
 
 The tests publish to bare repositories in a folder, with a made-up `gh`, a made-up check and made-up
 agents (`src-tauri/tests/publish`). They never reach GitHub or a model. A few more, which only run
@@ -861,31 +806,32 @@ flow.
 
 **Publish…** in the top bar opens the dialog, and says what a publish is doing while that is closed.
 It shows the note and the title to change, the other drafts that may come along, the plan to say yes
-to, and afterwards where the version is in use. Plain words come first: which flow and version, what
-changed, the account it goes out as and anything unusual (another account than last time, other
-pull requests with the same files). The repository, branch, commit, files and checks are under
-Details, closed at first, and so is what an agent wrote when it failed. A review by an agent that
-has personal instructions of the person's says so, without reading them. The account is the one
-`gh` says the pull request will be opened as, or "your GitHub account" when that is not known. Where the flow has a
-changelog field, and the note was read from just that field of just that flow or playbook, the
-note starts as that field and stays it: writing in either changes both, as one undo step. Nothing
-is saved by itself. When the open flow has changes, the one button is "Save and check it": it saves
-as Save does, which never replaces a file that another program saved since it was opened here: it
-reads the file again first, and saves nothing when that read fails; and the host writes over a file,
-in any way of replacing it, only while it still has that very text, which the page sends with each
-replace, whatever else could be read; that is asked under a lock in the checkout's `.flow-editor`
-folder, one save at a time also across editors, right before the file takes its place. Then it
-reads the list and the files again (when they cannot be read, it says so, and it can be asked
-again), and checks the version the save made, only when what it read
-is what was saved, also when the save gave the flow another id. Closing the window while it saves
-starts nothing. A publish left unfinished is
-"Not finished…" in the top bar. In the window it says first whether a pull request was opened, as far
-as that is known, then what its main button does, "Look for it on GitHub" or "Take it back", with the
-exact words of the failure under Details. A pull request or a run on GitHub is shown with the system's own browser
-(`src-tauri/src/browser.rs`), only at addresses that the app makes from the name of the repository and
-a number; when that does not work, the window says so, with the address under Details. Each state has one button that goes on, and a scene of its own in `e2e/scenes.ts`, pictured in both modes. Below the drafts are the callers that the version
-leaves behind. Each can come along in the new version that the Callers page makes for it, which is
-saved in the checkout first, like any other draft.
+to, and then the link to the pull request. For a version that is published it shows where that is in
+use. Plain words come first: which flow and version, what changed, the account it goes out as and
+anything unusual (another account than last time, other pull requests with the same files). The
+repository, branch, commit, files and checks are under Details, closed at first, and so is what an
+agent wrote when it failed. A review by an agent that has personal instructions of the person's says
+so, without reading them. The account is the one `gh` says the pull request will be opened as, or
+"your GitHub account" when that is not known. Where the flow has a changelog field, and the note was
+read from just that field of just that flow or playbook, the note starts as that field and stays it:
+writing in either changes both, as one undo step. Nothing is saved by itself. When the open flow has
+changes, the one button is "Save and check it": it saves as Save does, which never replaces a file
+that another program saved since it was opened here: it reads the file again first, and saves
+nothing when that read fails; and the host writes over a file, in any way of replacing it, only
+while it still has that very text, which the page sends with each replace, whatever else could be
+read; that is asked under a lock in the checkout's `.flow-editor` folder, one save at a time also
+across editors, right before the file takes its place. Then it reads the list and the files again
+(when they cannot be read, it says so, and it can be asked again), and checks the version the save
+made, only when what it read is what was saved, also when the save gave the flow another id. Closing
+the window while it saves starts nothing. A publish that left a note is "Not finished…" in the top
+bar. In the window the note comes first, with the exact words of the failure under Details. A pull
+request or a run on GitHub is shown with the system's own browser (`src-tauri/src/browser.rs`), only
+at addresses that the app makes from the name of the repository and a number or the checked name of
+a branch; when that does not work, the window says so, with the address under Details. Each state
+has one button that goes on, and a scene of its own in `e2e/scenes.ts`, pictured in both modes.
+Below the drafts are the callers that the version leaves behind. Each can come along in the new
+version that the Callers page makes for it, which is saved in the checkout first, like any other
+draft.
 
 In a window of 1560 px or less the file commands fold into one menu, so that the title and the
 version picker keep their room.
@@ -981,16 +927,15 @@ The editor updates itself from the releases of this repository, as Tamma Desktop
   written yet (any box that writes when it is left, a name not added, a dialog's note: `typing.ts`),
   stand-in results are not saved to a file, a save is still writing (an undo back to the text saved
   before looks saved until its write lands), a publish is being prepared (from the yes until the
-  host has it), or a run is going; the page knows all of these. The host
-  knows the rest: a publish, and a look at a pull request it opened, which goes on after the
-  publish ends. A restart is one move: the page reads its work as it is; the host holds
-  its own (`release_reserve`: refused, `busy`, while a run, a publish or such a look is under way, and
-  from then on none starts); the page freezes at once (the box being typed in is left, nothing takes
-  a click, a key or the focus) and reads its work once more; and only then does the host install,
-  with the token of the hold and the page's word that nothing is unsaved (`release_restart`). It
-  refuses anything else. A refusal or a failure lets go of the hold and unfreezes the page, whatever
-  stops the restart after the hold (the build no longer an installed one, unsaved work, the
-  install); so does a page that loads again. The page says why it waits, asks a busy host again every few seconds
+  host has it), or a run is going; the page knows all of these. The host knows the rest: a publish.
+  A restart is one move: the page reads its work as it is; the host holds its own
+  (`release_reserve`: refused, `busy`, while a run or a publish is under way, and from then on none
+  starts); the page freezes at once (the box being typed in is left, nothing takes a click, a key or
+  the focus) and reads its work once more; and only then does the host install, with the token of
+  the hold and the page's word that nothing is unsaved (`release_restart`). It refuses anything
+  else. A refusal or a failure lets go of the hold and unfreezes the page, whatever stops the
+  restart after the hold (the build no longer an installed one, unsaved work, the install); so does
+  a page that loads again. The page says why it waits, asks a busy host again every few seconds
   without freezing, and restarts by itself once the work is done. **Don't restart** stops the wait.
   Pull requests waiting for their checks are on the disk; the new version goes on with them.
 - **Failures** are said in plain words; what the updater said is behind **Details**.
@@ -1301,7 +1246,8 @@ Each source's rules and runner come from the repository and commit that `flows.j
 
 ## Safety
 
-- No secrets in code, logs or PRs. `gh` and git use the owner's existing sign-in.
+- No secrets in code, logs or PRs. `gh` and git use the owner's existing sign-in, or the app its own
+  from the system's keychain.
 - Desktop sandbox runs never point at a real project folder (a floor in #963). Lite runs use
   tamma-brain's offline workerd path, never a Cloudflare deploy. Brain runs use a local Elsa with an
   in-memory store, no Docker, never the live cells.

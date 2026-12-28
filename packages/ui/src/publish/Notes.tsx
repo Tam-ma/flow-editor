@@ -1,0 +1,132 @@
+/** The notes that publishes left on this computer: a way to GitHub, and to forget them here. */
+import { type ReactNode, useState } from "react";
+import type { Host } from "../host.ts";
+import type { PublishNote } from "./host.ts";
+import { sentence, useBrowser } from "./parts.tsx";
+import type { PublishSession } from "./session.ts";
+
+interface Props {
+  host: Host;
+  session: PublishSession;
+  onForgotten: (note: PublishNote) => void;
+}
+
+/** The way to all pull requests that a branch has had, open and ended. */
+export const SeeBranch = (props: {
+  branch: string | null;
+  open: ReturnType<typeof useBrowser>[0];
+}) => (
+  <button type="button" className="link" onClick={() => props.open("branch", props.branch)}>
+    {props.branch ? "See its pull requests on GitHub" : "See the pull requests on GitHub"}
+  </button>
+);
+
+/** The way to a pull request that is known by its number. */
+export const SeePull = (props: { pull: number; open: ReturnType<typeof useBrowser>[0] }) => (
+  <button type="button" className="link" onClick={() => props.open("pull", props.pull)}>
+    See pull request #{props.pull}
+  </button>
+);
+
+/** Forgets a note on this computer only, and says when that was not done. */
+function Forget(props: Props & { note: PublishNote; label: string }) {
+  const { session, note } = props;
+  const [refused, setRefused] = useState<string | null>(null);
+  const forget = async () => {
+    const why = await session.forget(note);
+    if (why === null) props.onForgotten(note);
+    else setRefused(why);
+  };
+  return (
+    <>
+      {note.mark === null ? (
+        <button type="button" onClick={() => void session.refresh()}>
+          Look again
+        </button>
+      ) : (
+        <button type="button" onClick={() => void forget()}>
+          {props.label}
+        </button>
+      )}
+      {refused === null ? null : (
+        <div className="error-note" role="alert" data-testid="not-forgotten">
+          It was not forgotten. {sentence(refused)}
+        </div>
+      )}
+    </>
+  );
+}
+
+const STARTED = "This publish was started. Whether its pull request was opened isn't known.";
+
+/** What a note says, as far as it can be read. */
+function saysOf({ broken, pull, contents }: PublishNote): string {
+  if (broken === "unread") return "The note of a publish on this computer cannot be read now.";
+  if (broken) return "The note of a publish is damaged, so nobody can say which one it was.";
+  if (pull === null) return STARTED;
+  return contents === "other"
+    ? "It was opened, but not with what was reviewed."
+    : "It was opened, and GitHub didn't say whether with what was reviewed.";
+}
+
+/** The note of one publish. */
+export function Note(props: Props & { note: PublishNote; children?: ReactNode }) {
+  const { note } = props;
+  const [open, notOpened] = useBrowser(props.host.publisher);
+  return (
+    <div className="banner-note warn" role="alert" data-testid="note">
+      <strong>{saysOf(note)}</strong>{" "}
+      {note.pull === null ? (
+        <>
+          Its branch may still be there, and can be removed on GitHub.{" "}
+          <SeeBranch branch={note.branch} open={open} />
+        </>
+      ) : (
+        <>
+          Look at it before anybody merges it. <SeePull pull={note.pull} open={open} />
+        </>
+      )}
+      {note.branch ? (
+        <p className="small">
+          Branch <code>{note.branch}</code>
+        </p>
+      ) : null}
+      {props.children}
+      {notOpened}
+      {note.mark === null ? null : (
+        <p>Forgetting it removes only the note on this computer. GitHub is not changed.</p>
+      )}
+      <Forget {...props} label="Forget this note" />
+    </div>
+  );
+}
+
+/** What an earlier version of the app noted: a line for each, and nothing of how it stands. */
+export function Earlier(props: Props & { notes: readonly PublishNote[] }) {
+  const { notes, ...rest } = props;
+  const [open, notOpened] = useBrowser(props.host.publisher);
+  if (!notes.length) return null;
+  return (
+    <div className="banner-note" role="note" data-testid="earlier">
+      <ul>
+        {notes.map((note) => (
+          <li key={`${note.place} ${note.name}`} data-testid="earlier-note">
+            {note.branch ? <code>{note.branch}</code> : null} Published with an earlier version.{" "}
+            <button
+              type="button"
+              className="link"
+              onClick={() =>
+                note.pull === null ? open("branch", note.branch) : open("pull", note.pull)
+              }
+            >
+              Look on GitHub
+            </button>{" "}
+            <Forget {...rest} note={note} label="Forget" />
+          </li>
+        ))}
+      </ul>
+      Forgetting one removes only its note on this computer. GitHub is not changed.
+      {notOpened}
+    </div>
+  );
+}

@@ -91,18 +91,6 @@ impl Stop {
         now.late = true;
         Ok(())
     }
-
-    /// From here on it can be stopped again: the person is asked once more.
-    pub fn early(&self) {
-        self.0.lock().unwrap().late = false;
-    }
-
-    /// It was stopped, and what it made is to be removed.
-    pub fn clean_up(&self) {
-        let mut now = self.0.lock().unwrap();
-        now.late = true;
-        now.asked = now.over;
-    }
 }
 
 /// What a program wrote, and how it ended.
@@ -574,15 +562,8 @@ mod tests {
         let stop = Stop::default();
         assert!(stop.too_late().is_ok());
         assert!(!stop.ask() && !stop.asked());
-        // Until the person is asked once more.
-        stop.early();
-        assert!(stop.ask() && stop.asked());
-        stop.clean_up();
-        assert!(!stop.asked() && !stop.ask());
         // The end of the editor is the end of it all.
         stop.abort();
-        assert!(stop.asked());
-        stop.clean_up();
         assert!(stop.asked());
         let stop = Stop::default();
         assert!(stop.ask());

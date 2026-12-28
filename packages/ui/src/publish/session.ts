@@ -3,12 +3,10 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { failure, HostError } from "../host.ts";
 import type {
   DeployAnswer,
-  MergeOrder,
   PublishFailure,
   PublishFate,
   PublishHost,
-  PublishMerge,
-  PublishPlan,
+  PublishNote,
   PublishRequest,
   PublishState,
   ReviewAnswers,
@@ -52,15 +50,10 @@ export interface PublishJob {
   sent: boolean;
   /** The flows checkout and the source it was started from, when it was started here. */
   from: { checkout: string; source: string | null } | null;
-  /** It clears up what an earlier publish left. */
-  finishes: boolean;
 }
 
 /** How long to wait between two looks at what the host is doing. */
 const PAUSE_MS = 500;
-/** And at what it knows of the merges: it asks GitHub in its own time. */
-const MERGES_MS = 2000;
-
 const failed = (message: string, fate: PublishFate): PublishFailure => ({
   state: "failed",
   step: "tools",
@@ -72,14 +65,15 @@ const failed = (message: string, fate: PublishFate): PublishFailure => ({
 });
 
 /** What is known of the pull request when the host knows nothing of the publish any more. */
-const fateOf = ({ finishes, sent, state }: PublishJob): PublishFate =>
-  finishes ||
-  sent ||
-  (state.state === "working" && (state.step === "push" || state.step === "open"))
+const fateOf = ({ sent, state }: PublishJob): PublishFate =>
+  sent || (state.state === "working" && (state.step === "push" || state.step === "open"))
     ? "unknown"
     : "not-opened";
 
 const isOver = (s: PublishState) => s.state !== "working" && s.state !== "confirm";
+
+/** The branch of a version's pull request, as the host names it. */
+export const branchOf = (v: PublishedVersion) => `flow/${v.folder}-${v.id}-${v.version}`;
 
 /** The version a file of the flows repository is. */
 export function versionOf(file: string): PublishedVersion {
@@ -91,10 +85,8 @@ export function versionOf(file: string): PublishedVersion {
 
 export class PublishSession {
   private job: (PublishJob & { id: number | null }) | null = null;
-  /** What earlier publishes left in the repository. */
-  private left: PublishPlan[] = [];
-  /** What was published, and how far each has come. */
-  private merges: PublishMerge[] = [];
+  /** The notes of earlier publishes. */
+  private left: PublishNote[] = [];
   /** What is still to be fixed, or to be known, by file. */
   private found: ReadonlyMap<string, FoundIn> = new Map();
   private readonly listeners = new Set<() => void>();
@@ -133,8 +125,7 @@ export class PublishSession {
     };
   };
   readonly getState = (): PublishJob | null => this.job;
-  readonly getLeft = (): PublishPlan[] => this.left;
-  readonly getMerges = (): PublishMerge[] => this.merges;
+  readonly getLeft = (): PublishNote[] => this.left;
 
   readonly getFound = (): ReadonlyMap<string, FoundIn> => this.found;
 
@@ -142,13 +133,8 @@ export class PublishSession {
     for (const f of this.listeners) f();
   }
 
-  /** Reads both again: another editor may have changed them. */
+  /** Reads the notes again: another editor may have changed them. */
   async refresh() {
-    await Promise.all([this.lookForLeft(), this.lookAtMerges()]);
-  }
-
-  /** Looks for what earlier publishes left. */
-  async lookForLeft() {
     try {
       this.left = await this.host.unfinished();
     } catch {
@@ -158,30 +144,11 @@ export class PublishSession {
     this.tellAll();
   }
 
-  /** Asks the host how far the merges have come; it goes on with them by itself. */
-  async lookAtMerges() {
-    try {
-      this.merges = await this.host.merges();
-    } catch {
-      return;
-    }
-    this.tellAll();
-  }
-
-  /** Why the host did not take it, or null. */
-  tellMerge(pull: number, how: MergeOrder): Promise<string | null> {
-    return this.order(() => this.host.tellMerge(pull, how));
-  }
-
-  /** Forgets on this computer what was left, as it was shown. Why that was not done, or null. */
-  forget({ commit, mark }: PublishPlan): Promise<string | null> {
-    return this.order(() => this.host.forget(commit, mark ?? ""));
-  }
-
-  private async order(what: () => Promise<void>): Promise<string | null> {
+  /** Forgets a note on this computer, as it was shown. Why that was not done, or null. */
+  async forget({ place, name, mark }: PublishNote): Promise<string | null> {
     let refused: string | null = null;
     try {
-      await what();
+      await this.host.forget(place, name, mark ?? "");
     } catch (e) {
       refused = failure(e);
     }
@@ -195,33 +162,16 @@ export class PublishSession {
     this.tellAll();
   }
 
-  start(
+  async start(
     checkout: string,
     request: PublishRequest | Promise<PublishRequest>,
     versions: JobVersion[],
     source: string | null = null,
   ) {
-    const from = { checkout, source };
-    return this.begin(versions, async () => this.host.start(checkout, await request), from);
-  }
-
-  /** Follows the pull request of what was left, or takes its branch back when none was asked for. */
-  finish(left: PublishPlan) {
-    this.clear();
-    return this.begin(left.files.map(versionOf), () => this.host.finish(left.commit), null, true);
-  }
-
-  private async begin(
-    versions: JobVersion[],
-    start: () => Promise<number>,
-    from: PublishJob["from"] = null,
-    finishes = false,
-  ) {
     if (this.job && !isOver(this.job.state)) return;
     this.job = {
       id: null,
-      from,
-      finishes,
+      from: { checkout, source },
       versions,
       state: { state: "working", step: "tools", said: null },
       telling: false,
@@ -232,14 +182,13 @@ export class PublishSession {
     this.stopping = false;
     this.set({});
     try {
-      const id = await start();
+      const id = await this.host.start(checkout, await request);
       this.set({ id, telling: false });
       // It was cancelled before it had a number to be cancelled by.
       if (this.stopping) await this.cancel();
       else await this.follow(id);
     } catch (e) {
-      const fate = finishes ? "unknown" : "not-opened";
-      this.set({ state: failed(failure(e), fate), telling: false });
+      this.set({ state: failed(failure(e), "not-opened"), telling: false });
       await this.refresh();
     }
   }
@@ -279,8 +228,8 @@ export class PublishSession {
    * known to have been opened with what was reviewed.
    */
   private keepFound(state: PublishState) {
-    const review = state.state === "confirm" && !state.plan.pushed ? state.plan.review : null;
-    const done = state.state === "opened" && state.opened === "reviewed";
+    const review = state.state === "confirm" ? state.plan.review : null;
+    const done = state.state === "opened" && state.contents === "reviewed";
     if (!done && (!review || review.why !== null)) return;
     const found = new Map(this.found);
     for (const { file, text } of this.job?.versions ?? []) {
@@ -352,31 +301,15 @@ export class PublishSession {
 export const usePublishJob = (session: PublishSession) =>
   useSyncExternalStore(session.subscribe, session.getState, session.getState);
 
-export const useLeft = (session: PublishSession) =>
-  useSyncExternalStore(session.subscribe, session.getLeft, session.getLeft);
-
-const goesOn = (m: PublishMerge) => m.stage === "waiting";
-
-/**
- * The merges, looked at again and again while one goes on and this is shown. Whenever the person
- * comes back to this window, what was left is read again too: another editor may have changed it.
- */
-export function useMerges(session: PublishSession): PublishMerge[] {
-  const merges = useSyncExternalStore(session.subscribe, session.getMerges, session.getMerges);
+/** The notes, read again whenever the person comes back: another editor may have changed them. */
+export function useLeft(session: PublishSession): PublishNote[] {
   useEffect(() => {
     const look = () => void session.refresh();
     look();
     window.addEventListener("focus", look);
     return () => window.removeEventListener("focus", look);
   }, [session]);
-  const going = merges.some(goesOn);
-  useEffect(() => {
-    if (!going) return;
-    const every = session.host.pauseMs ?? MERGES_MS;
-    const timer = setInterval(() => void session.lookAtMerges(), every);
-    return () => clearInterval(timer);
-  }, [session, going]);
-  return merges;
+  return useSyncExternalStore(session.subscribe, session.getLeft, session.getLeft);
 }
 
 export const useFound = (session: PublishSession) =>

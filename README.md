@@ -156,20 +156,19 @@ as text, going back to an old one as a new version, who calls the flow, and whic
 can run each version. `pnpm dev` with `?seed=versions` opens made-up flows that have a history.
 See [docs/DESIGN.md](docs/DESIGN.md#versions).
 
-**Publish** opens a pull request in the flows repository with the open version, and later shows where
-it is in use. It runs that repository's checks first, then shows all that it would send and asks.
-It needs git, the GitHub CLI (`gh`, signed in), Python 3.10 or newer and Node; also Rust for Lite
-and the .NET SDK for Brain. It asks GitHub for the products itself, so it needs no checkout of them.
-Brain flows are on hold for now. See
-[docs/DESIGN.md](docs/DESIGN.md#publish).
+**Publish** opens a pull request in the flows repository with the open version. It runs that
+repository's checks first, then shows all that it would send and asks. For a version that is
+published already it shows where that is in use. It needs git, a sign-in to GitHub (the app's own,
+or that of the GitHub CLI, `gh`), Python 3.10 or newer and Node; also Rust for Lite and the .NET SDK
+for Brain. It asks GitHub for the products itself, so it needs no checkout of them. Brain flows are
+on hold for now. See [docs/DESIGN.md](docs/DESIGN.md#publish).
 
-**Publish** asks one model for a review, and sends nothing without one. It opens the pull request and
-does not merge it: people do that, once all three reviews and the checks have passed.
-The review is of one commit, which the pull request names; when the branch has another one, the app
-says so. The app never merges a pull request, and removes a branch of its own only when it never asked
-for a pull request for it. Should somebody open one from that branch by hand at that very moment,
-GitHub closes it with the branch.
-[AGENTS.md](AGENTS.md) holds the rule.
+**Publish** asks one model for a review, and sends nothing without one. It opens the pull request
+and does not merge it: people do that, once all three reviews and the checks have passed. The review
+is of one commit, which the pull request names; when GitHub opened it with another one, the app says
+so. After that the app does nothing more: it never merges or closes a pull request, and never
+removes a branch. When it isn't known whether a pull request was opened, it keeps a note on this
+computer with a link to GitHub. [AGENTS.md](AGENTS.md) holds the rule.
 
 Definitions are checked against the schemas and the action catalog of the product checkout, read by
 fixed name. A file the checkout does not have is replaced by the bundled copy, and

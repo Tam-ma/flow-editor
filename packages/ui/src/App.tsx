@@ -74,7 +74,7 @@ import { useMode } from "./mode.ts";
 import type { ReviewFinding } from "./publish/host.ts";
 import { PublishDialog, publishLabel } from "./publish/PublishDialog.tsx";
 import { notesOf, placeIn, sentences } from "./publish/review.ts";
-import { PublishSession, useFound, useLeft, useMerges, usePublishJob } from "./publish/session.ts";
+import { PublishSession, useFound, useLeft, usePublishJob } from "./publish/session.ts";
 import { RunMarksContext, SimulatedBadge } from "./run/marks.tsx";
 import { RunGoing } from "./run/RunGoing.tsx";
 import { RunPanel, runsAs } from "./run/RunPanel.tsx";
@@ -484,8 +484,7 @@ export function App(props: {
 
   const [publisher] = useState(() => new PublishSession(host.publisher));
   const publishJob = usePublishJob(publisher);
-  const unfinished = useLeft(publisher).length > 0;
-  const merges = useMerges(publisher);
+  const left = useLeft(publisher);
   const found = useFound(publisher);
   const [publishing, setPublishing] = useState(false);
   /** A dialog of the Versions view. */
@@ -2759,15 +2758,10 @@ export function App(props: {
             openSeq.current++;
             setDupOpen(true);
           }}
-          {...(toPublish || publishJob || unfinished || merges.length
+          {...(toPublish || publishJob || left.length
             ? { onPublish: () => setPublishing(true) }
             : {})}
-          publishLabel={publishLabel(
-            publishJob,
-            toPublish?.open.published ?? false,
-            unfinished,
-            merges,
-          )}
+          publishLabel={publishLabel(publishJob, toPublish?.open.published ?? false, left)}
           canImport={!!checkout && !switching}
           panels={panels}
           onPanel={togglePanel}
@@ -3010,7 +3004,6 @@ export function App(props: {
           host={host}
           session={publisher}
           target={toPublish}
-          merges={merges}
           textOf={(file) => publishedFrom(publishJob?.from ?? null, file)?.store.getState().text}
           onShow={(f) => void showFinding(f)}
           onClose={() => setPublishing(false)}

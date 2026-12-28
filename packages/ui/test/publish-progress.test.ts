@@ -15,10 +15,7 @@ const pull = (more: object = {}) => ({
   title: "lite/sample-pack@1.1.1: folds",
   state: "OPEN",
   isDraft: false,
-  mergeStateStatus: "BLOCKED",
-  reviewDecision: null,
   mergeCommit: null,
-  commits: { nodes: [{ commit: { statusCheckRollup: { state: "PENDING" } } }] },
   files: files(FILE),
   ...more,
 });
@@ -83,21 +80,9 @@ const staging = (a: unknown, d: DeployAnswer | null = null, later?: DeployAnswer
 describe("the pull request", () => {
   it("says how far it is", () => {
     const read = (more: object) => readProgress([VERSION], answer(pull(more), []), none).pull;
-    expect(read({})).toMatchObject({ number: 7, state: "open", checks: "running", review: null });
+    expect(read({})).toMatchObject({ number: 7, state: "open" });
     expect(read({ isDraft: true })?.state).toBe("draft");
     expect(read({ state: "CLOSED" })?.state).toBe("closed");
-    const rollup = (state: string) => ({
-      commits: { nodes: [{ commit: { statusCheckRollup: { state } } }] },
-    });
-    expect(read(rollup("SUCCESS"))?.checks).toBe("passed");
-    expect(read(rollup("FAILURE"))?.checks).toBe("failed");
-    expect(read({ commits: { nodes: [{ commit: { statusCheckRollup: null } }] } })?.checks).toBe(
-      null,
-    );
-    expect(read({ reviewDecision: "APPROVED" })?.review).toBe("approved");
-    expect(read({ reviewDecision: "CHANGES_REQUESTED" })?.review).toBe("changes");
-    expect(read({ mergeStateStatus: "DIRTY" })?.blocked).toContain("conflicts");
-    expect(read({ mergeStateStatus: "BEHIND" })?.blocked).toContain("main has moved");
     expect(readProgress([VERSION], answer(null, []), none).pull).toBe(null);
   });
 

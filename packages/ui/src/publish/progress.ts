@@ -40,11 +40,6 @@ export interface PullStatus {
   url: string;
   title: string;
   state: "open" | "draft" | "merged" | "closed";
-  /** `null` when there are none yet. */
-  checks: "running" | "passed" | "failed" | null;
-  review: "approved" | "changes" | "needed" | null;
-  /** What else keeps it from being merged. */
-  blocked: string | null;
   /** The commit of `main` it became. */
   commit: string | null;
   mergedAt: string | null;
@@ -149,38 +144,12 @@ function readPull(node: unknown): PullStatus | null {
   const number = p?.number;
   if (!p || typeof number !== "number") return null;
   const state = str(p.state);
-  const commit = obj(list(obj(p.commits)?.nodes)[0])?.commit;
-  const checks = str(obj(obj(commit)?.statusCheckRollup)?.state);
-  const review = str(p.reviewDecision);
-  const merge = str(p.mergeStateStatus);
   return {
     number,
     url: str(p.url) ?? "",
     title: str(p.title) ?? "",
     state:
       state === "MERGED" ? "merged" : state === "CLOSED" ? "closed" : p.isDraft ? "draft" : "open",
-    checks:
-      checks === undefined
-        ? null
-        : checks === "SUCCESS"
-          ? "passed"
-          : checks === "FAILURE" || checks === "ERROR"
-            ? "failed"
-            : "running",
-    review:
-      review === "APPROVED"
-        ? "approved"
-        : review === "CHANGES_REQUESTED"
-          ? "changes"
-          : review === "REVIEW_REQUIRED"
-            ? "needed"
-            : null,
-    blocked:
-      merge === "DIRTY"
-        ? "it conflicts with main"
-        : merge === "BEHIND"
-          ? "main has moved: update the branch"
-          : null,
     commit: str(obj(p.mergeCommit)?.oid) ?? null,
     mergedAt: str(p.mergedAt) ?? null,
     files: nodes(p.files).flatMap((f) => str(obj(f)?.path) ?? []),

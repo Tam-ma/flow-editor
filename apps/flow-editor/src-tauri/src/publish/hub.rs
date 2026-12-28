@@ -1,15 +1,14 @@
 //! The repositories on GitHub: git to and from them, signed in by `gh`, and what `gh` itself says
 //! about the account and the pull requests.
 
-use super::block::Block;
 use super::check::sha256;
 use super::shell::{End, Said, Shell, SHORT};
 use super::tools::Need;
-use super::{Other, Plan, PublishAuth, Pull, Standing, FLOWS};
+use super::{Other, PublishAuth, Pull, FLOWS};
 use crate::flows::semver;
 use crate::github::copy::{app_helper_for, credential_config, gh_helper};
 use crate::published::is_revision;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -233,13 +232,6 @@ impl<'a> Copy<'a> {
         let to = format!("{commit}:refs/heads/{name}");
         self.remote(&["push", "-q", "--no-verify", &lease, "origin", &to])
     }
-
-    /// Removes a branch, when it is at the commit still.
-    pub fn delete(&self, name: &str, commit: &str) -> Result<Said, End> {
-        let lease = format!("--force-with-lease=refs/heads/{name}:{commit}");
-        let to = format!(":refs/heads/{name}");
-        self.remote(&["push", "-q", "--no-verify", &lease, "origin", &to])
-    }
 }
 
 /// Who is signed in to GitHub.
@@ -386,93 +378,43 @@ pub fn sign_in(shell: &Shell) -> Result<Account, End> {
     Ok(account)
 }
 
-/// A pull request of a branch, where it goes, and the commit its branch is at.
+/// An open pull request of a branch, where it goes, and the commit its branch is at.
 pub struct Found {
     pub pull: Pull,
-    pub standing: Standing,
     pub head: String,
     /// The branch it goes into.
     pub base: String,
-    author: Option<String>,
-    /// The repository the branch is in.
-    from: Option<String>,
-    body: Option<String>,
 }
 
-impl Found {
-    /// None when GitHub does not say which it is, how it stands or where its branch is.
-    fn read(pull: &Value) -> Option<Found> {
-        let text = |v: &Value| v.as_str().map(str::to_owned);
-        Some(Found {
-            pull: Pull {
-                number: pull["number"].as_u64()?,
-                url: text(&pull["html_url"])?,
-            },
-            standing: match pull["state"].as_str()? {
-                "open" => Standing::Open,
-                "closed" if pull.get("merged_at")?.is_null() => Standing::Closed,
-                "closed" => Standing::Merged,
-                _ => return None,
-            },
-            head: text(&pull["head"]["sha"]).filter(|c| is_revision(c))?,
-            base: text(&pull["base"]["ref"])?,
-            author: text(&pull["user"]["login"]),
-            from: text(&pull["head"]["repo"]["full_name"]),
-            body: text(&pull["body"]),
-        })
-    }
-
-    /// Whether it is what this app opens for a plan: the person's, from its branch, and with its
-    /// review in the text. Its branch may be at another commit by now. None when GitHub leaves out
-    /// anything of that: only a whole answer says that it is not ours.
-    pub fn is_of(&self, plan: &Plan) -> Option<bool> {
-        let (author, from, body) = (
-            self.author.as_ref()?,
-            self.from.as_ref()?,
-            self.body.as_ref()?,
-        );
-        let block = Block::mark(body);
-        // One that has ended may be of an earlier publish of the same files, with the same review.
-        let this = self.standing == Standing::Open
-            || self.head == plan.commit
-            || body.contains(&plan.commit);
-        Some(
-            self.base == "main"
-                && *author == plan.account
-                && from == FLOWS
-                && block.is_some()
-                && block == Block::mark(&plan.body)
-                && this,
-        )
-    }
-}
-
-/// The pull requests of a branch, the open ones or `all`, wherever they go: somebody may have
-/// pointed one at another branch. Those into `main` come first.
-pub fn pulls(shell: &Shell, branch: &str, state: &str) -> Result<Vec<Found>, End> {
+/// The open pull requests of a branch, wherever they go: somebody may have pointed one at another
+/// branch. Those into `main` come first.
+pub fn pulls(shell: &Shell, branch: &str) -> Result<Vec<Found>, End> {
     let owner = FLOWS.split('/').next().unwrap_or_default();
-    let at = format!("repos/{FLOWS}/pulls?state={state}&head={owner}:{branch}");
+    let at = format!("repos/{FLOWS}/pulls?state=open&head={owner}:{branch}");
     let answer = if let PublishAuth::AppToken {
         token, api_base, ..
     } = &shell.auth
     {
         token_api(token.as_ref(), api_base, "GET", &at, None, SHORT)?
     } else {
-        // The same names as in the answer itself, and no more of it than is read. A key that is not
-        // there would come out as null, which `merged_at` may be: without it the state is not known.
-        let only = "map({number, html_url, merged_at, body, base: {ref: .base.ref}, \
-                    state: (if has(\"merged_at\") then .state else null end), \
-                    user: {login: .user.login}, \
-                    head: {sha: .head.sha, repo: {full_name: .head.repo.full_name}}})";
+        // The same names as in the answer itself, and no more of it than is read.
+        let only = "map({number, html_url, base: {ref: .base.ref}, head: {sha: .head.sha}})";
         let said = shell.gh(&["api", &at, "--jq", only], SHORT)?;
         serde_json::from_str(&said.out)
             .ok()
             .filter(|_| said.ok())
             .ok_or_else(|| format!("GitHub does not answer: {}", said.why()))?
     };
-    let all = answer.as_array().map(|all| all.iter().map(Found::read));
-    let mut all: Vec<Found> = all
-        .and_then(Iterator::collect::<Option<_>>)
+    let found = |pull: &Value| {
+        Some(Found {
+            pull: serde_json::from_value(pull.clone()).ok()?,
+            head: pull["head"]["sha"].as_str()?.to_owned(),
+            base: pull["base"]["ref"].as_str()?.to_owned(),
+        })
+    };
+    let mut all: Vec<Found> = answer
+        .as_array()
+        .and_then(|all| all.iter().map(found).collect())
         .ok_or("GitHub's answer could not be read")?;
     all.sort_by_key(|p| p.base != "main");
     Ok(all)
@@ -608,269 +550,11 @@ pub fn others(shell: &Shell, files: &BTreeSet<&str>) -> Result<Vec<Other>, End> 
     }
 }
 
-/// How a check ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Passed {
-    Yes,
-    No,
-    NotYet,
-    /// It did not run, or says neither yes nor no.
-    Skipped,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Check {
-    pub name: String,
-    pub passed: Passed,
-    pub url: Option<String>,
-}
-
-/// A pull request as GitHub has it now.
-pub struct Request {
-    pub state: String,
-    /// The commit of the merge.
-    pub merged: Option<String>,
-    pub draft: bool,
-    /// The branch it goes into.
-    pub base: String,
-    pub head: String,
-    /// Who opened it, and from which branch of which repository.
-    pub author: String,
-    pub branch: String,
-    pub from: String,
-    pub body: String,
-    /// What GitHub makes of it all: `CLEAN`, `BLOCKED` and others.
-    pub status: String,
-    pub review: Option<String>,
-    /// A conversation in it is not resolved, of those that were read.
-    pub talks: bool,
-    /// Whether it has more conversations than were read.
-    pub more_talks: bool,
-    pub checks: Vec<Check>,
-    /// Whether it has more checks than these.
-    pub more_checks: bool,
-}
-
-const REQUEST: &str = "state isDraft baseRefName headRefOid mergeStateStatus reviewDecision \
-    author { login } headRefName headRepository { nameWithOwner } isCrossRepository body \
-    mergeCommit { oid } reviewThreads(first: 100) { pageInfo { hasNextPage } nodes { isResolved } } \
-    commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(first: 100) { \
-    pageInfo { hasNextPage } nodes { __typename \
-    ... on CheckRun { name status conclusion detailsUrl } \
-    ... on StatusContext { context state targetUrl } } } } } } }";
-
-/// None when it does not say which it is and how it ended.
-fn check(node: &Value) -> Option<Check> {
-    let text = |key: &str| node[key].as_str().map(str::to_owned);
-    if node["__typename"] == "StatusContext" {
-        return Some(Check {
-            name: text("context")?,
-            passed: match &*text("state")? {
-                "SUCCESS" => Passed::Yes,
-                "PENDING" | "EXPECTED" => Passed::NotYet,
-                _ => Passed::No,
-            },
-            url: text("targetUrl"),
-        });
-    }
-    Some(Check {
-        name: text("name")?,
-        passed: match &*text("status")? {
-            "COMPLETED" => match &*text("conclusion")? {
-                "SUCCESS" => Passed::Yes,
-                "SKIPPED" | "NEUTRAL" => Passed::Skipped,
-                _ => Passed::No,
-            },
-            _ => Passed::NotYet,
-        },
-        url: text("detailsUrl"),
-    })
-}
-
-/// The entries of a list, and whether there are more of them. None when it does not say both.
-fn page(list: &Value) -> Option<(&Vec<Value>, bool)> {
-    let more = list["pageInfo"]["hasNextPage"].as_bool()?;
-    Some((list["nodes"].as_array()?, more))
-}
-
-/// How a pull request stands, from a whole answer: when anything is missing in it, that is not
-/// known now, and is never taken for a difference.
-pub fn request(shell: &Shell, number: u64) -> Result<Request, End> {
-    let (owner, name) = FLOWS.split_once('/').unwrap_or_default();
-    let raw_query = format!(
-        "query {{ repository(owner: \"{owner}\", name: \"{name}\") {{ \
-         pullRequest(number: {number}) {{ {REQUEST} }} }} }}"
-    );
-    let (answer, why): (Value, String) = if let PublishAuth::AppToken {
-        token, api_base, ..
-    } = &shell.auth
-    {
-        let body = serde_json::json!({ "query": raw_query });
-        let v = token_api(
-            token.as_ref(),
-            api_base,
-            "POST",
-            "graphql",
-            Some(&body),
-            SHORT,
-        )?;
-        (v, "unexpected answer".into())
-    } else {
-        let query = format!("query={raw_query}");
-        let said = shell.gh(&["api", "graphql", "-f", &query], SHORT)?;
-        if !said.ok() {
-            return Err(format!("GitHub does not answer: {}", said.why()).into());
-        }
-        (
-            serde_json::from_str(&said.out).unwrap_or_default(),
-            said.why(),
-        )
-    };
-    if answer["errors"].as_array().is_some_and(|e| !e.is_empty()) {
-        return Err("GitHub answers with an error, so how it stands is not known now".into());
-    }
-    let pull = &answer["data"]["repository"]["pullRequest"];
-    if pull.is_null() {
-        return Err(format!("GitHub does not answer: {why}").into());
-    }
-    read(pull).ok_or_else(|| "GitHub does not say clearly how it stands".into())
-}
-
-/// What an answer says of a pull request; none when anything is missing.
-fn read(pull: &Value) -> Option<Request> {
-    let text = |v: &Value| v.as_str().map(str::to_owned);
-    let (state, head) = (text(&pull["state"])?, text(&pull["headRefOid"])?);
-    // A key that is missing is not one that is null.
-    let merged = text(&pull.get("mergeCommit")?["oid"]);
-    let merged = merged.filter(|c| state == "MERGED" && is_revision(c));
-    let review = pull.get("reviewDecision")?;
-    if !matches!(&*state, "OPEN" | "CLOSED" | "MERGED") || (state == "MERGED") != merged.is_some() {
-        return None;
-    }
-    let from = text(&pull["headRepository"]["nameWithOwner"])?;
-    let elsewhere = pull["isCrossRepository"].as_bool()?;
-    let (talks, more_talks) = page(&pull["reviewThreads"])?;
-    let mut open = false;
-    for t in talks {
-        open |= !t["isResolved"].as_bool()?;
-    }
-    let last = &pull["commits"]["nodes"][0]["commit"];
-    // The checks of another commit say nothing of this one, and one without any has no rollup.
-    if last["oid"].as_str()? != head {
-        return None;
-    }
-    let rollup = last.get("statusCheckRollup")?;
-    let (checks, more_checks) = if rollup.is_null() {
-        (vec![], false)
-    } else {
-        let (nodes, more) = page(&rollup["contexts"])?;
-        (nodes.iter().map(check).collect::<Option<_>>()?, more)
-    };
-    Some(Request {
-        merged,
-        state,
-        draft: pull["isDraft"].as_bool()?,
-        base: text(&pull["baseRefName"])?,
-        head,
-        author: text(&pull["author"]["login"])?,
-        branch: text(&pull["headRefName"])?,
-        from: if elsewhere { String::new() } else { from },
-        body: text(&pull["body"])?,
-        status: text(&pull["mergeStateStatus"])?,
-        review: if review.is_null() {
-            None
-        } else {
-            Some(text(review)?)
-        },
-        talks: open,
-        more_talks,
-        checks,
-        more_checks,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::publish::tools::Finder;
-    use serde_json::json;
     use std::sync::Arc;
-
-    #[test]
-    fn app_token_says_not_known_when_github_leaves_something_out_of_a_pull_request() {
-        use std::io::Write;
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        let commit = "a".repeat(40);
-        let block = Block::new(&Default::default(), &Default::default());
-        let body = format!("Of {commit}.\n\n{}", block.text());
-        let whole = json!({
-            "number": 7, "html_url": "https://github.com/Tam-ma/flows/pull/7", "state": "closed",
-            "merged_at": null, "body": body, "user": { "login": "device-user" },
-            "base": { "ref": "main" }, "head": { "sha": commit, "repo": { "full_name": FLOWS } },
-        });
-        let without = |path: &[&str]| {
-            let mut pull = whole.clone();
-            let (last, on) = path.split_last().unwrap();
-            let at = on.iter().fold(&mut pull, |at, key| &mut at[*key]);
-            at.as_object_mut().unwrap().remove(*last);
-            pull
-        };
-        // Whether it is this app's is not known, and the whole answer says that it is.
-        let whose = [
-            without(&["user", "login"]),
-            without(&["head", "repo", "full_name"]),
-            without(&["body"]),
-        ];
-        // Nothing is known of what the branch has.
-        let none = [
-            without(&["number"]),
-            without(&["head", "sha"]),
-            without(&["merged_at"]),
-            without(&["state"]),
-            without(&["base", "ref"]),
-        ];
-        let answers: Vec<Value> = [&whole]
-            .into_iter()
-            .chain(&whose)
-            .chain(&none)
-            .cloned()
-            .collect();
-        let server = std::thread::spawn(move || {
-            for pull in answers {
-                let (mut stream, _) = listener.accept().unwrap();
-                let asks = crate::stand_in::whole(&mut stream);
-                assert!(asks.starts_with("GET /repos/Tam-ma/flows/pulls?state=all"));
-                let body = json!([pull]).to_string();
-                let head = "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length:";
-                write!(stream, "{head} {}\r\n\r\n{body}", body.len()).unwrap();
-            }
-        });
-        let token = || Ok(crate::github::secret::Token::new("sample-device-token".into()).unwrap());
-        let finder = Finder::default();
-        let shell = Shell::open(&finder, &[], "none", SHORT, None, Default::default()).unwrap();
-        let shell = shell.with_auth(PublishAuth::AppToken {
-            login: "device-user".into(),
-            token: Arc::new(token),
-            api_base: format!("http://{addr}"),
-        });
-        let plan = Plan {
-            account: "device-user".into(),
-            commit,
-            body,
-            ..Plan::default()
-        };
-        let look = || pulls(&shell, "flow/lite-sample-1.0.0", "all");
-        assert_eq!(look().unwrap()[0].is_of(&plan), Some(true));
-        for _ in &whose {
-            assert_eq!(look().unwrap()[0].is_of(&plan), None);
-        }
-        for _ in &none {
-            assert!(look().is_err());
-        }
-        server.join().unwrap();
-    }
 
     #[test]
     fn app_token_auth_queries_github_api_without_gh() {
@@ -929,9 +613,7 @@ mod tests {
         .with_auth(auth);
         let acc = sign_in(&shell).unwrap();
         assert_eq!(acc.login, "device-user");
-        assert!(pulls(&shell, "flow/lite-sample-1.0.0", "all")
-            .unwrap()
-            .is_empty());
+        assert!(pulls(&shell, "flow/lite-sample-1.0.0").unwrap().is_empty());
         let opened = open(&shell, "Title", "Body", "flow/lite-sample-1.0.0").unwrap();
         assert_eq!(opened.0.number, 12);
         let other = others(&shell, &BTreeSet::from(["lite/a/1.0.0.json"])).unwrap();
@@ -983,29 +665,5 @@ mod tests {
             "{msg}"
         );
         let _ = fs::remove_dir_all(&dir);
-    }
-
-    /// For a look at the real thing, by hand: it only reads, and says only how much there is.
-    #[test]
-    #[ignore = "asks GitHub as the person signed in"]
-    fn asks_how_a_real_pull_request_stands() {
-        let number = std::env::var("PULL").unwrap().parse().unwrap();
-        let finder = Finder::system();
-        let stop = Default::default();
-        let shell = Shell::open(&finder, &[Need::Gh], "none", SHORT, None, stop).unwrap();
-        let account = account(&shell).unwrap();
-        assert!(account.email().ends_with("@users.noreply.github.com"));
-        let seen = request(&shell, number).unwrap();
-        let passed = seen.checks.iter().filter(|c| c.passed == Passed::Yes);
-        println!(
-            "{} {} talks {} merged {} checks {} passed {} all {}",
-            seen.state,
-            seen.status,
-            seen.talks,
-            seen.merged.is_some(),
-            seen.checks.len(),
-            passed.count(),
-            !seen.more_checks
-        );
     }
 }

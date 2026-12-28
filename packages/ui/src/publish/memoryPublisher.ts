@@ -1,19 +1,16 @@
 import type {
   DeployAnswer,
-  MergeOrder,
-  MergeStage,
   OtherPull,
   PublishFailure,
   PublishHost,
   PublishInfo,
-  PublishMerge,
+  PublishNote,
   PublishPage,
   PublishPlan,
   PublishRequest,
   PublishReview,
   PublishState,
   PublishStep,
-  PullContents,
   ReviewAgent,
   ReviewAnswers,
 } from "./host.ts";
@@ -24,10 +21,6 @@ const working = (step: PublishStep, said: string | null = null): PublishState =>
   step,
   said,
 });
-
-/** Before the first look at GitHub, and after it. */
-export const UNSEEN: MergeStage = { stage: "waiting", why: null, blocked: false, checks: [] };
-export const SEEN: MergeStage = { ...UNSEEN, why: "GitHub names no checks for it yet" };
 
 /** A review that found nothing. */
 export const cleanReview = (agent: "claude" | "codex" = "claude"): PublishReview => ({
@@ -40,6 +33,20 @@ export const cleanReview = (agent: "claude" | "codex" = "claude"): PublishReview
   files: [],
   findings: [],
   fixed: [],
+});
+
+/** The note of a publish. */
+export const noteOf = ({
+  branch,
+  commit,
+}: Pick<PublishPlan, "branch" | "commit">): PublishNote => ({
+  place: "unfinished",
+  name: commit,
+  branch,
+  pull: null,
+  contents: null,
+  broken: null,
+  mark: "a-made-up-mark",
 });
 
 /** A failure with nothing in it but what a test adds. */
@@ -70,17 +77,13 @@ export class MemoryPublisher implements PublishHost {
   after: PublishState[] | null = null;
   /** Asks again after the first yes, as when `main` has moved. */
   moves = false;
-  /** Asks again after the first yes, as when this account is signed in by then. */
-  switches: string | null = null;
   /** Who is signed in to GitHub: made up. Empty when that is not known. */
   account = "sample-publisher";
-  /** Leaves its branch behind, and nobody knows whether with a pull request. */
+  /** Who published last, when that was somebody else. */
+  was: string | null = null;
+  /** Breaks off after its branch was sent, so its note stays. */
   leaves = false;
-  /** That one's pull request was never asked for. */
-  unasked = false;
-  left: PublishPlan[] = [];
-  /** What finishing it comes to; else its branch is taken back, if no pull request was asked for. */
-  finishes: PublishState[] | null = null;
+  left: PublishNote[] = [];
   /** Why nothing is forgotten. */
   keeps: string | null = null;
   /** What the browser says when it shows no page. */
@@ -94,11 +97,6 @@ export class MemoryPublisher implements PublishHost {
   ];
   /** What the last yes said of the review. */
   answers: ReviewAnswers | null = null;
-  /** What each merge goes through, a step with each look; the last one stays. */
-  stages: MergeStage[] = [UNSEEN, SEEN];
-  /** How many times the merges were looked at. */
-  looks = 0;
-  private merge: PublishMerge | null = null;
   answer: unknown = { pullRequests: { nodes: [] } };
   deployAnswer: DeployAnswer = { run: null, report: null };
   /** Every call, in order. */
@@ -130,7 +128,7 @@ export class MemoryPublisher implements PublishHost {
     return {
       ask: 0,
       account: this.account,
-      was: null,
+      was: this.was,
       repository: "Tam-ma/flows",
       author: "Some One <some.one@example.invalid>",
       commit: (moved ? "b" : "a").repeat(40),
@@ -140,7 +138,6 @@ export class MemoryPublisher implements PublishHost {
         ? `${first?.note}\n\n## Files\n\n${request.flows.map((f) => `- \`${f.file}\`\n`).join("")}${rest.map((f) => `\n### \`${f.file}\`\n\n${f.note}\n`).join("")}`
         : `${first?.note}\n\nFile: \`${first?.file}\`\n`,
       files: request.flows.map((f) => f.file),
-      folders: request.flows.map(() => folder),
       checks: ["released", "main"].map((product) => ({
         source: folder,
         repository: "Tam-ma/sample",
@@ -155,8 +152,6 @@ export class MemoryPublisher implements PublishHost {
       ),
       others: this.others,
       moved,
-      pushed: false,
-      broken: null,
     };
   }
 
@@ -167,6 +162,10 @@ export class MemoryPublisher implements PublishHost {
   async start(_checkout: string, request: PublishRequest): Promise<number> {
     this.calls.push("start");
     this.request = request;
+    const { branch } = this.plan(request, false);
+    if (this.left.some((n) => n.branch === branch)) {
+      throw new Error("a publish of this version was started here before");
+    }
     if (request.agent) this.choose(request.agent);
     const ends = this.before.some((s) => s.state !== "working");
     this.shown = null;
@@ -174,29 +173,14 @@ export class MemoryPublisher implements PublishHost {
     return ++this.job;
   }
 
-  async unfinished(): Promise<PublishPlan[]> {
+  async unfinished(): Promise<PublishNote[]> {
     return this.left;
   }
 
-  async finish(commit: string): Promise<number> {
-    this.calls.push("finish");
-    const plan = this.left.find((p) => p.commit === commit);
-    this.leaves = false;
-    this.next = [working("open"), ...(this.finishes ?? [])];
-    if (!this.finishes && plan && plan.attempted !== false) {
-      const message = "GitHub names no pull request of this publish now";
-      this.next.push({ ...FAILED, step: "open", message, fate: "unknown" });
-    } else if (!this.finishes) {
-      this.left = this.left.filter((p) => p !== plan);
-      this.next.push({ state: "settled", how: plan ? "taken-back" : "already" });
-    }
-    return ++this.job;
-  }
-
-  async forget(commit: string, mark: string): Promise<void> {
-    this.calls.push(`forget ${commit} ${mark}`);
+  async forget(place: PublishNote["place"], name: string, mark: string): Promise<void> {
+    this.calls.push(`forget ${place} ${name} ${mark}`);
     if (this.keeps) throw new Error(this.keeps);
-    this.left = this.left.filter((p) => p.commit !== commit);
+    this.left = this.left.filter((n) => n.place !== place || n.name !== name);
   }
 
   async read(): Promise<PublishState> {
@@ -216,32 +200,11 @@ export class MemoryPublisher implements PublishHost {
     this.next = [working("review"), this.question({ ...this.shown, review })];
   }
 
-  async merges(): Promise<PublishMerge[]> {
-    this.looks++;
-    const [now, ...next] = this.stages;
-    if (!this.merge || !now) return [];
-    if (next.length) this.stages = next;
-    const { pull, url, account, branch, commit, opened, head, files, updates } = this.merge;
-    this.merge = { pull, url, account, branch, commit, opened, head, files, updates, ...now };
-    return [this.merge];
-  }
-
-  async tellMerge(pull: number, how: MergeOrder): Promise<void> {
-    this.calls.push(`${how} ${pull}`);
-    if (this.merge?.pull !== pull) throw new Error("that is not known");
-    if (how === "forget") {
-      if (this.keeps) throw new Error(this.keeps);
-      this.merge = null;
-    } else if (how === "resume") {
-      this.stages = [UNSEEN, SEEN];
-    } else this.stages = [{ stage: "stopped", why: "You stopped watching it.", again: true }];
-  }
-
   async confirm(_job: number, ask: number, answers: ReviewAnswers): Promise<void> {
     this.calls.push(`confirm ${ask}`);
     if (!this.shown || this.shown.ask !== ask) throw new Error("that is not what was asked");
     const reasons = new Map(answers.kept.map((k) => [k.finding, k.reason]));
-    if (!this.shown.pushed && !answersOf(this.shown.review, reasons)) {
+    if (!answersOf(this.shown.review, reasons)) {
       throw new Error("say in a short line why it is published as it is");
     }
     this.answers = answers;
@@ -250,41 +213,21 @@ export class MemoryPublisher implements PublishHost {
       this.next = [working("fetch"), this.question(this.plan(this.request, true))];
       return;
     }
-    if (this.switches) {
-      const { account: was } = this.shown;
-      this.next = [this.question({ ...this.shown, account: this.switches, was })];
-      this.switches = null;
-      return;
-    }
+    const note = noteOf(this.shown);
     if (this.leaves) {
-      this.left = [{ ...this.shown, attempted: !this.unasked, mark: "a-made-up-mark" }];
-      const message = `the branch ${this.shown.branch} is still there`;
-      const fate = this.unasked ? "not-opened" : "unknown";
-      this.next = [{ ...FAILED, step: "open", message, fate }];
+      this.left = [note];
+      const message = "GitHub did not open the pull request, or did not say so";
+      this.next = [{ ...FAILED, step: "open", message, fate: "unknown" }];
       return;
     }
-    if (this.after?.some((s) => s.state === "failed" || s.state === "exists")) {
-      this.next = [...this.after];
-      return;
-    }
-    this.left = [];
     const pull = { number: 7, url: "https://example.invalid/pull/7" };
-    const { account, branch, commit, review } = this.shown;
-    const end = this.after?.find((s) => s.state === "opened");
-    const at = (is: PullContents = "reviewed") =>
-      is === "reviewed" ? commit : is === "other" ? "d".repeat(40) : null;
-    this.merge = {
-      ...{ pull: pull.number, url: pull.url, account, branch, commit, files: review.files },
-      ...{ opened: at(end?.opened), head: at(end?.now), updates: 0, ...UNSEEN },
-    };
-    if (end?.unnoted) this.merge = null;
-    this.next = [
-      ...(this.after ?? [
-        working("push"),
-        working("open"),
-        { state: "opened", pull, standing: "open", opened: "reviewed", now: "reviewed" },
-      ]),
-    ];
+    this.next = this.after
+      ? [...this.after]
+      : [working("push"), working("open"), { state: "opened", pull, contents: "reviewed" }];
+    const end = this.next.at(-1);
+    if (end?.state === "opened" && end.contents !== "reviewed") {
+      this.left = [{ ...note, pull: end.pull.number, contents: end.contents }];
+    }
     if (!this.after) {
       this.answer = {
         pullRequests: {
@@ -293,7 +236,6 @@ export class MemoryPublisher implements PublishHost {
               ...pull,
               title: "",
               state: "OPEN",
-              mergeStateStatus: "BLOCKED",
               files: { nodes: this.shown.files.map((path) => ({ path })) },
             },
           ],
@@ -318,8 +260,8 @@ export class MemoryPublisher implements PublishHost {
     return { run, report: `${run?.id}/${run?.run_attempt}` === have ? null : report };
   }
 
-  async open(what: PublishPage, number: number): Promise<void> {
-    this.calls.push(`open ${what} ${number}`);
+  async open(...[what, which]: PublishPage): Promise<void> {
+    this.calls.push(`open ${what} ${which}`);
     if (this.noBrowser) throw new Error(this.noBrowser);
   }
 }

@@ -9,7 +9,7 @@ test.beforeEach(async ({ page }) => {
   await openDraftPack(page);
 });
 
-test("a pack is published: checked, shown, confirmed, and then followed", async ({ page }) => {
+test("a pack is published: checked, shown, confirmed, and opened", async ({ page }) => {
   await page.getByTestId("publish-open").click();
   await expect(page.getByTestId("publish-note-sample-pack")).toHaveValue("Fold slowly");
   await page.getByTestId("publish-summary").fill("slower folds");
@@ -19,9 +19,8 @@ test("a pack is published: checked, shown, confirmed, and then followed", async 
   await expect(page.getByTestId("plan")).toBeHidden();
   await expect(page.getByTestId("sends")).toContainText("doesn't merge it");
   await page.getByTestId("publish-yes").click();
-  await expect(page.getByTestId("merging")).toContainText("people do that on GitHub");
-  await dialog(page).getByText("Details").click();
-  await expect(page.getByTestId("merge-details")).toContainText("#7");
+  await expect(page.getByTestId("opened")).toContainText("people merge it on GitHub");
+  await expect(dialog(page).getByRole("button", { name: "See pull request #7" })).toBeVisible();
   await dialog(page).getByRole("button", { name: "Close" }).click();
   await expect(dialog(page)).toHaveCount(0);
   await expect(page.getByTestId("publish-open")).toBeFocused();

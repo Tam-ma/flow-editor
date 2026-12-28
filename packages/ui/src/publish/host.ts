@@ -115,7 +115,7 @@ export interface PublishPlan {
   /** Which question it is: a yes is to this one. */
   ask: number;
   account: string;
-  /** Who was signed in when this was asked before, when that was somebody else. */
+  /** Who was signed in when something was published last, when that was somebody else. */
   was: string | null;
   repository: string;
   author: string;
@@ -124,8 +124,6 @@ export interface PublishPlan {
   title: string;
   body: string;
   files: string[];
-  /** The folder of `flows.json` of each. */
-  folders: string[];
   checks: ProductCheck[];
   review: PublishReview;
   /** The version of each flow that `main` has before this one. */
@@ -133,14 +131,6 @@ export interface PublishPlan {
   others: OtherPull[];
   /** `main` moved since the last yes, so everything was checked again. */
   moved: boolean;
-  /** The branch is there already, and only the pull request is to be opened. */
-  pushed: boolean;
-  /** Whether GitHub was told to open its pull request. It may have been, when this is not said. */
-  attempted?: boolean | null;
-  /** Why nothing more is known of what was left than its commit: its note cannot be used. */
-  broken: string | null;
-  /** Which note this was read from, to forget that one only; none when it cannot be read now. */
-  mark?: string | null;
 }
 
 export interface PublishReport {
@@ -156,7 +146,7 @@ export interface PullRef {
 
 /**
  * What is known of the pull request when a publish did not end well: there is none, there may be
- * one, or nothing was tried because another editor is publishing.
+ * one since something was sent, or nothing was tried because another editor is publishing.
  */
 export type PublishFate = "not-opened" | "unknown" | "busy";
 
@@ -167,26 +157,21 @@ export interface PublishFailure {
   message: string;
   /** Not opened, when it is left out. */
   fate?: PublishFate;
-  /** The pull request that the branch has, when one is known. */
-  pull?: PullRef | null;
   missing: { name: string; why: string }[];
   report: PublishReport | null;
   /** The last lines of the check. */
   log: string[];
 }
 
-/** What a pull request has, next to what was reviewed. */
+/** What a pull request was opened with, next to what was reviewed. */
 export type PullContents = "reviewed" | "other" | "unknown";
 
 export interface PublishOpened {
   state: "opened";
   pull: PullRef;
-  /** How GitHub has it. */
-  standing: "open" | "merged" | "closed";
-  /** What it was opened with, by what GitHub answered to that. */
-  opened: PullContents;
-  now: PullContents;
-  /** Why it could not be noted on this computer, and so is not followed. */
+  /** By what GitHub answered when it was opened. */
+  contents: PullContents;
+  /** Why the note on this computer is not as it should be. */
   unnoted?: string | null;
 }
 
@@ -194,52 +179,28 @@ export type PublishState =
   | { state: "working"; step: PublishStep; said: string | null }
   | { state: "confirm"; plan: PublishPlan }
   | PublishOpened
-  /** Nothing was sent: an open pull request has the same files already. */
-  | { state: "exists"; pull: PullRef }
-  /** What was left is cleared up: its branch is not on GitHub any more, or it was done before. */
-  | { state: "settled"; how: "taken-back" | "already" }
+  /**
+   * Nothing was sent: the branch of this version is on GitHub already. With its open pull request,
+   * when that has the same files.
+   */
+  | { state: "exists"; branch: string; pull: PullRef | null }
   | PublishFailure
   | { state: "cancelled" };
 
-/** A check of a pull request on GitHub. */
-export interface PullCheck {
+/** A note on this computer of a publish that was started and did not end well. */
+export interface PublishNote {
+  /** Whose it is: this version's, or an earlier version's, which has two kinds. */
+  place: "unfinished" | "publishes" | "merges";
   name: string;
-  /** Skipped when it did not run, or says neither yes nor no. */
-  passed: "yes" | "no" | "not-yet" | "skipped";
-  url: string | null;
+  branch: string | null;
+  /** Its pull request, when GitHub named it. */
+  pull: number | null;
+  /** What that was opened with, when it is not known to be what was reviewed. */
+  contents: PullContents | null;
+  broken: "damaged" | "unread" | null;
+  /** Which text this was read from, to forget that one only; none when it cannot be read now. */
+  mark: string | null;
 }
-
-export type MergeStage =
-  | {
-      stage: "waiting";
-      /** What for; null before the first look. */
-      why: string | null;
-      /** It waits for people on GitHub: for a repair, its reviews, or somebody who merges it. */
-      blocked: boolean;
-      /** GitHub could not be asked, or did not say it clearly: `why` is what went wrong. */
-      unknown?: boolean;
-      checks: PullCheck[];
-    }
-  /** With the commit on `main`. */
-  | { stage: "merged"; merged: string }
-  /** With `again` it can go on as it is, else it is to be published again. */
-  | { stage: "stopped"; why: string; again: boolean };
-
-/** A pull request that the person said yes to. People merge it on GitHub: the app never does. */
-export type PublishMerge = MergeStage & {
-  pull: number;
-  url: string;
-  account: string;
-  branch: string;
-  /** The one that was reviewed. */
-  commit: string;
-  /** The one that it was opened with, and the one that it has now; none when that is not known. */
-  opened?: string | null;
-  head?: string | null;
-  files: FileHash[];
-  /** How many times an earlier version of the app took `main` in. */
-  updates: number;
-};
 
 export interface PublishInfo {
   repository: string;
@@ -260,10 +221,12 @@ export interface DeployAnswer {
   report: string | null;
 }
 
-export type MergeOrder = "stop" | "resume" | "forget";
-
-/** A page of the flows repository on GitHub. */
-export type PublishPage = "pull" | "run" | "branches";
+/**
+ * A page of the flows repository on GitHub: a pull request or a run by its number, or all pull
+ * requests, open and ended, that a branch has had; those of every branch when none is given.
+ */
+export type PublishPage =
+  [what: "pull" | "run", number: number] | [what: "branch", name: string | null];
 
 export interface PublishHost {
   /** How long to wait between two readings, when that is not the usual time. */
@@ -281,31 +244,19 @@ export interface PublishHost {
   agents(): Promise<ReviewAgent[]>;
   /** Another review, by this agent from now on, before the question is asked again. */
   review(job: number, ask: number, agent: string): Promise<void>;
-  /** What was published and not forgotten, and how far each has come. */
-  merges(): Promise<PublishMerge[]>;
-  /**
-   * Watches a pull request no more, goes on with one that was stopped, or forgets one that is
-   * merged or stopped, or whose record is damaged. GitHub is not told.
-   */
-  tellMerge(pull: number, how: MergeOrder): Promise<void>;
   /** Stops it and removes what it made; refused once the branch is being sent. */
   cancel(job: number): Promise<void>;
-  /** What earlier publishes left in the repository: a branch, and no pull request that is known. */
-  unfinished(): Promise<PublishPlan[]>;
+  /** The notes of earlier publishes. */
+  unfinished(): Promise<PublishNote[]>;
   /**
-   * Clears up what was left, by what GitHub has: its pull request is followed when there is one.
-   * Its branch is taken back only when no pull request was asked for. Nothing is opened.
+   * Removes a note from this computer, when it is still the one with this `mark`. GitHub is
+   * neither asked nor told.
    */
-  finish(commit: string): Promise<number>;
-  /**
-   * Removes the note of something that was left from this computer, when it is still the one with
-   * this `mark`. GitHub is neither asked nor told.
-   */
-  forget(commit: string, mark: string): Promise<void>;
+  forget(place: PublishNote["place"], name: string, mark: string): Promise<void>;
   /** The pull requests the version may be in and the latest deploys, as GitHub answers. */
   progress(folder: string, id: string, version: string, file: string): Promise<unknown>;
   /** The latest deploy run of a commit of `main`. The page has the report of `have`, `id/attempt`. */
   deploy(commit: string, have: string | null): Promise<DeployAnswer>;
-  /** Shows a page in the browser. The number is that of the pull request or the run. */
-  open(what: PublishPage, number: number): Promise<void>;
+  /** Shows a page in the browser. */
+  open(...page: PublishPage): Promise<void>;
 }

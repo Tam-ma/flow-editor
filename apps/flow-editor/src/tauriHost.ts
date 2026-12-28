@@ -25,15 +25,13 @@ import {
   type HostErrorKind,
   type ImportedFile,
   type Listing,
-  type MergeOrder,
   type Mode,
   type OpenedFile,
   type Panels,
   type PublishHost,
   type PublishInfo,
-  type PublishMerge,
+  type PublishNote,
   type PublishPage,
-  type PublishPlan,
   type PublishRequest,
   type PublishState,
   type Release,
@@ -114,17 +112,15 @@ const publisher: PublishHost = {
   agents: () => call<ReviewAgent[]>("publish_agents"),
   review: (job: number, ask: number, agent: string) =>
     call<void>("publish_review", { job, ask, agent }),
-  merges: () => call<PublishMerge[]>("publish_merges"),
-  tellMerge: (pull: number, how: MergeOrder) => call<void>("publish_tell_merge", { pull, how }),
   cancel: (job: number) => call<void>("publish_cancel", { job }),
-  unfinished: () => call<PublishPlan[]>("publish_unfinished"),
-  finish: (commit: string) => call<number>("publish_finish", { commit }),
-  forget: (commit: string, mark: string) => call<void>("publish_forget", { commit, mark }),
+  unfinished: () => call<PublishNote[]>("publish_unfinished"),
+  forget: (place: PublishNote["place"], name: string, mark: string) =>
+    call<void>("publish_forget", { place, name, mark }),
   progress: (folder: string, id: string, version: string, file: string) =>
     call<unknown>("publish_progress", { folder, id, version, file }),
   deploy: (commit: string, have: string | null) =>
     call<DeployAnswer>("publish_deploy", { commit, have }),
-  open: (what: PublishPage, number: number) => call<void>("publish_open", { what, number }),
+  open: (...[what, which]: PublishPage) => call<void>("publish_open", { page: { [what]: which } }),
 };
 
 /** Raw status returned by Rust `github_status` (never includes tokens). */

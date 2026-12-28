@@ -6,16 +6,23 @@ import type { PublishHost, PublishPage, PublishStep } from "./host.ts";
 const STAGES = ["Checking", "Reviewing", "Publishing", "Live"] as const;
 export type Stage = (typeof STAGES)[number];
 
-/** Which of the four a step of the host belongs to. */
+/** Which of them a step of the host belongs to. */
 export const stageOf = (step: PublishStep): Stage =>
   step === "review" ? "Reviewing" : step === "push" || step === "open" ? "Publishing" : "Checking";
 
-/** How far it is: what is done, and what goes on, waits for the person or went wrong. */
-export function Stages(props: { at: Stage; is: "now" | "asks" | "wrong" | "done" }) {
+/**
+ * How far it is: what is done, and what goes on, waits for the person or went wrong. Whether it is
+ * live is only for what is published (`live`): a publish ends with its pull request.
+ */
+export function Stages(props: {
+  at: Stage;
+  is: "now" | "asks" | "wrong" | "done";
+  live?: boolean;
+}) {
   const at = STAGES.indexOf(props.at);
   return (
     <ol className="publish-stages" aria-label="How far it is" data-testid="stages">
-      {STAGES.map((name, i) => {
+      {(props.live ? STAGES : STAGES.slice(0, -1)).map((name, i) => {
         const is = i < at ? "done" : i === at ? props.is : "later";
         return (
           <li key={name} data-is={is} aria-current={i === at ? "step" : undefined}>
@@ -52,11 +59,11 @@ export const sentence = (text: string) => {
 /** Shows a page of GitHub in the browser, and what to say when that did not work. */
 export function useBrowser(
   publisher: PublishHost,
-): [open: (what: PublishPage, number: number) => void, failed: ReactNode] {
+): [open: (...page: PublishPage) => void, failed: ReactNode] {
   const [error, setError] = useState<string | null>(null);
-  const open = (what: PublishPage, number: number) => {
+  const open = (...page: PublishPage) => {
     setError(null);
-    publisher.open(what, number).catch((e) => setError(failure(e)));
+    publisher.open(...page).catch((e) => setError(failure(e)));
   };
   return [
     open,

@@ -1,23 +1,19 @@
-//! What a publish may leave in the flows repository: a branch, and nobody knows whether with a pull
-//! request. It is noted on this computer from just before the push until the pull request is noted in
-//! its turn, or the branch is gone, so that the next look finds it, also after a crash.
+//! The note of a publish that was started, on this computer: from just before its branch is sent
+//! until GitHub says that the pull request was opened with what was reviewed. Any other end leaves
+//! it there, for the person to look on GitHub and to forget it. Nothing is done by a note.
 //!
-//! A note is written whole or not at all, and read back with every part of it checked: one that is
-//! damaged, or from another version of the app, is named to the person and not acted on.
+//! What earlier versions of the app noted is only listed: they may go on with it themselves.
 
 use super::agent::is_known;
-use super::block::Block;
 use super::check::sha256;
-use super::review::FileHash;
-use super::shell::End;
-use super::{branch_of, strict, Failure, Fate, Plan, HOLDS};
-use crate::flows::semver;
+use super::shell::{End, SHORT};
+use super::{branch_of, invalid, strict, Contents, Failure, Fate, HOLDS};
+use crate::flows::{semver, ErrorKind, HostError};
 use crate::layout::is_flow_id;
 use crate::published::is_revision;
 use serde::de::DeserializeOwned;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -91,9 +87,10 @@ pub fn try_lock(dir: &Path, name: &str) -> io::Result<Option<Lock>> {
     }
 }
 
-/// Held by whoever reads a note of a folder to write it anew: for a moment.
+/// Held by whoever reads a note of a folder to write it anew: for a moment, or for as long as an
+/// editor waits for GitHub to open a pull request.
 pub fn lock(dir: &Path) -> io::Result<Lock> {
-    let until = Instant::now() + Duration::from_secs(5);
+    let until = Instant::now() + SHORT + Duration::from_secs(15);
     loop {
         if let Some(lock) = try_lock(dir, "notes.lock")? {
             return Ok(lock);
@@ -155,44 +152,81 @@ pub(super) fn parts(path: &str) -> Option<(&str, &str, &str)> {
     (fine && is_flow_id(id) && semver(version).is_some()).then_some((dir, id, version))
 }
 
-/// Whether these say, together, what was published: each file with its folder of `flows.json` and
-/// the version before it, on the branch that has the name of the first.
-pub fn fits(
-    branch: &str,
-    folders: &[String],
-    files: &[FileHash],
-    before: &[Option<FileHash>],
-) -> bool {
-    let known = |f: &String| HOLDS.iter().any(|(name, _)| name == f);
-    let paths: BTreeSet<&str> = files.iter().map(|f| &*f.path).collect();
-    if files.is_empty() || paths.len() != files.len() || !folders.iter().all(known) {
-        return false;
-    }
-    if (folders.len(), before.len()) != (files.len(), files.len()) {
-        return false;
-    }
-    let first = parts(&files[0].path);
-    if !first.is_some_and(|(_, id, version)| branch == branch_of(&folders[0], id, version)) {
-        return false;
-    }
-    files.iter().zip(before).all(|(file, before)| {
-        let Some((dir, _, version)) = parts(&file.path) else {
-            return false;
-        };
-        let earlier = before.as_ref().is_none_or(|b| {
-            is_hash(&b.sha256)
-                && parts(&b.path).is_some_and(|(d, _, v)| d == dir && semver(v) < semver(version))
-        });
-        is_hash(&file.sha256) && earlier
+/// Whether a branch is one that the app names, for a version of a flow.
+pub fn is_branch(branch: &str) -> bool {
+    HOLDS.iter().any(|(folder, _)| {
+        let rest = branch.strip_prefix(&format!("flow/{folder}-"));
+        rest.and_then(|r| r.rsplit_once('-'))
+            .is_some_and(|(id, version)| {
+                is_flow_id(id)
+                    && semver(version).is_some()
+                    && branch == branch_of(folder, id, version)
+            })
     })
 }
 
-/// Why nothing is done with a note.
-pub const BROKEN: &str =
-    "what was noted of it on this computer is damaged, or from another version of the app";
+/// The folder that a note is in: ours, or one of an earlier version of the app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Place {
+    Unfinished,
+    /// What an earlier version sent.
+    Publishes,
+    /// The pull requests that it opened.
+    Merges,
+}
+
+/// Why a note says nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Broken {
+    Damaged,
+    /// It cannot be read now. That is not damage: the next look may read it.
+    Unread,
+}
+
+/// What a note holds: nothing of a flow's text, and nothing that could be sent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Note {
+    pub branch: String,
+    /// The commit that was reviewed.
+    pub commit: String,
+    /// The pull request, once GitHub said that it opened one, and not with what was reviewed.
+    pub opened: Option<Opened>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Opened {
+    pub pull: u64,
+    pub contents: Contents,
+}
+
+impl Note {
+    fn fits(&self, commit: &str) -> bool {
+        let opened = self.opened.as_ref();
+        self.commit == commit
+            && is_branch(&self.branch)
+            && opened.is_none_or(|o| o.pull > 0 && o.contents != Contents::Reviewed)
+    }
+}
+
+/// A note as the window shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Left {
+    pub place: Place,
+    /// The name of its file, without the end.
+    pub name: String,
+    pub branch: Option<String>,
+    pub pull: Option<u64>,
+    /// What the pull request was opened with, when that is known not to be what was reviewed.
+    pub contents: Option<Contents>,
+    pub broken: Option<Broken>,
+    /// The note as it was read, by its hash: only that one is forgotten.
+    pub mark: Option<String>,
+}
 
 /// A note as it is, letter by letter; none when there is none.
-pub fn text(file: &Path) -> io::Result<Option<Vec<u8>>> {
+fn text(file: &Path) -> io::Result<Option<Vec<u8>>> {
     match fs::read(file) {
         Ok(text) => Ok(Some(text)),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -200,56 +234,15 @@ pub fn text(file: &Path) -> io::Result<Option<Vec<u8>>> {
     }
 }
 
-/// The plan in a note, when the note says all of it.
-fn whole(text: &[u8], commit: &str) -> Option<Plan> {
-    read::<Plan>(text).filter(|p| is_whole(p, commit))
-}
-
-/// Whether a note says all that a publish is, as it was said yes to.
-fn is_whole(plan: &Plan, commit: &str) -> bool {
-    let at = plan.opened_at.as_deref();
-    let review = &plan.review;
-    let paths = review.files.iter().map(|f| &f.path);
-    let Some(block) = Block::read(&plan.body) else {
-        return false;
-    };
-    let says = |s: &Option<String>| s.as_deref().is_some_and(|s| !s.trim().is_empty());
-    let reviewed = review.agent.as_deref().is_some_and(is_known)
-        && says(&review.name)
-        && says(&review.model)
-        && review.history.is_none();
-    plan.broken.is_none()
-        && plan.mark.is_none()
-        && at.is_none_or(is_revision)
-        && plan.commit == commit
-        && is_revision(commit)
-        && !plan.account.is_empty()
-        && !plan.title.is_empty()
-        && plan.files.iter().eq(paths)
-        && fits(&plan.branch, &plan.folders, &review.files, &plan.before)
-        && reviewed
-        && block.ends(review)
-}
-
-/// Why a note says nothing for now. That is not damage: the next look may read it.
-pub const UNREAD: &str = "what was noted of it on this computer cannot be read now";
-
-/// The commit of a note, by the name of its file.
-fn commit_of(path: &Path) -> Option<&str> {
-    let commit = path.file_name()?.to_str()?.strip_suffix(".json")?;
-    is_revision(commit).then_some(commit)
-}
-
-/// The commits that a folder has notes of.
-fn commits(dir: &Path) -> Vec<String> {
-    let files = fs::read_dir(dir).into_iter().flatten().flatten();
-    files
-        .filter_map(|e| commit_of(&e.path()).map(str::to_owned))
-        .collect()
+/// The branch in a note of an earlier version, which has a form of its own.
+fn old_branch(text: &[u8]) -> Option<String> {
+    let all = strict::json(std::str::from_utf8(text).ok()?)?;
+    let branch = all["kept"]["branch"].as_str()?;
+    is_branch(branch).then(|| branch.to_owned())
 }
 
 /// Removes a file. One that is gone already is as good.
-pub fn remove(file: &Path) -> io::Result<()> {
+fn remove(file: &Path) -> io::Result<()> {
     match fs::remove_file(file) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
@@ -261,80 +254,141 @@ pub fn remove(file: &Path) -> io::Result<()> {
 pub struct Notes(pub Option<PathBuf>);
 
 impl Notes {
-    /// Where the notes are.
-    fn dir(&self) -> Option<PathBuf> {
-        Some(self.0.as_ref()?.join("unfinished"))
-    }
-
-    /// Where earlier versions of the app keep theirs. Those can finish what they find there, and
-    /// then merge it by themselves, so no note is ever put in it.
-    fn old(&self) -> Option<PathBuf> {
-        Some(self.0.as_ref()?.join("publishes"))
+    fn dir(&self, place: Place) -> Option<PathBuf> {
+        let name = match place {
+            Place::Unfinished => "unfinished",
+            Place::Publishes => "publishes",
+            Place::Merges => "merges",
+        };
+        Some(self.0.as_ref()?.join(name))
     }
 
     pub fn tidy(&self) {
-        for dir in [self.dir(), self.old()].iter().flatten() {
-            tidy(dir);
+        for dir in [Place::Unfinished, Place::Publishes].map(|p| self.dir(p)) {
+            dir.iter().for_each(|dir| tidy(dir));
         }
     }
 
-    fn file(&self, commit: &str) -> Option<PathBuf> {
-        // It may come from the window, so it is looked at before it is part of a path.
-        is_revision(commit).then(|| Some(self.dir()?.join(format!("{commit}.json"))))?
+    /// The file of a note, when it can be the name of one: it may come from the window.
+    fn file(&self, place: Place, name: &str) -> Option<PathBuf> {
+        let fits = match place {
+            Place::Merges => name.parse::<u64>().is_ok_and(|n| n.to_string() == name),
+            _ => is_revision(name),
+        };
+        fits.then(|| Some(self.dir(place)?.join(format!("{name}.json"))))?
     }
 
-    /// Whether an earlier version of the app left any.
-    pub fn has_old(&self) -> bool {
-        self.old().is_some_and(|old| !commits(&old).is_empty())
+    /// Notes what is about to be sent, or what GitHub said of it.
+    pub fn keep(&self, note: &Note) -> io::Result<()> {
+        let Some(file) = self.file(Place::Unfinished, &note.commit) else {
+            return Ok(());
+        };
+        write(&file, &noted(note)?)
     }
 
-    /// Moves the notes of an earlier version of the app here, letter by letter, damaged ones too. The
-    /// caller holds what such a version holds while it is open. Each is written here before it is
-    /// removed there, so when this breaks off, the next one ends it.
-    pub fn take_over(&self) -> io::Result<()> {
-        let (Some(dir), Some(old)) = (self.dir(), self.old()) else {
-            return Ok(());
-        };
-        let Some(_one) = try_lock(&dir, "sending.lock")? else {
-            return Ok(());
-        };
-        for commit in commits(&old) {
-            let name = format!("{commit}.json");
-            let (from, to) = (old.join(&name), dir.join(&name));
-            let (Ok(Some(was)), Ok(now)) = (text(&from), text(&to)) else {
-                continue;
-            };
-            // One that is here already is the newer one.
-            let whole = |text: &[u8]| whole(text, &commit).is_some();
-            if !now.is_some_and(|now| whole(&now) || !whole(&was)) {
-                write(&to, &was)?;
-            }
-            remove(&from)?;
-        }
-        Ok(())
+    /// Removes the note of a publish that ended well.
+    pub fn drop(&self, commit: &str) -> io::Result<()> {
+        let file = self.file(Place::Unfinished, commit);
+        file.map_or(Ok(()), |file| remove(&file))
     }
 
-    /// Notes what is about to be sent. It may hold text of the flows, so only this user can read it.
-    pub fn keep(&self, plan: &Plan) -> io::Result<()> {
-        let Some(file) = self.file(&plan.commit) else {
-            return Ok(());
-        };
-        let text = noted(&Plan {
+    /// Whether there is a note of a publish of this version.
+    pub fn has(&self, branch: &str) -> bool {
+        let all = self.of(Place::Unfinished);
+        all.iter().any(|l| l.branch.as_deref() == Some(branch))
+    }
+
+    fn get(&self, place: Place, name: &str) -> Option<Left> {
+        let mut left = Left {
+            place,
+            name: name.into(),
+            branch: None,
+            pull: None,
+            contents: None,
+            broken: None,
             mark: None,
-            ..plan.clone()
-        })?;
-        if whole(&text, &plan.commit).is_none() {
-            return Err(io::Error::other("it could not be read again"));
+        };
+        if place == Place::Merges {
+            left.pull = name.parse().ok();
         }
-        write(&file, &text)
+        let Ok(text) = text(&self.file(place, name)?) else {
+            left.broken = Some(Broken::Unread);
+            return Some(left);
+        };
+        let text = text?;
+        left.mark = Some(sha256(&text));
+        if place != Place::Unfinished {
+            left.branch = old_branch(&text);
+        } else if let Some(note) = read::<Note>(&text).filter(|n| n.fits(name)) {
+            left.branch = Some(note.branch);
+            left.pull = note.opened.as_ref().map(|o| o.pull);
+            left.contents = note.opened.map(|o| o.contents);
+        } else {
+            left.broken = Some(Broken::Damaged);
+        }
+        Some(left)
+    }
+
+    fn of(&self, place: Place) -> Vec<Left> {
+        let dir = self.dir(place);
+        let files = dir.iter().filter_map(|dir| fs::read_dir(dir).ok());
+        let mut all: Vec<Left> = files
+            .flatten()
+            .flatten()
+            .filter_map(|e| self.get(place, e.file_name().to_str()?.strip_suffix(".json")?))
+            .collect();
+        all.sort_by(|a, b| (&a.branch, a.pull, &a.name).cmp(&(&b.branch, b.pull, &b.name)));
+        all
+    }
+
+    /// Every note there is, those of earlier versions last.
+    pub fn all(&self) -> Vec<Left> {
+        let places = [Place::Unfinished, Place::Publishes, Place::Merges];
+        places.into_iter().flat_map(|p| self.of(p)).collect()
+    }
+
+    /// Removes a note from this computer, when it still is the one that was shown. There is nothing
+    /// here to reach GitHub with.
+    pub fn forget(&self, place: Place, name: &str, mark: &str) -> Result<(), HostError> {
+        let Some(file) = self.file(place, name) else {
+            return Err(invalid("that is not the name of a note"));
+        };
+        let _ours = match place {
+            Place::Unfinished => self.sending().map_err(super::progress::failed)?,
+            _ => None,
+        };
+        let _theirs = match place {
+            Place::Unfinished => None,
+            _ => Some(self.older()?),
+        };
+        let failed = |e: io::Error| crate::io(format!("it could not be forgotten: {e}"));
+        match text(&file).map_err(failed)? {
+            None => Ok(()),
+            Some(text) if sha256(&text) == mark => remove(&file).map_err(failed),
+            Some(_) => Err(invalid("this has changed since it was shown: look again")),
+        }
+    }
+
+    /// What an earlier version of the app holds while it is open and goes on with its notes, and
+    /// what it holds to write one.
+    fn older(&self) -> Result<(Lock, Lock), HostError> {
+        let dir = self.dir(Place::Merges).unwrap_or_default();
+        match try_lock(&dir, "merges.lock").map_err(crate::io)? {
+            Some(open) => Ok((open, lock(&dir).map_err(crate::io)?)),
+            None => Err(HostError::new(
+                ErrorKind::Busy,
+                "an earlier version of the editor is open and may still use this: close it, and \
+                 try again",
+            )),
+        }
     }
 
     fn word(&self, name: &str) -> Option<String> {
-        fs::read_to_string(self.old()?.join(name)).ok()
+        fs::read_to_string(self.dir(Place::Publishes)?.join(name)).ok()
     }
 
     fn keep_word(&self, name: &str, word: &str) {
-        if let Some(dir) = &self.old() {
+        if let Some(dir) = self.dir(Place::Publishes) {
             // Nothing that is sent hangs on it.
             let _ = write(&dir.join(name), word.as_bytes());
         }
@@ -358,16 +412,15 @@ impl Notes {
         self.keep_word("agent", agent);
     }
 
-    /// Held by the one publish that writes to GitHub, or clears up there, in all editors: until that
-    /// has ended. The notes are read again once it is held.
+    /// Held by the one publish that writes to GitHub, in all editors, until that has ended.
     pub fn sending(&self) -> Result<Option<Lock>, End> {
-        let Some(dir) = self.dir() else {
+        let Some(dir) = self.dir(Place::Unfinished) else {
             return Ok(None);
         };
         match try_lock(&dir, "sending.lock") {
             Ok(Some(lock)) => Ok(Some(lock)),
             Ok(None) => Err(Failure {
-                message: "another editor window is publishing now: nothing was sent from here"
+                message: "another editor window is publishing now: try again when it is done"
                     .into(),
                 fate: Fate::Busy,
                 ..Failure::default()
@@ -378,36 +431,27 @@ impl Notes {
             }
         }
     }
+}
 
-    /// Removes a note, which may be gone already.
-    pub fn drop(&self, commit: &str) -> io::Result<()> {
-        self.file(commit).map_or(Ok(()), |file| remove(&file))
-    }
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    /// The note of a commit, when there is one. One that is not whole says so, and has only the
-    /// commit in its name.
-    pub fn get(&self, commit: &str) -> Option<Plan> {
-        let says = |why: &str, mark| Plan {
-            commit: commit.into(),
-            broken: Some(why.into()),
-            mark,
-            ..Plan::default()
-        };
-        let Ok(text) = text(&self.file(commit)?) else {
-            return Some(says(UNREAD, None));
-        };
-        let text = text?;
-        let mark = Some(sha256(&text));
-        Some(match whole(&text, commit) {
-            Some(plan) => Plan { mark, ..plan },
-            None => says(BROKEN, mark),
-        })
-    }
-
-    pub fn all(&self) -> Vec<Plan> {
-        let commits = self.dir().map_or(vec![], |dir| commits(&dir));
-        let mut all: Vec<Plan> = commits.iter().filter_map(|c| self.get(c)).collect();
-        all.sort_by(|a, b| (&a.branch, &a.commit).cmp(&(&b.branch, &b.commit)));
-        all
+    #[test]
+    fn knows_the_branches_that_the_app_names() {
+        for good in ["flow/lite-sample-pack-1.1.0", "flow/local-sample.one-1.0.1"] {
+            assert!(is_branch(good), "{good}");
+        }
+        for bad in [
+            "main",
+            "flow/lite-1.1.0",
+            "flow/other-sample-1.1.0",
+            "flow/lite-sample-1.1",
+            "flow/lite-sample pack-1.1.0",
+            "flow/lite-a&q=b-1.1.0",
+            "flow/lite-../x-1.1.0",
+        ] {
+            assert!(!is_branch(bad), "{bad}");
+        }
     }
 }

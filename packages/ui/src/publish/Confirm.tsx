@@ -104,14 +104,14 @@ export function Confirm(props: {
   const [reasons, setReasons] = useState<ReadonlyMap<number, string>>(new Map());
   /** The person wants it out as it is, and is asked why. */
   const [anyway, setAnyway] = useState(false);
-  const unreviewed = !plan.pushed && review.why !== null;
+  const unreviewed = review.why !== null;
   /** What earlier reviews found was lost: only a review again can say what it was. */
-  const lost = !plan.pushed && !!review.history;
-  const musts = plan.pushed ? [] : review.findings.filter((f) => f.severity === "must_fix");
-  const notes = plan.pushed ? [] : review.findings.filter((f) => f.severity === "note");
+  const lost = !!review.history;
+  const musts = review.findings.filter((f) => f.severity === "must_fix");
+  const notes = review.findings.filter((f) => f.severity === "note");
   const [must] = musts;
   const holds = lost || unreviewed || musts.length > 0;
-  const answers = plan.pushed ? { kept: [] } : answersOf(review, reasons);
+  const answers = answersOf(review, reasons);
   const ready = agents?.find((a) => a.why === null && a.chosen) ?? agents?.find((a) => !a.why);
   const several = versions.length > 1;
   const finding = (f: ReviewFinding) => {
@@ -157,50 +157,47 @@ export function Confirm(props: {
         </div>
       ) : null}
       <Others of={plan.others} onPull={props.onPull} />
-      {plan.pushed ? <p>Its files are on GitHub already. This opens its pull request.</p> : null}
       {versions.map((v, i) => (
         <What key={v.file} of={v} named={several} first={plan.before[i] === null} />
       ))}
-      {plan.pushed ? null : (
-        <section className="publish-review" data-testid="review" aria-label="The review">
-          {lost ? (
-            <div className="banner-note warn" data-testid="review-lost">
-              <strong>What earlier reviews found could not be read on this computer,</strong> so it
-              cannot be published until it is reviewed again.
-              <Details>{sentence(review.history ?? "")}</Details>
-            </div>
-          ) : null}
-          {unreviewed ? (
-            <div className="banner-note warn">
-              <strong>Nobody has reviewed it, so it cannot be sent.</strong>{" "}
-              {sentence(review.why ?? "")}
-            </div>
-          ) : must ? (
-            <p>
-              <strong>
-                {review.name} found {musts.length === 1 ? "one thing" : `${musts.length} things`}{" "}
-                that must be fixed.
-              </strong>
-            </p>
-          ) : (
-            <p className="publish-clean">
-              <strong>{review.name} reviewed it, and found nothing that must be fixed.</strong>
-            </p>
-          )}
-          {review.personal ? (
-            <p className="muted small" data-testid="personal">
-              {agents?.find((a) => a.id === review.agent)?.name ?? "The agent"} also uses your own
-              settings on this computer, which may change what it finds.
-            </p>
-          ) : null}
-          {review.findings.length ? (
-            <ul className="findings">
-              {musts.map(finding)}
-              {notes.map(finding)}
-            </ul>
-          ) : null}
-        </section>
-      )}
+      <section className="publish-review" data-testid="review" aria-label="The review">
+        {lost ? (
+          <div className="banner-note warn" data-testid="review-lost">
+            <strong>What earlier reviews found could not be read on this computer,</strong> so it
+            cannot be published until it is reviewed again.
+            <Details>{sentence(review.history ?? "")}</Details>
+          </div>
+        ) : null}
+        {unreviewed ? (
+          <div className="banner-note warn">
+            <strong>Nobody has reviewed it, so it cannot be sent.</strong>{" "}
+            {sentence(review.why ?? "")}
+          </div>
+        ) : must ? (
+          <p>
+            <strong>
+              {review.name} found {musts.length === 1 ? "one thing" : `${musts.length} things`} that
+              must be fixed.
+            </strong>
+          </p>
+        ) : (
+          <p className="publish-clean">
+            <strong>{review.name} reviewed it, and found nothing that must be fixed.</strong>
+          </p>
+        )}
+        {review.personal ? (
+          <p className="muted small" data-testid="personal">
+            {agents?.find((a) => a.id === review.agent)?.name ?? "The agent"} also uses your own
+            settings on this computer, which may change what it finds.
+          </p>
+        ) : null}
+        {review.findings.length ? (
+          <ul className="findings">
+            {musts.map(finding)}
+            {notes.map(finding)}
+          </ul>
+        ) : null}
+      </section>
       <p data-testid="sends">
         {holds && !anyway ? "Nothing has been sent yet. This" : "This"} opens a pull request on
         GitHub as {plan.account ? <strong>{plan.account}</strong> : "your GitHub account"}. The app

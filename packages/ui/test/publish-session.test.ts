@@ -6,15 +6,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { HostError } from "../src/host.ts";
 import type { MemoryHost } from "../src/memoryHost.ts";
 import { type PublishSource, requestOf, useChoices } from "../src/publish/candidates.ts";
-import type {
-  MergeStage,
-  PublishPlan,
-  PublishRequest,
-  ReviewFinding,
-} from "../src/publish/host.ts";
-import { cleanReview, MemoryPublisher } from "../src/publish/memoryPublisher.ts";
+import type { PublishRequest, ReviewFinding } from "../src/publish/host.ts";
+import { cleanReview, MemoryPublisher, noteOf } from "../src/publish/memoryPublisher.ts";
 import { answersOf } from "../src/publish/review.ts";
-import { EVERY_MS, PublishSession, useMerges, useProgress } from "../src/publish/session.ts";
+import { EVERY_MS, PublishSession, useProgress } from "../src/publish/session.ts";
 import { type SourceDef, sourceOf } from "../src/sources.ts";
 import { flow, LOCAL, ROOT, seeded } from "./flows-app.tsx";
 
@@ -35,6 +30,7 @@ const request: PublishRequest = {
   reference: [],
 };
 const YES = { kept: [] };
+const NOTE = noteOf({ branch: "flow/local-sample.one-1.0.1", commit: "a" });
 function session() {
   const host = new MemoryPublisher();
   host.pauseMs = 1;
@@ -100,18 +96,13 @@ describe("a publish", () => {
     expect(s.preparing()).toBe(false);
   });
 
-  it("asks anew when main moved, and for another account", async () => {
+  it("asks anew when main moved", async () => {
     const { host, s, state, until, start } = session();
     host.moves = true;
-    host.switches = "another";
     await start();
     await until("confirm");
     await s.confirm(YES);
     expect(state()).toMatchObject({ state: "confirm", plan: { ask: 2, moved: true } });
-    await s.confirm(YES);
-    expect(state()).toMatchObject({
-      plan: { ask: 3, account: "another", was: "sample-publisher" },
-    });
     await s.confirm(YES);
     await until("opened");
   });
@@ -136,29 +127,28 @@ describe("a publish", () => {
     expect(host.calls).toContain("cancel");
   });
 
-  it("that left a branch is found again, and is only cleared up, with no question", async () => {
+  it("that left a note is not started again before that is forgotten, on this computer only", async () => {
     const { host, s, state, until, start } = session();
     host.leaves = true;
-    host.unasked = true;
     await start();
     await s.confirm(YES);
     await until("failed");
-    const [left] = s.getLeft();
-    expect(left?.branch).toBe("flow/local-sample.one-1.0.1");
     // Another editor, with the same notes.
     const next = new PublishSession(host);
-    await next.lookForLeft();
-    expect(next.getLeft()).toEqual([left]);
-    await next.finish(left!);
-    expect(next.getState()).toMatchObject({
-      versions: [version],
-      state: { state: "settled", how: "taken-back" },
-    });
+    await next.refresh();
+    expect(next.getLeft()).toMatchObject([{ branch: "flow/local-sample.one-1.0.1", pull: null }]);
+    await start();
+    expect(state()).toMatchObject({ state: "failed", fate: "not-opened" });
+    const [note] = next.getLeft();
+    host.keeps = "the folder is read-only";
+    expect(await next.forget(note!)).toBe("the folder is read-only");
+    expect(next.getLeft()).toEqual([note]);
+    host.keeps = null;
+    expect(await next.forget(note!)).toBe(null);
     expect(next.getLeft()).toEqual([]);
-    // This window still shows it, and finds out.
-    await s.finish(left!);
-    expect(state()).toMatchObject({ state: "settled", how: "already" });
-    expect(s.getLeft()).toEqual([]);
+    expect(host.calls.at(-1)).toBe(`forget unfinished ${note!.name} ${note!.mark}`);
+    await start();
+    await until("confirm");
   });
 
   it("is asked for again when a look fails, also the first one after the yes", async () => {
@@ -210,27 +200,20 @@ describe("a publish", () => {
     lost.host.read = gone;
     await lost.s.confirm(YES);
     expect(lost.state()).toMatchObject({ state: "failed", fate: "unknown" });
-    // What an earlier publish left may have one, until GitHub is asked.
-    const { host, s, state } = session();
-    host.finish = () => Promise.reject(new Error("sign in first"));
-    await s.finish({ commit: "a", files: [version.file] } as PublishPlan);
-    expect(state()).toMatchObject({ state: "failed", fate: "unknown" });
   });
 
-  it("reads again what was left, and what goes on, when the host refuses", async () => {
+  it("reads the notes again when the host refuses, also to start", async () => {
     const { host, s, until, start } = session();
     await start();
     await until("confirm");
     host.confirm = () => Promise.reject(new Error("no"));
-    host.left = [{ commit: "b", files: [version.file] } as PublishPlan];
-    const looks = host.looks;
+    host.left = [NOTE];
     await s.confirm(YES);
-    expect(s.getLeft()).toBe(host.left);
-    expect(host.looks).toBeGreaterThan(looks);
-    host.left = [];
-    host.tellMerge = () => Promise.reject(new Error("no"));
-    expect(await s.tellMerge(7, "stop")).toBe("no");
-    expect(s.getLeft()).toEqual([]);
+    expect(s.getLeft()).toEqual([NOTE]);
+    const other = session();
+    other.host.left = [NOTE];
+    await other.start();
+    expect(other.s.getLeft()).toEqual([NOTE]);
   });
 
   it("that the host does not take says why", async () => {
@@ -295,59 +278,6 @@ describe("a review", () => {
     expect(answersOf(host.found, new Map([[0, "x"]]))).toEqual(YES);
     await s.confirm(YES);
     await until("opened");
-  });
-});
-
-describe("a merge", () => {
-  async function opened(stages: MemoryPublisher["stages"]) {
-    const all = session();
-    all.host.stages = stages;
-    await all.start();
-    await all.until("confirm");
-    await all.s.confirm(YES);
-    await all.until("opened");
-    return all;
-  }
-  const waiting: MergeStage = { stage: "waiting", why: "a check", blocked: false, checks: [] };
-
-  it("is followed until it is there, also after the window was closed", async () => {
-    const { host, s } = await opened([waiting, waiting, { ...waiting, blocked: true }]);
-    expect(s.getMerges()).toMatchObject([{ pull: 7, stage: "waiting" }]);
-    host.stages.push({ stage: "merged", merged: "c".repeat(40) });
-    // Another editor, with the same records.
-    const next = new PublishSession(host);
-    const { result, unmount } = renderHook(() => useMerges(next));
-    await waitFor(() => expect(result.current[0]?.stage).toBe("merged"));
-    const asked = host.looks;
-    await act(() => new Promise((f) => setTimeout(f, host.pauseMs * 5)));
-    expect(host.looks).toBe(asked);
-    unmount();
-    expect(await next.tellMerge(7, "forget")).toBe(null);
-    expect(next.getMerges()).toEqual([]);
-  });
-
-  it("is seen as another editor left it, when the person comes back to the window", async () => {
-    const { host, s } = await opened([waiting]);
-    const next = new PublishSession(host);
-    const here = renderHook(() => useMerges(s));
-    const there = renderHook(() => useMerges(next));
-    const stage = (of: typeof here) => of.result.current[0]?.stage;
-    await act(() => s.tellMerge(7, "stop").then(() => {}));
-    await waitFor(() => expect([stage(here), stage(there)]).toEqual(["stopped", "stopped"]));
-    await act(() => s.tellMerge(7, "resume").then(() => {}));
-    expect([stage(here), stage(there)]).toEqual(["waiting", "stopped"]);
-    act(() => void window.dispatchEvent(new Event("focus")));
-    await waitFor(() => expect(stage(there)).toBe("waiting"));
-    here.unmount();
-    there.unmount();
-  });
-
-  it("is watched no more, and again when told", async () => {
-    const { s } = await opened([waiting]);
-    expect(await s.tellMerge(7, "stop")).toBe(null);
-    expect(s.getMerges()).toMatchObject([{ stage: "stopped", again: true }]);
-    expect(await s.tellMerge(7, "resume")).toBe(null);
-    expect(s.getMerges()).toMatchObject([{ stage: "waiting" }]);
   });
 });
 

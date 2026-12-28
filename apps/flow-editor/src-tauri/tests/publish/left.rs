@@ -1,0 +1,381 @@
+//! The notes of publishes on this computer: when they are there, what they say, and that nothing
+//! but forgetting is done with them.
+
+use crate::world::*;
+use serde_json::{json, Value};
+use std::fs;
+use std::path::PathBuf;
+use tamma_flow_editor_lib::flows::ErrorKind;
+use tamma_flow_editor_lib::publish::{
+    review::Answers, Broken, Contents, Fate, Left, Place, Plan, State,
+};
+
+/// A publish that GitHub refused to open, and its note.
+fn left(name: &str) -> (World, Left) {
+    let w = World::new(name);
+    w.noted(&w.publisher);
+    fs::write(w.gh("refuses"), "").unwrap();
+    assert!(matches!(w.confirmed(), State::Failed { .. }));
+    fs::remove_file(w.gh("refuses")).unwrap();
+    let note = w.publisher.unfinished().remove(0);
+    (w, note)
+}
+
+fn forget(w: &World, shown: &Left) -> Result<(), tamma_flow_editor_lib::flows::HostError> {
+    let mark = shown.mark.as_deref().unwrap_or_default();
+    w.publisher.forget(shown.place, &shown.name, mark)
+}
+
+/// Publishes with GitHub saying what it opened.
+fn opens(name: &str, says: Value) -> (World, Plan, State) {
+    let w = World::new(name);
+    w.noted(&w.publisher);
+    fs::write(w.gh("opens"), says.to_string()).unwrap();
+    let (job, plan) = w.asked();
+    let state = w.yes(job, &plan);
+    (w, plan, state)
+}
+
+#[test]
+fn a_pull_request_with_what_was_reviewed_leaves_no_note() {
+    let w = World::new("no-note");
+    w.noted(&w.publisher);
+    let (job, plan) = w.asked();
+    // It is there before the branch is, and says nothing of the flow's text.
+    let copy = w.dir.join("note-at-push");
+    let file = w.left(&plan.commit);
+    w.hook(
+        "pre-receive",
+        &format!("cp '{}' '{}'", file.display(), copy.display()),
+    );
+    assert!(!file.exists());
+    assert!(matches!(w.yes(job, &plan), State::Opened { .. }));
+    assert_eq!(
+        fs::read_to_string(copy).unwrap(),
+        json!({ "format": 1, "kept": { "branch": BRANCH, "commit": plan.commit, "opened": null } })
+            .to_string()
+    );
+    assert!(!file.exists() && w.publisher.unfinished().is_empty());
+}
+
+#[test]
+fn a_pull_request_with_anything_else_is_a_warning_and_stays_noted() {
+    for (name, says, want) in [
+        ("other", json!({ "head": "e".repeat(40) }), Contents::Other),
+        ("silent", json!({ "head": null }), Contents::Unknown),
+        ("odd", json!({ "head": "main" }), Contents::Unknown),
+    ] {
+        let (w, plan, state) = opens(&format!("opens-{name}"), says);
+        assert!(
+            matches!(&state, State::Opened { pull, contents, unnoted: None }
+                if pull.number == 7 && *contents == want),
+            "{state:?}"
+        );
+        // Also in the next editor, and there is nothing more asked of GitHub.
+        let calls = w.calls();
+        let next = w.restarted();
+        let [note] = &next.publisher.unfinished()[..] else {
+            panic!("{name}")
+        };
+        assert_eq!((&*note.name, note.pull), (&*plan.commit, Some(7)));
+        assert_eq!((note.contents, &note.broken), (Some(want), &None));
+        assert_eq!(w.calls(), calls);
+    }
+}
+
+#[test]
+fn what_was_found_is_done_with_only_when_it_is_what_was_opened() {
+    use tamma_flow_editor_lib::publish::review::Kept;
+    for (name, says, stays) in [
+        ("same", json!({}), 0),
+        ("other", json!({ "head": "e".repeat(40) }), 1),
+        ("silent", json!({ "head": null }), 1),
+    ] {
+        let w = World::new(&format!("found-{name}"));
+        w.noted(&w.publisher);
+        fs::write(w.gh("opens"), says.to_string()).unwrap();
+        let answer = json!({ "files": [FILE], "findings": [{ "file": FILE, "pointer": "/title",
+            "severity": "must_fix", "message": "It says nothing.", "change": "Say it." }] });
+        fs::write(w.gh("answer"), answer.to_string()).unwrap();
+        let (job, plan) = w.asked();
+        let reason = "It is meant so.".into();
+        let kept = vec![Kept { finding: 0, reason }];
+        w.publisher
+            .confirm(job, plan.ask, Answers { kept })
+            .unwrap();
+        assert!(matches!(w.rest(job), State::Opened { .. }));
+        let text = fs::read(w.dir.join("data/merges/findings.json")).unwrap();
+        let noted: Value = serde_json::from_slice(&text).unwrap();
+        assert_eq!(noted["kept"].as_array().unwrap().len(), stays, "{name}");
+    }
+}
+
+#[test]
+fn nothing_is_sent_when_it_cannot_be_noted_first() {
+    let w = World::new("no-room");
+    w.noted(&w.publisher);
+    let (job, plan) = w.asked();
+    // A folder is where the note goes.
+    fs::create_dir_all(w.left(&plan.commit).join("x")).unwrap();
+    let State::Failed { message, fate, .. } = w.yes(job, &plan) else {
+        panic!();
+    };
+    assert!(message.contains("nothing was sent"), "{message}");
+    assert_eq!((fate, &*w.branches()), (Fate::NotOpened, "main"));
+}
+
+#[test]
+fn a_version_with_a_note_is_not_published_again_before_it_is_forgotten() {
+    let (w, note) = left("again");
+    // The branch may be gone from GitHub by now: the note counts all the same.
+    w.hub(&["branch", "-D", BRANCH]);
+    let start = |w: &World| w.publisher.start(w.setup(), w.request());
+    let calls = w.calls();
+    let e = start(&w).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Exists);
+    assert!(e.message.contains("forget its note"), "{e}");
+    let w = w.restarted();
+    assert_eq!(start(&w).unwrap_err().kind, ErrorKind::Exists);
+    assert_eq!(w.calls(), calls);
+    // Another version is not held by it.
+    let other = "lite/other-pack/1.0.0.json";
+    w.put("checkout", other, &text("other-pack", "1.0.0", "fine"));
+    let mut request = w.request();
+    request.flows = vec![w.chosen(other, "New.")];
+    fs::remove_file(w.gh("opened")).unwrap();
+    let job = w.publisher.start(w.setup(), request).unwrap();
+    let plan = w.plan(job);
+    assert!(matches!(w.yes(job, &plan), State::Opened { .. }));
+
+    forget(&w, &note).unwrap();
+    assert!(matches!(w.confirmed(), State::Opened { .. }));
+}
+
+#[test]
+fn a_note_that_came_after_the_question_holds_the_yes() {
+    let w = World::new("noted-meanwhile");
+    w.noted(&w.publisher);
+    let (job, plan) = w.asked();
+    // Another editor sent the same version meanwhile, and its branch is gone again.
+    let theirs = "d".repeat(40);
+    let note =
+        json!({ "format": 1, "kept": { "branch": BRANCH, "commit": theirs, "opened": null } });
+    fs::create_dir_all(w.dir.join("data/unfinished")).unwrap();
+    fs::write(w.left(&theirs), note.to_string()).unwrap();
+    let State::Failed { message, fate, .. } = w.yes(job, &plan) else {
+        panic!();
+    };
+    assert!(message.contains("forget its note"), "{message}");
+    assert_eq!((fate, &*w.branches()), (Fate::NotOpened, "main"));
+    assert_eq!(w.publisher.unfinished().len(), 1);
+}
+
+#[test]
+fn a_note_is_forgotten_on_this_computer_only_and_only_as_it_was_shown() {
+    let (w, note) = left("forget");
+    let file = w.left(&note.name);
+    let whole = fs::read(&file).unwrap();
+    let calls = w.calls();
+    // It is shown as damaged, and can be read by the time the person says so.
+    fs::write(&file, "{ damaged").unwrap();
+    let damaged = w.publisher.unfinished().remove(0);
+    assert_eq!(damaged.broken, Some(Broken::Damaged));
+    assert_eq!((&damaged.branch, damaged.pull), (&None, None));
+    fs::write(&file, &whole).unwrap();
+    let e = forget(&w, &damaged).unwrap_err();
+    assert!(e.message.contains("look again"), "{e}");
+    assert_eq!(fs::read(&file).unwrap(), whole);
+    // A damaged one can go too, and gone already is as good.
+    fs::write(&file, "{ damaged").unwrap();
+    forget(&w, &damaged).unwrap();
+    assert!(!file.exists() && w.publisher.unfinished().is_empty());
+    forget(&w, &damaged).unwrap();
+    // One that can be read is forgotten in the same way, and GitHub was neither asked nor told.
+    fs::write(&file, &whole).unwrap();
+    forget(&w, &note).unwrap();
+    assert!(!file.exists());
+    assert_eq!(w.calls(), calls);
+    assert!(w.branches().contains(BRANCH));
+    // A name that is no commit leads nowhere, not even to a file that is named like one.
+    let outside = file.parent().unwrap().with_file_name("elsewhere");
+    fs::create_dir(&outside).unwrap();
+    let theirs = outside.join(file.file_name().unwrap());
+    fs::write(&theirs, "{ damaged").unwrap();
+    let mark = damaged.mark.as_deref().unwrap();
+    let full = theirs.with_extension("");
+    for name in [
+        "../merges/findings",
+        &format!("../elsewhere/{}", note.name),
+        full.to_str().unwrap(),
+    ] {
+        for place in [Place::Unfinished, Place::Publishes, Place::Merges] {
+            assert!(w.publisher.forget(place, name, mark).is_err());
+            assert!(theirs.exists(), "{name}");
+        }
+    }
+}
+
+#[test]
+fn a_note_that_says_something_else_is_damaged_and_holds_nothing() {
+    let (w, note) = left("damaged");
+    let file = w.left(&note.name);
+    let whole: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    let with = |key: &str, value: Value| {
+        let mut other = whole.clone();
+        other["kept"][key] = value;
+        other.to_string()
+    };
+    for bad in [
+        String::new(),
+        whole["kept"].to_string(),
+        with("branch", json!("main")),
+        with("commit", json!("e".repeat(40))),
+        with("opened", json!({ "pull": 0, "contents": "other" })),
+        with("opened", json!({ "pull": 7, "contents": "reviewed" })),
+        with("more", json!(1)),
+    ] {
+        fs::write(&file, &bad).unwrap();
+        let shown = w.publisher.unfinished().remove(0);
+        assert_eq!(shown.broken, Some(Broken::Damaged), "{bad}");
+        assert_eq!((shown.branch, shown.pull), (None, None));
+    }
+    // It names no version. What is on GitHub still holds the publish.
+    let state = w.rest(w.start());
+    assert!(matches!(state, State::Exists { .. }), "{state:?}");
+}
+
+#[test]
+fn a_note_that_cannot_be_read_now_is_not_damaged_and_stays() {
+    let (w, note) = left("cannot-read");
+    let file = w.left(&note.name);
+    let away = file.with_extension("away");
+    fs::rename(&file, &away).unwrap();
+    // What is there cannot be read as a file, by anybody.
+    fs::create_dir(&file).unwrap();
+    let shown = w.publisher.unfinished().remove(0);
+    assert_eq!((shown.broken, &shown.mark), (Some(Broken::Unread), &None));
+    assert_eq!(forget(&w, &shown).unwrap_err().kind, ErrorKind::Io);
+    fs::remove_dir(&file).unwrap();
+    fs::rename(&away, &file).unwrap();
+    assert_eq!(w.publisher.unfinished(), [note]);
+}
+
+#[cfg(unix)]
+#[test]
+fn says_when_a_note_could_not_be_removed() {
+    use std::os::unix::fs::PermissionsExt;
+    let (w, note) = left("cannot-remove");
+    let dir = w.dir.join("data/unfinished");
+    let allow = |mode| fs::set_permissions(&dir, fs::Permissions::from_mode(mode)).unwrap();
+    allow(0o500);
+    let done = forget(&w, &note);
+    allow(0o700);
+    let e = done.unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Io);
+    assert!(e.message.contains("could not be forgotten"), "{e}");
+    assert_eq!(w.publisher.unfinished(), [note]);
+}
+
+/// What an earlier version of the app left: a publish that it sent, a pull request that it goes on
+/// with, and one of each that is damaged.
+fn as_before(w: &World) -> [(PathBuf, String); 4] {
+    let data = w.dir.join("data");
+    let commit = "a".repeat(40);
+    // Only what is read of them: the rest of their form is that version's own business.
+    let sent = json!({ "format": 1, "kept": { "branch": BRANCH, "commit": commit, "title": "x" } });
+    let open = json!({ "format": 1, "kept": { "pull": 7, "branch": BRANCH, "stage": "merging" } });
+    let all = [
+        (format!("publishes/{commit}.json"), sent.to_string()),
+        (format!("publishes/{}.json", "b".repeat(40)), "{ x".into()),
+        ("merges/7.json".into(), open.to_string()),
+        ("merges/12.json".into(), "{ x".into()),
+    ];
+    all.map(|(name, text)| {
+        let file = data.join(name);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, &text).unwrap();
+        (file, text)
+    })
+}
+
+#[test]
+fn what_an_earlier_version_left_is_only_listed() {
+    let w = World::new("earlier");
+    let files = as_before(&w);
+    let same = || {
+        for (file, text) in &files {
+            assert_eq!(fs::read_to_string(file).unwrap(), *text);
+        }
+    };
+    w.noted(&w.publisher);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let shown: Vec<_> = w.publisher.unfinished();
+    let says: Vec<_> = shown
+        .iter()
+        .map(|l| (l.place, l.branch.as_deref(), l.pull))
+        .collect();
+    assert_eq!(
+        says,
+        [
+            (Place::Publishes, None, None),
+            (Place::Publishes, Some(BRANCH), None),
+            (Place::Merges, None, Some(12)),
+            (Place::Merges, Some(BRANCH), Some(7)),
+        ]
+    );
+    assert!(w.calls().is_empty());
+    same();
+    // They hold no publish, and one leaves them as they are; also after a restart.
+    let job = w.start_with(w.watched());
+    let plan = w.plan(job);
+    assert!(matches!(w.yes(job, &plan), State::Opened { .. }));
+    let calls = w.calls();
+    assert!(calls.last().unwrap().contains("POST"), "{calls:?}");
+    let w = w.restarted();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(w.publisher.unfinished(), shown);
+    assert_eq!(w.calls(), calls);
+    same();
+
+    // The earlier version is open: it may be at any of them.
+    let lock = fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(w.dir.join("data/merges/merges.lock"))
+        .unwrap();
+    lock.lock().unwrap();
+    for note in &shown {
+        let e = forget(&w, note).unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Busy);
+        assert!(e.message.contains("close it"), "{e}");
+    }
+    same();
+    lock.unlock().unwrap();
+    // One that it changed since is not the one that was shown.
+    fs::write(&files[2].0, "{ y").unwrap();
+    assert!(forget(&w, &shown[3]).is_err());
+    fs::write(&files[2].0, &files[2].1).unwrap();
+    for note in &shown {
+        forget(&w, note).unwrap();
+    }
+    assert!(w.publisher.unfinished().is_empty());
+    assert!(files.iter().all(|(file, _)| !file.exists()));
+    assert_eq!(w.calls(), calls);
+}
+
+#[test]
+fn a_new_note_is_kept_where_an_earlier_version_does_not_look() {
+    let (w, _) = left("apart");
+    for dir in ["data/publishes", "data/merges"] {
+        let all = fs::read_dir(w.dir.join(dir)).unwrap().flatten();
+        let names: Vec<_> = all.map(|e| e.file_name()).collect();
+        let notes = names
+            .iter()
+            .filter_map(|n| n.to_str()?.strip_suffix(".json"));
+        assert!(notes.eq(names
+            .iter()
+            .any(|n| n == "findings.json")
+            .then_some("findings")));
+    }
+}

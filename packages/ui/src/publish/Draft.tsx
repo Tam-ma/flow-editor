@@ -5,7 +5,7 @@ import { useTyping } from "../typing.ts";
 import { type Choice, readChoices, requestOf, UNSAVED, useChoices } from "./candidates.ts";
 import type { PublishInfo, ReviewAgent } from "./host.ts";
 import { LeftBehind, type WithCallers } from "./LeftBehind.tsx";
-import { Published } from "./Merging.tsx";
+import { Published } from "./Published.tsx";
 import { Details, Others, useBrowser } from "./parts.tsx";
 import type { PublishedVersion } from "./progress.ts";
 import { summaryOf } from "./rules.ts";
@@ -263,14 +263,21 @@ export function Draft(props: {
           {pull.state === "merged"
             ? "This version is published on GitHub already, maybe not just as it is here."
             : "It has a pull request already."}{" "}
-          <button type="button" className="link" onClick={() => setLook(true)}>
-            See where it is
-          </button>
           {pull.state === "merged" ? (
-            <Details>
-              The flows checkout on this computer does not have it yet: fetch main there to see it.
-            </Details>
-          ) : null}
+            <>
+              <button type="button" className="link" onClick={() => setLook(true)}>
+                See where it is
+              </button>
+              <Details>
+                The flows checkout on this computer does not have it yet: fetch main there to see
+                it.
+              </Details>
+            </>
+          ) : (
+            <button type="button" className="link" onClick={() => show("pull", pull.number)}>
+              See pull request #{pull.number}
+            </button>
+          )}
         </div>
       ) : null}
       {error ? (

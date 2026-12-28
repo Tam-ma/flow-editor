@@ -49,6 +49,10 @@
   color: var(--warn);
 }
 
+.banner-note > button:not(.link) {
+  margin-top: 6px;
+}
+
 .publish-others {
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -76,7 +80,7 @@
   overflow-wrap: anywhere;
 }
 
-/* Where it is of four: what is done, what goes on, waits for the person or went wrong. */
+/* Where it is of its steps: what is done, what goes on, waits for the person or went wrong. */
 .publish-stages {
   margin: 0;
   padding: 0;

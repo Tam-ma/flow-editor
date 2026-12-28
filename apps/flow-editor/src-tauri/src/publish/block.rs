@@ -1,12 +1,13 @@
 //! The block at the end of a pull request's text: which review there was, and how each finding
-//! ended. Its format is agreed with the flows repository, and written and read only here.
+//! ended. Its format is agreed with the flows repository, and written only here.
 
-use super::check::sha256;
 use super::review::{reason, Answers, FileHash, Finding, Found, Review, Severity};
+#[cfg(test)]
 use super::strict;
 use serde::{Deserialize, Serialize};
 
 const SCHEMA: &str = "tamma.flow-review.v1";
+#[cfg(test)]
 const MARK: &str = "<!-- tamma-flow-review -->";
 const START: &str = "<!-- tamma-flow-review -->\n```json\n";
 const END: &str = "\n```";
@@ -107,7 +108,8 @@ impl Block {
     }
 
     /// The block in a pull request's text, when it ends with one, and has no other.
-    pub fn read(body: &str) -> Option<Block> {
+    #[cfg(test)]
+    fn read(body: &str) -> Option<Block> {
         // GitHub may end the lines its own way.
         let body = body.replace("\r\n", "\n");
         if body.matches(MARK).count() != 1 {
@@ -117,38 +119,6 @@ impl Block {
         let json = rest.trim_end().strip_suffix(END)?;
         let block: Block = serde_json::from_value(strict::json(json)?).ok()?;
         (block.schema == SCHEMA).then_some(block)
-    }
-
-    /// A number for the block in a text, which is another one when anything in it is.
-    pub fn mark(body: &str) -> Option<String> {
-        let block = Block::read(body)?;
-        Some(sha256(serde_json::to_string(&block).ok()?.as_bytes()))
-    }
-
-    /// Whether it is what became of this review, with a reason wherever there must be one.
-    pub fn ends(&self, review: &Review) -> bool {
-        let says = |r: &Option<String>| r.as_deref().is_some_and(|r| !r.trim().is_empty());
-        let fixed = review.fixed.iter().map(|f| (f, true));
-        let all = fixed.chain(review.findings.iter().map(|f| (f, false)));
-        let is = |(one, (found, fixed)): (&Ended, (&Found, bool))| {
-            let f = &found.finding;
-            let ended = match (fixed, f.severity) {
-                (true, _) => one.outcome == Outcome::Fixed && one.reason.is_none(),
-                (_, Severity::MustFix) => {
-                    one.outcome == Outcome::PublishedAnyway && says(&one.reason)
-                }
-                (_, Severity::Note) => one.outcome == Outcome::Kept && one.reason.is_none(),
-            };
-            let same = (&one.file, &one.pointer, &one.severity, &one.message)
-                == (&f.file, &f.pointer, &f.severity, &f.message);
-            ended && same
-        };
-        self.skipped.is_none()
-            && review.why.is_none()
-            && (&self.agent, &self.model, &self.files)
-                == (&review.name, &review.model, &review.files)
-            && self.findings.len() == review.fixed.len() + review.findings.len()
-            && self.findings.iter().zip(all).all(is)
     }
 }
 
@@ -283,12 +253,8 @@ mod tests {
     fn reads_no_block_that_is_not_the_only_one() {
         let block = Block::new(&Review::default(), &Answers::default());
         let text = block.text();
-        let mark = Block::mark(&text);
-        assert!(mark.is_some());
-        assert_eq!(
-            Block::mark(&format!("More.\n\n{text}").replace('\n', "\r\n")),
-            mark
-        );
+        let more = format!("More.\n\n{text}").replace('\n', "\r\n");
+        assert_eq!(Block::read(&more), Some(block));
         for other in [
             format!("{text}{text}"),
             format!("{text}more"),

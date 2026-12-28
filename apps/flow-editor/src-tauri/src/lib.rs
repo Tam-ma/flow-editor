@@ -642,7 +642,7 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             github::GitHub::default()
         }))
         .manage(runner::Runner::default())
-        // What a restart into a new version asks, too: whether a publish, or a look at its pull request, is under way.
+        // What a restart into a new version asks, too: whether a publish is under way.
         .manage(publish::Publisher::default())
         // A page that loads, again or anew, follows no run, and holds nothing for a restart.
         .on_page_load(|webview, load| {
@@ -713,14 +713,11 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             publish::commands::publish_info,
             publish::commands::publish_start,
             publish::commands::publish_unfinished,
-            publish::commands::publish_finish,
             publish::commands::publish_forget,
             publish::commands::publish_read,
             publish::commands::publish_confirm,
             publish::commands::publish_review,
             publish::commands::publish_agents,
-            publish::commands::publish_merges,
-            publish::commands::publish_tell_merge,
             publish::commands::publish_cancel,
             publish::commands::publish_progress,
             publish::commands::publish_deploy,
@@ -752,7 +749,6 @@ pub fn run() {
         app.state::<runner::Runner>().watch(dir.join("runs"));
         let publisher = app.state::<publish::Publisher>();
         publisher.watch(dir);
-        publisher.follow(publish::commands::follow(app.handle().clone()));
     }
     // The Node Lite's runner runs on, where an installer put it in the resources. A build for
     // development has none there, and uses the computer's.
@@ -950,11 +946,6 @@ mod ipc_tests {
                 json!({ "job": 1, "ask": 1, "agent": "claude" }),
                 "missing",
             ),
-            (
-                "publish_tell_merge",
-                json!({ "pull": 1, "how": "stop" }),
-                "missing",
-            ),
             ("publish_cancel", json!({ "job": 1 }), "missing"),
             (
                 "publish_progress",
@@ -971,27 +962,11 @@ mod ipc_tests {
             assert_eq!(e["kind"], kind, "{cmd}: {e}");
         }
         assert_eq!(invoke(&w, "publish_unfinished", json!({})), Ok(json!([])));
-        assert_eq!(invoke(&w, "publish_merges", json!({})), Ok(json!([])));
-        // Nothing is known of it, so there is nothing to clear up.
-        let job = invoke(&w, "publish_finish", json!({ "commit": commit })).unwrap();
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        let state = loop {
-            let state = invoke(&w, "publish_read", json!({ "job": job })).unwrap();
-            if state["state"] != "working" {
-                break state;
-            }
-            assert!(std::time::Instant::now() < end, "{state}");
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        };
-        assert_eq!(state, json!({ "state": "settled", "how": "already" }));
-        let gone = invoke(
-            &w,
-            "publish_forget",
-            json!({ "commit": "a".repeat(40), "mark": "x" }),
-        );
-        assert_eq!(gone, Ok(Value::Null));
-        let e = invoke(&w, "publish_open", json!({ "what": "pull", "number": "x" })).unwrap_err();
-        assert!(e.to_string().contains("number"), "{e}");
+        let body = json!({ "place": "unfinished", "name": "../x", "mark": "x" });
+        let e = invoke(&w, "publish_forget", body).unwrap_err();
+        assert_eq!(e["kind"], "invalid", "{e}");
+        let e = invoke(&w, "publish_open", json!({ "page": { "branch": "main" } })).unwrap_err();
+        assert_eq!(e["kind"], "invalid", "{e}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -4,7 +4,10 @@
 use super::agent::{Question, Reviewer};
 use super::check::sha256;
 use super::shell::{hidden, End, Shell};
-use super::{left, strict, Flow};
+use super::{
+    left::{self, Lock},
+    strict, Flow,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -48,18 +51,18 @@ pub struct FileHash {
 }
 
 /// A finding, and whether the review that is shown made it or one before.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Found {
     #[serde(flatten)]
     pub finding: Finding,
     pub earlier: bool,
     /// What must be fixed, by what it is: its file, its place and its words, as they were noted.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
 }
 
 /// How the review of a publish stands.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Review {
     /// The agent that made it, its name with its version, and its model.
     pub agent: Option<String>,
@@ -80,10 +83,8 @@ pub struct Review {
     pub fixed: Vec<Found>,
     /// Why nothing goes out with it, whatever is said, until a review is done again: what the
     /// reviews before it found could not be read.
-    #[serde(default)]
     pub history: Option<String>,
     /// How many times what was found was damaged on this computer, as this review saw it.
-    #[serde(default)]
     pub damages: u64,
 }
 
@@ -435,7 +436,7 @@ impl Past {
     /// When a review is said yes to, that review again when it is not what is known now: another
     /// editor found something in these contents meanwhile, or what was found was damaged since.
     /// When that cannot be read, nothing goes out with it.
-    pub(super) fn again(&mut self, review: &Review, flows: Option<&[Flow]>) -> Option<Review> {
+    pub(super) fn again(&mut self, review: &Review, flows: &[Flow]) -> Option<Review> {
         let blocked = |why: String| Review {
             history: Some(why),
             ..review.clone()
@@ -445,7 +446,7 @@ impl Past {
             if needed || past.damages != review.damages {
                 return Some(blocked(LOST.into()));
             }
-            past.missing(review, flows)
+            past.missing(review, Some(flows))
         }) {
             Ok(again) => again,
             Err(why) => Some(blocked(why)),
@@ -481,6 +482,24 @@ impl Past {
         Some(review)
     }
 
+    /// The last look before GitHub is told, when this review is still all that is known of these
+    /// files. Nobody notes anything more until what it gives is let go of.
+    pub(super) fn still(&mut self, review: &Review) -> Result<Option<Lock>, End> {
+        let (same, held) = self.locked(|past| {
+            let needed = past.dir.as_ref().is_some_and(|d| d.join(NEEDED).exists());
+            !needed && past.damages == review.damages && past.missing(review, None).is_none()
+        })?;
+        if same {
+            Ok(held)
+        } else {
+            Err(
+                "something was found in these files since it was said yes to, or what was found \
+                 was damaged on this computer. No pull request was asked for"
+                    .into(),
+            )
+        }
+    }
+
     /// The person has said why each of these is as it is, and they are sent: what that review
     /// showed is forgotten for the contents that were sent, and only for them. Found in other
     /// contents too, it stays with those; and nothing that was found after it is forgotten. When
@@ -514,8 +533,16 @@ impl Past {
 
     /// Does `change` with what is noted, under the lock, and notes what comes of it.
     fn noted<T>(&mut self, change: impl FnOnce(&mut Self) -> T) -> Result<T, String> {
+        Ok(self.locked(change)?.0)
+    }
+
+    /// The same, with the lock still held.
+    fn locked<T>(
+        &mut self,
+        change: impl FnOnce(&mut Self) -> T,
+    ) -> Result<(T, Option<Lock>), String> {
         let Some(dir) = self.dir.clone() else {
-            return Ok(change(self));
+            return Ok((change(self), None));
         };
         let failed = |e: io::Error| {
             format!(
@@ -523,7 +550,7 @@ impl Past {
             )
         };
         self.clearing = false;
-        let _one = left::lock(&dir).map_err(failed)?;
+        let one = left::lock(&dir).map_err(failed)?;
         let file = dir.join(NOTE);
         self.damages = damages(&dir).map_err(failed)?;
         let mut damaged = false;
@@ -569,7 +596,7 @@ impl Past {
         if damaged {
             return Err(DAMAGED.into());
         }
-        Ok(out)
+        Ok((out, Some(one)))
     }
 
     fn mix(&mut self, mut review: Review, flows: &[Flow]) -> Review {

@@ -118,9 +118,9 @@ Every screen, dialog and state at 1440×900, with made-up flows. Runs are simula
 - [publish-draft.png](publish-draft.png): Publish: what changed in plain words, and the coding agent that reviews it.
 - [publish-on-hold.png](publish-on-hold.png): Publish: the folder is on hold, and why.
 - [publish-callers.png](publish-callers.png): Publish: the callers a new major version leaves behind, and a new version of one made to go along.
-- [publish-unfinished.png](publish-unfinished.png): Publish: sent to GitHub and not known whether its pull request was opened; the main button looks for it on GitHub, and the branch stays.
+- [publish-unfinished.png](publish-unfinished.png): Publish: started, and not known whether its pull request was opened: a link to GitHub, and the way to forget its note here.
+- [publish-earlier-version.png](publish-earlier-version.png): Publish: what an earlier version of the app published, a line for each, above a draft that can be published.
 - [publish-review-again.png](publish-review-again.png): Publish: what earlier reviews found could not be read on this computer; the one button reviews it again.
-- [publish-merge-damaged.png](publish-merge-damaged.png): Publish: the record of a publish on this computer is damaged; it can only be forgotten here, next to a link to its pull request.
 - [publish-no-agent.png](publish-no-agent.png): Publish: no coding agent is ready to review, and why each one is not.
 - [publish-checking.png](publish-checking.png): Publish: the flows repository's checks at work.
 - [publish-reviewing.png](publish-reviewing.png): Publish: the coding agent reads what changed.
@@ -129,13 +129,10 @@ Every screen, dialog and state at 1440×900, with made-up flows. Runs are simula
 - [publish-findings.png](publish-findings.png): Publish: what the review found, at its step; the one button leads to it.
 - [publish-anyway.png](publish-anyway.png): Publish: its pull request is opened as it is, with a reason for what must be fixed.
 - [publish-unreviewed.png](publish-unreviewed.png): Publish: nobody could review it, so it cannot be sent; the agent's own words are under Details.
-- [publish-waiting.png](publish-waiting.png): Publish: open on GitHub, with how it stands; people merge it there.
-- [publish-unseen.png](publish-unseen.png): Publish: its pull request was opened, and how it stands was not looked at yet.
-- [publish-other-contents.png](publish-other-contents.png): Publish: its pull request was opened with other contents than were reviewed.
+- [publish-opened.png](publish-opened.png): Publish: its pull request was opened with what was reviewed; people merge it on GitHub.
+- [publish-other-contents.png](publish-other-contents.png): Publish: its pull request was opened, but not with what was reviewed.
+- [publish-branch-exists.png](publish-branch-exists.png): Publish: its branch is on GitHub already, so nothing was sent, with a link to its pull requests.
 - [publish-busy.png](publish-busy.png): Publish: another editor window is publishing, so nothing was sent.
-- [publish-held.png](publish-held.png): Publish: open on GitHub, and waiting for people there; the one button opens it.
-- [publish-unknown.png](publish-unknown.png): Publish: GitHub could not be asked, so how it stands is not known now.
-- [publish-stopped.png](publish-stopped.png): Publish: not watched now, with why, and the one button that watches it again.
 - [publish-deploying.png](publish-deploying.png): Published, and being deployed now.
 - [publish-deploy-failed.png](publish-deploy-failed.png): Published, and its deploy failed: why, and the one button to the run.
 - [publish-live.png](publish-live.png): Published, and live: Lite reads it, and the deploy that waits for the gateway ended well.

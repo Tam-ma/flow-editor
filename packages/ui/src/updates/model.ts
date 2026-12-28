@@ -32,7 +32,7 @@ export interface ReleaseHost {
   download(progress: (percent: number | null) => void): Promise<void>;
   /**
    * The host holds its work for a restart: refused, as a {@link HostError} of kind `busy`, while
-   * a run, a publish or a merge is under way (its message says what); from then on none starts.
+   * a run or a publish is under way (its message says what); from then on none starts.
    * Its token is what {@link restart} and {@link unreserve} are asked with.
    */
   reserve(): Promise<string>;
@@ -184,7 +184,7 @@ const REAL: Clock = {
  * would lose. Then it waits, says why, and restarts once that work is done.
  *
  * A restart is one move with the host: the page's work is read as it is; the host holds its own
- * (no run, publish or merge starts from then on); the page is frozen and read once more; and only
+ * (no run or publish starts from then on); the page is frozen and read once more; and only
  * then is the host told, with its token, that nothing is unsaved.
  */
 export class Updates {
