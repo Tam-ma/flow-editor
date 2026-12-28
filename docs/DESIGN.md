@@ -2,21 +2,19 @@
 
 ## What it is
 
-One owner-only desktop app, native on macOS and Windows with one installer for each, that edits
-and tests every Tamma flow. It has three sources, and each is a section of the same window. Their
-definitions are moving to one repository ([the flows checkout](#the-flows-checkout)); before that
-they were, and some still are, in the products' own:
+One owner-only desktop app, native on macOS and Windows with one installer for each, that edits and
+tests every Tamma flow. It has three sources, and each is a section of the same window. All
+definitions live in one repository, Tam-ma/flows; see [the flows checkout](#the-flows-checkout).
+Schemas and action catalogs come from a checkout of the product; the runner comes from the same
+checkout, for Lite from a downloaded release:
 
-- **Desktop:** Tamma Desktop's local flows, as definition files in a `tamma-desktop` checkout
-  (the first came with #947; the rest move from Rust into files in waves, #962).
-- **Lite:** the Lite tier's playbooks, as pack JSON in a `tamma-brain` checkout
-  (`crates/tamma-brain-core/packs/*/pack-*.json`), run by the gateway.
-- **Brain:** the Full-mode Elsa workflows of the Desktop pool, in a `tamma` checkout
-  (`apps/tamma-elsa`).
+- **Desktop:** Tamma Desktop's local flows, from `tamma-desktop`.
+- **Lite:** the Lite tier's playbooks, pack JSON, run by the gateway, from `tamma-brain`.
+- **Brain:** the Full-mode Elsa workflows of the Desktop pool, from `tamma`.
 
 It is not part of Tamma and is never shipped to users.
 
-**No real flow is in this repo.** It is public, and Tamma's flows are private. Fixtures, the sample
+**No real flow is in this repo.** Their only home is the public repository Tam-ma/flows. Fixtures, the sample
 data built into the app, tests, documents, screenshots and pull requests use made-up flows only
 (`sample.*`), and so do recorded runs. The copies of schemas and action catalogs describe the tools
 and hold no flow.
@@ -31,8 +29,8 @@ and hold no flow.
 | Tests     | **vitest** for logic; **Playwright** on the UI build for full-window screenshots; `cargo test` for the host | Fast, and the same on macOS and Windows.                                                                                                      |
 | CI        | GitHub Actions on Ubuntu, macOS and Windows                                                                 | The owner tests on Windows; every PR proves it there.                                                                                         |
 
-Rust builds use `CARGO_TARGET_DIR=/Volumes/Big/cargo-build/flow-editor/target`,
-`CARGO_BUILD_BUILD_DIR=/Volumes/Big/cargo-build/flow-editor/build`, `CARGO_BUILD_JOBS=6`
+Rust builds use `CARGO_TARGET_DIR`,
+`CARGO_BUILD_BUILD_DIR`, `CARGO_BUILD_JOBS=6`
 locally.
 
 ## Layout
@@ -770,11 +768,10 @@ address, but it may quote a flow.
 
 **Holds.** `HOLDS` in `publish/mod.rs` has a line for each folder of the flows repository: nothing,
 or the reason why it takes no new versions for now, which the app shows. One flow of a folder on
-hold holds the whole publish. Desktop's two folders, `shared` and `local`, are on hold: the flows
-repository has no product checks for them yet and refuses them. Brain is on hold until the results
-above are built, and until a publish counts the number in a Brain definition against `main` again,
-right before the review: two people who count from the same version get the same number. A test fails
-when Brain's line goes without that.
+hold holds the whole publish. Desktop's two folders, `shared` and `local`, are on hold in the
+editor. Brain is on hold until the results above are built, and until a publish counts the number in
+a Brain definition against `main` again, right before the review: two people who count from the same
+version get the same number. A test fails when Brain's line goes without that.
 
 **Afterwards** GitHub tells of the pull request (checks, review, merged) and, for each product, of
 its staging and its production: the version in use is that of the newest deploy that worked, and the
@@ -1246,7 +1243,7 @@ Each source's rules and runner come from the repository and commit that `flows.j
 - No secrets in code, logs or PRs. `gh` and git use the owner's existing sign-in.
 - Desktop sandbox runs never point at a real project folder (a floor in #963). Lite runs use
   tamma-brain's offline workerd path, never a Cloudflare deploy. Brain runs use a local Elsa with an
-  in-memory store (no Docker: Docker on this machine is the owner's), never the live cells.
+  in-memory store, no Docker, never the live cells.
 
 ## PR plan (stacked)
 
@@ -1268,5 +1265,6 @@ Each source's rules and runner come from the repository and commit that `flows.j
 8. **Brain source:** Elsa adapter, checks, versions, CLI and the section in the app (built); then the
    client for Tamma's headless runner (in memory, no Docker), and publish to the flows repository.
 
-Each PR: tests first, one review by a different model, fixes, merge when every check is green on a
-head that contains `main` (main merged in, never rebased).
+Each PR: tests first; the three independent reviews of [AGENTS.md](../AGENTS.md) are finished and
+passed for the exact final commit; every check is green on a head that contains `main` (main merged
+in, never rebased); then merge.
