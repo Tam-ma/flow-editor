@@ -306,6 +306,8 @@ fn says_which_agents_are_ready_and_takes_the_one_that_was_chosen() {
     w.publisher.cancel(job).unwrap();
     w.until(job, |s| matches!(s, State::Cancelled));
 
+    let nobody_chose = || fs::remove_file(w.dir.join("data/publishes/agent")).unwrap();
+    nobody_chose();
     // One that nobody is signed in to counts as none, and the next one is taken.
     fs::write(w.gh("claude-signed-out"), "").unwrap();
     assert_eq!(ready(&w), is(false, true));
@@ -325,6 +327,7 @@ fn says_which_agents_are_ready_and_takes_the_one_that_was_chosen() {
     w.publisher.cancel(job).unwrap();
     w.until(job, |s| matches!(s, State::Cancelled));
 
+    nobody_chose();
     fs::write(w.gh("codex-signed-out"), "").unwrap();
     let why = w.asked().1.review.why.unwrap();
     assert!(
@@ -1184,7 +1187,7 @@ fn what_another_editor_found_while_the_branch_is_looked_up_holds_the_pull_reques
         panic!("{state:?}")
     };
     assert!(message.contains("was found in these files"), "{message}");
-    assert_eq!(*fate, Fate::Unknown);
+    assert_eq!(*fate, Fate::NoPull);
     // The branch is left, and its note.
     assert!(!a.gh("opened").exists());
     assert_eq!(a.publisher.unfinished().len(), 1);

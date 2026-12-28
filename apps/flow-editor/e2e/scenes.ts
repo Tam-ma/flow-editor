@@ -1249,7 +1249,7 @@ export const SCENES: Scene[] = [
   },
   {
     name: "publish-unfinished",
-    says: "Publish: started, and not known whether its pull request was opened: a link to GitHub, and the way to forget its note here.",
+    says: "Publish: started and not finished: a link to GitHub, and the way to forget its note here.",
     go: async (page) => {
       await asked(page, { leaves: true });
       await page.getByTestId("publish-yes").click();
@@ -1258,9 +1258,9 @@ export const SCENES: Scene[] = [
   },
   {
     name: "publish-earlier-version",
-    says: "Publish: what an earlier version of the app published, a line for each, above a draft that can be published.",
+    says: "Publish: what an earlier version of the app noted, a line for each, above a draft that can be published.",
     go: async (page) => {
-      const note = { contents: null, broken: null, mark: "a-made-up-mark" };
+      const note = { files: [], contents: null, broken: null, mark: "a-made-up-mark" };
       const [one, two] = ["flow/lite-sample-pack-1.1.0", "flow/local-sample.one-1.0.0"];
       await publishing(page, {
         left: [

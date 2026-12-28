@@ -4,9 +4,10 @@
 use super::check::sha256;
 use super::shell::{End, Said, Shell, SHORT};
 use super::tools::Need;
-use super::{Other, PublishAuth, Pull, FLOWS};
+use super::{Failure, Fate, Other, PublishAuth, Pull, FLOWS};
 use crate::flows::semver;
 use crate::github::copy::{app_helper_for, credential_config, gh_helper};
+use crate::github::secret::Token;
 use crate::published::is_revision;
 use serde::Deserialize;
 use serde_json::Value;
@@ -14,6 +15,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;
+
+const NO_ANSWER: &str = "GitHub's answer could not be read";
 
 pub const MAIN: &str = "refs/remotes/origin/main";
 
@@ -252,7 +255,7 @@ impl Account {
 /// Sends a GitHub API request with the app's keychain OAuth token. Never logs the token, and
 /// refuses redirects so the token is never sent to another host.
 fn token_api(
-    token_fn: &dyn Fn() -> Result<crate::github::secret::Token, String>,
+    token_fn: &dyn Fn() -> Result<Token, String>,
     api_base: &str,
     method: &str,
     path: &str,
@@ -260,6 +263,19 @@ fn token_api(
     at_most: Duration,
 ) -> Result<Value, End> {
     let token = token_fn().map_err(End::from)?;
+    let (status, text) = call(&token, api_base, method, path, body, at_most)?;
+    Ok(answered(status, &text)?)
+}
+
+/// One request with this very token: the status of GitHub's answer, and its text.
+fn call(
+    token: &Token,
+    api_base: &str,
+    method: &str,
+    path: &str,
+    body: Option<&Value>,
+    at_most: Duration,
+) -> Result<(u16, String), End> {
     let url = format!(
         "{}/{}",
         api_base.trim_end_matches('/'),
@@ -290,19 +306,30 @@ fn token_api(
     let mut answer = answer.map_err(|_| End::from("GitHub cannot be reached"))?;
     let status = answer.status().as_u16();
     let text = answer.body_mut().read_to_string().unwrap_or_default();
+    Ok((status, text))
+}
+
+/// What GitHub answered, or why that is no answer.
+fn answered(status: u16, text: &str) -> Result<Value, String> {
     if status == 401 {
         return Err("the GitHub sign-in is no longer accepted: sign in again".into());
     }
     if !(200..300).contains(&status) {
-        let msg = serde_json::from_str::<Value>(&text)
+        let msg = serde_json::from_str::<Value>(text)
             .ok()
             .and_then(|v| v["message"].as_str().map(str::to_owned));
         return Err(match msg {
-            Some(m) if !m.is_empty() => format!("GitHub answered (HTTP {status}): {m}").into(),
-            _ => format!("GitHub answered (HTTP {status})").into(),
+            Some(m) if !m.is_empty() => format!("GitHub answered (HTTP {status}): {m}"),
+            _ => format!("GitHub answered (HTTP {status})"),
         });
     }
-    serde_json::from_str(&text).map_err(|_| End::from("GitHub's answer could not be read"))
+    serde_json::from_str(text).map_err(|_| NO_ANSWER.into())
+}
+
+/// The account in an answer to `user`.
+fn account_in(user: &Value) -> Result<Account, End> {
+    Account::deserialize(user)
+        .map_err(|_| End::from("GitHub did not say which account is signed in"))
 }
 
 /// Who is signed in now. `gh` keeps its token, or the app reads its own from the keychain.
@@ -312,12 +339,7 @@ pub fn account(shell: &Shell) -> Result<Account, End> {
     } = &shell.auth
     {
         let user = token_api(token.as_ref(), api_base, "GET", "user", None, SHORT)?;
-        let login = user["login"].as_str().map(str::to_owned);
-        let id = user["id"].as_u64();
-        return match (login, id) {
-            (Some(login), Some(id)) => Ok(Account { login, id }),
-            _ => Err("GitHub did not say which account is signed in".into()),
-        };
+        return account_in(&user);
     }
     let said = shell.gh(&["api", "user", "--jq", "{login, id}"], SHORT)?;
     if let (true, Ok(account)) = (said.ok(), serde_json::from_str::<Account>(&said.out)) {
@@ -398,7 +420,7 @@ pub fn pulls(shell: &Shell, branch: &str) -> Result<Vec<Found>, End> {
         token_api(token.as_ref(), api_base, "GET", &at, None, SHORT)?
     } else {
         // The same names as in the answer itself, and no more of it than is read.
-        let only = "map({number, html_url, base: {ref: .base.ref}, head: {sha: .head.sha}})";
+        let only = "map({number, base: {ref: .base.ref}, head: {sha: .head.sha}})";
         let said = shell.gh(&["api", &at, "--jq", only], SHORT)?;
         serde_json::from_str(&said.out)
             .ok()
@@ -407,7 +429,7 @@ pub fn pulls(shell: &Shell, branch: &str) -> Result<Vec<Found>, End> {
     };
     let found = |pull: &Value| {
         Some(Found {
-            pull: serde_json::from_value(pull.clone()).ok()?,
+            pull: Pull::new(pull["number"].as_u64()?),
             head: pull["head"]["sha"].as_str()?.to_owned(),
             base: pull["base"]["ref"].as_str()?.to_owned(),
         })
@@ -415,56 +437,107 @@ pub fn pulls(shell: &Shell, branch: &str) -> Result<Vec<Found>, End> {
     let mut all: Vec<Found> = answer
         .as_array()
         .and_then(|all| all.iter().map(found).collect())
-        .ok_or("GitHub's answer could not be read")?;
+        .ok_or(NO_ANSWER)?;
     all.sort_by_key(|p| p.base != "main");
     Ok(all)
 }
 
-/// Opens the pull request, or says why GitHub did not. With the commit that GitHub opened it at,
-/// when it says that: it takes the branch by its name.
+/// Who said yes is who sends it, or it ends.
+pub fn same(now: &Account, yes: &str) -> Result<(), End> {
+    if now.login == yes {
+        return Ok(());
+    }
+    Err(format!(
+        "{} is signed in to GitHub now, and {yes} was when you said yes. No pull request was asked \
+         for",
+        now.login
+    )
+    .into())
+}
+
+/// A pull request that GitHub opened, with the commit and the account it opened it for, each when
+/// it says that: it takes the branch by its name.
+#[derive(Debug)]
+pub struct New {
+    pub pull: Pull,
+    pub head: Option<String>,
+    pub login: Option<String>,
+}
+
+/// What GitHub said to the request to open one, each part of it on its own; else `why` not. Only a
+/// refusal of GitHub's own says that there is none.
+fn new(text: &str, status: Option<u16>, why: String) -> Result<New, End> {
+    let answer: Value = serde_json::from_str(text).unwrap_or_default();
+    if let Some(number) = answer["number"].as_u64().filter(|n| *n > 0) {
+        return Ok(New {
+            pull: Pull::new(number),
+            head: answer["head"]["sha"].as_str().map(str::to_owned),
+            login: answer["user"]["login"].as_str().map(str::to_owned),
+        });
+    }
+    // 408: it waited too long for the request, or for itself.
+    let refused = status.is_some_and(|s| (400..500).contains(&s) && s != 408);
+    let (says, fate) = if refused {
+        ("GitHub did not open the pull request", Fate::NoPull)
+    } else {
+        (
+            "GitHub did not say whether it opened the pull request",
+            Fate::Unknown,
+        )
+    };
+    Err(Failure {
+        message: format!("{says}: {why}"),
+        fate,
+        ..Failure::default()
+    }
+    .into())
+}
+
+/// Opens the pull request as `account`, or says why GitHub did not.
 pub fn open(
     shell: &Shell,
+    account: &str,
     title: &str,
     body: &str,
     branch: &str,
-) -> Result<(Pull, Option<String>), End> {
+) -> Result<New, End> {
     let request =
         serde_json::json!({ "title": title, "body": body, "head": branch, "base": "main" });
     let at = format!("repos/{FLOWS}/pulls");
+    let at_most = shell.network.min(SHORT);
     if let PublishAuth::AppToken {
         token, api_base, ..
     } = &shell.auth
     {
-        let v = token_api(
-            token.as_ref(),
-            api_base,
-            "POST",
-            &at,
-            Some(&request),
-            shell.network.min(SHORT),
-        )?;
-        let head = v["head"]["sha"].as_str().map(str::to_owned);
-        return serde_json::from_value::<Pull>(v)
-            .map(|pull| (pull, head))
-            .map_err(|_| End::from("GitHub's answer could not be read"));
+        // One token for both, whoever signs in meanwhile.
+        let token = token().map_err(End::from)?;
+        let (status, user) = call(&token, api_base, "GET", "user", None, SHORT)?;
+        same(&account_in(&answered(status, &user)?)?, account)?;
+        return match call(&token, api_base, "POST", &at, Some(&request), at_most) {
+            Ok((status, text)) => {
+                let why = answered(status, &text).err();
+                new(&text, Some(status), why.unwrap_or_else(|| NO_ANSWER.into()))
+            }
+            Err(End::Failed(f)) => new("", None, f.message),
+            Err(end) => Err(end),
+        };
     }
     let file = shell.files.dir.join("pull-request.json");
     fs::write(&file, request.to_string()).map_err(|e| e.to_string())?;
     let file = file.to_string_lossy();
-    let args = ["api", "--method", "POST", &at, "--input", &file];
-    let only = ["--jq", "{number, html_url, head: .head.sha}"];
-    let said = shell.gh(&[&args[..], &only[..]].concat(), shell.network.min(SHORT))?;
-    #[derive(Deserialize)]
-    struct New {
-        #[serde(flatten)]
-        pull: Pull,
-        head: Option<String>,
+    match shell.gh(&["api", "--method", "POST", &at, "--input", &file], at_most) {
+        Ok(said) if said.ok() => new(&said.out, None, NO_ANSWER.into()),
+        Ok(said) => {
+            // As `gh` writes it: "gh: Validation Failed (HTTP 422)".
+            let status = said.err.iter().rev().find_map(|l| {
+                let (_, rest) = l.rsplit_once("(HTTP ")?;
+                rest.strip_suffix(')')?.parse().ok()
+            });
+            new(&said.out, status, said.why())
+        }
+        Err(End::Failed(f)) => new("", None, f.message),
+        Err(end) => Err(end),
     }
-    serde_json::from_str::<New>(&said.out)
-        .ok()
-        .filter(|_| said.ok())
-        .map(|new| (new.pull, new.head))
-        .ok_or_else(|| said.why().into())
 }
 
 /// What is asked about a pull request's files.
@@ -554,7 +627,35 @@ pub fn others(shell: &Shell, files: &BTreeSet<&str>) -> Result<Vec<Other>, End> 
 mod tests {
     use super::*;
     use crate::publish::tools::Finder;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
+
+    #[test]
+    fn reads_what_a_partial_answer_has_and_calls_only_a_refusal_no() {
+        let read = |text: &str| new(text, Some(201), "x".into()).unwrap();
+        let all = read(r#"{"number":7,"head":{"sha":"a"},"user":{"login":"b"},"html_url":3}"#);
+        assert_eq!(all.pull.url, "https://github.com/Tam-ma/flows/pull/7");
+        assert_eq!(
+            (all.head.as_deref(), all.login.as_deref()),
+            (Some("a"), Some("b"))
+        );
+        let bare = read(r#"{"number":7,"head":"a"}"#);
+        assert_eq!((bare.pull.number, bare.head, bare.login), (7, None, None));
+        for (status, fate) in [
+            (Some(422), Fate::NoPull),
+            (Some(408), Fate::Unknown),
+            (Some(502), Fate::Unknown),
+            (Some(201), Fate::Unknown),
+            (None, Fate::Unknown),
+        ] {
+            for text in ["", "{}", r#"{"number":0}"#, r#"{"number":"7"}"#] {
+                let Err(End::Failed(f)) = new(text, status, "x".into()) else {
+                    panic!("{text}");
+                };
+                assert_eq!(f.fate, fate, "{status:?} {text}");
+            }
+        }
+    }
 
     #[test]
     fn app_token_auth_queries_github_api_without_gh() {
@@ -563,7 +664,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let server = std::thread::spawn(move || {
-            for _ in 0..5 {
+            for _ in 0..7 {
                 let (mut stream, _) = listener.accept().unwrap();
                 let req = crate::stand_in::whole(&mut stream);
                 assert!(
@@ -579,7 +680,7 @@ mod tests {
                 } else if line.starts_with("GET /repos/Tam-ma/flows/pulls?") {
                     r#"[]"#
                 } else if line.starts_with("POST /repos/Tam-ma/flows/pulls ") {
-                    r#"{"number":12,"html_url":"https://github.com/Tam-ma/flows/pull/12"}"#
+                    r#"{"number":12,"head":null,"user":{"login":"device-user"}}"#
                 } else if line.starts_with("POST /graphql ") {
                     r#"{"data":{"repository":{"open":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}"#
                 } else {
@@ -593,13 +694,12 @@ mod tests {
                 stream.write_all(resp.as_bytes()).unwrap();
             }
         });
-        let auth = PublishAuth::AppToken {
+        let auth = |token| PublishAuth::AppToken {
             login: "device-user".into(),
-            token: Arc::new(|| {
-                Ok(crate::github::secret::Token::new("sample-device-token".into()).unwrap())
-            }),
+            token,
             api_base: format!("http://{addr}"),
         };
+        let ours = || Ok(Token::new("sample-device-token".into()).unwrap());
         // No `gh` in Finder at all — only git is needed!
         let shell = Shell::open(
             &Finder::default(),
@@ -610,12 +710,28 @@ mod tests {
             Default::default(),
         )
         .unwrap()
-        .with_auth(auth);
+        .with_auth(auth(Arc::new(ours)));
         let acc = sign_in(&shell).unwrap();
         assert_eq!(acc.login, "device-user");
         assert!(pulls(&shell, "flow/lite-sample-1.0.0").unwrap().is_empty());
-        let opened = open(&shell, "Title", "Body", "flow/lite-sample-1.0.0").unwrap();
-        assert_eq!(opened.0.number, 12);
+        // Another account signs in after the token was taken: it opens nothing.
+        let taken = Arc::new(AtomicBool::new(false));
+        let then = taken.clone();
+        let shell = shell.with_auth(auth(Arc::new(move || {
+            assert!(!then.swap(true, Ordering::SeqCst), "one token for both");
+            Ok(Token::new("sample-device-token".into()).unwrap())
+        })));
+        let open = |account| open(&shell, account, "Title", "Body", "flow/lite-sample-1.0.0");
+        let opened = open("device-user").unwrap();
+        assert_eq!(opened.pull, Pull::new(12));
+        assert_eq!(
+            (opened.head, opened.login),
+            (None, Some("device-user".into()))
+        );
+        taken.store(false, Ordering::SeqCst);
+        // It is not asked for one when the token is not the account's.
+        assert!(open("somebody").is_err());
+        let shell = shell.with_auth(auth(Arc::new(ours)));
         let other = others(&shell, &BTreeSet::from(["lite/a/1.0.0.json"])).unwrap();
         assert!(other.is_empty());
         server.join().unwrap();

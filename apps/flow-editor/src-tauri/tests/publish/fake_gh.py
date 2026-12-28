@@ -62,7 +62,10 @@ elif args[:4] == ["api", "--method", "POST", REPO + "/pulls"]:
     pause()
     body = json.loads(Path(args[args.index("--input") + 1]).read_text("utf-8"))
     (home / "opened").write_text(json.dumps(body), "utf-8")
-    pull = {"number": 7, "html_url": "https://github.com/Tam-ma/flows/pull/7", "head": hub("rev-parse", body["head"])}
+    # As GitHub answers, with more in it than is read.
+    pull = {"number": 7, "html_url": "https://github.com/Tam-ma/flows/pull/7", "state": "open"}
+    pull["head"] = {"ref": body["head"], "sha": hub("rev-parse", body["head"])}
+    pull["user"] = {"login": read("login", "someone")}
     if (home / "refuses").exists():
         fail("gh: Validation Failed (HTTP 422)")
     if (home / "loses-answer").exists():

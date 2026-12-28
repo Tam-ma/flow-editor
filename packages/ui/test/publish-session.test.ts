@@ -8,7 +8,7 @@ import type { MemoryHost } from "../src/memoryHost.ts";
 import { type PublishSource, requestOf, useChoices } from "../src/publish/candidates.ts";
 import type { PublishRequest, ReviewFinding } from "../src/publish/host.ts";
 import { cleanReview, MemoryPublisher, noteOf } from "../src/publish/memoryPublisher.ts";
-import { answersOf } from "../src/publish/review.ts";
+import { answersOf, withReasons } from "../src/publish/review.ts";
 import { EVERY_MS, PublishSession, useProgress } from "../src/publish/session.ts";
 import { type SourceDef, sourceOf } from "../src/sources.ts";
 import { flow, LOCAL, ROOT, seeded } from "./flows-app.tsx";
@@ -30,7 +30,11 @@ const request: PublishRequest = {
   reference: [],
 };
 const YES = { kept: [] };
-const NOTE = noteOf({ branch: "flow/local-sample.one-1.0.1", commit: "a" });
+const NOTE = noteOf({
+  branch: "flow/local-sample.one-1.0.1",
+  commit: "a",
+  files: ["local/sample.one/1.0.1.json"],
+});
 function session() {
   const host = new MemoryPublisher();
   host.pauseMs = 1;
@@ -202,11 +206,42 @@ describe("a publish", () => {
     expect(lost.state()).toMatchObject({ state: "failed", fate: "unknown" });
   });
 
+  it("is uncertain when the answer to the yes is lost, until the host says how it stands", async () => {
+    // As the window gives it, when the host itself said nothing.
+    for (const lost of [new Error("no answer"), new HostError("io", "no answer")]) {
+      const { host, s, state, until, start } = session();
+      await start();
+      await until("confirm");
+      const [confirm, read] = [host.confirm.bind(host), host.read.bind(host)];
+      host.confirm = async (...yes) => {
+        await confirm(...yes);
+        throw lost;
+      };
+      let answers = false;
+      host.read = async () => {
+        if (!answers) throw new Error("no answer");
+        const opened = { state: "opened", pull: { number: 7, url: "" } } as const;
+        return { ...opened, contents: "reviewed" };
+      };
+      const yes = s.confirm(YES);
+      await waitFor(() => expect(s.getState()?.unread).toBe("no answer"));
+      expect(s.getState()).toMatchObject({ refused: null, sent: true, telling: true });
+      // Nothing more is told until then: not a second yes either.
+      await s.confirm(YES);
+      expect(host.calls.filter((c) => c.startsWith("confirm"))).toHaveLength(1);
+      answers = true;
+      await yes;
+      expect(state()).toMatchObject({ state: "opened", pull: { number: 7 } });
+      expect(s.getState()).toMatchObject({ refused: null, unread: null, telling: false });
+      host.read = read;
+    }
+  });
+
   it("reads the notes again when the host refuses, also to start", async () => {
     const { host, s, until, start } = session();
     await start();
     await until("confirm");
-    host.confirm = () => Promise.reject(new Error("no"));
+    host.confirm = () => Promise.reject(new HostError("invalid", "no"));
     host.left = [NOTE];
     await s.confirm(YES);
     expect(s.getLeft()).toEqual([NOTE]);
@@ -257,6 +292,15 @@ describe("a review", () => {
     await s.confirm(all!);
     await until("opened");
     expect(host.answers).toEqual(all);
+  });
+
+  it("has its reasons shown in the text, and only in the block at its end", () => {
+    const mark = "<!-- tamma-flow-review -->";
+    const body = `"reason": "" ${mark}\n{ "reason": "", "reason": null, "reason": "" }`;
+    expect(withReasons(body, [' Say "$&" @you. ', ""])).toBe(
+      `"reason": "" ${mark}\n{ "reason": "Say \\"$\\u0026\\" \\u0040you.", "reason": null, "reason": "" }`,
+    );
+    expect(withReasons('"reason": ""', ["x"])).toBe('"reason": ""');
   });
 
   it("that there is none of is not sent, whatever is said, but reviewed by another agent", async () => {

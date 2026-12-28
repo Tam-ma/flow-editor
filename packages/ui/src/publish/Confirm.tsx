@@ -2,7 +2,7 @@
 import { useId, useState } from "react";
 import type { PublishPlan, ReviewAgent, ReviewAnswers, ReviewFinding } from "./host.ts";
 import { Details, Others, Row, Stages, sentence } from "./parts.tsx";
-import { answersOf } from "./review.ts";
+import { answersOf, withReasons } from "./review.ts";
 import type { JobVersion } from "./session.ts";
 
 /** The most changes of one version that are listed at once. */
@@ -68,6 +68,7 @@ function Finding(props: {
       {must && props.reason !== null ? (
         <label htmlFor={id}>
           Why it goes out as it is
+          <span className="muted small">What you write here will stand in the pull request.</span>
           <input
             id={id}
             value={props.reason}
@@ -205,7 +206,13 @@ export function Confirm(props: {
         reviews and its checks have passed.
       </p>
       <Details>
-        <Plan plan={plan} versions={versions} />
+        <Plan
+          plan={plan}
+          text={withReasons(
+            plan.body,
+            musts.map((f) => reasons.get(review.findings.indexOf(f)) ?? ""),
+          )}
+        />
       </Details>
       <div className="dialog-actions">
         <button type="button" onClick={props.onCancel} disabled={telling}>
@@ -268,7 +275,7 @@ export function Confirm(props: {
 }
 
 /** All that is about to be sent, to the letter. */
-function Plan(props: { plan: PublishPlan; versions: readonly JobVersion[] }) {
+function Plan(props: { plan: PublishPlan; text: string }) {
   const { plan } = props;
   const { review } = plan;
   return (
@@ -289,7 +296,7 @@ function Plan(props: { plan: PublishPlan; versions: readonly JobVersion[] }) {
       <Row name="Title">{plan.title}</Row>
       <Row name="Text">
         {/* biome-ignore lint/a11y/noNoninteractiveTabindex: a long text is scrolled by keyboard */}
-        <pre tabIndex={0}>{plan.body}</pre>
+        <pre tabIndex={0}>{props.text}</pre>
       </Row>
       <Row name="Checked with">
         {plan.checks

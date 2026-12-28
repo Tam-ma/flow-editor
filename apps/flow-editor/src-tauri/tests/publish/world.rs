@@ -225,6 +225,8 @@ impl World {
         w.put("checkout", "staged.txt", "staged");
         git(&checkout, &["add", "staged.txt"]);
         w.put("checkout", ".gitignore", ".flow-editor/\nchanged\n");
+        // Nothing is published without a place for its note.
+        w.noted(&w.publisher);
         w
     }
 

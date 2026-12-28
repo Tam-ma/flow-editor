@@ -7,7 +7,7 @@ use std::fs;
 use std::path::PathBuf;
 use tamma_flow_editor_lib::flows::ErrorKind;
 use tamma_flow_editor_lib::publish::{
-    review::Answers, Broken, Contents, Fate, Left, Place, Plan, State,
+    review::Answers, Broken, Contents, Fate, Left, Place, Plan, Publisher, State,
 };
 
 /// A publish that GitHub refused to open, and its note.
@@ -52,7 +52,7 @@ fn a_pull_request_with_what_was_reviewed_leaves_no_note() {
     assert!(matches!(w.yes(job, &plan), State::Opened { .. }));
     assert_eq!(
         fs::read_to_string(copy).unwrap(),
-        json!({ "format": 1, "kept": { "branch": BRANCH, "commit": plan.commit, "opened": null } })
+        json!({ "format": 1, "kept": { "branch": BRANCH, "files": [FILE], "commit": plan.commit, "opened": null } })
             .to_string()
     );
     assert!(!file.exists() && w.publisher.unfinished().is_empty());
@@ -61,14 +61,39 @@ fn a_pull_request_with_what_was_reviewed_leaves_no_note() {
 #[test]
 fn a_pull_request_with_anything_else_is_a_warning_and_stays_noted() {
     for (name, says, want) in [
-        ("other", json!({ "head": "e".repeat(40) }), Contents::Other),
+        (
+            "other",
+            json!({ "head": { "sha": "e".repeat(40) } }),
+            Contents::Other,
+        ),
         ("silent", json!({ "head": null }), Contents::Unknown),
-        ("odd", json!({ "head": "main" }), Contents::Unknown),
+        (
+            "odd",
+            json!({ "head": { "sha": "main" } }),
+            Contents::Unknown,
+        ),
+        // Nothing but its number, and an address that is none.
+        (
+            "bare",
+            json!({ "head": null, "user": null, "html_url": null }),
+            Contents::Unknown,
+        ),
+        (
+            "elsewhere",
+            json!({ "head": 1, "html_url": "https://example.invalid" }),
+            Contents::Unknown,
+        ),
+        (
+            "account",
+            json!({ "user": { "login": "another" } }),
+            Contents::OtherAccount,
+        ),
     ] {
         let (w, plan, state) = opens(&format!("opens-{name}"), says);
         assert!(
             matches!(&state, State::Opened { pull, contents, unnoted: None }
-                if pull.number == 7 && *contents == want),
+                if pull.number == 7 && *contents == want
+                    && pull.url == "https://github.com/Tam-ma/flows/pull/7"),
             "{state:?}"
         );
         // Also in the next editor, and there is nothing more asked of GitHub.
@@ -88,7 +113,7 @@ fn what_was_found_is_done_with_only_when_it_is_what_was_opened() {
     use tamma_flow_editor_lib::publish::review::Kept;
     for (name, says, stays) in [
         ("same", json!({}), 0),
-        ("other", json!({ "head": "e".repeat(40) }), 1),
+        ("other", json!({ "head": { "sha": "e".repeat(40) } }), 1),
         ("silent", json!({ "head": null }), 1),
     ] {
         let w = World::new(&format!("found-{name}"));
@@ -110,14 +135,18 @@ fn what_was_found_is_done_with_only_when_it_is_what_was_opened() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn nothing_is_sent_when_it_cannot_be_noted_first() {
+    use std::os::unix::fs::PermissionsExt;
     let w = World::new("no-room");
-    w.noted(&w.publisher);
     let (job, plan) = w.asked();
-    // A folder is where the note goes.
-    fs::create_dir_all(w.left(&plan.commit).join("x")).unwrap();
-    let State::Failed { message, fate, .. } = w.yes(job, &plan) else {
+    let dir = w.dir.join("data/unfinished");
+    fs::write(dir.join("sending.lock"), "").unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o500)).unwrap();
+    let state = w.yes(job, &plan);
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    let State::Failed { message, fate, .. } = state else {
         panic!();
     };
     assert!(message.contains("nothing was sent"), "{message}");
@@ -138,12 +167,9 @@ fn a_version_with_a_note_is_not_published_again_before_it_is_forgotten() {
     assert_eq!(start(&w).unwrap_err().kind, ErrorKind::Exists);
     assert_eq!(w.calls(), calls);
     // Another version is not held by it.
-    let other = "lite/other-pack/1.0.0.json";
-    w.put("checkout", other, &text("other-pack", "1.0.0", "fine"));
-    let mut request = w.request();
-    request.flows = vec![w.chosen(other, "New.")];
+    w.put("checkout", OTHER, &text("other-pack", "1.0.0", "fine"));
     fs::remove_file(w.gh("opened")).unwrap();
-    let job = w.publisher.start(w.setup(), request).unwrap();
+    let job = publishes(&w, &[OTHER]).unwrap();
     let plan = w.plan(job);
     assert!(matches!(w.yes(job, &plan), State::Opened { .. }));
 
@@ -158,9 +184,11 @@ fn a_note_that_came_after_the_question_holds_the_yes() {
     let (job, plan) = w.asked();
     // Another editor sent the same version meanwhile, and its branch is gone again.
     let theirs = "d".repeat(40);
-    let note =
-        json!({ "format": 1, "kept": { "branch": BRANCH, "commit": theirs, "opened": null } });
-    fs::create_dir_all(w.dir.join("data/unfinished")).unwrap();
+    // It is named for another one of its versions.
+    let other = "flow/lite-other-pack-1.0.0";
+    let files = ["lite/other-pack/1.0.0.json", FILE];
+    let note = json!({ "format": 1, "kept":
+        { "branch": other, "files": files, "commit": theirs, "opened": null } });
     fs::write(w.left(&theirs), note.to_string()).unwrap();
     let State::Failed { message, fate, .. } = w.yes(job, &plan) else {
         panic!();
@@ -168,6 +196,96 @@ fn a_note_that_came_after_the_question_holds_the_yes() {
     assert!(message.contains("forget its note"), "{message}");
     assert_eq!((fate, &*w.branches()), (Fate::NotOpened, "main"));
     assert_eq!(w.publisher.unfinished().len(), 1);
+}
+
+const OTHER: &str = "lite/other-pack/1.0.0.json";
+
+/// Asks to publish these files, the first of which names the pull request.
+fn publishes(w: &World, files: &[&str]) -> Result<u32, tamma_flow_editor_lib::flows::HostError> {
+    let mut request = w.request();
+    request.flows = files.iter().map(|f| w.chosen(f, "New.")).collect();
+    w.publisher.start(w.setup(), request)
+}
+
+#[test]
+fn a_note_names_every_version_and_holds_each_of_them() {
+    let w = World::new("several");
+    w.put("checkout", OTHER, &text("other-pack", "1.0.0", "fine"));
+    fs::write(w.gh("refuses"), "").unwrap();
+    let job = publishes(&w, &[FILE, OTHER]).unwrap();
+    let plan = w.plan(job);
+    assert!(matches!(w.yes(job, &plan), State::Failed { .. }));
+    let note = w.publisher.unfinished().remove(0);
+    assert_eq!(note.files, [FILE, OTHER]);
+    // The branch is named for the first, and gone from GitHub.
+    w.hub(&["branch", "-D", BRANCH]);
+    let calls = w.calls();
+    for files in [&[OTHER][..], &[FILE], &[OTHER, FILE]] {
+        let e = publishes(&w, files).unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Exists, "{files:?}");
+    }
+    assert_eq!(w.calls(), calls);
+}
+
+#[test]
+fn a_version_with_a_note_does_not_go_along_with_another() {
+    let (w, _) = left("goes-along");
+    w.hub(&["branch", "-D", BRANCH]);
+    w.put("checkout", OTHER, &text("other-pack", "1.0.0", "fine"));
+    let e = publishes(&w, &[OTHER, FILE]).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Exists);
+    assert!(e.message.contains("forget its note"), "{e}");
+}
+
+const UNREAD: &str = "A note can't be read right now. Try again.";
+
+#[test]
+fn nothing_is_published_while_a_note_or_their_folder_cannot_be_read() {
+    let w = World::new("unread");
+    let dir = w.dir.join("data/unfinished");
+    // What is there cannot be read as a file, or as a folder, by anybody.
+    let note = || {
+        let _ = fs::remove_file(&dir);
+        fs::create_dir_all(w.left(&"d".repeat(40))).unwrap();
+    };
+    let folder = || {
+        fs::remove_dir_all(&dir).unwrap();
+        fs::write(&dir, "").unwrap();
+    };
+    for cannot in [&note as &dyn Fn(), &folder] {
+        cannot();
+        let e = w.publisher.start(w.setup(), w.request()).unwrap_err();
+        assert_eq!((e.kind, &*e.message), (ErrorKind::Io, UNREAD));
+        let shown = w.publisher.unfinished().remove(0);
+        assert_eq!((shown.broken, shown.mark), (Some(Broken::Unread), None));
+    }
+    assert!(w.calls().is_empty());
+    // Nor after the yes.
+    fs::remove_file(&dir).unwrap();
+    let (job, plan) = w.asked();
+    note();
+    let State::Failed { message, fate, .. } = w.yes(job, &plan) else {
+        panic!();
+    };
+    assert_eq!((&*message, fate), (UNREAD, Fate::NotOpened));
+    assert_eq!(w.branches(), "main");
+}
+
+#[test]
+fn nothing_is_published_without_a_place_for_its_note() {
+    let w = World::new("no-place");
+    let refused = |p: &Publisher| {
+        let e = p.start(w.setup(), w.request()).unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Io);
+        assert!(e.message.contains("can't be found or made"), "{e}");
+    };
+    // The app's folder was not found, and then it cannot be made.
+    refused(&Publisher::default());
+    let next = Publisher::default();
+    fs::write(w.dir.join("no-folder"), "").unwrap();
+    next.watch(w.dir.join("no-folder/data"));
+    refused(&next);
+    assert!(w.calls().is_empty());
 }
 
 #[test]
@@ -229,6 +347,8 @@ fn a_note_that_says_something_else_is_damaged_and_holds_nothing() {
         String::new(),
         whole["kept"].to_string(),
         with("branch", json!("main")),
+        with("files", json!([])),
+        with("files", json!(["../x"])),
         with("commit", json!("e".repeat(40))),
         with("opened", json!({ "pull": 0, "contents": "other" })),
         with("opened", json!({ "pull": 7, "contents": "reviewed" })),

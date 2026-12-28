@@ -9,7 +9,6 @@ use super::shell::{End, Shell};
 use super::tools::Need;
 use super::{
     Contents, Failure, Fate, Flow, Job, Plan, Pull, Reply, Request, Setup, State, Step, FLOWS,
-    STARTED,
 };
 use crate::flows;
 use crate::layout::Layout;
@@ -456,10 +455,8 @@ impl Send<'_> {
         let Plan { branch, commit, .. } = self.plan;
         self.job.stop.too_late()?;
         let _one = self.notes.sending()?;
-        // Another editor may have sent this version meanwhile.
-        if self.notes.has(branch) {
-            return Err(STARTED.into());
-        }
+        // Another editor may have sent one of these versions meanwhile.
+        self.notes.free(&self.plan.files)?;
         self.same_account()?;
         if self.copy.branch(branch)?.is_some() {
             let branch = branch.clone();
@@ -469,6 +466,7 @@ impl Send<'_> {
         self.job.step(Step::Push);
         let note = Note {
             branch: branch.clone(),
+            files: self.plan.files.clone(),
             commit: commit.clone(),
             opened: None,
         };
@@ -481,8 +479,8 @@ impl Send<'_> {
         }
         self.notes.signed(&self.plan.account);
         self.sent(note).map_err(|end| match end {
-            End::Failed(f) => Failure {
-                fate: Fate::Unknown,
+            End::Failed(f) if f.fate == Fate::NotOpened => Failure {
+                fate: Fate::NoPull,
                 ..*f
             }
             .into(),
@@ -498,6 +496,7 @@ impl Send<'_> {
             title,
             body,
             review,
+            account,
             ..
         } = self.plan;
         let said = self.copy.create(branch, commit)?;
@@ -516,18 +515,14 @@ impl Send<'_> {
         // After the last read from GitHub: another editor that finds something in these files from
         // here on notes it only once GitHub was told.
         let held = self.job.past.lock().unwrap().still(review)?;
-        let answer = hub::open(self.copy.shell, title, body, branch);
+        let answer = hub::open(self.copy.shell, account, title, body, branch);
         drop(held);
-        let (pull, head) = answer.map_err(|end| match end {
-            End::Failed(f) => format!(
-                "GitHub did not open the pull request, or did not say so: {}",
-                f.message
-            )
-            .into(),
-            end => end,
-        })?;
+        let hub::New { pull, head, login } = answer?;
         // GitHub opens what the branch has at that moment.
         let contents = match head.filter(|c| is_revision(c)) {
+            Some(head) if head == *commit && login.is_some_and(|l| l != *account) => {
+                Contents::OtherAccount
+            }
             Some(head) if head == *commit => Contents::Reviewed,
             Some(_) => Contents::Other,
             None => Contents::Unknown,
@@ -551,14 +546,6 @@ impl Send<'_> {
 
     /// Who said yes is who sends it, or it ends.
     fn same_account(&self) -> Result<(), End> {
-        let (now, yes) = (hub::account(self.copy.shell)?.login, &self.plan.account);
-        if now == *yes {
-            return Ok(());
-        }
-        Err(format!(
-            "{now} is signed in to GitHub now, and {yes} was when you said yes. No pull request \
-             was asked for"
-        )
-        .into())
+        hub::same(&hub::account(self.copy.shell)?, &self.plan.account)
     }
 }

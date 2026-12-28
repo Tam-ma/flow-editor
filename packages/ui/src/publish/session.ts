@@ -72,9 +72,6 @@ const fateOf = ({ sent, state }: PublishJob): PublishFate =>
 
 const isOver = (s: PublishState) => s.state !== "working" && s.state !== "confirm";
 
-/** The branch of a version's pull request, as the host names it. */
-export const branchOf = (v: PublishedVersion) => `flow/${v.folder}-${v.id}-${v.version}`;
-
 /** The version a file of the flows repository is. */
 export function versionOf(file: string): PublishedVersion {
   const parts = file.split("/");
@@ -188,7 +185,8 @@ export class PublishSession {
       if (this.stopping) await this.cancel();
       else await this.follow(id);
     } catch (e) {
-      this.set({ state: failed(failure(e), "not-opened"), telling: false });
+      const state = { ...failed(failure(e), "not-opened"), refused: true };
+      this.set({ state, telling: false });
       await this.refresh();
     }
   }
@@ -215,7 +213,9 @@ export class PublishSession {
         this.keepFound(state);
         // It asks again, so nothing was sent with the last yes.
         const sent = this.job.sent && state.state !== "confirm";
-        this.set({ state, unread, sent });
+        // An answer that was lost holds what else is told until now.
+        const telling = this.job.telling && this.job.unread === null;
+        this.set({ state, unread, sent, telling });
         if (isOver(state)) await this.refresh();
         if (state.state !== "working") return;
       } else this.set({ unread });
@@ -246,11 +246,14 @@ export class PublishSession {
     this.set({ telling: true, refused: null });
     try {
       await what(id);
+      this.set({ telling: false });
     } catch (e) {
-      this.set({ refused: failure(e) });
+      // The host refuses in its own words. Else the answer was lost, and it may be done all the same:
+      // what the host says next tells.
+      const no = e instanceof HostError && e.kind !== "io";
+      this.set(no ? { refused: failure(e), telling: false } : { unread: failure(e) });
       await this.refresh();
     }
-    this.set({ telling: false });
     await this.follow(id);
   }
 

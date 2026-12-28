@@ -222,6 +222,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn has_an_empty_reason_until_there_is_one() {
+        // The window shows what the person writes in its place.
+        let must =
+            r#"{"file":"a","pointer":null,"severity":"must_fix","message":"m","change":"c"}"#;
+        let finding: Finding = serde_json::from_str(must).unwrap();
+        let found = Found {
+            finding,
+            earlier: false,
+            id: None,
+        };
+        let review = Review {
+            findings: vec![found],
+            ..Review::default()
+        };
+        let text = Block::new(&review, &Answers::default()).text();
+        assert_eq!(text.matches("\"reason\": \"\"").count(), 1, "{text}");
+    }
+
+    #[test]
     fn reads_what_it_writes_whatever_the_texts_say() {
         let trick = "``` --> <!-- tamma-flow-review -->\n```json\n{}\n``` @someone \u{1F600} \"";
         let block = Block {

@@ -11,6 +11,7 @@ import v2Schema from "../../source-desktop/contract/flow-definition.v2.stub.sche
 import sharedSchema from "../../source-desktop/contract/shared-flow.schema.v1.json" with {
   type: "json",
 };
+import { HostError } from "../src/host.ts";
 import type { MemoryHost } from "../src/memoryHost.ts";
 import type { PublishNote, PublishState } from "../src/publish/host.ts";
 import { cleanReview, FAILED, noteOf } from "../src/publish/memoryPublisher.ts";
@@ -448,7 +449,9 @@ describe("the review", () => {
     click("publish-anyway");
     const reason = await screen.findByTestId("finding-reason");
     expect(button("Open it anyway").disabled).toBe(true);
+    expect(reason.closest("label")?.textContent).toContain("will stand in the pull request");
     fireEvent.change(reason, { target: { value: "The owner wants it so." } });
+    expect(screen.getByTestId("plan").textContent).toContain('"reason": "The owner wants it so."');
     expect(button("Open it anyway").disabled).toBe(false);
     click("publish-anyway");
     await until("opened");
@@ -1093,7 +1096,8 @@ describe("what the check starts from", () => {
   it("says in plain words that a step was not taken, with the host's words under Details", async () => {
     const host = await checked();
     host.publisher.confirm = async () => {
-      throw new Error("gh: exit status 1: refs/heads/flow/local-sample.one-1.0.1 was rejected");
+      const why = "gh: exit status 1: refs/heads/flow/local-sample.one-1.0.1 was rejected";
+      throw new HostError("invalid", why);
     };
     click("publish-yes");
     const dialog = screen.getByTestId("publish");
@@ -1123,9 +1127,15 @@ describe("a review whose earlier findings could not be read", () => {
 });
 
 describe("the note of a publish", () => {
-  const STARTED = "This publish was started. Whether its pull request was opened isn't known.";
-  const own = noteOf({ branch: BRANCH, commit: "a".repeat(40) });
-  const other = noteOf({ branch: "flow/lite-sample-pack-1.1.1", commit: "b".repeat(40) });
+  const FILE = "local/sample.one/1.0.1.json";
+  const STARTED =
+    "This publish was started and didn't finish. Look on GitHub whether its pull request was opened.";
+  const own = noteOf({ branch: BRANCH, commit: "a".repeat(40), files: [FILE] });
+  const other = noteOf({
+    branch: "flow/lite-sample-pack-1.1.1",
+    commit: "b".repeat(40),
+    files: ["lite/sample-pack/1.1.1.json"],
+  });
   /** Opens the dialog with these notes on the computer. */
   async function noted(...left: PublishNote[]) {
     const host = withDraft();
@@ -1139,6 +1149,8 @@ describe("the note of a publish", () => {
     await screen.findByTestId("publish");
     return host;
   }
+  const requests = (host: MemoryHost) =>
+    host.publisher.calls.filter((c) => /^(progress|deploy|start|confirm)/.test(c));
   const names = (el: HTMLElement) =>
     within(el)
       .getAllByRole("button")
@@ -1162,13 +1174,55 @@ describe("the note of a publish", () => {
     expect(names(screen.getByTestId("publish"))).toEqual([...all, "Close"]);
     fireEvent.click(button("See its pull requests on GitHub"));
     expect(host.publisher.calls.at(-1)).toBe(`open branch ${BRANCH}`);
+    const asked = requests(host);
     fireEvent.click(button("Forget this note"));
-    await until("draft");
-    expect(screen.getByTestId("forgotten").textContent).toBe(
-      "The note was forgotten. GitHub is not changed.",
-    );
+    await until("forgotten");
+    const GONE = "The note is gone. GitHub was not changed.";
+    expect(screen.getByTestId("forgotten").textContent).toBe(GONE);
+    expect(names(screen.getByTestId("publish"))).toEqual(["Go on"]);
+    await act(() => new Promise((r) => setTimeout(r, 100)));
+    expect(requests(host)).toEqual(asked);
     expect(host.publisher.calls).toContain(`forget unfinished ${own.name} ${own.mark}`);
     expect(label()).toBe("Publish…");
+    // The person goes on, and only then GitHub is asked.
+    fireEvent.click(button("Go on"));
+    await until("draft");
+    await waitFor(() => expect(requests(host).length).toBeGreaterThan(asked.length));
+  });
+
+  it("asks GitHub nothing from the look at it until the person goes on", async () => {
+    const host = await noted(own);
+    await until("noted");
+    fireEvent.click(button("Forget this note"));
+    await until("forgotten");
+    await act(() => new Promise((r) => setTimeout(r, 100)));
+    expect(requests(host)).toEqual([]);
+  });
+
+  it("names every version, holds each of them, and keeps them from going along", async () => {
+    const files = ["lite/sample-pack/1.1.1.json", FILE];
+    await noted({ ...other, files });
+    await until("noted");
+    for (const file of files) expect(plain(screen.getByTestId("note"))).toContain(file);
+    cleanup();
+    // It is one of the other drafts now.
+    const host = withDraft({
+      [`${ROOT}/local/sample.two/1.0.0.json`]: flow("sample.two", "1.0.0"),
+    });
+    await dialog(host);
+    const also = (await screen.findByTestId("publish-also-sample.two")) as HTMLInputElement;
+    fireEvent.click(also);
+    expect(also.checked).toBe(true);
+    host.publisher.left = [{ ...other, files: ["local/sample.two/1.0.0.json"] }];
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await waitFor(() => expect(also.disabled).toBe(true));
+    expect(also.checked).toBe(false);
+    expect(also.closest(".publish-other")?.textContent).toContain("was started before");
+    await write();
+    await waitFor(() => expect(button("Check and review it").disabled).toBe(false));
+    click("publish-check");
+    await until("confirm");
+    expect(host.publisher.request?.flows.map((f) => f.id)).toEqual(["sample.one"]);
   });
 
   it("of this version comes before a new publish of it, also when it is found late", async () => {
@@ -1188,7 +1242,7 @@ describe("the note of a publish", () => {
   });
 
   it("of another version, or a damaged one, is shown and blocks nothing", async () => {
-    const damaged = { ...own, name: "x", branch: null, broken: "damaged" as const };
+    const damaged = { ...own, name: "x", branch: null, files: [], broken: "damaged" as const };
     await noted(other, damaged);
     await until("draft");
     const said = screen.getAllByTestId("note").map(plain);
@@ -1201,15 +1255,22 @@ describe("the note of a publish", () => {
     await until("confirm");
   });
 
-  it("that cannot be read now is not called damaged, and is not forgotten", async () => {
-    const host = await noted({ ...other, broken: "unread", mark: null, branch: null });
+  it("that cannot be read now is not called damaged, is not forgotten, and holds every publish", async () => {
+    const unread = { ...other, broken: "unread", mark: null, branch: null, files: [] } as const;
+    const host = await noted({ ...unread, files: [] });
     const said = await screen.findByTestId("note");
-    expect(plain(said)).toContain("cannot be read now");
+    expect(plain(said)).toContain("A note can't be read right now. Try again.");
+    await write();
+    await waitFor(() =>
+      expect(screen.getByTestId("publish-summary")).toHaveProperty("value", note.slice(0, -1)),
+    );
+    expect(button("Check and review it").disabled).toBe(true);
     expect(plain(said)).not.toContain("damaged");
     expect(within(said).queryByRole("button", { name: /Forget/ })).toBe(null);
     host.publisher.left = [other];
-    fireEvent.click(within(said).getByRole("button", { name: "Look again" }));
+    fireEvent.click(within(said).getByRole("button", { name: "Try again" }));
     await within(said).findByRole("button", { name: "Forget this note" });
+    await waitFor(() => expect(button("Check and review it").disabled).toBe(false));
   });
 
   it("says at once why it was not forgotten", async () => {
@@ -1228,19 +1289,28 @@ describe("the note of a publish", () => {
     const host = await noted(
       { ...own, place: "merges", name: "5", pull: 5 },
       { ...own, place: "publishes", name: "p" },
+      { ...own, place: "publishes", name: "q", branch: null },
     );
     await until("draft");
     expect(label()).toBe("Publish…");
     const lines = screen.getAllByTestId("earlier-note");
-    for (const line of lines) {
-      expect(plain(line)).toContain("Published with an earlier version. Look on GitHub");
-      expect(plain(line)).not.toMatch(/review|merge|live/i);
+    const started = `${BRANCH} Started with an earlier version.`;
+    const says = [started, started, "Note of an earlier version."];
+    for (const [i, line] of lines.entries()) {
+      expect(plain(line)).toBe(`${says[i]} Look on GitHub Forget`);
       expect(names(line)).toEqual(["Look on GitHub", "Forget"]);
       fireEvent.click(within(line).getByRole("button", { name: "Look on GitHub" }));
     }
-    expect(host.publisher.calls.slice(-2)).toEqual(["open pull 5", `open branch ${BRANCH}`]);
+    expect(host.publisher.calls.slice(-3)).toEqual([
+      "open pull 5",
+      `open branch ${BRANCH}`,
+      "open branch null",
+    ]);
+    const asked = requests(host);
     fireEvent.click(within(lines[0]!).getByRole("button", { name: "Forget" }));
-    await waitFor(() => expect(screen.getAllByTestId("earlier-note")).toHaveLength(1));
+    await waitFor(() => expect(screen.getAllByTestId("earlier-note")).toHaveLength(2));
+    expect(screen.getByTestId("forgotten").textContent).toContain("The note is gone.");
+    expect(requests(host)).toEqual(asked);
     expect(host.publisher.calls).toContain("forget merges 5 a-made-up-mark");
   });
 
@@ -1283,6 +1353,7 @@ describe("what came of the pull request", () => {
   it("warns first when it has other contents, or when nobody knows, at once and later", async () => {
     for (const [contents, says] of [
       ["other", "opened, but not with what was reviewed"],
+      ["other-account", "opened, but by another account than the one you said yes to"],
       ["unknown", "GitHub didn't say whether with what was reviewed"],
     ] as const) {
       const host = await ends({ ...opened, contents });
@@ -1384,6 +1455,7 @@ describe("what came of the pull request", () => {
   it("keeps not opened, not known and busy apart, before Details", async () => {
     const all = {
       "not-opened": "No pull request was opened.",
+      "no-pull": "No pull request was opened. The branch may be on GitHub.",
       unknown: "It is not known whether its pull request was opened.",
       busy: "Another editor window is publishing now",
     } as const;
@@ -1392,10 +1464,60 @@ describe("what came of the pull request", () => {
       await ends({ ...FAILED, step: "open", message, fate: fate as keyof typeof all });
       const [said] = alerts();
       expect(said).toContain(says);
-      for (const other of Object.values(all)) if (other !== says) expect(said).not.toContain(other);
-      expect(label()).toBe(fate === "unknown" ? "Not finished…" : "Not published…");
+      for (const other of Object.values(all))
+        if (!says.startsWith(other)) expect(said).not.toContain(other);
+      const none = fate === "not-opened";
+      if (none) expect(said).not.toContain("may be on GitHub");
+      expect(label()).toBe(none || fate === "busy" ? "Not published…" : "Not finished…");
       cleanup();
     }
+  });
+
+  it("says how it ended before its note, which is true of every end", async () => {
+    for (const [fate, says] of [
+      ["no-pull", "No pull request was opened. The branch may be on GitHub."],
+      ["unknown", "It is not known whether its pull request was opened."],
+    ] as const) {
+      const host = withDraft();
+      host.publisher.after = [{ ...FAILED, step: "open", message: "x", fate }];
+      await checked(host);
+      const files = ["local/sample.one/1.0.1.json"];
+      host.publisher.left = [noteOf({ branch: BRANCH, commit: "a".repeat(40), files })];
+      click("publish-yes");
+      await until("noted");
+      const [result, itsNote] = alerts();
+      expect(result).toBe(says);
+      expect(itsNote).toContain("was started and didn't finish. Look on GitHub whether");
+      cleanup();
+    }
+  });
+
+  it("says why it was not even started, and no reason that is not so", async () => {
+    const host = withDraft();
+    const why = "the app's folder on this computer can't be found or made";
+    host.publisher.start = () => Promise.reject(new HostError("io", why));
+    await dialog(host);
+    await write();
+    click("publish-check");
+    await until("failed");
+    expect(alerts()).toEqual([`No pull request was opened. T${why.slice(1)}.`]);
+  });
+
+  it("does not say that a yes was not done when only its answer was lost", async () => {
+    const host = await checked();
+    const read = host.publisher.read.bind(host.publisher);
+    host.publisher.read = () => Promise.reject(new HostError("io", "no answer"));
+    host.publisher.confirm = () => Promise.reject(new HostError("io", "no answer"));
+    click("publish-yes");
+    const said = await screen.findByTestId("unread");
+    expect(plain(said)).toContain("How far it is cannot be read now.");
+    expect(plain(screen.getByTestId("publish"))).not.toContain("That was not done.");
+    expect(screen.getByTestId("publish-yes")).toHaveProperty("disabled", true);
+    host.publisher.read = async () => opened;
+    await until("opened");
+    expect(alerts()).toEqual([]);
+    expect(screen.queryByTestId("unread")).toBe(null);
+    host.publisher.read = read;
   });
 
   it("says when the browser could not be opened, with the address under Details", async () => {

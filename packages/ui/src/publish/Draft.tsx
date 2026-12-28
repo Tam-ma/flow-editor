@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { failure, type Host } from "../host.ts";
 import { useTyping } from "../typing.ts";
 import { type Choice, readChoices, requestOf, UNSAVED, useChoices } from "./candidates.ts";
-import type { PublishInfo, ReviewAgent } from "./host.ts";
+import type { PublishInfo, PublishNote, ReviewAgent } from "./host.ts";
 import { LeftBehind, type WithCallers } from "./LeftBehind.tsx";
 import { Published } from "./Published.tsx";
 import { Details, Others, useBrowser } from "./parts.tsx";
@@ -49,6 +49,8 @@ export function Draft(props: {
   from: WithCallers;
   open: PublishedVersion;
   agents: readonly ReviewAgent[] | null;
+  /** The notes of publishes that were started here and did not end well. */
+  notes: readonly PublishNote[];
   changelog?: Changelog;
   own?: OpenFlow;
   /** A check is being started here, or is not any more. */
@@ -134,15 +136,24 @@ export function Draft(props: {
     own && c.file === open.file ? c.problems.filter((p) => p !== UNSAVED) : c.problems;
   const holdOf = (folder: string) => info?.holds.find((h) => h.folder === folder)?.why;
   const held = holdOf(open.folder);
+  /** Why another draft cannot go along. */
+  const whyNot = (c: Choice) => {
+    const why = holdOf(c.folder);
+    if (why) return `On hold. ${why}`;
+    return props.notes.some((n) => n.files.includes(c.file))
+      ? "A publish with it was started before. Look at its note first, and forget that."
+      : undefined;
+  };
   const noteOf = (c: Choice) =>
     isBound(c) && changelog ? changelog.value : (notes[keyOf(c)] ?? c.note);
-  const chosen = main ? [main, ...others.filter((c) => also.has(keyOf(c)))] : [];
+  const chosen = main ? [main, ...others.filter((c) => also.has(keyOf(c)) && !whyNot(c))] : [];
   const summary = line ?? summaryOf(main ? noteOf(main) : "");
   const ready =
     !!info &&
     !held &&
     !pull &&
     !saving &&
+    !props.notes.some((n) => n.broken === "unread") &&
     chosen.length > 0 &&
     summary.trim() !== "" &&
     chosen.every((c) => problemsOf(c).length === 0 && noteOf(c).trim() !== "");
@@ -313,8 +324,8 @@ export function Draft(props: {
         <fieldset className="publish-others">
           <legend>Other drafts, to go out together with it</legend>
           {others.map((c) => {
-            const why = holdOf(c.folder);
-            const on = also.has(keyOf(c));
+            const why = whyNot(c);
+            const on = also.has(keyOf(c)) && !why;
             return (
               <div key={keyOf(c)} className="publish-other">
                 <label className="check">
@@ -333,7 +344,7 @@ export function Draft(props: {
                     {c.folder}/{c.id}@{c.version}
                   </span>
                 </label>
-                {why ? <div className="muted small">On hold. {why}</div> : null}
+                {why ? <div className="muted small">{why}</div> : null}
                 {on ? (
                   <>
                     <Problems of={c} problems={problemsOf(c)} />

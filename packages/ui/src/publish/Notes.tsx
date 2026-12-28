@@ -1,7 +1,7 @@
 /** The notes that publishes left on this computer: a way to GitHub, and to forget them here. */
 import { type ReactNode, useState } from "react";
 import type { Host } from "../host.ts";
-import type { PublishNote } from "./host.ts";
+import type { PublishNote, PullContents } from "./host.ts";
 import { sentence, useBrowser } from "./parts.tsx";
 import type { PublishSession } from "./session.ts";
 
@@ -41,7 +41,7 @@ function Forget(props: Props & { note: PublishNote; label: string }) {
     <>
       {note.mark === null ? (
         <button type="button" onClick={() => void session.refresh()}>
-          Look again
+          Try again
         </button>
       ) : (
         <button type="button" onClick={() => void forget()}>
@@ -57,16 +57,22 @@ function Forget(props: Props & { note: PublishNote; label: string }) {
   );
 }
 
-const STARTED = "This publish was started. Whether its pull request was opened isn't known.";
+const STARTED =
+  "This publish was started and didn't finish. Look on GitHub whether its pull request was opened.";
+
+/** How a pull request was opened that is to be looked at. */
+export const OPENED: Record<Exclude<PullContents, "reviewed">, string> = {
+  other: "opened, but not with what was reviewed.",
+  "other-account": "opened, but by another account than the one you said yes to.",
+  unknown: "opened, and GitHub didn't say whether with what was reviewed.",
+};
 
 /** What a note says, as far as it can be read. */
 function saysOf({ broken, pull, contents }: PublishNote): string {
-  if (broken === "unread") return "The note of a publish on this computer cannot be read now.";
+  if (broken === "unread") return "A note can't be read right now. Try again.";
   if (broken) return "The note of a publish is damaged, so nobody can say which one it was.";
   if (pull === null) return STARTED;
-  return contents === "other"
-    ? "It was opened, but not with what was reviewed."
-    : "It was opened, and GitHub didn't say whether with what was reviewed.";
+  return `It was ${OPENED[contents && contents !== "reviewed" ? contents : "unknown"]}`;
 }
 
 /** The note of one publish. */
@@ -88,12 +94,20 @@ export function Note(props: Props & { note: PublishNote; children?: ReactNode })
       )}
       {note.branch ? (
         <p className="small">
-          Branch <code>{note.branch}</code>
+          Branch <code>{note.branch}</code>, with{" "}
+          {note.files.map((file, i) => (
+            <span key={file}>
+              {i ? ", " : null}
+              <code>{file}</code>
+            </span>
+          ))}
         </p>
       ) : null}
       {props.children}
       {notOpened}
-      {note.mark === null ? null : (
+      {note.mark === null ? (
+        <p>Nothing can be published until it is read.</p>
+      ) : (
         <p>Forgetting it removes only the note on this computer. GitHub is not changed.</p>
       )}
       <Forget {...props} label="Forget this note" />
@@ -111,7 +125,13 @@ export function Earlier(props: Props & { notes: readonly PublishNote[] }) {
       <ul>
         {notes.map((note) => (
           <li key={`${note.place} ${note.name}`} data-testid="earlier-note">
-            {note.branch ? <code>{note.branch}</code> : null} Published with an earlier version.{" "}
+            {note.branch ? (
+              <>
+                <code>{note.branch}</code> Started with an earlier version.
+              </>
+            ) : (
+              "Note of an earlier version."
+            )}{" "}
             <button
               type="button"
               className="link"

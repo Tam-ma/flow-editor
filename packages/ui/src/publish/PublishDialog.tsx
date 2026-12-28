@@ -15,13 +15,12 @@ import type {
   ReviewFinding,
 } from "./host.ts";
 import type { WithCallers } from "./LeftBehind.tsx";
-import { Earlier, Note, SeeBranch, SeePull } from "./Notes.tsx";
+import { Earlier, Note, OPENED, SeeBranch, SeePull } from "./Notes.tsx";
 import { Published } from "./Published.tsx";
 import { Details, Stages, sentence, stageOf, useBrowser } from "./parts.tsx";
 import type { PublishedVersion } from "./progress.ts";
 import { placeIn } from "./review.ts";
 import {
-  branchOf,
   type PublishJob,
   type PublishSession,
   useLeft,
@@ -43,6 +42,7 @@ const FAILED: Record<PublishStep, string> = {
 /** What is known of its pull request, which is said before anything else. */
 const FATE: Record<PublishFate, string> = {
   "not-opened": "No pull request was opened.",
+  "no-pull": "No pull request was opened. The branch may be on GitHub.",
   unknown: "It is not known whether its pull request was opened.",
   busy: "Another editor window is publishing now, so nothing was sent from here.",
 };
@@ -73,7 +73,9 @@ export function publishLabel(
     case "confirm":
       return "Confirm…";
     case "failed":
-      return noted || job.state.fate === "unknown" ? "Not finished…" : "Not published…";
+      return noted || ["unknown", "no-pull"].includes(fateOf(job.state))
+        ? "Not finished…"
+        : "Not published…";
   }
   if (noted) return "Not finished…";
   if (job?.state.state === "opened") return "Pull request…";
@@ -131,23 +133,30 @@ export function PublishDialog(props: Props) {
   // A publish that goes on is not left.
   const over = !job || !["working", "confirm"].includes(job.state.state);
   const about = job ? job.versions[0] : target?.open;
-  const own = over
-    ? left.find((n) => n.place === "unfinished" && about && n.branch === branchOf(about))
-    : undefined;
+  const files = (job?.versions ?? (target ? [target.open] : [])).map((v) => v.file);
+  const unfinished = over ? left.filter((n) => n.place === "unfinished") : [];
+  /** The note with any of these versions. */
+  const own = unfinished.find((n) => n.files.some((f) => files.includes(f)));
   const failed = job?.state.state === "failed" ? job.state : null;
   /** Its note comes first: this version is not published again before that is forgotten. */
   const holds =
     !!own && (failed ? fateOf(failed) !== "busy" : !job && !!target && !target.open.published);
+  /** It was held, until the person goes on: a draft asks GitHub, and forgetting a note never does. */
+  const [stopped, setStopped] = useState(false);
+  if (holds && !stopped) setStopped(true);
+  const ended = stopped && !holds && over && !unfinished.some((n) => n.broken === "unread");
   const state = holds
     ? "noted"
-    : (job?.state.state ?? (!target ? "left" : target.open.published ? "published" : "draft"));
+    : ended
+      ? "forgotten"
+      : (job?.state.state ?? (!target ? "left" : target.open.published ? "published" : "draft"));
   // Each part of it starts with the focus on the dialog, not on what is gone.
   // biome-ignore lint/correctness/useExhaustiveDependencies: another state is another part
   useEffect(() => {
     if (!ref.current?.contains(document.activeElement)) ref.current?.focus();
   }, [state]);
   // A publish of another flow, done with, leaves nothing to show.
-  const nothing = !job && !target && !left.length && !forgotten;
+  const nothing = !job && !target && !left.length && !forgotten && !ended;
   useEffect(() => {
     if (nothing) onClose();
   }, [nothing, onClose]);
@@ -166,7 +175,7 @@ export function PublishDialog(props: Props) {
     },
   };
   // How a pull request was opened is said by the publish itself.
-  const others = left.filter((n) => n.place === "unfinished" && n !== own && over);
+  const others = unfinished.filter((n) => n !== own);
   const done = state === "published" || state === "opened" || !about;
   return (
     <div className="dialog-backdrop">
@@ -200,10 +209,15 @@ export function PublishDialog(props: Props) {
             <Details>{sentence(job.unread)}</Details>
           </div>
         ) : null}
-        {forgotten && over ? (
+        {(forgotten || ended) && over ? (
           <p role="status" data-testid="forgotten">
-            The note was forgotten. GitHub is not changed.
+            The note is gone. GitHub was not changed.
           </p>
+        ) : null}
+        {holds && failed ? (
+          <div className="error-note" role="alert" data-testid="publish-failed">
+            <strong>{FATE[fateOf(failed)]}</strong>
+          </div>
         ) : null}
         {own && state !== "opened" ? (
           <Note {...notes} note={own}>
@@ -225,10 +239,24 @@ export function PublishDialog(props: Props) {
               Close
             </button>
           </div>
+        ) : ended ? (
+          <div className="dialog-actions">
+            <button
+              type="button"
+              className="primary"
+              onClick={() => {
+                setStopped(false);
+                setForgotten(false);
+              }}
+            >
+              Go on
+            </button>
+          </div>
         ) : (
           <Part
             {...props}
             target={target}
+            notes={unfinished}
             job={job}
             agents={agents}
             onBusy={setBusy}
@@ -249,12 +277,8 @@ function Opened(props: { host: Host; outcome: PublishOpened; onClose: () => void
     <>
       {good ? null : (
         <div className="error-note" role="alert" data-testid="opened" data-contents={contents}>
-          <strong>
-            {contents === "other"
-              ? "Its pull request was opened, but not with what was reviewed."
-              : "Its pull request was opened, and GitHub didn't say whether with what was reviewed."}
-          </strong>{" "}
-          Look at it before anybody merges it.
+          <strong>Its pull request was {OPENED[contents]}</strong> Look at it before anybody merges
+          it.
         </div>
       )}
       <Stages at="Publishing" is={good ? "done" : "wrong"} />
@@ -290,6 +314,7 @@ function Part(
   props: Props & {
     job: PublishJob | null;
     agents: readonly ReviewAgent[] | null;
+    notes: readonly PublishNote[];
     onBusy: (busy: boolean) => void;
   },
 ) {
@@ -404,6 +429,7 @@ function Part(
       session={session}
       {...target}
       agents={agents}
+      notes={props.notes}
       onBusy={props.onBusy}
       onClose={onClose}
     />
@@ -476,7 +502,9 @@ function Failed(props: { failure: PublishFailure; onBack: () => void; onClose: (
           ? `The checks found ${problems === 1 ? "a problem" : `${problems} problems`}:`
           : fate === "busy"
             ? "Try it again when that has ended."
-            : FAILED[f.step]}
+            : f.refused
+              ? sentence(f.message)
+              : FAILED[f.step]}
       </div>
       {f.missing.length ? (
         <ul data-testid="publish-missing">
@@ -499,7 +527,8 @@ function Failed(props: { failure: PublishFailure; onBack: () => void; onClose: (
       ))}
       <Details>
         <p>
-          {STEPS[f.step][1]}: {f.message}
+          {f.refused ? null : `${STEPS[f.step][1]}: `}
+          {f.message}
         </p>
         {f.report?.checks.length ? (
           <ul className="publish-checks">

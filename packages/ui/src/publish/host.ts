@@ -145,10 +145,11 @@ export interface PullRef {
 }
 
 /**
- * What is known of the pull request when a publish did not end well: there is none, there may be
- * one since something was sent, or nothing was tried because another editor is publishing.
+ * What is known of the pull request when a publish did not end well: there is none; there is none,
+ * and its branch may be on GitHub; there may be one, since GitHub was asked and its answer is
+ * missing; or nothing was tried because another editor is publishing.
  */
-export type PublishFate = "not-opened" | "unknown" | "busy";
+export type PublishFate = "not-opened" | "no-pull" | "unknown" | "busy";
 
 /** Why a publish did not end well. */
 export interface PublishFailure {
@@ -157,14 +158,19 @@ export interface PublishFailure {
   message: string;
   /** Not opened, when it is left out. */
   fate?: PublishFate;
+  /** It was not even started, and the message says why. */
+  refused?: boolean;
   missing: { name: string; why: string }[];
   report: PublishReport | null;
   /** The last lines of the check. */
   log: string[];
 }
 
-/** What a pull request was opened with, next to what was reviewed. */
-export type PullContents = "reviewed" | "other" | "unknown";
+/**
+ * What a pull request was opened with, next to what was reviewed: that, by the account that was
+ * said yes to or by another one; something else; or nobody knows.
+ */
+export type PullContents = "reviewed" | "other-account" | "other" | "unknown";
 
 export interface PublishOpened {
   state: "opened";
@@ -193,6 +199,8 @@ export interface PublishNote {
   place: "unfinished" | "publishes" | "merges";
   name: string;
   branch: string | null;
+  /** The file of each version in it. */
+  files: string[];
   /** Its pull request, when GitHub named it. */
   pull: number | null;
   /** What that was opened with, when it is not known to be what was reviewed. */

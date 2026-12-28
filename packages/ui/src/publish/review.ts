@@ -24,6 +24,23 @@ export function answersOf(
   return { kept };
 }
 
+/**
+ * The text of the pull request with the reasons as they are written now, in the order of the
+ * findings: the block at its end has an empty one for each. The host puts each on one line, and
+ * leaves out sign-ins and places on this computer.
+ */
+export function withReasons(body: string, reasons: readonly string[]): string {
+  const at = body.lastIndexOf("<!-- tamma-flow-review -->");
+  if (at < 0) return body;
+  const sign = (c: string) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`;
+  let i = 0;
+  const filled = body.slice(at).replace(/"reason": ""/g, () => {
+    const reason = JSON.stringify((reasons[i++] ?? "").trim());
+    return `"reason": ${reason.replace(/[`<>&@#]/g, sign)}`;
+  });
+  return body.slice(0, at) + filled;
+}
+
 /** Where in a file something is. */
 export interface Place {
   /** The flow of the file, by its place. */

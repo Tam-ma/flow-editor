@@ -14,12 +14,13 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tamma_flow_editor_lib::flows::ErrorKind;
 use tamma_flow_editor_lib::publish::{
     review::Answers,
     tools::{Finder, Need, Tool},
-    Chosen, Contents, Fate, Publisher, Request, Setup, State, Target,
+    Chosen, Contents, Fate, PublishAuth, Publisher, Request, Setup, State, Target,
 };
 use world::*;
 
@@ -282,14 +283,14 @@ fn a_cancel_stops_everything_and_leaves_nothing() {
 
 /// Says yes in a world where something goes wrong, and gives what the person is told. Nothing more
 /// is asked or told after it, and the note is there.
-fn breaks_off(name: &str, how: impl Fn(&World)) -> (String, World) {
+fn breaks_off(name: &str, ends: Fate, how: impl Fn(&World)) -> (String, World) {
     let w = World::new(name);
     w.noted(&w.publisher);
     how(&w);
     let State::Failed { message, fate, .. } = w.confirmed() else {
         panic!("{name}");
     };
-    assert_eq!(fate, Fate::Unknown, "{name}: {message}");
+    assert_eq!(fate, ends, "{name}: {message}");
     let left = w.publisher.unfinished();
     assert_eq!(left.len(), 1, "{name}");
     assert_eq!(
@@ -303,31 +304,49 @@ fn breaks_off(name: &str, how: impl Fn(&World)) -> (String, World) {
 fn whatever_goes_wrong_after_the_push_leaves_the_branch_and_the_note() {
     // The account cannot be read any more, or is another one: GitHub is told nothing.
     let hook = |script: &'static str| move |w: &World| w.hook("post-receive", script);
-    let (_, w) = breaks_off("signed-out", hook("echo x > ../../../gh/signed-out"));
+    let (_, w) = breaks_off(
+        "signed-out",
+        Fate::NoPull,
+        hook("echo x > ../../../gh/signed-out"),
+    );
     assert!(!w.gh("opened").exists() && w.branches().contains(BRANCH));
-    let (said, w) = breaks_off("switched", hook("echo '\"another\"' > ../../../gh/login"));
+    let (said, w) = breaks_off(
+        "switched",
+        Fate::NoPull,
+        hook("echo '\"another\"' > ../../../gh/login"),
+    );
     assert!(said.contains("another is signed in"), "{said}");
     assert!(!w.gh("opened").exists() && w.branches().contains(BRANCH));
 
     // Somebody changed the branch, or removed it.
     let (said, w) = breaks_off(
         "changed",
+        Fate::NoPull,
         hook(&*format!("git update-ref refs/heads/{BRANCH} main").leak()),
     );
     assert!(said.contains("somebody changed the branch"), "{said}");
     assert!(!w.gh("opened").exists());
     assert_eq!(w.hub(&["rev-parse", BRANCH]), w.hub(&["rev-parse", "main"]));
 
-    // GitHub said no, or its answer was lost: it is not asked again.
+    // GitHub said no, or its answer was lost or names none: it is not asked again.
     let file = |name: &'static str| move |w: &World| fs::write(w.gh(name), "").unwrap();
-    let (said, w) = breaks_off("refused", file("refuses"));
+    let (said, w) = breaks_off("refused", Fate::NoPull, file("refuses"));
     assert!(said.contains("Validation Failed"), "{said}");
     assert_eq!((posts(&w), w.branches().contains(BRANCH)), (1, true));
-    let (_, w) = breaks_off("lost", file("loses-answer"));
+    let (_, w) = breaks_off("lost", Fate::Unknown, file("loses-answer"));
     assert_eq!((posts(&w), w.branches().contains(BRANCH)), (1, true));
+    for (name, number) in [("no-number", json!(null)), ("zero", json!(0))] {
+        let answer = json!({ "number": number }).to_string();
+        let (_, w) = breaks_off(name, Fate::Unknown, |w| {
+            fs::write(w.gh("opens"), &answer).unwrap()
+        });
+        assert_eq!(posts(&w), 1);
+    }
 
     // GitHub refuses the branch.
-    let (said, w) = breaks_off("no-branch", |w| w.hook("pre-receive", "exit 1"));
+    let (said, w) = breaks_off("no-branch", Fate::NoPull, |w| {
+        w.hook("pre-receive", "exit 1")
+    });
     assert!(said.contains("could not be sent"), "{said}");
     assert_eq!((posts(&w), &*w.branches()), (0, "main"));
 }
@@ -512,9 +531,102 @@ fn a_push_without_an_answer_is_left_as_it_is() {
     let job = w.start_with(setup);
     let plan = w.plan(job);
     let state = w.yes(job, &plan);
-    let unknown = matches!(&state, State::Failed { fate, .. } if *fate == Fate::Unknown);
-    assert!(unknown, "{state:?}");
+    let none = matches!(&state, State::Failed { fate, .. } if *fate == Fate::NoPull);
+    assert!(none, "{state:?}");
     assert_eq!((posts(&w), w.publisher.unfinished().len()), (0, 1));
+}
+
+/// Says yes, and has another account signed in while the branch is looked up for the last time.
+fn switched_at_the_last_look(w: &World, mut setup: Setup, switch: impl Fn()) -> State {
+    setup.finder.given = w.watched().finder.given;
+    let job = w.start_with(setup);
+    let plan = w.plan(job);
+    w.hook("post-receive", "printf ls-remote > ../../../gh/pause");
+    w.publisher
+        .confirm(job, plan.ask, Answers::default())
+        .unwrap();
+    w.paused();
+    switch();
+    fs::remove_file(w.gh("pause")).unwrap();
+    w.rest(job)
+}
+
+#[test]
+fn says_when_gh_opened_it_as_another_account() {
+    let w = World::new("switched-late");
+    let state = switched_at_the_last_look(&w, w.setup(), || {
+        fs::write(w.gh("login"), "\"another\"").unwrap()
+    });
+    assert!(
+        matches!(&state, State::Opened { pull, contents: Contents::OtherAccount, .. }
+            if pull.number == 7),
+        "{state:?}"
+    );
+    assert_eq!(w.publisher.unfinished()[0].pull, Some(7));
+}
+
+#[test]
+fn opens_nothing_as_another_account_with_the_apps_own_sign_in() {
+    use std::io::{Read, Write};
+    let w = World::new("switched-token");
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let api_base = format!("http://{}", listener.local_addr().unwrap());
+    let asked = Arc::new(Mutex::new(vec![]));
+    let notes = asked.clone();
+    // GitHub, for as long as the tests run: an account is who has the token of its name.
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let (mut stream, mut got) = (stream.unwrap(), vec![]);
+            // A request that sends a body ends with it: all of those here are JSON objects.
+            while !got.ends_with(b"\r\n\r\n") && !got.ends_with(b"}") {
+                let mut buf = [0; 4096];
+                let n = stream.read(&mut buf).unwrap();
+                assert!(n > 0);
+                got.extend_from_slice(&buf[..n]);
+            }
+            let got = String::from_utf8_lossy(&got).into_owned();
+            let line = got.lines().next().unwrap().to_owned();
+            let who = if got.contains("Bearer another") {
+                "another"
+            } else {
+                "someone"
+            };
+            let none = json!({ "nodes": [], "pageInfo": { "hasNextPage": false } });
+            let body = match &*line {
+                "GET /user HTTP/1.1" => json!({ "login": who, "id": 1 }),
+                "GET /repos/Tam-ma/flows HTTP/1.1" => {
+                    json!({ "full_name": "Tam-ma/flows", "permissions": { "push": true } })
+                }
+                "POST /graphql HTTP/1.1" => json!({ "data": { "repository": { "open": none } } }),
+                _ => json!({ "number": 7 }),
+            }
+            .to_string();
+            notes.lock().unwrap().push(line);
+            let length = body.len();
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close");
+            write!(stream, "{head}\r\n\r\n{body}").unwrap();
+        }
+    });
+    let who = Arc::new(Mutex::new("someone"));
+    let now = who.clone();
+    let mut setup = w.setup();
+    setup.auth = PublishAuth::AppToken {
+        login: "someone".into(),
+        token: Arc::new(move || {
+            let token = now.lock().unwrap().to_string();
+            Ok(tamma_flow_editor_lib::github::secret::Token::new(token).unwrap())
+        }),
+        api_base,
+    };
+    let state = switched_at_the_last_look(&w, setup, || *who.lock().unwrap() = "another");
+    let State::Failed { message, fate, .. } = &state else {
+        panic!("{state:?}");
+    };
+    assert!(message.contains("another is signed in"), "{message}");
+    assert_eq!(*fate, Fate::NoPull);
+    let asked = asked.lock().unwrap();
+    assert_eq!(asked.last().unwrap(), "GET /user HTTP/1.1");
+    assert!(!asked.iter().any(|l| l.contains("/pulls")), "{asked:?}");
 }
 
 /// How many pull requests the app asked GitHub for.

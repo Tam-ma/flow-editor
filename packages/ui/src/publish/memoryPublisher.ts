@@ -1,3 +1,4 @@
+import { HostError } from "../host.ts";
 import type {
   DeployAnswer,
   OtherPull,
@@ -39,10 +40,12 @@ export const cleanReview = (agent: "claude" | "codex" = "claude"): PublishReview
 export const noteOf = ({
   branch,
   commit,
-}: Pick<PublishPlan, "branch" | "commit">): PublishNote => ({
+  files,
+}: Pick<PublishPlan, "branch" | "commit" | "files">): PublishNote => ({
   place: "unfinished",
   name: commit,
   branch,
+  files,
   pull: null,
   contents: null,
   broken: null,
@@ -122,6 +125,13 @@ export class MemoryPublisher implements PublishHost {
     this.reviewers = this.reviewers.map((a) => ({ ...a, chosen: a.id === agent }));
   }
 
+  /** What the text ends with, as far as the person's own words go into it. */
+  private block() {
+    const musts = this.found.findings.filter((f) => f.severity === "must_fix");
+    const findings = musts.map(({ message }) => ({ message, reason: "" }));
+    return `\n<!-- tamma-flow-review -->\n\`\`\`json\n${JSON.stringify({ findings }, null, 2)}\n\`\`\`\n`;
+  }
+
   private plan(request: PublishRequest, moved: boolean): PublishPlan {
     const [first, ...rest] = request.flows;
     const folder = first?.file.split("/")[0] ?? "";
@@ -134,9 +144,11 @@ export class MemoryPublisher implements PublishHost {
       commit: (moved ? "b" : "a").repeat(40),
       branch: `flow/${folder}-${first?.id}-${first?.version}`,
       title: `${folder}/${first?.id}@${first?.version}: ${request.summary}`,
-      body: rest.length
-        ? `${first?.note}\n\n## Files\n\n${request.flows.map((f) => `- \`${f.file}\`\n`).join("")}${rest.map((f) => `\n### \`${f.file}\`\n\n${f.note}\n`).join("")}`
-        : `${first?.note}\n\nFile: \`${first?.file}\`\n`,
+      body: `${
+        rest.length
+          ? `${first?.note}\n\n## Files\n\n${request.flows.map((f) => `- \`${f.file}\`\n`).join("")}${rest.map((f) => `\n### \`${f.file}\`\n\n${f.note}\n`).join("")}`
+          : `${first?.note}\n\nFile: \`${first?.file}\`\n`
+      }${this.block()}`,
       files: request.flows.map((f) => f.file),
       checks: ["released", "main"].map((product) => ({
         source: folder,
@@ -162,9 +174,11 @@ export class MemoryPublisher implements PublishHost {
   async start(_checkout: string, request: PublishRequest): Promise<number> {
     this.calls.push("start");
     this.request = request;
-    const { branch } = this.plan(request, false);
-    if (this.left.some((n) => n.branch === branch)) {
-      throw new Error("a publish of this version was started here before");
+    if (this.left.some((n) => n.place === "unfinished" && n.broken === "unread")) {
+      throw new HostError("io", "A note can't be read right now. Try again.");
+    }
+    if (request.flows.some((f) => this.left.some((n) => n.files.includes(f.file)))) {
+      throw new HostError("exists", "a publish with this version was started here before");
     }
     if (request.agent) this.choose(request.agent);
     const ends = this.before.some((s) => s.state !== "working");
@@ -194,7 +208,8 @@ export class MemoryPublisher implements PublishHost {
 
   async review(_job: number, ask: number, agent: string): Promise<void> {
     this.calls.push(`review ${ask} ${agent}`);
-    if (!this.request || this.shown?.ask !== ask) throw new Error("that is not what was asked");
+    if (!this.request || this.shown?.ask !== ask)
+      throw new HostError("invalid", "that is not what was asked");
     this.choose(agent);
     const review = this.reviewed(this.request);
     this.next = [working("review"), this.question({ ...this.shown, review })];
@@ -202,10 +217,11 @@ export class MemoryPublisher implements PublishHost {
 
   async confirm(_job: number, ask: number, answers: ReviewAnswers): Promise<void> {
     this.calls.push(`confirm ${ask}`);
-    if (!this.shown || this.shown.ask !== ask) throw new Error("that is not what was asked");
+    if (!this.shown || this.shown.ask !== ask)
+      throw new HostError("invalid", "that is not what was asked");
     const reasons = new Map(answers.kept.map((k) => [k.finding, k.reason]));
     if (!answersOf(this.shown.review, reasons)) {
-      throw new Error("say in a short line why it is published as it is");
+      throw new HostError("invalid", "say in a short line why it is published as it is");
     }
     this.answers = answers;
     if (this.moves && this.request) {

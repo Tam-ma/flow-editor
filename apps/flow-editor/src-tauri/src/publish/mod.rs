@@ -263,11 +263,18 @@ pub struct Report {
     pub checks: Vec<ProductCheck>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Pull {
     pub number: u64,
-    #[serde(rename(deserialize = "html_url"))]
     pub url: String,
+}
+
+impl Pull {
+    /// The link is made here, whatever GitHub's answer says or leaves out.
+    fn new(number: u64) -> Pull {
+        let url = format!("https://github.com/{FLOWS}/pull/{number}");
+        Pull { number, url }
+    }
 }
 
 /// An open pull request that has some of the files too.
@@ -286,7 +293,9 @@ pub enum Fate {
     /// There is none from this publish: nothing was sent.
     #[default]
     NotOpened,
-    /// It broke off after it began to send. Its note is there.
+    /// There is none, and the branch may be on GitHub. Its note is there.
+    NoPull,
+    /// GitHub was asked to open it, and its answer is missing or says nothing. Its note is there.
     Unknown,
     /// Nothing was tried: another editor is publishing.
     Busy,
@@ -301,6 +310,8 @@ pub enum Contents {
     Other,
     /// GitHub did not say which commit.
     Unknown,
+    /// The reviewed commit, and GitHub names another account than the one that was said yes to.
+    OtherAccount,
 }
 
 /// Why a publish did not end well.
@@ -449,7 +460,7 @@ impl Flow {
 }
 
 /// Why a version is not published again while there is a note of it.
-const STARTED: &str = "a publish of this version was started here before. Look on GitHub first, \
+const STARTED: &str = "a publish with this version was started here before. Look on GitHub first, \
                        and forget its note to publish it again";
 
 /// The branch of a version's pull request, as the flows repository names them.
@@ -489,9 +500,8 @@ impl Publisher {
             return Err(invalid("that agent is not known"));
         }
         let (marks, notes) = self.places();
-        if notes.has(&flows[0].branch()) {
-            return Err(HostError::new(ErrorKind::Exists, STARTED));
-        }
+        let files: Vec<String> = flows.iter().map(|f| f.chosen.file.clone()).collect();
+        notes.free(&files)?;
         if let Some(agent) = &request.agent {
             notes.chose(agent);
         }
