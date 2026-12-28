@@ -53,6 +53,10 @@ const state = () => screen.getByTestId("publish").getAttribute("data-state");
 const until = (s: string) => waitFor(() => expect(state()).toBe(s), { timeout: 8000 });
 const button = (name: string | RegExp) =>
   within(screen.getByTestId("publish")).getByRole("button", { name }) as HTMLButtonElement;
+const names = (el: HTMLElement) =>
+  within(el)
+    .getAllByRole("button")
+    .map((b) => b.textContent);
 const label = () => screen.getByTestId("publish-open").textContent;
 /** What is said before Details, which hold the exact words of the host. */
 const plain = (el: HTMLElement) => {
@@ -1238,10 +1242,6 @@ describe("the note of a publish", () => {
   }
   const requests = (host: MemoryHost) =>
     host.publisher.calls.filter((c) => /^(progress|deploy|start|confirm)/.test(c));
-  const names = (el: HTMLElement) =>
-    within(el)
-      .getAllByRole("button")
-      .map((b) => b.textContent);
 
   it("comes first, with a way to GitHub, and forgets itself here only", async () => {
     const host = withDraft();
@@ -1562,18 +1562,54 @@ describe("the note of a publish", () => {
     expect(await screen.findByTestId("publish-note-sample.one")).toHaveProperty("value", "");
   });
 
-  it("of another version, or a damaged one, is shown and blocks nothing", async () => {
+  it("of another version blocks nothing, and a damaged one everything until it is forgotten", async () => {
     const damaged = { ...own, name: "x", branch: null, versions: [], broken: "damaged" as const };
     await noted(other, damaged);
     await until("draft");
     const said = screen.getAllByTestId("note").map(plain);
     expect(said[0]).toContain("lite/sample-pack@1.1.1");
     expect(said[1]).toContain("is damaged");
-    expect(said[1]).toContain("Forget this note");
+    expect(said[1]).toContain("Nothing can be published until it is forgotten.");
     await write();
+    await waitFor(() =>
+      expect(screen.getByTestId("publish-summary")).toHaveProperty("value", note.slice(0, -1)),
+    );
+    expect(button("Check and review it").disabled).toBe(true);
+    fireEvent.click(screen.getAllByRole("button", { name: "Forget this note" })[1]!);
     await waitFor(() => expect(button("Check and review it").disabled).toBe(false));
     click("publish-check");
     await until("confirm");
+  });
+
+  it("that can never be read is named, and set aside with a click only", async () => {
+    const path = "/made/up/unfinished/b.json";
+    const none = { branch: null, versions: [], mark: null, broken: "no-note" as const, path };
+    const host = await noted({ ...other, ...none });
+    const said = await screen.findByTestId("note");
+    expect(plain(said)).toContain(`It is ${other.name}.json. Nothing can be published until`);
+    expect(plain(said)).toContain("in the app's folder");
+    expect(plain(said)).toContain("Nobody knows which publish it was of: look on GitHub first.");
+    // The whole path only for who asks for it.
+    expect(plain(said)).not.toContain(path);
+    expect(said.textContent).toContain(path);
+    expect(names(said)).toEqual(["See the pull requests on GitHub", "Set it aside"]);
+    await write();
+    await waitFor(() =>
+      expect(screen.getByTestId("publish-summary")).toHaveProperty("value", note.slice(0, -1)),
+    );
+    expect(button("Check and review it").disabled).toBe(true);
+    host.publisher.keeps = "it could not be renamed: no";
+    fireEvent.click(button("Set it aside"));
+    expect(plain(await screen.findByTestId("not-forgotten"))).toBe(
+      "It was not set aside. It could not be renamed: no.",
+    );
+    host.publisher.keeps = null;
+    fireEvent.click(button("Set it aside"));
+    expect((await screen.findByTestId("forgotten")).textContent).toBe(
+      "It was set aside, and nothing in it was changed.",
+    );
+    expect(host.publisher.calls.some((c) => c.startsWith("forget"))).toBe(false);
+    await waitFor(() => expect(button("Check and review it").disabled).toBe(false));
   });
 
   it("that cannot be read now is not called damaged, is not forgotten, and holds every publish", async () => {
@@ -1937,12 +1973,62 @@ describe("what came of the pull request", () => {
     const said = await screen.findByTestId("unread");
     expect(plain(said)).toContain("How far it is cannot be read now.");
     expect(plain(screen.getByTestId("publish"))).not.toContain("That was not done.");
-    expect(screen.getByTestId("publish-yes")).toHaveProperty("disabled", true);
+    expect(screen.queryByTestId("publish-yes")).toBe(null);
     host.publisher.read = async () => opened;
     await until("opened");
     expect(alerts()).toEqual([]);
     expect(screen.queryByTestId("unread")).toBe(null);
     host.publisher.read = read;
+  });
+
+  it("asks nothing any more once a yes was sent, also when it is opened again", async () => {
+    const host = withDraft();
+    const at = { file: "local/sample.one/1.0.1.json", pointer: "/title", earlier: false };
+    const must = { ...at, severity: "must_fix" as const, message: "It is short.", change: "" };
+    host.publisher.found = { ...cleanReview(), findings: [must] };
+    await checked(host);
+    click("publish-anyway");
+    const reason = await screen.findByTestId("finding-reason");
+    // What is taken out of it, and what is not.
+    expect(reason.closest("label")?.textContent).toContain(
+      "takes out only the paths of your home and temporary folders",
+    );
+    fireEvent.change(reason, { target: { value: "It is meant so." } });
+    const read = host.publisher.read.bind(host.publisher);
+    const confirm = host.publisher.confirm.bind(host.publisher);
+    let lose = (_: Error) => {};
+    host.publisher.confirm = () =>
+      new Promise((_, no) => {
+        lose = no;
+      });
+    const nothingAsked = (says: string) => {
+      const all = plain(screen.getByTestId("publish"));
+      expect(all).toContain(says);
+      expect(all).not.toContain("Nothing has been sent yet");
+      expect(names(screen.getByTestId("publish"))).toEqual(["Go on in the background"]);
+    };
+    const again = () => {
+      fireEvent.click(button("Go on in the background"));
+      expect(label()).toBe("Publishing…");
+      click("publish-open");
+    };
+    click("publish-anyway");
+    await screen.findByTestId("sent");
+    nothingAsked("Sending it to GitHub.");
+    again();
+    nothingAsked("Sending it to GitHub.");
+    // Its answer is lost.
+    host.publisher.read = () => Promise.reject(new HostError("io", "no answer"));
+    lose(new HostError("io", "no answer"));
+    await screen.findByTestId("unread");
+    nothingAsked("It is not known whether its pull request was opened.");
+    again();
+    nothingAsked("It is not known whether its pull request was opened.");
+    // The host asks still, so the yes never came there: then it is a question again.
+    host.publisher.confirm = confirm;
+    host.publisher.read = read;
+    await screen.findByTestId("publish-anyway", {}, { timeout: 5000 });
+    expect(plain(screen.getByTestId("sends"))).toContain("Nothing has been sent yet");
   });
 
   it("says when the browser could not be opened, with the address under Details", async () => {

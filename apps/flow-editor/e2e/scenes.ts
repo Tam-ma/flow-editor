@@ -1270,11 +1270,34 @@ export const SCENES: Scene[] = [
         contents: null,
         stranger: false,
         broken: null,
+        path: null,
         busy: true,
         mark: "a-made-up-mark",
       };
       await publishing(page, { left: [note] });
       await expect(page.getByRole("button", { name: "Look again" })).toBeVisible();
+    },
+  },
+  {
+    name: "publish-no-note",
+    says: "Publish: something has the name of a note and can never be read as one: a link to GitHub, and the way to set it aside.",
+    go: async (page) => {
+      const note = {
+        place: "unfinished" as const,
+        name: "a".repeat(40),
+        branch: null,
+        versions: [],
+        never: null,
+        pull: null,
+        contents: null,
+        stranger: false,
+        broken: "no-note" as const,
+        path: `/made-up/unfinished/${"a".repeat(40)}.json`,
+        busy: false,
+        mark: null,
+      };
+      await publishing(page, { left: [note] });
+      await expect(page.getByRole("button", { name: "Set it aside" })).toBeVisible();
     },
   },
   {
@@ -1287,6 +1310,7 @@ export const SCENES: Scene[] = [
         contents: null,
         stranger: false,
         broken: null,
+        path: null,
         busy: false,
         mark: "a-made-up-mark",
       };

@@ -255,6 +255,33 @@ describe("a publish", () => {
     expect(other.s.getLeft()).toEqual([NOTE]);
   });
 
+  it("is followed when only the answer to its start was lost", async () => {
+    for (const lost of [new Error("no answer"), new HostError("io", "no answer")]) {
+      const { host, s, until, start } = session();
+      const really = host.start.bind(host);
+      host.start = async (...a) => {
+        await really(...a);
+        throw lost;
+      };
+      await start();
+      await until("confirm");
+      // It can be cancelled like any other.
+      await s.cancel();
+      await until("cancelled");
+      expect(host.calls).toEqual(["start", "cancel"]);
+      // Nothing goes on there: it failed.
+      host.start = () => Promise.reject(lost);
+      await start();
+      expect(s.getState()?.state).toMatchObject({ state: "failed", message: "no answer" });
+    }
+    // What the host itself says is no lost answer, whatever goes on there.
+    const { host, s, start } = session();
+    host.start = () => Promise.reject(new HostError("busy", "something is being published"));
+    host.running = async () => 5;
+    await start();
+    expect(s.getState()?.state).toMatchObject({ state: "failed", refused: true });
+  });
+
   it("counts only the answer to the last look at the notes", async () => {
     const { host, s, until, start } = session();
     const other = { ...NOTE, name: "b", versions: [] };

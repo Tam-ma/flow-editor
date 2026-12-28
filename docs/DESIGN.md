@@ -613,11 +613,13 @@ where a published version is in use.
    keychain and asks GitHub with it itself, and git gets it from this same program as its credential
    helper. It is in no argument, note or log. The checkout's `origin` must be the flows repository
    at github.com, and the account must be allowed to push there.
-3. **Fetch `main`** into a repository of its own, in a temporary folder, and put the chosen files
-   on it. The person's flows checkout is only read: its branch, index, stash, files and fetched
-   state stay as they are. A version that `main` has already is refused. When an open pull request
-   has these very files already, nothing is sent: the window says that there is one, with a link. It
-   does not look at who opened it or whether it was reviewed, and says nothing of that.
+3. **Fetch `main`** into a repository of its own, in a temporary folder, and put the chosen files on
+   it. The person's flows checkout is only read: its branch, index, stash, files and fetched state
+   stay as they are. A version that `main` has already is refused. When the branch of this publish
+   is on GitHub already, nothing is sent; when its open pull request has these very files, the
+   window says that there is one, with a link. It does not look at who opened it or whether it was
+   reviewed, and says nothing of that. A pull request on another branch with one of the files, such
+   as one that is named for another flow, is only a warning at the question.
 4. **Run the flows repository's own check**, as it is on `main`. The products it needs are cloned by
    the host, straight from GitHub, at two commits: the released one and `main`. A product checkout
    of the person's is not used. Only a full check without a problem goes on, and only when it was
@@ -628,13 +630,15 @@ where a published version is in use.
 6. **Ask.** The plan has the review, the account, the repository, the author, the branch, the
    commit, the files, the title, the whole text, the products' commits, and other open pull requests
    with the same files. The text is shown with the reasons as the person writes them, and the field
-   for a reason says that it will stand in the pull request. One thing can differ from what is
-   shown: a sign-in or a path on this computer in a reason is taken out before it is sent. Nothing
-   has been sent until the person says yes, and a yes is to one question only: when `main` moved, it
-   asks anew. It names the account of the last publish when that was another one. When another
-   account is signed in after the yes, the publish ends. The person's files are read again before
-   the question, at the yes and right before the push: when one is not what was checked any more,
-   nothing is sent, and it needs a new review.
+   for a reason says that it will stand in the pull request. A reason can differ from what is shown:
+   before it is sent the host puts it on one line, takes out signs that do not show, the paths of
+   the home and the temporary folder, and what may be a sign-in in a web address (what stands before
+   the `@`, and what follows a `?`). Nothing else is taken out: any other path or a password stays,
+   and the field says that the person has to check it. Nothing has been sent until the person says
+   yes, and a yes is to one question only: when `main` moved, it asks anew. It names the account of
+   the last publish when that was another one. When another account is signed in after the yes, the
+   publish ends. The person's files are read again before the question, at the yes and right before
+   the push: when one is not what was checked any more, nothing is sent, and it needs a new review.
 7. **Push** one new branch and **open** the pull request. A branch of that name that is on GitHub
    already is never touched: the window says so, with a link to its pull requests, and nothing is
    sent. The commit has the address that GitHub gives the account, never a private one. The publish
@@ -676,7 +680,9 @@ that the host does not know any more has words of its own, and keeps the last st
 Once the yes was given it may have been opened, until the host says otherwise: when the window
 cannot read how far it is, also at the first look, it says so and asks for the same publish again. A
 yes whose answer was lost is no refusal: it is told in the same way, and that goes away with the
-next answer.
+next answer. From the yes on the window asks nothing, also when it is opened again, until the host
+asks. When the answer to the start is what was lost, the window asks the host which publish goes on,
+and follows that one.
 
 **The review** (`review.rs`, `agent.rs`) is made by a coding agent that is installed and signed in
 on the computer, through its own command line: Claude Code or Codex. Another one is a new entry in
@@ -744,12 +750,12 @@ for the sign-in itself.
 
 **The pull request's text** ends with a block of JSON, `tamma.flow-review.v1`: the agent and its
 model, the files with their hashes, each finding and how it ended (`fixed`, `published_anyway` with
-the reason, or `kept` for a note). `block.rs` writes it. Its field `skipped`, why there
-was no review, is `null`: only texts of earlier versions of the app have a reason there.
-Texts of a model or a person are put on one line, without signs that do not show, sign-ins or places
-on this computer, and cannot close the block. In the summary and the changelog notes, which GitHub
-also gets as the title and as the message of the commit, an `@name`, `closes #1`, a link to an issue
-and `[skip ci]` are broken by a sign that does not show, so that they read the same and do nothing.
+the reason, or `kept` for a note). `block.rs` writes it. Its field `skipped`, why there was no
+review, is `null`: only texts of earlier versions of the app have a reason there. Findings and
+reasons are put on one line and cleaned in the way told above for a reason, and cannot close the
+block. In the summary and the changelog notes, which GitHub also gets as the title and as the
+message of the commit, an `@name`, `closes #1`, a link to an issue and `[skip ci]` are broken by a
+sign that does not show, so that they read the same and do nothing.
 
 **Brain's results** (not built) will need one more question after the yes: a change of a Brain flow
 changes the recorded results, and a person confirms those. The run on GitHub says itself when
@@ -789,21 +795,27 @@ two things to do:
 While a version is in a note, whichever place it had there, it is not published again, neither by
 itself nor along with others: the note comes first in the window, another draft that is in one
 cannot be ticked, and the host refuses, at the start and again right before anything is sent. A note
-of another version holds nothing, and a damaged one, which names no version, holds nothing either. A
-note that cannot be read just now, that is no file or larger than 4 MiB, or a folder of notes that
-cannot be read, holds every publish: "A note can't be read right now. Try again." It is not called
-damaged, and can be forgotten only once it is read.
+of another version holds nothing. A damaged one names no version, so it may be of any, and holds
+every publish until it is forgotten. A note that cannot be read just now, or a folder of notes that
+cannot be read, holds every publish too: "A note can't be read right now. Try again." It is not
+called damaged, and can be forgotten only once it is read. What can never be read as a note, for it
+is no file or larger than 4 MiB, holds every publish as well. The window names its file, with the
+whole path only under Details, says that nobody knows which publish it was of and to look on GitHub
+first, and offers "Set it aside". Only that click gives it another name in the same folder
+(`<commit>.set-aside-1`, `-2`, …), under the lock below, with nothing written over and nothing in it
+changed.
 
 One editor at a time writes to GitHub: from before the push until GitHub has answered, and while a
 note is forgotten, it holds a lock (`unfinished/sending.lock`), which the system lets go of when the
 program ends in any way. Another editor that wants to write says that one is publishing. One that
-lists the notes looks whether the lock is held. While it is, a note of which nobody knows how it
-ended says "Another editor window may be publishing this right now.", with the link, and no word of
-its branch or of forgetting it. That look shares the lock with others that look, for as long as the
-reading takes, and one that wants to write waits a second for it. Nothing is decided by a time: how
-long a note is there says nothing. The window reads the notes again when the person comes back to
-it, when the dialog opens, and after something was refused, since another editor may have changed
-them; only the answer to the last reading counts.
+lists the notes looks first whether the lock is held, and makes its file when there is none yet, so
+that this holds for the very first publish too. While it is, or when that cannot be found out, a
+note of which nobody knows how it ended says "Another editor window may be publishing this right
+now.", with the link, and no word of its branch or of forgetting it. That look shares the lock with
+others that look, for as long as the reading takes, and one that wants to write waits a second for
+it. Nothing is decided by a time: how long a note is there says nothing. The window reads the notes
+again when the person comes back to it, when the dialog opens, and after something was refused,
+since another editor may have changed them; only the answer to the last reading counts.
 
 **Earlier versions of the app** kept their notes in `publishes` and `merges`. They are read where
 they are, only for a line each: "Started with an earlier version" when it names a branch, else "Note

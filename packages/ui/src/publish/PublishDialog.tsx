@@ -16,7 +16,7 @@ import type {
   ReviewFinding,
 } from "./host.ts";
 import type { WithCallers } from "./LeftBehind.tsx";
-import { Earlier, Gone, Note, openedAs, SeeBranch, SeePull } from "./Notes.tsx";
+import { Earlier, Forgotten, Gone, Note, openedAs, SeeBranch, SeePull } from "./Notes.tsx";
 import { Published } from "./Published.tsx";
 import { Details, Stages, sentence, stageOf, useBrowser } from "./parts.tsx";
 import type { PublishedVersion } from "./progress.ts";
@@ -78,7 +78,7 @@ export function publishLabel(
     case "working":
       return "Publishing…";
     case "confirm":
-      return "Confirm…";
+      return job.sent ? "Publishing…" : "Confirm…";
     case "failed":
       return noted || ["unknown", "no-pull"].includes(fateOf(job.state))
         ? "Not finished…"
@@ -174,7 +174,7 @@ export function PublishDialog(props: Props) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: another state is another part
   useEffect(() => {
     if (!ref.current?.contains(document.activeElement)) ref.current?.focus();
-  }, [state]);
+  }, [state, job?.sent]);
   // A publish of another flow, done with, leaves nothing to show.
   const nothing = !job && !target && !left.length && !forgotten && !ended;
   useEffect(() => {
@@ -200,7 +200,7 @@ export function PublishDialog(props: Props) {
   const outcome = over && !!job && !holds && !ended;
   const rest = (
     <>
-      {forgotten && over && !ended ? <Forgotten /> : null}
+      {forgotten && over && !ended ? <Forgotten note={forgotten} /> : null}
       {own && state !== "opened" ? (
         <Note {...notes} note={own}>
           {holds && !own.busy && !own.broken ? (
@@ -264,7 +264,7 @@ export function PublishDialog(props: Props) {
           </div>
         ) : null}
         {!ended ? null : forgotten?.name === stopped.name ? (
-          <Forgotten />
+          <Forgotten note={forgotten} />
         ) : (
           <Gone host={host} branch={stopped.branch} />
         )}
@@ -310,13 +310,6 @@ export function PublishDialog(props: Props) {
     </div>
   );
 }
-
-/** A note was forgotten in this window. */
-const Forgotten = () => (
-  <p role="status" data-testid="forgotten">
-    The note is gone. Forgetting it did not change GitHub.
-  </p>
-);
 
 /** Its pull request was opened: with what was reviewed, or with a warning. */
 function Opened(props: {
@@ -408,6 +401,8 @@ function Part(
             agents={agents}
             telling={job?.telling ?? false}
             changed={changed}
+            sent={!job?.sent ? null : job.unread ? FATE.unknown : STEPS.push[0]}
+            onClose={onClose}
             whereIs={(f) => whereIs(target?.from, versions, f)}
             onYes={(answers) => void session.confirm(answers)}
             onReview={(agent) => {

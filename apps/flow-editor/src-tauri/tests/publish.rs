@@ -449,9 +449,13 @@ fn shows_the_open_pull_requests_with_the_same_files() {
             node(6, files(&["README.md"], true)),
         ] } } } });
     fs::write(w.gh("graphql"), reply.to_string()).unwrap();
-    let (_, plan) = w.asked();
+    w.hub(&["branch", "flow/lite-other-pack-1.0.0", "main"]);
+    let (job, plan) = w.asked();
     let others: Vec<_> = plan.others.iter().map(|o| (o.number, o.sure)).collect();
     assert_eq!(others, [(4, true), (6, false)]);
+    // It is a warning only: on another branch, as when another flow was the first in it, they stop
+    // nothing.
+    assert!(matches!(w.yes(job, &plan), State::Opened { .. }));
 }
 
 #[test]

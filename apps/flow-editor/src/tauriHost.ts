@@ -116,6 +116,8 @@ const publisher: PublishHost = {
   unfinished: () => call<PublishNote[]>("publish_unfinished"),
   forget: (place: PublishNote["place"], name: string, mark: string) =>
     call<void>("publish_forget", { place, name, mark }),
+  setAside: (name: string) => call<void>("publish_set_aside", { name }),
+  running: () => call<number | null>("publish_running"),
   progress: (folder: string, id: string, version: string, file: string) =>
     call<unknown>("publish_progress", { folder, id, version, file }),
   deploy: (commit: string, have: string | null) =>

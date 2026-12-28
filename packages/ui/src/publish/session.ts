@@ -161,12 +161,16 @@ export class PublishSession {
 
   /**
    * Forgets a note on this computer, as it was shown, and calls `done` before it is seen to be
-   * gone. Why that was not done, or null.
+   * gone. What can never be read as a note is set aside instead. Why that was not done, or null.
    */
-  async forget({ place, name, mark }: PublishNote, done: () => void): Promise<string | null> {
+  async forget(
+    { place, name, mark, broken }: PublishNote,
+    done: () => void,
+  ): Promise<string | null> {
     let refused: string | null = null;
     try {
-      await this.host.forget(place, name, mark ?? "");
+      if (broken === "no-note") await this.host.setAside(name);
+      else await this.host.forget(place, name, mark ?? "");
       done();
     } catch (e) {
       refused = failure(e);
@@ -200,18 +204,24 @@ export class PublishSession {
     };
     this.stopping = false;
     this.set({});
+    let id: number | null = null;
     try {
-      const id = await this.host.start(checkout, await request);
-      this.set({ id, telling: false });
-      // It was cancelled before it had a number to be cancelled by.
-      if (this.stopping) await this.cancel();
-      else await this.follow(id);
+      id = await this.host.start(checkout, await request);
     } catch (e) {
-      const held = e instanceof HostError && e.kind === "held";
-      const state = { ...failed(failure(e), held ? "held" : "not-opened"), refused: true };
-      this.set({ state, telling: false });
-      await this.refresh();
+      const kind = e instanceof HostError ? e.kind : "io";
+      // Its answer may be all that was lost: then the host goes on with it.
+      if (kind === "io") id = await this.host.running().catch(() => null);
+      if (id === null) {
+        const fate = kind === "held" ? "held" : "not-opened";
+        this.set({ state: { ...failed(failure(e), fate), refused: true }, telling: false });
+        await this.refresh();
+        return;
+      }
     }
+    this.set({ id, telling: false });
+    // It was cancelled before it had a number to be cancelled by.
+    if (this.stopping) await this.cancel();
+    else await this.follow(id);
   }
   private stopping = false;
 

@@ -105,7 +105,8 @@ pub struct Answers {
 }
 
 /// Text of a model or a person on one line, without anything that shows as something else, and
-/// without a sign-in or the places on this computer.
+/// without what may be a sign-in in a web address, and without the paths of the home and the
+/// temporary folder.
 fn plain(text: &str) -> String {
     let hides = |c: &char| !matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}');
     let words = |t: &str| {
@@ -586,7 +587,7 @@ impl Past {
                         let count = (self.damages + 1).to_string();
                         left::write(&dir.join(DAMAGES), count.as_bytes()).map_err(failed)?;
                         self.damages += 1;
-                        set_aside(&file).map_err(failed)?;
+                        set_aside(&file, "damaged").map_err(failed)?;
                         // What is found now is noted all the same, in a note of its own.
                         damaged = true;
                         vec![]
@@ -738,10 +739,11 @@ fn earlier(finding: &Finding, flows: Option<&[Flow]>) -> Found {
 
 /// Moves a note that cannot be read out of the way, where a person can still look at it: under a
 /// name of its own, so that no earlier one is written over. Under the lock of the notes.
-fn set_aside(file: &Path) -> io::Result<PathBuf> {
+pub(super) fn set_aside(file: &Path, end: &str) -> io::Result<PathBuf> {
     for n in 1.. {
-        let aside = file.with_extension(format!("damaged-{n}"));
-        if !aside.try_exists()? {
+        let aside = file.with_extension(format!("{end}-{n}"));
+        // Also a link that leads nowhere is there.
+        if fs::symlink_metadata(&aside).is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
             fs::rename(file, &aside)?;
             return Ok(aside);
         }

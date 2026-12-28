@@ -210,7 +210,10 @@ export interface PublishNote {
   contents: PullContents | null;
   /** GitHub named another account than the one that was said yes to. */
   stranger: boolean;
-  broken: "damaged" | "unread" | null;
+  /** With "no-note", what has its name can never be read as one: it is only to be set aside. */
+  broken: "damaged" | "unread" | "no-note" | null;
+  /** Where that is on this computer. */
+  path: string | null;
   /** Another editor is publishing now, and nothing is known of how this one ended: it may be it. */
   busy: boolean;
   /** Which text this was read from, to forget that one only; none when it cannot be read now. */
@@ -268,6 +271,10 @@ export interface PublishHost {
    * neither asked nor told.
    */
   forget(place: PublishNote["place"], name: string, mark: string): Promise<void>;
+  /** Gives what can never be read as a note another name, and changes nothing in it. */
+  setAside(name: string): Promise<void>;
+  /** The number of the publish that goes on, if there is one: the answer to a start may be lost. */
+  running(): Promise<number | null>;
   /** The pull requests the version may be in and the latest deploys, as GitHub answers. */
   progress(folder: string, id: string, version: string, file: string): Promise<unknown>;
   /** The latest deploy run of a commit of `main`. The page has the report of `have`, `id/attempt`. */

@@ -189,6 +189,8 @@ pub enum Broken {
     Damaged,
     /// It cannot be read now. That is not damage: the next look may read it.
     Unread,
+    /// What has its name can never be read as one: it is no file, or too large.
+    NoNote,
 }
 
 /// A version of a flow by what it is, wherever its file is: a source's folder may be moved.
@@ -272,7 +274,10 @@ pub struct Left {
     /// GitHub named another account than the one that was said yes to.
     pub stranger: bool,
     pub broken: Option<Broken>,
-    /// Another editor is publishing now, and nothing is known of how this one ended: it may be it.
+    /// Where it is, when it is only to be set aside: for the window, and nowhere else.
+    pub path: Option<PathBuf>,
+    /// Another editor may be publishing now, and nothing is known of how this one ended: it may be
+    /// it.
     pub busy: bool,
     /// The note as it was read, by its hash: only that one is forgotten.
     pub mark: Option<String>,
@@ -291,6 +296,7 @@ impl Left {
             contents: None,
             stranger: false,
             broken: Some(Broken::Unread),
+            path: None,
             busy: false,
             mark: None,
         }
@@ -302,6 +308,12 @@ const SENDING: &str = "sending.lock";
 
 /// Why nothing is published when nobody can say what is noted.
 const UNREAD: &str = "A note can't be read right now. Try again.";
+
+const DAMAGED: &str = "The note of a publish is damaged, and nothing is published before it is \
+                       forgotten.";
+
+const NO_NOTE: &str = "Something in the app's folder has the name of a note and can't be read as \
+                       one. Nothing is published before it is set aside.";
 
 const NO_FOLDER: &str = "the app's folder on this computer can't be found or made, and nothing is \
                          published without it";
@@ -330,6 +342,11 @@ fn old_branch(text: &[u8]) -> Option<String> {
     let all = strict::json(std::str::from_utf8(text).ok()?)?;
     let branch = all["kept"]["branch"].as_str()?;
     is_branch(branch).then(|| branch.to_owned())
+}
+
+/// Whether what is there can never be read as a note. Of what cannot be looked at now, nobody knows.
+fn is_no_note(file: &Path) -> bool {
+    fs::metadata(file).is_ok_and(|m| !m.is_file() || m.len() > LIMIT)
 }
 
 /// Removes a file. One that is gone already is as good.
@@ -393,8 +410,14 @@ impl Notes {
             return Err(HostError::new(ErrorKind::Io, NO_FOLDER));
         }
         let all = self.of(Place::Unfinished);
-        if all.iter().any(|l| l.broken == Some(Broken::Unread)) {
-            return Err(HostError::new(ErrorKind::Io, UNREAD));
+        // Whatever they are of may be one of these versions.
+        if let Some(broken) = all.iter().find_map(|l| l.broken) {
+            let why = match broken {
+                Broken::Damaged => DAMAGED,
+                Broken::Unread => UNREAD,
+                Broken::NoNote => NO_NOTE,
+            };
+            return Err(HostError::new(ErrorKind::Io, why));
         }
         let mut noted = all.iter().flat_map(|l| &l.versions);
         if noted.any(|v| versions.contains(v)) {
@@ -408,7 +431,12 @@ impl Notes {
         if place == Place::Merges {
             left.pull = name.parse().ok();
         }
-        let Ok(text) = text(&self.file(place, name)?) else {
+        let file = self.file(place, name)?;
+        let Ok(text) = text(&file) else {
+            if place == Place::Unfinished && is_no_note(&file) {
+                left.broken = Some(Broken::NoNote);
+                left.path = Some(file);
+            }
             return Some(left);
         };
         let text = text?;
@@ -466,17 +494,34 @@ impl Notes {
         all
     }
 
-    /// Whether another editor is publishing. When none is, none starts to while the lock is held
-    /// that comes with it, which others who only look may have too.
+    /// Whether another editor may be publishing, which it may when that cannot be found out. When
+    /// none is, none starts to while the lock is held that comes with it, which others who only
+    /// look may have too. It is made when it is not there: the first publish makes it as well.
     fn busy(&self) -> (bool, Option<Lock>) {
-        let file = self.dir(Place::Unfinished).map(|d| d.join(SENDING));
-        let Some(file) = file.and_then(|f| fs::File::open(f).ok()) else {
+        let Some(dir) = self.dir(Place::Unfinished) else {
             return (false, None);
         };
-        match file.try_lock_shared() {
-            Ok(()) => (false, Some(Lock(file))),
-            Err(e) => (matches!(e, fs::TryLockError::WouldBlock), None),
+        let mut how = fs::File::options();
+        let how = how.create(true).truncate(false).write(true);
+        match folder(&dir).and_then(|()| how.open(dir.join(SENDING))) {
+            Ok(file) if file.try_lock_shared().is_ok() => (false, Some(Lock(file))),
+            _ => (true, None),
         }
+    }
+
+    /// Gives what can never be read as a note another name in the same folder, under which it is
+    /// none, and changes nothing in it.
+    pub fn set_aside(&self, name: &str) -> Result<(), HostError> {
+        let Some(file) = self.file(Place::Unfinished, name) else {
+            return Err(invalid("that is not the name of a note"));
+        };
+        let _ours = self.sending().map_err(super::progress::failed)?;
+        if !is_no_note(&file) {
+            return Err(invalid("this has changed since it was shown: look again"));
+        }
+        let done = super::review::set_aside(&file, "set-aside");
+        done.map(|_| ())
+            .map_err(|e| crate::io(format!("it could not be renamed: {e}")))
     }
 
     /// Removes a note from this computer, when it still is the one that was shown. One that is gone

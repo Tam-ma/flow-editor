@@ -499,6 +499,17 @@ impl Publisher {
         self.places().1.forget(place, name, mark)
     }
 
+    /// Sets aside what has the name of a note and can never be read as one.
+    pub fn set_aside(&self, name: &str) -> Result<(), HostError> {
+        self.places().1.set_aside(name)
+    }
+
+    /// The number of the publish that goes on, for a window that its start did not tell.
+    pub fn running(&self) -> Option<u32> {
+        let job = self.job.lock().unwrap();
+        job.as_ref().filter(|j| !j.is_over()).map(|j| j.id)
+    }
+
     /// Starts to publish. Its number is what the rest is asked with.
     pub fn start(&self, setup: Setup, request: Request) -> Result<u32, HostError> {
         let flows = flows_of(&setup.flows, &request)?;

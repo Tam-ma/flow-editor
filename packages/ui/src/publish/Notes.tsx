@@ -2,7 +2,7 @@
 import { type ReactNode, useState } from "react";
 import type { Host } from "../host.ts";
 import type { PublishNote, PublishOpened } from "./host.ts";
-import { sentence, useBrowser } from "./parts.tsx";
+import { Details, sentence, useBrowser } from "./parts.tsx";
 import type { PublishSession } from "./session.ts";
 
 interface Props {
@@ -37,7 +37,7 @@ function Forget(props: Props & { note: PublishNote; label: string }) {
   };
   return (
     <>
-      {note.mark === null ? (
+      {note.mark === null && note.broken !== "no-note" ? (
         <button type="button" onClick={() => void session.refresh()}>
           Try again
         </button>
@@ -48,7 +48,8 @@ function Forget(props: Props & { note: PublishNote; label: string }) {
       )}
       {refused === null ? null : (
         <div className="error-note" role="alert" data-testid="not-forgotten">
-          It was not forgotten. {sentence(refused)}
+          {note.broken === "no-note" ? "It was not set aside." : "It was not forgotten."}{" "}
+          {sentence(refused)}
         </div>
       )}
     </>
@@ -80,6 +81,8 @@ export function openedAs({ contents, stranger }: Pick<PublishOpened, "contents" 
 /** What a note says, as far as it can be read. */
 function saysOf({ busy, broken, never, pull, contents, stranger }: PublishNote): string {
   if (broken === "unread") return "A note can't be read right now. Try again.";
+  if (broken === "no-note")
+    return "Something in the app's folder has the name of a note and can't be read as one.";
   if (broken) return "The note of a publish is damaged, so nobody can say which one it was.";
   if (busy) return BUSY;
   if (never) return NEVER[never];
@@ -101,6 +104,15 @@ export function Gone(props: { host: Host; branch: string | null }) {
   );
 }
 
+/** What was done with a note in this window. */
+export const Forgotten = (props: { note: PublishNote }) => (
+  <p role="status" data-testid="forgotten">
+    {props.note.broken === "no-note"
+      ? "It was set aside, and nothing in it was changed."
+      : "The note is gone. Forgetting it did not change GitHub."}
+  </p>
+);
+
 /** The note of one publish. */
 export function Note(props: Props & { note: PublishNote; children?: ReactNode }) {
   const { note } = props;
@@ -110,7 +122,11 @@ export function Note(props: Props & { note: PublishNote; children?: ReactNode })
       <strong>{saysOf(note)}</strong>{" "}
       {note.pull === null ? (
         <>
-          {note.busy ? null : "Its branch may still be there, and can be removed on GitHub. "}
+          {note.busy
+            ? null
+            : note.broken === "no-note"
+              ? "Nobody knows which publish it was of: look on GitHub first. "
+              : "Its branch may still be there, and can be removed on GitHub. "}
           <SeeBranch branch={note.branch} open={open} />
         </>
       ) : (
@@ -138,12 +154,28 @@ export function Note(props: Props & { note: PublishNote; children?: ReactNode })
         </button>
       ) : (
         <>
-          {note.mark === null ? (
+          {note.broken === "no-note" ? (
+            <>
+              <p>
+                It is <code>{note.name}.json</code>. Nothing can be published until it is set aside:
+                it gets another name there, and nothing in it is changed.
+              </p>
+              <Details>
+                <code>{note.path}</code>
+              </Details>
+            </>
+          ) : note.mark === null ? (
             <p>Nothing can be published until it is read.</p>
           ) : (
-            <p>Forgetting it removes only the note on this computer. GitHub is not changed.</p>
+            <p>
+              {note.broken ? "Nothing can be published until it is forgotten. " : null}
+              Forgetting it removes only the note on this computer. GitHub is not changed.
+            </p>
           )}
-          <Forget {...props} label="Forget this note" />
+          <Forget
+            {...props}
+            label={note.broken === "no-note" ? "Set it aside" : "Forget this note"}
+          />
         </>
       )}
     </div>

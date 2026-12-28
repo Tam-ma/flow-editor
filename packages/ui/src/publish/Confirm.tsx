@@ -64,7 +64,11 @@ function Finding(props: {
       {must && props.reason !== null ? (
         <label htmlFor={id}>
           Why it goes out as it is
-          <span className="muted small">What you write here will stand in the pull request.</span>
+          <span className="muted small">
+            What you write here will stand in the pull request. Check it: of what is private, the
+            app takes out only the paths of your home and temporary folders, and what may be a
+            sign-in in a web address.
+          </span>
           <input
             id={id}
             value={props.reason}
@@ -85,6 +89,9 @@ export function Confirm(props: {
   telling: boolean;
   /** The file was changed after it was checked. */
   changed: boolean;
+  /** What to say once the yes went to the host: then it asks nothing, until the host does. */
+  sent: string | null;
+  onClose: () => void;
   /** Where in its flow a finding is, in words; null when that is the whole flow. */
   whereIs: (f: ReviewFinding) => string | null;
   onYes: (answers: ReviewAnswers) => void;
@@ -127,6 +134,21 @@ export function Confirm(props: {
       />
     );
   };
+  if (props.sent) {
+    return (
+      <>
+        <Stages at="Publishing" is="now" />
+        <p role="status" data-testid="sent">
+          {props.sent}
+        </p>
+        <div className="dialog-actions">
+          <button type="button" onClick={props.onClose}>
+            Go on in the background
+          </button>
+        </div>
+      </>
+    );
+  }
   if (props.changed) {
     return (
       <>
@@ -274,7 +296,7 @@ export function Confirm(props: {
   );
 }
 
-/** All that is about to be sent, to the letter. */
+/** All that is about to be sent. The host cleans a reason once more. */
 function Plan(props: { plan: PublishPlan; text: string }) {
   const { plan } = props;
   const { review } = plan;

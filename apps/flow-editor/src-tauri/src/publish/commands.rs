@@ -108,6 +108,21 @@ pub async fn publish_forget<R: Runtime>(
     blocking(move || app.state::<Publisher>().forget(place, &name, &mark)).await
 }
 
+/// Sets aside what has the name of a note and can never be read as one.
+#[tauri::command]
+pub async fn publish_set_aside<R: Runtime>(
+    app: AppHandle<R>,
+    name: String,
+) -> Result<(), HostError> {
+    blocking(move || app.state::<Publisher>().set_aside(&name)).await
+}
+
+/// The number of the publish that goes on.
+#[tauri::command]
+pub fn publish_running(publisher: tauri::State<Publisher>) -> Option<u32> {
+    publisher.running()
+}
+
 #[tauri::command]
 pub fn publish_read(publisher: tauri::State<Publisher>, job: u32) -> Result<State, HostError> {
     publisher.read(job)

@@ -282,6 +282,8 @@ fn a_version_with_a_note_does_not_go_along_with_another() {
 }
 
 const UNREAD: &str = "A note can't be read right now. Try again.";
+const NO_NOTE: &str = "Something in the app's folder has the name of a note and can't be read as \
+                       one. Nothing is published before it is set aside.";
 
 #[test]
 fn nothing_is_published_while_a_note_or_their_folder_cannot_be_read() {
@@ -296,12 +298,15 @@ fn nothing_is_published_while_a_note_or_their_folder_cannot_be_read() {
         fs::remove_dir_all(&dir).unwrap();
         fs::write(&dir, "").unwrap();
     };
-    for cannot in [&note as &dyn Fn(), &folder] {
+    for (cannot, is, why) in [
+        (&note as &dyn Fn(), Broken::NoNote, NO_NOTE),
+        (&folder, Broken::Unread, UNREAD),
+    ] {
         cannot();
         let e = w.publisher.start(w.setup(), w.request()).unwrap_err();
-        assert_eq!((e.kind, &*e.message), (ErrorKind::Io, UNREAD));
+        assert_eq!((e.kind, &*e.message), (ErrorKind::Io, why));
         let shown = w.publisher.unfinished().remove(0);
-        assert_eq!((shown.broken, shown.mark), (Some(Broken::Unread), None));
+        assert_eq!((shown.broken, shown.mark), (Some(is), None));
     }
     assert!(w.calls().is_empty());
     // Nor after the yes.
@@ -311,12 +316,12 @@ fn nothing_is_published_while_a_note_or_their_folder_cannot_be_read() {
     let State::Failed { message, fate, .. } = w.yes(job, &plan) else {
         panic!();
     };
-    assert_eq!((&*message, fate), (UNREAD, Fate::NotOpened));
+    assert_eq!((&*message, fate), (NO_NOTE, Fate::NotOpened));
     assert_eq!(w.branches(), "main");
 }
 
 #[test]
-fn what_is_no_file_or_too_large_for_a_note_cannot_be_read() {
+fn what_can_never_be_a_note_is_only_set_aside_by_the_person() {
     let w = World::new("no-note-at-all");
     let file = w.left(&"d".repeat(40));
     fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -327,11 +332,22 @@ fn what_is_no_file_or_too_large_for_a_note_cannot_be_read() {
         let made = std::process::Command::new("mkfifo").arg(&file).status();
         assert!(made.unwrap().success());
     };
-    for odd in [
+    let folder = || {
+        fs::create_dir(&file).unwrap();
+        fs::write(file.join("theirs"), "kept").unwrap();
+    };
+    // What was set aside before is not written over.
+    let aside = |n: usize| file.with_extension(format!("set-aside-{n}"));
+    fs::write(aside(1), "earlier").unwrap();
+    for (i, odd) in [
         &large as &dyn Fn(),
+        &folder,
         #[cfg(unix)]
         &pipe,
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         odd();
         let (tell, told) = std::sync::mpsc::channel();
         let (data, setup, request) = (w.dir.join("data"), w.setup(), w.request());
@@ -341,15 +357,59 @@ fn what_is_no_file_or_too_large_for_a_note_cannot_be_read() {
             let shown = editor.unfinished().remove(0);
             let no = editor.start(setup, request).unwrap_err();
             let kept = editor.forget(shown.place, &shown.name, "").unwrap_err();
-            let _ = tell.send((shown, no, kept));
+            editor.set_aside(&shown.name).unwrap();
+            let _ = tell.send((shown, no, kept, editor.unfinished()));
         });
-        let (shown, no, kept) = told
+        let (shown, no, kept, after) = told
             .recv_timeout(std::time::Duration::from_secs(20))
             .unwrap();
-        assert_eq!((shown.broken, shown.mark), (Some(Broken::Unread), None));
-        assert_eq!((no.kind, &*no.message), (ErrorKind::Io, UNREAD));
+        assert_eq!((shown.broken, shown.mark), (Some(Broken::NoNote), None));
+        // The window can say where it is.
+        assert_eq!(shown.path.as_ref(), Some(&file));
+        assert_eq!((no.kind, &*no.message), (ErrorKind::Io, NO_NOTE));
         assert_eq!(kept.kind, ErrorKind::Io);
-        fs::remove_file(&file).unwrap();
+        // It has another name now, and nothing holds a publish any more.
+        assert!(after.is_empty() && !file.exists() && aside(i + 2).exists());
+    }
+    assert_eq!(fs::read(aside(1)).unwrap(), b"earlier");
+    assert_eq!(fs::metadata(aside(2)).unwrap().len(), 4 * 1024 * 1024 + 1);
+    assert_eq!(fs::read(aside(3).join("theirs")).unwrap(), b"kept");
+    w.noted(&w.publisher);
+    assert!(matches!(w.confirmed(), State::Opened { .. }));
+}
+
+#[test]
+fn only_what_can_never_be_a_note_is_set_aside() {
+    let (w, note) = left("set-aside");
+    let file = w.left(&note.name);
+    // A note, a damaged one, and one that is gone.
+    for text in [fs::read_to_string(&file).unwrap(), "{ damaged".into()] {
+        fs::write(&file, &text).unwrap();
+        assert!(w.publisher.set_aside(&note.name).is_err());
+        assert_eq!(fs::read_to_string(&file).unwrap(), text);
+    }
+    fs::remove_file(&file).unwrap();
+    assert!(w.publisher.set_aside(&note.name).is_err());
+    assert!(w.publisher.set_aside("../merges/findings").is_err());
+    fs::create_dir(&file).unwrap();
+    // Not while another editor writes to GitHub.
+    let lock = fs::File::create(file.with_file_name("sending.lock")).unwrap();
+    lock.lock().unwrap();
+    assert!(w.publisher.set_aside(&note.name).is_err());
+    assert!(file.exists());
+    lock.unlock().unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = file.parent().unwrap();
+        let allow = |mode| fs::set_permissions(dir, fs::Permissions::from_mode(mode)).unwrap();
+        allow(0o500);
+        let done = w.publisher.set_aside(&note.name);
+        allow(0o700);
+        let e = done.unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Io);
+        assert!(e.message.contains("could not be renamed"), "{e}");
+        assert!(file.exists());
     }
 }
 
@@ -416,7 +476,7 @@ fn a_note_is_forgotten_on_this_computer_only_and_only_as_it_was_shown() {
 }
 
 #[test]
-fn a_note_that_says_something_else_is_damaged_and_holds_nothing() {
+fn a_note_that_says_something_else_is_damaged_and_holds_every_publish() {
     let (w, note) = left("damaged");
     let file = w.left(&note.name);
     let whole: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
@@ -465,24 +525,35 @@ fn a_note_that_says_something_else_is_damaged_and_holds_nothing() {
         assert_eq!(shown.broken, Some(Broken::Damaged), "{bad}");
         assert_eq!((shown.branch, shown.pull), (None, None));
     }
-    // It names no version. What is on GitHub still holds the publish.
-    let state = w.rest(w.start());
-    assert!(matches!(state, State::Exists { .. }), "{state:?}");
+    // It names no version, so it may be of any: also of one with a branch of its own.
+    w.put("checkout", OTHER, &text("other-pack", "1.0.0", "fine"));
+    let calls = w.calls();
+    for files in [&[FILE][..], &[OTHER]] {
+        let e = publishes(&w, files).unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Io);
+        assert!(e.message.contains("is damaged"), "{e}");
+    }
+    assert_eq!(w.calls(), calls);
+    let shown = w.publisher.unfinished().remove(0);
+    forget(&w, &shown).unwrap();
+    publishes(&w, &[OTHER]).unwrap();
 }
 
+#[cfg(unix)]
 #[test]
 fn a_note_that_cannot_be_read_now_is_not_damaged_and_stays() {
+    use std::os::unix::fs::PermissionsExt;
     let (w, note) = left("cannot-read");
     let file = w.left(&note.name);
-    let away = file.with_extension("away");
-    fs::rename(&file, &away).unwrap();
-    // What is there cannot be read as a file, by anybody.
-    fs::create_dir(&file).unwrap();
+    let allow = |mode| fs::set_permissions(&file, fs::Permissions::from_mode(mode)).unwrap();
+    allow(0o000);
     let shown = w.publisher.unfinished().remove(0);
     assert_eq!((shown.broken, &shown.mark), (Some(Broken::Unread), &None));
     assert_eq!(forget(&w, &shown).unwrap_err().kind, ErrorKind::Io);
-    fs::remove_dir(&file).unwrap();
-    fs::rename(&away, &file).unwrap();
+    // It may be read again, so it is not set aside either.
+    assert!(w.publisher.set_aside(&note.name).is_err());
+    assert!(file.exists());
+    allow(0o600);
     assert_eq!(w.publisher.unfinished(), [note]);
 }
 
@@ -624,6 +695,9 @@ fn a_note_says_while_another_editor_may_be_at_it() {
         let of = |name: &str| all.iter().find(|l| l.name == name).unwrap().busy;
         (of(&plan.commit), of(&known))
     };
+    // Its own editor can say which one goes on, for a window that did not hear of its start.
+    assert_eq!(w.publisher.running(), Some(job));
+    assert_eq!(other.publisher.running(), None);
     // Looking does not let the publish go wrong, however often.
     for _ in 0..20 {
         assert_eq!(busy(), (true, false));
@@ -648,6 +722,26 @@ fn a_note_says_while_another_editor_may_be_at_it() {
     reads.unlock().unwrap();
     other.publisher.stop(std::time::Duration::from_secs(10));
     w.publisher.stop(std::time::Duration::from_secs(10));
+}
+
+#[test]
+fn a_look_at_the_notes_is_no_miss_when_nobody_can_say_who_publishes() {
+    let w = World::new("first-look");
+    let first = w.beside();
+    let lock = w.dir.join("data/unfinished/sending.lock");
+    assert!(!lock.exists());
+    // The very first look already has the lock, so that the very first publish waits for it.
+    assert!(first.publisher.unfinished().is_empty());
+    assert!(lock.is_file());
+    let name = "d".repeat(40);
+    let note = json!({ "format": 1, "kept": { "branch": "flow/lite-other-pack-1.0.0",
+        "versions": [lite("other-pack", "1.0.0")], "commit": name, "never": null,
+        "opened": null } });
+    fs::write(w.left(&name), note.to_string()).unwrap();
+    // It cannot be opened, by anybody.
+    fs::remove_file(&lock).unwrap();
+    fs::create_dir(&lock).unwrap();
+    assert!(first.publisher.unfinished()[0].busy);
 }
 
 #[test]

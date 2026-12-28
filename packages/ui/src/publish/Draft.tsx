@@ -169,7 +169,7 @@ export function Draft(props: {
     !held &&
     !pull &&
     !saving &&
-    !props.notes.some((n) => n.broken === "unread") &&
+    !props.notes.some((n) => n.broken) &&
     chosen.length > 0 &&
     summary.trim() !== "" &&
     chosen.every((c) => problemsOf(c).length === 0 && noteOf(c).trim() !== "");

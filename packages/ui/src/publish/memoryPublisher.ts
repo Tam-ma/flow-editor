@@ -52,6 +52,7 @@ export const noteOf = ({
   contents: null,
   stranger: false,
   broken: null,
+  path: null,
   busy: false,
   mark: "a-made-up-mark",
 });
@@ -179,8 +180,8 @@ export class MemoryPublisher implements PublishHost {
     this.calls.push("start");
     this.request = request;
     const notes = this.left.filter((n) => n.place === "unfinished");
-    if (notes.some((n) => n.broken === "unread")) {
-      throw new HostError("io", "A note can't be read right now. Try again.");
+    if (notes.some((n) => n.broken)) {
+      throw new HostError("io", "Nobody can say what a note is of.");
     }
     if (request.flows.some((f) => notes.some((n) => isIn(n, versionOf(f.file))))) {
       throw new HostError("held", "a publish with this version was started before");
@@ -189,7 +190,12 @@ export class MemoryPublisher implements PublishHost {
     const ends = this.before.some((s) => s.state !== "working");
     this.shown = null;
     this.next = [...this.before, ...(ends ? [] : [this.question(this.plan(request, false))])];
+    this.now = working("tools");
     return ++this.job;
+  }
+
+  async running(): Promise<number | null> {
+    return this.job && ["working", "confirm"].includes(this.now.state) ? this.job : null;
   }
 
   async unfinished(): Promise<PublishNote[]> {
@@ -203,6 +209,12 @@ export class MemoryPublisher implements PublishHost {
     if (rest.length === this.left.length)
       throw new HostError("missing", "the note was gone already");
     this.left = rest;
+  }
+
+  async setAside(name: string): Promise<void> {
+    this.calls.push(`set aside ${name}`);
+    if (this.keeps) throw new Error(this.keeps);
+    this.left = this.left.filter((n) => n.name !== name);
   }
 
   async read(): Promise<PublishState> {

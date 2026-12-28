@@ -27,7 +27,8 @@ export function answersOf(
 /**
  * The text of the pull request with the reasons as they are written now, in the order of the
  * findings: the block at its end has an empty one for each. The host puts each on one line, and
- * leaves out sign-ins and places on this computer.
+ * leaves out what may be a sign-in in a web address, and the paths of the home and the temporary
+ * folder.
  */
 export function withReasons(body: string, reasons: readonly string[]): string {
   const at = body.lastIndexOf("<!-- tamma-flow-review -->");
