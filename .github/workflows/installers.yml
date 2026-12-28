@@ -210,7 +210,8 @@ jobs:
           Stop-Process -Id $app.Id -Force
           # Stopped by force, the app leaves its WebView2 helpers to end by themselves: they are
           # waited for, as a person who closes it would, before the uninstall is checked.
-          Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Wait-Process -Timeout 20 -ErrorAction SilentlyContinue
+          # One that ends between the two commands is an error that SilentlyContinue does not catch.
+          try { Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Wait-Process -Timeout 20 -ErrorAction SilentlyContinue } catch { }
           Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 
           # Each program's code was checked where it ran; the step would otherwise end with the code
@@ -374,7 +375,8 @@ jobs:
           } finally {
             Start-Sleep -Seconds 2
             Get-Process tamma-flow-editor -ErrorAction SilentlyContinue | Stop-Process -Force
-            Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Wait-Process -Timeout 20 -ErrorAction SilentlyContinue
+            # One that ends between the two commands is an error that SilentlyContinue does not catch.
+            try { Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Wait-Process -Timeout 20 -ErrorAction SilentlyContinue } catch { }
             Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           }
           Check-Shortcut 'after moving the Start menu folder' 'Moved tools'
