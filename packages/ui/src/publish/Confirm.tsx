@@ -157,7 +157,12 @@ export function Confirm(props: {
         </div>
       ) : null}
       <Others of={plan.others} onPull={props.onPull} />
-      {plan.pushed ? <p>It is on GitHub already. Its pull request is still to be opened.</p> : null}
+      {plan.pushed ? (
+        <p>
+          Its files are on GitHub already. This opens its pull request, or follows the one that it
+          has.
+        </p>
+      ) : null}
       {versions.map((v, i) => (
         <What key={v.file} of={v} named={several} first={plan.before[i] === null} />
       ))}

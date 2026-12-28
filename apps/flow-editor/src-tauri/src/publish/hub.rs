@@ -315,12 +315,6 @@ fn token_api(
             .header("Authorization", &bearer)
             .header("User-Agent", "tamma-flow-editor")
             .send_json(body.unwrap_or(&Value::Null)),
-        "PUT" => agent
-            .put(&url)
-            .header("Accept", "application/vnd.github+json")
-            .header("Authorization", &bearer)
-            .header("User-Agent", "tamma-flow-editor")
-            .send_json(body.unwrap_or(&Value::Null)),
         _ => return Err("unsupported GitHub request".into()),
     };
     let mut answer = answer.map_err(|_| End::from("GitHub cannot be reached"))?;
@@ -414,12 +408,14 @@ pub fn sign_in(shell: &Shell) -> Result<Account, End> {
     Ok(account)
 }
 
-/// An open pull request into `main`, and the commit its branch is at.
+/// An open pull request, where it goes, and the commit its branch is at.
 #[derive(Deserialize)]
 pub struct Opened {
     #[serde(flatten)]
     pub pull: Pull,
     pub head: String,
+    /// The branch it goes into.
+    pub base: String,
     author: Option<String>,
     /// The repository the branch is in.
     from: Option<String>,
@@ -431,6 +427,7 @@ impl Opened {
     /// and with its review in the text.
     pub fn is_of(&self, plan: &Plan) -> bool {
         self.head == plan.commit
+            && self.base == "main"
             && self.author.as_ref() == Some(&plan.account)
             && self.from.as_deref() == Some(FLOWS)
             && self.body.as_deref().is_some_and(|b| {
@@ -440,16 +437,21 @@ impl Opened {
     }
 }
 
-/// The open pull request of a branch.
+/// The open pull request of a branch, wherever it goes: somebody may have pointed it at another
+/// branch. Of several, the one into `main`.
 pub fn pull(shell: &Shell, branch: &str) -> Result<Option<Opened>, End> {
     let owner = FLOWS.split('/').next().unwrap_or_default();
-    let at = format!("repos/{FLOWS}/pulls?state=open&base=main&head={owner}:{branch}");
+    let at = format!("repos/{FLOWS}/pulls?state=open&head={owner}:{branch}");
     if let PublishAuth::AppToken {
         token, api_base, ..
     } = &shell.auth
     {
         let arr = token_api(token.as_ref(), api_base, "GET", &at, None, SHORT)?;
-        let Some(first) = arr.as_array().and_then(|a| a.first()) else {
+        let Some(all) = arr.as_array() else {
+            return Err("GitHub's answer could not be read".into());
+        };
+        let main = all.iter().find(|p| p["base"]["ref"] == "main");
+        let Some(first) = main.or(all.first()) else {
             return Ok(None);
         };
         let pull = Pull {
@@ -464,6 +466,7 @@ pub fn pull(shell: &Shell, branch: &str) -> Result<Option<Opened>, End> {
         return Ok(Some(Opened {
             pull,
             head: first["head"]["sha"].as_str().unwrap_or_default().to_owned(),
+            base: first["base"]["ref"].as_str().unwrap_or_default().to_owned(),
             author: first["user"]["login"].as_str().map(str::to_owned),
             from: first["head"]["repo"]["full_name"]
                 .as_str()
@@ -471,18 +474,25 @@ pub fn pull(shell: &Shell, branch: &str) -> Result<Option<Opened>, End> {
             body: first["body"].as_str().map(str::to_owned),
         }));
     }
-    let only = "map({number, html_url, head: .head.sha, author: .user.login, \
+    let only = "map({number, html_url, head: .head.sha, base: .base.ref, author: .user.login, \
                 from: .head.repo.full_name, body})";
     let said = shell.gh(&["api", &at, "--jq", only], SHORT)?;
-    let pulls: Vec<Opened> = serde_json::from_str(&said.out)
+    let mut pulls: Vec<Opened> = serde_json::from_str(&said.out)
         .ok()
         .filter(|_| said.ok())
         .ok_or_else(|| format!("GitHub does not answer: {}", said.why()))?;
+    pulls.sort_by_key(|p| p.base != "main");
     Ok(pulls.into_iter().next())
 }
 
-/// Opens the pull request, or says why GitHub did not.
-pub fn open(shell: &Shell, title: &str, body: &str, branch: &str) -> Result<Pull, End> {
+/// Opens the pull request, or says why GitHub did not. With the commit that GitHub opened it at,
+/// when it says that: it takes the branch by its name.
+pub fn open(
+    shell: &Shell,
+    title: &str,
+    body: &str,
+    branch: &str,
+) -> Result<(Pull, Option<String>), End> {
     let request =
         serde_json::json!({ "title": title, "body": body, "head": branch, "base": "main" });
     let at = format!("repos/{FLOWS}/pulls");
@@ -498,18 +508,27 @@ pub fn open(shell: &Shell, title: &str, body: &str, branch: &str) -> Result<Pull
             Some(&request),
             shell.network.min(SHORT),
         )?;
+        let head = v["head"]["sha"].as_str().map(str::to_owned);
         return serde_json::from_value::<Pull>(v)
+            .map(|pull| (pull, head))
             .map_err(|_| End::from("GitHub's answer could not be read"));
     }
     let file = shell.files.dir.join("pull-request.json");
     fs::write(&file, request.to_string()).map_err(|e| e.to_string())?;
     let file = file.to_string_lossy();
     let args = ["api", "--method", "POST", &at, "--input", &file];
-    let only = ["--jq", "{number, html_url}"];
+    let only = ["--jq", "{number, html_url, head: .head.sha}"];
     let said = shell.gh(&[&args[..], &only[..]].concat(), shell.network.min(SHORT))?;
-    serde_json::from_str(&said.out)
+    #[derive(Deserialize)]
+    struct New {
+        #[serde(flatten)]
+        pull: Pull,
+        head: Option<String>,
+    }
+    serde_json::from_str::<New>(&said.out)
         .ok()
         .filter(|_| said.ok())
+        .map(|new| (new.pull, new.head))
         .ok_or_else(|| said.why().into())
 }
 
@@ -713,6 +732,11 @@ pub fn request(shell: &Shell, number: u64) -> Result<Request, End> {
     ) else {
         return Err(format!("GitHub does not answer: {why}").into());
     };
+    let merged = text(&pull["mergeCommit"]["oid"]).filter(|_| state == "MERGED");
+    // Half an answer is none: it is asked again.
+    if !matches!(&*state, "OPEN" | "CLOSED" | "MERGED") || (state == "MERGED") != merged.is_some() {
+        return Err("GitHub does not say clearly what became of it".into());
+    }
     let last = &pull["commits"]["nodes"][0]["commit"];
     let contexts = &last["statusCheckRollup"]["contexts"];
     // The checks of another commit say nothing of this one.
@@ -724,7 +748,7 @@ pub fn request(shell: &Shell, number: u64) -> Result<Request, End> {
     let talks = &pull["reviewThreads"];
     let open = |t: &Value| t["isResolved"] != Value::Bool(true);
     Ok(Request {
-        merged: text(&pull["mergeCommit"]["oid"]).filter(|_| state == "MERGED"),
+        merged,
         state,
         draft: pull["isDraft"] != Value::Bool(false),
         base,
@@ -840,7 +864,7 @@ mod tests {
         assert_eq!(acc.login, "device-user");
         assert!(pull(&shell, "flow/lite-sample-1.0.0").unwrap().is_none());
         let opened = open(&shell, "Title", "Body", "flow/lite-sample-1.0.0").unwrap();
-        assert_eq!(opened.number, 12);
+        assert_eq!(opened.0.number, 12);
         let other = others(&shell, &BTreeSet::from(["lite/a/1.0.0.json"]), None).unwrap();
         assert!(other.is_empty());
         server.join().unwrap();

@@ -795,6 +795,30 @@ fn finds_a_publish_again_with_all_that_was_said_of_its_review() {
         other.to_string()
     };
     let body = whole["kept"]["body"].as_str().unwrap();
+    let nobody = |key: &str| {
+        let mut review = whole["kept"]["review"].clone();
+        review[key] = if key == "history" {
+            json!("It could not be read.")
+        } else {
+            Value::Null
+        };
+        review
+    };
+    let mut without = whole.clone();
+    let (name, model) = (
+        whole["kept"]["review"]["name"].to_string(),
+        whole["kept"]["review"]["model"].to_string(),
+    );
+    without["kept"]["review"]["name"] = Value::Null;
+    without["kept"]["review"]["model"] = Value::Null;
+    let silent = body
+        .replace(&format!("\"agent\": {name}"), "\"agent\": null")
+        .replace(&format!("\"model\": {model}"), "\"model\": null");
+    assert_eq!(
+        silent.matches(": null").count(),
+        body.matches(": null").count() + 2
+    );
+    without["kept"]["body"] = json!(silent);
     for bad in [
         text[..text.len() / 2].to_owned(),
         whole["kept"].to_string(),
@@ -804,6 +828,10 @@ fn finds_a_publish_again_with_all_that_was_said_of_its_review() {
         with("body", json!("No block.")),
         with("body", json!(body.replace("It is meant so.", ""))),
         with("commit", json!("HEAD")),
+        with("review", nobody("agent")),
+        with("review", nobody("history")),
+        // Nobody reviewed it, and the text says the same.
+        without.to_string(),
     ] {
         fs::write(&file, &bad).unwrap();
         let left = w.publisher.unfinished();

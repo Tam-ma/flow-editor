@@ -36,7 +36,7 @@ def pause():
 
 def whose(body):
     """What says that a pull request is the app's own; `pull` and `pulls` can say something else."""
-    return {"author": "someone", "from": "Tam-ma/flows", "body": body}
+    return {"author": "someone", "from": "Tam-ma/flows", "body": body, "base": "main"}
 
 
 def fail(message, code=1):
@@ -62,17 +62,17 @@ elif args[0] == "api" and args[1].startswith(REPO + "/pulls?"):
 elif args[:4] == ["api", "--method", "POST", REPO + "/pulls"]:
     body = json.loads(Path(args[args.index("--input") + 1]).read_text("utf-8"))
     (home / "opened").write_text(json.dumps(body), "utf-8")
-    pull = {"number": 7, "html_url": "https://github.com/Tam-ma/flows/pull/7", "head": {"sha": body["head"]}}
+    pull = {"number": 7, "html_url": "https://github.com/Tam-ma/flows/pull/7", "head": hub("rev-parse", body["head"])}
     if (home / "refuses").exists():
         fail("gh: Validation Failed (HTTP 422)")
     if (home / "loses-answer").exists():
-        hub = home.parent / "hub/Tam-ma/flows.git"
-        sha = subprocess.run(["git", "-C", str(hub), "rev-parse", body["head"]], capture_output=True, check=True)
-        pull["head"]["sha"] = sha.stdout.decode().strip()
-        (home / "pulls").write_text(json.dumps([pull]), "utf-8")
+        (home / "pulls").write_text(json.dumps([{**pull, "head": {"sha": pull["head"]}}]), "utf-8")
         fail("connection reset")
-    print(json.dumps(pull))
+    print(json.dumps({**pull, **read("opens", {})}))
+elif args[:2] == ["api", "graphql"] and not args[3].startswith("query=query"):
+    fail("the editor only asks")
 elif args[:2] == ["api", "graphql"] and "pullRequest(number" in args[3]:
+    pause()
     merged = read("merged", None)
     head = hub("rev-parse", read("opened", {})["head"])
     ours = whose(read("opened", {})["body"])

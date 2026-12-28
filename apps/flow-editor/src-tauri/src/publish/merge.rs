@@ -36,6 +36,9 @@ pub enum Stage {
         why: Option<String>,
         /// It does not end by itself: a person or a rule of the repository holds it.
         blocked: bool,
+        /// GitHub could not be asked, or did not say it clearly: `why` is what went wrong.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        unknown: bool,
         checks: Vec<Check>,
     },
     /// Only in a note of an earlier version of the app, which merged by itself. The next look says
@@ -62,6 +65,17 @@ fn waits(why: impl Into<String>) -> Stage {
     Stage::Waiting {
         why: Some(why.into()),
         blocked: false,
+        unknown: false,
+        checks: vec![],
+    }
+}
+
+/// How it stands is not known now. The next look may go better.
+fn unknown_now(why: String) -> Stage {
+    Stage::Waiting {
+        why: Some(why),
+        blocked: false,
+        unknown: true,
         checks: vec![],
     }
 }
@@ -70,6 +84,7 @@ fn held(why: impl Into<String>) -> Stage {
     Stage::Waiting {
         why: Some(why.into()),
         blocked: true,
+        unknown: false,
         checks: vec![],
     }
 }
@@ -203,6 +218,7 @@ impl Merge {
 const NEW: Stage = Stage::Waiting {
     why: None,
     blocked: false,
+    unknown: false,
     checks: vec![],
 };
 
@@ -230,8 +246,7 @@ impl Follow {
         }
     }
 
-    /// Re-verifies own-copy authorization right before a mutating remote action (pushing a branch
-    /// update, closing a PR, or merging), ensuring the app is still signed in as `expected`.
+    /// Re-verifies own-copy authorization right before a pull request is closed, ensuring the app is still signed in as `expected`.
     fn verify_own_copy_mutation(&self, expected: &str) -> Result<(), String> {
         let auth = self.resolve_auth(true)?;
         match auth {
@@ -354,10 +369,11 @@ impl Merges {
         };
         let _one = records.lock()?;
         let there = records.get(merge.pull).ok();
-        // Another editor may have been faster, and may have gone on with it.
+        // Another editor may have been faster, and may have gone on with it. One that the person
+        // stopped there stays stopped.
         let has = there.is_some_and(|m| {
-            m.branch == merge.branch
-                && (m.stage.goes_on() || matches!(m.stage, Stage::Merged { .. }))
+            let ended = matches!(m.stage, Stage::Stopped { again: false, .. });
+            m.branch == merge.branch && !ended
         });
         if !has {
             records.write(merge)?;
@@ -380,7 +396,7 @@ impl Merges {
                 _ if !merge.stage.goes_on() => return Ok(()),
                 _ => {}
             }
-            merge.stage = stops("You stopped watching it. The pull request is still open.");
+            merge.stage = stops("You stopped watching it, so how it stands now is not known here.");
             records.write(&merge).map_err(crate::io)?;
         }
         // What runs for it here ends at once, and in another editor before its next step.
@@ -625,8 +641,7 @@ impl Look<'_> {
             Ok(stage) => stage,
             // By the person, who is told already, by another editor, or by the end of this one.
             Err(End::Cancelled) => return,
-            // The next look may go better.
-            Err(End::Failed(f)) => waits(f.message),
+            Err(End::Failed(f)) => unknown_now(f.message),
         };
         // When it cannot be noted, the next look finds the same.
         let _ = self.keep();
@@ -808,27 +823,33 @@ fn stands(merge: &Merge, seen: &Request) -> Stage {
     let (failed, running) = (of(Passed::No), of(Passed::NotYet));
     let stage = if seen.head != merge.commit {
         held("somebody has changed its branch on GitHub since it was sent")
+    } else if seen.status == "DIRTY" {
+        held("it conflicts with main now")
     } else if !failed.is_empty() {
         held(format!("a check did not pass: {}", failed.join(", ")))
     } else if let Some(stage) = held_by_somebody(seen) {
         stage
     } else if seen.checks.is_empty() {
-        waits("the checks have not started yet")
+        waits("GitHub names no checks for it yet")
     } else if !running.is_empty() {
         waits(format!("waiting for {}", running.join(", ")))
     } else if !seen.all {
         held("it has more checks than this app can read")
-    } else if seen.status == "DIRTY" {
-        held("it conflicts with main now")
     } else {
-        held(
-            "none of its checks has failed: it waits for its reviews, and for somebody to merge it",
-        )
+        match &*seen.status {
+            "BEHIND" => held("main has moved, so its branch needs the newest main first"),
+            "BLOCKED" => held("GitHub does not allow the merge yet"),
+            "CLEAN" | "HAS_HOOKS" | "UNSTABLE" => {
+                held("none of its checks has failed, and GitHub allows the merge")
+            }
+            _ => waits("GitHub has not said yet whether it can be merged"),
+        }
     };
     match stage {
         Stage::Waiting { why, blocked, .. } => Stage::Waiting {
             why,
             blocked,
+            unknown: false,
             checks: seen.checks.clone(),
         },
         stage => stage,
@@ -870,6 +891,25 @@ mod tests {
             String::from_utf8_lossy(&out.stderr)
         );
         String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    }
+
+    /// A request with its body, which may come in parts.
+    fn whole(stream: &mut std::net::TcpStream) -> String {
+        let (mut got, mut buf) = (vec![], [0u8; 8192]);
+        loop {
+            let n = stream.read(&mut buf).unwrap_or(0);
+            got.extend_from_slice(&buf[..n]);
+            let text = String::from_utf8_lossy(&got).into_owned();
+            let length = |head: &str| {
+                let mut lines = head.lines().filter_map(|l| l.split_once(':'));
+                let of = lines.find(|(name, _)| name.eq_ignore_ascii_case("content-length"));
+                of.map_or(0, |(_, n)| n.trim().parse::<usize>().unwrap())
+            };
+            let has = |(head, body): (&str, &str)| body.len() >= length(head);
+            if n == 0 || text.split_once("\r\n\r\n").is_some_and(has) {
+                return text;
+            }
+        }
     }
 
     fn make_own_copy_merge(
@@ -965,9 +1005,7 @@ mod tests {
                     continue;
                 };
                 stream.set_nonblocking(false).unwrap();
-                let mut buf = [0u8; 8192];
-                let n = stream.read(&mut buf).unwrap_or(0);
-                let req = String::from_utf8_lossy(&buf[..n]);
+                let req = whole(&mut stream);
                 assert!(
                     req.contains("Authorization: Bearer sample-device-token")
                         || req.contains("authorization: Bearer sample-device-token"),
@@ -977,6 +1015,7 @@ mod tests {
                 let resp_body = if first.starts_with("GET /user ") {
                     r#"{"login":"device-user","id":42}"#.to_owned()
                 } else if first.starts_with("POST /graphql ") {
+                    assert!(req.contains(r#""query": "query"#), "it only asks: {req}");
                     looks += 1;
                     if looks == 3 {
                         // Advance bare main to the feature commit so `Look::ended` verifies real git.
@@ -1230,9 +1269,7 @@ mod tests {
                     continue;
                 };
                 stream.set_nonblocking(false).unwrap();
-                let mut buf = [0u8; 8192];
-                let n = stream.read(&mut buf).unwrap_or(0);
-                let req = String::from_utf8_lossy(&buf[..n]);
+                let req = whole(&mut stream);
                 let first = req.lines().next().unwrap_or("");
                 let resp_body = if first.starts_with("PATCH /repos/Tam-ma/flows/pulls/7 ") {
                     closed_srv.store(true, Ordering::SeqCst);
@@ -1242,6 +1279,7 @@ mod tests {
                     signed_in_srv.store(false, Ordering::SeqCst);
                     r#"{"login":"device-user","id":42}"#.to_owned()
                 } else if first.starts_with("POST /graphql ") {
+                    assert!(req.contains(r#""query": "query"#), "it only asks: {req}");
                     serde_json::json!({
                         "data": {
                             "repository": {

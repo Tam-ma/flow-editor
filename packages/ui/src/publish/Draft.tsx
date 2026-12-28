@@ -259,7 +259,9 @@ export function Draft(props: {
       )}
       {pull ? (
         <div className="banner-note" role="status" data-testid="has-pull">
-          {pull.state === "merged" ? "It is published already." : "It has a pull request already."}{" "}
+          {pull.state === "merged"
+            ? "This version is published on GitHub already, maybe not just as it is here."
+            : "It has a pull request already."}{" "}
           <button type="button" className="link" onClick={() => setLook(true)}>
             See where it is
           </button>

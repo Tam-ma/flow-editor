@@ -1369,7 +1369,7 @@ export const SCENES: Scene[] = [
   },
   {
     name: "publish-waiting",
-    says: "Publish: open on GitHub, where its checks run; people merge it there.",
+    says: "Publish: open on GitHub, with how it stands; people merge it there.",
     go: async (page) => {
       await sent(page, [WAITING]);
       await expect(page.getByTestId("merging")).toBeVisible();
@@ -1382,6 +1382,14 @@ export const SCENES: Scene[] = [
       const why = "a review is required on GitHub";
       await sent(page, [{ ...WAITING, blocked: true, why }]);
       await expect(page.getByTestId("merge-held")).toBeVisible();
+    },
+  },
+  {
+    name: "publish-unknown",
+    says: "Publish: GitHub could not be asked, so how it stands is not known now.",
+    go: async (page) => {
+      await sent(page, [{ ...WAITING, unknown: true, why: "GitHub cannot be reached" }]);
+      await expect(page.getByTestId("merge-unknown")).toBeVisible();
     },
   },
   {

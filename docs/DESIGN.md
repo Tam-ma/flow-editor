@@ -630,7 +630,10 @@ GitHub says of it.
 7. **Push** one new branch and **open** the pull request. The push can only make the branch: one
    that is there already is never moved. The account is read again right before. The commit has the
    address that GitHub gives the account, never a private one. When no pull request comes of it, the
-   branch is removed, if it is still at the commit that was pushed. A pull request that is there
+   branch is removed, if it is still at the commit that was pushed and has no open pull request,
+   wherever that goes; when GitHub cannot say, it stays. Right before the pull request is opened the
+   branch is read once more, and GitHub's answer has to name the reviewed commit: a branch that
+   somebody changed meanwhile is left as it is, and the person is told. A pull request that is there
    already is only taken for this one when it is the account's, from this branch and commit, and has
    this very review in its text; another one is linked to, and left alone.
 8. **Look** at it until it has ended, as told below.
@@ -686,7 +689,7 @@ for the sign-in itself.
   asked again, and so after every yes that comes once the branch is sent, as when another account
   signed in meanwhile; and once more right before the pull request is opened, for another editor
   may have noted something while the branch was sent. Then the branch is left, to be taken back. Finishing a publish that was left asks the same before its pull request is
-  opened, and when it is stale it ends at the review, and the window says to take it back and
+  opened, and that the branch has the very files that were reviewed; when it is stale it ends at the review, and the window says to take it back and
   publish it again with a new review. When the pull request opens, only what that review showed is
   forgotten, and only for the contents that were sent: found in other contents too, it stays with
   those. Once the note was damaged, an answer the agent gave before is no review: "Review it
@@ -698,7 +701,7 @@ for the sign-in itself.
 **The pull request's text** ends with a block of JSON, `tamma.flow-review.v1`: the agent and its
 model, the files with their hashes, each finding and how it ended (`fixed`, `published_anyway` with
 the reason, or `kept` for a note). `block.rs` both writes and reads it. Its field `skipped`, why there
-was no review, is only in texts of earlier versions of the app.
+was no review, is `null`: only texts of earlier versions of the app have a reason there.
 Texts of a model or a person are put on one line, without signs that do not show, sign-ins or places
 on this computer, and cannot close the block. In the summary and the changelog notes, which GitHub
 also gets as the title and as the message of the commit, an `@name`, `closes #1`, a link to an issue
@@ -710,7 +713,9 @@ this computer, and at each look everything in it is asked of GitHub again. The a
 sends no merge, pushes nothing to the branch when `main` moves, and leaves nothing for GitHub to do
 later. It says how the pull request stands: which checks run or did not pass, that somebody asked for
 changes or left a conversation open, that it conflicts with `main`, that its branch was changed on
-GitHub, or that it waits for its reviews and for somebody who merges it. One that was closed, pointed
+GitHub, that GitHub does not allow the merge yet, or that it does. It cannot tell whether the
+three reviews are done, and does not claim it. When GitHub cannot be asked, or gives half an
+answer, it says that how it stands is not known, and asks again. One that was closed, pointed
 at another branch, or is not as this app opened it (another account, branch or review in its text) is
 left to the people there. The person can stop watching it, and watch it again.
 
@@ -775,8 +780,8 @@ version (for Lite only once the run that waits for the gateway ended well). The 
 read it yet: "Published. Brain's servers don't use it yet." (or the Desktop app), neither an error nor
 a wait, and the note under Details. Nothing says: "Published. We can't tell whether … uses it yet."
 A target without the field goes by one small table in `progress.ts` (Lite yes, the others no); a
-`flows.json` that cannot be read, or that says it another way, is "not known", never live. Before
-the merge, the dialog says "published", not "live". In the table, a target the product does not
+`flows.json` that cannot be read, or that says it another way, is "not known", never live. Once it
+is merged, and until it is live, the dialog says "published", and before the merge neither. In the table, a target the product does not
 read says "Published, not used yet" once it is on `main`, and shows a channel and its last deploy
 only where it has one: Desktop and Brain have no deploy of their own.
 
@@ -794,7 +799,7 @@ changed, the account it goes out as and anything unusual (another account than l
 pull requests with the same files). The repository, branch, commit, files and checks are under
 Details, closed at first, and so is what an agent wrote when it failed. A review by an agent that
 has personal instructions of the person's says so, without reading them. The account is the one
-`gh` says the merge will use, or "your GitHub account" when that is not known. Where the flow has a
+`gh` says the pull request will be opened as, or "your GitHub account" when that is not known. Where the flow has a
 changelog field, and the note was read from just that field of just that flow or playbook, the
 note starts as that field and stays it: writing in either changes both, as one undo step. Nothing
 is saved by itself. When the open flow has changes, the one button is "Save and check it": it saves

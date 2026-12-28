@@ -196,6 +196,11 @@ fn is_whole(plan: &Plan, commit: &str) -> bool {
     let Some(block) = Block::read(&plan.body) else {
         return false;
     };
+    let says = |s: &Option<String>| s.as_deref().is_some_and(|s| !s.trim().is_empty());
+    let reviewed = review.agent.as_deref().is_some_and(is_known)
+        && says(&review.name)
+        && says(&review.model)
+        && review.history.is_none();
     plan.broken.is_none()
         && plan.commit == commit
         && is_revision(commit)
@@ -203,6 +208,7 @@ fn is_whole(plan: &Plan, commit: &str) -> bool {
         && !plan.title.is_empty()
         && plan.files.iter().eq(paths)
         && fits(&plan.branch, &plan.folders, &review.files, &plan.before)
+        && reviewed
         && block.ends(review)
 }
 

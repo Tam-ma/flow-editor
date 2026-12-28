@@ -186,6 +186,8 @@ export type MergeStage =
       why: string | null;
       /** It waits for people on GitHub: for a repair, its reviews, or somebody who merges it. */
       blocked: boolean;
+      /** GitHub could not be asked, or did not say it clearly: `why` is what went wrong. */
+      unknown?: boolean;
       checks: PullCheck[];
     }
   /** Only in a note of an earlier version of the app, which merged by itself. */

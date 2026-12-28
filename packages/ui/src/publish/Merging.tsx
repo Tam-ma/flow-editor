@@ -9,6 +9,8 @@ import { type Looked, type PublishSession, useProgress } from "./session.ts";
 
 const CHECK = { yes: "passed", no: "failed", "not-yet": "is running", skipped: "was skipped" };
 
+const NONE: readonly PublishedVersion[] = [];
+
 /** Who merges it, and why the app does not. */
 const WHO =
   "The app doesn't merge it, because one review here is not enough: people do that on GitHub, once its three reviews and its checks have passed.";
@@ -109,7 +111,8 @@ export function Merging(props: {
   onClose: () => void;
 }) {
   const { host, session, merge, versions, onClose } = props;
-  const looked = useProgress(host.publisher, versions, true);
+  // Nothing is asked of GitHub about one that the person watches no more.
+  const looked = useProgress(host.publisher, merge.stage === "stopped" ? NONE : versions, true);
   const { again } = looked;
   const was = useRef(merge.stage);
   useEffect(() => {
@@ -165,7 +168,8 @@ export function Merging(props: {
       <>
         <Stages at="Publishing" is="wrong" />
         <div className="error-note" role="alert" data-testid="stopped">
-          <strong>It is not live.</strong> {sentence(merge.why)}
+          <strong>{merge.again ? "It is not watched any more." : "It is not live."}</strong>{" "}
+          {sentence(merge.why)}
         </div>
         {details}
         <div className="dialog-actions">
@@ -184,18 +188,24 @@ export function Merging(props: {
     );
   }
   const held = merge.stage === "waiting" && merge.blocked;
+  // A record of an earlier version that was merging says no more than that, until GitHub is asked.
+  const unknown = merge.stage === "merging" || merge.unknown === true;
+  const why = merge.stage === "waiting" && merge.why ? sentence(merge.why) : null;
   return (
     <>
       <Stages at="Publishing" is={held ? "asks" : "now"} />
       {held ? (
         <div className="banner-note warn" role="status" data-testid="merge-held">
-          <strong>It is open on GitHub, and waits for people there.</strong>{" "}
-          {sentence(merge.why ?? "")} {WHO}
+          <strong>It is open on GitHub, and waits for people there.</strong> {why} {WHO}
+        </div>
+      ) : unknown ? (
+        <div className="banner-note warn" role="status" data-testid="merge-unknown">
+          <strong>How it stands on GitHub is not known now.</strong> {why} The app asks again by
+          itself. You can close this window.
         </div>
       ) : (
         <p role="status" data-testid="merging">
-          <strong>It is open on GitHub, and its checks run there.</strong> {WHO} You can close this
-          window.
+          <strong>It is open on GitHub.</strong> {why} {WHO} You can close this window.
         </p>
       )}
       {details}

@@ -120,6 +120,8 @@ export function PublishDialog(props: Props) {
       live = false;
     };
   }, [host]);
+  // Another editor may have opened one, or stopped one, since they were read.
+  useEffect(() => void session.lookAtMerges(), [session]);
   const ref = useRef<HTMLDivElement>(null);
   const opened = job?.state.state === "opened" ? job.state.pull.number : null;
   const mine = (m: PublishMerge) => m.files.some((f) => f.path === target?.open.file);
@@ -232,12 +234,16 @@ export function PublishDialog(props: Props) {
   );
 }
 
-const WAY: Record<PublishMerge["stage"], string> = {
-  waiting: "is open on GitHub",
-  merging: "is open on GitHub",
-  merged: "was published",
-  stopped: "is not live",
-};
+const way = (m: PublishMerge): string =>
+  m.stage === "merged"
+    ? "was published"
+    : m.stage === "stopped"
+      ? m.again
+        ? "is not watched any more"
+        : "is not live"
+      : m.stage === "merging" || m.unknown
+        ? "was sent to GitHub, and how it stands is not known now"
+        : "is open on GitHub";
 
 /** Another publish, from before. */
 function OnItsWay(props: { merge: PublishMerge; onSee: () => void }) {
@@ -250,7 +256,7 @@ function OnItsWay(props: { merge: PublishMerge; onSee: () => void }) {
       data-testid="on-its-way"
     >
       {first ? nameOf(first) : `#${merge.pull}`}
-      {more.length ? ` and ${more.length} more` : ""} {WAY[merge.stage]}.{" "}
+      {more.length ? ` and ${more.length} more` : ""} {way(merge)}.{" "}
       <button type="button" className="link" onClick={props.onSee}>
         See where it is
       </button>

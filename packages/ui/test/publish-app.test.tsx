@@ -137,6 +137,33 @@ describe("publishing a draft", () => {
     expect(label()).toBe("Publishing…");
   });
 
+  it("says when how it stands is not known", async () => {
+    const host = withDraft();
+    const why = "GitHub cannot be reached";
+    host.publisher.stages = [{ stage: "waiting", why, blocked: false, unknown: true, checks: [] }];
+    await checked(host);
+    click("publish-yes");
+    const said = (await screen.findByTestId("merge-unknown")).textContent;
+    expect(said).toContain("is not known now");
+    expect(said).toContain(why);
+    expect(screen.queryByTestId("merging")).toBe(null);
+  });
+
+  it("asks GitHub nothing about one that is watched no more", async () => {
+    const host = withDraft();
+    await checked(host);
+    click("publish-yes");
+    await screen.findByTestId("merging");
+    const asked = () => host.publisher.calls.filter((c) => c.startsWith("progress")).length;
+    await waitFor(() => expect(asked()).toBeGreaterThan(1));
+    const before = asked();
+    fireEvent.click(button("Stop watching it"));
+    const said = (await screen.findByTestId("stopped")).textContent;
+    expect(said).toContain("It is not watched any more.");
+    expect(said).not.toContain("not live");
+    expect(asked()).toBe(before);
+  });
+
   it("asks again when main has moved", async () => {
     const host = withDraft();
     host.publisher.moves = true;
@@ -285,7 +312,7 @@ describe("publishing a draft", () => {
     };
     await dialog(host);
     const has = await screen.findByTestId("has-pull");
-    expect(plain(has)).toContain("It is published already.");
+    expect(plain(has)).toContain("This version is published on GitHub already");
     expect(plain(has).toLowerCase()).not.toContain("fetch");
     expect(has.textContent?.toLowerCase()).toContain("fetch");
   });
@@ -460,7 +487,7 @@ describe("publishing a draft", () => {
     await screen.findByTestId("unfinished");
     fireEvent.click(button("Finish publishing"));
     await until("confirm");
-    expect(screen.getByTestId("publish").textContent).toContain("It is on GitHub already");
+    expect(screen.getByTestId("publish").textContent).toContain("Its files are on GitHub already");
     click("publish-yes");
     await until("opened");
     expect(next.publisher.calls).toContain("finish open");
@@ -500,7 +527,9 @@ describe("publishing a draft", () => {
     };
     await dialog(host);
     await write();
-    expect((await screen.findByTestId("has-pull")).textContent).toContain("published already");
+    expect((await screen.findByTestId("has-pull")).textContent).toContain(
+      "published on GitHub already",
+    );
     expect(button("Check and review it").disabled).toBe(true);
     fireEvent.click(button("See where it is"));
     // The pull request is under Details.

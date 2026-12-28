@@ -467,7 +467,7 @@ impl Publisher {
         self.merges.all()
     }
 
-    /// Leaves a pull request unmerged. Refused once GitHub was told to merge it.
+    /// Watches a pull request no more. Refused once it is known to be merged.
     pub fn stop_merge(&self, pull: u64) -> Result<(), HostError> {
         self.merges.stop(pull)
     }
@@ -679,7 +679,7 @@ impl Publisher {
     }
 
     /// Holds off publishes and merges for a restart into a new version: refused while one is
-    /// under way, the merge that follows a publish on its own thread among them; from then on
+    /// under way, a look at a pull request on its own thread among them; from then on
     /// none starts, until [`Publisher::let_go`].
     pub fn hold(&self) -> Result<(), &'static str> {
         let job = self.job.lock().unwrap();

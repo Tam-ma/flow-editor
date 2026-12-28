@@ -1698,6 +1698,13 @@
     "picked under the pointer": 3,
     "focus": 5
   },
+  "publish-unknown": {
+    "text": 8,
+    "edge of a control": 2,
+    "pointer": 88,
+    "picked under the pointer": 3,
+    "focus": 3
+  },
   "publish-waiting": {
     "text": 7,
     "edge of a control": 2,

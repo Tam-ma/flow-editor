@@ -388,15 +388,24 @@ impl Job {
             return Err(not_ours(&other.pull).into());
         }
         let there = there.map(|o| o.pull);
-        if let (Some(pull), Finish::Remove) = (&there, how) {
-            notes.drop(&commit);
-            return Ok(Done::Opened {
-                pull: pull.clone(),
-                already: true,
-            });
+        if how == Finish::Open {
+            // What the note says was reviewed is what the branch has.
+            let base = copy.main(false)?;
+            copy.fetch(&[&format!("+refs/heads/{branch}:{THERE}")], false)?;
+            let want = plan.review.files.iter();
+            let want = want.map(|f| (&*f.path, f.sha256.clone())).collect();
+            if copy.at(THERE)? != commit
+                || !copy.adds(&format!("{base}...{commit}"), &commit, &want)?
+            {
+                return Err(format!(
+                    "the branch {branch} in {FLOWS} has other files than were reviewed here. Take \
+                     it back, or look at it there"
+                )
+                .into());
+            }
+            let files: BTreeSet<&str> = plan.files.iter().map(|f| &**f).collect();
+            plan.others = hub::others(&shell, &files, there.as_ref().map(|p| p.number))?;
         }
-        let files: BTreeSet<&str> = plan.files.iter().map(|f| &**f).collect();
-        plan.others = hub::others(&shell, &files, there.as_ref().map(|p| p.number))?;
         let send = Send {
             job: self,
             copy: &copy,
@@ -404,6 +413,8 @@ impl Job {
             plan,
         };
         match how {
+            // It got its pull request after all: that is not taken back, and is followed.
+            Finish::Remove if there.is_some() => send.opened(there.expect("it is there"), true),
             Finish::Remove => {
                 self.stop.too_late()?;
                 self.step(Step::Push);
@@ -415,7 +426,7 @@ impl Job {
                 self.still(&send.plan)?;
                 self.stop.too_late()?;
                 match there {
-                    // It is there already, and is only to be merged.
+                    // It is there already, and is only to be followed.
                     Some(pull) => send.opened(pull, true),
                     None => send.open(),
                 }
@@ -442,6 +453,9 @@ fn unedited(setup: &Setup, flows: &[Flow]) -> Result<(), End> {
     }
     Ok(())
 }
+
+/// Where a branch of the flows repository is put to be read.
+const THERE: &str = "refs/publish/there";
 
 const STALE: &str = "something was found in these files since it was said yes to, or what was \
                      found was damaged on this computer. Take it back, and publish it again, with \
@@ -502,7 +516,7 @@ impl Work<'_> {
             )
             .into());
         };
-        if there.head == tip && self.has_just_these(base, &tip)? {
+        if there.head == tip && there.base == "main" && self.has_just_these(base, &tip)? {
             return Ok(Some(there.pull));
         }
         Err(format!(
@@ -515,7 +529,6 @@ impl Work<'_> {
 
     /// Whether a commit on GitHub adds the chosen files as they are here, and changes nothing else.
     fn has_just_these(&self, base: &str, tip: &str) -> Result<bool, End> {
-        const THERE: &str = "refs/publish/there";
         let from = format!("+refs/heads/{}:{THERE}", self.words.branch);
         self.bench.copy.fetch(&[&from], false)?;
         Ok(self.bench.copy.at(THERE)? == tip
@@ -598,8 +611,8 @@ impl Send<'_> {
         };
         noted.map_err(|e| {
             format!(
-                "pull request #{} is open, and that it is to be merged could not be noted on this \
-                 computer: {e}. It is not merged by itself before you finish this publish",
+                "pull request #{} is open, and could not be noted on this computer: {e}. Finish this \
+                 publish, and the app follows it",
                 pull.number
             )
         })?;
@@ -672,6 +685,7 @@ impl Send<'_> {
         // Another editor may have found something in these files while the branch was sent, or
         // while the person was asked again: then the branch is left, to be taken back.
         self.job.still(&self.plan)?;
+        self.is_there()?;
         let Plan {
             title,
             body,
@@ -679,10 +693,36 @@ impl Send<'_> {
             ..
         } = &self.plan;
         match hub::open(shell, title, body, branch) {
-            Ok(pull) => self.opened(pull, false),
+            Ok((pull, Some(head))) if head == self.plan.commit => self.opened(pull, false),
+            Ok((_, None)) => self.undo("GitHub did not say what it opened"),
+            Ok((pull, Some(_))) => {
+                let why = format!(
+                    "pull request #{} is open, but somebody changed its branch at that very \
+                     moment, so it has other contents than were reviewed. Look at it: {}",
+                    pull.number, pull.url
+                );
+                self.opened(pull, false)?;
+                Err(why.into())
+            }
             Err(End::Failed(f)) => self.undo(&f.message),
             Err(end) => Err(end),
         }
+    }
+
+    /// Whether the branch is still at the commit that was reviewed: somebody may have changed it
+    /// while the person was asked.
+    fn is_there(&self) -> Result<(), End> {
+        let Plan { branch, commit, .. } = &self.plan;
+        let why = match self.copy.branch(branch)? {
+            Some(tip) if tip == *commit => return Ok(()),
+            Some(_) => format!(
+                "somebody changed the branch {branch} in {FLOWS}, so it is left as it is, and no \
+                 pull request was opened"
+            ),
+            None => format!("the branch {branch} is not in {FLOWS} any more: publish again"),
+        };
+        self.notes.drop(commit);
+        Err(why.into())
     }
 
     /// No pull request, as far as is known here. GitHub knows better: the answer may be what went
@@ -710,9 +750,28 @@ impl Send<'_> {
         }
     }
 
-    /// Removes the branch: ours, and at our commit still, which the lease makes sure of.
+    /// Removes the branch: ours, and at our commit still, which the lease makes sure of. One with
+    /// an open pull request stays, wherever that goes, and also when GitHub cannot say.
     fn take_back(&self) -> Result<(), End> {
         let Plan { branch, commit, .. } = &self.plan;
+        match hub::pull(self.copy.shell, branch) {
+            Ok(None) => {}
+            Ok(Some(there)) => {
+                return Err(format!(
+                    "The branch {branch} was not removed: it has a pull request, {}",
+                    there.pull.url
+                )
+                .into())
+            }
+            Err(End::Failed(_)) => {
+                return Err(format!(
+                    "The branch {branch} was not removed: nobody can say now whether it has a pull \
+                     request"
+                )
+                .into())
+            }
+            Err(end) => return Err(end),
+        }
         let said = self.copy.delete(branch, commit);
         let gone = match &said {
             Err(End::Cancelled) => return Err(End::Cancelled),

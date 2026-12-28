@@ -126,13 +126,14 @@ Every screen, dialog and state at 1440×900, with made-up flows. Runs are simula
 - [publish-checking.png](publish-checking.png): Publish: the flows repository's checks at work.
 - [publish-reviewing.png](publish-reviewing.png): Publish: the coding agent reads what changed.
 - [publish-refused.png](publish-refused.png): Publish: the checks found a problem, shown under its file.
-- [publish-clean.png](publish-clean.png): Publish: the review found nothing to fix; one yes sends it, and it is published by itself.
+- [publish-clean.png](publish-clean.png): Publish: the review found nothing to fix; one yes opens its pull request, which people merge.
 - [publish-findings.png](publish-findings.png): Publish: what the review found, at its step; the one button leads to it.
-- [publish-anyway.png](publish-anyway.png): Publish: out as it is, with a reason for what must be fixed.
-- [publish-unreviewed.png](publish-unreviewed.png): Publish: nobody could review it; the agent's own words are under Details.
-- [publish-waiting.png](publish-waiting.png): Publish: on GitHub, waiting for the checks there; it goes on by itself.
-- [publish-held.png](publish-held.png): Publish: GitHub holds it for somebody there; the one button opens it.
-- [publish-stopped.png](publish-stopped.png): Publish: stopped, with why, and the one button that goes on.
+- [publish-anyway.png](publish-anyway.png): Publish: its pull request is opened as it is, with a reason for what must be fixed.
+- [publish-unreviewed.png](publish-unreviewed.png): Publish: nobody could review it, so it cannot be sent; the agent's own words are under Details.
+- [publish-waiting.png](publish-waiting.png): Publish: open on GitHub, with how it stands; people merge it there.
+- [publish-held.png](publish-held.png): Publish: open on GitHub, and waiting for people there; the one button opens it.
+- [publish-unknown.png](publish-unknown.png): Publish: GitHub could not be asked, so how it stands is not known now.
+- [publish-stopped.png](publish-stopped.png): Publish: not watched any more, with why, and the one button that watches it again.
 - [publish-deploying.png](publish-deploying.png): Published, and being deployed now.
 - [publish-deploy-failed.png](publish-deploy-failed.png): Published, and its deploy failed: why, and the one button to the run.
 - [publish-live.png](publish-live.png): Published, and live: Lite reads it, and the deploy that waits for the gateway ended well.

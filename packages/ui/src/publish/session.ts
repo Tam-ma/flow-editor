@@ -316,10 +316,18 @@ export const useLeft = (session: PublishSession) =>
 
 const goesOn = (m: PublishMerge) => m.stage === "waiting" || m.stage === "merging";
 
-/** The merges, looked at again and again while one goes on and this is shown. */
+/**
+ * The merges, looked at again and again while one goes on and this is shown, and whenever the
+ * person comes back to this window: another editor may have changed one.
+ */
 export function useMerges(session: PublishSession): PublishMerge[] {
   const merges = useSyncExternalStore(session.subscribe, session.getMerges, session.getMerges);
-  useEffect(() => void session.lookAtMerges(), [session]);
+  useEffect(() => {
+    const look = () => void session.lookAtMerges();
+    look();
+    window.addEventListener("focus", look);
+    return () => window.removeEventListener("focus", look);
+  }, [session]);
   const going = merges.some(goesOn);
   useEffect(() => {
     if (!going) return;

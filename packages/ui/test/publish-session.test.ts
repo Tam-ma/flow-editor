@@ -246,6 +246,22 @@ describe("a merge", () => {
     expect(next.getMerges()).toEqual([]);
   });
 
+  it("is seen as another editor left it, when the person comes back to the window", async () => {
+    const { host, s } = await opened([waiting]);
+    const next = new PublishSession(host);
+    const here = renderHook(() => useMerges(s));
+    const there = renderHook(() => useMerges(next));
+    const stage = (of: typeof here) => of.result.current[0]?.stage;
+    await act(() => s.tellMerge(7, "stop").then(() => {}));
+    await waitFor(() => expect([stage(here), stage(there)]).toEqual(["stopped", "stopped"]));
+    await act(() => s.tellMerge(7, "resume").then(() => {}));
+    expect([stage(here), stage(there)]).toEqual(["waiting", "stopped"]);
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await waitFor(() => expect(stage(there)).toBe("waiting"));
+    here.unmount();
+    there.unmount();
+  });
+
   it("is watched no more, and again when told", async () => {
     const { s } = await opened([waiting]);
     expect(await s.tellMerge(7, "stop")).toBe(null);
