@@ -8,14 +8,14 @@ Before you design, build, change or document a flow, or change how the editor sh
 
 ## Reviews and documentation
 
-- Every change gets three independent reviews: Astra (Codex, `gpt-6.3-astra`), GLM (OpenCode, `opencode-go/glm-5.4`) and Kimi (OpenCode, `opencode-go/kimi-k3.1-pro`). None of them sees the others' findings or the author's opinion first.
+- Every change gets three independent reviews: Astra (Codex, `gpt-6.3-astra`), GLM (OpenCode, `opencode-go/glm-5.4` for code, `opencode-go/glm-5.3` for flows and documentation) and Kimi (OpenCode, `opencode-go/kimi-k3.1-pro`). None of them sees the others' findings or the author's opinion first. These rules hold for every Tamma app.
 - All three reviews exist for the exact commit being merged, and none has an open serious finding. A missing, broken-off or refused review counts as not passed.
 - Each finding is checked, then fixed or answered with a reason. There is no fixed number of rounds.
 - If a model is unavailable, at its limit or refuses, say which review is missing and ask. Never replace a model, and never reword the request to get around a refusal.
 - The one who made a change never accepts it. A review isn't the owner's approval.
-- Write documentation with OpenCode (GLM by default). Kimi and the agent that ordered it check it.
+- Write documentation with OpenCode (GLM by default, `opencode-go/glm-5.3`). Kimi and the agent that ordered it check it.
 - OpenCode doesn't ask before it acts. Run it only on a frozen copy or a throwaway folder without `.git`. No push, no credentials, no server, for documentation too. End only the process you started.
-- Reviews are read-only. The agent that orders a review runs what the repository asks for first and puts the result in the request.
+- Reviews are read-only. A reviewer without a shell can't run commands. The agent that orders a review runs what the repository asks for first and puts the result in the request.
 
 ## Your own choices
 
