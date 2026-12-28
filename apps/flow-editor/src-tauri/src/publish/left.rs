@@ -279,8 +279,8 @@ impl Notes {
     }
 
     fn file(&self, commit: &str) -> Option<PathBuf> {
-        let file = self.dir()?.join(format!("{commit}.json"));
-        commit_of(&file).is_some().then_some(file)
+        // It may come from the window, so it is looked at before it is part of a path.
+        is_revision(commit).then(|| Some(self.dir()?.join(format!("{commit}.json"))))?
     }
 
     /// Whether an earlier version of the app left any.

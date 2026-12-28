@@ -709,8 +709,21 @@ fn a_note_is_forgotten_on_this_computer_only_and_only_as_it_was_shown() {
     assert!(!file.exists());
     assert_eq!(calls(&w, ""), before);
     assert!(w.branches().contains(BRANCH));
-    // A name that is no commit leads nowhere.
-    assert!(w.publisher.forget("../merges/findings", "x").is_ok());
+    // A name that is no commit leads nowhere, not even to a file that is named like one.
+    let outside = file.parent().unwrap().with_file_name("elsewhere");
+    fs::create_dir(&outside).unwrap();
+    let theirs = outside.join(file.file_name().unwrap());
+    fs::write(&theirs, "{ damaged").unwrap();
+    let mark = damaged.mark.as_deref().unwrap();
+    let full = theirs.with_extension("");
+    for name in [
+        "../merges/findings",
+        &format!("../elsewhere/{}", plan.commit),
+        full.to_str().unwrap(),
+    ] {
+        w.publisher.forget(name, mark).unwrap();
+        assert!(theirs.exists(), "{name}");
+    }
 }
 
 #[test]
