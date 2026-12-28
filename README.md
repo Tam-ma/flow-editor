@@ -163,9 +163,10 @@ and the .NET SDK for Brain. It asks GitHub for the products itself, so it needs 
 Brain flows are on hold for now. See
 [docs/DESIGN.md](docs/DESIGN.md#publish).
 
-**Publish** merges by itself after one model's review and green checks. Until the editor waits for
-all three reviews, nobody uses Publish: a flow change is opened and merged as a normal pull request.
-[AGENTS.md](AGENTS.md) holds the rule.
+**Publish** asks one model for a review before opening a pull request; a person can go on without
+one by giving a reason, and the pull request then merges by itself once the checks are green. Until
+the editor waits for all three reviews, nobody uses Publish: a flow change is opened and merged as a
+normal pull request. [AGENTS.md](AGENTS.md) holds the rule.
 
 Definitions are checked against the schemas and the action catalog of the product checkout, read by
 fixed name. A file the checkout does not have is replaced by the bundled copy, and
