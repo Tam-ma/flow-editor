@@ -1614,15 +1614,8 @@
   },
   "publish-unfinished": {
     "text": 5,
-    "edge of a control": 3,
-    "pointer": 90,
-    "picked under the pointer": 3,
-    "focus": 3
-  },
-  "publish-finish-stale": {
-    "text": 5,
     "edge of a control": 2,
-    "pointer": 89,
+    "pointer": 88,
     "picked under the pointer": 3,
     "focus": 3
   },
@@ -1634,11 +1627,11 @@
     "focus": 3
   },
   "publish-merge-damaged": {
-    "text": 5,
+    "text": 8,
     "edge of a control": 2,
     "pointer": 89,
     "picked under the pointer": 3,
-    "focus": 3
+    "focus": 4
   },
   "publish-no-agent": {
     "text": 11,
@@ -1665,7 +1658,7 @@
   "publish-refused": {
     "text": 8,
     "edge of a control": 2,
-    "pointer": 89,
+    "pointer": 88,
     "picked under the pointer": 3,
     "focus": 3
   },
@@ -1699,28 +1692,49 @@
     "focus": 5
   },
   "publish-unknown": {
-    "text": 8,
+    "text": 10,
     "edge of a control": 2,
-    "pointer": 88,
+    "pointer": 89,
     "picked under the pointer": 3,
     "focus": 3
   },
   "publish-waiting": {
-    "text": 7,
+    "text": 11,
+    "edge of a control": 2,
+    "pointer": 89,
+    "picked under the pointer": 3,
+    "focus": 3
+  },
+  "publish-unseen": {
+    "text": 10,
+    "edge of a control": 2,
+    "pointer": 89,
+    "picked under the pointer": 3,
+    "focus": 3
+  },
+  "publish-other-contents": {
+    "text": 12,
+    "edge of a control": 3,
+    "pointer": 89,
+    "picked under the pointer": 3,
+    "focus": 4
+  },
+  "publish-busy": {
+    "text": 10,
     "edge of a control": 2,
     "pointer": 89,
     "picked under the pointer": 3,
     "focus": 3
   },
   "publish-held": {
-    "text": 9,
+    "text": 11,
     "edge of a control": 3,
     "pointer": 89,
     "picked under the pointer": 3,
-    "focus": 3
+    "focus": 4
   },
   "publish-stopped": {
-    "text": 7,
+    "text": 10,
     "edge of a control": 2,
     "pointer": 89,
     "picked under the pointer": 3,

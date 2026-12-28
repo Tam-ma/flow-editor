@@ -6,6 +6,7 @@
 //! The host owns the checkouts' roots: the page names a definition by source, id and version,
 //! never by path, and every read and write stays inside its folder (see `place` and `flows`).
 
+mod browser;
 pub mod flows;
 pub mod github;
 pub mod layout;
@@ -16,6 +17,8 @@ pub mod published;
 pub mod release;
 pub mod runner;
 pub mod settings;
+#[cfg(test)]
+mod stand_in;
 pub mod window;
 
 use flows::{ErrorKind, HostError, WriteMode};
@@ -80,9 +83,12 @@ impl Checkouts {
     fn place_with(&self, source: &str, own_copy: Option<&Path>) -> Result<Place, HostError> {
         let (flows, product, dev) = {
             let roots = self.0.lock().unwrap();
-            let dev =
-                roots.flows.is_some() || !roots.products.is_empty() || !roots.lost.is_empty();
-            (roots.flows.clone(), roots.products.get(source).cloned(), dev)
+            let dev = roots.flows.is_some() || !roots.products.is_empty() || !roots.lost.is_empty();
+            (
+                roots.flows.clone(),
+                roots.products.get(source).cloned(),
+                dev,
+            )
         };
         let fallback = (!dev).then_some(own_copy).flatten();
         place::of(source, flows.as_deref().or(fallback), product.as_deref())
@@ -950,11 +956,6 @@ mod ipc_tests {
             ),
             ("publish_cancel", json!({ "job": 1 }), "missing"),
             (
-                "publish_finish",
-                json!({ "commit": commit, "how": "remove" }),
-                "missing",
-            ),
-            (
                 "publish_progress",
                 json!({ "folder": "x", "id": "x", "version": "1.0.0", "file": "x/x/1.0.0.json" }),
                 "invalid",
@@ -970,6 +971,18 @@ mod ipc_tests {
         }
         assert_eq!(invoke(&w, "publish_unfinished", json!({})), Ok(json!([])));
         assert_eq!(invoke(&w, "publish_merges", json!({})), Ok(json!([])));
+        // Nothing is known of it, so there is nothing to clear up.
+        let job = invoke(&w, "publish_finish", json!({ "commit": commit })).unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let state = loop {
+            let state = invoke(&w, "publish_read", json!({ "job": job })).unwrap();
+            if state["state"] != "working" {
+                break state;
+            }
+            assert!(std::time::Instant::now() < end, "{state}");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        assert_eq!(state, json!({ "state": "settled", "how": "already" }));
         let e = invoke(&w, "publish_open", json!({ "what": "pull", "number": "x" })).unwrap_err();
         assert!(e.to_string().contains("number"), "{e}");
         let _ = std::fs::remove_dir_all(&dir);

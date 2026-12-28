@@ -309,12 +309,6 @@ fn token_api(
             .header("Authorization", &bearer)
             .header("User-Agent", "tamma-flow-editor")
             .send_json(body.unwrap_or(&Value::Null)),
-        "PATCH" => agent
-            .patch(&url)
-            .header("Accept", "application/vnd.github+json")
-            .header("Authorization", &bearer)
-            .header("User-Agent", "tamma-flow-editor")
-            .send_json(body.unwrap_or(&Value::Null)),
         _ => return Err("unsupported GitHub request".into()),
     };
     let mut answer = answer.map_err(|_| End::from("GitHub cannot be reached"))?;
@@ -423,17 +417,20 @@ pub struct Opened {
 }
 
 impl Opened {
-    /// Whether it is what this app opens for a plan: the person's, from its branch, at its commit,
-    /// and with its review in the text.
+    /// Whether it is what this app opens for a plan: the person's, from its branch, and with its
+    /// review in the text. Its branch may be at another commit by now.
     pub fn is_of(&self, plan: &Plan) -> bool {
-        self.head == plan.commit
-            && self.base == "main"
-            && self.author.as_ref() == Some(&plan.account)
+        self.base == "main"
+            && self.is_by(&plan.account)
             && self.from.as_deref() == Some(FLOWS)
             && self.body.as_deref().is_some_and(|b| {
                 let block = Block::mark(b);
                 block.is_some() && block == Block::mark(&plan.body)
             })
+    }
+
+    pub fn is_by(&self, account: &str) -> bool {
+        self.author.as_deref() == Some(account)
     }
 }
 
@@ -454,19 +451,21 @@ pub fn pull(shell: &Shell, branch: &str) -> Result<Option<Opened>, End> {
         let Some(first) = main.or(all.first()) else {
             return Ok(None);
         };
+        let text = |v: &Value| {
+            v.as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| End::from("GitHub's answer could not be read"))
+        };
         let pull = Pull {
             number: first["number"]
                 .as_u64()
                 .ok_or_else(|| End::from("GitHub's answer could not be read"))?,
-            url: first["html_url"]
-                .as_str()
-                .ok_or_else(|| End::from("GitHub's answer could not be read"))?
-                .to_owned(),
+            url: text(&first["html_url"])?,
         };
         return Ok(Some(Opened {
             pull,
-            head: first["head"]["sha"].as_str().unwrap_or_default().to_owned(),
-            base: first["base"]["ref"].as_str().unwrap_or_default().to_owned(),
+            head: text(&first["head"]["sha"])?,
+            base: text(&first["base"]["ref"])?,
             author: first["user"]["login"].as_str().map(str::to_owned),
             from: first["head"]["repo"]["full_name"]
                 .as_str()
@@ -544,9 +543,9 @@ pub fn open_ones(fields: &str) -> String {
     )
 }
 
-/// The open pull requests with any of the files, but for that of `ours`. One with too many files
-/// to read may have them, and is named too.
-pub fn others(shell: &Shell, files: &BTreeSet<&str>, ours: Option<u64>) -> Result<Vec<Other>, End> {
+/// The open pull requests with any of the files. One with too many files to read may have them,
+/// and is named too.
+pub fn others(shell: &Shell, files: &BTreeSet<&str>) -> Result<Vec<Other>, End> {
     let (owner, name) = FLOWS.split_once('/').unwrap_or_default();
     let open = open_ones(&format!("number title {FILES}"));
     let raw_query = format!(
@@ -599,7 +598,7 @@ pub fn others(shell: &Shell, files: &BTreeSet<&str>, ours: Option<u64>) -> Resul
                 .any(|p| files.contains(p));
             let more = n["files"]["pageInfo"]["hasNextPage"] != Value::Bool(false);
             let number = n["number"].as_u64().unwrap_or_default();
-            if (has || more) && Some(number) != ours {
+            if has || more {
                 out.push(Other {
                     number,
                     title: n["title"].as_str().unwrap_or_default().into(),
@@ -643,18 +642,20 @@ pub struct Request {
     pub base: String,
     pub head: String,
     /// Who opened it, and from which branch of which repository.
-    pub author: Option<String>,
+    pub author: String,
     pub branch: String,
     pub from: String,
     pub body: String,
     /// What GitHub makes of it all: `CLEAN`, `BLOCKED` and others.
     pub status: String,
     pub review: Option<String>,
-    /// A conversation in it is not resolved.
+    /// A conversation in it is not resolved, of those that were read.
     pub talks: bool,
+    /// Whether it has more conversations than were read.
+    pub more_talks: bool,
     pub checks: Vec<Check>,
-    /// Whether these are all.
-    pub all: bool,
+    /// Whether it has more checks than these.
+    pub more_checks: bool,
 }
 
 const REQUEST: &str = "state isDraft baseRefName headRefOid mergeStateStatus reviewDecision \
@@ -665,32 +666,42 @@ const REQUEST: &str = "state isDraft baseRefName headRefOid mergeStateStatus rev
     ... on CheckRun { name status conclusion detailsUrl } \
     ... on StatusContext { context state targetUrl } } } } } } }";
 
-fn check(node: &Value) -> Check {
+/// None when it does not say which it is and how it ended.
+fn check(node: &Value) -> Option<Check> {
     let text = |key: &str| node[key].as_str().map(str::to_owned);
     if node["__typename"] == "StatusContext" {
-        return Check {
-            name: text("context").unwrap_or_default(),
-            passed: match node["state"].as_str() {
-                Some("SUCCESS") => Passed::Yes,
-                Some("PENDING" | "EXPECTED") => Passed::NotYet,
+        return Some(Check {
+            name: text("context")?,
+            passed: match &*text("state")? {
+                "SUCCESS" => Passed::Yes,
+                "PENDING" | "EXPECTED" => Passed::NotYet,
                 _ => Passed::No,
             },
             url: text("targetUrl"),
-        };
+        });
     }
-    Check {
-        name: text("name").unwrap_or_default(),
-        passed: match (node["status"].as_str(), node["conclusion"].as_str()) {
-            (Some("COMPLETED"), Some("SUCCESS")) => Passed::Yes,
-            (Some("COMPLETED"), Some("SKIPPED" | "NEUTRAL")) => Passed::Skipped,
-            (Some("COMPLETED"), _) => Passed::No,
+    Some(Check {
+        name: text("name")?,
+        passed: match &*text("status")? {
+            "COMPLETED" => match &*text("conclusion")? {
+                "SUCCESS" => Passed::Yes,
+                "SKIPPED" | "NEUTRAL" => Passed::Skipped,
+                _ => Passed::No,
+            },
             _ => Passed::NotYet,
         },
         url: text("detailsUrl"),
-    }
+    })
 }
 
-/// How a pull request stands.
+/// The entries of a list, and whether there are more of them. None when it does not say both.
+fn page(list: &Value) -> Option<(&Vec<Value>, bool)> {
+    let more = list["pageInfo"]["hasNextPage"].as_bool()?;
+    Some((list["nodes"].as_array()?, more))
+}
+
+/// How a pull request stands, from a whole answer: when anything is missing in it, that is not
+/// known now, and is never taken for a difference.
 pub fn request(shell: &Shell, number: u64) -> Result<Request, End> {
     let (owner, name) = FLOWS.split_once('/').unwrap_or_default();
     let raw_query = format!(
@@ -722,79 +733,58 @@ pub fn request(shell: &Shell, number: u64) -> Result<Request, End> {
             said.why(),
         )
     };
-    let repository = &answer["data"]["repository"];
-    let pull = &repository["pullRequest"];
-    let text = |v: &Value| v.as_str().map(str::to_owned);
-    let (Some(state), Some(base), Some(head)) = (
-        text(&pull["state"]),
-        text(&pull["baseRefName"]),
-        text(&pull["headRefOid"]),
-    ) else {
-        return Err(format!("GitHub does not answer: {why}").into());
-    };
-    let merged = text(&pull["mergeCommit"]["oid"]).filter(|_| state == "MERGED");
-    // Half an answer is none: it is asked again.
-    if !matches!(&*state, "OPEN" | "CLOSED" | "MERGED") || (state == "MERGED") != merged.is_some() {
-        return Err("GitHub does not say clearly what became of it".into());
+    if answer["errors"].as_array().is_some_and(|e| !e.is_empty()) {
+        return Err("GitHub answers with an error, so how it stands is not known now".into());
     }
-    let last = &pull["commits"]["nodes"][0]["commit"];
-    let contexts = &last["statusCheckRollup"]["contexts"];
-    // The checks of another commit say nothing of this one.
-    let ours = last["oid"] == *head;
-    let nodes = contexts["nodes"].as_array().filter(|_| ours);
-    let more = |v: &Value| v["pageInfo"]["hasNextPage"] != Value::Bool(false);
-    let here = pull["isCrossRepository"] == Value::Bool(false);
-    let from = text(&pull["headRepository"]["nameWithOwner"]).filter(|_| here);
-    let talks = &pull["reviewThreads"];
-    let open = |t: &Value| t["isResolved"] != Value::Bool(true);
-    Ok(Request {
-        merged,
-        state,
-        draft: pull["isDraft"] != Value::Bool(false),
-        base,
-        head,
-        author: text(&pull["author"]["login"]),
-        branch: text(&pull["headRefName"]).unwrap_or_default(),
-        from: from.unwrap_or_default(),
-        body: text(&pull["body"]).unwrap_or_default(),
-        status: text(&pull["mergeStateStatus"]).unwrap_or_default(),
-        review: text(&pull["reviewDecision"]),
-        talks: more(talks) || talks["nodes"].as_array().into_iter().flatten().any(open),
-        checks: nodes.into_iter().flatten().map(check).collect(),
-        all: !more(contexts),
-    })
+    let pull = &answer["data"]["repository"]["pullRequest"];
+    if pull.is_null() {
+        return Err(format!("GitHub does not answer: {why}").into());
+    }
+    read(pull).ok_or_else(|| "GitHub does not say clearly how it stands".into())
 }
 
-/// Closes a pull request without a merge.
-pub fn close(shell: &Shell, number: u64) -> Result<(), End> {
-    let at = format!("repos/{FLOWS}/pulls/{number}");
-    if let PublishAuth::AppToken {
-        token, api_base, ..
-    } = &shell.auth
-    {
-        let body = serde_json::json!({ "state": "closed" });
-        return token_api(
-            token.as_ref(),
-            api_base,
-            "PATCH",
-            &at,
-            Some(&body),
-            shell.network.min(SHORT),
-        )
-        .map(drop)
-        .map_err(|e| match e {
-            End::Failed(f) => {
-                format!("pull request #{number} could not be closed: {}", f.message).into()
-            }
-            End::Cancelled => End::Cancelled,
-        });
+/// What an answer says of a pull request; none when anything is missing.
+fn read(pull: &Value) -> Option<Request> {
+    let text = |v: &Value| v.as_str().map(str::to_owned);
+    let (state, head) = (text(&pull["state"])?, text(&pull["headRefOid"])?);
+    let merged = text(&pull["mergeCommit"]["oid"]).filter(|c| state == "MERGED" && is_revision(c));
+    if !matches!(&*state, "OPEN" | "CLOSED" | "MERGED") || (state == "MERGED") != merged.is_some() {
+        return None;
     }
-    let args = ["api", "--method", "PATCH", &at, "-f", "state=closed"];
-    let said = shell.gh(&args, shell.network.min(SHORT))?;
-    if said.ok() {
-        return Ok(());
+    let from = text(&pull["headRepository"]["nameWithOwner"])?;
+    let elsewhere = pull["isCrossRepository"].as_bool()?;
+    let (talks, more_talks) = page(&pull["reviewThreads"])?;
+    let mut open = false;
+    for t in talks {
+        open |= !t["isResolved"].as_bool()?;
     }
-    Err(format!("pull request #{number} could not be closed: {}", said.why()).into())
+    let last = &pull["commits"]["nodes"][0]["commit"];
+    // The checks of another commit say nothing of this one, and one without any has no rollup.
+    let ours = last["oid"].as_str()? == head;
+    let rollup = &last["statusCheckRollup"];
+    let (checks, more_checks) = if ours && !rollup.is_null() {
+        let (nodes, more) = page(&rollup["contexts"])?;
+        (nodes.iter().map(check).collect::<Option<_>>()?, more)
+    } else {
+        (vec![], false)
+    };
+    Some(Request {
+        merged,
+        state,
+        draft: pull["isDraft"].as_bool()?,
+        base: text(&pull["baseRefName"])?,
+        head,
+        author: text(&pull["author"]["login"])?,
+        branch: text(&pull["headRefName"])?,
+        from: if elsewhere { String::new() } else { from },
+        body: text(&pull["body"])?,
+        status: text(&pull["mergeStateStatus"])?,
+        review: text(&pull["reviewDecision"]),
+        talks: open,
+        more_talks,
+        checks,
+        more_checks,
+    })
 }
 
 #[cfg(test)]
@@ -805,16 +795,14 @@ mod tests {
 
     #[test]
     fn app_token_auth_queries_github_api_without_gh() {
-        use std::io::{Read, Write};
+        use std::io::Write;
         use std::net::TcpListener;
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let server = std::thread::spawn(move || {
             for _ in 0..5 {
                 let (mut stream, _) = listener.accept().unwrap();
-                let mut buf = [0u8; 4096];
-                let n = stream.read(&mut buf).unwrap();
-                let req = String::from_utf8_lossy(&buf[..n]);
+                let req = crate::stand_in::whole(&mut stream);
                 assert!(
                     req.contains("Authorization: Bearer sample-device-token")
                         || req.contains("authorization: Bearer sample-device-token"),
@@ -865,7 +853,7 @@ mod tests {
         assert!(pull(&shell, "flow/lite-sample-1.0.0").unwrap().is_none());
         let opened = open(&shell, "Title", "Body", "flow/lite-sample-1.0.0").unwrap();
         assert_eq!(opened.0.number, 12);
-        let other = others(&shell, &BTreeSet::from(["lite/a/1.0.0.json"]), None).unwrap();
+        let other = others(&shell, &BTreeSet::from(["lite/a/1.0.0.json"])).unwrap();
         assert!(other.is_empty());
         server.join().unwrap();
     }
@@ -936,7 +924,7 @@ mod tests {
             seen.merged.is_some(),
             seen.checks.len(),
             passed.count(),
-            seen.all
+            !seen.more_checks
         );
     }
 }

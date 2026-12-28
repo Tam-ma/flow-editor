@@ -487,7 +487,6 @@ export function App(props: {
   const unfinished = useLeft(publisher).length > 0;
   const merges = useMerges(publisher);
   const found = useFound(publisher);
-  useEffect(() => void publisher.lookForLeft(), [publisher]);
   const [publishing, setPublishing] = useState(false);
   /** A dialog of the Versions view. */
   const [dialog, setDialog] = useState<ReactNode>(null);

@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use std::fs;
 use std::time::Duration;
 use tamma_flow_editor_lib::publish::review::{Answers, Kept, Severity};
-use tamma_flow_editor_lib::publish::{tools::Need, Finish, Plan, State, Step};
+use tamma_flow_editor_lib::publish::{tools::Need, Plan, Settled, State, Step};
 
 fn answers(w: &World, findings: Value) {
     let answer = json!({ "files": [FILE], "findings": findings });
@@ -838,17 +838,12 @@ fn finds_a_publish_again_with_all_that_was_said_of_its_review() {
         let broken = serde_json::to_value(&left).unwrap();
         assert!(broken[0]["broken"].is_string(), "{bad}: {broken}");
         assert_eq!(left[0].commit, plan.commit);
-        assert!(w
-            .publisher
-            .finish(w.setup(), &plan.commit, Finish::Open)
-            .is_err());
     }
-    // Its note can be put away; what is on GitHub stays.
-    let job = w
-        .publisher
-        .finish(w.setup(), &plan.commit, Finish::Remove)
-        .unwrap();
-    w.rest(job);
+    // Its note can be put away, also while GitHub does not answer; what is there stays.
+    fs::write(w.gh("signed-out"), "").unwrap();
+    let job = w.publisher.finish(w.setup(), &plan.commit).unwrap();
+    let how = Settled::Forgotten;
+    assert_eq!(w.rest(job), State::Settled { how });
     assert!(w.publisher.unfinished().is_empty() && w.branches().contains(BRANCH));
 }
 
@@ -1195,51 +1190,6 @@ fn a_yes_is_not_taken_when_what_was_found_was_damaged_meanwhile() {
         .confirm(job, again.ask, Answers::default())
         .is_err());
     stop(&a, job);
-}
-
-#[test]
-fn finishing_a_publish_asks_for_a_new_one_when_something_was_found_since() {
-    let a = World::new("finish-stale");
-    a.noted(&a.publisher);
-    answers(&a, json!([]));
-    fs::write(a.gh("refuses"), "").unwrap();
-    a.hub(&["config", "receive.denyDeletes", "true"]);
-    let (job, plan) = a.asked();
-    let state = said_yes(&a, job, &plan, Answers::default());
-    assert!(matches!(state, State::Failed { .. }), "{state:?}");
-    assert_eq!(a.publisher.unfinished().len(), 1);
-    // Meanwhile another editor finds what must be fixed in the very same file, in a publish of
-    // its own. Its note is made elsewhere, of the same made-up file, and put here.
-    let b = World::new("finish-stale-other");
-    b.noted(&b.publisher);
-    answers(
-        &b,
-        json!([finding(json!("/title"), "must_fix", "It says nothing.")]),
-    );
-    let (other, _) = b.asked();
-    stop(&b, other);
-    let note = "data/merges/findings.json";
-    fs::copy(b.dir.join(note), a.dir.join(note)).unwrap();
-    fs::remove_file(a.gh("refuses")).unwrap();
-    let job = a
-        .publisher
-        .finish(a.setup(), &plan.commit, Finish::Open)
-        .unwrap();
-    let left = a.plan(job);
-    let state = said_yes(&a, job, &left, Answers::default());
-    // It ends where the review is, so that the window says what this is: not a failure to send.
-    let State::Failed {
-        message,
-        step: Step::Review,
-        ..
-    } = &state
-    else {
-        panic!("{state:?}")
-    };
-    assert!(message.contains("publish it again"), "{message}");
-    // No pull request was opened, so there is nothing to merge.
-    assert!(a.publisher.merges().is_empty());
-    assert_eq!(a.publisher.unfinished().len(), 1);
 }
 
 #[test]

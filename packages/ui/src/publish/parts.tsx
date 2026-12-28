@@ -1,6 +1,7 @@
 /** Pieces that every part of the publish dialog is made of. */
-import type { ReactNode } from "react";
-import type { PublishStep } from "./host.ts";
+import { type ReactNode, useState } from "react";
+import { failure } from "../host.ts";
+import type { PublishHost, PublishPage, PublishStep } from "./host.ts";
 
 const STAGES = ["Checking", "Reviewing", "Publishing", "Live"] as const;
 export type Stage = (typeof STAGES)[number];
@@ -47,6 +48,26 @@ export const sentence = (text: string) => {
   const said = t.charAt(0).toUpperCase() + t.slice(1);
   return /[.!?:]$/.test(said) ? said : `${said}.`;
 };
+
+/** Shows a page of GitHub in the browser, and what to say when that did not work. */
+export function useBrowser(
+  publisher: PublishHost,
+): [open: (what: PublishPage, number: number) => void, failed: ReactNode] {
+  const [error, setError] = useState<string | null>(null);
+  const open = (what: PublishPage, number: number) => {
+    setError(null);
+    publisher.open(what, number).catch((e) => setError(failure(e)));
+  };
+  return [
+    open,
+    error === null ? null : (
+      <div key="failed" className="error-note" role="alert" data-testid="browser-failed">
+        GitHub could not be opened in the browser.
+        <Details>{sentence(error)}</Details>
+      </div>
+    ),
+  ];
+}
 
 /** Other open pull requests with the same files. */
 export function Others(props: {

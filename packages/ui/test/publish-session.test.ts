@@ -6,7 +6,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { HostError } from "../src/host.ts";
 import type { MemoryHost } from "../src/memoryHost.ts";
 import { type PublishSource, requestOf, useChoices } from "../src/publish/candidates.ts";
-import type { MergeStage, PublishRequest, ReviewFinding } from "../src/publish/host.ts";
+import type {
+  MergeStage,
+  PublishPlan,
+  PublishRequest,
+  ReviewFinding,
+} from "../src/publish/host.ts";
 import { cleanReview, MemoryPublisher } from "../src/publish/memoryPublisher.ts";
 import { answersOf } from "../src/publish/review.ts";
 import { EVERY_MS, PublishSession, useMerges, useProgress } from "../src/publish/session.ts";
@@ -131,8 +136,8 @@ describe("a publish", () => {
     expect(host.calls).toContain("cancel");
   });
 
-  it("that left a branch is found again, and finished after another yes", async () => {
-    const { host, s, until, start } = session();
+  it("that left a branch is found again, and is only cleared up, with no question", async () => {
+    const { host, s, state, until, start } = session();
     host.leaves = true;
     await start();
     await s.confirm(YES);
@@ -143,14 +148,52 @@ describe("a publish", () => {
     const next = new PublishSession(host);
     await next.lookForLeft();
     expect(next.getLeft()).toEqual([left]);
-    await next.finish(left!, "open");
+    await next.finish(left!);
     expect(next.getState()).toMatchObject({
       versions: [version],
-      state: { state: "confirm", plan: { pushed: true } },
+      state: { state: "settled", how: "taken-back" },
     });
-    await next.confirm(YES);
-    expect(next.getState()?.state.state).toBe("opened");
     expect(next.getLeft()).toEqual([]);
+    // This window still shows it, and finds out.
+    await s.finish(left!);
+    expect(state()).toMatchObject({ state: "settled", how: "already" });
+    expect(s.getLeft()).toEqual([]);
+  });
+
+  it("whose end cannot be read says so of the pull request too, once it is being sent", async () => {
+    for (const [step, fate] of [
+      ["check", "not-opened"],
+      ["open", "unknown"],
+    ] as const) {
+      const { host, state, start } = session();
+      const read = host.read.bind(host);
+      let reads = 0;
+      host.before = [{ state: "working", step, said: null }];
+      host.read = () => (reads++ ? Promise.reject(new Error("gone")) : read());
+      await start();
+      expect(state()).toMatchObject({ state: "failed", fate, message: "gone" });
+    }
+    // What an earlier publish left may have one, until GitHub is asked.
+    const { host, s, state } = session();
+    host.finish = () => Promise.reject(new Error("sign in first"));
+    await s.finish({ commit: "a", files: [version.file] } as PublishPlan);
+    expect(state()).toMatchObject({ state: "failed", fate: "unknown" });
+  });
+
+  it("reads again what was left, and what goes on, when the host refuses", async () => {
+    const { host, s, until, start } = session();
+    await start();
+    await until("confirm");
+    host.confirm = () => Promise.reject(new Error("no"));
+    host.left = [{ commit: "b", files: [version.file] } as PublishPlan];
+    const looks = host.looks;
+    await s.confirm(YES);
+    expect(s.getLeft()).toBe(host.left);
+    expect(host.looks).toBeGreaterThan(looks);
+    host.left = [];
+    host.tellMerge = () => Promise.reject(new Error("no"));
+    expect(await s.tellMerge(7, "stop")).toBe("no");
+    expect(s.getLeft()).toEqual([]);
   });
 
   it("that the host does not take says why", async () => {

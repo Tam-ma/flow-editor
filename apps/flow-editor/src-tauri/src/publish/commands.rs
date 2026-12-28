@@ -2,11 +2,11 @@
 
 use super::agent::Agent;
 use super::merge::{AuthResolver, Follow, Merge};
-use super::progress::{ask, deploy, failed, shell, Deploy};
+use super::progress::{ask, deploy, Deploy};
 use super::review::Answers;
-use super::shell::{LONG, SHORT};
+use super::shell::LONG;
 use super::tools::Finder;
-use super::{Finish, Plan, PublishAuth, Publisher, Request, Setup, State, Target, FLOWS, HOLDS};
+use super::{Plan, PublishAuth, Publisher, Request, Setup, State, Target, FLOWS, HOLDS};
 use crate::flows::{ErrorKind, HostError};
 use crate::io;
 use serde::{Deserialize, Serialize};
@@ -128,15 +128,20 @@ pub async fn publish_unfinished<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Pla
 pub async fn publish_finish<R: Runtime>(
     app: AppHandle<R>,
     commit: String,
-    how: Finish,
 ) -> Result<u32, HostError> {
     // It needs no checkout: all there is to send is on GitHub or noted.
     blocking(move || {
         let publisher = app.state::<Publisher>();
         let checkouts = app.state::<crate::Checkouts>();
-        let pending = publisher.unfinished().into_iter().find(|p| p.commit == commit);
+        let pending = publisher
+            .unfinished()
+            .into_iter()
+            .find(|p| p.commit == commit);
         let auth = match pending {
-            Some(ref p) if p.own_copy || !checkouts.has_developer_folders() => {
+            // A damaged note is only forgotten: that asks nothing of GitHub.
+            Some(ref p)
+                if p.broken.is_none() && (p.own_copy || !checkouts.has_developer_folders()) =>
+            {
                 let github = app.state::<std::sync::Arc<crate::github::GitHub>>();
                 let (config, _) = crate::github_dirs(&app, &github)?;
                 github
@@ -146,7 +151,7 @@ pub async fn publish_finish<R: Runtime>(
             _ => PublishAuth::DefaultGh,
         };
         let setup = setup(PathBuf::new(), auth);
-        publisher.finish(setup, &commit, how)
+        publisher.finish(setup, &commit)
     })
     .await
 }
@@ -194,8 +199,6 @@ pub enum MergeOrder {
     Stop,
     Resume,
     Forget,
-    /// A record that cannot be read: its pull request is closed, and it is forgotten.
-    Close,
 }
 
 #[tauri::command]
@@ -203,17 +206,13 @@ pub async fn publish_tell_merge<R: Runtime>(
     app: AppHandle<R>,
     pull: u64,
     how: MergeOrder,
-) -> Result<Option<String>, HostError> {
+) -> Result<(), HostError> {
     blocking(move || {
         let publisher = app.state::<Publisher>();
         match how {
-            MergeOrder::Stop => publisher.stop_merge(pull).map(|()| None),
-            MergeOrder::Resume => publisher.resume_merge(pull).map(|()| None),
-            MergeOrder::Forget => publisher.forget_merge(pull).map(|()| None),
-            MergeOrder::Close => {
-                let own_copy = !app.state::<crate::Checkouts>().has_developer_folders();
-                publisher.close_merge_as(&follow(app.clone()), pull, own_copy)
-            }
+            MergeOrder::Stop => publisher.stop_merge(pull),
+            MergeOrder::Resume => publisher.resume_merge(pull),
+            MergeOrder::Forget => publisher.forget_merge(pull),
         }
     })
     .await
@@ -245,26 +244,45 @@ pub async fn publish_deploy(commit: String, have: Option<String>) -> Result<Depl
 pub enum Page {
     Pull,
     Run,
-    /// The open pull requests: the number is not used.
-    Pulls,
+    /// The branches: the number is not used.
+    Branches,
 }
 
-/// Shows a pull request or a deploy run of the flows repository in the browser.
+/// The address of a page of the flows repository.
+fn address(what: Page, number: u64) -> String {
+    let page = match what {
+        Page::Pull => format!("pull/{number}"),
+        Page::Run => format!("actions/runs/{number}"),
+        Page::Branches => "branches".into(),
+    };
+    format!("https://github.com/{FLOWS}/{page}")
+}
+
+/// Shows a page of the flows repository in the browser: only at an address that is made here.
 #[tauri::command]
 pub async fn publish_open(what: Page, number: u64) -> Result<(), HostError> {
     blocking(move || {
-        let number = number.to_string();
-        let args = match what {
-            Page::Pull => vec!["pr", "view", &number, "-R", FLOWS, "--web"],
-            Page::Run => vec!["run", "view", &number, "-R", FLOWS, "--web"],
-            Page::Pulls => vec!["pr", "list", "-R", FLOWS, "--web"],
-        };
-        let said = shell(&Finder::system())?.gh(&args, SHORT).map_err(failed)?;
-        if said.ok() {
-            Ok(())
-        } else {
-            Err(HostError::new(ErrorKind::Io, said.why()))
-        }
+        crate::browser::open(&address(what, number))
+            .map_err(|why| HostError::new(ErrorKind::Io, why))
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn makes_the_addresses_of_the_repository_itself() {
+        for (what, page) in [
+            (Page::Pull, "pull/7"),
+            (Page::Run, "actions/runs/7"),
+            (Page::Branches, "branches"),
+        ] {
+            assert_eq!(
+                address(what, 7),
+                format!("https://github.com/{FLOWS}/{page}")
+            );
+        }
+    }
 }

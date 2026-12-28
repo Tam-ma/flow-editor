@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
@@ -164,14 +164,19 @@ impl Merge {
         merge.is_whole(pull.number).then_some(merge)
     }
 
-    pub(super) fn goes_on(&self) -> bool {
-        self.stage.goes_on()
-    }
-
     /// Whether all of it can be what this app has noted.
     fn is_whole(&self, pull: u64) -> bool {
         let who = self.author.strip_suffix('>').unwrap_or_default();
-        let commits = [Some(&self.commit), self.next.as_ref(), self.base.as_ref()];
+        let merged = match &self.stage {
+            Stage::Merged { merged } => Some(merged),
+            _ => None,
+        };
+        let commits = [
+            Some(&self.commit),
+            self.next.as_ref(),
+            self.base.as_ref(),
+            merged,
+        ];
         (self.pull, &*self.url) == (pull, &*page(pull))
             && !self.account.trim().is_empty()
             && who
@@ -201,8 +206,8 @@ impl Merge {
             updates: 0,
             own_copy: false,
             stage: ends(format!(
-                "{BROKEN}, so it cannot be watched. The pull request is still open on GitHub, \
-                 if nobody has closed it"
+                "{BROKEN}, so it cannot be watched, and how its pull request stands is not known \
+                 here"
             )),
         }
     }
@@ -245,50 +250,87 @@ impl Follow {
             None => Ok(PublishAuth::DefaultGh),
         }
     }
-
-    /// Re-verifies own-copy authorization right before a pull request is closed, ensuring the app is still signed in as `expected`.
-    fn verify_own_copy_mutation(&self, expected: &str) -> Result<(), String> {
-        let auth = self.resolve_auth(true)?;
-        match auth {
-            PublishAuth::ApprovedGh { login } | PublishAuth::AppToken { login, .. }
-                if login == expected =>
-            {
-                Ok(())
-            }
-            PublishAuth::ApprovedGh { login } | PublishAuth::AppToken { login, .. } => Err(
-                format!("{expected} said yes to it, and {login} is signed in to GitHub now"),
-            ),
-            PublishAuth::DefaultGh => Ok(()),
-        }
-    }
 }
 
 /// The notes of the pull requests, a file for each, and nothing else that knows of them.
 #[derive(Clone)]
-struct Records(PathBuf);
+struct Records {
+    dir: PathBuf,
+    /// Where earlier versions of the app keep theirs. Those merge by themselves what they find
+    /// there, so nothing new is ever put in it.
+    old: PathBuf,
+}
+
+/// The pull requests that a folder has notes of.
+fn pulls(dir: &Path) -> Vec<u64> {
+    let of = |e: fs::DirEntry| {
+        let name = e.file_name();
+        let pull = name.to_str()?.strip_suffix(".json")?.parse().ok()?;
+        (name.to_str()? == note(pull)).then_some(pull)
+    };
+    let files = fs::read_dir(dir).into_iter().flatten().flatten();
+    let mut all: Vec<u64> = files.filter_map(of).collect();
+    all.sort_unstable();
+    all
+}
+
+fn note(pull: u64) -> String {
+    format!("{pull}.json")
+}
+
+/// A note as it is, letter by letter; none when there is none.
+fn text(file: &Path) -> io::Result<Option<Vec<u8>>> {
+    match fs::read(file) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
 
 impl Records {
     /// Held by whoever reads a note to write it anew: for a moment.
     fn lock(&self) -> io::Result<Lock> {
-        left::lock(&self.0)
+        left::lock(&self.dir)
     }
 
-    /// Held by the one editor that goes on with the merges.
+    /// Held by the one editor that goes on with the looks.
     fn lead(&self) -> io::Result<Option<Lock>> {
-        left::try_lock(&self.0, "merges.lock")
+        left::try_lock(&self.dir, "pulls.lock")
     }
 
     fn file(&self, pull: u64) -> PathBuf {
-        self.0.join(format!("{pull}.json"))
+        self.dir.join(note(pull))
     }
 
-    /// A note as it is, letter by letter; none when there is none.
     fn text(&self, pull: u64) -> io::Result<Option<Vec<u8>>> {
-        match fs::read(self.file(pull)) {
-            Ok(text) => Ok(Some(text)),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(e),
+        text(&self.file(pull))
+    }
+
+    /// Moves the notes of an earlier version of the app here, letter by letter, damaged ones too:
+    /// only while no such editor goes on with them. Each is written here before it is removed
+    /// there, so when this breaks off, the next one ends it.
+    fn take_over(&self) -> io::Result<()> {
+        if pulls(&self.old).is_empty() {
+            return Ok(());
         }
+        // The lock that those editors hold for as long as they go on with the merges.
+        let Some(_lead) = left::try_lock(&self.old, "merges.lock")? else {
+            return Ok(());
+        };
+        let _old = left::lock(&self.old)?;
+        let _one = self.lock()?;
+        for pull in pulls(&self.old) {
+            let from = self.old.join(note(pull));
+            let (Ok(Some(was)), Ok(now)) = (text(&from), self.text(pull)) else {
+                continue;
+            };
+            // One that is here already is the newer one.
+            if !now.is_some_and(|now| is_note(pull, &now) || !is_note(pull, &was)) {
+                write(&self.file(pull), &was)?;
+            }
+            fs::remove_file(&from)?;
+        }
+        Ok(())
     }
 
     fn of(pull: u64, text: &[u8]) -> Merge {
@@ -305,29 +347,26 @@ impl Records {
     }
 
     fn all(&self) -> Vec<Merge> {
-        let of = |e: fs::DirEntry| {
-            let name = e.file_name();
-            let pull = name.to_str()?.strip_suffix(".json")?.parse().ok()?;
-            match self.text(pull) {
-                Ok(text) => Some(Self::of(pull, &text?)),
-                Err(_) => Some(Merge::broken(pull)),
-            }
+        let of = |pull| match self.text(pull) {
+            Ok(text) => Some(Self::of(pull, &text?)),
+            Err(_) => Some(Merge::broken(pull)),
         };
-        let files = fs::read_dir(&self.0).into_iter().flatten().flatten();
-        let mut all: Vec<Merge> = files.filter_map(of).collect();
-        all.sort_by_key(|m| m.pull);
-        all
+        pulls(&self.dir).into_iter().filter_map(of).collect()
     }
 
     /// Writes a note, and gives it as it is written. It can be read again, or it is an error.
     fn write(&self, merge: &Merge) -> io::Result<Vec<u8>> {
         let text = noted(merge)?;
-        if !read::<Merge>(&text).is_some_and(|m| m.is_whole(merge.pull)) {
+        if !is_note(merge.pull, &text) {
             return Err(io::Error::other("it could not be read again"));
         }
         write(&self.file(merge.pull), &text)?;
         Ok(text)
     }
+}
+
+fn is_note(pull: u64, text: &[u8]) -> bool {
+    read::<Merge>(text).is_some_and(|m| m.is_whole(pull))
 }
 
 fn unknown() -> HostError {
@@ -352,9 +391,12 @@ struct Now {
 pub struct Merges(Mutex<Now>, Condvar);
 
 impl Merges {
-    pub fn keep_in(&self, dir: PathBuf) {
+    /// Keeps the notes in a folder of their own in `data`, the app's folder.
+    pub fn keep_in(&self, data: &Path) {
+        let (dir, old) = (data.join("pulls"), data.join("merges"));
         left::tidy(&dir);
-        self.0.lock().unwrap().records = Some(Records(dir));
+        left::tidy(&old);
+        self.0.lock().unwrap().records = Some(Records { dir, old });
         self.1.notify_all();
     }
 
@@ -431,77 +473,6 @@ impl Merges {
         fs::remove_file(records.file(pull)).map_err(crate::io)
     }
 
-    /// A record that cannot be read is forgotten, and its pull request closed on GitHub when it is
-    /// still open, and was opened as the account that is signed in: nothing else is closed. One
-    /// that was merged is not closed, and the record stays: what became of it is said instead.
-    /// When it cannot be closed, the record stays too.
-    pub fn close_pull(&self, follow: &Follow, pull: u64) -> Result<Option<String>, HostError> {
-        self.close_pull_as(follow, pull, false)
-    }
-
-    /// Same as [`Merges::close_pull`], resolving own-copy auth when `own_copy` is true.
-    pub fn close_pull_as(
-        &self,
-        follow: &Follow,
-        pull: u64,
-        own_copy: bool,
-    ) -> Result<Option<String>, HostError> {
-        let records = self.records().ok_or_else(unknown)?;
-        let was = {
-            let _one = records.lock().map_err(crate::io)?;
-            let text = records.text(pull).map_err(crate::io)?.ok_or_else(unknown)?;
-            if read::<Merge>(&text).is_some_and(|m| m.is_whole(pull)) {
-                return Err(invalid(
-                    "its record can be read: it is stopped, or merged, as any other",
-                ));
-            }
-            text
-        };
-        let failed = super::progress::failed;
-        let auth = follow.resolve_auth(own_copy).map_err(invalid)?;
-        let Follow {
-            target,
-            finder,
-            network,
-            ..
-        } = follow;
-        let needs: &[Need] = if auth.uses_gh() {
-            &[Need::Git, Need::Gh]
-        } else {
-            &[Need::Git]
-        };
-        let stop = Arc::default();
-        let shell = Shell::open(finder, needs, target.protocol, *network, None, stop);
-        let shell = &shell.map_err(failed)?.with_auth(auth);
-        let seen = hub::request(shell, pull).map_err(failed)?;
-        if let Some(merged) = &seen.merged {
-            return Ok(Some(
-                merged_as(shell, target, &seen, merged).map_err(failed)?,
-            ));
-        }
-        if seen.state == "OPEN" {
-            let me = hub::account(shell).map_err(failed)?.login;
-            let by = seen.author.as_deref().unwrap_or("somebody");
-            if by != me || seen.from != FLOWS || !seen.branch.starts_with("flow/") {
-                return Err(invalid(format!(
-                    "pull request #{pull} on GitHub was opened by {by}, from {}, and not by this                      app as {me}, so it is left as it is",
-                    seen.branch
-                )));
-            }
-            // Re-verify app sign-in right before closing the PR so sign-out mid-check never closes it.
-            if own_copy {
-                follow.verify_own_copy_mutation(&me).map_err(invalid)?;
-            }
-            hub::close(shell, pull).map_err(failed)?;
-        }
-        // The very record that was read: another editor may have done something with it.
-        let _one = records.lock().map_err(crate::io)?;
-        if records.text(pull).map_err(crate::io)?.as_deref() == Some(&*was) {
-            fs::remove_file(records.file(pull)).map_err(crate::io)?;
-        }
-        Ok(None)
-    }
-
     /// Goes on with all of them, on a thread of its own, until [`Merges::close`]; or waits to do so
     /// for as long as another editor does.
     pub fn follow(self: &Arc<Self>, follow: Follow) {
@@ -514,6 +485,8 @@ impl Merges {
             let mut lead = None;
             while !own.0.lock().unwrap().over {
                 if let Some(records) = own.records() {
+                    // What cannot be moved now is moved another time.
+                    let _ = records.take_over();
                     lead = lead.or_else(|| records.lead().ok().flatten());
                     let open = records.all().into_iter().filter(|m| m.stage.goes_on());
                     for merge in open.filter(|_| lead.is_some()) {
@@ -716,41 +689,6 @@ impl Look<'_> {
     }
 }
 
-/// What became of a pull request that was merged, when its record cannot say what was reviewed:
-/// where it went, and whether main has it. Its files cannot be told from those of another.
-fn merged_as(shell: &Shell, target: &Target, seen: &Request, merged: &str) -> Result<String, End> {
-    if seen.base != "main" {
-        return Ok(format!(
-            "It was merged on GitHub into {}, not into main, so it is not published.",
-            seen.base
-        ));
-    }
-    let copy = Copy::new(
-        shell,
-        shell.files.dir.join("flows"),
-        FLOWS,
-        target.url(FLOWS),
-        &[],
-    )?;
-    let main = copy.main(false)?;
-    if !copy
-        .git("git", &["rev-list", &main])?
-        .lines()
-        .any(|c| c == merged)
-    {
-        return Ok(
-            "GitHub says it was merged, and main does not have that merge, so it is not \
-                   published."
-                .into(),
-        );
-    }
-    Ok(
-        "It was merged into main on GitHub. What was reviewed is not known on this computer any \
-        more, so whether it is what you published cannot be told here: look at it on GitHub."
-            .into(),
-    )
-}
-
 /// What only a person can do something about.
 fn held_by_somebody(seen: &Request) -> Option<Stage> {
     let why = if seen.draft {
@@ -803,7 +741,7 @@ fn over(merge: &mut Merge, seen: &Request) -> Option<Stage> {
             "somebody pointed the pull request at another branch on GitHub, so it is left to them",
         ));
     }
-    let ours = seen.author.as_deref() == Some(&*merge.account)
+    let ours = seen.author == merge.account
         && (&*seen.from, &*seen.branch) == (FLOWS, &*merge.branch)
         && Block::mark(&seen.body).as_ref() == Some(&merge.block);
     (!ours).then(|| {
@@ -822,19 +760,32 @@ fn stands(merge: &Merge, seen: &Request) -> Stage {
     };
     let (failed, running) = (of(Passed::No), of(Passed::NotYet));
     let stage = if seen.head != merge.commit {
-        held("somebody has changed its branch on GitHub since it was sent")
+        held(
+            "its branch on GitHub was changed since it was reviewed, so the review does not cover \
+             what it has now",
+        )
     } else if seen.status == "DIRTY" {
         held("it conflicts with main now")
     } else if !failed.is_empty() {
         held(format!("a check did not pass: {}", failed.join(", ")))
     } else if let Some(stage) = held_by_somebody(seen) {
         stage
+    } else if seen.more_talks {
+        unknown_now(
+            "it has more conversations than this app reads, so whether all of them are resolved \
+             is not known here"
+                .into(),
+        )
+    } else if seen.more_checks {
+        unknown_now(
+            "it has more checks than this app reads, so whether all of them have passed is not \
+             known here"
+                .into(),
+        )
     } else if seen.checks.is_empty() {
         waits("GitHub names no checks for it yet")
     } else if !running.is_empty() {
         waits(format!("waiting for {}", running.join(", ")))
-    } else if !seen.all {
-        held("it has more checks than this app can read")
     } else {
         match &*seen.status {
             "BEHIND" => held("main has moved, so its branch needs the newest main first"),
@@ -846,10 +797,15 @@ fn stands(merge: &Merge, seen: &Request) -> Stage {
         }
     };
     match stage {
-        Stage::Waiting { why, blocked, .. } => Stage::Waiting {
+        Stage::Waiting {
             why,
             blocked,
-            unknown: false,
+            unknown,
+            ..
+        } => Stage::Waiting {
+            why,
+            blocked,
+            unknown,
             checks: seen.checks.clone(),
         },
         stage => stage,
@@ -863,7 +819,7 @@ mod tests {
     use crate::github::GitHub;
     use crate::publish::check::sha256;
     use crate::publish::review::{Answers, Review};
-    use std::io::{Read, Write};
+    use std::io::Write;
     use std::net::TcpListener;
     use std::process::Command;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -891,25 +847,6 @@ mod tests {
             String::from_utf8_lossy(&out.stderr)
         );
         String::from_utf8_lossy(&out.stdout).trim().to_owned()
-    }
-
-    /// A request with its body, which may come in parts.
-    fn whole(stream: &mut std::net::TcpStream) -> String {
-        let (mut got, mut buf) = (vec![], [0u8; 8192]);
-        loop {
-            let n = stream.read(&mut buf).unwrap_or(0);
-            got.extend_from_slice(&buf[..n]);
-            let text = String::from_utf8_lossy(&got).into_owned();
-            let length = |head: &str| {
-                let mut lines = head.lines().filter_map(|l| l.split_once(':'));
-                let of = lines.find(|(name, _)| name.eq_ignore_ascii_case("content-length"));
-                of.map_or(0, |(_, n)| n.trim().parse::<usize>().unwrap())
-            };
-            let has = |(head, body): (&str, &str)| body.len() >= length(head);
-            if n == 0 || text.split_once("\r\n\r\n").is_some_and(has) {
-                return text;
-            }
-        }
     }
 
     fn make_own_copy_merge(
@@ -1005,7 +942,7 @@ mod tests {
                     continue;
                 };
                 stream.set_nonblocking(false).unwrap();
-                let req = whole(&mut stream);
+                let req = crate::stand_in::whole(&mut stream);
                 assert!(
                     req.contains("Authorization: Bearer sample-device-token")
                         || req.contains("authorization: Bearer sample-device-token"),
@@ -1097,7 +1034,7 @@ mod tests {
 
         let api_base = format!("http://{addr}");
         let merges = Arc::new(Merges::default());
-        merges.keep_in(records_dir);
+        merges.keep_in(&records_dir);
         merges.add(&merge).unwrap();
         merges.follow(Follow {
             target: Target::at(&root.to_string_lossy()),
@@ -1194,7 +1131,7 @@ mod tests {
         );
 
         let merges = Arc::new(Merges::default());
-        merges.keep_in(records_dir);
+        merges.keep_in(&records_dir);
         merges.add(&merge).unwrap();
         let gh_auth = github.clone();
         let cfg_auth = config.clone();
@@ -1236,129 +1173,6 @@ mod tests {
         assert!(
             !gh_log.exists(),
             "gh must NEVER be called when the app is signed out"
-        );
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn sign_out_before_close_pull_prevents_closing_pr() {
-        let root = std::env::temp_dir().join(format!(
-            "flow-editor-merge-signout-close-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&root);
-        let records_dir = root.join("records");
-        fs::create_dir_all(&records_dir).unwrap();
-        // Write a broken record for pull #7 so `close_pull_as` runs.
-        fs::write(records_dir.join("7.json"), b"{not valid json").unwrap();
-
-        let signed_in = Arc::new(AtomicBool::new(true));
-        let signed_in_srv = signed_in.clone();
-        let closed_called = Arc::new(AtomicBool::new(false));
-        let closed_srv = closed_called.clone();
-
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        let stop_server = Arc::new(AtomicBool::new(false));
-        let stop_srv = stop_server.clone();
-        let server = std::thread::spawn(move || {
-            listener.set_nonblocking(true).unwrap();
-            while !stop_srv.load(Ordering::Relaxed) {
-                let Ok((mut stream, _)) = listener.accept() else {
-                    std::thread::sleep(Duration::from_millis(5));
-                    continue;
-                };
-                stream.set_nonblocking(false).unwrap();
-                let req = whole(&mut stream);
-                let first = req.lines().next().unwrap_or("");
-                let resp_body = if first.starts_with("PATCH /repos/Tam-ma/flows/pulls/7 ") {
-                    closed_srv.store(true, Ordering::SeqCst);
-                    r#"{"state":"closed"}"#.to_owned()
-                } else if first.starts_with("GET /user ") {
-                    // Simulate signing out right before `hub::close` runs.
-                    signed_in_srv.store(false, Ordering::SeqCst);
-                    r#"{"login":"device-user","id":42}"#.to_owned()
-                } else if first.starts_with("POST /graphql ") {
-                    assert!(req.contains(r#""query": "query"#), "it only asks: {req}");
-                    serde_json::json!({
-                        "data": {
-                            "repository": {
-                                "main": { "target": { "oid": "0123456789abcdef0123456789abcdef01234567" } },
-                                "pullRequest": {
-                                    "state": "OPEN",
-                                    "isDraft": false,
-                                    "baseRefName": "main",
-                                    "headRefOid": "0123456789abcdef0123456789abcdef01234567",
-                                    "mergeStateStatus": "CLEAN",
-                                    "reviewDecision": null,
-                                    "author": { "login": "device-user" },
-                                    "headRefName": "flow/lite-sample-1.0.0",
-                                    "headRepository": { "nameWithOwner": "Tam-ma/flows" },
-                                    "isCrossRepository": false,
-                                    "body": "",
-                                    "mergeCommit": null,
-                                    "reviewThreads": { "pageInfo": { "hasNextPage": false }, "nodes": [] },
-                                    "commits": { "nodes": [] }
-                                }
-                            }
-                        }
-                    })
-                    .to_string()
-                } else {
-                    "{}".to_owned()
-                };
-                let resp = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                    resp_body.len(),
-                    resp_body
-                );
-                let _ = stream.write_all(resp.as_bytes());
-            }
-        });
-
-        let git_path = Finder::system()
-            .find(&[Need::Git], &|_, _| Some("git version 2.40.0".into()))
-            .unwrap()
-            .get(Need::Git)
-            .clone();
-        let mut finder = Finder::default();
-        finder.given.insert(Need::Git, git_path);
-
-        let api_base = format!("http://{addr}");
-        let signed_in_auth = signed_in.clone();
-        let follow = Follow {
-            target: Target::at(&root.to_string_lossy()),
-            finder,
-            network: Duration::from_secs(10),
-            every: Duration::from_millis(20),
-            auth: Some(Arc::new(move |own_copy| {
-                assert!(own_copy);
-                if !signed_in_auth.load(Ordering::SeqCst) {
-                    return Err("sign in to GitHub before publishing".into());
-                }
-                Ok(PublishAuth::AppToken {
-                    login: "device-user".into(),
-                    token: Arc::new(|| Ok(Token::new("sample-device-token".into()).unwrap())),
-                    api_base: api_base.clone(),
-                })
-            })),
-        };
-
-        let merges = Merges::default();
-        merges.keep_in(records_dir.clone());
-        let res = merges.close_pull_as(&follow, 7, true);
-        stop_server.store(true, Ordering::Relaxed);
-        server.join().unwrap();
-
-        let err = res.expect_err("close_pull_as must fail after sign-out");
-        assert!(err.message.to_lowercase().contains("sign in"), "{err:?}");
-        assert!(
-            !closed_called.load(Ordering::SeqCst),
-            "PR must NOT be closed after sign-out"
-        );
-        assert!(
-            records_dir.join("7.json").exists(),
-            "record must remain when close was refused"
         );
         let _ = fs::remove_dir_all(&root);
     }

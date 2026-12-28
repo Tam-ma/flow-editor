@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use std::fs;
 use std::time::{Duration, Instant};
 use tamma_flow_editor_lib::publish::merge::{Follow, Merge, Passed, Stage};
-use tamma_flow_editor_lib::publish::{Finish, Plan, Publisher, Setup, State};
+use tamma_flow_editor_lib::publish::{Contents, Fate, Plan, Publisher, Settled, Setup, State};
 
 fn follow(w: &World) -> Follow {
     let Setup {
@@ -193,7 +193,7 @@ fn follows_a_branch_that_somebody_changed_and_looks_at_what_was_merged() {
     ]);
     w.hub(&["update-ref", &format!("refs/heads/{BRANCH}"), &other]);
     w.publisher.follow(follow(&w));
-    let m = waits(&w.publisher, "changed its branch");
+    let m = waits(&w.publisher, "was changed since it was reviewed");
     assert!(matches!(m.stage, Stage::Waiting { blocked: true, .. }));
     looks(&w);
     sent_nothing(&w, &main, &other);
@@ -245,14 +245,12 @@ fn goes_on_in_the_next_editor_from_a_note_without_any_flow_text() {
     w.publisher.follow(follow(&w));
     waits(&w.publisher, "names no checks");
     w.publisher.stop(Duration::from_secs(10));
-    let dir = w.dir.join("data/merges");
+    let dir = w.dir.join("data/pulls");
     let files: Vec<_> = fs::read_dir(&dir)
         .unwrap()
         .flatten()
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|x| x == "json"))
-        // The note of what reviews found is beside them.
-        .filter(|p| p.file_stem().unwrap() != "findings")
         .collect();
     let [note] = &files[..] else {
         panic!("{files:?}")
@@ -304,7 +302,7 @@ fn says_what_holds_it() {
         "approval",
     );
     held(
-        json!({ "reviewThreads": { "nodes": [{ "isResolved": false }] }, "mergeStateStatus": "BLOCKED" }),
+        json!({ "reviewThreads": { "nodes": [{ "isResolved": false }], "pageInfo": { "hasNextPage": false } }, "mergeStateStatus": "BLOCKED" }),
         "conversation",
     );
     held(json!({ "mergeStateStatus": "BLOCKED" }), "does not allow");
@@ -333,7 +331,7 @@ fn says_what_holds_it() {
 
 /// The note of the one merge.
 fn note(w: &World) -> std::path::PathBuf {
-    w.dir.join("data/merges/7.json")
+    w.dir.join("data/pulls/7.json")
 }
 
 /// Has another editor look at it once, as if for the first time, and gives how it stood then.
@@ -397,94 +395,116 @@ fn listed(w: &World, plan: &Plan, says: Value) {
 
 #[test]
 fn opens_nothing_for_a_branch_that_was_changed_while_it_asked() {
-    let (w, plan) = left("changed-while-asked");
-    let finish = |how| w.publisher.finish(w.setup(), &plan.commit, how).unwrap();
-    let posts = calls(&w, "POST");
-    let job = finish(Finish::Open);
-    let again = w.plan(job);
+    let w = World::new("changed-while-asked");
+    w.noted(&w.publisher);
+    w.hook("post-receive", "echo '\"another\"' > ../../../gh/login");
+    let (job, plan) = w.asked();
+    let State::Confirm { plan: again } = w.yes(job, &plan) else {
+        panic!()
+    };
     let other = changed_there(&w);
-    let State::Failed { message, .. } = w.yes(job, &again) else {
+    let State::Failed { message, fate, .. } = w.yes(job, &again) else {
         panic!()
     };
     assert!(message.contains("somebody changed the branch"), "{message}");
-    assert_eq!(calls(&w, "POST"), posts, "nothing was opened");
+    assert_eq!(fate, Fate::NotOpened);
+    assert_eq!(calls(&w, "POST"), 0, "nothing was opened");
     assert_eq!(w.hub(&["rev-parse", BRANCH]), other, "theirs is left");
     assert!(w.publisher.merges().is_empty() && w.publisher.unfinished().is_empty());
 }
 
 #[test]
-fn says_when_github_opened_it_at_another_commit() {
-    let w = World::new("opened-at-another");
+fn a_pull_request_with_other_contents_is_opened_and_followed_and_says_so() {
+    // GitHub says what it opened, or leaves the commit out.
+    for (head, is) in [
+        (json!("c".repeat(40)), Contents::Other),
+        (Value::Null, Contents::Unknown),
+    ] {
+        let w = World::new(&format!("opened-at-{}", head.is_null()));
+        w.noted(&w.publisher);
+        let (job, plan) = w.asked();
+        fs::write(w.gh("opens"), json!({ "head": head }).to_string()).unwrap();
+        let state = w.yes(job, &plan);
+        let State::Opened { pull, contents, .. } = &state else {
+            panic!("{state:?}")
+        };
+        assert_eq!((pull.number, *contents), (7, is));
+        assert!(w.branches().contains(BRANCH));
+        assert_eq!(w.publisher.merges().len(), 1, "it is followed");
+        assert!(w.publisher.unfinished().is_empty());
+    }
+    // The answer got lost, and somebody changed the branch before GitHub was asked again.
+    let w = World::new("lost-and-changed");
     w.noted(&w.publisher);
     let (job, plan) = w.asked();
-    fs::write(w.gh("opens"), json!({ "head": "c".repeat(40) }).to_string()).unwrap();
-    let State::Failed { message, .. } = w.yes(job, &plan) else {
-        panic!()
-    };
-    assert!(
-        message.contains("other contents than were reviewed") && message.contains("/pull/7"),
-        "{message}"
+    listed(
+        &w,
+        &plan,
+        json!({ "number": 7, "head": { "sha": "c".repeat(40) } }),
     );
+    fs::write(w.gh("refuses"), "").unwrap();
+    let state = w.yes(job, &plan);
+    assert!(
+        matches!(
+            &state,
+            State::Opened {
+                contents: Contents::Other,
+                ..
+            }
+        ),
+        "{state:?}"
+    );
+    assert_eq!(w.publisher.merges().len(), 1);
     assert!(w.branches().contains(BRANCH));
-    assert_eq!(w.publisher.merges().len(), 1, "it is followed");
-}
-
-#[test]
-fn finishes_only_what_has_the_files_that_were_reviewed() {
-    let (w, plan) = left("other-files");
-    let file = w.dir.join(format!("data/publishes/{}.json", plan.commit));
-    let text = fs::read_to_string(&file).unwrap();
-    let hash = &plan.review.files[0].sha256;
-    fs::write(&file, text.replace(&**hash, &"0".repeat(64))).unwrap();
-    assert!(w.publisher.unfinished()[0].broken.is_none());
-    let posts = calls(&w, "POST");
-    let finish = |how| w.publisher.finish(w.setup(), &plan.commit, how).unwrap();
-    let State::Failed { message, .. } = w.rest(finish(Finish::Open)) else {
-        panic!()
-    };
-    assert!(
-        message.contains("other files than were reviewed"),
-        "{message}"
-    );
-    assert_eq!(calls(&w, "POST"), posts);
-    // It can still be taken back.
-    w.rest(finish(Finish::Remove));
-    assert!(!w.branches().contains(BRANCH) && w.publisher.unfinished().is_empty());
 }
 
 #[test]
 fn never_removes_a_branch_that_has_a_pull_request() {
+    let finish = |w: &World, plan: &Plan| {
+        let before = calls(w, "POST");
+        let state = w.rest(w.publisher.finish(w.setup(), &plan.commit).unwrap());
+        assert_eq!(calls(w, "POST"), before, "none is ever opened");
+        assert!(w.branches().contains(BRANCH));
+        state
+    };
     // Somebody pointed it at another branch: it is theirs now.
     let (w, plan) = left("retargeted");
-    let finish = |w: &World, how| w.publisher.finish(w.setup(), &plan.commit, how).unwrap();
-    for how in [Finish::Remove, Finish::Open] {
-        let (w, plan) = left(&format!("retargeted-{}", how == Finish::Open));
-        listed(&w, &plan, json!({ "base": "next" }));
-        let posts = calls(&w, "POST");
-        let job = w.publisher.finish(w.setup(), &plan.commit, how).unwrap();
-        let State::Failed { message, .. } = w.rest(job) else {
-            panic!()
-        };
-        assert!(message.contains("/pull/9"), "{message}");
-        assert!(w.branches().contains(BRANCH));
-        assert_eq!(calls(&w, "POST"), posts, "no second one is opened");
-    }
+    listed(&w, &plan, json!({ "base": "next" }));
+    let State::Failed { fate, pull, .. } = finish(&w, &plan) else {
+        panic!()
+    };
+    assert_eq!((fate, pull.unwrap().number), (Fate::Unknown, 9));
+    assert!(w.publisher.unfinished().is_empty());
+
     // GitHub cannot say: the branch and its note stay.
+    let (w, plan) = left("cannot-say");
     fs::write(w.gh("no-answer"), "").unwrap();
     assert!(matches!(
-        w.rest(finish(&w, Finish::Remove)),
-        State::Failed { .. }
+        finish(&w, &plan),
+        State::Failed {
+            fate: Fate::Unknown,
+            ..
+        }
     ));
-    assert!(w.branches().contains(BRANCH));
     assert_eq!(w.publisher.unfinished().len(), 1);
     fs::remove_file(w.gh("no-answer")).unwrap();
+    // Nor when nobody is signed in: there may be one.
+    fs::write(w.gh("signed-out"), "").unwrap();
+    assert!(matches!(
+        finish(&w, &plan),
+        State::Failed {
+            fate: Fate::Unknown,
+            ..
+        }
+    ));
+    fs::remove_file(w.gh("signed-out")).unwrap();
     // It is the app's own, opened just before a crash: it is not removed, and is followed.
     listed(&w, &plan, json!({ "number": 7 }));
     assert!(matches!(
-        w.rest(finish(&w, Finish::Remove)),
+        finish(&w, &plan),
         State::Opened { already: true, .. }
     ));
-    assert!(w.branches().contains(BRANCH) && w.publisher.unfinished().is_empty());
+    assert!(w.publisher.unfinished().is_empty());
     assert_eq!(w.publisher.merges().len(), 1);
 }
 
@@ -494,18 +514,190 @@ fn a_publish_that_is_finished_leaves_a_stop_of_another_editor() {
     listed(&w, &plan, json!({ "number": 7 }));
     let file = w.dir.join(format!("data/publishes/{}.json", plan.commit));
     let text = fs::read(&file).unwrap();
-    let finish = || {
-        w.publisher
-            .finish(w.setup(), &plan.commit, Finish::Remove)
-            .unwrap()
-    };
-    w.rest(finish());
+    let finish = || w.rest(w.publisher.finish(w.setup(), &plan.commit).unwrap());
+    finish();
     w.publisher.stop_merge(7).unwrap();
-    // The other editor had not dropped its note yet.
+    // The other editor had not dropped its note yet: what became of it is known all the same.
     fs::write(&file, text).unwrap();
-    w.rest(finish());
-    stops(&w.publisher, "You stopped watching it");
     assert!(w.publisher.unfinished().is_empty());
+    let how = Settled::Already;
+    assert_eq!(finish(), State::Settled { how });
+    assert!(!file.exists());
+    stops(&w.publisher, "You stopped watching it");
+}
+
+/// Puts the note where an earlier version of the app keeps it, and gives both places.
+fn as_before(w: &World) -> (std::path::PathBuf, Vec<u8>) {
+    let (old, text) = (w.dir.join("data/merges/7.json"), fs::read(note(w)).unwrap());
+    fs::rename(note(w), &old).unwrap();
+    (old, text)
+}
+
+#[test]
+fn a_new_pull_request_is_noted_where_an_earlier_version_does_not_look() {
+    let w = opened("new-folder");
+    assert!(note(&w).exists());
+    assert!(!w.dir.join("data/merges/7.json").exists());
+}
+
+#[test]
+fn moves_the_notes_of_an_earlier_version_only_when_none_goes_on_with_them() {
+    let w = opened("old-notes");
+    let (old, text) = as_before(&w);
+    let damaged = old.with_file_name("8.json");
+    fs::write(&damaged, "{ damaged").unwrap();
+    let findings = old.with_file_name("findings.json");
+    fs::write(&findings, "theirs").unwrap();
+    // An earlier version is open, and holds this for as long as it goes on with them.
+    let lock = fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(old.with_file_name("merges.lock"))
+        .unwrap();
+    lock.lock().unwrap();
+    let next = another(&w);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(next.merges().is_empty());
+    assert_eq!(fs::read(&old).unwrap(), text);
+    assert_eq!(calls(&w, "pullRequest(number"), 0);
+    // It ends.
+    lock.unlock().unwrap();
+    waits(&next, "names no checks");
+    let end = Instant::now() + Duration::from_secs(10);
+    while old.exists() || damaged.exists() {
+        assert!(Instant::now() < end);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // The damaged one is shown as that, and can be forgotten here.
+    let all = next.merges();
+    assert_eq!(all.iter().map(|m| m.pull).collect::<Vec<_>>(), [7, 8]);
+    assert!(all[1].commit.is_empty());
+    let there = fs::read_to_string(note(&w).with_file_name("8.json")).unwrap();
+    assert_eq!(there, "{ damaged");
+    next.forget_merge(8).unwrap();
+    assert_eq!(fs::read_to_string(findings).unwrap(), "theirs");
+}
+
+#[test]
+fn a_move_that_broke_off_is_ended_and_keeps_the_newer_note() {
+    // It was written here, and not yet removed there, and then the person stopped it here.
+    let w = opened("broken-off");
+    let was = fs::read(note(&w)).unwrap();
+    let old = w.dir.join("data/merges/7.json");
+    fs::write(&old, &was).unwrap();
+    w.publisher.stop_merge(7).unwrap();
+    let gone = |old: &std::path::Path| {
+        let end = Instant::now() + Duration::from_secs(10);
+        while old.exists() {
+            assert!(Instant::now() < end);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let next = another(&w);
+    gone(&old);
+    stops(&next, "You stopped watching it");
+    next.stop(Duration::from_secs(10));
+    // The one here is damaged, and the one there is whole: that one counts.
+    fs::write(&old, &was).unwrap();
+    fs::write(note(&w), "{ damaged").unwrap();
+    let next = another(&w);
+    gone(&old);
+    waits(&next, "names no checks");
+}
+
+#[test]
+fn a_part_of_an_answer_is_no_answer_and_the_next_whole_one_counts() {
+    let w = opened("partial");
+    checks(&w, "*", json!([check("ok", PASSED)]));
+    let fresh = fs::read(note(&w)).unwrap();
+    let head = w.hub(&["rev-parse", BRANCH]);
+    let commits = |rollup: Value| json!({ "commits": { "nodes": [{ "commit": { "oid": head, "statusCheckRollup": rollup } }] } });
+    let list = |nodes: Value| json!({ "contexts": { "nodes": nodes, "pageInfo": { "hasNextPage": false } } });
+    let mut nameless = check("ok", PASSED);
+    nameless.as_object_mut().unwrap().remove("name");
+    for says in [
+        json!({ "author": null }),
+        json!({ "body": null }),
+        json!({ "isDraft": null }),
+        json!({ "headRefName": null }),
+        json!({ "headRepository": null }),
+        json!({ "isCrossRepository": null }),
+        json!({ "baseRefName": null }),
+        json!({ "headRefOid": null }),
+        json!({ "mergeStateStatus": null }),
+        json!({ "reviewThreads": null }),
+        json!({ "reviewThreads": { "nodes": [{}], "pageInfo": { "hasNextPage": false } } }),
+        json!({ "commits": null }),
+        json!({ "state": "MERGED", "mergeCommit": { "oid": "main" } }),
+        commits(json!({ "contexts": null })),
+        commits(list(json!([nameless]))),
+        // Together with what would end the watching, had it been a whole answer.
+        json!({ "state": "CLOSED", "author": null }),
+    ] {
+        pull(&w, says.clone());
+        let m = look(&w, &fresh);
+        assert!(
+            matches!(&m.stage, Stage::Waiting { unknown: true, .. }),
+            "{says}: {m:?}"
+        );
+    }
+    // All of it is there, and GitHub says that something went wrong.
+    pull(&w, json!({ "state": "CLOSED" }));
+    fs::write(w.gh("errors"), "{\"errors\":[{\"message\":\"sample\"}]}").unwrap();
+    let m = look(&w, &fresh);
+    assert!(
+        matches!(&m.stage, Stage::Waiting { unknown: true, .. }),
+        "{m:?}"
+    );
+    // The very same record goes on with a whole answer.
+    pull(&w, json!({}));
+    fs::remove_file(w.gh("errors")).unwrap();
+    w.publisher.follow(follow(&w));
+    waits(&w.publisher, "GitHub allows the merge");
+    merged_there(&w);
+    until(&w.publisher, |m| matches!(m.stage, Stage::Merged { .. }));
+}
+
+#[test]
+fn says_when_there_is_more_than_it_reads() {
+    let w = opened("more-pages");
+    let head = w.hub(&["rev-parse", BRANCH]);
+    let more = json!({ "hasNextPage": true });
+    checks(&w, "*", json!([check("ok", PASSED)]));
+    let unknown = |why: &str| {
+        let m = waits(&w.publisher, why);
+        assert!(
+            matches!(
+                m.stage,
+                Stage::Waiting {
+                    unknown: true,
+                    blocked: false,
+                    ..
+                }
+            ),
+            "{m:?}"
+        );
+    };
+    pull(
+        &w,
+        json!({ "reviewThreads": { "nodes": [{ "isResolved": true }], "pageInfo": more } }),
+    );
+    w.publisher.follow(follow(&w));
+    unknown("more conversations than this app reads");
+    let contexts = json!({ "contexts": { "nodes": [check("ok", PASSED)], "pageInfo": more } });
+    pull(
+        &w,
+        json!({ "commits": { "nodes": [{ "commit": { "oid": head, "statusCheckRollup": contexts } }] } }),
+    );
+    unknown("more checks than this app reads");
+    // What it has read is enough for this.
+    pull(
+        &w,
+        json!({ "reviewThreads": { "nodes": [{ "isResolved": false }], "pageInfo": more } }),
+    );
+    let m = waits(&w.publisher, "is not resolved yet");
+    assert!(matches!(m.stage, Stage::Waiting { blocked: true, .. }));
 }
 
 #[test]
@@ -587,6 +779,18 @@ fn follows_nothing_by_a_note_that_is_not_whole() {
     bad.push(("a newer format".into(), newer.to_string()));
     let file = whole["kept"]["files"][0].clone();
     let before = whole["kept"]["before"][0].clone();
+    let mut merged = kept("stage", json!("merged"));
+    merged.1 = {
+        let mut other = whole.clone();
+        let kept = other["kept"].as_object_mut().unwrap();
+        for key in ["why", "blocked", "checks"] {
+            kept.remove(key);
+        }
+        kept.insert("stage".into(), json!("merged"));
+        kept.insert("merged".into(), json!("main"));
+        other.to_string()
+    };
+    bad.push(merged);
     bad.extend([
         kept("before", json!([])),
         kept("before", json!([before, before])),
@@ -626,7 +830,7 @@ fn follows_nothing_by_a_note_that_is_not_whole() {
             panic!("{what}: {all:?}")
         };
         assert!(
-            matches!(&m.stage, Stage::Stopped { why, again: false } if why.contains("still open")),
+            matches!(&m.stage, Stage::Stopped { why, again: false } if why.contains("not known here")),
             "{what}: {m:?}"
         );
         assert_eq!(m.pull, 7);
@@ -652,29 +856,30 @@ fn keeps_the_first_note_until_the_next_one_is_there() {
     w.noted(&w.publisher);
     let (job, plan) = w.asked();
     // Nothing can be written where this merge is to be noted.
-    let note = w.dir.join("data/merges/7.json");
+    let note = note(&w);
     fs::create_dir_all(note.join("in-the-way")).unwrap();
     let state = w.yes(job, &plan);
-    let State::Failed { message, .. } = &state else {
+    let State::Opened {
+        pull,
+        unnoted: Some(why),
+        ..
+    } = &state
+    else {
         panic!("{state:?}")
     };
-    assert!(
-        message.contains("#7") && message.contains("is open"),
-        "{message}"
-    );
+    assert!(pull.number == 7 && !why.is_empty(), "{why}");
     assert_eq!(w.publisher.unfinished().len(), 1);
     // Once it can be, the publish is finished with the pull request that is there.
     fs::remove_dir_all(&note).unwrap();
     let there = json!([{ "number": 7, "html_url": "https://github.com/Tam-ma/flows/pull/7", "head": { "sha": plan.commit } }]);
     fs::write(w.gh("pulls"), there.to_string()).unwrap();
-    let job = w
-        .publisher
-        .finish(w.setup(), &plan.commit, Finish::Open)
-        .unwrap();
-    let again = w.plan(job);
     assert!(matches!(
-        w.yes(job, &again),
-        State::Opened { already: true, .. }
+        w.rest(w.publisher.finish(w.setup(), &plan.commit).unwrap()),
+        State::Opened {
+            already: true,
+            unnoted: None,
+            ..
+        }
     ));
     assert_eq!(w.publisher.merges().len(), 1);
     assert!(w.publisher.unfinished().is_empty());
@@ -721,12 +926,9 @@ fn follows_only_the_pull_request_that_it_opened() {
     let mark = "<!-- tamma-flow-review -->";
     for says in [
         json!({ "author": { "login": "other" } }),
-        json!({ "author": null }),
         json!({ "headRefName": "flow/lite-other-1.0.0" }),
         json!({ "isCrossRepository": true }),
         json!({ "headRepository": { "nameWithOwner": "other/flows" } }),
-        json!({ "headRepository": null }),
-        json!({ "body": null }),
         json!({ "body": text }),
         json!({ "body": body.replace("made-up-1", "made-up-2") }),
         json!({ "body": format!("{body}and more") }),
@@ -770,9 +972,18 @@ fn takes_no_pull_request_for_its_own_that_somebody_else_opened() {
         there(&plan.commit);
         fs::write(w.gh("refuses"), "").unwrap();
         let state = w.yes(job, &plan);
-        let State::Failed { message, .. } = &state else {
+        let State::Failed {
+            message,
+            fate,
+            pull,
+            ..
+        } = &state
+        else {
             panic!("{key}: {state:?}")
         };
+        assert_eq!(pull.as_ref().unwrap().number, 9);
+        let same = key != "author";
+        assert_eq!(*fate == Fate::Unknown, same, "{key}");
         assert!(
             message.contains("https://github.com/Tam-ma/flows/pull/9"),
             "{message}"
@@ -789,14 +1000,11 @@ fn takes_no_pull_request_for_its_own_that_somebody_else_opened() {
     let plan = w.publisher.unfinished().remove(0);
     let there = json!([{ "number": 9, "html_url": "https://github.com/Tam-ma/flows/pull/9", "author": "other", "head": { "sha": plan.commit } }]);
     fs::write(w.gh("pulls"), there.to_string()).unwrap();
-    let job = w
-        .publisher
-        .finish(w.setup(), &plan.commit, Finish::Open)
-        .unwrap();
-    let State::Failed { message, .. } = w.rest(job) else {
+    let job = w.publisher.finish(w.setup(), &plan.commit).unwrap();
+    let State::Failed { fate, pull, .. } = w.rest(job) else {
         panic!()
     };
-    assert!(message.contains("/pull/9"), "{message}");
+    assert_eq!((fate, pull.unwrap().number), (Fate::NotOpened, 9));
     assert!(w.publisher.merges().is_empty());
 }
 
@@ -871,93 +1079,14 @@ fn is_not_published_when_it_was_merged_into_another_branch() {
     );
 }
 
-/// Its record, damaged on this computer: all that is known of it is its number.
-fn damaged(name: &str) -> World {
-    let w = opened(name);
+#[test]
+fn a_damaged_record_is_only_forgotten_whatever_github_has() {
+    let w = opened("damaged");
     fs::write(note(&w), "{ damaged").unwrap();
-    let [m] = &w.publisher.merges()[..] else {
-        panic!()
-    };
-    assert!(m.commit.is_empty() && m.pull == 7, "{m:?}");
-    w
-}
-
-fn closes(w: &World) -> usize {
-    calls(w, "state=closed")
-}
-
-#[test]
-fn a_damaged_record_closes_its_open_pull_request_and_is_forgotten() {
-    let w = damaged("damaged-open");
-    assert_eq!(w.publisher.close_merge(&follow(&w), 7).unwrap(), None);
-    assert_eq!(closes(&w), 1);
-    assert!(w.publisher.merges().is_empty());
-}
-
-#[test]
-fn a_damaged_record_of_a_closed_pull_request_is_only_forgotten() {
-    let w = damaged("damaged-closed");
-    pull(&w, json!({ "state": "CLOSED" }));
-    assert_eq!(w.publisher.close_merge(&follow(&w), 7).unwrap(), None);
-    assert_eq!(closes(&w), 0);
-    assert!(w.publisher.merges().is_empty());
-}
-
-#[test]
-fn a_damaged_record_of_a_merged_pull_request_says_what_became_of_it() {
-    for (into, says) in [("main", "merged into main"), ("other", "not into main")] {
-        let w = damaged(&format!("damaged-merged-{into}"));
-        let head = w.hub(&["rev-parse", BRANCH]);
-        let main = w.hub(&["rev-parse", "refs/heads/main"]);
-        let tree = format!("{head}^{{tree}}");
-        let merged = w.hub(&[
-            "commit-tree",
-            "-p",
-            &main,
-            "-p",
-            &head,
-            "-m",
-            "Merge",
-            &tree,
-        ]);
-        w.hub(&["update-ref", &format!("refs/heads/{into}"), &merged]);
-        fs::write(w.gh("merged"), json!(merged).to_string()).unwrap();
-        pull(&w, json!({ "baseRefName": into }));
-        let said = w.publisher.close_merge(&follow(&w), 7).unwrap();
-        assert!(
-            said.as_deref().is_some_and(|s| s.contains(says)),
-            "{said:?}"
-        );
-        // Nothing to close: the record stays until it is forgotten.
-        assert_eq!(closes(&w), 0);
-        assert_eq!(w.publisher.merges().len(), 1);
-    }
-}
-
-#[test]
-fn a_damaged_record_is_kept_when_its_pull_request_cannot_be_closed() {
-    let w = damaged("damaged-refused");
-    fs::write(w.gh("refuses-close"), "").unwrap();
-    let e = w.publisher.close_merge(&follow(&w), 7).unwrap_err();
-    assert!(e.message.contains("HTTP 422"), "{e}");
-    assert_eq!(w.publisher.merges().len(), 1);
-}
-
-#[test]
-fn a_damaged_record_closes_nothing_that_is_not_its_own() {
-    let w = damaged("damaged-theirs");
-    // Another account opened the pull request of that number.
-    pull(&w, json!({ "author": { "login": "another" } }));
-    let e = w.publisher.close_merge(&follow(&w), 7).unwrap_err();
-    assert!(e.message.contains("another"), "{e}");
-    assert_eq!(closes(&w), 0);
-    assert_eq!(w.publisher.merges().len(), 1);
-}
-
-#[test]
-fn closes_only_what_a_damaged_record_is_of() {
-    let w = opened("whole-record");
-    assert!(w.publisher.close_merge(&follow(&w), 7).is_err());
-    assert_eq!(closes(&w), 0);
-    assert_eq!(w.publisher.merges().len(), 1);
+    let before = calls(&w, "");
+    w.publisher.forget_merge(7).unwrap();
+    assert!(w.publisher.merges().is_empty() && !note(&w).exists());
+    // GitHub was neither asked nor told.
+    assert_eq!(calls(&w, ""), before);
+    assert_eq!(calls(&w, "PATCH"), 0);
 }

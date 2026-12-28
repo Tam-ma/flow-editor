@@ -6,7 +6,7 @@ import { type Choice, readChoices, requestOf, UNSAVED, useChoices } from "./cand
 import type { PublishInfo, ReviewAgent } from "./host.ts";
 import { LeftBehind, type WithCallers } from "./LeftBehind.tsx";
 import { Published } from "./Merging.tsx";
-import { Details, Others } from "./parts.tsx";
+import { Details, Others, useBrowser } from "./parts.tsx";
 import type { PublishedVersion } from "./progress.ts";
 import { summaryOf } from "./rules.ts";
 import { type PublishSession, useProgress } from "./session.ts";
@@ -56,6 +56,7 @@ export function Draft(props: {
   onClose: () => void;
 }) {
   const { host, session, from, open, changelog, own } = props;
+  const [show, notShown] = useBrowser(host.publisher);
   const read = useChoices(from, open.id, open.version);
   /** As they were read again when the check was asked for. */
   /** As they were read again when the check was asked for: for that list and that flow only. */
@@ -351,8 +352,9 @@ export function Draft(props: {
       />
       <Others
         of={same.map(({ number, title }) => ({ number, title, sure: true }))}
-        onPull={(number) => void host.publisher.open("pull", number).catch(() => {})}
+        onPull={(number) => show("pull", number)}
       />
+      {notShown}
       <div className="dialog-actions">
         <button
           type="button"

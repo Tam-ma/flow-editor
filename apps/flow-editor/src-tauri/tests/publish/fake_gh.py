@@ -60,6 +60,7 @@ elif args[0] == "api" and args[1].startswith(REPO + "/pulls?"):
              **{k: p.get(k, ours[k]) for k in ours}} for p in read("pulls", [])]
     print(json.dumps(only))
 elif args[:4] == ["api", "--method", "POST", REPO + "/pulls"]:
+    pause()
     body = json.loads(Path(args[args.index("--input") + 1]).read_text("utf-8"))
     (home / "opened").write_text(json.dumps(body), "utf-8")
     pull = {"number": 7, "html_url": "https://github.com/Tam-ma/flows/pull/7", "head": hub("rev-parse", body["head"])}
@@ -86,12 +87,8 @@ elif args[:2] == ["api", "graphql"] and "pullRequest(number" in args[3]:
             "author": {"login": ours["author"]}, "body": ours["body"], "headRefName": read("opened", {})["head"],
             "isCrossRepository": False, "headRepository": {"nameWithOwner": ours["from"]},
             "commits": {"nodes": [{"commit": {"oid": head, "statusCheckRollup": rollup}}]}}
-    print(json.dumps({"data": {"repository": {"main": {"target": {"oid": hub("rev-parse", "main")}}, "pullRequest": {**pull, **read("pull", {})}}}}))
-elif args[:4] == ["api", "--method", "PATCH", REPO + "/pulls/7"] and "state=closed" in args:
-    if (home / "refuses-close").exists():
-        fail("gh: Validation Failed (HTTP 422)")
-    (home / "pull").write_text(json.dumps({**read("pull", {}), "state": "CLOSED"}), "utf-8")
-    print(json.dumps({"number": 7, "state": "closed"}))
+    print(json.dumps({"data": {"repository": {"main": {"target": {"oid": hub("rev-parse", "main")}}, "pullRequest": {**pull, **read("pull", {})}}},
+                      **read("errors", {})}))
 elif args[:2] == ["api", "graphql"]:
     none = {"nodes": [], "pageInfo": {"hasNextPage": False, "endCursor": None}}
     print(json.dumps(read("graphql", {"data": {"repository": {"open": none}}})))

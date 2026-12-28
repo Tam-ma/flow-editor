@@ -8,7 +8,8 @@
 use super::agent::is_known;
 use super::block::Block;
 use super::review::FileHash;
-use super::{branch_of, strict, Plan, HOLDS};
+use super::shell::End;
+use super::{branch_of, strict, Failure, Fate, Plan, HOLDS};
 use crate::flows::semver;
 use crate::layout::is_flow_id;
 use crate::published::is_revision;
@@ -260,6 +261,27 @@ impl Notes {
 
     pub fn chose(&self, agent: &str) {
         self.keep_word("agent", agent);
+    }
+
+    /// Held by the one publish that writes to GitHub, or clears up there, in all editors: until that
+    /// has ended. The notes are read again once it is held.
+    pub fn sending(&self) -> Result<Option<Lock>, End> {
+        let Some(dir) = &self.0 else {
+            return Ok(None);
+        };
+        match try_lock(dir, "sending.lock") {
+            Ok(Some(lock)) => Ok(Some(lock)),
+            Ok(None) => Err(Failure {
+                message: "another editor window is publishing now: nothing was sent from here"
+                    .into(),
+                fate: Fate::Busy,
+                ..Failure::default()
+            }
+            .into()),
+            Err(e) => {
+                Err(format!("nothing was sent, because it could not be noted here: {e}").into())
+            }
+        }
     }
 
     pub fn drop(&self, commit: &str) {

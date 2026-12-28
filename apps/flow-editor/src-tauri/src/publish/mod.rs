@@ -293,18 +293,49 @@ pub struct Other {
     pub sure: bool,
 }
 
-/// What to do with a branch that has no pull request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+/// What is known of the pull request when a publish did not end well.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum Finish {
-    Open,
-    Remove,
+pub enum Fate {
+    /// There is none from this publish.
+    #[default]
+    NotOpened,
+    /// There may be one: GitHub could not be asked, or did not say it clearly.
+    Unknown,
+    /// Nothing was tried: another editor is publishing.
+    Busy,
 }
 
-/// Why nothing was published.
+/// What an open pull request has, next to what was reviewed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Contents {
+    Reviewed,
+    /// Its branch is at another commit.
+    Other,
+    /// GitHub did not say what commit it opened.
+    Unknown,
+}
+
+/// How something that an earlier publish left was cleared up, with no pull request to follow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Settled {
+    /// Its branch is not on GitHub any more.
+    TakenBack,
+    /// Only the damaged note is gone.
+    Forgotten,
+    /// It was done before, here or in another editor.
+    Already,
+}
+
+/// Why a publish did not end well.
 #[derive(Debug, Default)]
 pub struct Failure {
     pub message: String,
+    pub fate: Fate,
+    /// The pull request that the branch has, when one is known.
+    pub pull: Option<Pull>,
     pub missing: Vec<Missing>,
     pub report: Option<Report>,
     /// The last lines of the check.
@@ -327,10 +358,19 @@ pub enum State {
         pull: Pull,
         /// It was there before.
         already: bool,
+        contents: Contents,
+        /// Why it could not be noted on this computer, and so is not followed.
+        unnoted: Option<String>,
+    },
+    /// Something that was left is cleared up.
+    Settled {
+        how: Settled,
     },
     Failed {
         step: Step,
         message: String,
+        fate: Fate,
+        pull: Option<Pull>,
         missing: Vec<Missing>,
         report: Option<Report>,
         log: Vec<String>,
@@ -445,7 +485,7 @@ impl Publisher {
         *self.marks.lock().unwrap() = Some(dir.join("runs"));
         left::tidy(&dir.join("publishes"));
         *self.notes.lock().unwrap() = Notes(Some(dir.join("publishes")));
-        self.merges.keep_in(dir.join("merges"));
+        self.merges.keep_in(&dir);
         self.past.lock().unwrap().keep_in(dir.join("merges"));
     }
 
@@ -477,25 +517,9 @@ impl Publisher {
         self.merges.resume(pull)
     }
 
-    /// Forgets one that is merged or stopped: GitHub has it still.
+    /// Forgets one that is merged or stopped, or whose note is damaged: GitHub has it still.
     pub fn forget_merge(&self, pull: u64) -> Result<(), HostError> {
         self.merges.forget(pull)
-    }
-
-    /// Closes the pull request of a record that cannot be read, and forgets the record; or says
-    /// what became of one that was merged.
-    pub fn close_merge(&self, follow: &Follow, pull: u64) -> Result<Option<String>, HostError> {
-        self.merges.close_pull(follow, pull)
-    }
-
-    /// Same as [`Publisher::close_merge`], specifying whether the app is in own-copy mode.
-    pub fn close_merge_as(
-        &self,
-        follow: &Follow,
-        pull: u64,
-        own_copy: bool,
-    ) -> Result<Option<String>, HostError> {
-        self.merges.close_pull_as(follow, pull, own_copy)
     }
 
     /// Starts to publish. Its number is what the rest is asked with.
@@ -523,35 +547,19 @@ impl Publisher {
         if busy {
             return vec![];
         }
-        // One whose pull request is followed already is finished: only its note was left.
+        // One whose pull request is noted already is finished: only its note was left.
         let merges = self.merges.all();
-        let followed = |p: &Plan| {
-            let same =
-                |m: &&Merge| m.goes_on() && (&m.branch, &m.files) == (&p.branch, &p.review.files);
-            merges.iter().any(|m| same(&m))
-        };
         let mut all = self.places().1.all();
-        all.retain(|p| !followed(p));
+        all.retain(|p| !merges.iter().any(|m| m.commit == p.commit));
         all
     }
 
-    /// Opens the pull request of what was left, after another yes, or removes its branch.
-    pub fn finish(&self, setup: Setup, commit: &str, how: Finish) -> Result<u32, HostError> {
+    /// Clears up what an earlier publish left, by what GitHub has now: its pull request is followed
+    /// when there is one, and else its branch is taken back.
+    pub fn finish(&self, setup: Setup, commit: &str) -> Result<u32, HostError> {
         let (marks, notes) = self.places();
-        let plan = notes.all().into_iter().find(|p| p.commit == commit);
-        let plan =
-            plan.ok_or_else(|| HostError::new(ErrorKind::Missing, "that is finished already"))?;
-        if let Some(why) = &plan.broken {
-            if how == Finish::Open {
-                return Err(invalid(format!("{why}: look at the branch on GitHub")));
-            }
-            // Only the note goes. Nobody knows what it was about.
-            return self.launch(move |_| {
-                notes.drop(&plan.commit);
-                Ok(job::Done::Removed)
-            });
-        }
-        self.launch(move |job| job.finish(&setup, plan, how, marks, &notes))
+        let commit = commit.to_owned();
+        self.launch(move |job| job.finish(&setup, &commit, marks, &notes))
     }
 
     fn places(&self) -> (Option<PathBuf>, Notes) {
@@ -808,20 +816,24 @@ mod unit_tests {
         publisher
             .launch(move |_| {
                 let _ = wait.recv();
-                Ok(job::Done::Removed)
+                Ok(job::Done::Settled(Settled::TakenBack))
             })
             .unwrap();
         assert_eq!(publisher.hold(), Err("a publish is under way"));
         go.send(()).unwrap();
         ends(&publisher);
         assert_eq!(publisher.hold(), Ok(()));
-        let refused = publisher.launch(|_| Ok(job::Done::Removed)).unwrap_err();
+        let refused = publisher
+            .launch(|_| Ok(job::Done::Settled(Settled::TakenBack)))
+            .unwrap_err();
         assert_eq!(
             (refused.kind, &*refused.message),
             (ErrorKind::Busy, "the editor is restarting to update")
         );
         publisher.let_go();
-        publisher.launch(|_| Ok(job::Done::Removed)).unwrap();
+        publisher
+            .launch(|_| Ok(job::Done::Settled(Settled::TakenBack)))
+            .unwrap();
         ends(&publisher);
     }
 
@@ -829,7 +841,9 @@ mod unit_tests {
     fn the_look_that_follows_a_publish_holds_the_restart_after_the_publish_ended() {
         let publisher = Publisher::default();
         // The publish opened its pull request and ended; the thread that follows it took it up.
-        publisher.launch(|_| Ok(job::Done::Removed)).unwrap();
+        publisher
+            .launch(|_| Ok(job::Done::Settled(Settled::TakenBack)))
+            .unwrap();
         ends(&publisher);
         assert!(publisher.merges.looks_at(7));
         assert!(publisher.is_busy());

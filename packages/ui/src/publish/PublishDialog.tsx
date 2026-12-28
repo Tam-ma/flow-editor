@@ -7,7 +7,9 @@ import { Confirm, nameOf } from "./Confirm.tsx";
 import { type Changelog, Draft, type OpenFlow } from "./Draft.tsx";
 import type {
   PublishFailure,
+  PublishFate,
   PublishMerge,
+  PublishOpened,
   PublishPlan,
   PublishStep,
   ReviewAgent,
@@ -15,7 +17,7 @@ import type {
 } from "./host.ts";
 import type { WithCallers } from "./LeftBehind.tsx";
 import { Merging, Published } from "./Merging.tsx";
-import { Details, Stages, sentence, stageOf } from "./parts.tsx";
+import { Details, Stages, sentence, stageOf, useBrowser } from "./parts.tsx";
 import type { PublishedVersion } from "./progress.ts";
 import { placeIn } from "./review.ts";
 import {
@@ -33,9 +35,18 @@ const FAILED: Record<PublishStep, string> = {
   fetch: "It could not get the newest flows from GitHub.",
   check: "The checks could not be run.",
   review: "The review could not be done.",
-  push: "It could not be sent to GitHub.",
-  open: "It could not be sent to GitHub.",
+  push: "Its branch could not be sent to GitHub.",
+  open: "GitHub did not open it, or did not say so.",
 };
+
+/** What is known of its pull request, which is said before anything else. */
+const FATE: Record<PublishFate, string> = {
+  "not-opened": "No pull request was opened.",
+  unknown: "It is not known whether its pull request was opened.",
+  busy: "Another editor window is publishing now, so nothing was sent from here.",
+};
+
+const fateOf = (f: PublishFailure): PublishFate => f.fate ?? "not-opened";
 
 /** What is done at each step of the host: in short, and what exactly. */
 const STEPS: Record<PublishStep, [says: string, exactly: string]> = {
@@ -48,8 +59,9 @@ const STEPS: Record<PublishStep, [says: string, exactly: string]> = {
   open: ["Sending it to GitHub.", "Open the pull request"],
 };
 
-const goes = (m: PublishMerge) => m.stage === "merging" || (m.stage === "waiting" && !m.blocked);
-const held = (m: PublishMerge) => m.stage === "stopped" || (m.stage === "waiting" && m.blocked);
+const held = (m: PublishMerge) => m.stage === "waiting" && m.blocked;
+/** GitHub has said that it is open. */
+const seen = (m: PublishMerge) => m.stage === "waiting" && !m.unknown && m.why !== null;
 
 /** The words on the button that opens the dialog. */
 export function publishLabel(
@@ -64,11 +76,13 @@ export function publishLabel(
     case "confirm":
       return "Confirm…";
     case "failed":
-      return left ? "Finish publishing…" : "Not published…";
+      return left || job.state.fate === "unknown" ? "Not finished…" : "Not published…";
   }
   if (merges.some(held)) return "Not live yet…";
-  if (left) return "Finish publishing…";
-  if (merges.some(goes)) return "Publishing…";
+  if (left) return "Not finished…";
+  if (merges.some((m) => m.stage === "stopped")) return "Not watched…";
+  if (merges.some(seen)) return "Publishing…";
+  if (merges.some((m) => m.stage !== "merged")) return "Sent to GitHub…";
   return published || job?.state.state === "opened" ? "Deploys…" : "Publish…";
 }
 
@@ -120,16 +134,17 @@ export function PublishDialog(props: Props) {
       live = false;
     };
   }, [host]);
-  // Another editor may have opened one, or stopped one, since they were read.
-  useEffect(() => void session.lookAtMerges(), [session]);
+  // Another editor may have opened, stopped or finished one since they were read.
+  useEffect(() => void session.refresh(), [session]);
   const ref = useRef<HTMLDivElement>(null);
-  const opened = job?.state.state === "opened" ? job.state.pull.number : null;
+  const outcome = job?.state.state === "opened" ? job.state : null;
+  const opened = outcome?.pull.number ?? null;
   const mine = (m: PublishMerge) => m.files.some((f) => f.path === target?.open.file);
   const merge =
     merges.find((m) => m.pull === (other ?? opened)) ??
     (job ? undefined : merges.find((m) => mine(m) && m.stage !== "merged"));
   // A job that goes on is not left yet, and one that opens it says so itself.
-  const over = !job || job.state.state === "failed" || job.state.state === "cancelled";
+  const over = !job || ["failed", "settled", "cancelled"].includes(job.state.state);
   const others = over && !merge ? merges.filter((m) => m !== merge) : [];
   const state = merge
     ? "opened"
@@ -161,6 +176,10 @@ export function PublishDialog(props: Props) {
   if (nothing) return null;
   const damaged = left.filter((p) => p.broken !== null);
   const unfinished = over ? left.filter((p) => p.broken === null) : [];
+  const failed = job?.state.state === "failed" ? job.state : null;
+  const isOf = (p: PublishPlan) => p.files[0] === job?.versions[0]?.file;
+  // What came of the last one is said first, unless it is about what was left.
+  const tells = job?.state.state === "settled" || (failed !== null && !unfinished.some(isOf));
   const done = state === "published" || state === "opened" || !named;
   return (
     <div className="dialog-backdrop">
@@ -188,11 +207,16 @@ export function PublishDialog(props: Props) {
           </div>
         ) : null}
         {over && !merge
-          ? damaged.map((plan) => <Damaged key={plan.commit} plan={plan} session={session} />)
+          ? damaged.map((plan) => (
+              <Damaged key={plan.commit} host={host} plan={plan} session={session} />
+            ))
           : null}
         {others.map((m) => (
           <OnItsWay key={m.pull} merge={m} onSee={() => setOther(m.pull)} />
         ))}
+        {outcome && other === null && merge?.stage !== "merged" && merge?.commit !== "" ? (
+          <Opened host={host} of={outcome} />
+        ) : null}
         {merge ? (
           <Merging
             key={merge.pull}
@@ -207,14 +231,14 @@ export function PublishDialog(props: Props) {
             }}
             onClose={close}
           />
-        ) : unfinished.length ? (
-          // What was left is the whole story: what the failure that left it said is under Details.
+        ) : unfinished.length && !tells ? (
           unfinished.map((plan, i) => (
             <Unfinished
               key={plan.commit}
+              host={host}
               plan={plan}
               session={session}
-              failure={job?.state.state === "failed" ? job.state : null}
+              failure={isOf(plan) ? failed : null}
               onClose={i === unfinished.length - 1 ? close : undefined}
             />
           ))
@@ -223,7 +247,6 @@ export function PublishDialog(props: Props) {
             {...props}
             target={target}
             job={job}
-            left={left.length > 0}
             agents={agents}
             onBusy={setBusy}
             onClose={close}
@@ -239,11 +262,13 @@ const way = (m: PublishMerge): string =>
     ? "was published"
     : m.stage === "stopped"
       ? m.again
-        ? "is not watched any more"
-        : "is not live"
-      : m.stage === "merging" || m.unknown
-        ? "was sent to GitHub, and how it stands is not known now"
-        : "is open on GitHub";
+        ? "is not watched now"
+        : "is not watched any more"
+      : seen(m)
+        ? "is open on GitHub"
+        : m.stage === "merging" || m.unknown
+          ? "was sent to GitHub, and how it stands is not known now"
+          : "was sent to GitHub, and how it stands was not looked at yet";
 
 /** Another publish, from before. */
 function OnItsWay(props: { merge: PublishMerge; onSee: () => void }) {
@@ -251,7 +276,7 @@ function OnItsWay(props: { merge: PublishMerge; onSee: () => void }) {
   const [first, ...more] = merge.files.map((f) => versionOf(f.path));
   return (
     <div
-      className={held(merge) ? "banner-note warn" : "banner-note"}
+      className={held(merge) || merge.stage === "stopped" ? "banner-note warn" : "banner-note"}
       role="note"
       data-testid="on-its-way"
     >
@@ -264,16 +289,70 @@ function OnItsWay(props: { merge: PublishMerge; onSee: () => void }) {
   );
 }
 
+/** The way to a pull request that is known by its number. */
+const See = (props: { pull: number; open: ReturnType<typeof useBrowser>[0] }) => (
+  <button type="button" className="link" onClick={() => props.open("pull", props.pull)}>
+    See pull request #{props.pull}
+  </button>
+);
+
+/** That a pull request is open, and whether it has what was reviewed. */
+function Opened(props: { host: Host; of: PublishOpened }) {
+  const { pull, already, contents, unnoted } = props.of;
+  const [open, notOpened] = useBrowser(props.host.publisher);
+  const see = <See pull={pull.number} open={open} />;
+  return (
+    <>
+      {contents === "reviewed" ? (
+        <p data-testid="opened" data-contents={contents}>
+          {already
+            ? "It has a pull request on GitHub already."
+            : "Its pull request was opened, with what was reviewed."}{" "}
+          {see}
+        </p>
+      ) : (
+        <div className="error-note" role="alert" data-testid="opened" data-contents={contents}>
+          <strong>
+            {contents === "other"
+              ? "Its pull request was opened with other contents than were reviewed."
+              : "Its pull request was opened, and it is not known with which contents."}
+          </strong>{" "}
+          {contents === "other"
+            ? "Somebody changed its branch, and the review does not cover that."
+            : "GitHub did not say whether it has what was reviewed."}{" "}
+          Look at it before anybody merges it. {see}
+        </div>
+      )}
+      {unnoted ? (
+        <div className="error-note" role="alert" data-testid="unnoted">
+          <strong>It could not be noted on this computer, so the app doesn't follow it.</strong> To
+          try that again, close this window and open it once more.
+          <Details>{sentence(unnoted)}</Details>
+        </div>
+      ) : null}
+      {notOpened}
+    </>
+  );
+}
+
+/** What came of clearing up what was left, when there is no pull request to follow. */
+const SETTLED = {
+  "taken-back":
+    "It has no open pull request, and its branch is not on GitHub any more. You can publish it again, with a new check and review.",
+  forgotten: "The damaged record is gone from this computer. GitHub was left as it is.",
+  already: "That was finished already, here or in another editor window.",
+};
+
 function Part(
   props: Props & {
     job: PublishJob | null;
-    left: boolean;
     agents: readonly ReviewAgent[] | null;
     onBusy: (busy: boolean) => void;
   },
 ) {
-  const { host, session, target, job, left, agents, onClose } = props;
+  const { host, session, target, job, agents, onClose } = props;
   const state = job?.state;
+  const [open, notOpened] = useBrowser(host.publisher);
   switch (state?.state) {
     case "working":
       return (
@@ -292,38 +371,44 @@ function Part(
         return v.text !== undefined && now !== undefined && !sameText(v.text, now);
       });
       return (
-        <Confirm
-          key={state.plan.ask}
-          plan={state.plan}
-          versions={versions}
-          agents={agents}
-          telling={job?.telling ?? false}
-          changed={changed}
-          whereIs={(f) => whereIs(target?.from, versions, f)}
-          onYes={(answers) => void session.confirm(answers)}
-          onReview={(agent) => void session.review(agent)}
-          onFix={async (f) => {
-            await session.giveUp();
-            onClose();
-            props.onShow(f);
-          }}
-          onCancel={() => void session.cancel()}
-          onAgain={() => void session.giveUp()}
-          onPull={(number) => void host.publisher.open("pull", number).catch(() => {})}
-        />
+        <>
+          {notOpened}
+          <Confirm
+            key={state.plan.ask}
+            plan={state.plan}
+            versions={versions}
+            agents={agents}
+            telling={job?.telling ?? false}
+            changed={changed}
+            whereIs={(f) => whereIs(target?.from, versions, f)}
+            onYes={(answers) => void session.confirm(answers)}
+            onReview={(agent) => void session.review(agent)}
+            onFix={async (f) => {
+              await session.giveUp();
+              onClose();
+              props.onShow(f);
+            }}
+            onCancel={() => void session.cancel()}
+            onAgain={() => void session.giveUp()}
+            onPull={(number) => open("pull", number)}
+          />
+        </>
       );
     }
     case "opened":
       return <Published host={host} versions={job?.versions ?? []} onClose={onClose} />;
     case "failed":
-      return <Failed failure={state} onBack={() => session.clear()} onClose={onClose} />;
+      return (
+        <Failed host={host} failure={state} onBack={() => session.clear()} onClose={onClose} />
+      );
+    case "settled":
     case "cancelled":
       return (
         <>
-          <p data-testid="cancelled">
-            {left
-              ? "Cancelled. It is not live."
-              : "Nothing was published, and nothing is left behind."}
+          <p role="status" data-testid={state.state}>
+            {state.state === "settled"
+              ? SETTLED[state.how]
+              : "Cancelled. No pull request was opened, and nothing is left behind."}
           </p>
           <div className="dialog-actions">
             <button type="button" onClick={() => session.clear()}>
@@ -373,17 +458,22 @@ function whereIs(
 }
 
 /** A record of a publish that cannot be read. */
-function Damaged(props: { plan: PublishPlan; session: PublishSession }) {
+function Damaged(props: { host: Host; plan: PublishPlan; session: PublishSession }) {
   const { plan, session } = props;
+  const [open, notOpened] = useBrowser(props.host.publisher);
   return (
     <div className="banner-note warn" role="note" data-testid="unfinished">
       <strong>The record of a publish on this computer is damaged,</strong> so nobody can say what
-      it was. Look at GitHub for a branch it may have left.
+      it was. It may have left a branch on GitHub, and forgetting the record leaves that as it is.{" "}
+      <button type="button" className="link" onClick={() => open("branches", 0)}>
+        See the branches on GitHub
+      </button>
+      {notOpened}
       <Details>
         {sentence(plan.broken ?? "")} The record is of commit <code>{plan.commit}</code>.
       </Details>
       <div className="dialog-actions">
-        <button type="button" onClick={() => void session.finish(plan, "remove")}>
+        <button type="button" onClick={() => void session.finish(plan)}>
           Forget this record
         </button>
       </div>
@@ -391,28 +481,37 @@ function Damaged(props: { plan: PublishPlan; session: PublishSession }) {
   );
 }
 
-/** A branch that a publish left without a pull request, as far as is known here: one sentence and
- * one main button. What went wrong when it was sent is under Details. */
+/**
+ * A branch that a publish left without a pull request, as far as is known here. There is one way
+ * on: GitHub is asked, and nothing is opened from what was noted.
+ */
 function Unfinished(props: {
+  host: Host;
   plan: PublishPlan;
   session: PublishSession;
+  /** Why it was left, when that has just happened. */
   failure: PublishFailure | null;
   onClose?: () => void;
 }) {
   const { plan, session, failure } = props;
+  const [open, notOpened] = useBrowser(props.host.publisher);
   const names = plan.files.map((f) => nameOf(versionOf(f))).join(", ");
-  // Something was found in it since the yes: finishing it would only fail again.
-  const stale = failure?.step === "review";
   return (
-    <div data-testid="unfinished">
-      {stale ? (
-        <p data-testid="unfinished-stale">
-          {names} was sent to GitHub but not finished. Something was found in it after it was
-          approved. Take it back and publish it again with a new review.
-        </p>
-      ) : (
-        <p>{names} was sent to GitHub but not finished.</p>
-      )}
+    <div className="publish-part" data-testid="unfinished">
+      {failure ? (
+        <div className="error-note" role="alert" data-testid="unfinished-fate">
+          <strong>{FATE[fateOf(failure)]}</strong>{" "}
+          {failure.step === "review"
+            ? "Something was found in it after you said yes, so it needs a new review."
+            : null}{" "}
+          {failure.pull ? <See pull={failure.pull.number} open={open} /> : null}
+        </div>
+      ) : null}
+      <p>
+        {names} was sent to GitHub but not finished. The app can ask GitHub now: if its pull request
+        is open, the app follows it. If not, it takes the branch back, and you can publish it again,
+        with a new check and review.
+      </p>
       <Details>
         <p>
           The branch <code>{plan.branch}</code> in {plan.repository}, without a pull request that is
@@ -420,44 +519,21 @@ function Unfinished(props: {
         </p>
         {failure ? (
           <p data-testid="unfinished-why">
-            {FAILED[failure.step]} {STEPS[failure.step][1]}: {failure.message}
+            {STEPS[failure.step][1]}: {failure.message}
           </p>
         ) : null}
       </Details>
-      {stale ? (
-        <div className="dialog-actions">
-          {props.onClose ? (
-            <button type="button" onClick={props.onClose}>
-              Close
-            </button>
-          ) : null}
-          <button
-            type="button"
-            className="primary"
-            onClick={() => void session.finish(plan, "remove")}
-          >
-            Take it back
+      {notOpened}
+      <div className="dialog-actions">
+        {props.onClose ? (
+          <button type="button" onClick={props.onClose}>
+            Close
           </button>
-        </div>
-      ) : (
-        <div className="dialog-actions">
-          <button type="button" onClick={() => void session.finish(plan, "remove")}>
-            Take it back
-          </button>
-          {props.onClose ? (
-            <button type="button" onClick={props.onClose}>
-              Close
-            </button>
-          ) : null}
-          <button
-            type="button"
-            className="primary"
-            onClick={() => void session.finish(plan, "open")}
-          >
-            Finish publishing
-          </button>
-        </div>
-      )}
+        ) : null}
+        <button type="button" className="primary" onClick={() => void session.finish(plan)}>
+          Follow it or take it back
+        </button>
+      </div>
     </div>
   );
 }
@@ -495,8 +571,15 @@ function Working(props: {
   );
 }
 
-function Failed(props: { failure: PublishFailure; onBack: () => void; onClose: () => void }) {
+function Failed(props: {
+  host: Host;
+  failure: PublishFailure;
+  onBack: () => void;
+  onClose: () => void;
+}) {
   const f = props.failure;
+  const fate = fateOf(f);
+  const [open, notOpened] = useBrowser(props.host.publisher);
   /** The problems of each file, and those of none. */
   const byFile = new Map<string, string[]>();
   for (const p of f.report?.problems ?? []) {
@@ -509,11 +592,17 @@ function Failed(props: { failure: PublishFailure; onBack: () => void; onClose: (
     <>
       <Stages at={stageOf(f.step)} is="wrong" />
       <div className="error-note" role="alert" data-testid="publish-failed">
-        <strong>It was not published.</strong>{" "}
+        <strong>{FATE[fate]}</strong>{" "}
         {problems
           ? `The checks found ${problems === 1 ? "a problem" : `${problems} problems`}:`
-          : FAILED[f.step]}
+          : fate === "busy"
+            ? "Try it again when that has ended."
+            : f.pull
+              ? "Its branch has one that this app does not know as its own."
+              : FAILED[f.step]}{" "}
+        {f.pull ? <See pull={f.pull.number} open={open} /> : null}
       </div>
+      {notOpened}
       {f.missing.length ? (
         <ul data-testid="publish-missing">
           {f.missing.map((m) => (

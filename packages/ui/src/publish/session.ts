@@ -5,6 +5,7 @@ import type {
   DeployAnswer,
   MergeOrder,
   PublishFailure,
+  PublishFate,
   PublishHost,
   PublishMerge,
   PublishPlan,
@@ -47,6 +48,8 @@ export interface PublishJob {
   refused: string | null;
   /** The flows checkout and the source it was started from, when it was started here. */
   from: { checkout: string; source: string | null } | null;
+  /** It clears up what an earlier publish left. */
+  finishes: boolean;
 }
 
 /** How long to wait between two looks at what the host is doing. */
@@ -54,14 +57,21 @@ const PAUSE_MS = 500;
 /** And at what it knows of the merges: it asks GitHub in its own time. */
 const MERGES_MS = 2000;
 
-const failed = (message: string): PublishFailure => ({
+const failed = (message: string, fate: PublishFate): PublishFailure => ({
   state: "failed",
   step: "tools",
   message,
+  fate,
   missing: [],
   report: null,
   log: [],
 });
+
+/** What is known of the pull request when the host itself cannot be asked. */
+const fateOf = ({ finishes, state }: PublishJob): PublishFate =>
+  finishes || (state.state === "working" && (state.step === "push" || state.step === "open"))
+    ? "unknown"
+    : "not-opened";
 
 const isOver = (s: PublishState) => s.state !== "working" && s.state !== "confirm";
 
@@ -126,7 +136,12 @@ export class PublishSession {
     for (const f of this.listeners) f();
   }
 
-  /** Looks for what was left, at the start and after each publish. */
+  /** Reads both again: another editor may have changed them. */
+  async refresh() {
+    await Promise.all([this.lookForLeft(), this.lookAtMerges()]);
+  }
+
+  /** Looks for what earlier publishes left. */
   async lookForLeft() {
     try {
       this.left = await this.host.unfinished();
@@ -155,24 +170,8 @@ export class PublishSession {
     } catch (e) {
       refused = failure(e);
     }
-    await this.lookAtMerges();
+    await this.refresh();
     return refused;
-  }
-
-  /**
-   * Closes the pull request of a record that cannot be read, and forgets the record: what GitHub
-   * said of one that was merged instead, or why it could not be closed.
-   */
-  async closeMerge(pull: number): Promise<{ said: string | null; refused: string | null }> {
-    let said: string | null = null;
-    let refused: string | null = null;
-    try {
-      said = await this.host.tellMerge(pull, "close");
-    } catch (e) {
-      refused = failure(e);
-    }
-    await this.lookAtMerges();
-    return { said, refused };
   }
 
   private set(change: Partial<PublishJob & { id: number | null }>) {
@@ -191,21 +190,23 @@ export class PublishSession {
     return this.begin(versions, async () => this.host.start(checkout, await request), from);
   }
 
-  /** Opens the pull request of what was left, after another yes, or removes its branch. */
-  finish(left: PublishPlan, how: "open" | "remove") {
+  /** Follows the pull request of what was left, or takes its branch back when it has none. */
+  finish(left: PublishPlan) {
     this.clear();
-    return this.begin(left.files.map(versionOf), () => this.host.finish(left.commit, how));
+    return this.begin(left.files.map(versionOf), () => this.host.finish(left.commit), null, true);
   }
 
   private async begin(
     versions: JobVersion[],
     start: () => Promise<number>,
     from: PublishJob["from"] = null,
+    finishes = false,
   ) {
     if (this.job && !isOver(this.job.state)) return;
     this.job = {
       id: null,
       from,
+      finishes,
       versions,
       state: { state: "working", step: "tools", said: null },
       telling: false,
@@ -220,7 +221,9 @@ export class PublishSession {
       if (this.stopping) await this.cancel();
       else await this.follow(id);
     } catch (e) {
-      this.set({ state: failed(failure(e)), telling: false });
+      const fate = finishes ? "unknown" : "not-opened";
+      this.set({ state: failed(failure(e), fate), telling: false });
+      await this.refresh();
     }
   }
   private stopping = false;
@@ -232,12 +235,12 @@ export class PublishSession {
       try {
         state = await this.host.read(id);
       } catch (e) {
-        state = failed(failure(e));
+        state = failed(failure(e), this.job ? fateOf(this.job) : "unknown");
       }
       if (this.job?.id !== id) return;
       this.keepFound(state);
       this.set({ state });
-      if (isOver(state)) await Promise.all([this.lookForLeft(), this.lookAtMerges()]);
+      if (isOver(state)) await this.refresh();
       if (state.state !== "working") return;
       await new Promise((r) => setTimeout(r, this.host.pauseMs ?? PAUSE_MS));
     }
@@ -264,6 +267,7 @@ export class PublishSession {
       await what(id);
     } catch (e) {
       this.set({ refused: failure(e) });
+      await this.refresh();
     }
     this.set({ telling: false });
     await this.follow(id);
@@ -317,13 +321,13 @@ export const useLeft = (session: PublishSession) =>
 const goesOn = (m: PublishMerge) => m.stage === "waiting" || m.stage === "merging";
 
 /**
- * The merges, looked at again and again while one goes on and this is shown, and whenever the
- * person comes back to this window: another editor may have changed one.
+ * The merges, looked at again and again while one goes on and this is shown. Whenever the person
+ * comes back to this window, what was left is read again too: another editor may have changed it.
  */
 export function useMerges(session: PublishSession): PublishMerge[] {
   const merges = useSyncExternalStore(session.subscribe, session.getMerges, session.getMerges);
   useEffect(() => {
-    const look = () => void session.lookAtMerges();
+    const look = () => void session.refresh();
     look();
     window.addEventListener("focus", look);
     return () => window.removeEventListener("focus", look);

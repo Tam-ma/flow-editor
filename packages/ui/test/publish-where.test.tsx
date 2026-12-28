@@ -117,78 +117,45 @@ describe("a merge whose record is damaged", () => {
     why: "what was noted of it on this computer is damaged, or from another version of the app",
     again: false,
   });
-  type Closed = { said: string | null; refused: string | null };
-  function shown(pull: number, closed: Closed = { said: null, refused: null }) {
+  function shown(refused: string | null = null) {
     const told: string[] = [];
-    const opened: string[] = [];
     const session = {
       tellMerge: async (p: number, how: string) => {
         told.push(`${how} ${p}`);
-        return null;
-      },
-      closeMerge: async (p: number) => {
-        told.push(`close ${p}`);
-        return closed;
+        return refused;
       },
     } as unknown as PublishSession;
     const publisher = new MemoryPublisher();
-    publisher.open = async (what, number) => {
-      opened.push(`${what} ${number}`);
-    };
-    let again = 0;
     render(
       <Merging
         host={{ publisher } as unknown as Host}
         session={session}
-        merge={damaged(pull)}
+        merge={damaged(7)}
         versions={[]}
-        onAgain={() => again++}
+        onAgain={() => {}}
         onClose={() => {}}
       />,
     );
-    return { told, opened, again: () => again };
+    return { told, calls: publisher.calls };
   }
   const names = () => screen.getAllByRole("button").map((b) => b.textContent);
   const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
 
-  it("links to its pull request, and closes that when it is forgotten", async () => {
-    const { told, opened, again } = shown(7);
-    expect(names()).not.toContain("Publish it again");
-    press("Open pull request #7");
-    expect(opened).toEqual(["pull 7"]);
-    const main = screen.getByRole("button", { name: "Forget and close the pull request" });
-    expect(main.classList.contains("primary")).toBe(true);
-    press("Forget and close the pull request");
-    await waitFor(() => expect(told).toEqual(["close 7"]));
-    expect(again()).toBe(0);
-  });
-
-  it("says plainly that it could not be closed, with GitHub's words under Details", async () => {
-    shown(7, { said: null, refused: "gh: Validation Failed (HTTP 422)" });
-    press("Forget and close the pull request");
-    const said = await screen.findByTestId("close-refused");
-    expect(plain(said)).toContain("could not be closed");
-    expect(plain(said)).not.toContain("HTTP 422");
-    expect(said.textContent).toContain("HTTP 422");
-    expect(names()).toContain("Forget and close the pull request");
-  });
-
-  it("says what became of one that was merged, and then only forgets", async () => {
-    const said = "It was merged into main on GitHub.";
-    const { told } = shown(7, { said, refused: null });
-    press("Forget and close the pull request");
-    expect((await screen.findByTestId("close-said")).textContent).toContain(said);
-    expect(names()).not.toContain("Forget and close the pull request");
+  it("can only be forgotten, which leaves GitHub as it is, next to a link to its pull request", async () => {
+    const { told, calls } = shown();
+    expect(names()).toEqual(["See pull request #7", "Close", "Forget this record"]);
+    expect(screen.getByTestId("stopped").textContent).toContain("leaves GitHub as it is");
+    press("See pull request #7");
+    expect(calls).toContain("open pull 7");
     press("Forget this record");
-    expect(told).toEqual(["close 7", "forget 7"]);
+    await waitFor(() => expect(told).toEqual(["forget 7"]));
   });
 
-  it("without its number, can be forgotten, and the open pull requests looked at", () => {
-    const { told, opened } = shown(0);
-    expect(names()).not.toContain("Forget and close the pull request");
-    press("See the open pull requests");
-    expect(opened).toEqual(["pulls 0"]);
+  it("says when it could not be forgotten, with the exact words under Details", async () => {
+    shown("the folder is read-only");
     press("Forget this record");
-    expect(told).toEqual(["forget 0"]);
+    const said = await screen.findByTestId("merge-refused");
+    expect(plain(said)).toBe("That was not done.");
+    expect(said.textContent).toContain("The folder is read-only.");
   });
 });

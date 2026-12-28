@@ -3,9 +3,11 @@ import type {
   MergeOrder,
   MergeStage,
   OtherPull,
+  PublishFailure,
   PublishHost,
   PublishInfo,
   PublishMerge,
+  PublishPage,
   PublishPlan,
   PublishRequest,
   PublishReview,
@@ -22,6 +24,10 @@ const working = (step: PublishStep, said: string | null = null): PublishState =>
   said,
 });
 
+/** Before the first look at GitHub, and after it. */
+export const UNSEEN: MergeStage = { stage: "waiting", why: null, blocked: false, checks: [] };
+export const SEEN: MergeStage = { ...UNSEEN, why: "GitHub names no checks for it yet" };
+
 /** A review that found nothing. */
 export const cleanReview = (agent: "claude" | "codex" = "claude"): PublishReview => ({
   agent,
@@ -34,6 +40,16 @@ export const cleanReview = (agent: "claude" | "codex" = "claude"): PublishReview
   findings: [],
   fixed: [],
 });
+
+/** A failure with nothing in it but what a test adds. */
+export const FAILED: PublishFailure = {
+  state: "failed",
+  step: "tools",
+  message: "",
+  missing: [],
+  report: null,
+  log: [],
+};
 
 /**
  * Acts out publishing, for tests, Playwright and `vite dev`: nothing is checked and nothing is
@@ -59,9 +75,11 @@ export class MemoryPublisher implements PublishHost {
   account = "sample-publisher";
   /** Leaves its branch behind instead of a pull request. */
   leaves = false;
-  /** Something was found in what was left since the yes to it: finishing it fails. */
-  stale = false;
   left: PublishPlan[] = [];
+  /** What finishing it comes to; else its branch is taken back. */
+  finishes: PublishState[] | null = null;
+  /** What the browser says when it shows no page. */
+  noBrowser: string | null = null;
   others: OtherPull[] = [];
   /** What the next question says of the review. */
   found: PublishReview = cleanReview();
@@ -72,7 +90,7 @@ export class MemoryPublisher implements PublishHost {
   /** What the last yes said of the review. */
   answers: ReviewAnswers | null = null;
   /** What each merge goes through, a step with each look; the last one stays. */
-  stages: MergeStage[] = [{ stage: "waiting", why: null, blocked: false, checks: [] }];
+  stages: MergeStage[] = [UNSEEN, SEEN];
   /** How many times the merges were looked at. */
   looks = 0;
   private merge: PublishMerge | null = null;
@@ -155,16 +173,15 @@ export class MemoryPublisher implements PublishHost {
     return this.left;
   }
 
-  async finish(commit: string, how: "open" | "remove"): Promise<number> {
-    this.calls.push(`finish ${how}`);
+  async finish(commit: string): Promise<number> {
+    this.calls.push("finish");
     const plan = this.left.find((p) => p.commit === commit);
-    if (!plan) throw new Error("that is finished already");
     this.leaves = false;
-    if (how === "remove") {
-      this.left = [];
-      this.next = [working("push"), { state: "cancelled" }];
-    } else {
-      this.next = [working("fetch"), this.question({ ...plan, pushed: true })];
+    this.next = [working("push"), ...(this.finishes ?? [])];
+    if (!this.finishes) {
+      this.left = this.left.filter((p) => p !== plan);
+      const how = !plan ? "already" : plan.broken ? "forgotten" : "taken-back";
+      this.next.push({ state: "settled", how });
     }
     return ++this.job;
   }
@@ -196,23 +213,13 @@ export class MemoryPublisher implements PublishHost {
     return [this.merge];
   }
 
-  /** What closing the pull request of a damaged record comes to: what GitHub said, or done. */
-  closes: { said: string | null } | { refused: string } = { said: null };
-
-  async tellMerge(pull: number, how: MergeOrder): Promise<string | null> {
+  async tellMerge(pull: number, how: MergeOrder): Promise<void> {
     this.calls.push(`${how} ${pull}`);
     if (this.merge?.pull !== pull) throw new Error("that is not known");
-    if (how === "close") {
-      if (this.merge.commit) throw new Error("its record can be read: it is stopped, or merged");
-      if ("refused" in this.closes) throw new Error(this.closes.refused);
-      if (this.closes.said === null) this.merge = null;
-      return this.closes.said;
-    }
     if (how === "forget") this.merge = null;
     else if (how === "resume") {
-      this.stages = [{ stage: "waiting", why: null, blocked: false, checks: [] }];
+      this.stages = [UNSEEN, SEEN];
     } else this.stages = [{ stage: "stopped", why: "You stopped watching it.", again: true }];
-    return null;
   }
 
   async confirm(_job: number, ask: number, answers: ReviewAnswers): Promise<void> {
@@ -234,18 +241,14 @@ export class MemoryPublisher implements PublishHost {
       this.switches = null;
       return;
     }
-    if (this.shown.pushed && this.stale) {
-      const message =
-        "something was found in these files since it was said yes to, or what was found was damaged on this computer. Take it back, and publish it again, with a new review";
-      this.next = [
-        { state: "failed", step: "review", message, missing: [], report: null, log: [] },
-      ];
-      return;
-    }
     if (this.leaves) {
       this.left = [this.shown];
       const message = `the branch ${this.shown.branch} is still there`;
-      this.next = [{ state: "failed", step: "open", message, missing: [], report: null, log: [] }];
+      this.next = [{ ...FAILED, step: "open", message, fate: "unknown" }];
+      return;
+    }
+    if (this.after?.some((s) => s.state === "failed")) {
+      this.next = [...this.after];
       return;
     }
     this.left = [];
@@ -253,13 +256,13 @@ export class MemoryPublisher implements PublishHost {
     const { account, branch, commit, review } = this.shown;
     this.merge = {
       ...{ pull: pull.number, url: pull.url, account, branch, commit, files: review.files },
-      ...{ updates: 0, stage: "waiting", why: null, blocked: false, checks: [] },
+      ...{ updates: 0, ...UNSEEN },
     };
     this.next = [
       ...(this.after ?? [
         working("push"),
         working("open"),
-        { state: "opened", pull, already: false },
+        { state: "opened", pull, already: false, contents: "reviewed" },
       ]),
     ];
     if (!this.after) {
@@ -295,7 +298,8 @@ export class MemoryPublisher implements PublishHost {
     return { run, report: `${run?.id}/${run?.run_attempt}` === have ? null : report };
   }
 
-  async open(what: "pull" | "run" | "pulls", number: number): Promise<void> {
+  async open(what: PublishPage, number: number): Promise<void> {
     this.calls.push(`open ${what} ${number}`);
+    if (this.noBrowser) throw new Error(this.noBrowser);
   }
 }

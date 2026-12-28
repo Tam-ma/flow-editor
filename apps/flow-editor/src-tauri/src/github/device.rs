@@ -35,9 +35,9 @@ pub fn valid_verification_url(url: &str) -> bool {
     let ok_start = rest.starts_with('/') || rest.starts_with('?');
     ok_start
         && rest.len() <= 256
-        && rest
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'?' | b'&' | b'=' | b'-' | b'_' | b'.'))
+        && rest.bytes().all(|b| {
+            b.is_ascii_alphanumeric() || matches!(b, b'/' | b'?' | b'&' | b'=' | b'-' | b'_' | b'.')
+        })
 }
 
 /// Opens a validated GitHub device verification URL in the system browser without a shell.
@@ -45,30 +45,7 @@ pub fn open_verification(url: &str) -> Result<(), String> {
     if !valid_verification_url(url) {
         return Err("that is not a GitHub sign-in address".to_owned());
     }
-    #[cfg(target_os = "macos")]
-    let mut cmd = {
-        let mut c = std::process::Command::new("open");
-        c.arg(url);
-        c
-    };
-    #[cfg(target_os = "windows")]
-    let mut cmd = {
-        let mut c = std::process::Command::new("rundll32");
-        c.args(["url.dll,FileProtocolHandler", url]);
-        c
-    };
-    #[cfg(all(unix, not(target_os = "macos")))]
-    let mut cmd = {
-        let mut c = std::process::Command::new("xdg-open");
-        c.arg(url);
-        c
-    };
-    cmd.stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map(drop)
-        .map_err(|_| "the browser could not be opened: open the address yourself".to_owned())
+    crate::browser::open(url)
 }
 
 /// A sign-in begun: what the person is shown, and what the app asks GitHub with.
@@ -107,14 +84,12 @@ pub fn started_of(answer: &Value) -> Result<Started, String> {
         text("user_code"),
         text("verification_uri"),
     ) {
-        (Some(device_code), Some(code), Some(url)) if valid_verification_url(&url) => {
-            Ok(Started {
-                shown: Shown { code, url },
-                device_code,
-                interval: Duration::from_secs(secs("interval", 5).max(1)),
-                expires_in: Duration::from_secs(secs("expires_in", 900)),
-            })
-        }
+        (Some(device_code), Some(code), Some(url)) if valid_verification_url(&url) => Ok(Started {
+            shown: Shown { code, url },
+            device_code,
+            interval: Duration::from_secs(secs("interval", 5).max(1)),
+            expires_in: Duration::from_secs(secs("expires_in", 900)),
+        }),
         _ => Err(ended(answer).unwrap_or_else(|| "GitHub gave no code to enter".to_owned())),
     }
 }

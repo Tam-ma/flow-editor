@@ -137,7 +137,7 @@ export interface PublishPlan {
   pushed: boolean;
   /**
    * Why nothing more is known of what was left than its commit: its note cannot be used. It can
-   * only be removed, which leaves GitHub as it is.
+   * only be forgotten, which leaves GitHub as it is.
    */
   broken: string | null;
 }
@@ -153,21 +153,47 @@ export interface PullRef {
   url: string;
 }
 
-/** Why nothing was published. */
+/**
+ * What is known of the pull request when a publish did not end well: there is none, there may be
+ * one, or nothing was tried because another editor is publishing.
+ */
+export type PublishFate = "not-opened" | "unknown" | "busy";
+
+/** Why a publish did not end well. */
 export interface PublishFailure {
   state: "failed";
   step: PublishStep;
   message: string;
+  /** Not opened, when it is left out. */
+  fate?: PublishFate;
+  /** The pull request that the branch has, when one is known. */
+  pull?: PullRef | null;
   missing: { name: string; why: string }[];
   report: PublishReport | null;
   /** The last lines of the check. */
   log: string[];
 }
 
+export interface PublishOpened {
+  state: "opened";
+  pull: PullRef;
+  /** It was there before. */
+  already: boolean;
+  /** What it has, next to what was reviewed. */
+  contents: "reviewed" | "other" | "unknown";
+  /** Why it could not be noted on this computer, and so is not followed. */
+  unnoted?: string | null;
+}
+
 export type PublishState =
   | { state: "working"; step: PublishStep; said: string | null }
   | { state: "confirm"; plan: PublishPlan }
-  | { state: "opened"; pull: PullRef; already: boolean }
+  | PublishOpened
+  /**
+   * What was left is cleared up: its branch is not on GitHub any more, only the damaged record is
+   * gone, or it was done before.
+   */
+  | { state: "settled"; how: "taken-back" | "forgotten" | "already" }
   | PublishFailure
   | { state: "cancelled" };
 
@@ -229,8 +255,10 @@ export interface DeployAnswer {
   report: string | null;
 }
 
-/** `close`: a record that cannot be read; its pull request is closed, and it is forgotten. */
-export type MergeOrder = "stop" | "resume" | "forget" | "close";
+export type MergeOrder = "stop" | "resume" | "forget";
+
+/** A page of the flows repository on GitHub. */
+export type PublishPage = "pull" | "run" | "branches";
 
 export interface PublishHost {
   /** How long to wait between two readings, when that is not the usual time. */
@@ -252,21 +280,22 @@ export interface PublishHost {
   merges(): Promise<PublishMerge[]>;
   /**
    * Watches a pull request no more, goes on with one that was stopped, or forgets one that is
-   * merged or stopped. A record that cannot be read is forgotten with its pull request closed, when
-   * that is still open; of one that was merged, what became of it is said instead, and the record
-   * stays.
+   * merged or stopped, or whose record is damaged. GitHub is not told.
    */
-  tellMerge(pull: number, how: MergeOrder): Promise<string | null>;
+  tellMerge(pull: number, how: MergeOrder): Promise<void>;
   /** Stops it and removes what it made; refused once the branch is being sent. */
   cancel(job: number): Promise<void>;
   /** What earlier publishes left in the repository: a branch without a pull request. */
   unfinished(): Promise<PublishPlan[]>;
-  /** Opens the pull request of what was left, after another yes, or removes its branch. */
-  finish(commit: string, how: "open" | "remove"): Promise<number>;
+  /**
+   * Clears up what was left, by what GitHub has: its pull request is followed when there is one,
+   * and else its branch is taken back. Nothing is opened.
+   */
+  finish(commit: string): Promise<number>;
   /** The pull requests the version may be in and the latest deploys, as GitHub answers. */
   progress(folder: string, id: string, version: string, file: string): Promise<unknown>;
   /** The latest deploy run of a commit of `main`. The page has the report of `have`, `id/attempt`. */
   deploy(commit: string, have: string | null): Promise<DeployAnswer>;
-  /** Shows a pull request, a deploy run, or the open pull requests, in the browser. */
-  open(what: "pull" | "run" | "pulls", number: number): Promise<void>;
+  /** Shows a page in the browser. The number is that of the pull request or the run. */
+  open(what: PublishPage, number: number): Promise<void>;
 }

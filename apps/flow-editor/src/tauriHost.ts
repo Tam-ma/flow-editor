@@ -32,6 +32,7 @@ import {
   type PublishHost,
   type PublishInfo,
   type PublishMerge,
+  type PublishPage,
   type PublishPlan,
   type PublishRequest,
   type PublishState,
@@ -114,18 +115,15 @@ const publisher: PublishHost = {
   review: (job: number, ask: number, agent: string) =>
     call<void>("publish_review", { job, ask, agent }),
   merges: () => call<PublishMerge[]>("publish_merges"),
-  tellMerge: (pull: number, how: MergeOrder) =>
-    call<string | null>("publish_tell_merge", { pull, how }),
+  tellMerge: (pull: number, how: MergeOrder) => call<void>("publish_tell_merge", { pull, how }),
   cancel: (job: number) => call<void>("publish_cancel", { job }),
   unfinished: () => call<PublishPlan[]>("publish_unfinished"),
-  finish: (commit: string, how: "open" | "remove") =>
-    call<number>("publish_finish", { commit, how }),
+  finish: (commit: string) => call<number>("publish_finish", { commit }),
   progress: (folder: string, id: string, version: string, file: string) =>
     call<unknown>("publish_progress", { folder, id, version, file }),
   deploy: (commit: string, have: string | null) =>
     call<DeployAnswer>("publish_deploy", { commit, have }),
-  open: (what: "pull" | "run" | "pulls", number: number) =>
-    call<void>("publish_open", { what, number }),
+  open: (what: PublishPage, number: number) => call<void>("publish_open", { what, number }),
 };
 
 /** Raw status returned by Rust `github_status` (never includes tokens). */

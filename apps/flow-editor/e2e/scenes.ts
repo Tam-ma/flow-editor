@@ -237,7 +237,8 @@ async function atStep(page: Page, step: string, said: string) {
   await expect(page.getByTestId("working")).toBeVisible();
 }
 
-const WAITING = { stage: "waiting", why: null, blocked: false, checks: [] };
+const UNSEEN = { stage: "waiting", why: null, blocked: false, checks: [] };
+const WAITING = { ...UNSEEN, why: "GitHub names no checks for it yet" };
 const MERGED = { stage: "merged", merged: "c".repeat(40) };
 
 /** What becomes of a version once it is published: in use, or not read by its product yet. */
@@ -1251,28 +1252,11 @@ export const SCENES: Scene[] = [
   },
   {
     name: "publish-unfinished",
-    says: "Publish: sent to GitHub and left without a pull request, in one sentence; finish publishing, or take it back.",
+    says: "Publish: sent to GitHub and not known whether its pull request was opened; the one button asks GitHub, and follows it or takes the branch back.",
     go: async (page) => {
       await asked(page, { leaves: true });
       await page.getByTestId("publish-yes").click();
       await expect(page.getByTestId("unfinished")).toBeVisible();
-    },
-  },
-  {
-    name: "publish-finish-stale",
-    says: "Publish: left without a pull request, and something was found in it after it was approved; take it back and publish it again with a new review.",
-    go: async (page) => {
-      await asked(page, { leaves: true });
-      await page.getByTestId("publish-yes").click();
-      await expect(page.getByTestId("unfinished")).toBeVisible();
-      await act(page, { stale: true });
-      await page
-        .getByTestId("unfinished")
-        .getByRole("button", { name: "Finish publishing" })
-        .click();
-      await publishState(page, "confirm");
-      await page.getByTestId("publish-yes").click();
-      await expect(page.getByTestId("unfinished-stale")).toBeVisible();
     },
   },
   {
@@ -1291,7 +1275,7 @@ export const SCENES: Scene[] = [
   },
   {
     name: "publish-merge-damaged",
-    says: "Publish: the record of a publish on this computer is damaged; forgetting it closes its pull request, which it links to.",
+    says: "Publish: the record of a publish on this computer is damaged; it can only be forgotten here, next to a link to its pull request.",
     go: async (page) => {
       await sent(page, [WAITING]);
       // The record is found damaged: all it still says is its pull request.
@@ -1304,9 +1288,7 @@ export const SCENES: Scene[] = [
         },
         stages: [{ stage: "stopped", why, again: false }],
       });
-      await expect(
-        page.getByRole("button", { name: "Forget and close the pull request" }),
-      ).toBeVisible();
+      await expect(page.getByRole("button", { name: "Forget this record" })).toBeVisible();
     },
   },
   {
@@ -1376,6 +1358,47 @@ export const SCENES: Scene[] = [
     },
   },
   {
+    name: "publish-unseen",
+    says: "Publish: its pull request was opened, and how it stands was not looked at yet.",
+    go: async (page) => {
+      await sent(page, [UNSEEN]);
+      await expect(page.getByTestId("merge-unseen")).toBeVisible();
+    },
+  },
+  {
+    name: "publish-other-contents",
+    says: "Publish: its pull request was opened with other contents than were reviewed.",
+    go: async (page) => {
+      const pull = { number: 7, url: "https://example.invalid/pull/7" };
+      const why =
+        "its branch on GitHub was changed since it was reviewed, so the review does not cover what it has now";
+      await asked(page, {
+        after: [{ state: "opened", pull, already: false, contents: "other" }],
+        stages: [{ ...WAITING, blocked: true, why }],
+      });
+      await page.getByTestId("publish-yes").click();
+      await expect(page.getByTestId("opened")).toHaveAttribute("data-contents", "other");
+      await expect(page.getByTestId("merge-held")).toBeVisible();
+    },
+  },
+  {
+    name: "publish-busy",
+    says: "Publish: another editor window is publishing, so nothing was sent.",
+    go: async (page) => {
+      const message = "another editor window is publishing now: nothing was sent from here";
+      await asked(page, {
+        after: [{ state: "failed", step: "push", message, fate: "busy" }].map((f) => ({
+          ...f,
+          missing: [],
+          report: null,
+          log: [],
+        })),
+      });
+      await page.getByTestId("publish-yes").click();
+      await expect(page.getByTestId("publish-failed")).toContainText("Another editor window");
+    },
+  },
+  {
     name: "publish-held",
     says: "Publish: open on GitHub, and waiting for people there; the one button opens it.",
     go: async (page) => {
@@ -1394,7 +1417,7 @@ export const SCENES: Scene[] = [
   },
   {
     name: "publish-stopped",
-    says: "Publish: not watched any more, with why, and the one button that watches it again.",
+    says: "Publish: not watched now, with why, and the one button that watches it again.",
     go: async (page) => {
       await sent(page, [{ stage: "stopped", why: "you stopped watching it", again: true }]);
       await expect(page.getByTestId("stopped")).toBeVisible();
