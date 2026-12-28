@@ -187,10 +187,10 @@ fn a_version_with_a_note_is_not_published_again_before_it_is_forgotten() {
     let start = |w: &World| w.publisher.start(w.setup(), w.request());
     let calls = w.calls();
     let e = start(&w).unwrap_err();
-    assert_eq!(e.kind, ErrorKind::Exists);
-    assert!(e.message.contains("forget its note"), "{e}");
+    assert_eq!(e.kind, ErrorKind::Held);
+    assert!(e.message.contains("was started before"), "{e}");
     let w = w.restarted();
-    assert_eq!(start(&w).unwrap_err().kind, ErrorKind::Exists);
+    assert_eq!(start(&w).unwrap_err().kind, ErrorKind::Held);
     assert_eq!(w.calls(), calls);
     // Another version is not held by it.
     w.put("checkout", OTHER, &text("other-pack", "1.0.0", "fine"));
@@ -219,8 +219,9 @@ fn a_note_that_came_after_the_question_holds_the_yes() {
     let State::Failed { message, fate, .. } = w.yes(job, &plan) else {
         panic!();
     };
-    assert!(message.contains("forget its note"), "{message}");
-    assert_eq!((fate, &*w.branches()), (Fate::NotOpened, "main"));
+    assert!(message.contains("was started before"), "{message}");
+    // It is told apart from every other end, as the one at the start is.
+    assert_eq!((fate, &*w.branches()), (Fate::Held, "main"));
     assert_eq!(w.publisher.unfinished().len(), 1);
 }
 
@@ -250,7 +251,7 @@ fn a_note_names_every_version_and_holds_each_of_them() {
     let calls = w.calls();
     for files in [&[OTHER][..], &[FILE], &[OTHER, FILE]] {
         let e = publishes(&w, files).unwrap_err();
-        assert_eq!(e.kind, ErrorKind::Exists, "{files:?}");
+        assert_eq!(e.kind, ErrorKind::Held, "{files:?}");
     }
     // They are the same versions when the source's folder is another one.
     let mut layout: Value =
@@ -265,7 +266,7 @@ fn a_note_names_every_version_and_holds_each_of_them() {
         chosen.file = format!("products/{file}");
         w.put("checkout", &chosen.file, &chosen.text);
         let e = w.publisher.start(w.setup(), request).unwrap_err();
-        assert_eq!(e.kind, ErrorKind::Exists, "{file}: {e}");
+        assert_eq!(e.kind, ErrorKind::Held, "{file}: {e}");
     }
     assert_eq!(w.calls(), calls);
 }
@@ -276,8 +277,8 @@ fn a_version_with_a_note_does_not_go_along_with_another() {
     w.hub(&["branch", "-D", BRANCH]);
     w.put("checkout", OTHER, &text("other-pack", "1.0.0", "fine"));
     let e = publishes(&w, &[OTHER, FILE]).unwrap_err();
-    assert_eq!(e.kind, ErrorKind::Exists);
-    assert!(e.message.contains("forget its note"), "{e}");
+    assert_eq!(e.kind, ErrorKind::Held);
+    assert!(e.message.contains("was started before"), "{e}");
 }
 
 const UNREAD: &str = "A note can't be read right now. Try again.";
@@ -587,6 +588,66 @@ fn what_an_earlier_version_left_is_only_listed() {
     assert!(w.publisher.unfinished().is_empty());
     assert!(files.iter().all(|(file, _)| !file.exists()));
     assert_eq!(w.calls(), calls);
+}
+
+#[test]
+fn a_note_says_while_another_editor_may_be_at_it() {
+    let w = World::new("at-it");
+    fs::write(w.gh("refuses"), "connection reset").unwrap();
+    let job = w.start_with(w.watched());
+    let plan = w.plan(job);
+    fs::write(w.gh("pause"), "push").unwrap();
+    // Somebody only reads the notes at the very moment of the yes: that holds up nothing for good.
+    let dir = w.dir.join("data/unfinished");
+    let lock = || {
+        let mut how = fs::File::options();
+        let file = how.create(true).truncate(false).read(true).write(true);
+        file.open(dir.join("sending.lock")).unwrap()
+    };
+    let reads = lock();
+    reads.lock_shared().unwrap();
+    w.publisher
+        .confirm(job, plan.ask, Answers::default())
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    reads.unlock().unwrap();
+    w.paused();
+    // An earlier one, of which it is known how it ended, is not what goes on now.
+    let known = "d".repeat(40);
+    let note = json!({ "format": 1, "kept": { "branch": "flow/lite-other-pack-1.0.0",
+        "versions": [lite("other-pack", "1.0.0")], "commit": known, "never": "refused",
+        "opened": null } });
+    fs::write(w.left(&known), note.to_string()).unwrap();
+    let other = w.beside();
+    let busy = || {
+        let all = other.publisher.unfinished();
+        let of = |name: &str| all.iter().find(|l| l.name == name).unwrap().busy;
+        (of(&plan.commit), of(&known))
+    };
+    // Looking does not let the publish go wrong, however often.
+    for _ in 0..20 {
+        assert_eq!(busy(), (true, false));
+    }
+    fs::remove_file(w.gh("pause")).unwrap();
+    let state = w.rest(job);
+    assert!(
+        matches!(&state, State::Failed { fate, .. } if *fate == Fate::Unknown),
+        "{state:?}"
+    );
+    // Waited for: a process another test starts meanwhile may hold the lock for a moment.
+    let over = || {
+        (0..200).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            busy() == (false, false)
+        })
+    };
+    assert!(over());
+    // Another one that only looks at the same time is not taken for a publish.
+    reads.lock_shared().unwrap();
+    assert!(over());
+    reads.unlock().unwrap();
+    other.publisher.stop(std::time::Duration::from_secs(10));
+    w.publisher.stop(std::time::Duration::from_secs(10));
 }
 
 #[test]

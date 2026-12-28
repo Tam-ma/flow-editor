@@ -2,8 +2,8 @@
 //! cancelled.
 
 use super::tools::{Finder, Need, Tool, Tools, ENVIRONMENT};
-use super::{Failure, PublishAuth};
-use crate::flows::HostError;
+use super::{Failure, Fate, PublishAuth};
+use crate::flows::{ErrorKind, HostError};
 use crate::runner::process::{Limits, Output, Process, Spec, LIMITS};
 use crate::runner::Files;
 use std::ffi::{OsStr, OsString};
@@ -31,7 +31,17 @@ impl<S: Into<String>> From<S> for End {
 
 impl From<HostError> for End {
     fn from(e: HostError) -> Self {
-        e.message.into()
+        let fate = match e.kind {
+            ErrorKind::Held => Fate::Held,
+            _ => Fate::default(),
+        };
+        let message = e.message;
+        Failure {
+            message,
+            fate,
+            ..Failure::default()
+        }
+        .into()
     }
 }
 

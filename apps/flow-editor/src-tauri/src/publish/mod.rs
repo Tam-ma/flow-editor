@@ -299,6 +299,8 @@ pub enum Fate {
     Unknown,
     /// Nothing was tried: another editor is publishing.
     Busy,
+    /// Nothing was sent: a note of another publish has one of the versions.
+    Held,
 }
 
 /// What a pull request was opened with, by what GitHub answered to that.
@@ -464,8 +466,8 @@ impl Flow {
 }
 
 /// Why a version is not published again while there is a note of it.
-const STARTED: &str = "a publish with this version was started here before. Look on GitHub first, \
-                       and forget its note to publish it again";
+const STARTED: &str = "a publish with this version was started before, and its note is still on \
+                       this computer";
 
 /// The branch of a version's pull request, as the flows repository names them.
 fn branch_of(folder: &str, id: &str, version: &str) -> String {

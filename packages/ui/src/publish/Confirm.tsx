@@ -60,11 +60,7 @@ function Finding(props: {
       </div>
       <p>{f.message}</p>
       {f.change ? <p className="muted">{f.change}</p> : null}
-      {f.earlier ? (
-        <p className="muted small">
-          An earlier review found this, and the flow has not changed since.
-        </p>
-      ) : null}
+      {f.earlier ? <p className="muted small">An earlier review found this.</p> : null}
       {must && props.reason !== null ? (
         <label htmlFor={id}>
           Why it goes out as it is
@@ -113,7 +109,10 @@ export function Confirm(props: {
   const [must] = musts;
   const holds = lost || unreviewed || musts.length > 0;
   const answers = answersOf(review, reasons);
-  const ready = agents?.find((a) => a.why === null && a.chosen) ?? agents?.find((a) => !a.why);
+  /** The agent that made this review, or was to make it; another one only when it is not ready. */
+  const same = agents?.find((a) => a.id === review.agent);
+  const ready = same?.why === null ? same : agents?.find((a) => a.why === null);
+  const next = ready?.id ?? review.agent ?? agents?.[0]?.id ?? "claude";
   const several = versions.length > 1;
   const finding = (f: ReviewFinding) => {
     const i = review.findings.indexOf(f);
@@ -164,7 +163,7 @@ export function Confirm(props: {
       <section className="publish-review" data-testid="review" aria-label="The review">
         {lost ? (
           <div className="banner-note warn" data-testid="review-lost">
-            <strong>What earlier reviews found could not be read on this computer,</strong> so it
+            <strong>What reviews found could not be read or noted on this computer,</strong> so it
             cannot be published until it is reviewed again.
             <Details>{sentence(review.history ?? "")}</Details>
           </div>
@@ -200,10 +199,11 @@ export function Confirm(props: {
         ) : null}
       </section>
       <p data-testid="sends">
-        {holds && !anyway ? "Nothing has been sent yet. This" : "This"} opens a pull request on
-        GitHub as {plan.account ? <strong>{plan.account}</strong> : "your GitHub account"}. The app
-        doesn't merge it, because one review here is not enough: people merge it once its three
-        reviews and its checks have passed.
+        {holds && !anyway ? "Nothing has been sent yet. Publishing it" : "This"} opens a pull
+        request on GitHub as{" "}
+        {plan.account ? <strong>{plan.account}</strong> : "your GitHub account"}. The app doesn't
+        merge it, because one review here is not enough: people merge it once its three reviews and
+        its checks have passed.
       </p>
       <Details>
         <Plan
@@ -232,11 +232,11 @@ export function Confirm(props: {
           <button
             type="button"
             className="primary"
-            onClick={() => props.onReview(ready?.id ?? agents?.[0]?.id ?? "claude")}
+            onClick={() => props.onReview(next)}
             disabled={telling}
             data-testid="publish-review"
           >
-            Review it again
+            {ready && ready !== same ? `Review it again with ${ready.name}` : "Review it again"}
           </button>
         ) : must && !unreviewed ? (
           <button
@@ -252,7 +252,7 @@ export function Confirm(props: {
           <button
             type="button"
             className="primary"
-            onClick={() => props.onReview(ready?.id ?? agents?.[0]?.id ?? "claude")}
+            onClick={() => props.onReview(next)}
             disabled={telling}
             data-testid="publish-review"
           >

@@ -118,9 +118,10 @@ Every screen, dialog and state at 1440×900, with made-up flows. Runs are simula
 - [publish-draft.png](publish-draft.png): Publish: what changed in plain words, and the coding agent that reviews it.
 - [publish-on-hold.png](publish-on-hold.png): Publish: the folder is on hold, and why.
 - [publish-callers.png](publish-callers.png): Publish: the callers a new major version leaves behind, and a new version of one made to go along.
-- [publish-unfinished.png](publish-unfinished.png): Publish: started, and not known whether its pull request was opened: a link to GitHub, and the way to forget its note here.
-- [publish-earlier-version.png](publish-earlier-version.png): Publish: what an earlier version of the app published, a line for each, above a draft that can be published.
-- [publish-review-again.png](publish-review-again.png): Publish: what earlier reviews found could not be read on this computer; the one button reviews it again.
+- [publish-unfinished.png](publish-unfinished.png): Publish: started and not finished: a link to GitHub, and the way to forget its note here.
+- [publish-elsewhere.png](publish-elsewhere.png): Publish: another window may be publishing this right now: a link to GitHub, and nothing to forget.
+- [publish-earlier-version.png](publish-earlier-version.png): Publish: what an earlier version of the app noted, a line for each, above a draft that can be published.
+- [publish-review-again.png](publish-review-again.png): Publish: what reviews found could not be read or noted on this computer; the one button reviews it again.
 - [publish-no-agent.png](publish-no-agent.png): Publish: no coding agent is ready to review, and why each one is not.
 - [publish-checking.png](publish-checking.png): Publish: the flows repository's checks at work.
 - [publish-reviewing.png](publish-reviewing.png): Publish: the coding agent reads what changed.

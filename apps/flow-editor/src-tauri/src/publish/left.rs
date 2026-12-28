@@ -8,7 +8,7 @@ use super::agent::is_known;
 use super::check::sha256;
 use super::shell::{End, SHORT};
 use super::{branch_of, invalid, strict, Contents, Failure, Fate, HOLDS, STARTED};
-use crate::flows::{self, semver, ErrorKind, HostError};
+use crate::flows::{self, semver, ErrorKind, HostError, LIMIT};
 use crate::layout::{is_flow_id, is_id_in};
 use crate::published::is_revision;
 use serde::de::DeserializeOwned;
@@ -272,6 +272,8 @@ pub struct Left {
     /// GitHub named another account than the one that was said yes to.
     pub stranger: bool,
     pub broken: Option<Broken>,
+    /// Another editor is publishing now, and nothing is known of how this one ended: it may be it.
+    pub busy: bool,
     /// The note as it was read, by its hash: only that one is forgotten.
     pub mark: Option<String>,
 }
@@ -289,10 +291,14 @@ impl Left {
             contents: None,
             stranger: false,
             broken: Some(Broken::Unread),
+            busy: false,
             mark: None,
         }
     }
 }
+
+/// Held by the one publish that writes to GitHub.
+const SENDING: &str = "sending.lock";
 
 /// Why nothing is published when nobody can say what is noted.
 const UNREAD: &str = "A note can't be read right now. Try again.";
@@ -303,7 +309,16 @@ const NO_FOLDER: &str = "the app's folder on this computer can't be found or mad
 /// A note as it is, letter by letter; none when there is none. What is no file, or too large for a
 /// note, cannot be read.
 pub fn text(file: &Path) -> io::Result<Option<Vec<u8>>> {
-    match flows::read_bytes(file, file) {
+    found(flows::read_bytes(file, file, LIMIT))
+}
+
+/// The same of a file that grows with what is found: it may be as large as it is.
+pub fn text_of_any_size(file: &Path) -> io::Result<Option<Vec<u8>>> {
+    found(flows::read_bytes(file, file, None))
+}
+
+fn found(text: Result<Vec<u8>, HostError>) -> io::Result<Option<Vec<u8>>> {
+    match text {
         Ok(text) => Ok(Some(text)),
         Err(e) if e.kind == ErrorKind::Missing => Ok(None),
         Err(e) => Err(io::Error::other(e.message)),
@@ -383,7 +398,7 @@ impl Notes {
         }
         let mut noted = all.iter().flat_map(|l| &l.versions);
         if noted.any(|v| versions.contains(v)) {
-            return Err(HostError::new(ErrorKind::Exists, STARTED));
+            return Err(HostError::new(ErrorKind::Held, STARTED));
         }
         Ok(())
     }
@@ -440,8 +455,28 @@ impl Notes {
 
     /// Every note there is, those of earlier versions last.
     pub fn all(&self) -> Vec<Left> {
-        let places = [Place::Unfinished, Place::Publishes, Place::Merges];
-        places.into_iter().flat_map(|p| self.of(p)).collect()
+        let (busy, _none) = self.busy();
+        let mut all = self.of(Place::Unfinished);
+        for left in &mut all {
+            let open = left.pull.is_none() && left.never.is_none() && left.broken.is_none();
+            left.busy = busy && open;
+        }
+        let before = [Place::Publishes, Place::Merges];
+        all.extend(before.into_iter().flat_map(|p| self.of(p)));
+        all
+    }
+
+    /// Whether another editor is publishing. When none is, none starts to while the lock is held
+    /// that comes with it, which others who only look may have too.
+    fn busy(&self) -> (bool, Option<Lock>) {
+        let file = self.dir(Place::Unfinished).map(|d| d.join(SENDING));
+        let Some(file) = file.and_then(|f| fs::File::open(f).ok()) else {
+            return (false, None);
+        };
+        match file.try_lock_shared() {
+            Ok(()) => (false, Some(Lock(file))),
+            Err(e) => (matches!(e, fs::TryLockError::WouldBlock), None),
+        }
     }
 
     /// Removes a note from this computer, when it still is the one that was shown. One that is gone
@@ -517,7 +552,14 @@ impl Notes {
     /// Held by the one publish that writes to GitHub, in all editors, until that has ended.
     pub fn sending(&self) -> Result<Lock, End> {
         let dir = self.dir(Place::Unfinished).ok_or(NO_FOLDER)?;
-        match try_lock(&dir, "sending.lock") {
+        // One that only reads the notes lets go of it in a moment.
+        let until = Instant::now() + Duration::from_secs(1);
+        let mut one = try_lock(&dir, SENDING);
+        while matches!(one, Ok(None)) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+            one = try_lock(&dir, SENDING);
+        }
+        match one {
             Ok(Some(lock)) => Ok(lock),
             Ok(None) => Err(Failure {
                 message: "another editor window is publishing now: try again when it is done"

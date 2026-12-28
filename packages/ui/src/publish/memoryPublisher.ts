@@ -52,6 +52,7 @@ export const noteOf = ({
   contents: null,
   stranger: false,
   broken: null,
+  busy: false,
   mark: "a-made-up-mark",
 });
 
@@ -177,11 +178,12 @@ export class MemoryPublisher implements PublishHost {
   async start(_checkout: string, request: PublishRequest): Promise<number> {
     this.calls.push("start");
     this.request = request;
-    if (this.left.some((n) => n.place === "unfinished" && n.broken === "unread")) {
+    const notes = this.left.filter((n) => n.place === "unfinished");
+    if (notes.some((n) => n.broken === "unread")) {
       throw new HostError("io", "A note can't be read right now. Try again.");
     }
-    if (request.flows.some((f) => this.left.some((n) => isIn(n, versionOf(f.file))))) {
-      throw new HostError("exists", "a publish with this version was started here before");
+    if (request.flows.some((f) => notes.some((n) => isIn(n, versionOf(f.file))))) {
+      throw new HostError("held", "a publish with this version was started before");
     }
     if (request.agent) this.choose(request.agent);
     const ends = this.before.some((s) => s.state !== "working");
@@ -236,8 +238,9 @@ export class MemoryPublisher implements PublishHost {
       return;
     }
     const note = noteOf(this.shown);
+    const others = this.left.filter((n) => n.name !== note.name);
     if (this.leaves) {
-      this.left = [note];
+      this.left = [...others, note];
       const message = "GitHub did not open the pull request, or did not say so";
       this.next = [{ ...FAILED, step: "open", message, fate: "unknown" }];
       return;
@@ -249,7 +252,7 @@ export class MemoryPublisher implements PublishHost {
     const end = this.next.at(-1);
     if (end?.state === "opened" && (end.contents !== "reviewed" || end.stranger)) {
       const { pull, contents, stranger = false } = end;
-      this.left = [{ ...note, pull: pull.number, contents, stranger }];
+      this.left = [...others, { ...note, pull: pull.number, contents, stranger }];
     }
     if (!this.after) {
       this.answer = {

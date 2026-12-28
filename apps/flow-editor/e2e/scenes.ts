@@ -1257,6 +1257,27 @@ export const SCENES: Scene[] = [
     },
   },
   {
+    name: "publish-elsewhere",
+    says: "Publish: another window may be publishing this right now: a link to GitHub, and nothing to forget.",
+    go: async (page) => {
+      const note = {
+        place: "unfinished" as const,
+        name: "a".repeat(40),
+        branch: "flow/lite-sample-pack-1.1.1",
+        versions: [{ folder: "lite", id: "sample-pack", version: "1.1.1" }],
+        never: null,
+        pull: null,
+        contents: null,
+        stranger: false,
+        broken: null,
+        busy: true,
+        mark: "a-made-up-mark",
+      };
+      await publishing(page, { left: [note] });
+      await expect(page.getByRole("button", { name: "Look again" })).toBeVisible();
+    },
+  },
+  {
     name: "publish-earlier-version",
     says: "Publish: what an earlier version of the app noted, a line for each, above a draft that can be published.",
     go: async (page) => {
@@ -1266,6 +1287,7 @@ export const SCENES: Scene[] = [
         contents: null,
         stranger: false,
         broken: null,
+        busy: false,
         mark: "a-made-up-mark",
       };
       const [one, two] = ["flow/lite-sample-pack-1.1.0", "flow/local-sample.one-1.0.0"];
@@ -1281,7 +1303,7 @@ export const SCENES: Scene[] = [
   },
   {
     name: "publish-review-again",
-    says: "Publish: what earlier reviews found could not be read on this computer; the one button reviews it again.",
+    says: "Publish: what reviews found could not be read or noted on this computer; the one button reviews it again.",
     go: async (page) => {
       await asked(page, {
         found: {

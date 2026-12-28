@@ -158,10 +158,12 @@ See [docs/DESIGN.md](docs/DESIGN.md#versions).
 
 **Publish** opens a pull request in the flows repository with the open version. It runs that
 repository's checks first, then shows all that it would send and asks. For a version that is
-published already it shows where that is in use. It needs git, a sign-in to GitHub (the app's own,
-or that of the GitHub CLI, `gh`), Python 3.10 or newer and Node; also Rust for Lite and the .NET SDK
-for Brain. It asks GitHub for the products itself, so it needs no checkout of them. Brain flows are
-on hold for now. See [docs/DESIGN.md](docs/DESIGN.md#publish).
+published already it shows where that is in use. It needs git, Python 3.10 or newer and Node; also
+Rust for Lite and the .NET SDK for Brain. From the app's own copy of the flows it signs in to GitHub
+as the app does: with the app's own sign-in it needs no `gh` (the GitHub CLI), with that of `gh` it
+does. From a developer checkout it always needs `gh`, signed in. So does looking where a published
+version is in use. It asks GitHub for the products itself, so it needs no checkout of them. Brain
+flows are on hold for now. See [docs/DESIGN.md](docs/DESIGN.md#publish).
 
 **Publish** asks one model for a review, and sends nothing without one. It opens the pull request
 and does not merge it: people do that, once all three reviews and the checks have passed. The review

@@ -64,14 +64,15 @@ pub struct Found {
 /// How the review of a publish stands.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Review {
-    /// The agent that made it, its name with its version, and its model.
+    /// The agent that made it, or was to make it; its name with its version, and its model, when it
+    /// did.
     pub agent: Option<String>,
     pub name: Option<String>,
     pub model: Option<String>,
     /// The agent has personal instructions of the person's, which no option of it leaves out. That
     /// there are some is all that is known of them here.
     pub personal: bool,
-    /// Why there is no review that counts. The others are empty then.
+    /// Why there is no review that counts. There are no findings then.
     pub why: Option<String>,
     /// What the agent itself said when it failed, as it is: only for this window.
     pub details: Vec<String>,
@@ -573,7 +574,7 @@ impl Past {
         let file = dir.join(NOTE);
         self.damages = damages(&dir).map_err(failed)?;
         let mut damaged = false;
-        self.kept = match left::text(&file).map_err(failed)? {
+        self.kept = match left::text_of_any_size(&file).map_err(failed)? {
             Some(text) => {
                 let kept = left::read::<Vec<Old>>(&text);
                 match kept.filter(|k| k.iter().all(Old::fits)) {
@@ -824,6 +825,8 @@ pub(super) fn review(
         Err(End::Cancelled) => Err(End::Cancelled),
         Err(End::Failed(f)) => Ok((
             Review {
+                // The next one is asked of the same, unless the person takes another.
+                agent: now.map(|asked| asked.agent).or(wanted).map(Into::into),
                 details: f.log,
                 ..Review::none(plain(&f.message), flows)
             },

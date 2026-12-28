@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { HostError } from "../src/host.ts";
 import type { MemoryHost } from "../src/memoryHost.ts";
 import { type PublishSource, requestOf, useChoices } from "../src/publish/candidates.ts";
-import type { PublishRequest, ReviewFinding } from "../src/publish/host.ts";
+import type { PublishNote, PublishRequest, ReviewFinding } from "../src/publish/host.ts";
 import { cleanReview, MemoryPublisher, noteOf } from "../src/publish/memoryPublisher.ts";
 import { answersOf, withReasons } from "../src/publish/review.ts";
 import { EVERY_MS, PublishSession, useProgress } from "../src/publish/session.ts";
@@ -142,7 +142,7 @@ describe("a publish", () => {
     await next.refresh();
     expect(next.getLeft()).toMatchObject([{ branch: "flow/local-sample.one-1.0.1", pull: null }]);
     await start();
-    expect(state()).toMatchObject({ state: "failed", fate: "not-opened" });
+    expect(state()).toMatchObject({ state: "failed", fate: "held" });
     const [note] = next.getLeft();
     host.keeps = "the folder is read-only";
     const done = vi.fn();
@@ -253,6 +253,43 @@ describe("a publish", () => {
     other.host.left = [NOTE];
     await other.start();
     expect(other.s.getLeft()).toEqual([NOTE]);
+  });
+
+  it("counts only the answer to the last look at the notes", async () => {
+    const { host, s, until, start } = session();
+    const other = { ...NOTE, name: "b", versions: [] };
+    const late: ((left: PublishNote[]) => void)[] = [];
+    const really = host.unfinished.bind(host);
+    const slow = () => {
+      host.unfinished = () => new Promise((f) => late.push(f));
+      const looked = s.refresh();
+      host.unfinished = really;
+      return looked;
+    };
+    // Two looks, answered the other way round.
+    const [first, second] = [slow(), slow()];
+    late[1]?.([other]);
+    await second;
+    late[0]?.([NOTE]);
+    await first;
+    expect(s.getLeft()).toEqual([other]);
+    // Across a note that is forgotten meanwhile.
+    host.left = [NOTE];
+    const before = slow();
+    expect(await s.forget(NOTE, () => {})).toBe(null);
+    late[2]?.([NOTE]);
+    await before;
+    expect(s.getLeft()).toEqual([]);
+    // Across a publish that ends meanwhile, with a note.
+    host.leaves = true;
+    await start();
+    await until("confirm");
+    const during = slow();
+    await s.confirm(YES);
+    await until("failed");
+    late[3]?.([]);
+    await during;
+    expect(s.getLeft()).toHaveLength(1);
   });
 
   it("that the host does not take says why", async () => {

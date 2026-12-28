@@ -1619,6 +1619,13 @@
     "picked under the pointer": 3,
     "focus": 3
   },
+  "publish-elsewhere": {
+    "text": 6,
+    "edge of a control": 2,
+    "pointer": 80,
+    "picked under the pointer": 3,
+    "focus": 3
+  },
   "publish-earlier-version": {
     "text": 12,
     "edge of a control": 5,

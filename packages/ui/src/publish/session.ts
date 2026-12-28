@@ -97,6 +97,8 @@ export class PublishSession {
   private job: (PublishJob & { id: number | null }) | null = null;
   /** The notes of earlier publishes. */
   private left: PublishNote[] = [];
+  /** How many times they were asked for: only the answer to the last one counts. */
+  private looks = 0;
   /** What is still to be fixed, or to be known, by file. */
   private found: ReadonlyMap<string, FoundIn> = new Map();
   private readonly listeners = new Set<() => void>();
@@ -145,8 +147,11 @@ export class PublishSession {
 
   /** Reads the notes again: another editor may have changed them. */
   async refresh() {
+    const my = ++this.looks;
     try {
-      this.left = await this.host.unfinished();
+      const left = await this.host.unfinished();
+      if (my !== this.looks) return;
+      this.left = left;
     } catch {
       // The next look may tell.
       return;
@@ -202,7 +207,8 @@ export class PublishSession {
       if (this.stopping) await this.cancel();
       else await this.follow(id);
     } catch (e) {
-      const state = { ...failed(failure(e), "not-opened"), refused: true };
+      const held = e instanceof HostError && e.kind === "held";
+      const state = { ...failed(failure(e), held ? "held" : "not-opened"), refused: true };
       this.set({ state, telling: false });
       await this.refresh();
     }

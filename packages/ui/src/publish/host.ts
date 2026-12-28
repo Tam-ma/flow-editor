@@ -74,7 +74,7 @@ export interface ReviewFinding {
 }
 
 export interface PublishReview {
-  /** The agent that made it, its name with its version, and its model. */
+  /** The agent that made it, or was to make it; its name with its version, and its model. */
   agent: string | null;
   name: string | null;
   model: string | null;
@@ -149,7 +149,7 @@ export interface PullRef {
  * and its branch may be on GitHub; there may be one, since GitHub was asked and its answer is
  * missing; or nothing was tried because another editor is publishing.
  */
-export type PublishFate = "not-opened" | "no-pull" | "unknown" | "busy";
+export type PublishFate = "not-opened" | "no-pull" | "unknown" | "busy" | "held";
 
 /** Why a publish did not end well. */
 export interface PublishFailure {
@@ -211,6 +211,8 @@ export interface PublishNote {
   /** GitHub named another account than the one that was said yes to. */
   stranger: boolean;
   broken: "damaged" | "unread" | null;
+  /** Another editor is publishing now, and nothing is known of how this one ended: it may be it. */
+  busy: boolean;
   /** Which text this was read from, to forget that one only; none when it cannot be read now. */
   mark: string | null;
 }

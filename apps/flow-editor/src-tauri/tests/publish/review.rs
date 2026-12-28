@@ -223,6 +223,7 @@ fn an_answer_that_is_not_as_asked_is_no_review() {
             let job = w.publisher.start(w.setup(), request).unwrap();
             let review = w.plan(job).review;
             assert!(review.why.is_some(), "{agent}: {answer}");
+            assert_eq!(review.agent.as_deref(), Some(agent), "{answer}");
             assert!(
                 review.findings.is_empty() && review.model.is_none(),
                 "{agent}: {answer}"
@@ -319,11 +320,14 @@ fn says_which_agents_are_ready_and_takes_the_one_that_was_chosen() {
     let mut request = w.request();
     request.agent = Some("claude".into());
     let job = w.publisher.start(w.setup(), request).unwrap();
-    let why = w.plan(job).review.why.unwrap();
+    let review = w.plan(job).review;
+    let why = review.why.unwrap();
     assert!(
         why.contains("Claude Code") && why.contains("signed in"),
         "{why}"
     );
+    // The page knows whom it was asked of.
+    assert_eq!(review.agent.as_deref(), Some("claude"));
     w.publisher.cancel(job).unwrap();
     w.until(job, |s| matches!(s, State::Cancelled));
 
@@ -1092,6 +1096,62 @@ fn what_must_be_fixed_is_kept_when_what_was_found_before_cannot_be_read() {
         .confirm(job, plan.ask, kept("It is meant so."))
         .is_ok());
     w.until(job, |s| matches!(s, State::Opened { .. }));
+}
+
+#[test]
+fn what_was_found_may_be_any_size_and_a_pipe_is_not_waited_for() {
+    let w = World::new("long-history");
+    answers(
+        &w,
+        json!([finding(json!("/title"), "must_fix", "It says nothing.")]),
+    );
+    let (job, _) = w.asked();
+    stop(&w, job);
+    let note = w.dir.join("data/merges/findings.json");
+    let read = || -> Value { serde_json::from_slice(&fs::read(&note).unwrap()).unwrap() };
+    // Thousands more, of another flow, as reviews over the years would leave them.
+    let mut all = read();
+    let one = all["kept"][0].clone();
+    let many = 9000;
+    let kept = all["kept"].as_array_mut().unwrap();
+    kept.extend((0..many).map(|i| {
+        let mut more = one.clone();
+        more["finding"]["file"] = json!("lite/other-pack/1.0.0.json");
+        more["finding"]["message"] = json!(format!("{i} {}", "x".repeat(250)));
+        more
+    }));
+    fs::write(&note, all.to_string()).unwrap();
+    assert!(fs::metadata(&note).unwrap().len() > 4 * 1024 * 1024);
+    // One more is found, and the editor starts again.
+    let second = finding(json!("/id"), "must_fix", "It is a poor name.");
+    answers(&w, json!([second]));
+    let (job, plan) = w.asked();
+    assert_eq!(plan.review.history, None);
+    stop(&w, job);
+    assert_eq!(read()["kept"].as_array().unwrap().len(), many + 2);
+    let w = w.restarted();
+    let (job, plan) = w.asked();
+    assert_eq!(plan.review.findings.len(), 2);
+    let reason = |finding| Kept {
+        finding,
+        reason: "It is meant so.".into(),
+    };
+    let kept = vec![reason(0), reason(1)];
+    let state = said_yes(&w, job, &plan, Answers { kept });
+    assert!(matches!(state, State::Opened { .. }), "{state:?}");
+    // Only the two that were answered are done with.
+    assert_eq!(read()["kept"].as_array().unwrap().len(), many);
+
+    #[cfg(unix)]
+    {
+        w.hub(&["branch", "-D", BRANCH]);
+        fs::remove_file(&note).unwrap();
+        let made = std::process::Command::new("mkfifo").arg(&note).status();
+        assert!(made.unwrap().success());
+        let (job, plan) = w.asked();
+        assert!(plan.review.history.is_some());
+        stop(&w, job);
+    }
 }
 
 #[test]

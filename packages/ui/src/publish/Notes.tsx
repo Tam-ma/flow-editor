@@ -58,6 +58,8 @@ function Forget(props: Props & { note: PublishNote; label: string }) {
 const STARTED =
   "This publish was started and didn't finish. Look on GitHub whether its pull request was opened.";
 
+const BUSY = "Another editor window may be publishing this right now.";
+
 /** The same, when it is known that GitHub opened none. */
 const NEVER = {
   refused: "This publish was started, and GitHub refused to open its pull request.",
@@ -67,7 +69,7 @@ const NEVER = {
 /** How a pull request was opened that is to be looked at: with what, and by whom. */
 export function openedAs({ contents, stranger }: Pick<PublishOpened, "contents" | "stranger">) {
   const account = "by another account than the one you said yes to.";
-  if (contents === "reviewed") return `opened, but ${account}`;
+  if (contents === "reviewed") return `opened with what was reviewed, but ${account}`;
   const what =
     contents === "other"
       ? "opened, but not with what was reviewed."
@@ -76,9 +78,10 @@ export function openedAs({ contents, stranger }: Pick<PublishOpened, "contents" 
 }
 
 /** What a note says, as far as it can be read. */
-function saysOf({ broken, never, pull, contents, stranger }: PublishNote): string {
+function saysOf({ busy, broken, never, pull, contents, stranger }: PublishNote): string {
   if (broken === "unread") return "A note can't be read right now. Try again.";
   if (broken) return "The note of a publish is damaged, so nobody can say which one it was.";
+  if (busy) return BUSY;
   if (never) return NEVER[never];
   if (pull === null) return STARTED;
   return `It was ${openedAs({ contents: contents ?? "unknown", stranger })}`;
@@ -107,7 +110,7 @@ export function Note(props: Props & { note: PublishNote; children?: ReactNode })
       <strong>{saysOf(note)}</strong>{" "}
       {note.pull === null ? (
         <>
-          Its branch may still be there, and can be removed on GitHub.{" "}
+          {note.busy ? null : "Its branch may still be there, and can be removed on GitHub. "}
           <SeeBranch branch={note.branch} open={open} />
         </>
       ) : (
@@ -129,12 +132,20 @@ export function Note(props: Props & { note: PublishNote; children?: ReactNode })
       ) : null}
       {props.children}
       {notOpened}
-      {note.mark === null ? (
-        <p>Nothing can be published until it is read.</p>
+      {note.busy ? (
+        <button type="button" onClick={() => void props.session.refresh()}>
+          Look again
+        </button>
       ) : (
-        <p>Forgetting it removes only the note on this computer. GitHub is not changed.</p>
+        <>
+          {note.mark === null ? (
+            <p>Nothing can be published until it is read.</p>
+          ) : (
+            <p>Forgetting it removes only the note on this computer. GitHub is not changed.</p>
+          )}
+          <Forget {...props} label="Forget this note" />
+        </>
       )}
-      <Forget {...props} label="Forget this note" />
     </div>
   );
 }
