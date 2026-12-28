@@ -5,7 +5,8 @@
 One owner-only desktop app, native on macOS and Windows with one installer for each, that edits and
 tests every Tamma flow. It has three sources, and each is a section of the same window. All
 definitions live in one repository, Tam-ma/flows; see [the flows checkout](#the-flows-checkout).
-Schemas, action catalogs and runners come from a checkout of the product:
+Schemas and action catalogs come from a checkout of the product; the runner comes from the same
+checkout, for Lite from a downloaded release:
 
 - **Desktop:** Tamma Desktop's local flows, from `tamma-desktop`.
 - **Lite:** the Lite tier's playbooks, pack JSON, run by the gateway, from `tamma-brain`.
