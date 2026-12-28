@@ -433,6 +433,34 @@ fn finds_the_pull_request_that_is_there_and_never_pushes_over_a_branch() {
     assert!(!w.gh("opened").exists());
 }
 
+/// An answer that ends before the last pull request, or leaves one out, is not taken for all.
+fn no_part_is_taken_for_all(w: &World, job: &str, whole: Value) {
+    w.publisher.cancel(job).unwrap();
+    w.until(job, |s| matches!(s, State::Cancelled));
+    let at = "/data/repository/open";
+    for (part, odd) in [
+        (
+            "pageInfo",
+            json!({ "hasNextPage": true, "endCursor": null }),
+        ),
+        (
+            "pageInfo",
+            json!({ "hasNextPage": true, "endCursor": "same" }),
+        ),
+        ("pageInfo", Value::Null),
+        ("nodes", json!([null])),
+    ] {
+        let mut cut = whole.clone();
+        cut.pointer_mut(at).unwrap()[part] = odd;
+        fs::write(w.gh("graphql"), cut.to_string()).unwrap();
+        let State::Failed { message: said, .. } = w.rest(w.start()) else {
+            panic!("{cut}");
+        };
+        assert!(said.contains("what else is open"), "{said}");
+    }
+    fs::write(w.gh("graphql"), whole.to_string()).unwrap();
+}
+
 #[test]
 fn shows_the_open_pull_requests_with_the_same_files() {
     let w = World::new("others");
@@ -453,6 +481,8 @@ fn shows_the_open_pull_requests_with_the_same_files() {
     let (job, plan) = w.asked();
     let others: Vec<_> = plan.others.iter().map(|o| (o.number, o.sure)).collect();
     assert_eq!(others, [(4, true), (6, false)]);
+    no_part_is_taken_for_all(&w, job, reply);
+    let (job, plan) = w.asked();
     // It is a warning only: on another branch, as when another flow was the first in it, they stop
     // nothing.
     assert!(matches!(w.yes(job, &plan), State::Opened { .. }));
@@ -724,7 +754,7 @@ fn one_editor_at_a_time_writes_to_github() {
     let left = other.publisher.unfinished().remove(0);
     let mark = left.mark.as_deref().unwrap();
     let forget = || other.publisher.forget(left.place, &left.name, mark);
-    assert!(forget().unwrap_err().message.contains("another editor"));
+    assert!(forget().unwrap_err().message.contains("in use right now"));
     // A publish of its own waits for its turn too, before anything is sent or noted.
     let elsewhere = "lite/other-pack/1.0.0.json";
     w.put("checkout", elsewhere, &text("other-pack", "1.0.0", "fine"));

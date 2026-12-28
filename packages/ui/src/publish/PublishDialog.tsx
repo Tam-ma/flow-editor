@@ -49,7 +49,7 @@ const FATE: Record<PublishFate, string> = {
   "not-opened": "No pull request was opened.",
   "no-pull": "No pull request was opened. The branch may be on GitHub.",
   unknown: "It is not known whether its pull request was opened.",
-  busy: "Another editor window is publishing now, so nothing was sent from here.",
+  busy: "The notes on this computer are in use right now, so nothing was sent.",
   held: "This window sent nothing: a publish with this version was started before.",
 };
 
@@ -153,8 +153,14 @@ export function PublishDialog(props: Props) {
   const unfinished = over ? left.filter((n) => n.place === "unfinished") : [];
   /** The note that held it, until the person goes on. */
   const [stopped, setStopped] = useState<PublishNote | null>(null);
-  /** The note with any of these versions; or that very one, when nobody can read any more what it has. */
-  const named = unfinished.find((n) => versions.some((v) => isIn(n, v)));
+  /** The note of this very publish, by what was reviewed. */
+  const mine = unfinished.find((n) => !!job && n.name === job.commit);
+  /**
+   * That; or the one with any of these versions, which holds them; or that very one, when nobody can
+   * read any more what it has. One that was opened is held by none.
+   */
+  const named =
+    mine ?? (opened ? undefined : unfinished.find((n) => versions.some((v) => isIn(n, v))));
   const own =
     named ??
     unfinished.find(
@@ -204,7 +210,11 @@ export function PublishDialog(props: Props) {
     <>
       {forgotten && over && !ended ? <Forgotten note={forgotten} /> : null}
       {own && state !== "opened" ? (
-        <Note {...notes} note={own}>
+        <Note
+          {...notes}
+          note={own}
+          none={own === mine && !!failed && ["no-pull", "not-opened"].includes(fateOf(failed))}
+        >
           {holds && !own.busy && !own.broken ? (
             <p>This version is not published from here again before its note is forgotten.</p>
           ) : null}
@@ -216,7 +226,7 @@ export function PublishDialog(props: Props) {
         </Note>
       ) : null}
       {others.map((note) => (
-        <Note key={note.name} {...notes} note={note} />
+        <Note key={note.id} {...notes} note={note} />
       ))}
       {over ? <Earlier {...notes} notes={left.filter((n) => n.place !== "unfinished")} /> : null}
     </>
@@ -263,6 +273,7 @@ export function PublishDialog(props: Props) {
                 : FATE[fateOf(failed)]}
             </strong>
             {failed.lost ? ` ${LOST}` : null}
+            <Unnoted why={failed.unnoted} />
           </div>
         ) : null}
         {!ended ? null : forgotten?.name === stopped.name && forgotten.place === stopped.place ? (
@@ -312,6 +323,15 @@ export function PublishDialog(props: Props) {
     </div>
   );
 }
+
+/** That the note does not say that no pull request was opened. */
+const Unnoted = ({ why }: { why: string | null | undefined }) =>
+  why ? (
+    <div data-testid="unnoted">
+      That could not be noted on this computer, so later the note will not say it.
+      <Details>{sentence(why)}</Details>
+    </div>
+  ) : null;
 
 /** Its pull request was opened: with what was reviewed, or with a warning. */
 function Opened(props: {
@@ -573,7 +593,7 @@ function Failed(props: {
         {problems
           ? `The checks found ${problems === 1 ? "a problem" : `${problems} problems`}:`
           : fate === "busy"
-            ? "Try it again when that has ended."
+            ? "Try again."
             : fate === "held"
               ? null
               : f.refused
@@ -581,6 +601,7 @@ function Failed(props: {
                 : f.lost
                   ? LOST
                   : FAILED[f.step]}
+        <Unnoted why={f.unnoted} />
       </div>
       {f.missing.length ? (
         <ul data-testid="publish-missing">

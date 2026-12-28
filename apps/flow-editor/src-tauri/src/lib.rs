@@ -947,7 +947,7 @@ mod ipc_tests {
                 json!({ "job": "1", "ask": 1, "agent": "claude" }),
                 "missing",
             ),
-            ("publish_cancel", json!({ "job": "1" }), "missing"),
+            ("publish_cancel", json!({ "job": "" }), "invalid"),
             (
                 "publish_progress",
                 json!({ "folder": "x", "id": "x", "version": "1.0.0", "file": "x/x/1.0.0.json" }),
@@ -966,7 +966,7 @@ mod ipc_tests {
         let body = json!({ "place": "unfinished", "name": "../x", "mark": "x" });
         let e = invoke(&w, "publish_forget", body).unwrap_err();
         assert_eq!(e["kind"], "invalid", "{e}");
-        let e = invoke(&w, "publish_set_aside", json!({ "name": "../x" })).unwrap_err();
+        let e = invoke(&w, "publish_set_aside", json!({ "id": "../x" })).unwrap_err();
         assert_eq!(e["kind"], "invalid", "{e}");
         let e = invoke(&w, "publish_open", json!({ "page": { "branch": "main" } })).unwrap_err();
         assert_eq!(e["kind"], "invalid", "{e}");

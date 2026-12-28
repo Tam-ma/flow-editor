@@ -116,7 +116,7 @@ describe("a publish", () => {
     await until("opened");
   });
 
-  it("is cancelled while it still starts, before it has a number", async () => {
+  it("is cancelled while it still starts, and a start that comes later does nothing", async () => {
     const { host, s, until, start } = session();
     let go = () => {};
     const really = host.start.bind(host);
@@ -130,12 +130,32 @@ describe("a publish", () => {
     await waitFor(() => expect(s.getState()?.telling).toBe(false));
     await new Promise((f) => setTimeout(f, 5));
     await s.cancel();
-    expect(host.calls).not.toContain("cancel");
-    expect(s.getState()?.telling).toBe(true);
+    await until("cancelled");
     go();
     await begun;
-    await until("cancelled");
-    expect(host.calls).toContain("cancel");
+    expect(host.calls).toEqual(["cancel", "start"]);
+    expect(s.getState()?.state.state).toBe("cancelled");
+    expect(host.request).toBe(null);
+  });
+
+  it("that the host refused ends with a cancel, also when its answer never comes", async () => {
+    const { host, s, until, start } = session();
+    const really = host.start.bind(host);
+    host.start = async () => {
+      host.calls.push("refused");
+      await new Promise(() => {});
+    };
+    void start();
+    await new Promise((f) => setTimeout(f, 10));
+    expect(s.preparing()).toBe(true);
+    await s.cancel();
+    expect(s.getState()).toMatchObject({ state: { state: "cancelled" }, telling: false });
+    expect(s.preparing()).toBe(false);
+    // Another one takes its place, and may be stopped for a restart like any other.
+    host.start = really;
+    await start();
+    await until("confirm");
+    expect(host.calls).toEqual(["refused", "cancel", "start"]);
   });
 
   it("that left a note is not started again before that is forgotten, on this computer only", async () => {

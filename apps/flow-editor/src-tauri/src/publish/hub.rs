@@ -578,6 +578,8 @@ pub fn open_ones(fields: &str) -> String {
     )
 }
 
+const NOT_SAID: &str = "GitHub does not say what else is open";
+
 /// The open pull requests with any of the files. One with too many files to read may have them,
 /// and is named too.
 pub fn others(shell: &Shell, files: &BTreeSet<&str>) -> Result<Vec<Other>, End> {
@@ -622,7 +624,7 @@ pub fn others(shell: &Shell, files: &BTreeSet<&str>) -> Result<Vec<Other>, End> 
         };
         let open = &answer["data"]["repository"]["open"];
         let Some(nodes) = open["nodes"].as_array() else {
-            return Err("GitHub does not say what else is open".into());
+            return Err(NOT_SAID.into());
         };
         for n in nodes {
             let paths = n["files"]["nodes"].as_array();
@@ -632,7 +634,9 @@ pub fn others(shell: &Shell, files: &BTreeSet<&str>) -> Result<Vec<Other>, End> 
                 .filter_map(|f| f["path"].as_str())
                 .any(|p| files.contains(p));
             let more = n["files"]["pageInfo"]["hasNextPage"] != Value::Bool(false);
-            let number = n["number"].as_u64().unwrap_or_default();
+            let Some(number) = n["number"].as_u64() else {
+                return Err(NOT_SAID.into());
+            };
             if has || more {
                 out.push(Other {
                     number,
@@ -642,10 +646,15 @@ pub fn others(shell: &Shell, files: &BTreeSet<&str>) -> Result<Vec<Other>, End> 
             }
         }
         let page = &open["pageInfo"];
-        after = page["endCursor"].as_str().map(str::to_owned);
-        if page["hasNextPage"] != Value::Bool(true) || after.is_none() {
+        if page["hasNextPage"] == Value::Bool(false) {
             return Ok(out);
         }
+        // An answer that ends before the last one is not taken for all there are.
+        let next = page["endCursor"].as_str().map(str::to_owned);
+        if next.is_none() || next == after {
+            return Err(NOT_SAID.into());
+        }
+        after = next;
     }
 }
 

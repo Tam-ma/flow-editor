@@ -147,7 +147,7 @@ export interface PullRef {
 /**
  * What is known of the pull request when a publish did not end well: there is none; there is none,
  * and its branch may be on GitHub; there may be one, since GitHub was asked and its answer is
- * missing; or nothing was tried because another editor is publishing.
+ * missing; or nothing was tried because the notes are in use.
  */
 export type PublishFate = "not-opened" | "no-pull" | "unknown" | "busy" | "held";
 
@@ -166,6 +166,8 @@ export interface PublishFailure {
   report: PublishReport | null;
   /** The last lines of the check. */
   log: string[];
+  /** Why the note on this computer does not say that no pull request was opened. */
+  unnoted?: string | null;
 }
 
 /** What a pull request was opened with, next to what was reviewed; or nobody knows. */
@@ -198,6 +200,8 @@ export type PublishState =
 export interface PublishNote {
   /** Whose it is: this version's, or an earlier version's, which has two kinds. */
   place: "unfinished" | "publishes" | "merges";
+  /** The name of its file, byte by byte: two may be shown alike. */
+  id: string;
   name: string;
   branch: string | null;
   /** Each version in it, wherever its file is now. */
@@ -215,10 +219,10 @@ export interface PublishNote {
   /** Where that is on this computer; or the lock, when nobody can say who publishes. */
   path: string | null;
   /**
-   * Another editor is publishing now, or nobody can say whether one is, and nothing is known of how
-   * this one ended: it may be it.
+   * The notes are in use now, or nobody can say whether they are, and nothing is known of how this
+   * one ended: it may go on.
    */
-  busy: "another" | "unknown" | null;
+  busy: "in-use" | "unknown" | null;
   /** Which text this was read from, to forget that one only; none when it cannot be read now. */
   mark: string | null;
 }
@@ -278,7 +282,7 @@ export interface PublishHost {
    */
   forget(place: PublishNote["place"], name: string, mark: string): Promise<void>;
   /** Gives what can never be read as a note another name, and changes nothing in it. */
-  setAside(name: string): Promise<void>;
+  setAside(id: string): Promise<void>;
   /** The pull requests the version may be in and the latest deploys, as GitHub answers. */
   progress(folder: string, id: string, version: string, file: string): Promise<unknown>;
   /** The latest deploy run of a commit of `main`. The page has the report of `have`, `id/attempt`. */

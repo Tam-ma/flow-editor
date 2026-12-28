@@ -44,6 +44,7 @@ export const noteOf = ({
   files,
 }: Pick<PublishPlan, "branch" | "commit" | "files">): PublishNote => ({
   place: "unfinished",
+  id: commit,
   name: commit,
   branch,
   versions: files.map(versionOf).map(({ file: _, ...v }) => v),
@@ -115,6 +116,8 @@ export class MemoryPublisher implements PublishHost {
   private now: PublishState = working("tools");
   /** The publish it is at, or was at last. */
   private job: string | null = null;
+  /** Those that were cancelled before they started. */
+  private readonly never = new Set<string>();
 
   /** What the next question is about. */
   private question(plan: PublishPlan): PublishState {
@@ -181,6 +184,7 @@ export class MemoryPublisher implements PublishHost {
 
   async start(job: string, _checkout: string, request: PublishRequest): Promise<void> {
     this.calls.push("start");
+    if (this.never.has(job)) throw new HostError("invalid", "that publish was cancelled before");
     if (["working", "confirm"].includes(this.now.state) && this.job !== null) {
       throw new HostError("busy", "something is being published already");
     }
@@ -217,10 +221,10 @@ export class MemoryPublisher implements PublishHost {
     this.left = rest;
   }
 
-  async setAside(name: string): Promise<void> {
-    this.calls.push(`set aside ${name}`);
+  async setAside(id: string): Promise<void> {
+    this.calls.push(`set aside ${id}`);
     if (this.keeps) throw new Error(this.keeps);
-    this.left = this.left.filter((n) => n.name !== name);
+    this.left = this.left.filter((n) => n.id !== id);
   }
 
   async read(job: string): Promise<PublishState> {
@@ -293,7 +297,7 @@ export class MemoryPublisher implements PublishHost {
 
   async cancel(job: string): Promise<void> {
     this.calls.push("cancel");
-    this.is(job);
+    if (job !== this.job) return void this.never.add(job);
     this.next = [{ state: "cancelled" }];
   }
 

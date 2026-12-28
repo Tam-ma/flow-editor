@@ -1442,12 +1442,12 @@ describe("the note of a publish", () => {
     await dialog(two);
     const also = await screen.findByTestId("publish-also-sample.two");
     await waitFor(() => expect(also).toHaveProperty("disabled", true));
-    expect(also.closest(".publish-other")?.textContent).not.toContain("Another editor window");
+    expect(also.closest(".publish-other")?.textContent).not.toContain("in use");
   });
 
   it("of a publish that another window may be at is only looked at", async () => {
-    const BUSY = "Another editor window may be publishing this right now.";
-    const host = await noted({ ...own, busy: "another" }, { ...other, busy: "another" });
+    const BUSY = "The notes are in use right now, so this publish may still be going on.";
+    const host = await noted({ ...own, busy: "in-use" }, { ...other, busy: "in-use" });
     await until("noted");
     for (const said of screen.getAllByTestId("note")) {
       expect(plain(said)).toContain(`${BUSY} See its pull requests on GitHub`);
@@ -1455,7 +1455,7 @@ describe("the note of a publish", () => {
       expect(names(said)).toEqual(["See its pull requests on GitHub", "Look again"]);
     }
     // It ended, and its note stays: that is seen when the person comes back.
-    host.publisher.left = [own, { ...other, busy: "another" }];
+    host.publisher.left = [own, { ...other, busy: "in-use" }];
     act(() => void window.dispatchEvent(new Event("focus")));
     await screen.findByRole("button", { name: "Forget this note" });
     const [mine, others] = screen.getAllByTestId("note").map(plain);
@@ -1470,19 +1470,19 @@ describe("the note of a publish", () => {
     // It is not said to have ended on the button either, or next to another draft.
     const two = withDraft({ [`${ROOT}/local/sample.two/1.0.0.json`]: flow("sample.two", "1.0.0") });
     const versions = [{ folder: "local", id: "sample.two", version: "1.0.0" }];
-    two.publisher.left = [{ ...other, versions, busy: "another" }];
+    two.publisher.left = [{ ...other, versions, busy: "in-use" }];
     await dialog(two);
     expect(label()).toBe("Publish…");
     const also = await screen.findByTestId("publish-also-sample.two");
     await waitFor(() => expect(also).toHaveProperty("disabled", true));
     const why = also.closest(".publish-other")?.textContent;
-    expect(why).toContain("Another editor window may be publishing it right now.");
+    expect(why).toContain("The notes are in use right now. Try again.");
     expect(why).not.toContain("forget");
   });
 
   describe("after a publish", () => {
-    const third = { ...other, name: "c".repeat(40), versions: [] };
-    const old = { ...own, place: "merges" as const, name: "5", pull: 5 };
+    const third = { ...other, id: "c", name: "c".repeat(40), versions: [] };
+    const old = { ...own, place: "merges" as const, id: "5", name: "5", pull: 5 };
     /** The parts of the window, from top to bottom. */
     const order = () => {
       const ids = "opened publish-failed exists cancelled note earlier forgotten".split(" ");
@@ -1518,6 +1518,18 @@ describe("the note of a publish", () => {
         await waitFor(() => expect(order()).toEqual([first, "note", "earlier"]));
       },
     );
+
+    it("hides only its own note once it was opened, not one that shares a version", async () => {
+      const host = await checked();
+      const versions = [...other.versions, ...own.versions];
+      host.publisher.left = [{ ...other, versions }];
+      host.publisher.after = [{ state: "opened", pull, contents: "other" }];
+      click("publish-yes");
+      await until("opened");
+      await waitFor(() => expect(order()).toEqual(["opened", "note"]));
+      expect(host.publisher.left).toHaveLength(2);
+      expect(plain(screen.getByTestId("note"))).toContain(`Reviewed commit ${other.name}`);
+    });
 
     it("its own note comes before the others, which stay", async () => {
       const host = await noted(other, old);
@@ -1625,7 +1637,14 @@ describe("the note of a publish", () => {
   });
 
   it("of another version blocks nothing, and a damaged one everything until it is forgotten", async () => {
-    const damaged = { ...own, name: "x", branch: null, versions: [], broken: "damaged" as const };
+    const damaged = {
+      ...own,
+      id: "x",
+      name: "x",
+      branch: null,
+      versions: [],
+      broken: "damaged" as const,
+    };
     await noted(other, damaged);
     await until("draft");
     const said = screen.getAllByTestId("note").map(plain);
@@ -1646,7 +1665,7 @@ describe("the note of a publish", () => {
   it("that can never be read is named, and set aside with a click only", async () => {
     const path = "/made/up/unfinished/b.json";
     const none = { branch: null, versions: [], mark: null, broken: "no-note" as const, path };
-    const host = await noted({ ...other, ...none });
+    const host = await noted({ ...other, ...none, id: "622e6a736f6e" });
     const said = await screen.findByTestId("note");
     expect(plain(said)).toContain(`It is ${other.name}.json. Nothing can be published until`);
     expect(plain(said)).toContain("in the app's folder");
@@ -1671,6 +1690,8 @@ describe("the note of a publish", () => {
       "It was set aside, and nothing in it was changed.",
     );
     expect(host.publisher.calls.some((c) => c.startsWith("forget"))).toBe(false);
+    // By what tells it apart from one that is shown alike.
+    expect(host.publisher.calls).toContain("set aside 622e6a736f6e");
     await waitFor(() => expect(button("Check and review it").disabled).toBe(false));
   });
 
@@ -1720,7 +1741,7 @@ describe("the note of a publish", () => {
     await said(host);
     // Another note was forgotten here, and this one went by itself: also one with its very name.
     for (const old of [
-      { place: "merges" as const, name: "5", pull: 5 },
+      { place: "merges" as const, id: "5", name: "5", pull: 5 },
       { place: "publishes" as const, name: own.name },
     ]) {
       host = await noted(own, { ...own, ...old });
@@ -1747,9 +1768,9 @@ describe("the note of a publish", () => {
 
   it("of an earlier version is one line with a way to GitHub, and blocks nothing", async () => {
     const host = await noted(
-      { ...own, place: "merges", name: "5", pull: 5 },
-      { ...own, place: "publishes", name: "p" },
-      { ...own, place: "publishes", name: "q", branch: null },
+      { ...own, place: "merges", id: "5", name: "5", pull: 5 },
+      { ...own, place: "publishes", id: "p", name: "p" },
+      { ...own, place: "publishes", id: "q", name: "q", branch: null },
     );
     await until("draft");
     expect(label()).toBe("Publish…");
@@ -1929,12 +1950,49 @@ describe("what came of the pull request", () => {
     }
   });
 
+  it("says what it knows when that could not be noted, of its own note only", async () => {
+    const files = ["local/sample.one/1.0.1.json"];
+    const own = noteOf({ branch: BRANCH, commit: "a".repeat(40), files });
+    const theirs = noteOf({ branch: BRANCH, commit: "b".repeat(40), files });
+    const why = { message: "x", unnoted: "the disk is full" };
+    for (const fate of ["no-pull", "not-opened"] as const) {
+      const host = withDraft();
+      host.publisher.after = [{ ...FAILED, step: "open", ...why, fate }];
+      await checked(host);
+      // It would be taken for one that goes on, or that nobody knows of.
+      host.publisher.left = [theirs, { ...own, busy: "in-use" }];
+      click("publish-yes");
+      await until("noted");
+      const said = screen.getByTestId("unnoted");
+      expect(plain(said)).toContain("could not be noted on this computer");
+      expect(said.textContent).toContain("The disk is full.");
+      const [mine, other] = screen.getAllByTestId("note").map(plain);
+      expect(mine).toContain("started, and no pull request was opened for it.");
+      expect(mine).not.toMatch(/whether|going on/);
+      expect(names(screen.getAllByTestId("note")[0]!)).toContain("Forget this note");
+      expect(other).toContain("Look on GitHub whether its pull request was opened.");
+      cleanup();
+    }
+    // Of another one that holds the same version, it knows nothing.
+    const host = withDraft();
+    host.publisher.after = [{ ...FAILED, step: "push", message: "x", fate: "not-opened" }];
+    await checked(host);
+    host.publisher.left = [theirs];
+    click("publish-yes");
+    await until("noted");
+    expect(plain(screen.getByTestId("note"))).toContain("Look on GitHub whether");
+    cleanup();
+    // Also when no note can be shown.
+    await ends({ ...FAILED, step: "open", ...why, fate: "no-pull" });
+    expect(screen.getByTestId("unnoted").textContent).toContain("The disk is full.");
+  });
+
   it("keeps not opened, not known and busy apart, before Details", async () => {
     const all = {
       "not-opened": "No pull request was opened.",
       "no-pull": "No pull request was opened. The branch may be on GitHub.",
       unknown: "It is not known whether its pull request was opened.",
-      busy: "Another editor window is publishing now",
+      busy: "The notes on this computer are in use right now, so nothing was sent.",
     } as const;
     for (const [fate, says] of Object.entries(all)) {
       const message = "a made-up reason";

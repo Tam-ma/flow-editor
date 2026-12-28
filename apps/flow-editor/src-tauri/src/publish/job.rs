@@ -7,7 +7,9 @@ use super::left::{Never, Note, Notes, Opened, Version};
 use super::review::{self, Answers, FileHash, Review};
 use super::shell::{End, Shell};
 use super::tools::Need;
-use super::{Contents, Fate, Flow, Job, Plan, Pull, Reply, Request, Setup, State, Step, FLOWS};
+use super::{
+    Contents, Failure, Fate, Flow, Job, Plan, Pull, Reply, Request, Setup, State, Step, FLOWS,
+};
 use crate::flows;
 use crate::layout::Layout;
 use crate::published::{is_revision, plain};
@@ -153,6 +155,7 @@ impl Job {
                 missing: f.missing,
                 report: f.report,
                 log: f.log,
+                unnoted: f.unnoted,
             },
         };
         now.over = true;
@@ -488,10 +491,12 @@ impl Send<'_> {
         };
         if let Err(e) = self.notes.keep(&note) {
             // It may be there all the same, and nothing was sent.
-            let _ = self.notes.drop(commit);
-            return Err(
-                format!("nothing was sent, because it could not be noted here: {e}").into(),
-            );
+            return Err(Failure {
+                message: format!("nothing was sent, because it could not be noted here: {e}"),
+                unnoted: self.notes.drop(commit).err().map(|e| e.to_string()),
+                ..Failure::default()
+            }
+            .into());
         }
         self.notes.signed(&self.plan.account);
         self.sent(&note).map_err(|end| {
@@ -505,8 +510,8 @@ impl Send<'_> {
             };
             if never.is_some() {
                 f.fate = Fate::NoPull;
-                // When that cannot be noted, the note says less than is known, and nothing wrong.
-                let _ = self.notes.keep(&Note { never, ..note });
+                let noted = self.notes.keep(&Note { never, ..note });
+                f.unnoted = noted.err().map(|e| e.to_string());
             }
             End::Failed(f)
         })

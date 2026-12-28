@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::hash::{BuildHasher, RandomState};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -85,9 +86,9 @@ pub struct Review {
     /// Why nothing goes out with it, whatever is said, until a review is done again: what the
     /// reviews before it found could not be read.
     pub history: Option<String>,
-    /// How many times what was found was damaged on this computer, as it was right before the agent
-    /// was asked for this review; none when that could not be read.
-    pub damages: Option<u64>,
+    /// Which damage of what was found was the last on this computer, right before the agent was
+    /// asked for this review; none when that could not be read.
+    pub damages: Option<String>,
 }
 
 /// A finding that is published all the same.
@@ -409,8 +410,8 @@ pub struct Past {
     kept: Vec<Old>,
     /// What was found and could not be noted: it is noted before anything else is done here.
     unnoted: Vec<Old>,
-    /// How many times the note was damaged, as it was read last.
-    damages: u64,
+    /// Which damage of the note was the last, as it was read last; empty before the first.
+    damages: String,
     /// That a review was done again, and once what it found is noted, none is needed any more.
     clearing: bool,
 }
@@ -420,9 +421,10 @@ impl Past {
         self.dir = Some(dir);
     }
 
-    /// How many times what was found was damaged until now, for a review that is asked for next.
-    pub(super) fn known(&self) -> Option<u64> {
-        self.dir.as_ref().map_or(Some(0), |dir| damages(dir).ok())
+    /// The last damage of what was found until now, for a review that is asked for next.
+    pub(super) fn known(&self) -> Option<String> {
+        let read = |dir: &PathBuf| damages(dir).ok().flatten();
+        self.dir.as_ref().map_or(Some(String::new()), read)
     }
 
     /// Takes in a new review, and gives it with what is left of those before. What must be fixed in
@@ -435,7 +437,7 @@ impl Past {
         let mixed = self.noted(|past| {
             let mut review = past.mix(review, flows);
             let needed = is_needed(past.dir.as_ref());
-            if review.damages != Some(past.damages) {
+            if review.damages.as_ref() != Some(&past.damages) {
                 // It was damaged since the agent was asked, whoever has done a review since.
                 review.history = Some(LOST.into());
             } else if needed && asked && review.why.is_none() {
@@ -472,7 +474,7 @@ impl Past {
         };
         match self.noted(|past| {
             let needed = is_needed(past.dir.as_ref());
-            if needed || review.damages != Some(past.damages) {
+            if needed || review.damages.as_ref() != Some(&past.damages) {
                 return Some(blocked(LOST.into()));
             }
             past.missing(review, Some(flows))
@@ -516,7 +518,9 @@ impl Past {
     pub(super) fn still(&mut self, review: &Review) -> Result<Option<Lock>, End> {
         let (same, held) = self.locked(|past| {
             let needed = is_needed(past.dir.as_ref());
-            !needed && review.damages == Some(past.damages) && past.missing(review, None).is_none()
+            !needed
+                && review.damages.as_ref() == Some(&past.damages)
+                && past.missing(review, None).is_none()
         })?;
         if same {
             Ok(held)
@@ -581,7 +585,11 @@ impl Past {
         self.clearing = false;
         let one = left::lock(&dir).map_err(failed)?;
         let file = dir.join(NOTE);
-        self.damages = damages(&dir).map_err(failed)?;
+        self.damages = match damages(&dir).map_err(failed)? {
+            Some(last) => last,
+            // Nobody can say which reviews were asked for after it, so none was.
+            None => damaged_again(&dir).map_err(failed)?,
+        };
         let mut damaged = false;
         self.kept = match left::text_of_any_size(&file).map_err(failed)? {
             Some(text) => {
@@ -589,12 +597,7 @@ impl Past {
                 match kept.filter(|k| k.iter().all(Old::fits)) {
                     Some(kept) => kept,
                     None => {
-                        // Noted first: until a review is done again, it is known that one is
-                        // needed, and a yes to a review from before is not taken.
-                        left::write(&dir.join(NEEDED), b"").map_err(failed)?;
-                        let count = (self.damages + 1).to_string();
-                        left::write(&dir.join(DAMAGES), count.as_bytes()).map_err(failed)?;
-                        self.damages += 1;
+                        self.damages = damaged_again(&dir).map_err(failed)?;
                         set_aside(&file, "damaged").map_err(failed)?;
                         // What is found now is noted all the same, in a note of its own.
                         damaged = true;
@@ -692,7 +695,8 @@ const NEEDED: &str = "findings.review-needed";
 
 const LOST: &str = "What earlier reviews found was damaged on this computer, so it needs a review";
 
-/// How many times the note was damaged so far, beside it.
+/// Which damage of the note was the last, by a number that is made up for each: beside the note, so
+/// that a review from before is told apart from one that was asked for after it.
 const DAMAGES: &str = "findings.damages";
 
 /// Whether that is there. When nobody can say, one is needed.
@@ -700,14 +704,32 @@ fn is_needed(dir: Option<&PathBuf>) -> bool {
     dir.is_some_and(|d| left::is_there(&d.join(NEEDED)).unwrap_or(true))
 }
 
-fn damages(dir: &Path) -> io::Result<u64> {
-    let Some(text) = left::text(&dir.join(DAMAGES))? else {
-        return Ok(0);
+/// The last damage, which is empty before the first; none when what is there is no number of one,
+/// or when it is missing though there was one.
+fn damages(dir: &Path) -> io::Result<Option<String>> {
+    let file = dir.join(DAMAGES);
+    if left::is_no_note(&file) {
+        return Ok(None);
+    }
+    let Some(text) = left::text(&file)? else {
+        let needed = left::is_there(&dir.join(NEEDED))?;
+        return Ok((!needed).then(String::new));
     };
-    let count = String::from_utf8(text)
-        .ok()
-        .and_then(|t| t.trim().parse().ok());
-    count.ok_or_else(|| io::Error::other("the count of damaged notes cannot be read"))
+    Ok(String::from_utf8(text).ok().filter(|id| left::is_hash(id)))
+}
+
+/// Notes that something was damaged, under a number of its own. That a review is needed is noted
+/// first: until one is done again, a yes to a review from before is not taken.
+fn damaged_again(dir: &Path) -> io::Result<String> {
+    left::write(&dir.join(NEEDED), b"")?;
+    let file = dir.join(DAMAGES);
+    if damages(dir)?.is_none() && left::is_there(&file)? {
+        set_aside(&file, "set-aside")?;
+    }
+    let random = [(); 4].map(|_| RandomState::new().hash_one(0));
+    let id = random.map(|n| format!("{n:016x}")).concat();
+    left::write(&file, id.as_bytes())?;
+    Ok(id)
 }
 
 /// A file that is not there is as good as removed.
@@ -775,7 +797,7 @@ pub(super) struct Asked {
     agent: &'static str,
     about: String,
     /// What was known then of what was found before: an answer is never of more than that.
-    damages: Option<u64>,
+    damages: Option<String>,
 }
 
 /// Has the flows reviewed, by the agent that was chosen or the first that is ready. `last` is the
@@ -787,10 +809,11 @@ pub(super) fn review(
     flows: &[Flow],
     (before, reference): (&[Option<&str>], &[(String, String)]),
     last: &mut Option<(Asked, Review)>,
-    damages: Option<u64>,
+    damages: Option<String>,
 ) -> Result<(Review, bool), End> {
     let mut now = None;
     let mut asked_now = false;
+    let known = damages.clone();
     let made = (|| -> Result<Review, End> {
         let reviewer = Reviewer::find(shell, finder, wanted)?;
         let personal = reviewer.personal;
@@ -799,7 +822,7 @@ pub(super) fn review(
         let asked = now.insert(Asked {
             agent: reviewer.id(),
             about,
-            damages,
+            damages: damages.clone(),
         });
         if let Some((_, review)) = last.as_ref().filter(|(a, _)| a == asked) {
             return Ok(Review {
@@ -834,7 +857,7 @@ pub(super) fn review(
                 .collect(),
             fixed: vec![],
             history: None,
-            damages,
+            damages: known,
         })
     })();
     if shell.stop.asked() {
@@ -931,7 +954,7 @@ mod tests {
                 sha256: sha256(contents.as_bytes()),
             }],
             findings,
-            damages: Some(0),
+            damages: Some(String::new()),
             ..Review::default()
         }
     }
@@ -979,14 +1002,20 @@ mod tests {
         };
         fresh();
         assert_eq!(anew(false).history, None);
-        // Links that lead nowhere: to what was found, to how often that was damaged, and to the
-        // sign that a review is needed.
-        for name in [NOTE, DAMAGES, NEEDED] {
+        // Links that lead nowhere: to the sign that a review is needed, and to what was found.
+        for name in [NEEDED, NOTE] {
             fresh();
             symlink(dir.join("nowhere"), dir.join(name)).unwrap();
             assert!(anew(false).history.is_some(), "{name}");
-            assert!(dir.join(name).is_symlink(), "{name}");
+            assert!(left::is_there(&dir.join(name)).unwrap(), "{name}");
         }
+        assert!(dir.join(NOTE).is_symlink());
+        // One to the last damage is set aside, and a review is needed.
+        fresh();
+        symlink(dir.join("nowhere"), dir.join(DAMAGES)).unwrap();
+        assert!(anew(true).history.is_some());
+        assert!(dir.join("findings.set-aside-1").is_symlink());
+        assert!(anew(false).history.is_some());
         // A pipe in place of that sign is not waited for when what was found is damaged.
         fresh();
         fs::write(dir.join(NOTE), "{ damaged").unwrap();

@@ -119,7 +119,7 @@ Every screen, dialog and state at 1440×900, with made-up flows. Runs are simula
 - [publish-on-hold.png](publish-on-hold.png): Publish: the folder is on hold, and why.
 - [publish-callers.png](publish-callers.png): Publish: the callers a new major version leaves behind, and a new version of one made to go along.
 - [publish-unfinished.png](publish-unfinished.png): Publish: started and not finished: a link to GitHub, and the way to forget its note here.
-- [publish-elsewhere.png](publish-elsewhere.png): Publish: another window may be publishing this right now: a link to GitHub, and nothing to forget.
+- [publish-elsewhere.png](publish-elsewhere.png): Publish: the notes are in use, so this publish may be going on: a link to GitHub, and nothing to forget.
 - [publish-no-note.png](publish-no-note.png): Publish: something has the name of a note and can never be read as one: a link to GitHub, and the way to set it aside.
 - [publish-earlier-version.png](publish-earlier-version.png): Publish: what an earlier version of the app noted, a line for each, above a draft that can be published.
 - [publish-review-again.png](publish-review-again.png): Publish: what reviews found could not be read or noted on this computer; the one button reviews it again.
@@ -134,7 +134,7 @@ Every screen, dialog and state at 1440×900, with made-up flows. Runs are simula
 - [publish-opened.png](publish-opened.png): Publish: its pull request was opened with what was reviewed; people merge it on GitHub.
 - [publish-other-contents.png](publish-other-contents.png): Publish: its pull request was opened, but not with what was reviewed.
 - [publish-branch-exists.png](publish-branch-exists.png): Publish: its branch is on GitHub already, so nothing was sent, with a link to its pull requests.
-- [publish-busy.png](publish-busy.png): Publish: another editor window is publishing, so nothing was sent.
+- [publish-busy.png](publish-busy.png): Publish: the notes on this computer are in use, so nothing was sent.
 - [publish-deploying.png](publish-deploying.png): Published, and being deployed now.
 - [publish-deploy-failed.png](publish-deploy-failed.png): Published, and its deploy failed: why, and the one button to the run.
 - [publish-live.png](publish-live.png): Published, and live: Lite reads it, and the deploy that waits for the gateway ended well.

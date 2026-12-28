@@ -61,7 +61,7 @@ const STARTED =
 
 /** Why nobody can say yet how it ended. */
 const BUSY = {
-  another: "Another editor window may be publishing this right now.",
+  "in-use": "The notes are in use right now, so this publish may still be going on.",
   unknown: "Nobody can say whether another editor window is publishing this right now.",
 };
 
@@ -70,6 +70,9 @@ const NEVER = {
   refused: "This publish was started, and GitHub refused to open its pull request.",
   unasked: "This publish was started, and ended before GitHub was asked to open its pull request.",
 };
+
+/** The same, while this window knows it and the note does not say it. */
+const NONE = "This publish was started, and no pull request was opened for it.";
 
 /** How a pull request was opened that is to be looked at: with what, and by whom. */
 export function openedAs({ contents, stranger }: Pick<PublishOpened, "contents" | "stranger">) {
@@ -118,15 +121,24 @@ export const Forgotten = (props: { note: PublishNote }) => (
 );
 
 /** The note of one publish. */
-export function Note(props: Props & { note: PublishNote; children?: ReactNode }) {
+export function Note(
+  props: Props & {
+    note: PublishNote;
+    /** This window knows that no pull request was opened, whatever the note says. */
+    none?: boolean;
+    children?: ReactNode;
+  },
+) {
   const { note } = props;
+  const none = props.none && !note.never && !note.broken;
+  const busy = none ? null : note.busy;
   const [open, notOpened] = useBrowser(props.host.publisher);
   return (
     <div className="banner-note warn" role="alert" data-testid="note">
-      <strong>{saysOf(note)}</strong>{" "}
+      <strong>{none ? NONE : saysOf(note)}</strong>{" "}
       {note.pull === null ? (
         <>
-          {note.busy
+          {busy
             ? null
             : note.broken === "no-note"
               ? "Nobody knows which publish it was of: look on GitHub first. "
@@ -152,9 +164,9 @@ export function Note(props: Props & { note: PublishNote; children?: ReactNode })
       ) : null}
       {props.children}
       {notOpened}
-      {note.busy ? (
+      {busy ? (
         <>
-          {note.busy === "unknown" ? (
+          {busy === "unknown" ? (
             <>
               <p>
                 The file by which editor windows know of each other can't be used. Nothing can be
@@ -208,7 +220,7 @@ export function Earlier(props: Props & { notes: readonly PublishNote[] }) {
     <div className="banner-note" role="note" data-testid="earlier">
       <ul>
         {notes.map((note) => (
-          <li key={`${note.place} ${note.name}`} data-testid="earlier-note">
+          <li key={`${note.place} ${note.id}`} data-testid="earlier-note">
             {note.branch ? (
               <>
                 <code>{note.branch}</code> Started with an earlier version.

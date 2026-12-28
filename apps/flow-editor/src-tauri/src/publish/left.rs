@@ -14,6 +14,7 @@ use crate::published::is_revision;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
@@ -128,7 +129,7 @@ pub fn lock(dir: &Path) -> io::Result<Lock> {
         }
         if Instant::now() > until {
             return Err(io::Error::other(
-                "another editor does not let go of the notes",
+                "the notes are in use, and that does not end",
             ));
         }
         std::thread::sleep(Duration::from_millis(5));
@@ -237,8 +238,8 @@ pub enum Broken {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Busy {
-    /// Another editor is publishing now.
-    Another,
+    /// The notes are in use, by an editor that is publishing or for something else.
+    InUse,
     /// Nobody can say whether one is: the lock cannot be used.
     Unknown,
 }
@@ -313,7 +314,9 @@ impl Note {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Left {
     pub place: Place,
-    /// The name of its file, without the end.
+    /// The name of its file byte by byte, for two that look alike; none of the whole folder.
+    pub id: String,
+    /// The name of its file, without the end, as it is shown.
     pub name: String,
     pub branch: Option<String>,
     pub versions: Vec<Version>,
@@ -327,8 +330,7 @@ pub struct Left {
     /// Where that is which the person has to look at, when it is no note, or when the lock cannot
     /// be used: for the window, and nowhere else. It is only shown, so it may be no exact path.
     pub path: Option<String>,
-    /// Another editor may be publishing now, and nothing is known of how this one ended: it may be
-    /// it.
+    /// The notes are in use, and nothing is known of how this one ended: it may go on.
     pub busy: Option<Busy>,
     /// The note as it was read, by its hash: only that one is forgotten.
     pub mark: Option<String>,
@@ -336,10 +338,12 @@ pub struct Left {
 
 impl Left {
     /// One that nothing is known of yet.
-    fn unread(place: Place, name: &str) -> Left {
+    fn unread(place: Place, entry: &OsStr) -> Left {
+        let bytes = entry.as_encoded_bytes().iter();
         Left {
             place,
-            name: name.into(),
+            id: bytes.map(|b| format!("{b:02x}")).collect(),
+            name: shown(entry),
             branch: None,
             versions: vec![],
             never: None,
@@ -380,6 +384,26 @@ pub fn text_of_any_size(file: &Path) -> io::Result<Option<Vec<u8>>> {
     found(file, flows::read_bytes(file, file, None))
 }
 
+/// The hash of an ordinary file of any size; none when there is none.
+fn mark(file: &Path) -> io::Result<Option<String>> {
+    if !is_there(file)? {
+        return Ok(None);
+    }
+    if !fs::metadata(file)?.is_file() {
+        return Err(io::Error::other("it is no ordinary file"));
+    }
+    let mut from = fs::File::open(file)?;
+    let (mut hash, mut part) = (Sha256::new(), vec![0; 64 * 1024]);
+    loop {
+        match io::Read::read(&mut from, &mut part)? {
+            0 => break,
+            n => hash.update(&part[..n]),
+        }
+    }
+    let hash = hash.finalize();
+    Ok(Some(hash.iter().map(|b| format!("{b:02x}")).collect()))
+}
+
 fn found(file: &Path, text: Result<Vec<u8>, HostError>) -> io::Result<Option<Vec<u8>>> {
     match text {
         Ok(text) => Ok(Some(text)),
@@ -402,7 +426,7 @@ fn old_branch(text: &[u8]) -> Option<String> {
 
 /// Whether what is there can never be read as a note, which a link is not either: the app makes
 /// none. Of what cannot be looked at now, nobody knows.
-fn is_no_note(file: &Path) -> bool {
+pub fn is_no_note(file: &Path) -> bool {
     fs::symlink_metadata(file).is_ok_and(|m| !m.is_file() || m.len() > LIMIT)
 }
 
@@ -495,9 +519,9 @@ impl Notes {
     /// files beside their notes.
     fn get(&self, place: Place, entry: &OsStr) -> Option<Left> {
         let file = self.dir(place)?.join(entry);
-        let name = &*shown(entry);
+        let mut left = Left::unread(place, entry);
+        let name = &*left.name.clone();
         let fits = self.file(place, name).as_ref() == Some(&file);
-        let mut left = Left::unread(place, name);
         match place {
             Place::Unfinished if is_no_note(&file) || !fits => {
                 if is_there(&file).is_ok_and(|there| !there) {
@@ -511,15 +535,25 @@ impl Notes {
             Place::Merges => left.pull = name.parse().ok(),
             _ => {}
         }
+        if place != Place::Unfinished {
+            // It may be of any size, and can be forgotten all the same.
+            let Ok(mark) = mark(&file) else {
+                return Some(left);
+            };
+            left.mark = Some(mark?);
+            left.broken = None;
+            let text = text(&file).ok().flatten();
+            let same = text.filter(|t| left.mark == Some(sha256(t)));
+            left.branch = same.and_then(|t| old_branch(&t));
+            return Some(left);
+        }
         let Ok(text) = text(&file) else {
             return Some(left);
         };
         let text = text?;
         left.broken = None;
         left.mark = Some(sha256(&text));
-        if place != Place::Unfinished {
-            left.branch = old_branch(&text);
-        } else if let Some(note) = read_note(&text).filter(|n| n.fits(name)) {
+        if let Some(note) = read_note(&text).filter(|n| n.fits(name)) {
             left.branch = Some(note.branch);
             left.versions = note.versions;
             left.never = note.never;
@@ -555,7 +589,7 @@ impl Notes {
     fn of(&self, place: Place) -> Vec<Left> {
         let Ok(names) = self.entries(place) else {
             // There may be any note in it.
-            return vec![Left::unread(place, "")];
+            return vec![Left::unread(place, OsStr::new(""))];
         };
         let names = names.iter();
         let mut all: Vec<Left> = names.filter_map(|name| self.get(place, name)).collect();
@@ -580,9 +614,9 @@ impl Notes {
         all
     }
 
-    /// Whether another editor may be publishing, which it may when that cannot be found out. When
-    /// none is, none starts to while the lock is held that comes with it, which others who only
-    /// look may have too. It is made when it is not there: the first publish makes it as well.
+    /// Whether an editor may be publishing, which it may when that cannot be found out. When none is,
+    /// none starts to while the lock is held that comes with it, which others who only look may have
+    /// too. It is made when it is not there: the first publish makes it as well.
     fn busy(&self) -> (Option<Busy>, Option<Lock>) {
         let Some(dir) = self.dir(Place::Unfinished) else {
             return (None, None);
@@ -592,15 +626,15 @@ impl Notes {
         };
         match file.try_lock_shared() {
             Ok(()) => (None, Some(Lock(file))),
-            Err(fs::TryLockError::WouldBlock) => (Some(Busy::Another), None),
+            Err(fs::TryLockError::WouldBlock) => (Some(Busy::InUse), None),
             Err(fs::TryLockError::Error(_)) => (Some(Busy::Unknown), None),
         }
     }
 
     /// Gives what can never be read as a note another name in the same folder, under which it is
-    /// none, and changes nothing in it. The name is only compared with what is in the folder, and
+    /// none, and changes nothing in it. The id is only compared with what is in the folder, and
     /// never made into a path: it comes from the window.
-    pub fn set_aside(&self, name: &str) -> Result<(), HostError> {
+    pub fn set_aside(&self, id: &str) -> Result<(), HostError> {
         let changed = || invalid("this has changed since it was shown: look again");
         let dir = self.dir(Place::Unfinished).ok_or_else(changed)?;
         let _ours = self.sending().map_err(super::progress::failed)?;
@@ -608,7 +642,7 @@ impl Notes {
         let all = self.entries(Place::Unfinished).map_err(failed)?;
         let entry = all.iter().find(|entry| {
             let left = self.get(Place::Unfinished, entry);
-            left.is_some_and(|l| l.name == name && l.broken == Some(Broken::NoNote))
+            left.is_some_and(|l| l.id == id && l.broken == Some(Broken::NoNote))
         });
         let file = dir.join(entry.ok_or_else(changed)?);
         let done = super::review::set_aside(&file, "set-aside");
@@ -631,12 +665,18 @@ impl Notes {
             _ => Some(self.older()?),
         };
         let failed = |e: io::Error| crate::io(format!("it could not be forgotten: {e}"));
-        match text(&file).map_err(failed)? {
+        // What is too large for a note of this version is set aside, and one of an earlier version is
+        // only compared.
+        let now = match place {
+            Place::Unfinished => text(&file).map(|t| t.map(|t| sha256(&t))),
+            _ => self::mark(&file),
+        };
+        match now.map_err(failed)? {
             None => Err(HostError::new(
                 ErrorKind::Missing,
                 "the note was gone already",
             )),
-            Some(text) if sha256(&text) == mark => remove(&file).map_err(failed),
+            Some(now) if now == mark => remove(&file).map_err(failed),
             Some(_) => Err(invalid("this has changed since it was shown: look again")),
         }
     }
@@ -649,8 +689,8 @@ impl Notes {
             Some(open) => Ok((open, lock(&dir).map_err(crate::io)?)),
             None => Err(HostError::new(
                 ErrorKind::Busy,
-                "an earlier version of the editor is open and may still use this: close it, and \
-                 try again",
+                "this is in use, maybe by an earlier version of the editor that is open: close it, \
+                 and try again",
             )),
         }
     }
@@ -698,8 +738,7 @@ impl Notes {
         match one {
             Ok(Some(lock)) => Ok(lock),
             Ok(None) => Err(Failure {
-                message: "another editor window is publishing now: try again when it is done"
-                    .into(),
+                message: "the notes of publishes are in use right now: try again".into(),
                 fate: Fate::Busy,
                 ..Failure::default()
             }
@@ -732,6 +771,11 @@ mod tests {
         assert_eq!(shown(b".json"), "");
         let (one, other) = (shown(b"a\xffb.json"), shown(b"a\xfeb.json"));
         assert_eq!((&*one, &*other), (r"a\xFFb", r"a\xFEb"));
+        // One that has just that text as its name looks the same, and is another.
+        let left = |name: &[u8]| Left::unread(Place::Unfinished, OsStr::from_bytes(name));
+        let (odd, text) = (left(b"a\xffb.json"), left(br"a\xFFb.json"));
+        assert_eq!(odd.name, text.name);
+        assert_ne!(odd.id, text.id);
     }
 
     #[test]

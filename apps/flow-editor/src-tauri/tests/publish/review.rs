@@ -1334,6 +1334,62 @@ fn damage_while_the_agent_reads_is_not_covered_by_its_answer() {
     assert!(matches!(a.yes(job, &fresh), State::Opened { .. }));
 }
 
+#[test]
+fn a_last_damage_that_cannot_be_read_holds_nothing_for_good() {
+    let odd = |file: &std::path::Path, how: &str| match how {
+        "folder" => fs::create_dir(file).unwrap(),
+        text => fs::write(file, text).unwrap(),
+    };
+    for (i, how) in ["", "7", "folder"].into_iter().enumerate() {
+        let a = World::new(&format!("last-damage-{i}"));
+        a.noted(&a.publisher);
+        let dir = a.dir.join("data/merges");
+        fs::create_dir_all(&dir).unwrap();
+        let (job, plan) = a.asked();
+        // Another editor finds it, with a review that is none then, and its next one counts.
+        odd(&dir.join("findings.damages"), how);
+        let b = a.beside();
+        let (other, first) = b.asked();
+        assert!(first.review.history.is_some(), "{how}");
+        assert!(dir.join("findings.set-aside-1").exists(), "{how}");
+        assert!(dir.join("findings.review-needed").exists(), "{how}");
+        b.publisher.review(other, first.ask, "claude").unwrap();
+        assert_eq!(b.next(other, first.ask).review.history, None, "{how}");
+        assert!(!dir.join("findings.review-needed").exists());
+        stop(&b, other);
+        // The answer from before does not fit by chance.
+        let State::Confirm { plan: again } = said_yes(&a, job, &plan, Answers::default()) else {
+            panic!("it was taken: {how}")
+        };
+        assert!(again.review.history.is_some(), "{how}");
+        stop(&a, job);
+        std::mem::forget(b);
+        // It is over for good, also after a restart.
+        let next = a.restarted();
+        assert!(matches!(next.confirmed(), State::Opened { .. }), "{how}");
+        std::mem::forget(next);
+    }
+}
+
+#[test]
+fn a_last_damage_that_is_gone_while_a_review_is_needed_is_a_new_one() {
+    let a = World::new("damage-gone");
+    a.noted(&a.publisher);
+    let (job, plan) = a.asked();
+    let dir = a.dir.join("data/merges");
+    fs::write(dir.join("findings.review-needed"), "").unwrap();
+    let b = a.beside();
+    for _ in 0..2 {
+        let (other, _) = b.asked();
+        stop(&b, other);
+    }
+    assert!(!dir.join("findings.review-needed").exists());
+    std::mem::forget(b);
+    let after = said_yes(&a, job, &plan, Answers::default());
+    assert!(matches!(after, State::Confirm { .. }), "it was taken");
+    stop(&a, job);
+}
+
 /// `a`, asked with nothing found, and where another editor's note of what must be fixed in the very
 /// same file is, made elsewhere.
 fn found_elsewhere(name: &str) -> (World, std::path::PathBuf) {

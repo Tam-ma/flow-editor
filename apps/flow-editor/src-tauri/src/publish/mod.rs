@@ -299,7 +299,7 @@ pub enum Fate {
     NoPull,
     /// GitHub was asked to open it, and its answer is missing or says nothing. Its note is there.
     Unknown,
-    /// Nothing was tried: another editor is publishing.
+    /// Nothing was tried: the notes are in use.
     Busy,
     /// Nothing was sent: a note of another publish has one of the versions.
     Held,
@@ -325,6 +325,8 @@ pub struct Failure {
     pub report: Option<Report>,
     /// The last lines of the check.
     pub log: Vec<String>,
+    /// Why the note on this computer does not say that no pull request was opened.
+    pub unnoted: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -360,6 +362,8 @@ pub enum State {
         missing: Vec<Missing>,
         report: Option<Report>,
         log: Vec<String>,
+        /// Why the note on this computer does not say that no pull request was opened.
+        unnoted: Option<String>,
     },
     Cancelled,
 }
@@ -394,7 +398,7 @@ struct Job {
 #[derive(Default)]
 pub struct Publisher {
     job: Mutex<Option<Arc<Job>>>,
-    /// The number of every publish so far: none is taken twice.
+    /// The number of every publish that was started, or cancelled before that: none is taken twice.
     had: Mutex<BTreeSet<String>>,
     /// How many times the page went away. Read and written with `job` held, as `held` is.
     turn: AtomicU64,
@@ -510,8 +514,8 @@ impl Publisher {
     }
 
     /// Sets aside what has the name of a note and can never be read as one.
-    pub fn set_aside(&self, name: &str) -> Result<(), HostError> {
-        self.places().1.set_aside(name)
+    pub fn set_aside(&self, id: &str) -> Result<(), HostError> {
+        self.places().1.set_aside(id)
     }
 
     /// The turn of the page that is there now, which a start from it is given with.
@@ -529,9 +533,6 @@ impl Publisher {
         setup: Setup,
         request: Request,
     ) -> Result<(), HostError> {
-        if id.is_empty() || id.len() > 64 {
-            return Err(invalid("a publish needs a number of its own"));
-        }
         let flows = flows_of(&setup.flows, &request)?;
         if request.agent.as_ref().is_some_and(|a| !agent::is_known(a)) {
             return Err(invalid("that agent is not known"));
@@ -582,8 +583,8 @@ impl Publisher {
                 "something is being published already",
             ));
         }
-        if !self.had.lock().unwrap().insert(id.into()) {
-            return Err(invalid("that publish was started before"));
+        if !self.take(id)? {
+            return Err(invalid("that publish was started or cancelled before"));
         }
         let job = Arc::new(Job {
             id: id.into(),
@@ -607,6 +608,14 @@ impl Publisher {
             .map_err(io)?;
         *now = Some(job);
         Ok(())
+    }
+
+    /// Whether the number of a publish was not taken before. It is from here on. Asked with `job` held.
+    fn take(&self, id: &str) -> Result<bool, HostError> {
+        if id.is_empty() || id.len() > 64 {
+            return Err(invalid("a publish needs a number of its own"));
+        }
+        Ok(self.had.lock().unwrap().insert(id.into()))
     }
 
     fn job(&self, id: &str) -> Result<Arc<Job>, HostError> {
@@ -642,8 +651,14 @@ impl Publisher {
         Ok(())
     }
 
-    /// Stops it, and removes what it made. Refused once the branch is being sent.
+    /// Stops it, and removes what it made. Refused once the branch is being sent. One that was never
+    /// started is not started any more either: its start may still be on its way.
     pub fn cancel(&self, job: &str) -> Result<(), HostError> {
+        let now = self.job.lock().unwrap();
+        if !now.as_ref().is_some_and(|j| j.id == job) && self.take(job)? {
+            return Ok(());
+        }
+        drop(now);
         let job = self.job(job)?;
         if job.is_over() || job.cancel() {
             return Ok(());

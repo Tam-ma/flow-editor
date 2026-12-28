@@ -17,7 +17,7 @@ use sha2::{Digest, Sha512};
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Manager, Runtime, State};
@@ -331,9 +331,12 @@ fn new_home() -> std::io::Result<PathBuf> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
+    // Two may be made at the very same time, as the clock has it.
+    static COUNT: AtomicU64 = AtomicU64::new(0);
     let home = std::env::temp_dir().join(format!(
-        "tamma-flow-editor-tools-{}-{now:x}",
-        std::process::id()
+        "tamma-flow-editor-tools-{}-{now:x}-{}",
+        std::process::id(),
+        COUNT.fetch_add(1, Ordering::Relaxed)
     ));
     make_private(&home)?;
     Ok(home)
@@ -470,6 +473,15 @@ pub(crate) async fn tools_read<R: Runtime>(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn two_homes_at_the_same_time_are_two() {
+        let homes =
+            [(); 4].map(|_| std::thread::spawn(|| [(); 50].map(|_| super::new_home().unwrap())));
+        for home in homes.into_iter().flat_map(|h| h.join().unwrap()) {
+            std::fs::remove_dir(home).unwrap();
+        }
+    }
+
     use super::*;
     use crate::github::Ask;
     #[cfg(unix)]

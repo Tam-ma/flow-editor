@@ -1258,10 +1258,11 @@ export const SCENES: Scene[] = [
   },
   {
     name: "publish-elsewhere",
-    says: "Publish: another window may be publishing this right now: a link to GitHub, and nothing to forget.",
+    says: "Publish: the notes are in use, so this publish may be going on: a link to GitHub, and nothing to forget.",
     go: async (page) => {
       const note = {
         place: "unfinished" as const,
+        id: "a",
         name: "a".repeat(40),
         branch: "flow/lite-sample-pack-1.1.1",
         versions: [{ folder: "lite", id: "sample-pack", version: "1.1.1" }],
@@ -1271,7 +1272,7 @@ export const SCENES: Scene[] = [
         stranger: false,
         broken: null,
         path: null,
-        busy: "another" as const,
+        busy: "in-use" as const,
         mark: "a-made-up-mark",
       };
       await publishing(page, { left: [note] });
@@ -1284,6 +1285,7 @@ export const SCENES: Scene[] = [
     go: async (page) => {
       const note = {
         place: "unfinished" as const,
+        id: "a",
         name: "a".repeat(40),
         branch: null,
         versions: [],
@@ -1317,8 +1319,8 @@ export const SCENES: Scene[] = [
       const [one, two] = ["flow/lite-sample-pack-1.1.0", "flow/local-sample.one-1.0.0"];
       await publishing(page, {
         left: [
-          { ...note, place: "merges", name: "5", branch: one, pull: 5 },
-          { ...note, place: "publishes", name: "p", branch: two, pull: null },
+          { ...note, place: "merges", id: "5", name: "5", branch: one, pull: 5 },
+          { ...note, place: "publishes", id: "p", name: "p", branch: two, pull: null },
         ],
       });
       await expect(page.getByTestId("earlier-note")).toHaveCount(2);
@@ -1423,12 +1425,12 @@ export const SCENES: Scene[] = [
   },
   {
     name: "publish-busy",
-    says: "Publish: another editor window is publishing, so nothing was sent.",
+    says: "Publish: the notes on this computer are in use, so nothing was sent.",
     go: async (page) => {
-      const message = "another editor window is publishing now: nothing was sent from here";
+      const message = "the notes of publishes are in use right now: try again";
       const failed = { state: "failed", step: "push", message, fate: "busy" };
       await ends(page, { ...failed, missing: [], report: null, log: [] });
-      await expect(page.getByTestId("publish-failed")).toContainText("Another editor window");
+      await expect(page.getByTestId("publish-failed")).toContainText("in use right now");
     },
   },
   {
