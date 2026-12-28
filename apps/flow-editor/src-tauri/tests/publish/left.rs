@@ -7,7 +7,7 @@ use std::fs;
 use std::path::PathBuf;
 use tamma_flow_editor_lib::flows::ErrorKind;
 use tamma_flow_editor_lib::publish::{
-    review::Answers, Broken, Contents, Fate, Left, Place, Plan, Publisher, State, Version,
+    review::Answers, Broken, Busy, Contents, Fate, Left, Place, Plan, Publisher, State, Version,
 };
 
 /// A publish that GitHub refused to open, and its note.
@@ -184,7 +184,7 @@ fn a_version_with_a_note_is_not_published_again_before_it_is_forgotten() {
     let (w, note) = left("again");
     // The branch may be gone from GitHub by now: the note counts all the same.
     w.hub(&["branch", "-D", BRANCH]);
-    let start = |w: &World| w.publisher.start(w.setup(), w.request());
+    let start = |w: &World| starts(&w.publisher, w.setup(), w.request());
     let calls = w.calls();
     let e = start(&w).unwrap_err();
     assert_eq!(e.kind, ErrorKind::Held);
@@ -228,10 +228,10 @@ fn a_note_that_came_after_the_question_holds_the_yes() {
 const OTHER: &str = "lite/other-pack/1.0.0.json";
 
 /// Asks to publish these files, the first of which names the pull request.
-fn publishes(w: &World, files: &[&str]) -> Result<u32, tamma_flow_editor_lib::flows::HostError> {
+fn publishes(w: &World, files: &[&str]) -> Result<u64, tamma_flow_editor_lib::flows::HostError> {
     let mut request = w.request();
     request.flows = files.iter().map(|f| w.chosen(f, "New.")).collect();
-    w.publisher.start(w.setup(), request)
+    starts(&w.publisher, w.setup(), request)
 }
 
 #[test]
@@ -265,7 +265,7 @@ fn a_note_names_every_version_and_holds_each_of_them() {
         let chosen = &mut request.flows[0];
         chosen.file = format!("products/{file}");
         w.put("checkout", &chosen.file, &chosen.text);
-        let e = w.publisher.start(w.setup(), request).unwrap_err();
+        let e = starts(&w.publisher, w.setup(), request).unwrap_err();
         assert_eq!(e.kind, ErrorKind::Held, "{file}: {e}");
     }
     assert_eq!(w.calls(), calls);
@@ -303,7 +303,7 @@ fn nothing_is_published_while_a_note_or_their_folder_cannot_be_read() {
         (&folder, Broken::Unread, UNREAD),
     ] {
         cannot();
-        let e = w.publisher.start(w.setup(), w.request()).unwrap_err();
+        let e = starts(&w.publisher, w.setup(), w.request()).unwrap_err();
         assert_eq!((e.kind, &*e.message), (ErrorKind::Io, why));
         let shown = w.publisher.unfinished().remove(0);
         assert_eq!((shown.broken, shown.mark), (Some(is), None));
@@ -328,10 +328,7 @@ fn what_can_never_be_a_note_is_only_set_aside_by_the_person() {
     let large = || fs::write(&file, vec![b' '; 4 * 1024 * 1024 + 1]).unwrap();
     // Nobody writes to it, so whoever opens it to read waits for good.
     #[cfg(unix)]
-    let pipe = || {
-        let made = std::process::Command::new("mkfifo").arg(&file).status();
-        assert!(made.unwrap().success());
-    };
+    let pipe = || pipe(&file);
     let folder = || {
         fs::create_dir(&file).unwrap();
         fs::write(file.join("theirs"), "kept").unwrap();
@@ -349,23 +346,19 @@ fn what_can_never_be_a_note_is_only_set_aside_by_the_person() {
     .enumerate()
     {
         odd();
-        let (tell, told) = std::sync::mpsc::channel();
         let (data, setup, request) = (w.dir.join("data"), w.setup(), w.request());
-        std::thread::spawn(move || {
+        let (shown, no, kept, after) = soon(move || {
             let editor = Publisher::default();
             editor.watch(data);
             let shown = editor.unfinished().remove(0);
-            let no = editor.start(setup, request).unwrap_err();
+            let no = starts(&editor, setup, request).unwrap_err();
             let kept = editor.forget(shown.place, &shown.name, "").unwrap_err();
             editor.set_aside(&shown.name).unwrap();
-            let _ = tell.send((shown, no, kept, editor.unfinished()));
+            (shown, no, kept, editor.unfinished())
         });
-        let (shown, no, kept, after) = told
-            .recv_timeout(std::time::Duration::from_secs(20))
-            .unwrap();
         assert_eq!((shown.broken, shown.mark), (Some(Broken::NoNote), None));
         // The window can say where it is.
-        assert_eq!(shown.path.as_ref(), Some(&file));
+        assert_eq!(shown.path, Some(file.display().to_string()));
         assert_eq!((no.kind, &*no.message), (ErrorKind::Io, NO_NOTE));
         assert_eq!(kept.kind, ErrorKind::Io);
         // It has another name now, and nothing holds a publish any more.
@@ -417,7 +410,7 @@ fn only_what_can_never_be_a_note_is_set_aside() {
 fn nothing_is_published_without_a_place_for_its_note() {
     let w = World::new("no-place");
     let refused = |p: &Publisher| {
-        let e = p.start(w.setup(), w.request()).unwrap_err();
+        let e = starts(p, w.setup(), w.request()).unwrap_err();
         assert_eq!(e.kind, ErrorKind::Io);
         assert!(e.message.contains("can't be found or made"), "{e}");
     };
@@ -695,12 +688,9 @@ fn a_note_says_while_another_editor_may_be_at_it() {
         let of = |name: &str| all.iter().find(|l| l.name == name).unwrap().busy;
         (of(&plan.commit), of(&known))
     };
-    // Its own editor can say which one goes on, for a window that did not hear of its start.
-    assert_eq!(w.publisher.running(), Some(job));
-    assert_eq!(other.publisher.running(), None);
     // Looking does not let the publish go wrong, however often.
     for _ in 0..20 {
-        assert_eq!(busy(), (true, false));
+        assert_eq!(busy(), (Some(Busy::Another), None));
     }
     fs::remove_file(w.gh("pause")).unwrap();
     let state = w.rest(job);
@@ -712,7 +702,7 @@ fn a_note_says_while_another_editor_may_be_at_it() {
     let over = || {
         (0..200).any(|_| {
             std::thread::sleep(std::time::Duration::from_millis(10));
-            busy() == (false, false)
+            busy() == (None, None)
         })
     };
     assert!(over());
@@ -738,10 +728,241 @@ fn a_look_at_the_notes_is_no_miss_when_nobody_can_say_who_publishes() {
         "versions": [lite("other-pack", "1.0.0")], "commit": name, "never": null,
         "opened": null } });
     fs::write(w.left(&name), note.to_string()).unwrap();
-    // It cannot be opened, by anybody.
+    // It cannot be opened, by anybody. That is no other editor, and is said as what it is.
     fs::remove_file(&lock).unwrap();
     fs::create_dir(&lock).unwrap();
-    assert!(first.publisher.unfinished()[0].busy);
+    let shown = first.publisher.unfinished().remove(0);
+    assert_eq!(shown.busy, Some(Busy::Unknown));
+    assert_eq!(shown.path, Some(lock.display().to_string()));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_pipe_in_place_of_a_lock_holds_up_no_look_and_no_write() {
+    let w = World::new("pipe");
+    let [(sent, _), _, _, _] = as_before(&w);
+    let dir = w.dir.join("data/unfinished");
+    let lock = dir.join("sending.lock");
+    let (job, plan) = w.asked();
+    let name = "d".repeat(40);
+    let note = json!({ "format": 1, "kept": { "branch": "flow/lite-other-pack-1.0.0",
+        "versions": [lite("other-pack", "1.0.0")], "commit": name, "never": null,
+        "opened": null } });
+    fs::write(w.left(&name), note.to_string()).unwrap();
+    let elsewhere = w.dir.join("elsewhere");
+    let link = || std::os::unix::fs::symlink(&elsewhere, &lock).unwrap();
+    let pipes = || pipe(&lock);
+    for odd in [&pipes as &dyn Fn(), &link] {
+        let _ = fs::remove_file(&lock);
+        odd();
+        let (other, setup, request) = (w.beside(), w.setup(), w.request());
+        let (shown, no, kept) = soon(move || {
+            let shown = other.publisher.unfinished().remove(0);
+            let no = starts(&other.publisher, setup, request).unwrap_err();
+            let kept = forget(&other, &shown).unwrap_err();
+            // It is a part of the same folder, which is not to be removed yet.
+            std::mem::forget(other);
+            (shown, no, kept)
+        });
+        assert_eq!(shown.busy, Some(Busy::Unknown));
+        assert_eq!(no.kind, ErrorKind::Io);
+        for e in [no, kept] {
+            assert!(e.message.contains("sending.lock"), "{e}");
+            assert!(e.message.contains("can't be used"), "{e}");
+            assert!(!e.message.contains("another editor"), "{e}");
+        }
+        // Nor is anything made where a link leads.
+        assert!(!elsewhere.exists());
+    }
+    // Nor after the yes, which is no other editor's doing either.
+    let State::Failed { message, fate, .. } = w.yes(job, &plan) else {
+        panic!();
+    };
+    assert!(message.contains("can't be used"), "{message}");
+    assert_eq!((fate, &*w.branches()), (Fate::NotOpened, "main"));
+    // The locks of an earlier version are opened in the same way.
+    fs::remove_file(&lock).unwrap();
+    for name in ["notes.lock", "merges.lock"] {
+        let lock = w.dir.join("data/merges").join(name);
+        let _ = fs::remove_file(&lock);
+        pipe(&lock);
+        let other = w.beside();
+        let e = soon(move || {
+            let all = other.publisher.unfinished();
+            let shown = all.iter().find(|l| l.place == Place::Publishes);
+            let e = forget(&other, shown.unwrap()).unwrap_err();
+            std::mem::forget(other);
+            e
+        });
+        assert!(e.message.contains(name), "{e}");
+        assert!(sent.exists());
+        fs::remove_file(&lock).unwrap();
+    }
+}
+
+#[test]
+fn a_yes_reaches_only_the_publish_whose_changes_were_shown() {
+    let w = World::new("which-one");
+    w.noted(&w.publisher);
+    let (first, shown) = w.asked();
+    w.publisher.cancel(first).unwrap();
+    w.until(first, |s| matches!(s, State::Cancelled));
+    let (second, plan) = w.asked();
+    // Both are at their first question, so only the number of the publish tells them apart.
+    assert_eq!((shown.ask, plan.ask), (1, 1));
+    let missing =
+        |e: tamma_flow_editor_lib::flows::HostError| assert_eq!(e.kind, ErrorKind::Missing);
+    let no = Answers::default();
+    missing(w.publisher.confirm(first, 1, no).unwrap_err());
+    missing(w.publisher.review(first, 1, "claude").unwrap_err());
+    missing(w.publisher.cancel(first).unwrap_err());
+    missing(w.publisher.read(first).unwrap_err());
+    // One that the host refused was never started: nothing answers to its number.
+    let e = w.publisher.start(99, w.setup(), w.request()).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Busy);
+    missing(w.publisher.read(99).unwrap_err());
+    assert!(matches!(
+        w.publisher.read(second),
+        Ok(State::Confirm { .. })
+    ));
+    assert_eq!(w.branches(), "main");
+    assert!(matches!(w.yes(second, &plan), State::Opened { .. }));
+}
+
+#[test]
+fn an_answer_that_says_a_thing_twice_is_not_read() {
+    for part in ["number", "commit", "account"] {
+        let w = World::new(&format!("twice-{part}"));
+        w.noted(&w.publisher);
+        let (job, plan) = w.asked();
+        let twice = |is: &str, one: String, other: &str| {
+            if is == part {
+                format!("{other}, {one}")
+            } else {
+                one
+            }
+        };
+        // The last one of each is as it should be.
+        let says = format!(
+            "{{ {}, \"head\": {{ {} }}, \"user\": {{ {} }} }}",
+            twice("number", "\"number\": 7".into(), "\"number\": 8"),
+            twice(
+                "commit",
+                format!("\"sha\": \"{}\"", plan.commit),
+                &format!("\"sha\": \"{}\"", "e".repeat(40)),
+            ),
+            twice(
+                "account",
+                "\"login\": \"someone\"".into(),
+                "\"login\": \"another\""
+            ),
+        );
+        fs::write(w.gh("says"), says).unwrap();
+        let state = w.yes(job, &plan);
+        assert!(
+            matches!(&state, State::Failed { fate, .. } if *fate == Fate::Unknown),
+            "{part}: {state:?}"
+        );
+        let [note] = &w.publisher.unfinished()[..] else {
+            panic!("{part}")
+        };
+        assert_eq!(
+            (&*note.name, note.pull, note.never),
+            (&*plan.commit, None, None)
+        );
+    }
+}
+
+#[test]
+fn whatever_ends_as_a_note_does_and_is_none_holds_every_publish() {
+    let w = World::new("odd-names");
+    let dir = w.dir.join("data/unfinished");
+    fs::create_dir_all(&dir).unwrap();
+    // What the app itself puts there is none of them.
+    let commit = "d".repeat(40);
+    for own in [
+        "sending.lock".into(),
+        format!("{commit}.set-aside-1"),
+        format!(".{commit}.json.1-0.next"),
+    ] {
+        fs::write(dir.join(own), "").unwrap();
+    }
+    w.noted(&w.publisher);
+    assert!(w.publisher.unfinished().is_empty());
+    // Files beside that folder, which no name from the window leads to.
+    let outside = w.dir.join("data/outside.json");
+    fs::write(&outside, "theirs").unwrap();
+
+    let mut odd: Vec<std::ffi::OsString> = vec![
+        "notes.json".into(),
+        ".json".into(),
+        format!("{}.json", "E".repeat(40)).into(),
+        format!("{commit} 2.json").into(),
+    ];
+    for name in &odd {
+        fs::write(dir.join(name), "kept").unwrap();
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        for name in [format!("{commit}.json"), "link.json".into()] {
+            std::os::unix::fs::symlink(w.dir.join("nowhere"), dir.join(&name)).unwrap();
+            odd.push(name.into());
+        }
+        // One to a file that could be read is not the app's either.
+        let name = format!("{}.json", "c".repeat(40));
+        std::os::unix::fs::symlink(&outside, dir.join(&name)).unwrap();
+        odd.push(name.into());
+        // Some file systems take no such name.
+        let name = std::ffi::OsString::from_vec(b"a\xffb.json".to_vec());
+        if fs::write(dir.join(&name), "kept").is_ok() {
+            odd.push(name);
+        }
+    }
+    let calls = w.calls();
+    for left in (0..odd.len()).rev() {
+        let shown = w.publisher.unfinished();
+        assert_eq!(shown.len(), left + 1, "{shown:?}");
+        assert!(shown.iter().all(|l| l.broken == Some(Broken::NoNote)));
+        let e = starts(&w.publisher, w.setup(), w.request()).unwrap_err();
+        assert_eq!((e.kind, &*e.message), (ErrorKind::Io, NO_NOTE));
+        // The window is told where each one is, and can say it.
+        serde_json::to_value(&shown).unwrap();
+        assert!(shown[0].path.as_ref().unwrap().contains("unfinished"));
+        let full = outside.with_extension("");
+        for name in [
+            "../outside",
+            full.to_str().unwrap(),
+            "sending",
+            "notes/../notes",
+            "x",
+        ] {
+            assert!(w.publisher.set_aside(name).is_err(), "{name}");
+        }
+        w.publisher.set_aside(&shown[0].name).unwrap();
+    }
+    assert!(w.publisher.unfinished().is_empty());
+    assert_eq!(fs::read(&outside).unwrap(), b"theirs");
+    // Each is there still, under another name.
+    let names = fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name());
+    let aside = names.filter(|n| n.to_string_lossy().contains(".set-aside-"));
+    assert_eq!(aside.count(), odd.len() + 1);
+    assert_eq!(w.calls(), calls);
+    assert!(matches!(w.confirmed(), State::Opened { .. }));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_of_notes_that_leads_nowhere_is_not_an_empty_one() {
+    let w = World::new("nowhere");
+    fs::create_dir_all(w.dir.join("data")).unwrap();
+    let dir = w.dir.join("data/unfinished");
+    std::os::unix::fs::symlink(w.dir.join("nowhere"), &dir).unwrap();
+    w.noted(&w.publisher);
+    let shown = w.publisher.unfinished();
+    assert_eq!(shown[0].broken, Some(Broken::Unread));
+    let e = starts(&w.publisher, w.setup(), w.request()).unwrap_err();
+    assert_eq!((e.kind, &*e.message), (ErrorKind::Io, UNREAD));
 }
 
 #[test]

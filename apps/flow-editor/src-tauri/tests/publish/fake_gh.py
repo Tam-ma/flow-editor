@@ -70,7 +70,10 @@ elif args[:4] == ["api", "--method", "POST", REPO + "/pulls"]:
     if (home / "refuses").exists():
         print(json.dumps(pull))
         fail((home / "refuses").read_text("utf-8") or "gh: Validation Failed (HTTP 422)")
-    print(json.dumps({**pull, **read("opens", {})}))
+    if (home / "says").exists():
+        print((home / "says").read_text("utf-8"))
+    else:
+        print(json.dumps({**pull, **read("opens", {})}))
 elif args[:2] == ["api", "graphql"] and not args[3].startswith("query=query"):
     forbidden("the editor only asks")
 elif args[:2] == ["api", "graphql"]:

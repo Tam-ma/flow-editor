@@ -5,14 +5,36 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(unix)]
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+use tamma_flow_editor_lib::flows::HostError;
 use tamma_flow_editor_lib::publish::{
     review::Answers,
     tools::{Finder, Need, Tool},
     Chosen, Plan, Publisher, Request, Setup, State, Target,
 };
+
+/// Starts a publish under a number of its own, as the window makes one, and gives that.
+pub fn starts(publisher: &Publisher, setup: Setup, request: Request) -> Result<u64, HostError> {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    publisher.start(id, setup, request).map(|()| id)
+}
+
+/// What `work` gives, which it has to within a time: what waits for a pipe waits for good.
+pub fn soon<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+    let (tell, told) = std::sync::mpsc::channel();
+    std::thread::spawn(move || tell.send(work()));
+    told.recv_timeout(Duration::from_secs(20)).unwrap()
+}
+
+#[cfg(unix)]
+pub fn pipe(at: &Path) {
+    let made = Command::new("mkfifo").arg(at).status();
+    assert!(made.unwrap().success());
+}
 
 pub struct World {
     pub dir: PathBuf,
@@ -346,26 +368,26 @@ impl World {
         }
     }
 
-    pub fn start(&self) -> u32 {
+    pub fn start(&self) -> u64 {
         self.start_with(self.setup())
     }
 
     /// Another publish may ask GitHub again.
-    pub fn start_with(&self, setup: Setup) -> u32 {
+    pub fn start_with(&self, setup: Setup) -> u64 {
         let _ = fs::remove_file(self.gh("opened"));
-        self.publisher.start(setup, self.request()).unwrap()
+        starts(&self.publisher, setup, self.request()).unwrap()
     }
 
     /// Waits until there is nothing left for the job to do by itself.
-    pub fn rest(&self, job: u32) -> State {
+    pub fn rest(&self, job: u64) -> State {
         self.until(job, |s| !matches!(s, State::Working { .. }))
     }
 
-    pub fn until(&self, job: u32, good: impl Fn(&State) -> bool) -> State {
+    pub fn until(&self, job: u64, good: impl Fn(&State) -> bool) -> State {
         self.within(Duration::from_secs(60), job, good)
     }
 
-    pub fn within(&self, at_most: Duration, job: u32, good: impl Fn(&State) -> bool) -> State {
+    pub fn within(&self, at_most: Duration, job: u64, good: impl Fn(&State) -> bool) -> State {
         let end = Instant::now() + at_most;
         loop {
             let now = self.publisher.read(job).unwrap();
@@ -378,12 +400,12 @@ impl World {
     }
 
     /// Publishes as far as the question.
-    pub fn asked(&self) -> (u32, Plan) {
+    pub fn asked(&self) -> (u64, Plan) {
         let job = self.start();
         (job, self.plan(job))
     }
 
-    pub fn plan(&self, job: u32) -> Plan {
+    pub fn plan(&self, job: u64) -> Plan {
         match self.rest(job) {
             State::Confirm { plan } => *plan,
             other => panic!("{other:?}"),
@@ -391,7 +413,7 @@ impl World {
     }
 
     /// Says yes, and waits for the end or another question.
-    pub fn yes(&self, job: u32, plan: &Plan) -> State {
+    pub fn yes(&self, job: u64, plan: &Plan) -> State {
         self.publisher
             .confirm(job, plan.ask, Answers::default())
             .unwrap();

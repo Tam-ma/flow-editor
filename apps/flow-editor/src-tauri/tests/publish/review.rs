@@ -46,7 +46,7 @@ fn kept(reason: &str) -> Answers {
     }
 }
 
-fn opens(w: &World, job: u32, plan: &Plan, answers: Answers) -> Value {
+fn opens(w: &World, job: u64, plan: &Plan, answers: Answers) -> Value {
     w.publisher.confirm(job, plan.ask, answers).unwrap();
     let state = w.until(job, |s| !matches!(s, State::Working { .. }));
     assert!(matches!(state, State::Opened { .. }), "{state:?}");
@@ -59,7 +59,7 @@ fn reviews_before_it_asks_and_says_so_in_the_pull_request() {
     let mut request = w.request();
     request.flows[0].changes = vec!["title: first → fine".into()];
     request.reference = vec![("catalog".into(), "{\"actions\":[]}".into())];
-    let job = w.publisher.start(w.setup(), request).unwrap();
+    let job = starts(&w.publisher, w.setup(), request).unwrap();
     let plan = w.plan(job);
     let review = &plan.review;
     assert_eq!(review.why, None);
@@ -220,7 +220,7 @@ fn an_answer_that_is_not_as_asked_is_no_review() {
             fs::write(w.gh("answer"), answer).unwrap();
             let mut request = w.request();
             request.agent = Some(agent.into());
-            let job = w.publisher.start(w.setup(), request).unwrap();
+            let job = starts(&w.publisher, w.setup(), request).unwrap();
             let review = w.plan(job).review;
             assert!(review.why.is_some(), "{agent}: {answer}");
             assert_eq!(review.agent.as_deref(), Some(agent), "{answer}");
@@ -274,7 +274,7 @@ fn says_which_agents_are_ready_and_takes_the_one_that_was_chosen() {
 
     let mut request = w.request();
     request.agent = Some("codex".into());
-    let job = w.publisher.start(w.setup(), request).unwrap();
+    let job = starts(&w.publisher, w.setup(), request).unwrap();
     let plan = w.plan(job);
     assert_eq!(plan.review.name.as_deref(), Some("Codex 9.8.7"));
     assert_eq!(plan.review.model.as_deref(), Some("made-up-1"));
@@ -319,7 +319,7 @@ fn says_which_agents_are_ready_and_takes_the_one_that_was_chosen() {
     // But not in place of the one that was chosen.
     let mut request = w.request();
     request.agent = Some("claude".into());
-    let job = w.publisher.start(w.setup(), request).unwrap();
+    let job = starts(&w.publisher, w.setup(), request).unwrap();
     let review = w.plan(job).review;
     let why = review.why.unwrap();
     assert!(
@@ -517,7 +517,7 @@ fn remembers_the_agent_that_was_chosen() {
     stops(job);
     let mut request = w.request();
     request.agent = Some("codex".into());
-    stops(w.publisher.start(w.setup(), request).unwrap());
+    stops(starts(&w.publisher, w.setup(), request).unwrap());
     assert_eq!(chosen(), (Some("codex"), None));
     let (job, plan) = w.asked();
     assert_eq!(plan.review.agent.as_deref(), Some("codex"));
@@ -527,7 +527,7 @@ fn remembers_the_agent_that_was_chosen() {
     stops(job);
 }
 
-fn stop(w: &World, job: u32) {
+fn stop(w: &World, job: u64) {
     w.publisher.cancel(job).unwrap();
     w.until(job, |s| matches!(s, State::Cancelled));
 }
@@ -544,7 +544,7 @@ fn what_must_be_fixed_does_not_turn_into_a_note_or_go_with_its_batch() {
         }
         let mut request = w.request();
         request.flows = all;
-        let job = w.publisher.start(w.setup(), request).unwrap();
+        let job = starts(&w.publisher, w.setup(), request).unwrap();
         let plan = w.plan(job);
         stop(&w, job);
         plan
@@ -587,7 +587,7 @@ fn what_must_be_fixed_does_not_turn_into_a_note_or_go_with_its_batch() {
     assert_eq!(must(&both(other)).len(), 2);
     let mut alone = w.request();
     alone.flows = vec![w.chosen(other, "Two.")];
-    let job = w.publisher.start(w.setup(), alone).unwrap();
+    let job = starts(&w.publisher, w.setup(), alone).unwrap();
     assert!(must(&w.plan(job)).is_empty());
     stop(&w, job);
     assert_eq!(must(&both(FILE)).len(), 2);
@@ -622,7 +622,7 @@ fn names_nobody_and_closes_nothing_by_what_a_person_wrote() {
         close GH-5, &#64;made-up-person, fixes https://github.com/Tam-ma/flows/issues/6\n\n\
         Closed <https://github.com/Tam-ma/flows/issues/7>. Mail a@b.example, color #abc."
             .into();
-    let job = w.publisher.start(w.setup(), request).unwrap();
+    let job = starts(&w.publisher, w.setup(), request).unwrap();
     let plan = w.plan(job);
     let opened = opens(&w, job, &plan, Answers::default());
     let message = w.hub(&["log", "-1", "--format=%B", BRANCH]);
@@ -710,7 +710,7 @@ fn says_that_codex_has_instructions_of_the_persons_own_and_never_reads_them() {
     let of = |w: &World, agent: &str| {
         let mut request = w.request();
         request.agent = Some(agent.into());
-        let job = w.publisher.start(w.setup(), request).unwrap();
+        let job = starts(&w.publisher, w.setup(), request).unwrap();
         (job, w.plan(job))
     };
     let says = |plan: &Plan| serde_json::to_value(plan).unwrap()["review"]["personal"] == true;
@@ -904,7 +904,7 @@ fn asks_a_real_agent() {
     request.flows[0].note = "Reminders go out for late invoices.".into();
     request.flows[0].changes = vec!["the steps are new".into()];
     let begun = std::time::Instant::now();
-    let job = w.publisher.start(setup, request).unwrap();
+    let job = starts(&w.publisher, setup, request).unwrap();
     let state = w.within(Duration::from_secs(600), job, |s| {
         !matches!(s, State::Working { .. })
     });
@@ -1018,7 +1018,7 @@ fn a_damaged_note_of_findings_is_kept_aside_each_time_and_a_review_is_needed() {
 }
 
 /// Says yes, and waits for what comes of it: the end, or another question.
-fn said_yes(w: &World, job: u32, plan: &Plan, answers: Answers) -> State {
+fn said_yes(w: &World, job: u64, plan: &Plan, answers: Answers) -> State {
     w.publisher.confirm(job, plan.ask, answers).unwrap();
     w.until(job, |s| match s {
         State::Working { .. } => false,

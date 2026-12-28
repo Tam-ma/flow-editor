@@ -42,7 +42,6 @@ const COMMANDS: &[&str] = &[
     "publish_unfinished",
     "publish_forget",
     "publish_set_aside",
-    "publish_running",
     "publish_read",
     "publish_confirm",
     "publish_review",

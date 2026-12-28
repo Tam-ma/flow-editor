@@ -26,10 +26,11 @@ use crate::published::slashed;
 use crate::{flows, io};
 use agent::Agent;
 use left::Notes;
-pub use left::{Broken, Left, Never, Place, Version};
+pub use left::{Broken, Busy, Left, Never, Place, Version};
 use review::{Answers, FileHash, Past, Review};
 use serde::{Deserialize, Serialize};
 use shell::{Shell, Stop};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -379,7 +380,8 @@ struct Progress {
 
 /// A publish under way, or over.
 struct Job {
-    id: u32,
+    /// The window made it, to know this publish by whatever answer is lost.
+    id: u64,
     stop: Arc<Stop>,
     progress: Mutex<Progress>,
     changed: Condvar,
@@ -391,6 +393,8 @@ struct Job {
 #[derive(Default)]
 pub struct Publisher {
     job: Mutex<Option<Arc<Job>>>,
+    /// The number of every publish so far: none is taken twice.
+    had: Mutex<BTreeSet<u64>>,
     marks: Mutex<Option<PathBuf>>,
     notes: Mutex<Notes>,
     past: Arc<Mutex<Past>>,
@@ -504,14 +508,8 @@ impl Publisher {
         self.places().1.set_aside(name)
     }
 
-    /// The number of the publish that goes on, for a window that its start did not tell.
-    pub fn running(&self) -> Option<u32> {
-        let job = self.job.lock().unwrap();
-        job.as_ref().filter(|j| !j.is_over()).map(|j| j.id)
-    }
-
-    /// Starts to publish. Its number is what the rest is asked with.
-    pub fn start(&self, setup: Setup, request: Request) -> Result<u32, HostError> {
+    /// Starts to publish. The rest is asked with `id`, which the window made for this one.
+    pub fn start(&self, id: u64, setup: Setup, request: Request) -> Result<(), HostError> {
         let flows = flows_of(&setup.flows, &request)?;
         if request.agent.as_ref().is_some_and(|a| !agent::is_known(a)) {
             return Err(invalid("that agent is not known"));
@@ -522,7 +520,9 @@ impl Publisher {
         if let Some(agent) = &request.agent {
             notes.chose(agent);
         }
-        self.launch(move |job| job.publish(&setup, &request, &flows, marks, &notes))
+        self.launch(id, move |job| {
+            job.publish(&setup, &request, &flows, marks, &notes)
+        })
     }
 
     /// The notes of earlier publishes. Not while one goes on: it may be about that one.
@@ -540,8 +540,9 @@ impl Publisher {
 
     fn launch(
         &self,
+        id: u64,
         work: impl FnOnce(&Job) -> Result<job::Done, shell::End> + Send + 'static,
-    ) -> Result<u32, HostError> {
+    ) -> Result<(), HostError> {
         let mut now = self.job.lock().unwrap();
         if self.held.load(std::sync::atomic::Ordering::SeqCst) {
             return Err(HostError::new(
@@ -555,8 +556,11 @@ impl Publisher {
                 "something is being published already",
             ));
         }
+        if !self.had.lock().unwrap().insert(id) {
+            return Err(invalid("that publish was started before"));
+        }
         let job = Arc::new(Job {
-            id: now.as_ref().map_or(1, |j| j.id + 1),
+            id,
             stop: Arc::default(),
             progress: Mutex::new(Progress {
                 state: State::Working {
@@ -575,12 +579,11 @@ impl Publisher {
             .name("publish".into())
             .spawn(move || run.run(work))
             .map_err(io)?;
-        let id = job.id;
         *now = Some(job);
-        Ok(id)
+        Ok(())
     }
 
-    fn job(&self, id: u32) -> Result<Arc<Job>, HostError> {
+    fn job(&self, id: u64) -> Result<Arc<Job>, HostError> {
         let now = self.job.lock().unwrap();
         now.as_ref()
             .filter(|j| j.id == id)
@@ -588,12 +591,12 @@ impl Publisher {
             .ok_or_else(|| HostError::new(ErrorKind::Missing, "that publish is over"))
     }
 
-    pub fn read(&self, job: u32) -> Result<State, HostError> {
+    pub fn read(&self, job: u64) -> Result<State, HostError> {
         Ok(self.job(job)?.progress.lock().unwrap().state.clone())
     }
 
     /// The person's yes to the question with this number, with what it needs to say of the review.
-    pub fn confirm(&self, job: u32, ask: u32, answers: Answers) -> Result<(), HostError> {
+    pub fn confirm(&self, job: u64, ask: u32, answers: Answers) -> Result<(), HostError> {
         self.job(job)?
             .reply(ask, |plan| match plan.review.misses(&answers) {
                 Some(why) => Err(invalid(why)),
@@ -602,7 +605,7 @@ impl Publisher {
     }
 
     /// Another review, by this agent from now on, before the question is asked again.
-    pub fn review(&self, job: u32, ask: u32, agent: &str) -> Result<(), HostError> {
+    pub fn review(&self, job: u64, ask: u32, agent: &str) -> Result<(), HostError> {
         self.job(job)?.reply(ask, |_| {
             if !agent::is_known(agent) {
                 return Err(invalid("that agent is not known"));
@@ -614,7 +617,7 @@ impl Publisher {
     }
 
     /// Stops it, and removes what it made. Refused once the branch is being sent.
-    pub fn cancel(&self, job: u32) -> Result<(), HostError> {
+    pub fn cancel(&self, job: u64) -> Result<(), HostError> {
         let job = self.job(job)?;
         if job.is_over() || job.cancel() {
             return Ok(());
@@ -770,7 +773,7 @@ mod unit_tests {
         let publisher = Publisher::default();
         let (go, wait) = std::sync::mpsc::channel::<()>();
         publisher
-            .launch(move |_| {
+            .launch(1, move |_| {
                 let _ = wait.recv();
                 Err(shell::End::Cancelled)
             })
@@ -780,15 +783,23 @@ mod unit_tests {
         ends(&publisher);
         assert_eq!(publisher.hold(), Ok(()));
         let refused = publisher
-            .launch(|_| Err(shell::End::Cancelled))
+            .launch(2, |_| Err(shell::End::Cancelled))
             .unwrap_err();
         assert_eq!(
             (refused.kind, &*refused.message),
             (ErrorKind::Busy, "the editor is restarting to update")
         );
         publisher.let_go();
-        publisher.launch(|_| Err(shell::End::Cancelled)).unwrap();
+        // One that was refused was not started, and can be.
+        publisher.launch(2, |_| Err(shell::End::Cancelled)).unwrap();
         ends(&publisher);
+        // The number of one that was is not taken again, however long it is over.
+        for had in [1, 2] {
+            let e = publisher
+                .launch(had, |_| Err(shell::End::Cancelled))
+                .unwrap_err();
+            assert_eq!(e.kind, ErrorKind::Invalid);
+        }
     }
 
     #[test]

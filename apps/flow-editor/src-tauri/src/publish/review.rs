@@ -429,7 +429,7 @@ impl Past {
         let mixed = self.noted(|past| {
             let mut review = past.mix(review, flows);
             review.damages = past.damages;
-            let needed = past.dir.as_ref().is_some_and(|d| d.join(NEEDED).exists());
+            let needed = is_needed(past.dir.as_ref());
             if needed && asked && review.why.is_none() {
                 // A review was done again: what was lost is found anew from here on, once what it
                 // found is noted.
@@ -463,7 +463,7 @@ impl Past {
             ..review.clone()
         };
         match self.noted(|past| {
-            let needed = past.dir.as_ref().is_some_and(|d| d.join(NEEDED).exists());
+            let needed = is_needed(past.dir.as_ref());
             if needed || past.damages != review.damages {
                 return Some(blocked(LOST.into()));
             }
@@ -507,7 +507,7 @@ impl Past {
     /// files. Nobody notes anything more until what it gives is let go of.
     pub(super) fn still(&mut self, review: &Review) -> Result<Option<Lock>, End> {
         let (same, held) = self.locked(|past| {
-            let needed = past.dir.as_ref().is_some_and(|d| d.join(NEEDED).exists());
+            let needed = is_needed(past.dir.as_ref());
             !needed && past.damages == review.damages && past.missing(review, None).is_none()
         })?;
         if same {
@@ -583,7 +583,7 @@ impl Past {
                     None => {
                         // Noted first: until a review is done again, it is known that one is
                         // needed, and a yes to a review from before is not taken.
-                        fs::write(dir.join(NEEDED), b"").map_err(failed)?;
+                        left::write(&dir.join(NEEDED), b"").map_err(failed)?;
                         let count = (self.damages + 1).to_string();
                         left::write(&dir.join(DAMAGES), count.as_bytes()).map_err(failed)?;
                         self.damages += 1;
@@ -687,6 +687,11 @@ const LOST: &str = "What earlier reviews found was damaged on this computer, so 
 /// How many times the note was damaged so far, beside it.
 const DAMAGES: &str = "findings.damages";
 
+/// Whether that is there. When nobody can say, one is needed.
+fn is_needed(dir: Option<&PathBuf>) -> bool {
+    dir.is_some_and(|d| left::is_there(&d.join(NEEDED)).unwrap_or(true))
+}
+
 fn damages(dir: &Path) -> io::Result<u64> {
     let Some(text) = left::text(&dir.join(DAMAGES))? else {
         return Ok(0);
@@ -740,15 +745,15 @@ fn earlier(finding: &Finding, flows: Option<&[Flow]>) -> Found {
 /// Moves a note that cannot be read out of the way, where a person can still look at it: under a
 /// name of its own, so that no earlier one is written over. Under the lock of the notes.
 pub(super) fn set_aside(file: &Path, end: &str) -> io::Result<PathBuf> {
-    for n in 1.. {
+    let mut n = 1;
+    loop {
         let aside = file.with_extension(format!("{end}-{n}"));
-        // Also a link that leads nowhere is there.
-        if fs::symlink_metadata(&aside).is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
+        if !left::is_there(&aside)? {
             fs::rename(file, &aside)?;
             return Ok(aside);
         }
+        n += 1;
     }
-    unreachable!()
 }
 
 /// What a review is asked with: the same question is not asked twice.
@@ -851,6 +856,31 @@ mod tests {
     }
 
     #[test]
+    fn sets_aside_under_the_next_free_name_and_says_why_it_cannot() {
+        let dir =
+            std::env::temp_dir().join(format!("flow-editor-set-aside-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("x.json");
+        for n in 1..=2 {
+            fs::write(&file, n.to_string()).unwrap();
+            let aside = set_aside(&file, "set-aside").unwrap();
+            assert_eq!(aside, dir.join(format!("x.set-aside-{n}")));
+            assert_eq!(fs::read_to_string(aside).unwrap(), n.to_string());
+        }
+        // Gone meanwhile: that is said too.
+        let e = set_aside(&file, "set-aside").unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::NotFound);
+        // Nobody can say whether a name that is too long is there: the next one is not tried.
+        let long = dir.join(format!("{}.json", "x".repeat(250)));
+        let (tell, told) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tell.send(set_aside(&long, "set-aside")));
+        let done = told.recv_timeout(std::time::Duration::from_secs(20));
+        assert!(done.unwrap().is_err());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn shows_one_line_and_no_place_on_this_computer() {
         let temp = std::env::temp_dir().join("x");
         let text = format!("a\n\u{202e}b  https://u:p@c.d/ in {}", temp.display());
@@ -913,6 +943,47 @@ mod tests {
         // The first contents still have it, whatever the agent says of them now.
         let a = past.with(reviewed("a", vec![]), &[], true);
         assert_eq!(said(&a), ["It says nothing."], "{a:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_was_found_is_not_passed_over_when_its_files_are_odd() {
+        use std::os::unix::fs::symlink;
+        let dir = std::env::temp_dir().join(format!("flow-editor-found-{}", std::process::id()));
+        let anew = |asked: bool| {
+            let mut past = Past::default();
+            past.keep_in(dir.clone());
+            past.with(reviewed("a", vec![]), &[], asked)
+        };
+        let fresh = || {
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+        };
+        fresh();
+        assert_eq!(anew(false).history, None);
+        // Links that lead nowhere: to what was found, to how often that was damaged, and to the
+        // sign that a review is needed.
+        for name in [NOTE, DAMAGES, NEEDED] {
+            fresh();
+            symlink(dir.join("nowhere"), dir.join(name)).unwrap();
+            assert!(anew(false).history.is_some(), "{name}");
+            assert!(dir.join(name).is_symlink(), "{name}");
+        }
+        // A pipe in place of that sign is not waited for when what was found is damaged.
+        fresh();
+        fs::write(dir.join(NOTE), "{ damaged").unwrap();
+        let mut made = std::process::Command::new("mkfifo");
+        assert!(made.arg(dir.join(NEEDED)).status().unwrap().success());
+        let (tell, told) = std::sync::mpsc::channel();
+        let at = dir.clone();
+        std::thread::spawn(move || {
+            let mut past = Past::default();
+            past.keep_in(at);
+            let _ = tell.send(past.with(reviewed("a", vec![]), &[], true));
+        });
+        let said = told.recv_timeout(std::time::Duration::from_secs(20));
+        assert!(said.unwrap().history.is_some());
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

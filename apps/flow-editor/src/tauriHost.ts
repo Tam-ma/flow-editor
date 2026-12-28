@@ -104,8 +104,8 @@ const release: ReleaseHost = {
 /** Publishing, which the host does step by step (src-tauri/src/publish). */
 const publisher: PublishHost = {
   info: () => call<PublishInfo>("publish_info"),
-  start: (checkout: string, request: PublishRequest) =>
-    call<number>("publish_start", { checkout, request }),
+  start: (job: number, checkout: string, request: PublishRequest) =>
+    call<void>("publish_start", { job, checkout, request }),
   read: (job: number) => call<PublishState>("publish_read", { job }),
   confirm: (job: number, ask: number, answers: ReviewAnswers) =>
     call<void>("publish_confirm", { job, ask, answers }),
@@ -117,7 +117,6 @@ const publisher: PublishHost = {
   forget: (place: PublishNote["place"], name: string, mark: string) =>
     call<void>("publish_forget", { place, name, mark }),
   setAside: (name: string) => call<void>("publish_set_aside", { name }),
-  running: () => call<number | null>("publish_running"),
   progress: (folder: string, id: string, version: string, file: string) =>
     call<unknown>("publish_progress", { folder, id, version, file }),
   deploy: (commit: string, have: string | null) =>

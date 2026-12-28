@@ -345,11 +345,11 @@ describe("publishing a draft", () => {
     const host = withDraft();
     let go = () => {};
     const start = host.publisher.start.bind(host.publisher);
-    host.publisher.start = async (checkout, request) => {
+    host.publisher.start = async (job, checkout, request) => {
       await new Promise<void>((r) => {
         go = r;
       });
-      return start(checkout, request);
+      return start(job, checkout, request);
     };
     await dialog(host);
     await write();
@@ -368,11 +368,11 @@ describe("publishing a draft", () => {
     host.release.reseed({ latest: { version: "0.2.0", notes: null } });
     let go = () => {};
     const start = host.publisher.start.bind(host.publisher);
-    host.publisher.start = async (checkout, request) => {
+    host.publisher.start = async (job, checkout, request) => {
       await new Promise<void>((r) => {
         go = r;
       });
-      return start(checkout, request);
+      return start(job, checkout, request);
     };
     await dialog(host);
     await write();
@@ -469,6 +469,37 @@ describe("the review", () => {
     expect(host.publisher.answers).toEqual({
       kept: [{ finding: 0, reason: "The owner wants it so." }],
     });
+  });
+
+  it("counts what it found apart from what is left of earlier ones", async () => {
+    const old = { ...must, earlier: true };
+    const name = "Claude Code 1.2.3 found";
+    for (const [findings, says] of [
+      [[must, must], `${name} 2 things that must be fixed.`],
+      [
+        [old],
+        `${name} nothing new that must be fixed, but one thing from an earlier review is left.`,
+      ],
+      [
+        [must, old, old, aside],
+        `${name} one thing that must be fixed, and 2 things from earlier reviews are left.`,
+      ],
+    ] as const) {
+      const host = withDraft();
+      host.publisher.found = { ...cleanReview(), findings: [...findings] };
+      await checked(host);
+      expect(screen.getByTestId("review").querySelector("strong")?.textContent).toBe(says);
+      cleanup();
+    }
+    // When this one came to nothing, all that is listed is from before, and that is said.
+    const host = withDraft();
+    const why = "Claude Code: it ended with an error";
+    host.publisher.found = { ...cleanReview(), why, findings: [old] };
+    await checked(host);
+    const said = screen.getByTestId("review").textContent;
+    expect(said).toContain("This time nobody reviewed it, so it cannot be sent.");
+    expect(said).toContain("What is listed here was found by an earlier review.");
+    expect(said).not.toContain("Nobody has reviewed it");
   });
 
   it("says that nobody reviewed it, keeps what the agent wrote under Details, and asks again", async () => {
@@ -1388,9 +1419,31 @@ describe("the note of a publish", () => {
     expect(plain(screen.getByTestId("publish-failed"))).toBe(`${HELD} `);
   });
 
+  it("that nobody can say of whether another window is at it says why, and is only looked at", async () => {
+    const path = "/made-up/unfinished/sending.lock";
+    await noted({ ...own, busy: "unknown", path });
+    await until("noted");
+    const said = screen.getByTestId("note");
+    expect(plain(said)).toBe(
+      "Nobody can say whether another editor window is publishing this right now. See its pull requests on GitHubChosen for it: local/sample.one@1.0.1. Reviewed commit " +
+        `${own.name}.The file by which editor windows know of each other can't be used. Nothing can be published or forgotten until it can.Look again`,
+    );
+    expect(said.querySelector("details")?.textContent).toContain(path);
+    expect(names(said)).toEqual(["See its pull requests on GitHub", "Look again"]);
+    cleanup();
+    // Next to another draft it is not said to be another window's either.
+    const two = withDraft({ [`${ROOT}/local/sample.two/1.0.0.json`]: flow("sample.two", "1.0.0") });
+    const versions = [{ folder: "local", id: "sample.two", version: "1.0.0" }];
+    two.publisher.left = [{ ...other, versions, busy: "unknown", path }];
+    await dialog(two);
+    const also = await screen.findByTestId("publish-also-sample.two");
+    await waitFor(() => expect(also).toHaveProperty("disabled", true));
+    expect(also.closest(".publish-other")?.textContent).not.toContain("Another editor window");
+  });
+
   it("of a publish that another window may be at is only looked at", async () => {
     const BUSY = "Another editor window may be publishing this right now.";
-    const host = await noted({ ...own, busy: true }, { ...other, busy: true });
+    const host = await noted({ ...own, busy: "another" }, { ...other, busy: "another" });
     await until("noted");
     for (const said of screen.getAllByTestId("note")) {
       expect(plain(said)).toContain(`${BUSY} See its pull requests on GitHub`);
@@ -1398,7 +1451,7 @@ describe("the note of a publish", () => {
       expect(names(said)).toEqual(["See its pull requests on GitHub", "Look again"]);
     }
     // It ended, and its note stays: that is seen when the person comes back.
-    host.publisher.left = [own, { ...other, busy: true }];
+    host.publisher.left = [own, { ...other, busy: "another" }];
     act(() => void window.dispatchEvent(new Event("focus")));
     await screen.findByRole("button", { name: "Forget this note" });
     const [mine, others] = screen.getAllByTestId("note").map(plain);
@@ -1413,7 +1466,7 @@ describe("the note of a publish", () => {
     // It is not said to have ended on the button either, or next to another draft.
     const two = withDraft({ [`${ROOT}/local/sample.two/1.0.0.json`]: flow("sample.two", "1.0.0") });
     const versions = [{ folder: "local", id: "sample.two", version: "1.0.0" }];
-    two.publisher.left = [{ ...other, versions, busy: true }];
+    two.publisher.left = [{ ...other, versions, busy: "another" }];
     await dialog(two);
     expect(label()).toBe("Publish…");
     const also = await screen.findByTestId("publish-also-sample.two");
@@ -1497,6 +1550,11 @@ describe("the note of a publish", () => {
     const unread = { ...other, versions: [], broken: "unread" as const, mark: null };
     await now([unread], "The note is gone. Another editor window", "forgotten");
     expect(requests(host)).toEqual([]);
+    fireEvent.click(button("Go on"));
+    await now([own], STARTED);
+    // What has a name of nothing but the end is another one, and not the whole folder.
+    const odd = { ...none, name: "", broken: "no-note" as const, path: "/x/.json", mark: null };
+    await now([odd], "The note is gone. Another editor window", "forgotten");
   });
 
   it("in the way of a draft leaves what was typed there, until that is sent or closed", async () => {
@@ -1656,14 +1714,19 @@ describe("the note of a publish", () => {
     host.publisher.left = [];
     fireEvent.click(button("Forget this note"));
     await said(host);
-    // Another note was forgotten here, and this one went by itself.
-    host = await noted(own, { ...own, place: "merges", name: "5", pull: 5 });
-    await until("noted");
-    fireEvent.click(button("Forget"));
-    await screen.findByTestId("forgotten");
-    host.publisher.left = [];
-    act(() => void window.dispatchEvent(new Event("focus")));
-    await said(host);
+    // Another note was forgotten here, and this one went by itself: also one with its very name.
+    for (const old of [
+      { place: "merges" as const, name: "5", pull: 5 },
+      { place: "publishes" as const, name: own.name },
+    ]) {
+      host = await noted(own, { ...own, ...old });
+      await until("noted");
+      fireEvent.click(button("Forget"));
+      await screen.findByTestId("forgotten");
+      host.publisher.left = [];
+      act(() => void window.dispatchEvent(new Event("focus")));
+      await said(host);
+    }
   });
 
   it("says at once why it was not forgotten", async () => {
@@ -1686,6 +1749,10 @@ describe("the note of a publish", () => {
     );
     await until("draft");
     expect(label()).toBe("Publish…");
+    // Whether one is open cannot always be seen, so the person is asked to see to it.
+    expect(plain(screen.getByTestId("earlier"))).toContain(
+      "Close earlier versions of the editor before you publish: one that is open may still be publishing, and that can't always be seen from here.",
+    );
     const lines = screen.getAllByTestId("earlier-note");
     const started = `${BRANCH} Started with an earlier version.`;
     const says = [started, started, "Note of an earlier version."];

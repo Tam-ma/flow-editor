@@ -118,7 +118,7 @@ fn puts_several_flows_in_one_pull_request_named_for_the_first() {
     w.put("checkout", other, &text("other-pack", "1.0.0", "fine"));
     let mut request = w.request();
     request.flows.push(w.chosen(other, "Calls the new card."));
-    let job = w.publisher.start(w.setup(), request).unwrap();
+    let job = starts(&w.publisher, w.setup(), request).unwrap();
     let State::Confirm { plan } = w.rest(job) else {
         panic!();
     };
@@ -262,7 +262,7 @@ fn a_cancel_stops_everything_and_leaves_nothing() {
         !serde_json::to_string(&state).unwrap().contains("TOKEN"),
         "{state:?}"
     );
-    let e = w.publisher.start(w.setup(), w.request()).unwrap_err();
+    let e = starts(&w.publisher, w.setup(), w.request()).unwrap_err();
     assert_eq!(e.kind, ErrorKind::Busy);
     let start = Instant::now();
     w.publisher.cancel(job).unwrap();
@@ -497,7 +497,7 @@ fn sends_nothing_when_git_would_send_it_elsewhere() {
             first: vec!["-c".into(), rule.into()],
         },
     );
-    let job = w.publisher.start(setup, w.request()).unwrap();
+    let job = starts(&w.publisher, setup, w.request()).unwrap();
     let State::Failed { message, .. } = w.rest(job) else {
         panic!();
     };
@@ -730,7 +730,7 @@ fn one_editor_at_a_time_writes_to_github() {
     w.put("checkout", elsewhere, &text("other-pack", "1.0.0", "fine"));
     let mut request = other.request();
     request.flows = vec![other.chosen(elsewhere, "New.")];
-    let second = other.publisher.start(other.setup(), request).unwrap();
+    let second = starts(&other.publisher, other.setup(), request).unwrap();
     let asked = other.plan(second);
     let State::Failed { fate, .. } = other.yes(second, &asked) else {
         panic!();
@@ -777,7 +777,7 @@ fn ends_in_time_when_the_editor_quits_and_says_so_the_next_time() {
 #[test]
 fn refuses_before_it_starts_what_it_must_not_publish() {
     let w = World::new("refuses");
-    let refuse = |request: Request| w.publisher.start(w.setup(), request).unwrap_err();
+    let refuse = |request: Request| starts(&w.publisher, w.setup(), request).unwrap_err();
 
     let mut r = w.request();
     r.flows[0].text.push(' ');
@@ -831,7 +831,7 @@ fn says_what_is_missing_before_anything_else() {
     setup.finder.given.remove(&Need::Gh);
     setup.finder.given.remove(&Need::Cargo);
     setup.finder.dirs.clear();
-    let job = w.publisher.start(setup, w.request()).unwrap();
+    let job = starts(&w.publisher, setup, w.request()).unwrap();
     let State::Failed { missing, .. } = w.rest(job) else {
         panic!();
     };
@@ -990,7 +990,7 @@ fn asks_the_real_repository_and_sends_nothing() {
         flows: vec![chosen],
     };
     let begun = Instant::now();
-    let job = w.publisher.start(setup, request).unwrap();
+    let job = starts(&w.publisher, setup, request).unwrap();
     let mut last = String::new();
     let state = loop {
         let now = w.publisher.read(job).unwrap();

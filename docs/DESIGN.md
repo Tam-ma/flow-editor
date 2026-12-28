@@ -681,8 +681,12 @@ Once the yes was given it may have been opened, until the host says otherwise: w
 cannot read how far it is, also at the first look, it says so and asks for the same publish again. A
 yes whose answer was lost is no refusal: it is told in the same way, and that goes away with the
 next answer. From the yes on the window asks nothing, also when it is opened again, until the host
-asks. When the answer to the start is what was lost, the window asks the host which publish goes on,
-and follows that one.
+asks. The window makes the number of a publish itself, at random, so that none from before a reload
+has it, and hands it over with the start; the host refuses one that it had before. When the answer
+to the start is what was lost, the window asks for just that number. The host knows it, or says that
+it does not, and then nothing was started. So a yes reaches only the publish whose changes are
+shown. An error while the request is still being made never reaches the host: it is a start that
+failed.
 
 **The review** (`review.rs`, `agent.rs`) is made by a coding agent that is installed and signed in
 on the computer, through its own command line: Claude Code or Codex. Another one is a new entry in
@@ -798,32 +802,43 @@ cannot be ticked, and the host refuses, at the start and again right before anyt
 of another version holds nothing. A damaged one names no version, so it may be of any, and holds
 every publish until it is forgotten. A note that cannot be read just now, or a folder of notes that
 cannot be read, holds every publish too: "A note can't be read right now. Try again." It is not
-called damaged, and can be forgotten only once it is read. What can never be read as a note, for it
-is no file or larger than 4 MiB, holds every publish as well. The window names its file, with the
-whole path only under Details, says that nobody knows which publish it was of and to look on GitHub
-first, and offers "Set it aside". Only that click gives it another name in the same folder
-(`<commit>.set-aside-1`, `-2`, …), under the lock below, with nothing written over and nothing in it
-changed.
+called damaged, and can be forgotten only once it is read. Whatever else ends in `.json` in that
+folder holds every publish as well, for it can never be read as a note: it is no file, or a link,
+wherever that leads, or larger than 4 MiB, or its name is not that of a commit. Only an entry that
+is not there is missing. The window names its file, with the whole path only under Details, says
+that nobody knows which publish it was of and to look on GitHub first, and offers "Set it aside".
+Only that click gives it another name in the same folder (`<name>.set-aside-1`, `-2`, …), under the
+lock below, with nothing written over and nothing in it changed. What the window asks for is only
+compared with the names in the folder, and never made into a path. The app's own other files there
+have other ends: the lock, what was set aside, and what is half written.
 
 One editor at a time writes to GitHub: from before the push until GitHub has answered, and while a
 note is forgotten, it holds a lock (`unfinished/sending.lock`), which the system lets go of when the
 program ends in any way. Another editor that wants to write says that one is publishing. One that
 lists the notes looks first whether the lock is held, and makes its file when there is none yet, so
-that this holds for the very first publish too. While it is, or when that cannot be found out, a
-note of which nobody knows how it ended says "Another editor window may be publishing this right
-now.", with the link, and no word of its branch or of forgetting it. That look shares the lock with
-others that look, for as long as the reading takes, and one that wants to write waits a second for
-it. Nothing is decided by a time: how long a note is there says nothing. The window reads the notes
-again when the person comes back to it, when the dialog opens, and after something was refused,
-since another editor may have changed them; only the answer to the last reading counts.
+that this holds for the very first publish too. While it is, a note of which nobody knows how it
+ended says "Another editor window may be publishing this right now.", with the link, and no word of
+its branch or of forgetting it. That look shares the lock with others that look, for as long as the
+reading takes, and one that wants to write waits a second for it. A pipe, a link or anything else in
+place of the lock is not opened, for that could wait for good. Then no publish starts and no note is
+forgotten, and the window says that the file can't be used, which is something else than another
+editor that is publishing: such a note says "Nobody can say whether another editor window is
+publishing this right now.", with the path under Details. Nothing is decided by a time: how long a
+note is there says nothing. The window reads the notes again when the person comes back to it, when
+the dialog opens, and after something was refused, since another editor may have changed them; only
+the answer to the last reading counts.
 
 **Earlier versions of the app** kept their notes in `publishes` and `merges`. They are read where
 they are, only for a line each: "Started with an earlier version" when it names a branch, else "Note
 of an earlier version", with a link to GitHub, and "Forget". That is done only while this editor
-holds the locks of such a version; when one is open, the window says to close it. An earlier version
-that is opened still goes on with its own notes as it always did: it can finish a publish, remove
-its branch, and merge its pull request. The last account, the chosen agent and what reviews found
-stay in those folders, where both read them.
+holds the locks of such a version; when one is open, the window says to close it. The lock above
+shows whether an editor that knows it is publishing, and nothing of an earlier version, which
+publishes and waits for a yes without it. The locks of such a version show only that it goes on with
+its notes, or writes one at that moment. So the window does not claim to know, and says beside these
+notes to close earlier versions of the editor before publishing. An earlier version that is opened
+still goes on with its own notes as it always did: it can finish a publish, remove its branch, and
+merge its pull request. The last account, the chosen agent and what reviews found stay in those
+folders, where both read them.
 
 A cancel, a failure and the end of the app stop every program it started and delete the
 temporary folder. Once the branch is being sent the app waits at most 30 seconds for the end, and 5

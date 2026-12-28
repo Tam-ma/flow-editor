@@ -69,11 +69,11 @@ describe("a publish", () => {
     expect(s.preparing()).toBe(true);
     let go: (() => void) | null = null;
     const start = host.start.bind(host);
-    host.start = async (checkout, req) => {
+    host.start = async (job, checkout, req) => {
       await new Promise<void>((r) => {
         go = r;
       });
-      return start(checkout, req);
+      return start(job, checkout, req);
     };
     const started = s.start(ROOT, request, [version]);
     done();
@@ -115,11 +115,11 @@ describe("a publish", () => {
     const { host, s, until, start } = session();
     let go = () => {};
     const really = host.start.bind(host);
-    host.start = async (checkout, r) => {
+    host.start = async (job, checkout, r) => {
       await new Promise<void>((f) => {
         go = f;
       });
-      return really(checkout, r);
+      return really(job, checkout, r);
     };
     const begun = start();
     await s.cancel();
@@ -168,7 +168,7 @@ describe("a publish", () => {
     host.read = (async (id: number) => {
       asked.push(id);
       if (!answers) throw new Error("no answer");
-      return read();
+      return read(id);
     }) as typeof host.read;
     const yes = s.confirm(YES);
     await waitFor(() => expect(s.getState()?.unread).toBe("no answer"));
@@ -178,7 +178,7 @@ describe("a publish", () => {
     await yes;
     await until("opened");
     expect(s.getState()?.unread).toBe(null);
-    expect(new Set(asked)).toEqual(new Set([1]));
+    expect(new Set(asked).size).toBe(1);
     expect(host.calls.filter((c) => c === "start")).toHaveLength(1);
     expect(host.calls.filter((c) => c.startsWith("confirm"))).toHaveLength(1);
   });
@@ -255,7 +255,7 @@ describe("a publish", () => {
     expect(other.s.getLeft()).toEqual([NOTE]);
   });
 
-  it("is followed when only the answer to its start was lost", async () => {
+  it("is followed by its own number when only the answer to its start was lost", async () => {
     for (const lost of [new Error("no answer"), new HostError("io", "no answer")]) {
       const { host, s, until, start } = session();
       const really = host.start.bind(host);
@@ -269,17 +269,111 @@ describe("a publish", () => {
       await s.cancel();
       await until("cancelled");
       expect(host.calls).toEqual(["start", "cancel"]);
-      // Nothing goes on there: it failed.
+      // The host knows nothing of it: it was not started, and why is said.
       host.start = () => Promise.reject(lost);
       await start();
-      expect(s.getState()?.state).toMatchObject({ state: "failed", message: "no answer" });
+      expect(s.getState()?.state).toMatchObject({
+        state: "failed",
+        fate: "not-opened",
+        refused: true,
+        message: "no answer",
+      });
     }
-    // What the host itself says is no lost answer, whatever goes on there.
-    const { host, s, start } = session();
-    host.start = () => Promise.reject(new HostError("busy", "something is being published"));
-    host.running = async () => 5;
+  });
+
+  it("is not told apart by luck: each has a number of its own", async () => {
+    const host = new MemoryPublisher();
+    const had: number[] = [];
+    host.start = async (job) => {
+      had.push(job);
+      throw new HostError("busy", "something is being published already");
+    };
+    // Another session for each, as after the window was loaded again.
+    for (let i = 0; i < 50; i++) await new PublishSession(host).start(ROOT, request, [version]);
+    expect(new Set(had).size).toBe(50);
+    expect(had.every((n) => Number.isSafeInteger(n) && n >= 0)).toBe(true);
+  });
+
+  it("that did not start shows nothing of another that waits at its question", async () => {
+    const other = { ...version, id: "sample.two", file: "local/sample.two/1.0.0.json" };
+    const theirs = { ...request, flows: request.flows.map((f) => ({ ...f, ...other })) };
+    const lost = new HostError("io", "no answer");
+    for (const how of ["prepared", "lost", "refused"]) {
+      const { host, s, state, start } = session();
+      await host.start(5, ROOT, theirs);
+      while ((await host.read(5)).state !== "confirm");
+      if (how === "lost") host.start = () => Promise.reject(lost);
+      if (how === "prepared") {
+        // The host is asked nothing at all of one that was never sent to it.
+        const read = vi.spyOn(host, "read");
+        await s.start(ROOT, Promise.reject(lost), [version]);
+        expect(read).not.toHaveBeenCalled();
+      } else await start();
+      // The host was not even asked for one that could not be prepared.
+      expect(host.calls.filter((c) => c === "start")).toHaveLength(how === "refused" ? 2 : 1);
+      expect(state()).toMatchObject({ state: "failed", fate: "not-opened", refused: true });
+      expect(s.getState()?.versions).toEqual([version]);
+      // Neither a yes nor a cancel from here reaches the one that waits.
+      await s.confirm(YES);
+      await s.cancel();
+      expect(host.calls.filter((c) => c !== "start")).toEqual([]);
+      expect((await host.read(5)).state).toBe("confirm");
+      // Nor does a yes with another number.
+      await expect(host.confirm(6, 1, YES)).rejects.toMatchObject({ kind: "missing" });
+    }
+  });
+
+  it("that is over and closed says nothing of the next one", async () => {
+    for (const fails of [false, true]) {
+      const { host, s, until, start } = session();
+      const usual = host.before;
+      host.before = Array(9999).fill({ state: "working", step: "check", said: null });
+      const begun = start();
+      await until("working");
+      await waitFor(() => expect(s.preparing()).toBe(false));
+      // The answer to its cancel takes long, and it is over before that comes.
+      const cancel = host.cancel.bind(host);
+      let answer = () => {};
+      host.cancel = async (job) => {
+        await cancel(job);
+        await new Promise<void>((f) => {
+          answer = f;
+        });
+        if (fails) throw new HostError("busy", "it cannot be stopped any more");
+      };
+      const told = s.cancel();
+      await until("cancelled");
+      await begun;
+      s.clear();
+      host.cancel = cancel;
+      host.before = usual;
+      await start();
+      await until("confirm");
+      host.confirm = () => new Promise(() => {});
+      void s.confirm(YES);
+      answer();
+      await told;
+      expect(s.getState()).toMatchObject({ telling: true, sent: true, refused: null });
+    }
+  });
+
+  it("that was given up closes nothing of the next one", async () => {
+    const { host, s, state, until, start } = session();
     await start();
-    expect(s.getState()?.state).toMatchObject({ state: "failed", refused: true });
+    await until("confirm");
+    // The notes are read slowly, and the next one is over before they are there.
+    const late: (() => void)[] = [];
+    host.unfinished = () => new Promise((f) => late.push(() => f([])));
+    const given = s.giveUp();
+    await until("cancelled");
+    s.clear();
+    host.start = () =>
+      Promise.reject(new HostError("busy", "something is being published already"));
+    const next = start();
+    await until("failed");
+    for (const go of late) go();
+    await Promise.all([given, next]);
+    expect(state()).toMatchObject({ state: "failed", refused: true });
   });
 
   it("counts only the answer to the last look at the notes", async () => {

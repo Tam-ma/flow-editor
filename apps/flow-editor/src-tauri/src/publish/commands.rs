@@ -66,9 +66,10 @@ async fn blocking<T: Send + 'static>(
 #[tauri::command]
 pub async fn publish_start<R: Runtime>(
     app: AppHandle<R>,
+    job: u64,
     checkout: String,
     request: Request,
-) -> Result<u32, HostError> {
+) -> Result<(), HostError> {
     blocking(move || {
         let checkouts = app.state::<crate::Checkouts>();
         let github = app.state::<std::sync::Arc<crate::github::GitHub>>();
@@ -86,7 +87,8 @@ pub async fn publish_start<R: Runtime>(
                 .map_err(|e| HostError::new(ErrorKind::Invalid, e))?;
             (flows, auth)
         };
-        app.state::<Publisher>().start(setup(flows, auth), request)
+        let publisher = app.state::<Publisher>();
+        publisher.start(job, setup(flows, auth), request)
     })
     .await
 }
@@ -117,21 +119,15 @@ pub async fn publish_set_aside<R: Runtime>(
     blocking(move || app.state::<Publisher>().set_aside(&name)).await
 }
 
-/// The number of the publish that goes on.
 #[tauri::command]
-pub fn publish_running(publisher: tauri::State<Publisher>) -> Option<u32> {
-    publisher.running()
-}
-
-#[tauri::command]
-pub fn publish_read(publisher: tauri::State<Publisher>, job: u32) -> Result<State, HostError> {
+pub fn publish_read(publisher: tauri::State<Publisher>, job: u64) -> Result<State, HostError> {
     publisher.read(job)
 }
 
 #[tauri::command]
 pub fn publish_confirm(
     publisher: tauri::State<Publisher>,
-    job: u32,
+    job: u64,
     ask: u32,
     answers: Answers,
 ) -> Result<(), HostError> {
@@ -142,7 +138,7 @@ pub fn publish_confirm(
 #[tauri::command]
 pub fn publish_review(
     publisher: tauri::State<Publisher>,
-    job: u32,
+    job: u64,
     ask: u32,
     agent: String,
 ) -> Result<(), HostError> {
@@ -156,7 +152,7 @@ pub async fn publish_agents<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Agent>,
 }
 
 #[tauri::command]
-pub async fn publish_cancel<R: Runtime>(app: AppHandle<R>, job: u32) -> Result<(), HostError> {
+pub async fn publish_cancel<R: Runtime>(app: AppHandle<R>, job: u64) -> Result<(), HostError> {
     blocking(move || app.state::<Publisher>().cancel(job)).await
 }
 

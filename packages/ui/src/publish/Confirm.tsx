@@ -36,6 +36,10 @@ function What(props: { of: JobVersion; first: boolean; named: boolean }) {
   );
 }
 
+const things = (n: number) => (n === 1 ? "one thing" : `${n} things`);
+const leftOver = (n: number) =>
+  `${things(n)} from ${n === 1 ? "an earlier review is" : "earlier reviews are"} left`;
+
 /** One thing the review found, next to the way to its step. */
 function Finding(props: {
   of: ReviewFinding;
@@ -114,6 +118,9 @@ export function Confirm(props: {
   const musts = review.findings.filter((f) => f.severity === "must_fix");
   const notes = review.findings.filter((f) => f.severity === "note");
   const [must] = musts;
+  /** What this review found itself, and what is left from those before. */
+  const left = musts.filter((f) => f.earlier).length;
+  const fresh = musts.length - left;
   const holds = lost || unreviewed || musts.length > 0;
   const answers = answersOf(review, reasons);
   /** The agent that made this review, or was to make it; another one only when it is not ready. */
@@ -192,14 +199,19 @@ export function Confirm(props: {
         ) : null}
         {unreviewed ? (
           <div className="banner-note warn">
-            <strong>Nobody has reviewed it, so it cannot be sent.</strong>{" "}
+            <strong>
+              {review.findings.length
+                ? "This time nobody reviewed it, so it cannot be sent."
+                : "Nobody has reviewed it, so it cannot be sent."}
+            </strong>{" "}
             {sentence(review.why ?? "")}
+            {review.findings.length ? " What is listed here was found by an earlier review." : null}
           </div>
         ) : must ? (
           <p>
             <strong>
-              {review.name} found {musts.length === 1 ? "one thing" : `${musts.length} things`} that
-              must be fixed.
+              {review.name} found {fresh ? things(fresh) : "nothing new"} that must be fixed
+              {left ? `, ${fresh ? "and" : "but"} ${leftOver(left)}` : null}.
             </strong>
           </p>
         ) : (

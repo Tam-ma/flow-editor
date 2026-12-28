@@ -1271,7 +1271,7 @@ export const SCENES: Scene[] = [
         stranger: false,
         broken: null,
         path: null,
-        busy: true,
+        busy: "another" as const,
         mark: "a-made-up-mark",
       };
       await publishing(page, { left: [note] });
@@ -1293,7 +1293,7 @@ export const SCENES: Scene[] = [
         stranger: false,
         broken: "no-note" as const,
         path: `/made-up/unfinished/${"a".repeat(40)}.json`,
-        busy: false,
+        busy: null,
         mark: null,
       };
       await publishing(page, { left: [note] });
@@ -1311,7 +1311,7 @@ export const SCENES: Scene[] = [
         stranger: false,
         broken: null,
         path: null,
-        busy: false,
+        busy: null,
         mark: "a-made-up-mark",
       };
       const [one, two] = ["flow/lite-sample-pack-1.1.0", "flow/local-sample.one-1.0.0"];

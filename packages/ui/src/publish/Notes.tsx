@@ -59,7 +59,11 @@ function Forget(props: Props & { note: PublishNote; label: string }) {
 const STARTED =
   "This publish was started and didn't finish. Look on GitHub whether its pull request was opened.";
 
-const BUSY = "Another editor window may be publishing this right now.";
+/** Why nobody can say yet how it ended. */
+const BUSY = {
+  another: "Another editor window may be publishing this right now.",
+  unknown: "Nobody can say whether another editor window is publishing this right now.",
+};
 
 /** The same, when it is known that GitHub opened none. */
 const NEVER = {
@@ -84,7 +88,7 @@ function saysOf({ busy, broken, never, pull, contents, stranger }: PublishNote):
   if (broken === "no-note")
     return "Something in the app's folder has the name of a note and can't be read as one.";
   if (broken) return "The note of a publish is damaged, so nobody can say which one it was.";
-  if (busy) return BUSY;
+  if (busy) return BUSY[busy];
   if (never) return NEVER[never];
   if (pull === null) return STARTED;
   return `It was ${openedAs({ contents: contents ?? "unknown", stranger })}`;
@@ -149,9 +153,22 @@ export function Note(props: Props & { note: PublishNote; children?: ReactNode })
       {props.children}
       {notOpened}
       {note.busy ? (
-        <button type="button" onClick={() => void props.session.refresh()}>
-          Look again
-        </button>
+        <>
+          {note.busy === "unknown" ? (
+            <>
+              <p>
+                The file by which editor windows know of each other can't be used. Nothing can be
+                published or forgotten until it can.
+              </p>
+              <Details>
+                <code>{note.path}</code>
+              </Details>
+            </>
+          ) : null}
+          <button type="button" onClick={() => void props.session.refresh()}>
+            Look again
+          </button>
+        </>
       ) : (
         <>
           {note.broken === "no-note" ? (
@@ -212,7 +229,9 @@ export function Earlier(props: Props & { notes: readonly PublishNote[] }) {
           </li>
         ))}
       </ul>
-      Forgetting one removes only its note on this computer. GitHub is not changed.
+      Close earlier versions of the editor before you publish: one that is open may still be
+      publishing, and that can't always be seen from here. Forgetting one of these removes only its
+      note on this computer. GitHub is not changed.
       {notOpened}
     </div>
   );

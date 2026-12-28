@@ -5,7 +5,7 @@ use super::check::sha256;
 use super::left::ASKS;
 use super::shell::{End, Said, Shell, SHORT};
 use super::tools::Need;
-use super::{Failure, Fate, Other, PublishAuth, Pull, FLOWS};
+use super::{strict, Failure, Fate, Other, PublishAuth, Pull, FLOWS};
 use crate::flows::semver;
 use crate::github::copy::{app_helper_for, credential_config, gh_helper};
 use crate::github::secret::Token;
@@ -467,9 +467,9 @@ pub struct New {
 
 /// What GitHub said to the request to open one, each part of it on its own; else `why` not. Only an
 /// answer that says it went well can name one, and only a refusal of GitHub's own says that there
-/// is none.
+/// is none. One that says a thing twice says nothing: the two may differ.
 fn new(text: &str, status: Option<u16>, why: String) -> Result<New, End> {
-    let answer: Value = serde_json::from_str(text).unwrap_or_default();
+    let answer = strict::json(text).unwrap_or_default();
     let is = |range: std::ops::Range<u16>| status.is_some_and(|s| range.contains(&s));
     let number = answer["number"].as_u64().filter(|n| *n > 0);
     if let Some(number) = number.filter(|_| is(200..300)) {
@@ -675,6 +675,19 @@ mod tests {
             (Some(201), Fate::Unknown),
             (None, Fate::Unknown),
         ] {
+            // Said twice, each of them as it should be the second time: it is not known what holds.
+            if status == Some(201) {
+                for text in [
+                    r#"{"number":8,"number":7,"head":{"sha":"a"},"user":{"login":"b"}}"#,
+                    r#"{"number":7,"head":{"sha":"c","sha":"a"},"user":{"login":"b"}}"#,
+                    r#"{"number":7,"head":{"sha":"a"},"user":{"login":"c","login":"b"}}"#,
+                ] {
+                    let Err(End::Failed(f)) = new(text, status, "x".into()) else {
+                        panic!("{text}");
+                    };
+                    assert_eq!(f.fate, Fate::Unknown, "{text}");
+                }
+            }
             // A number counts only in an answer that says it went well.
             let whole = if status == Some(201) { "" } else { whole };
             for text in ["", "{}", r#"{"number":0}"#, r#"{"number":"7"}"#, whole] {

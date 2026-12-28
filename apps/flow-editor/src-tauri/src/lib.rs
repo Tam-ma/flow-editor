@@ -715,7 +715,6 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             publish::commands::publish_unfinished,
             publish::commands::publish_forget,
             publish::commands::publish_set_aside,
-            publish::commands::publish_running,
             publish::commands::publish_read,
             publish::commands::publish_confirm,
             publish::commands::publish_review,
@@ -934,7 +933,7 @@ mod ipc_tests {
         for (cmd, body, kind) in [
             (
                 "publish_start",
-                json!({ "checkout": "/x", "request": { "summary": "x", "flows": [] } }),
+                json!({ "job": 1, "checkout": "/x", "request": { "summary": "x", "flows": [] } }),
                 "not-a-checkout",
             ),
             ("publish_read", json!({ "job": 1 }), "missing"),
@@ -969,7 +968,6 @@ mod ipc_tests {
         assert_eq!(e["kind"], "invalid", "{e}");
         let e = invoke(&w, "publish_set_aside", json!({ "name": "../x" })).unwrap_err();
         assert_eq!(e["kind"], "invalid", "{e}");
-        assert_eq!(invoke(&w, "publish_running", json!({})), Ok(json!(null)));
         let e = invoke(&w, "publish_open", json!({ "page": { "branch": "main" } })).unwrap_err();
         assert_eq!(e["kind"], "invalid", "{e}");
         let _ = std::fs::remove_dir_all(&dir);

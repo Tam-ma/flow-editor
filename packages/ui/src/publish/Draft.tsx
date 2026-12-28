@@ -153,7 +153,7 @@ export function Draft(props: {
     const why = holdOf(c.folder);
     if (why) return `On hold. ${why}`;
     const note = props.notes.find((n) => isIn(n, c));
-    if (note?.busy) return "Another editor window may be publishing it right now.";
+    if (note?.busy === "another") return "Another editor window may be publishing it right now.";
     return note
       ? "A publish with it was started before. Look at its note first, and forget that."
       : undefined;

@@ -157,7 +157,9 @@ export function PublishDialog(props: Props) {
   const named = unfinished.find((n) => versions.some((v) => isIn(n, v)));
   const own =
     named ??
-    unfinished.find((n) => n.name === stopped?.name || (stopped && n.broken && n.name === ""));
+    unfinished.find(
+      (n) => n.name === stopped?.name || (stopped && n.broken === "unread" && n.name === ""),
+    );
   const failed = job?.state.state === "failed" ? job.state : null;
   /** Its note comes first: this version is not published again before that is forgotten. */
   const holds =
@@ -263,7 +265,7 @@ export function PublishDialog(props: Props) {
             {failed.lost ? ` ${LOST}` : null}
           </div>
         ) : null}
-        {!ended ? null : forgotten?.name === stopped.name ? (
+        {!ended ? null : forgotten?.name === stopped.name && forgotten.place === stopped.place ? (
           <Forgotten note={forgotten} />
         ) : (
           <Gone host={host} branch={stopped.branch} />

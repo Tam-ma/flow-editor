@@ -212,10 +212,13 @@ export interface PublishNote {
   stranger: boolean;
   /** With "no-note", what has its name can never be read as one: it is only to be set aside. */
   broken: "damaged" | "unread" | "no-note" | null;
-  /** Where that is on this computer. */
+  /** Where that is on this computer; or the lock, when nobody can say who publishes. */
   path: string | null;
-  /** Another editor is publishing now, and nothing is known of how this one ended: it may be it. */
-  busy: boolean;
+  /**
+   * Another editor is publishing now, or nobody can say whether one is, and nothing is known of how
+   * this one ended: it may be it.
+   */
+  busy: "another" | "unknown" | null;
   /** Which text this was read from, to forget that one only; none when it cannot be read now. */
   mark: string | null;
 }
@@ -250,8 +253,11 @@ export interface PublishHost {
   /** How long to wait between two readings, when that is not the usual time. */
   readonly pauseMs?: number;
   info(): Promise<PublishInfo>;
-  /** Starts to publish from the flows checkout at `checkout`; the number to ask with. */
-  start(checkout: string, request: PublishRequest): Promise<number>;
+  /**
+   * Starts to publish from the flows checkout at `checkout`. The window makes the number `job`, and
+   * asks the rest with it: one that the host had before is refused.
+   */
+  start(job: number, checkout: string, request: PublishRequest): Promise<void>;
   read(job: number): Promise<PublishState>;
   /**
    * The person's yes to the question with this number: it is sent, and its pull
@@ -273,8 +279,6 @@ export interface PublishHost {
   forget(place: PublishNote["place"], name: string, mark: string): Promise<void>;
   /** Gives what can never be read as a note another name, and changes nothing in it. */
   setAside(name: string): Promise<void>;
-  /** The number of the publish that goes on, if there is one: the answer to a start may be lost. */
-  running(): Promise<number | null>;
   /** The pull requests the version may be in and the latest deploys, as GitHub answers. */
   progress(folder: string, id: string, version: string, file: string): Promise<unknown>;
   /** The latest deploy run of a commit of `main`. The page has the report of `have`, `id/attempt`. */

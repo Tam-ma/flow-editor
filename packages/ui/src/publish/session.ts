@@ -93,6 +93,13 @@ export function versionOf(file: string): PublishedVersion {
 export const isIn = (note: PublishNote, v: Omit<PublishedVersion, "file">) =>
   note.versions.some((n) => n.folder === v.folder && n.id === v.id && n.version === v.version);
 
+/** A number that no other publish has, also none from before the window was loaded again. */
+function newId(): number {
+  const [high = 0, low = 0] = crypto.getRandomValues(new Uint32Array(2));
+  // As many bits as a number holds exactly.
+  return (high % 2 ** 21) * 2 ** 32 + low;
+}
+
 export class PublishSession {
   private job: (PublishJob & { id: number | null }) | null = null;
   /** The notes of earlier publishes. */
@@ -125,7 +132,7 @@ export class PublishSession {
 
   /**
    * Whether a publish is asked for that the host does not have yet: one being prepared, or
-   * started and without its number. A restart then would lose it, and what was written for it.
+   * started and not answered. A restart then would lose it, and what was written for it.
    */
   readonly preparing = (): boolean =>
     this.preparations > 0 || (this.job !== null && this.job.id === null && !isOver(this.job.state));
@@ -204,14 +211,16 @@ export class PublishSession {
     };
     this.stopping = false;
     this.set({});
-    let id: number | null = null;
+    const id = newId();
+    let asked = false;
     try {
-      id = await this.host.start(checkout, await request);
+      const all = await request;
+      asked = true;
+      await this.host.start(id, checkout, all);
     } catch (e) {
-      const kind = e instanceof HostError ? e.kind : "io";
-      // Its answer may be all that was lost: then the host goes on with it.
-      if (kind === "io") id = await this.host.running().catch(() => null);
-      if (id === null) {
+      const kind = asked && e instanceof HostError ? e.kind : "io";
+      // Its answer may be all that was lost: then the host knows this very one.
+      if (!asked || kind !== "io" || (await this.isUnknown(id))) {
         const fate = kind === "held" ? "held" : "not-opened";
         this.set({ state: { ...failed(failure(e), fate), refused: true }, telling: false });
         await this.refresh();
@@ -219,11 +228,19 @@ export class PublishSession {
       }
     }
     this.set({ id, telling: false });
-    // It was cancelled before it had a number to be cancelled by.
+    // It was cancelled before the host had it.
     if (this.stopping) await this.cancel();
     else await this.follow(id);
   }
   private stopping = false;
+
+  /** Whether the host says that it knows nothing of this publish. */
+  private isUnknown(id: number): Promise<boolean> {
+    return this.host.read(id).then(
+      () => false,
+      (e) => e instanceof HostError && e.kind === "missing",
+    );
+  }
 
   /**
    * Looks again and again until it is over, or waits for the person. A look that fails says nothing
@@ -280,8 +297,11 @@ export class PublishSession {
     this.set({ telling: true, refused: null });
     try {
       await what(id);
+      if (this.job?.id !== id) return;
       this.set({ telling: false });
     } catch (e) {
+      // It may be over and closed by now, and what is shown another one.
+      if (this.job?.id !== id) return;
       // The host refuses in its own words. Else the answer was lost, and it may be done all the same:
       // what the host says next tells.
       const no = e instanceof HostError && e.kind !== "io";
@@ -323,8 +343,9 @@ export class PublishSession {
 
   /** Ends it at the question, to change something first. */
   async giveUp() {
+    const id = this.job?.id;
     await this.cancel();
-    this.clear();
+    if (this.job?.id === id) this.clear();
   }
 
   /** Forgets one that is over. */

@@ -14,6 +14,7 @@ use crate::published::is_revision;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -75,11 +76,35 @@ impl Drop for Lock {
     }
 }
 
-pub fn try_lock(dir: &Path, name: &str) -> io::Result<Option<Lock>> {
+/// Whether anything has this name, also a link that leads nowhere.
+pub fn is_there(file: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(file) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// Opens the file of a lock, which is made when it is not there. Anything else with its name is not
+/// opened: a pipe is waited for until somebody opens its other end.
+fn lock_file(dir: &Path, name: &str) -> io::Result<fs::File> {
     folder(dir)?;
+    let file = dir.join(name);
+    match fs::symlink_metadata(&file) {
+        Ok(about) if !about.is_file() => {
+            return Err(io::Error::other(format!(
+                "{name} in the app's folder can't be used, for it is no ordinary file"
+            )))
+        }
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
     let mut how = fs::File::options();
-    let file = how.create(true).truncate(false).write(true);
-    let file = file.open(dir.join(name))?;
+    how.create(true).truncate(false).write(true).open(file)
+}
+
+pub fn try_lock(dir: &Path, name: &str) -> io::Result<Option<Lock>> {
+    let file = lock_file(dir, name)?;
     match file.try_lock() {
         Ok(()) => Ok(Some(Lock(file))),
         Err(fs::TryLockError::WouldBlock) => Ok(None),
@@ -189,8 +214,19 @@ pub enum Broken {
     Damaged,
     /// It cannot be read now. That is not damage: the next look may read it.
     Unread,
-    /// What has its name can never be read as one: it is no file, or too large.
+    /// What is there can never be read as one: it is no file, or too large, or its name is not the
+    /// name of one.
     NoNote,
+}
+
+/// Why a note may be of a publish that goes on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Busy {
+    /// Another editor is publishing now.
+    Another,
+    /// Nobody can say whether one is: the lock cannot be used.
+    Unknown,
 }
 
 /// A version of a flow by what it is, wherever its file is: a source's folder may be moved.
@@ -274,11 +310,12 @@ pub struct Left {
     /// GitHub named another account than the one that was said yes to.
     pub stranger: bool,
     pub broken: Option<Broken>,
-    /// Where it is, when it is only to be set aside: for the window, and nowhere else.
-    pub path: Option<PathBuf>,
+    /// Where that is which the person has to look at, when it is no note, or when the lock cannot
+    /// be used: for the window, and nowhere else. It is only shown, so it may be no exact path.
+    pub path: Option<String>,
     /// Another editor may be publishing now, and nothing is known of how this one ended: it may be
     /// it.
-    pub busy: bool,
+    pub busy: Option<Busy>,
     /// The note as it was read, by its hash: only that one is forgotten.
     pub mark: Option<String>,
 }
@@ -297,7 +334,7 @@ impl Left {
             stranger: false,
             broken: Some(Broken::Unread),
             path: None,
-            busy: false,
+            busy: None,
             mark: None,
         }
     }
@@ -321,18 +358,23 @@ const NO_FOLDER: &str = "the app's folder on this computer can't be found or mad
 /// A note as it is, letter by letter; none when there is none. What is no file, or too large for a
 /// note, cannot be read.
 pub fn text(file: &Path) -> io::Result<Option<Vec<u8>>> {
-    found(flows::read_bytes(file, file, LIMIT))
+    found(file, flows::read_bytes(file, file, LIMIT))
 }
 
 /// The same of a file that grows with what is found: it may be as large as it is.
 pub fn text_of_any_size(file: &Path) -> io::Result<Option<Vec<u8>>> {
-    found(flows::read_bytes(file, file, None))
+    found(file, flows::read_bytes(file, file, None))
 }
 
-fn found(text: Result<Vec<u8>, HostError>) -> io::Result<Option<Vec<u8>>> {
+fn found(file: &Path, text: Result<Vec<u8>, HostError>) -> io::Result<Option<Vec<u8>>> {
     match text {
         Ok(text) => Ok(Some(text)),
-        Err(e) if e.kind == ErrorKind::Missing => Ok(None),
+        Err(e) if e.kind == ErrorKind::Missing => {
+            if file.is_symlink() {
+                return Err(io::Error::other("it is a link that leads nowhere"));
+            }
+            Ok(None)
+        }
         Err(e) => Err(io::Error::other(e.message)),
     }
 }
@@ -344,9 +386,17 @@ fn old_branch(text: &[u8]) -> Option<String> {
     is_branch(branch).then(|| branch.to_owned())
 }
 
-/// Whether what is there can never be read as a note. Of what cannot be looked at now, nobody knows.
+/// Whether what is there can never be read as a note, which a link is not either: the app makes
+/// none. Of what cannot be looked at now, nobody knows.
 fn is_no_note(file: &Path) -> bool {
-    fs::metadata(file).is_ok_and(|m| !m.is_file() || m.len() > LIMIT)
+    fs::symlink_metadata(file).is_ok_and(|m| !m.is_file() || m.len() > LIMIT)
+}
+
+/// The name of an entry without the end, as it is shown: what is no text in it is written out.
+fn shown(entry: &OsStr) -> String {
+    let written = || format!("{entry:?}").trim_matches('"').to_owned();
+    let name = entry.to_str().map_or_else(written, str::to_owned);
+    name.strip_suffix(".json").unwrap_or(&name).to_owned()
 }
 
 /// Removes a file. One that is gone already is as good.
@@ -403,12 +453,10 @@ impl Notes {
 
     /// Refuses a publish while any of its versions is in a note, or while nobody can say what is.
     pub fn free(&self, versions: &[Version]) -> Result<(), HostError> {
-        let ready = self
-            .dir(Place::Unfinished)
-            .is_some_and(|d| folder(&d).is_ok());
-        if !ready {
+        let dir = self.dir(Place::Unfinished);
+        let Some(dir) = dir.filter(|d| folder(d).is_ok()) else {
             return Err(HostError::new(ErrorKind::Io, NO_FOLDER));
-        }
+        };
         let all = self.of(Place::Unfinished);
         // Whatever they are of may be one of these versions.
         if let Some(broken) = all.iter().find_map(|l| l.broken) {
@@ -423,20 +471,33 @@ impl Notes {
         if noted.any(|v| versions.contains(v)) {
             return Err(HostError::new(ErrorKind::Held, STARTED));
         }
-        Ok(())
+        // Nothing is sent without it, which is better known before all the checks.
+        lock_file(&dir, SENDING)
+            .map(|_| ())
+            .map_err(|e| crate::io(format!("nothing can be published: {e}")))
     }
 
-    fn get(&self, place: Place, name: &str) -> Option<Left> {
+    /// What an entry of the folder says, when it is there. Those of earlier versions have other
+    /// files beside their notes.
+    fn get(&self, place: Place, entry: &OsStr) -> Option<Left> {
+        let file = self.dir(place)?.join(entry);
+        let name = &*shown(entry);
+        let fits = self.file(place, name).as_ref() == Some(&file);
         let mut left = Left::unread(place, name);
-        if place == Place::Merges {
-            left.pull = name.parse().ok();
-        }
-        let file = self.file(place, name)?;
-        let Ok(text) = text(&file) else {
-            if place == Place::Unfinished && is_no_note(&file) {
+        match place {
+            Place::Unfinished if is_no_note(&file) || !fits => {
+                if is_there(&file).is_ok_and(|there| !there) {
+                    return None;
+                }
                 left.broken = Some(Broken::NoNote);
-                left.path = Some(file);
+                left.path = Some(file.display().to_string());
+                return Some(left);
             }
+            _ if !fits => return None,
+            Place::Merges => left.pull = name.parse().ok(),
+            _ => {}
+        }
+        let Ok(text) = text(&file) else {
             return Some(left);
         };
         let text = text?;
@@ -459,24 +520,31 @@ impl Notes {
         Some(left)
     }
 
-    fn of(&self, place: Place) -> Vec<Left> {
+    /// Whatever ends as a note does. The app's own other files there have other ends.
+    fn entries(&self, place: Place) -> io::Result<Vec<OsString>> {
         let Some(dir) = self.dir(place) else {
-            return vec![];
+            return Ok(vec![]);
         };
-        let names = fs::read_dir(dir).and_then(|all| {
-            let names = all.map(|e| Ok(e?.file_name()));
-            names.collect::<io::Result<Vec<_>>>()
-        });
-        let names = match names {
-            Ok(names) => names,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => vec![],
+        if !is_there(&dir)? {
+            return Ok(vec![]);
+        }
+        let mut names = vec![];
+        for entry in fs::read_dir(dir)? {
+            let name = entry?.file_name();
+            if name.as_encoded_bytes().ends_with(b".json") {
+                names.push(name);
+            }
+        }
+        Ok(names)
+    }
+
+    fn of(&self, place: Place) -> Vec<Left> {
+        let Ok(names) = self.entries(place) else {
             // There may be any note in it.
-            Err(_) => return vec![Left::unread(place, "")],
+            return vec![Left::unread(place, "")];
         };
-        let mut all: Vec<Left> = names
-            .iter()
-            .filter_map(|name| self.get(place, name.to_str()?.strip_suffix(".json")?))
-            .collect();
+        let names = names.iter();
+        let mut all: Vec<Left> = names.filter_map(|name| self.get(place, name)).collect();
         all.sort_by(|a, b| (&a.branch, a.pull, &a.name).cmp(&(&b.branch, b.pull, &b.name)));
         all
     }
@@ -487,7 +555,11 @@ impl Notes {
         let mut all = self.of(Place::Unfinished);
         for left in &mut all {
             let open = left.pull.is_none() && left.never.is_none() && left.broken.is_none();
-            left.busy = busy && open;
+            left.busy = busy.filter(|_| open);
+            if left.busy == Some(Busy::Unknown) {
+                let dir = self.dir(Place::Unfinished);
+                left.path = dir.map(|d| d.join(SENDING).display().to_string());
+            }
         }
         let before = [Place::Publishes, Place::Merges];
         all.extend(before.into_iter().flat_map(|p| self.of(p)));
@@ -497,31 +569,36 @@ impl Notes {
     /// Whether another editor may be publishing, which it may when that cannot be found out. When
     /// none is, none starts to while the lock is held that comes with it, which others who only
     /// look may have too. It is made when it is not there: the first publish makes it as well.
-    fn busy(&self) -> (bool, Option<Lock>) {
+    fn busy(&self) -> (Option<Busy>, Option<Lock>) {
         let Some(dir) = self.dir(Place::Unfinished) else {
-            return (false, None);
+            return (None, None);
         };
-        let mut how = fs::File::options();
-        let how = how.create(true).truncate(false).write(true);
-        match folder(&dir).and_then(|()| how.open(dir.join(SENDING))) {
-            Ok(file) if file.try_lock_shared().is_ok() => (false, Some(Lock(file))),
-            _ => (true, None),
+        let Ok(file) = lock_file(&dir, SENDING) else {
+            return (Some(Busy::Unknown), None);
+        };
+        match file.try_lock_shared() {
+            Ok(()) => (None, Some(Lock(file))),
+            Err(fs::TryLockError::WouldBlock) => (Some(Busy::Another), None),
+            Err(fs::TryLockError::Error(_)) => (Some(Busy::Unknown), None),
         }
     }
 
     /// Gives what can never be read as a note another name in the same folder, under which it is
-    /// none, and changes nothing in it.
+    /// none, and changes nothing in it. The name is only compared with what is in the folder, and
+    /// never made into a path: it comes from the window.
     pub fn set_aside(&self, name: &str) -> Result<(), HostError> {
-        let Some(file) = self.file(Place::Unfinished, name) else {
-            return Err(invalid("that is not the name of a note"));
-        };
+        let changed = || invalid("this has changed since it was shown: look again");
+        let dir = self.dir(Place::Unfinished).ok_or_else(changed)?;
         let _ours = self.sending().map_err(super::progress::failed)?;
-        if !is_no_note(&file) {
-            return Err(invalid("this has changed since it was shown: look again"));
-        }
+        let failed = |e: io::Error| crate::io(format!("it could not be renamed: {e}"));
+        let all = self.entries(Place::Unfinished).map_err(failed)?;
+        let entry = all.iter().find(|entry| {
+            let left = self.get(Place::Unfinished, entry);
+            left.is_some_and(|l| l.name == name && l.broken == Some(Broken::NoNote))
+        });
+        let file = dir.join(entry.ok_or_else(changed)?);
         let done = super::review::set_aside(&file, "set-aside");
-        done.map(|_| ())
-            .map_err(|e| crate::io(format!("it could not be renamed: {e}")))
+        done.map(|_| ()).map_err(failed)
     }
 
     /// Removes a note from this computer, when it still is the one that was shown. One that is gone
@@ -630,6 +707,17 @@ mod tests {
         // A program that does not answer is stopped after that, and its end is waited for twice.
         let held = ASKS + 2 * LIMITS.end;
         assert!(held + Duration::from_secs(10) <= WAITS);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_name_that_is_no_text_is_shown_and_told_apart() {
+        use std::os::unix::ffi::OsStrExt;
+        let shown = |name: &[u8]| shown(OsStr::from_bytes(name));
+        assert_eq!(shown(b"abc.json"), "abc");
+        assert_eq!(shown(b".json"), "");
+        let (one, other) = (shown(b"a\xffb.json"), shown(b"a\xfeb.json"));
+        assert_eq!((&*one, &*other), (r"a\xFFb", r"a\xFEb"));
     }
 
     #[test]
