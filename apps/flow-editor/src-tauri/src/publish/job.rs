@@ -3,13 +3,11 @@
 use super::block::{harmless, shown, Block};
 use super::check::{sha256, Bench};
 use super::hub::{self, Account, Copy};
-use super::left::{Note, Notes, Opened};
+use super::left::{Never, Note, Notes, Opened, Version};
 use super::review::{self, Answers, FileHash, Review};
 use super::shell::{End, Shell};
 use super::tools::Need;
-use super::{
-    Contents, Failure, Fate, Flow, Job, Plan, Pull, Reply, Request, Setup, State, Step, FLOWS,
-};
+use super::{Contents, Fate, Flow, Job, Plan, Pull, Reply, Request, Setup, State, Step, FLOWS};
 use crate::flows;
 use crate::layout::Layout;
 use crate::published::{is_revision, plain};
@@ -100,7 +98,7 @@ fn words(summary: &str, flows: &[Flow]) -> Words {
         }
     }
     Words {
-        branch: first.branch(),
+        branch: first.version().branch(),
         title: format!("{folder}/{}@{}: {}", c.id, c.version, harmless(summary)),
         body,
     }
@@ -111,6 +109,7 @@ pub(super) enum Done {
     Opened {
         pull: Pull,
         contents: Contents,
+        stranger: bool,
         unnoted: Option<String>,
     },
     /// The branch is there already, and nothing was sent.
@@ -130,10 +129,12 @@ impl Job {
             Ok(Done::Opened {
                 pull,
                 contents,
+                stranger,
                 unnoted,
             }) => State::Opened {
                 pull,
                 contents,
+                stranger,
                 unnoted,
             },
             Ok(Done::Exists { branch, pull }) => State::Exists { branch, pull },
@@ -306,6 +307,7 @@ impl Job {
                     copy: &work.bench.copy,
                     notes,
                     plan: &plan,
+                    versions: flows.iter().map(Flow::version).collect(),
                 };
                 return send.all(|| unedited(setup, flows));
             }
@@ -447,6 +449,7 @@ struct Send<'a> {
     copy: &'a Copy<'a>,
     notes: &'a Notes,
     plan: &'a Plan,
+    versions: Vec<Version>,
 }
 
 impl Send<'_> {
@@ -456,7 +459,7 @@ impl Send<'_> {
         self.job.stop.too_late()?;
         let _one = self.notes.sending()?;
         // Another editor may have sent one of these versions meanwhile.
-        self.notes.free(&self.plan.files)?;
+        self.notes.free(&self.versions)?;
         self.same_account()?;
         if self.copy.branch(branch)?.is_some() {
             let branch = branch.clone();
@@ -466,8 +469,9 @@ impl Send<'_> {
         self.job.step(Step::Push);
         let note = Note {
             branch: branch.clone(),
-            files: self.plan.files.clone(),
+            versions: self.versions.clone(),
             commit: commit.clone(),
+            never: None,
             opened: None,
         };
         if let Err(e) = self.notes.keep(&note) {
@@ -478,18 +482,26 @@ impl Send<'_> {
             );
         }
         self.notes.signed(&self.plan.account);
-        self.sent(note).map_err(|end| match end {
-            End::Failed(f) if f.fate == Fate::NotOpened => Failure {
-                fate: Fate::NoPull,
-                ..*f
+        self.sent(&note).map_err(|end| {
+            let End::Failed(mut f) = end else {
+                return end;
+            };
+            let never = match f.fate {
+                Fate::NotOpened => Some(Never::Unasked),
+                Fate::NoPull => Some(Never::Refused),
+                _ => None,
+            };
+            if never.is_some() {
+                f.fate = Fate::NoPull;
+                // When that cannot be noted, the note says less than is known, and nothing wrong.
+                let _ = self.notes.keep(&Note { never, ..note });
             }
-            .into(),
-            end => end,
+            End::Failed(f)
         })
     }
 
     /// From here on something may be on GitHub, whatever goes wrong, so the note stays.
-    fn sent(&self, note: Note) -> Result<Done, End> {
+    fn sent(&self, note: &Note) -> Result<Done, End> {
         let Plan {
             branch,
             commit,
@@ -512,34 +524,42 @@ impl Send<'_> {
             )
             .into());
         }
+        let ready = hub::ready(self.copy.shell, account, title, body, branch)?;
         // After the last read from GitHub: another editor that finds something in these files from
-        // here on notes it only once GitHub was told.
+        // here on notes it only once GitHub was told. It waits for that, so nothing but the one
+        // request is done meanwhile.
         let held = self.job.past.lock().unwrap().still(review)?;
-        let answer = hub::open(self.copy.shell, account, title, body, branch);
+        let answer = hub::open(self.copy.shell, &ready);
         drop(held);
         let hub::New { pull, head, login } = answer?;
         // GitHub opens what the branch has at that moment.
         let contents = match head.filter(|c| is_revision(c)) {
-            Some(head) if head == *commit && login.is_some_and(|l| l != *account) => {
-                Contents::OtherAccount
-            }
             Some(head) if head == *commit => Contents::Reviewed,
             Some(_) => Contents::Other,
             None => Contents::Unknown,
         };
-        let noted = if contents == Contents::Reviewed {
+        let stranger = login.is_some_and(|l| l != *account);
+        let noted = if contents == Contents::Reviewed && !stranger {
             // What was found is done with. When that cannot be noted, it comes back with the next
             // publish of these files.
             let _ = self.job.past.lock().unwrap().forget(review);
             self.notes.drop(commit)
         } else {
             let pull = pull.number;
-            let opened = Some(Opened { pull, contents });
-            self.notes.keep(&Note { opened, ..note })
+            let opened = Some(Opened {
+                pull,
+                contents,
+                stranger,
+            });
+            self.notes.keep(&Note {
+                opened,
+                ..note.clone()
+            })
         };
         Ok(Done::Opened {
             pull,
             contents,
+            stranger,
             unnoted: noted.err().map(|e| e.to_string()),
         })
     }

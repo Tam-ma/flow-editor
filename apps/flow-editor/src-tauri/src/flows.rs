@@ -428,19 +428,27 @@ pub const LIMIT: u64 = 4 * 1024 * 1024;
 /// The text of a regular file of at most [`LIMIT`]. Anything else (a folder, a pipe, a
 /// device) is refused before it is opened: opening or reading one may never end.
 pub fn read_small(file: &Path, name: &Path) -> Result<String, HostError> {
+    String::from_utf8(read_bytes(file, name)?).map_err(|_| refuse(name, "is not UTF-8 text"))
+}
+
+fn refuse(name: &Path, why: &str) -> HostError {
+    HostError::new(ErrorKind::Io, format!("{} {why}", name.display()))
+}
+
+/// The same, whatever is in it.
+pub fn read_bytes(file: &Path, name: &Path) -> Result<Vec<u8>, HostError> {
     use std::io::Read;
-    let refuse = |why: &str| HostError::new(ErrorKind::Io, format!("{} {why}", name.display()));
     if !fs::metadata(file).map_err(|e| io_error(e, file))?.is_file() {
-        return Err(refuse("is not a file"));
+        return Err(refuse(name, "is not a file"));
     }
     let mut bytes = vec![];
     fs::File::open(file)
         .and_then(|f| f.take(LIMIT + 1).read_to_end(&mut bytes))
         .map_err(|e| io_error(e, file))?;
     if bytes.len() as u64 > LIMIT {
-        return Err(refuse("is larger than 4 MiB"));
+        return Err(refuse(name, "is larger than 4 MiB"));
     }
-    String::from_utf8(bytes).map_err(|_| refuse("is not UTF-8 text"))
+    Ok(bytes)
 }
 
 /// How a write treats a file that is already there.

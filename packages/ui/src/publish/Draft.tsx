@@ -9,7 +9,7 @@ import { Published } from "./Published.tsx";
 import { Details, Others, useBrowser } from "./parts.tsx";
 import type { PublishedVersion } from "./progress.ts";
 import { summaryOf } from "./rules.ts";
-import { type PublishSession, useProgress } from "./session.ts";
+import { isIn, type PublishSession, useProgress } from "./session.ts";
 
 const keyOf = (c: Choice) => c.file;
 
@@ -140,7 +140,7 @@ export function Draft(props: {
   const whyNot = (c: Choice) => {
     const why = holdOf(c.folder);
     if (why) return `On hold. ${why}`;
-    return props.notes.some((n) => n.files.includes(c.file))
+    return props.notes.some((n) => isIn(n, c))
       ? "A publish with it was started before. Look at its note first, and forget that."
       : undefined;
   };

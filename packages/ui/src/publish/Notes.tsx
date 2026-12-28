@@ -1,7 +1,7 @@
 /** The notes that publishes left on this computer: a way to GitHub, and to forget them here. */
 import { type ReactNode, useState } from "react";
 import type { Host } from "../host.ts";
-import type { PublishNote, PullContents } from "./host.ts";
+import type { PublishNote, PublishOpened } from "./host.ts";
 import { sentence, useBrowser } from "./parts.tsx";
 import type { PublishSession } from "./session.ts";
 
@@ -33,9 +33,7 @@ function Forget(props: Props & { note: PublishNote; label: string }) {
   const { session, note } = props;
   const [refused, setRefused] = useState<string | null>(null);
   const forget = async () => {
-    const why = await session.forget(note);
-    if (why === null) props.onForgotten(note);
-    else setRefused(why);
+    setRefused(await session.forget(note, () => props.onForgotten(note)));
   };
   return (
     <>
@@ -60,19 +58,44 @@ function Forget(props: Props & { note: PublishNote; label: string }) {
 const STARTED =
   "This publish was started and didn't finish. Look on GitHub whether its pull request was opened.";
 
-/** How a pull request was opened that is to be looked at. */
-export const OPENED: Record<Exclude<PullContents, "reviewed">, string> = {
-  other: "opened, but not with what was reviewed.",
-  "other-account": "opened, but by another account than the one you said yes to.",
-  unknown: "opened, and GitHub didn't say whether with what was reviewed.",
+/** The same, when it is known that GitHub opened none. */
+const NEVER = {
+  refused: "This publish was started, and GitHub refused to open its pull request.",
+  unasked: "This publish was started, and ended before GitHub was asked to open its pull request.",
 };
 
+/** How a pull request was opened that is to be looked at: with what, and by whom. */
+export function openedAs({ contents, stranger }: Pick<PublishOpened, "contents" | "stranger">) {
+  const account = "by another account than the one you said yes to.";
+  if (contents === "reviewed") return `opened, but ${account}`;
+  const what =
+    contents === "other"
+      ? "opened, but not with what was reviewed."
+      : "opened, and GitHub didn't say whether with what was reviewed.";
+  return stranger ? `${what} It was opened ${account}` : what;
+}
+
 /** What a note says, as far as it can be read. */
-function saysOf({ broken, pull, contents }: PublishNote): string {
+function saysOf({ broken, never, pull, contents, stranger }: PublishNote): string {
   if (broken === "unread") return "A note can't be read right now. Try again.";
   if (broken) return "The note of a publish is damaged, so nobody can say which one it was.";
+  if (never) return NEVER[never];
   if (pull === null) return STARTED;
-  return `It was ${OPENED[contents && contents !== "reviewed" ? contents : "unknown"]}`;
+  return `It was ${openedAs({ contents: contents ?? "unknown", stranger })}`;
+}
+
+/** The note that was shown is gone, and it was not forgotten here: nobody knows more than that. */
+export function Gone(props: { host: Host; branch: string | null }) {
+  const [open, notOpened] = useBrowser(props.host.publisher);
+  return (
+    <>
+      <p role="status" data-testid="forgotten">
+        The note is gone. Another editor window may have published this version, or forgotten the
+        note. Look on GitHub. <SeeBranch branch={props.branch} open={open} />
+      </p>
+      {notOpened}
+    </>
+  );
 }
 
 /** The note of one publish. */
@@ -94,13 +117,14 @@ export function Note(props: Props & { note: PublishNote; children?: ReactNode })
       )}
       {note.branch ? (
         <p className="small">
-          Branch <code>{note.branch}</code>, with{" "}
-          {note.files.map((file, i) => (
-            <span key={file}>
+          Chosen for it:{" "}
+          {note.versions.map((v, i) => (
+            <span key={`${v.folder}/${v.id}@${v.version}`}>
               {i ? ", " : null}
-              <code>{file}</code>
+              <code>{`${v.folder}/${v.id}@${v.version}`}</code>
             </span>
           ))}
+          . Reviewed commit <code>{note.name}</code>.
         </p>
       ) : null}
       {props.children}

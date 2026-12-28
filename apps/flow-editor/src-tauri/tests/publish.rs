@@ -22,7 +22,7 @@ use tamma_flow_editor_lib::flows::ErrorKind;
 use tamma_flow_editor_lib::publish::{
     review::Answers,
     tools::{Finder, Need, Tool},
-    Chosen, Contents, Fate, PublishAuth, Publisher, Request, Setup, State, Target,
+    Chosen, Contents, Fate, Never, PublishAuth, Publisher, Request, Setup, State, Target,
 };
 use world::*;
 
@@ -80,13 +80,14 @@ fn opens_a_pull_request_with_the_chosen_file_and_leaves_the_checkout_alone() {
     let State::Opened {
         pull,
         contents,
+        stranger,
         unnoted,
     } = state
     else {
         panic!("{state:?}");
     };
     assert_eq!((pull.number, contents), (7, Contents::Reviewed));
-    assert_eq!(unnoted, None);
+    assert_eq!((stranger, unnoted), (false, None));
 
     assert_eq!(w.hub(&["rev-parse", BRANCH]), plan.commit);
     let changed = w.hub(&["diff", "--name-status", "main", BRANCH]);
@@ -230,6 +231,7 @@ fn checks_and_asks_again_when_main_moved() {
         panic!();
     };
     assert!(again.moved && !plan.moved);
+    assert!(again.body.contains(&again.commit) && !again.body.contains(&plan.commit));
     assert_eq!(w.branches(), "main");
     // The old yes was for another commit.
     assert!(w
@@ -284,14 +286,16 @@ fn a_cancel_stops_everything_and_leaves_nothing() {
 }
 
 /// Says yes in a world where something goes wrong, and gives what the person is told. Nothing more
-/// is asked or told after it, and the note is there.
-fn breaks_off(name: &str, ends: Fate, how: impl Fn(&World)) -> (String, World) {
+/// is asked or told after it, and the note is there: with why there is no pull request, when that is
+/// known.
+fn breaks_off(name: &str, never: Option<Never>, how: impl Fn(&World)) -> (String, World) {
     let w = World::new(name);
     w.noted(&w.publisher);
     how(&w);
     let State::Failed { message, fate, .. } = w.confirmed() else {
         panic!("{name}");
     };
+    let ends = never.map_or(Fate::Unknown, |_| Fate::NoPull);
     assert_eq!(fate, ends, "{name}: {message}");
     let left = w.publisher.unfinished();
     assert_eq!(left.len(), 1, "{name}");
@@ -299,22 +303,25 @@ fn breaks_off(name: &str, ends: Fate, how: impl Fn(&World)) -> (String, World) {
         (left[0].branch.as_deref(), left[0].pull, &left[0].broken),
         (Some(BRANCH), None, &None)
     );
+    // What is known of it stays known.
+    assert_eq!(left[0].never, never, "{name}: {message}");
     (message, w)
 }
 
 #[test]
 fn whatever_goes_wrong_after_the_push_leaves_the_branch_and_the_note() {
+    let (unasked, refused) = (Some(Never::Unasked), Some(Never::Refused));
     // The account cannot be read any more, or is another one: GitHub is told nothing.
     let hook = |script: &'static str| move |w: &World| w.hook("post-receive", script);
     let (_, w) = breaks_off(
         "signed-out",
-        Fate::NoPull,
+        unasked,
         hook("echo x > ../../../gh/signed-out"),
     );
     assert!(!w.gh("opened").exists() && w.branches().contains(BRANCH));
     let (said, w) = breaks_off(
         "switched",
-        Fate::NoPull,
+        unasked,
         hook("echo '\"another\"' > ../../../gh/login"),
     );
     assert!(said.contains("another is signed in"), "{said}");
@@ -323,7 +330,7 @@ fn whatever_goes_wrong_after_the_push_leaves_the_branch_and_the_note() {
     // Somebody changed the branch, or removed it.
     let (said, w) = breaks_off(
         "changed",
-        Fate::NoPull,
+        unasked,
         hook(&*format!("git update-ref refs/heads/{BRANCH} main").leak()),
     );
     assert!(said.contains("somebody changed the branch"), "{said}");
@@ -332,23 +339,25 @@ fn whatever_goes_wrong_after_the_push_leaves_the_branch_and_the_note() {
 
     // GitHub said no, or its answer was lost or names none: it is not asked again.
     let file = |name: &'static str| move |w: &World| fs::write(w.gh(name), "").unwrap();
-    let (said, w) = breaks_off("refused", Fate::NoPull, file("refuses"));
+    let (said, w) = breaks_off("refused", refused, file("refuses"));
     assert!(said.contains("Validation Failed"), "{said}");
     assert_eq!((posts(&w), w.branches().contains(BRANCH)), (1, true));
-    let (_, w) = breaks_off("lost", Fate::Unknown, file("loses-answer"));
+    let (_, w) = breaks_off("lost", None, |w| {
+        fs::write(w.gh("refuses"), "connection reset").unwrap()
+    });
     assert_eq!((posts(&w), w.branches().contains(BRANCH)), (1, true));
+    let (_, w) = breaks_off("server", None, |w| {
+        fs::write(w.gh("refuses"), "gh: Bad Gateway (HTTP 502)").unwrap()
+    });
+    assert_eq!(posts(&w), 1);
     for (name, number) in [("no-number", json!(null)), ("zero", json!(0))] {
         let answer = json!({ "number": number }).to_string();
-        let (_, w) = breaks_off(name, Fate::Unknown, |w| {
-            fs::write(w.gh("opens"), &answer).unwrap()
-        });
+        let (_, w) = breaks_off(name, None, |w| fs::write(w.gh("opens"), &answer).unwrap());
         assert_eq!(posts(&w), 1);
     }
 
     // GitHub refuses the branch.
-    let (said, w) = breaks_off("no-branch", Fate::NoPull, |w| {
-        w.hook("pre-receive", "exit 1")
-    });
+    let (said, w) = breaks_off("no-branch", unasked, |w| w.hook("pre-receive", "exit 1"));
     assert!(said.contains("could not be sent"), "{said}");
     assert_eq!((posts(&w), &*w.branches()), (0, "main"));
 }
@@ -560,22 +569,29 @@ fn says_when_gh_opened_it_as_another_account() {
         fs::write(w.gh("login"), "\"another\"").unwrap()
     });
     assert!(
-        matches!(&state, State::Opened { pull, contents: Contents::OtherAccount, .. }
+        matches!(&state, State::Opened { pull, contents: Contents::Reviewed, stranger: true, .. }
             if pull.number == 7),
         "{state:?}"
     );
     assert_eq!(w.publisher.unfinished()[0].pull, Some(7));
 }
 
-#[test]
-fn opens_nothing_as_another_account_with_the_apps_own_sign_in() {
+/// A request to GitHub, and whether another editor could note a finding while it was answered.
+type Asked = (String, bool);
+
+/// GitHub as the app asks it with its own sign-in, for as long as the tests run: an account is who
+/// has the token of its name. It opens a pull request with `status`, whatever is in its answer.
+/// Notes every request, and whether another editor could note a finding meanwhile.
+fn own_sign_in(
+    w: &World,
+    who: Arc<Mutex<&'static str>>,
+    status: u16,
+) -> (Setup, Arc<Mutex<Vec<Asked>>>) {
     use std::io::Write;
-    let w = World::new("switched-token");
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let api_base = format!("http://{}", listener.local_addr().unwrap());
     let asked = Arc::new(Mutex::new(vec![]));
-    let notes = asked.clone();
-    // GitHub, for as long as the tests run: an account is who has the token of its name.
+    let (notes, dir) = (asked.clone(), w.dir.clone());
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let mut stream = stream.unwrap();
@@ -587,32 +603,52 @@ fn opens_nothing_as_another_account_with_the_apps_own_sign_in() {
                 "someone"
             };
             let none = json!({ "nodes": [], "pageInfo": { "hasNextPage": false } });
-            let body = match &*line {
-                "GET /user HTTP/1.1" => json!({ "login": who, "id": 1 }),
-                "GET /repos/Tam-ma/flows HTTP/1.1" => {
-                    json!({ "full_name": "Tam-ma/flows", "permissions": { "push": true } })
+            let (status, body) = match &*line {
+                "GET /user HTTP/1.1" => (200, json!({ "login": who, "id": 1 })),
+                "GET /repos/Tam-ma/flows HTTP/1.1" => (
+                    200,
+                    json!({ "full_name": "Tam-ma/flows", "permissions": { "push": true } }),
+                ),
+                "POST /graphql HTTP/1.1" => {
+                    (200, json!({ "data": { "repository": { "open": none } } }))
                 }
-                "POST /graphql HTTP/1.1" => json!({ "data": { "repository": { "open": none } } }),
-                _ => json!({ "number": 7 }),
-            }
-            .to_string();
-            notes.lock().unwrap().push(line);
+                "POST /repos/Tam-ma/flows/pulls HTTP/1.1" => {
+                    let head = git(&dir.join("hub/Tam-ma/flows.git"), &["rev-parse", BRANCH]);
+                    let user = json!({ "login": who });
+                    let head = json!({ "sha": head });
+                    (status, json!({ "number": 7, "head": head, "user": user }))
+                }
+                _ => (200, json!([])),
+            };
+            let body = body.to_string();
+            let lock = fs::File::options()
+                .write(true)
+                .open(dir.join("data/merges/notes.lock"));
+            let free = lock.is_ok_and(|l| l.try_lock().is_ok());
+            notes.lock().unwrap().push((line, free));
             let length = body.len();
-            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close");
+            let head =
+                format!("HTTP/1.1 {status} X\r\nContent-Length: {length}\r\nConnection: close");
             write!(stream, "{head}\r\n\r\n{body}").unwrap();
         }
     });
-    let who = Arc::new(Mutex::new("someone"));
-    let now = who.clone();
     let mut setup = w.setup();
     setup.auth = PublishAuth::AppToken {
         login: "someone".into(),
         token: Arc::new(move || {
-            let token = now.lock().unwrap().to_string();
+            let token = who.lock().unwrap().to_string();
             Ok(tamma_flow_editor_lib::github::secret::Token::new(token).unwrap())
         }),
         api_base,
     };
+    (setup, asked)
+}
+
+#[test]
+fn opens_nothing_as_another_account_with_the_apps_own_sign_in() {
+    let w = World::new("switched-token");
+    let who = Arc::new(Mutex::new("someone"));
+    let (setup, asked) = own_sign_in(&w, who.clone(), 201);
     let state = switched_at_the_last_look(&w, setup, || *who.lock().unwrap() = "another");
     let State::Failed { message, fate, .. } = &state else {
         panic!("{state:?}");
@@ -620,8 +656,47 @@ fn opens_nothing_as_another_account_with_the_apps_own_sign_in() {
     assert!(message.contains("another is signed in"), "{message}");
     assert_eq!(*fate, Fate::NoPull);
     let asked = asked.lock().unwrap();
-    assert_eq!(asked.last().unwrap(), "GET /user HTTP/1.1");
-    assert!(!asked.iter().any(|l| l.contains("/pulls")), "{asked:?}");
+    assert_eq!(asked.last().unwrap().0, "GET /user HTTP/1.1");
+    assert!(
+        !asked.iter().any(|(l, _)| l.contains("/pulls")),
+        "{asked:?}"
+    );
+}
+
+#[test]
+fn a_number_in_an_answer_that_went_wrong_is_no_pull_request() {
+    // Each answer has the number, the reviewed commit and the account.
+    for (status, ends) in [
+        (201, None),
+        (422, Some((Fate::NoPull, Some(Never::Refused)))),
+        (502, Some((Fate::Unknown, None))),
+    ] {
+        let w = World::new(&format!("contradicts-{status}"));
+        let (setup, asked) = own_sign_in(&w, Arc::new(Mutex::new("someone")), status);
+        let job = w.start_with(setup);
+        let plan = w.plan(job);
+        let state = w.yes(job, &plan);
+        let left = w.publisher.unfinished();
+        match (&state, ends) {
+            (State::Opened { contents, .. }, None) => {
+                assert_eq!((*contents, left.len()), (Contents::Reviewed, 0));
+            }
+            (State::Failed { fate, .. }, Some(ends)) => {
+                assert_eq!(((*fate, left[0].never), left[0].pull), (ends, None));
+            }
+            _ => panic!("{status}: {state:?}"),
+        }
+        // Who it is was asked before other editors were held up, and only the one request after.
+        let asked = asked.lock().unwrap();
+        let [.., user, open] = &asked[..] else {
+            panic!("{asked:?}")
+        };
+        assert_eq!(user, &("GET /user HTTP/1.1".to_owned(), true));
+        assert_eq!(
+            open,
+            &("POST /repos/Tam-ma/flows/pulls HTTP/1.1".to_owned(), false)
+        );
+    }
 }
 
 /// How many pull requests the app asked GitHub for.
@@ -663,8 +738,8 @@ fn one_editor_at_a_time_writes_to_github() {
     fs::remove_file(w.gh("pause")).unwrap();
     let state = w.rest(job);
     assert!(matches!(state, State::Opened { .. }), "{state:?}");
-    // It let go, and what the other one still shows is gone.
-    forget().unwrap();
+    // It let go, and what the other one still shows is gone: not by being forgotten.
+    assert_eq!(forget().unwrap_err().kind, ErrorKind::Missing);
     assert!(w.branches().contains(BRANCH));
     assert_eq!(posts(&w), 1);
     // The folder is this test's own, and goes once.

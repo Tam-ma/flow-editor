@@ -66,10 +66,10 @@ elif args[:4] == ["api", "--method", "POST", REPO + "/pulls"]:
     pull = {"number": 7, "html_url": "https://github.com/Tam-ma/flows/pull/7", "state": "open"}
     pull["head"] = {"ref": body["head"], "sha": hub("rev-parse", body["head"])}
     pull["user"] = {"login": read("login", "someone")}
+    # What went wrong counts, whatever else is in the answer.
     if (home / "refuses").exists():
-        fail("gh: Validation Failed (HTTP 422)")
-    if (home / "loses-answer").exists():
-        fail("connection reset")
+        print(json.dumps(pull))
+        fail((home / "refuses").read_text("utf-8") or "gh: Validation Failed (HTTP 422)")
     print(json.dumps({**pull, **read("opens", {})}))
 elif args[:2] == ["api", "graphql"] and not args[3].startswith("query=query"):
     forbidden("the editor only asks")

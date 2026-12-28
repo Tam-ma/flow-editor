@@ -358,7 +358,7 @@ fn is_there(text: &str, pointer: &str) -> bool {
 }
 
 /// One that must be fixed, and the contents of its file in which a review has found it.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct Old {
     finding: Finding,
     hashes: BTreeSet<String>,
@@ -371,6 +371,15 @@ struct Old {
 }
 
 impl Old {
+    fn new(finding: Finding, hash: &str) -> Old {
+        Old {
+            finding,
+            hashes: [hash.to_owned()].into(),
+            fixed: false,
+            told: false,
+        }
+    }
+
     /// Whether it is one that this app would have noted.
     fn fits(&self) -> bool {
         let f = &self.finding;
@@ -395,6 +404,8 @@ const NOTE: &str = "findings.json";
 pub struct Past {
     dir: Option<PathBuf>,
     kept: Vec<Old>,
+    /// What was found and could not be noted: it is noted before anything else is done here.
+    unnoted: Vec<Old>,
     /// How many times the note was damaged, as it was read last.
     damages: u64,
     /// That a review was done again, and once what it found is noted, none is needed any more.
@@ -427,9 +438,17 @@ impl Past {
             review
         });
         // What the agent found is shown all the same, and nothing goes out with it.
-        mixed.unwrap_or_else(|why| Review {
-            history: Some(why),
-            ..ided(found)
+        mixed.unwrap_or_else(|why| {
+            let must = |f: &&Found| f.finding.severity == Severity::MustFix;
+            for f in found.findings.iter().filter(must) {
+                let of = found.files.iter().find(|x| x.path == f.finding.file);
+                self.unnoted
+                    .extend(of.map(|x| Old::new(f.finding.clone(), &x.sha256)));
+            }
+            Review {
+                history: Some(why),
+                ..ided(found)
+            }
         })
     }
 
@@ -554,8 +573,8 @@ impl Past {
         let file = dir.join(NOTE);
         self.damages = damages(&dir).map_err(failed)?;
         let mut damaged = false;
-        self.kept = match fs::read(&file) {
-            Ok(text) => {
+        self.kept = match left::text(&file).map_err(failed)? {
+            Some(text) => {
                 let kept = left::read::<Vec<Old>>(&text);
                 match kept.filter(|k| k.iter().all(Old::fits)) {
                     Some(kept) => kept,
@@ -573,9 +592,15 @@ impl Past {
                     }
                 }
             }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => vec![],
-            Err(e) => return Err(failed(e)),
+            None => vec![],
         };
+        for new in &self.unnoted {
+            let id = ident(&new.finding);
+            match self.kept.iter_mut().find(|old| ident(&old.finding) == id) {
+                Some(old) => old.hashes.extend(new.hashes.iter().cloned()),
+                None => self.kept.push(new.clone()),
+            }
+        }
         let out = change(self);
         if damaged {
             // This was no review of what was lost: one is still needed.
@@ -588,6 +613,7 @@ impl Past {
         }
         let text = left::noted(&self.kept).map_err(failed)?;
         left::write(&file, &text).map_err(failed)?;
+        self.unnoted.clear();
         if std::mem::take(&mut self.clearing) {
             fs::remove_file(dir.join(NEEDED))
                 .or_else(gone)
@@ -642,12 +668,8 @@ impl Past {
             }
             review.findings.push(earlier(&old.finding, Some(flows)));
         }
-        self.kept.extend(new.into_iter().map(|finding| Old {
-            hashes: [now[&finding.file].clone()].into(),
-            fixed: false,
-            told: false,
-            finding,
-        }));
+        let new = new.into_iter().map(|f| (now[&f.file].clone(), f));
+        self.kept.extend(new.map(|(hash, f)| Old::new(f, &hash)));
         ided(review)
     }
 }
@@ -664,14 +686,13 @@ const LOST: &str = "What earlier reviews found was damaged on this computer, so 
 const DAMAGES: &str = "findings.damages";
 
 fn damages(dir: &Path) -> io::Result<u64> {
-    match fs::read_to_string(dir.join(DAMAGES)) {
-        Ok(text) => text
-            .trim()
-            .parse()
-            .map_err(|_| io::Error::other("the count of damaged notes cannot be read")),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(0),
-        Err(e) => Err(e),
-    }
+    let Some(text) = left::text(&dir.join(DAMAGES))? else {
+        return Ok(0);
+    };
+    let count = String::from_utf8(text)
+        .ok()
+        .and_then(|t| t.trim().parse().ok());
+    count.ok_or_else(|| io::Error::other("the count of damaged notes cannot be read"))
 }
 
 /// A file that is not there is as good as removed.

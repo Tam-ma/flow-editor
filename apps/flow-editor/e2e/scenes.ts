@@ -1260,7 +1260,14 @@ export const SCENES: Scene[] = [
     name: "publish-earlier-version",
     says: "Publish: what an earlier version of the app noted, a line for each, above a draft that can be published.",
     go: async (page) => {
-      const note = { files: [], contents: null, broken: null, mark: "a-made-up-mark" };
+      const note = {
+        versions: [],
+        never: null,
+        contents: null,
+        stranger: false,
+        broken: null,
+        mark: "a-made-up-mark",
+      };
       const [one, two] = ["flow/lite-sample-pack-1.1.0", "flow/local-sample.one-1.0.0"];
       await publishing(page, {
         left: [

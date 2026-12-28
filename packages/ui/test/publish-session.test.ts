@@ -145,10 +145,13 @@ describe("a publish", () => {
     expect(state()).toMatchObject({ state: "failed", fate: "not-opened" });
     const [note] = next.getLeft();
     host.keeps = "the folder is read-only";
-    expect(await next.forget(note!)).toBe("the folder is read-only");
+    const done = vi.fn();
+    expect(await next.forget(note!, done)).toBe("the folder is read-only");
+    expect(done).not.toHaveBeenCalled();
     expect(next.getLeft()).toEqual([note]);
     host.keeps = null;
-    expect(await next.forget(note!)).toBe(null);
+    expect(await next.forget(note!, done)).toBe(null);
+    expect(done).toHaveBeenCalledOnce();
     expect(next.getLeft()).toEqual([]);
     expect(host.calls.at(-1)).toBe(`forget unfinished ${note!.name} ${note!.mark}`);
     await start();
@@ -182,9 +185,9 @@ describe("a publish", () => {
 
   it("that the host knows nothing of any more may have a pull request once there was a yes", async () => {
     const gone = () => Promise.reject(new HostError("missing", "that publish is over"));
-    for (const [yes, fate] of [
-      [false, "not-opened"],
-      [true, "unknown"],
+    for (const [yes, fate, step] of [
+      [false, "not-opened", "tools"],
+      [true, "unknown", "push"],
     ] as const) {
       const { host, s, state, until, start } = session();
       if (!yes) host.read = gone;
@@ -194,7 +197,8 @@ describe("a publish", () => {
         host.read = gone;
         await s.confirm(YES);
       }
-      expect(state()).toMatchObject({ state: "failed", fate, message: "that publish is over" });
+      const message = "that publish is over";
+      expect(state()).toMatchObject({ state: "failed", fate, step, lost: true, message });
     }
     // Also when the answer to the yes itself is what was lost.
     const lost = session();

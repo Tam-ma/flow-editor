@@ -26,7 +26,7 @@ use crate::published::slashed;
 use crate::{flows, io};
 use agent::Agent;
 use left::Notes;
-pub use left::{Broken, Left, Place};
+pub use left::{Broken, Left, Never, Place, Version};
 use review::{Answers, FileHash, Past, Review};
 use serde::{Deserialize, Serialize};
 use shell::{Shell, Stop};
@@ -310,8 +310,6 @@ pub enum Contents {
     Other,
     /// GitHub did not say which commit.
     Unknown,
-    /// The reviewed commit, and GitHub names another account than the one that was said yes to.
-    OtherAccount,
 }
 
 /// Why a publish did not end well.
@@ -340,6 +338,8 @@ pub enum State {
     Opened {
         pull: Pull,
         contents: Contents,
+        /// GitHub named another account than the one that was said yes to.
+        stranger: bool,
         /// Why the note on this computer is not as it should be.
         unnoted: Option<String>,
     },
@@ -454,8 +454,12 @@ fn flows_of(root: &Path, request: &Request) -> Result<Vec<Flow>, HostError> {
 }
 
 impl Flow {
-    fn branch(&self) -> String {
-        branch_of(&self.folder, &self.chosen.id, &self.chosen.version)
+    fn version(&self) -> Version {
+        Version {
+            folder: self.folder.clone(),
+            id: self.chosen.id.clone(),
+            version: self.chosen.version.clone(),
+        }
     }
 }
 
@@ -500,8 +504,8 @@ impl Publisher {
             return Err(invalid("that agent is not known"));
         }
         let (marks, notes) = self.places();
-        let files: Vec<String> = flows.iter().map(|f| f.chosen.file.clone()).collect();
-        notes.free(&files)?;
+        let versions: Vec<Version> = flows.iter().map(Flow::version).collect();
+        notes.free(&versions)?;
         if let Some(agent) = &request.agent {
             notes.chose(agent);
         }

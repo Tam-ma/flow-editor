@@ -8,8 +8,8 @@ use super::agent::is_known;
 use super::check::sha256;
 use super::shell::{End, SHORT};
 use super::{branch_of, invalid, strict, Contents, Failure, Fate, HOLDS, STARTED};
-use crate::flows::{semver, ErrorKind, HostError};
-use crate::layout::is_flow_id;
+use crate::flows::{self, semver, ErrorKind, HostError};
+use crate::layout::{is_flow_id, is_id_in};
 use crate::published::is_revision;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -87,10 +87,16 @@ pub fn try_lock(dir: &Path, name: &str) -> io::Result<Option<Lock>> {
     }
 }
 
-/// Held by whoever reads a note of a folder to write it anew: for a moment, or for as long as an
-/// editor waits for GitHub to open a pull request.
+/// The longest that GitHub is waited for with [`lock`] held.
+pub const ASKS: Duration = SHORT;
+
+/// How long another editor waits for that lock: longer than one that asks GitHub can hold it.
+const WAITS: Duration = Duration::from_secs(90);
+
+/// Held by whoever reads a note of a folder to write it anew: for a moment, or for the one request
+/// that opens a pull request.
 pub fn lock(dir: &Path) -> io::Result<Lock> {
-    let until = Instant::now() + SHORT + Duration::from_secs(15);
+    let until = Instant::now() + WAITS;
     loop {
         if let Some(lock) = try_lock(dir, "notes.lock")? {
             return Ok(lock);
@@ -185,14 +191,45 @@ pub enum Broken {
     Unread,
 }
 
+/// A version of a flow by what it is, wherever its file is: a source's folder may be moved.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Version {
+    /// The source, by its name in `flows.json`.
+    pub folder: String,
+    pub id: String,
+    pub version: String,
+}
+
+impl Version {
+    pub fn branch(&self) -> String {
+        branch_of(&self.folder, &self.id, &self.version)
+    }
+
+    fn fits(&self) -> bool {
+        HOLDS.iter().any(|(name, _)| *name == self.folder)
+            && is_id_in(&self.folder, &self.id)
+            && semver(&self.version).is_some()
+    }
+}
+
+/// Why GitHub opened no pull request, when that is known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Never {
+    Refused,
+    /// It ended before GitHub was asked for one.
+    Unasked,
+}
+
 /// What a note holds: nothing of a flow's text, and nothing that could be sent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Note {
     pub branch: String,
-    /// The file of each version that was chosen.
-    pub files: Vec<String>,
+    /// Each version that was chosen. The first gives the branch its name.
+    pub versions: Vec<Version>,
     /// The commit that was reviewed.
     pub commit: String,
+    pub never: Option<Never>,
     /// The pull request, once GitHub said that it opened one, and not with what was reviewed.
     pub opened: Option<Opened>,
 }
@@ -201,16 +238,22 @@ pub struct Note {
 pub struct Opened {
     pub pull: u64,
     pub contents: Contents,
+    /// GitHub named another account than the one that was said yes to.
+    pub stranger: bool,
 }
 
 impl Note {
     fn fits(&self, commit: &str) -> bool {
         let opened = self.opened.as_ref();
+        let first = self.versions.first();
+        let mut each = self.versions.iter().enumerate();
         self.commit == commit
-            && is_branch(&self.branch)
-            && !self.files.is_empty()
-            && self.files.iter().all(|f| parts(f).is_some())
-            && opened.is_none_or(|o| o.pull > 0 && o.contents != Contents::Reviewed)
+            && first.is_some_and(|v| v.branch() == self.branch)
+            && each.all(|(i, v)| v.fits() && !self.versions[..i].contains(v))
+            && opened.is_none_or(|o| {
+                let good = o.contents == Contents::Reviewed && !o.stranger;
+                o.pull > 0 && !good && self.never.is_none()
+            })
     }
 }
 
@@ -221,11 +264,13 @@ pub struct Left {
     /// The name of its file, without the end.
     pub name: String,
     pub branch: Option<String>,
-    /// The file of each version in it.
-    pub files: Vec<String>,
+    pub versions: Vec<Version>,
+    pub never: Option<Never>,
     pub pull: Option<u64>,
-    /// What the pull request was opened with, when that is known not to be what was reviewed.
+    /// What the pull request was opened with, when GitHub opened one.
     pub contents: Option<Contents>,
+    /// GitHub named another account than the one that was said yes to.
+    pub stranger: bool,
     pub broken: Option<Broken>,
     /// The note as it was read, by its hash: only that one is forgotten.
     pub mark: Option<String>,
@@ -238,9 +283,11 @@ impl Left {
             place,
             name: name.into(),
             branch: None,
-            files: vec![],
+            versions: vec![],
+            never: None,
             pull: None,
             contents: None,
+            stranger: false,
             broken: Some(Broken::Unread),
             mark: None,
         }
@@ -253,12 +300,13 @@ const UNREAD: &str = "A note can't be read right now. Try again.";
 const NO_FOLDER: &str = "the app's folder on this computer can't be found or made, and nothing is \
                          published without it";
 
-/// A note as it is, letter by letter; none when there is none.
-fn text(file: &Path) -> io::Result<Option<Vec<u8>>> {
-    match fs::read(file) {
+/// A note as it is, letter by letter; none when there is none. What is no file, or too large for a
+/// note, cannot be read.
+pub fn text(file: &Path) -> io::Result<Option<Vec<u8>>> {
+    match flows::read_bytes(file, file) {
         Ok(text) => Ok(Some(text)),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e),
+        Err(e) if e.kind == ErrorKind::Missing => Ok(None),
+        Err(e) => Err(io::Error::other(e.message)),
     }
 }
 
@@ -321,8 +369,8 @@ impl Notes {
         file.map_or(Ok(()), |file| remove(&file))
     }
 
-    /// Refuses a publish while any of its files is in a note, or while nobody can say what is.
-    pub fn free(&self, files: &[String]) -> Result<(), HostError> {
+    /// Refuses a publish while any of its versions is in a note, or while nobody can say what is.
+    pub fn free(&self, versions: &[Version]) -> Result<(), HostError> {
         let ready = self
             .dir(Place::Unfinished)
             .is_some_and(|d| folder(&d).is_ok());
@@ -333,7 +381,8 @@ impl Notes {
         if all.iter().any(|l| l.broken == Some(Broken::Unread)) {
             return Err(HostError::new(ErrorKind::Io, UNREAD));
         }
-        if all.iter().flat_map(|l| &l.files).any(|f| files.contains(f)) {
+        let mut noted = all.iter().flat_map(|l| &l.versions);
+        if noted.any(|v| versions.contains(v)) {
             return Err(HostError::new(ErrorKind::Exists, STARTED));
         }
         Ok(())
@@ -354,9 +403,13 @@ impl Notes {
             left.branch = old_branch(&text);
         } else if let Some(note) = read::<Note>(&text).filter(|n| n.fits(name)) {
             left.branch = Some(note.branch);
-            left.files = note.files;
-            left.pull = note.opened.as_ref().map(|o| o.pull);
-            left.contents = note.opened.map(|o| o.contents);
+            left.versions = note.versions;
+            left.never = note.never;
+            if let Some(opened) = note.opened {
+                left.pull = Some(opened.pull);
+                left.contents = Some(opened.contents);
+                left.stranger = opened.stranger;
+            }
         } else {
             left.broken = Some(Broken::Damaged);
         }
@@ -391,8 +444,9 @@ impl Notes {
         places.into_iter().flat_map(|p| self.of(p)).collect()
     }
 
-    /// Removes a note from this computer, when it still is the one that was shown. There is nothing
-    /// here to reach GitHub with.
+    /// Removes a note from this computer, when it still is the one that was shown. One that is gone
+    /// was not forgotten by this: the publish it was of may have ended well meanwhile. There is
+    /// nothing here to reach GitHub with.
     pub fn forget(&self, place: Place, name: &str, mark: &str) -> Result<(), HostError> {
         let Some(file) = self.file(place, name) else {
             return Err(invalid("that is not the name of a note"));
@@ -407,7 +461,10 @@ impl Notes {
         };
         let failed = |e: io::Error| crate::io(format!("it could not be forgotten: {e}"));
         match text(&file).map_err(failed)? {
-            None => Ok(()),
+            None => Err(HostError::new(
+                ErrorKind::Missing,
+                "the note was gone already",
+            )),
             Some(text) if sha256(&text) == mark => remove(&file).map_err(failed),
             Some(_) => Err(invalid("this has changed since it was shown: look again")),
         }
@@ -428,7 +485,8 @@ impl Notes {
     }
 
     fn word(&self, name: &str) -> Option<String> {
-        fs::read_to_string(self.dir(Place::Publishes)?.join(name)).ok()
+        let text = text(&self.dir(Place::Publishes)?.join(name)).ok()??;
+        String::from_utf8(text).ok()
     }
 
     fn keep_word(&self, name: &str, word: &str) {
@@ -478,6 +536,14 @@ impl Notes {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::runner::process::LIMITS;
+
+    #[test]
+    fn an_editor_waits_longer_for_the_lock_than_another_can_hold_it() {
+        // A program that does not answer is stopped after that, and its end is waited for twice.
+        let held = ASKS + 2 * LIMITS.end;
+        assert!(held + Duration::from_secs(10) <= WAITS);
+    }
 
     #[test]
     fn knows_the_branches_that_the_app_names() {

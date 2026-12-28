@@ -160,23 +160,24 @@ export interface PublishFailure {
   fate?: PublishFate;
   /** It was not even started, and the message says why. */
   refused?: boolean;
+  /** The host knows nothing of it any more, and `step` is the last one it told of. */
+  lost?: boolean;
   missing: { name: string; why: string }[];
   report: PublishReport | null;
   /** The last lines of the check. */
   log: string[];
 }
 
-/**
- * What a pull request was opened with, next to what was reviewed: that, by the account that was
- * said yes to or by another one; something else; or nobody knows.
- */
-export type PullContents = "reviewed" | "other-account" | "other" | "unknown";
+/** What a pull request was opened with, next to what was reviewed; or nobody knows. */
+export type PullContents = "reviewed" | "other" | "unknown";
 
 export interface PublishOpened {
   state: "opened";
   pull: PullRef;
   /** By what GitHub answered when it was opened. */
   contents: PullContents;
+  /** GitHub named another account than the one that was said yes to. */
+  stranger?: boolean;
   /** Why the note on this computer is not as it should be. */
   unnoted?: string | null;
 }
@@ -199,12 +200,16 @@ export interface PublishNote {
   place: "unfinished" | "publishes" | "merges";
   name: string;
   branch: string | null;
-  /** The file of each version in it. */
-  files: string[];
+  /** Each version in it, wherever its file is now. */
+  versions: { folder: string; id: string; version: string }[];
+  /** Why GitHub opened no pull request, when that is known: it refused, or was never asked. */
+  never: "refused" | "unasked" | null;
   /** Its pull request, when GitHub named it. */
   pull: number | null;
-  /** What that was opened with, when it is not known to be what was reviewed. */
+  /** What that was opened with. */
   contents: PullContents | null;
+  /** GitHub named another account than the one that was said yes to. */
+  stranger: boolean;
   broken: "damaged" | "unread" | null;
   /** Which text this was read from, to forget that one only; none when it cannot be read now. */
   mark: string | null;

@@ -16,6 +16,7 @@ import type {
   ReviewAnswers,
 } from "./host.ts";
 import { answersOf } from "./review.ts";
+import { isIn, versionOf } from "./session.ts";
 
 const working = (step: PublishStep, said: string | null = null): PublishState => ({
   state: "working",
@@ -45,9 +46,11 @@ export const noteOf = ({
   place: "unfinished",
   name: commit,
   branch,
-  files,
+  versions: files.map(versionOf).map(({ file: _, ...v }) => v),
+  never: null,
   pull: null,
   contents: null,
+  stranger: false,
   broken: null,
   mark: "a-made-up-mark",
 });
@@ -177,7 +180,7 @@ export class MemoryPublisher implements PublishHost {
     if (this.left.some((n) => n.place === "unfinished" && n.broken === "unread")) {
       throw new HostError("io", "A note can't be read right now. Try again.");
     }
-    if (request.flows.some((f) => this.left.some((n) => n.files.includes(f.file)))) {
+    if (request.flows.some((f) => this.left.some((n) => isIn(n, versionOf(f.file))))) {
       throw new HostError("exists", "a publish with this version was started here before");
     }
     if (request.agent) this.choose(request.agent);
@@ -194,7 +197,10 @@ export class MemoryPublisher implements PublishHost {
   async forget(place: PublishNote["place"], name: string, mark: string): Promise<void> {
     this.calls.push(`forget ${place} ${name} ${mark}`);
     if (this.keeps) throw new Error(this.keeps);
-    this.left = this.left.filter((n) => n.place !== place || n.name !== name);
+    const rest = this.left.filter((n) => n.place !== place || n.name !== name);
+    if (rest.length === this.left.length)
+      throw new HostError("missing", "the note was gone already");
+    this.left = rest;
   }
 
   async read(): Promise<PublishState> {
@@ -241,8 +247,9 @@ export class MemoryPublisher implements PublishHost {
       ? [...this.after]
       : [working("push"), working("open"), { state: "opened", pull, contents: "reviewed" }];
     const end = this.next.at(-1);
-    if (end?.state === "opened" && end.contents !== "reviewed") {
-      this.left = [{ ...note, pull: end.pull.number, contents: end.contents }];
+    if (end?.state === "opened" && (end.contents !== "reviewed" || end.stranger)) {
+      const { pull, contents, stranger = false } = end;
+      this.left = [{ ...note, pull: pull.number, contents, stranger }];
     }
     if (!this.after) {
       this.answer = {

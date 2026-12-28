@@ -7,7 +7,7 @@ use std::fs;
 use std::path::PathBuf;
 use tamma_flow_editor_lib::flows::ErrorKind;
 use tamma_flow_editor_lib::publish::{
-    review::Answers, Broken, Contents, Fate, Left, Place, Plan, Publisher, State,
+    review::Answers, Broken, Contents, Fate, Left, Place, Plan, Publisher, State, Version,
 };
 
 /// A publish that GitHub refused to open, and its note.
@@ -24,6 +24,11 @@ fn left(name: &str) -> (World, Left) {
 fn forget(w: &World, shown: &Left) -> Result<(), tamma_flow_editor_lib::flows::HostError> {
     let mark = shown.mark.as_deref().unwrap_or_default();
     w.publisher.forget(shown.place, &shown.name, mark)
+}
+
+/// A version of Lite as a note has it.
+fn lite(id: &str, version: &str) -> Value {
+    json!({ "folder": "lite", "id": id, "version": version })
 }
 
 /// Publishes with GitHub saying what it opened.
@@ -52,7 +57,8 @@ fn a_pull_request_with_what_was_reviewed_leaves_no_note() {
     assert!(matches!(w.yes(job, &plan), State::Opened { .. }));
     assert_eq!(
         fs::read_to_string(copy).unwrap(),
-        json!({ "format": 1, "kept": { "branch": BRANCH, "files": [FILE], "commit": plan.commit, "opened": null } })
+        json!({ "format": 1, "kept": { "branch": BRANCH, "versions": [lite("sample-pack", "1.1.0")],
+            "commit": plan.commit, "never": null, "opened": null } })
             .to_string()
     );
     assert!(!file.exists() && w.publisher.unfinished().is_empty());
@@ -60,39 +66,58 @@ fn a_pull_request_with_what_was_reviewed_leaves_no_note() {
 
 #[test]
 fn a_pull_request_with_anything_else_is_a_warning_and_stays_noted() {
-    for (name, says, want) in [
+    let another = json!({ "login": "another" });
+    for (name, says, want, account) in [
         (
             "other",
             json!({ "head": { "sha": "e".repeat(40) } }),
             Contents::Other,
+            false,
         ),
-        ("silent", json!({ "head": null }), Contents::Unknown),
+        ("silent", json!({ "head": null }), Contents::Unknown, false),
         (
             "odd",
             json!({ "head": { "sha": "main" } }),
             Contents::Unknown,
+            false,
         ),
         // Nothing but its number, and an address that is none.
         (
             "bare",
             json!({ "head": null, "user": null, "html_url": null }),
             Contents::Unknown,
+            false,
         ),
         (
             "elsewhere",
             json!({ "head": 1, "html_url": "https://example.invalid" }),
             Contents::Unknown,
+            false,
         ),
         (
             "account",
-            json!({ "user": { "login": "another" } }),
-            Contents::OtherAccount,
+            json!({ "user": another }),
+            Contents::Reviewed,
+            true,
+        ),
+        // Whose it is and what is in it are two things, and each of them is said.
+        (
+            "account-and-other",
+            json!({ "user": another, "head": { "sha": "e".repeat(40) } }),
+            Contents::Other,
+            true,
+        ),
+        (
+            "account-and-silent",
+            json!({ "user": another, "head": null }),
+            Contents::Unknown,
+            true,
         ),
     ] {
         let (w, plan, state) = opens(&format!("opens-{name}"), says);
         assert!(
-            matches!(&state, State::Opened { pull, contents, unnoted: None }
-                if pull.number == 7 && *contents == want
+            matches!(&state, State::Opened { pull, contents, stranger, unnoted: None }
+                if pull.number == 7 && *contents == want && *stranger == account
                     && pull.url == "https://github.com/Tam-ma/flows/pull/7"),
             "{state:?}"
         );
@@ -104,6 +129,7 @@ fn a_pull_request_with_anything_else_is_a_warning_and_stays_noted() {
         };
         assert_eq!((&*note.name, note.pull), (&*plan.commit, Some(7)));
         assert_eq!((note.contents, &note.broken), (Some(want), &None));
+        assert_eq!((note.stranger, note.never), (account, None));
         assert_eq!(w.calls(), calls);
     }
 }
@@ -186,9 +212,9 @@ fn a_note_that_came_after_the_question_holds_the_yes() {
     let theirs = "d".repeat(40);
     // It is named for another one of its versions.
     let other = "flow/lite-other-pack-1.0.0";
-    let files = ["lite/other-pack/1.0.0.json", FILE];
-    let note = json!({ "format": 1, "kept":
-        { "branch": other, "files": files, "commit": theirs, "opened": null } });
+    let versions = [lite("other-pack", "1.0.0"), lite("sample-pack", "1.1.0")];
+    let note = json!({ "format": 1, "kept": { "branch": other, "versions": versions,
+        "commit": theirs, "never": null, "opened": null } });
     fs::write(w.left(&theirs), note.to_string()).unwrap();
     let State::Failed { message, fate, .. } = w.yes(job, &plan) else {
         panic!();
@@ -216,13 +242,30 @@ fn a_note_names_every_version_and_holds_each_of_them() {
     let plan = w.plan(job);
     assert!(matches!(w.yes(job, &plan), State::Failed { .. }));
     let note = w.publisher.unfinished().remove(0);
-    assert_eq!(note.files, [FILE, OTHER]);
+    let names = |v: &Version| format!("{}/{}@{}", v.folder, v.id, v.version);
+    let named: Vec<_> = note.versions.iter().map(names).collect();
+    assert_eq!(named, ["lite/sample-pack@1.1.0", "lite/other-pack@1.0.0"]);
     // The branch is named for the first, and gone from GitHub.
     w.hub(&["branch", "-D", BRANCH]);
     let calls = w.calls();
     for files in [&[OTHER][..], &[FILE], &[OTHER, FILE]] {
         let e = publishes(&w, files).unwrap_err();
         assert_eq!(e.kind, ErrorKind::Exists, "{files:?}");
+    }
+    // They are the same versions when the source's folder is another one.
+    let mut layout: Value =
+        serde_json::from_str(&fs::read_to_string(w.checkout().join("flows.json")).unwrap())
+            .unwrap();
+    layout["sources"]["lite"]["path"] = json!("products/lite");
+    w.put("checkout", "flows.json", &layout.to_string());
+    for file in [FILE, OTHER] {
+        let mut request = w.request();
+        request.flows = vec![w.chosen(file, "New.")];
+        let chosen = &mut request.flows[0];
+        chosen.file = format!("products/{file}");
+        w.put("checkout", &chosen.file, &chosen.text);
+        let e = w.publisher.start(w.setup(), request).unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Exists, "{file}: {e}");
     }
     assert_eq!(w.calls(), calls);
 }
@@ -272,6 +315,44 @@ fn nothing_is_published_while_a_note_or_their_folder_cannot_be_read() {
 }
 
 #[test]
+fn what_is_no_file_or_too_large_for_a_note_cannot_be_read() {
+    let w = World::new("no-note-at-all");
+    let file = w.left(&"d".repeat(40));
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let large = || fs::write(&file, vec![b' '; 4 * 1024 * 1024 + 1]).unwrap();
+    // Nobody writes to it, so whoever opens it to read waits for good.
+    #[cfg(unix)]
+    let pipe = || {
+        let made = std::process::Command::new("mkfifo").arg(&file).status();
+        assert!(made.unwrap().success());
+    };
+    for odd in [
+        &large as &dyn Fn(),
+        #[cfg(unix)]
+        &pipe,
+    ] {
+        odd();
+        let (tell, told) = std::sync::mpsc::channel();
+        let (data, setup, request) = (w.dir.join("data"), w.setup(), w.request());
+        std::thread::spawn(move || {
+            let editor = Publisher::default();
+            editor.watch(data);
+            let shown = editor.unfinished().remove(0);
+            let no = editor.start(setup, request).unwrap_err();
+            let kept = editor.forget(shown.place, &shown.name, "").unwrap_err();
+            let _ = tell.send((shown, no, kept));
+        });
+        let (shown, no, kept) = told
+            .recv_timeout(std::time::Duration::from_secs(20))
+            .unwrap();
+        assert_eq!((shown.broken, shown.mark), (Some(Broken::Unread), None));
+        assert_eq!((no.kind, &*no.message), (ErrorKind::Io, UNREAD));
+        assert_eq!(kept.kind, ErrorKind::Io);
+        fs::remove_file(&file).unwrap();
+    }
+}
+
+#[test]
 fn nothing_is_published_without_a_place_for_its_note() {
     let w = World::new("no-place");
     let refused = |p: &Publisher| {
@@ -303,11 +384,11 @@ fn a_note_is_forgotten_on_this_computer_only_and_only_as_it_was_shown() {
     let e = forget(&w, &damaged).unwrap_err();
     assert!(e.message.contains("look again"), "{e}");
     assert_eq!(fs::read(&file).unwrap(), whole);
-    // A damaged one can go too, and gone already is as good.
+    // A damaged one can go too. Gone already, it is not this that forgot it.
     fs::write(&file, "{ damaged").unwrap();
     forget(&w, &damaged).unwrap();
     assert!(!file.exists() && w.publisher.unfinished().is_empty());
-    forget(&w, &damaged).unwrap();
+    assert_eq!(forget(&w, &damaged).unwrap_err().kind, ErrorKind::Missing);
     // One that can be read is forgotten in the same way, and GitHub was neither asked nor told.
     fs::write(&file, &whole).unwrap();
     forget(&w, &note).unwrap();
@@ -343,15 +424,39 @@ fn a_note_that_says_something_else_is_damaged_and_holds_nothing() {
         other["kept"][key] = value;
         other.to_string()
     };
+    let own = lite("sample-pack", "1.1.0");
+    let opened = |pull: u32, contents: &str| json!({ "pull": pull, "contents": contents, "stranger": false });
+    // Without the refusal, only what is said of the pull request can be wrong.
+    let alone = |opened: Value| {
+        let mut other = whole.clone();
+        other["kept"]["never"] = Value::Null;
+        other["kept"]["opened"] = opened;
+        other.to_string()
+    };
+    fs::write(&file, alone(opened(7, "other"))).unwrap();
+    assert_eq!(w.publisher.unfinished()[0].pull, Some(7));
+    assert_eq!(whole["kept"]["never"], "refused");
     for bad in [
         String::new(),
+        // Refused and opened.
+        with("opened", opened(7, "other")),
         whole["kept"].to_string(),
         with("branch", json!("main")),
-        with("files", json!([])),
-        with("files", json!(["../x"])),
+        // Not named for its first version, or a version twice.
+        with("branch", json!("flow/lite-other-pack-1.0.0")),
+        with("versions", json!([lite("other-pack", "1.0.0"), own])),
+        with("versions", json!([own, own])),
+        with("versions", json!([own, lite("other-pack", "1.0.0"), own])),
+        with("versions", json!([])),
+        with("versions", json!([own, lite("../x", "1.0.0")])),
+        with("versions", json!([own, lite("other-pack", "1")])),
+        with(
+            "versions",
+            json!([own, { "folder": "more", "id": "other-pack", "version": "1.0.0" }]),
+        ),
         with("commit", json!("e".repeat(40))),
-        with("opened", json!({ "pull": 0, "contents": "other" })),
-        with("opened", json!({ "pull": 7, "contents": "reviewed" })),
+        alone(opened(0, "other")),
+        alone(opened(7, "reviewed")),
         with("more", json!(1)),
     ] {
         fs::write(&file, &bad).unwrap();

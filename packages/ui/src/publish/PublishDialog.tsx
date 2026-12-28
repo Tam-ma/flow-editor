@@ -15,12 +15,13 @@ import type {
   ReviewFinding,
 } from "./host.ts";
 import type { WithCallers } from "./LeftBehind.tsx";
-import { Earlier, Note, OPENED, SeeBranch, SeePull } from "./Notes.tsx";
+import { Earlier, Gone, Note, openedAs, SeeBranch, SeePull } from "./Notes.tsx";
 import { Published } from "./Published.tsx";
 import { Details, Stages, sentence, stageOf, useBrowser } from "./parts.tsx";
 import type { PublishedVersion } from "./progress.ts";
 import { placeIn } from "./review.ts";
 import {
+  isIn,
   type PublishJob,
   type PublishSession,
   useLeft,
@@ -38,6 +39,9 @@ const FAILED: Record<PublishStep, string> = {
   push: "Its branch could not be sent to GitHub.",
   open: "GitHub did not open it, or did not say so.",
 };
+
+/** Why nothing more is said of one that the host does not know any more. */
+const LOST = "The app doesn't know this publish any more, so it can't say how it went on.";
 
 /** What is known of its pull request, which is said before anything else. */
 const FATE: Record<PublishFate, string> = {
@@ -128,23 +132,26 @@ export function PublishDialog(props: Props) {
     };
   }, [host]);
   const ref = useRef<HTMLDivElement>(null);
-  /** The note that was just forgotten, which is said. */
-  const [forgotten, setForgotten] = useState(false);
+  /** The note that was just forgotten in this window, which is said. */
+  const [forgotten, setForgotten] = useState<PublishNote | null>(null);
   // A publish that goes on is not left.
   const over = !job || !["working", "confirm"].includes(job.state.state);
   const about = job ? job.versions[0] : target?.open;
-  const files = (job?.versions ?? (target ? [target.open] : [])).map((v) => v.file);
+  const versions = job?.versions ?? (target ? [target.open] : []);
   const unfinished = over ? left.filter((n) => n.place === "unfinished") : [];
   /** The note with any of these versions. */
-  const own = unfinished.find((n) => n.files.some((f) => files.includes(f)));
+  const own = unfinished.find((n) => versions.some((v) => isIn(n, v)));
   const failed = job?.state.state === "failed" ? job.state : null;
   /** Its note comes first: this version is not published again before that is forgotten. */
   const holds =
     !!own && (failed ? fateOf(failed) !== "busy" : !job && !!target && !target.open.published);
-  /** It was held, until the person goes on: a draft asks GitHub, and forgetting a note never does. */
-  const [stopped, setStopped] = useState(false);
-  if (holds && !stopped) setStopped(true);
-  const ended = stopped && !holds && over && !unfinished.some((n) => n.broken === "unread");
+  /**
+   * The note that held it, until the person goes on: a draft asks GitHub, and forgetting a note
+   * never does.
+   */
+  const [stopped, setStopped] = useState<PublishNote | null>(null);
+  if (holds && own.name !== stopped?.name) setStopped(own);
+  const ended = !!stopped && !holds && over && !unfinished.some((n) => n.broken === "unread");
   const state = holds
     ? "noted"
     : ended
@@ -170,7 +177,7 @@ export function PublishDialog(props: Props) {
     host,
     session,
     onForgotten: (note: PublishNote) => {
-      setForgotten(true);
+      setForgotten(note);
       if (note === own) session.clear();
     },
   };
@@ -209,7 +216,9 @@ export function PublishDialog(props: Props) {
             <Details>{sentence(job.unread)}</Details>
           </div>
         ) : null}
-        {(forgotten || ended) && over ? (
+        {ended && forgotten?.name !== stopped.name ? (
+          <Gone host={host} branch={stopped.branch} />
+        ) : forgotten && over ? (
           <p role="status" data-testid="forgotten">
             The note is gone. GitHub was not changed.
           </p>
@@ -217,6 +226,7 @@ export function PublishDialog(props: Props) {
         {holds && failed ? (
           <div className="error-note" role="alert" data-testid="publish-failed">
             <strong>{FATE[fateOf(failed)]}</strong>
+            {failed.lost ? ` ${LOST}` : null}
           </div>
         ) : null}
         {own && state !== "opened" ? (
@@ -245,8 +255,8 @@ export function PublishDialog(props: Props) {
               type="button"
               className="primary"
               onClick={() => {
-                setStopped(false);
-                setForgotten(false);
+                setStopped(null);
+                setForgotten(null);
               }}
             >
               Go on
@@ -270,15 +280,15 @@ export function PublishDialog(props: Props) {
 
 /** Its pull request was opened: with what was reviewed, or with a warning. */
 function Opened(props: { host: Host; outcome: PublishOpened; onClose: () => void }) {
-  const { pull, contents, unnoted } = props.outcome;
+  const { pull, contents, stranger, unnoted } = props.outcome;
   const [open, notOpened] = useBrowser(props.host.publisher);
-  const good = contents === "reviewed";
+  const good = contents === "reviewed" && !stranger;
   return (
     <>
       {good ? null : (
         <div className="error-note" role="alert" data-testid="opened" data-contents={contents}>
-          <strong>Its pull request was {OPENED[contents]}</strong> Look at it before anybody merges
-          it.
+          <strong>Its pull request was {openedAs(props.outcome)}</strong> Look at it before anybody
+          merges it.
         </div>
       )}
       <Stages at="Publishing" is={good ? "done" : "wrong"} />
@@ -504,7 +514,9 @@ function Failed(props: { failure: PublishFailure; onBack: () => void; onClose: (
             ? "Try it again when that has ended."
             : f.refused
               ? sentence(f.message)
-              : FAILED[f.step]}
+              : f.lost
+                ? LOST
+                : FAILED[f.step]}
       </div>
       {f.missing.length ? (
         <ul data-testid="publish-missing">

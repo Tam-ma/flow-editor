@@ -2,6 +2,7 @@
 //! about the account and the pull requests.
 
 use super::check::sha256;
+use super::left::ASKS;
 use super::shell::{End, Said, Shell, SHORT};
 use super::tools::Need;
 use super::{Failure, Fate, Other, PublishAuth, Pull, FLOWS};
@@ -464,11 +465,14 @@ pub struct New {
     pub login: Option<String>,
 }
 
-/// What GitHub said to the request to open one, each part of it on its own; else `why` not. Only a
-/// refusal of GitHub's own says that there is none.
+/// What GitHub said to the request to open one, each part of it on its own; else `why` not. Only an
+/// answer that says it went well can name one, and only a refusal of GitHub's own says that there
+/// is none.
 fn new(text: &str, status: Option<u16>, why: String) -> Result<New, End> {
     let answer: Value = serde_json::from_str(text).unwrap_or_default();
-    if let Some(number) = answer["number"].as_u64().filter(|n| *n > 0) {
+    let is = |range: std::ops::Range<u16>| status.is_some_and(|s| range.contains(&s));
+    let number = answer["number"].as_u64().filter(|n| *n > 0);
+    if let Some(number) = number.filter(|_| is(200..300)) {
         return Ok(New {
             pull: Pull::new(number),
             head: answer["head"]["sha"].as_str().map(str::to_owned),
@@ -476,7 +480,7 @@ fn new(text: &str, status: Option<u16>, why: String) -> Result<New, End> {
         });
     }
     // 408: it waited too long for the request, or for itself.
-    let refused = status.is_some_and(|s| (400..500).contains(&s) && s != 408);
+    let refused = is(400..500) && status != Some(408);
     let (says, fate) = if refused {
         ("GitHub did not open the pull request", Fate::NoPull)
     } else {
@@ -493,18 +497,24 @@ fn new(text: &str, status: Option<u16>, why: String) -> Result<New, End> {
     .into())
 }
 
-/// Opens the pull request as `account`, or says why GitHub did not.
-pub fn open(
-    shell: &Shell,
+/// A request to open a pull request, with all done that comes before it.
+pub enum Ready<'a> {
+    /// The token whose account was asked for, and where to send it.
+    Token(Token, &'a str, Value),
+    /// The file that `gh` sends.
+    Gh(PathBuf),
+}
+
+/// Gets ready to open a pull request as `account`.
+pub fn ready<'a>(
+    shell: &'a Shell,
     account: &str,
     title: &str,
     body: &str,
     branch: &str,
-) -> Result<New, End> {
+) -> Result<Ready<'a>, End> {
     let request =
         serde_json::json!({ "title": title, "body": body, "head": branch, "base": "main" });
-    let at = format!("repos/{FLOWS}/pulls");
-    let at_most = shell.network.min(SHORT);
     if let PublishAuth::AppToken {
         token, api_base, ..
     } = &shell.auth
@@ -513,28 +523,44 @@ pub fn open(
         let token = token().map_err(End::from)?;
         let (status, user) = call(&token, api_base, "GET", "user", None, SHORT)?;
         same(&account_in(&answered(status, &user)?)?, account)?;
-        return match call(&token, api_base, "POST", &at, Some(&request), at_most) {
-            Ok((status, text)) => {
-                let why = answered(status, &text).err();
-                new(&text, Some(status), why.unwrap_or_else(|| NO_ANSWER.into()))
-            }
-            Err(End::Failed(f)) => new("", None, f.message),
-            Err(end) => Err(end),
-        };
+        return Ok(Ready::Token(token, api_base, request));
     }
     let file = shell.files.dir.join("pull-request.json");
     fs::write(&file, request.to_string()).map_err(|e| e.to_string())?;
-    let file = file.to_string_lossy();
-    match shell.gh(&["api", "--method", "POST", &at, "--input", &file], at_most) {
-        Ok(said) if said.ok() => new(&said.out, None, NO_ANSWER.into()),
-        Ok(said) => {
-            // As `gh` writes it: "gh: Validation Failed (HTTP 422)".
-            let status = said.err.iter().rev().find_map(|l| {
-                let (_, rest) = l.rsplit_once("(HTTP ")?;
-                rest.strip_suffix(')')?.parse().ok()
-            });
-            new(&said.out, status, said.why())
+    Ok(Ready::Gh(file))
+}
+
+/// Opens the pull request with one request, or says why GitHub did not.
+pub fn open(shell: &Shell, ready: &Ready) -> Result<New, End> {
+    let at = format!("repos/{FLOWS}/pulls");
+    let at_most = shell.network.min(ASKS);
+    let answer = match ready {
+        Ready::Token(token, api_base, request) => {
+            call(token, api_base, "POST", &at, Some(request), at_most).map(|(status, text)| {
+                let why = answered(status, &text).err();
+                (text, Some(status), why.unwrap_or_else(|| NO_ANSWER.into()))
+            })
         }
+        Ready::Gh(file) => {
+            let file = file.to_string_lossy();
+            let args = ["api", "--method", "POST", &at, "--input", &file];
+            shell.gh(&args, at_most).map(|said| {
+                if said.ok() {
+                    // It ends well only when GitHub's answer says so.
+                    return (said.out, Some(200), NO_ANSWER.into());
+                }
+                // As `gh` writes it: "gh: Validation Failed (HTTP 422)".
+                let status = said.err.iter().rev().find_map(|l| {
+                    let (_, rest) = l.rsplit_once("(HTTP ")?;
+                    rest.strip_suffix(')')?.parse().ok()
+                });
+                let why = said.why();
+                (said.out, status.filter(|s| *s >= 300), why)
+            })
+        }
+    };
+    match answer {
+        Ok((text, status, why)) => new(&text, status, why),
         Err(End::Failed(f)) => new("", None, f.message),
         Err(end) => Err(end),
     }
@@ -632,6 +658,7 @@ mod tests {
 
     #[test]
     fn reads_what_a_partial_answer_has_and_calls_only_a_refusal_no() {
+        let whole = r#"{"number":7,"head":{"sha":"a"},"user":{"login":"b"}}"#;
         let read = |text: &str| new(text, Some(201), "x".into()).unwrap();
         let all = read(r#"{"number":7,"head":{"sha":"a"},"user":{"login":"b"},"html_url":3}"#);
         assert_eq!(all.pull.url, "https://github.com/Tam-ma/flows/pull/7");
@@ -648,7 +675,9 @@ mod tests {
             (Some(201), Fate::Unknown),
             (None, Fate::Unknown),
         ] {
-            for text in ["", "{}", r#"{"number":0}"#, r#"{"number":"7"}"#] {
+            // A number counts only in an answer that says it went well.
+            let whole = if status == Some(201) { "" } else { whole };
+            for text in ["", "{}", r#"{"number":0}"#, r#"{"number":"7"}"#, whole] {
                 let Err(End::Failed(f)) = new(text, status, "x".into()) else {
                     panic!("{text}");
                 };
@@ -721,7 +750,10 @@ mod tests {
             assert!(!then.swap(true, Ordering::SeqCst), "one token for both");
             Ok(Token::new("sample-device-token".into()).unwrap())
         })));
-        let open = |account| open(&shell, account, "Title", "Body", "flow/lite-sample-1.0.0");
+        let open = |account| {
+            let ready = ready(&shell, account, "Title", "Body", "flow/lite-sample-1.0.0")?;
+            super::open(&shell, &ready)
+        };
         let opened = open("device-user").unwrap();
         assert_eq!(opened.pull, Pull::new(12));
         assert_eq!(

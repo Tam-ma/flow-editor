@@ -9,6 +9,7 @@ import type {
   PublishNote,
   PublishRequest,
   PublishState,
+  PublishStep,
   ReviewAnswers,
   ReviewFinding,
 } from "./host.ts";
@@ -54,9 +55,13 @@ export interface PublishJob {
 
 /** How long to wait between two looks at what the host is doing. */
 const PAUSE_MS = 500;
-const failed = (message: string, fate: PublishFate): PublishFailure => ({
+const failed = (
+  message: string,
+  fate: PublishFate,
+  step: PublishStep = "tools",
+): PublishFailure => ({
   state: "failed",
-  step: "tools",
+  step,
   message,
   fate,
   missing: [],
@@ -70,6 +75,10 @@ const fateOf = ({ sent, state }: PublishJob): PublishFate =>
     ? "unknown"
     : "not-opened";
 
+/** The last step that is known of one: the question comes after the review. */
+const stepOf = ({ state }: PublishJob): PublishStep =>
+  state.state === "working" ? state.step : "review";
+
 const isOver = (s: PublishState) => s.state !== "working" && s.state !== "confirm";
 
 /** The version a file of the flows repository is. */
@@ -79,6 +88,10 @@ export function versionOf(file: string): PublishedVersion {
   const id = parts.pop() ?? "";
   return { folder: parts.join("/"), id, version, file };
 }
+
+/** Whether a note has this version in it. */
+export const isIn = (note: PublishNote, v: Omit<PublishedVersion, "file">) =>
+  note.versions.some((n) => n.folder === v.folder && n.id === v.id && n.version === v.version);
 
 export class PublishSession {
   private job: (PublishJob & { id: number | null }) | null = null;
@@ -141,11 +154,15 @@ export class PublishSession {
     this.tellAll();
   }
 
-  /** Forgets a note on this computer, as it was shown. Why that was not done, or null. */
-  async forget({ place, name, mark }: PublishNote): Promise<string | null> {
+  /**
+   * Forgets a note on this computer, as it was shown, and calls `done` before it is seen to be
+   * gone. Why that was not done, or null.
+   */
+  async forget({ place, name, mark }: PublishNote, done: () => void): Promise<string | null> {
     let refused: string | null = null;
     try {
       await this.host.forget(place, name, mark ?? "");
+      done();
     } catch (e) {
       refused = failure(e);
     }
@@ -205,8 +222,9 @@ export class PublishSession {
       } catch (e) {
         // The host is there, and knows nothing of it any more.
         const gone = e instanceof HostError && e.kind === "missing";
-        if (gone) state = failed(failure(e), fateOf(this.job));
-        else unread = failure(e);
+        if (gone) {
+          state = { ...failed(failure(e), fateOf(this.job), stepOf(this.job)), lost: true };
+        } else unread = failure(e);
       }
       if (this.job?.id !== id) return;
       if (state) {
@@ -229,7 +247,7 @@ export class PublishSession {
    */
   private keepFound(state: PublishState) {
     const review = state.state === "confirm" ? state.plan.review : null;
-    const done = state.state === "opened" && state.contents === "reviewed";
+    const done = state.state === "opened" && state.contents === "reviewed" && !state.stranger;
     if (!done && (!review || review.why !== null)) return;
     const found = new Map(this.found);
     for (const { file, text } of this.job?.versions ?? []) {

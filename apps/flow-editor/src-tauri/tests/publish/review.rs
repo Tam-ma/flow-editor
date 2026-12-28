@@ -764,7 +764,7 @@ fn shows_what_an_agent_complained_of_only_on_this_computer() {
     ) else {
         panic!()
     };
-    fs::write(w.gh("loses-answer"), "null").unwrap();
+    fs::write(w.gh("refuses"), "connection reset").unwrap();
     w.publisher.confirm(job, plan.ask, kept("Meant.")).unwrap();
     w.until(job, |s| matches!(s, State::Failed { .. }));
     let body = w.opened()["body"].as_str().unwrap().to_owned();
@@ -1092,6 +1092,41 @@ fn what_must_be_fixed_is_kept_when_what_was_found_before_cannot_be_read() {
         .confirm(job, plan.ask, kept("It is meant so."))
         .is_ok());
     w.until(job, |s| matches!(s, State::Opened { .. }));
+}
+
+#[test]
+fn what_must_be_fixed_and_could_not_be_noted_is_not_lost() {
+    let w = World::new("not-noted");
+    // What is there cannot be read or written over, by anybody.
+    let note = w.dir.join("data/merges/findings.json");
+    fs::create_dir_all(&note).unwrap();
+    answers(
+        &w,
+        json!([finding(json!("/title"), "must_fix", "It says nothing.")]),
+    );
+    let (job, plan) = w.asked();
+    assert_eq!(plan.review.findings.len(), 1);
+    assert!(plan.review.history.is_some());
+    let reason = kept("It is meant so.");
+    assert!(w.publisher.confirm(job, plan.ask, reason).is_err());
+    stop(&w, job);
+    fs::remove_dir(&note).unwrap();
+    // It can be noted now. The next review does not find it, and it needs its reason all the same.
+    answers(&w, json!([]));
+    let (job, plan) = w.asked();
+    assert_eq!(plan.review.history, None);
+    let [found] = &plan.review.findings[..] else {
+        panic!("{:?}", plan.review)
+    };
+    assert!(found.earlier && found.finding.message == "It says nothing.");
+    let none = Answers::default();
+    assert!(w.publisher.confirm(job, plan.ask, none).is_err());
+    stop(&w, job);
+    // And it is on the disk.
+    let next = w.restarted();
+    let (job, plan) = next.asked();
+    assert_eq!(plan.review.findings.len(), 1);
+    stop(&next, job);
 }
 
 #[test]
