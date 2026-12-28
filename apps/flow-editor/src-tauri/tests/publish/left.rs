@@ -209,7 +209,7 @@ fn publishes(w: &World, files: &[&str]) -> Result<u32, tamma_flow_editor_lib::fl
 
 #[test]
 fn a_note_names_every_version_and_holds_each_of_them() {
-    let w = World::new("several");
+    let w = World::new("names-every-version");
     w.put("checkout", OTHER, &text("other-pack", "1.0.0", "fine"));
     fs::write(w.gh("refuses"), "").unwrap();
     let job = publishes(&w, &[FILE, OTHER]).unwrap();

@@ -6,6 +6,8 @@
 mod left;
 #[path = "publish/review.rs"]
 mod review;
+#[path = "../src/stand_in.rs"]
+mod stand_in;
 #[path = "publish/world.rs"]
 mod world;
 
@@ -567,7 +569,7 @@ fn says_when_gh_opened_it_as_another_account() {
 
 #[test]
 fn opens_nothing_as_another_account_with_the_apps_own_sign_in() {
-    use std::io::{Read, Write};
+    use std::io::Write;
     let w = World::new("switched-token");
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let api_base = format!("http://{}", listener.local_addr().unwrap());
@@ -576,15 +578,8 @@ fn opens_nothing_as_another_account_with_the_apps_own_sign_in() {
     // GitHub, for as long as the tests run: an account is who has the token of its name.
     std::thread::spawn(move || {
         for stream in listener.incoming() {
-            let (mut stream, mut got) = (stream.unwrap(), vec![]);
-            // A request that sends a body ends with it: all of those here are JSON objects.
-            while !got.ends_with(b"\r\n\r\n") && !got.ends_with(b"}") {
-                let mut buf = [0; 4096];
-                let n = stream.read(&mut buf).unwrap();
-                assert!(n > 0);
-                got.extend_from_slice(&buf[..n]);
-            }
-            let got = String::from_utf8_lossy(&got).into_owned();
+            let mut stream = stream.unwrap();
+            let got = stand_in::whole(&mut stream);
             let line = got.lines().next().unwrap().to_owned();
             let who = if got.contains("Bearer another") {
                 "another"
