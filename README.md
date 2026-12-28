@@ -2,7 +2,7 @@
 
 An owner-only desktop app (macOS and Windows) for editing and testing every Tamma flow:
 
-| Source      | What it edits                                       | Lives in                         | Runs against                                                                 | Publishes to            |
+| Source      | What it edits                                       | Product                          | Runs against                                                                 | Publishes to            |
 | ----------- | --------------------------------------------------- | -------------------------------- | ---------------------------------------------------------------------------- | ----------------------- |
 | **Desktop** | Tamma Desktop's local flows (shared and not shared) | `Tam-ma/tamma-desktop`           | Desktop's headless runner (#963): dry run, sandbox, replay                   | a PR in the flows repo  |
 | **Lite**    | Lite tier playbooks (pack JSON)                     | `Tam-ma/tamma-brain`             | tamma-brain's offline workerd test path (never Cloudflare)                   | a PR in the flows repo  |
@@ -10,8 +10,8 @@ An owner-only desktop app (macOS and Windows) for editing and testing every Tamm
 
 It is not part of Tamma: it is not shipped in any Tamma product and users never see it.
 
-The definitions are moving to one repository, the flows checkout. Until a source's have moved, the
-editor opens them where they were, in the product's own repository (the **Lives in** column).
+All definitions now live in the flows repository. The **Product** column names the product whose
+runner and schemas the editor uses for that source.
 
 One window shows the three sources as sections. Each source gets a graph view and a JSON view kept in
 sync, live validation, and versions and diffs. Runs (dry, sandbox and replay, with step-through) and
@@ -120,8 +120,9 @@ FLOW_EDITOR_SIMULATED_RUNNER=1 pnpm app
 No step really runs there: every outcome is made up, and the tab says so. See
 [Running flows](docs/DESIGN.md#running-flows).
 
-This repo is public and Tamma's flows are private: fixtures, tests, documents and screenshots use
-made-up flows only.
+This repository is public. Tamma's flows live in the public repository Tam-ma/flows, their only
+home, and no real flow is copied here: fixtures, tests, documents and screenshots use made-up flows
+only.
 
 The app is `apps/flow-editor`: a Tauri 2 shell around the React views in `packages/ui`. The views
 reach the machine only through a `Host`: the app gives the Tauri one (Rust commands in
@@ -162,6 +163,10 @@ and the .NET SDK for Brain. It asks GitHub for the products itself, so it needs 
 Brain flows are on hold for now. See
 [docs/DESIGN.md](docs/DESIGN.md#publish).
 
+**Publish** merges by itself after one model's review and green checks. Until the editor waits for
+all three reviews, nobody uses Publish: a flow change is opened and merged as a normal pull request.
+[AGENTS.md](AGENTS.md) holds the rule.
+
 Definitions are checked against the schemas and the action catalog of the product checkout, read by
 fixed name. A file the checkout does not have is replaced by the bundled copy, and
 a banner names it. A file that is there but cannot be used is an error, in a banner and on every
@@ -176,7 +181,7 @@ the build served with the app's CSP.
 Rust builds here use
 
 ```sh
-export CARGO_TARGET_DIR=/Volumes/Big/cargo-build/flow-editor/target
-export CARGO_BUILD_BUILD_DIR=/Volumes/Big/cargo-build/flow-editor/build
+export CARGO_TARGET_DIR="<a folder outside the checkout>/target"
+export CARGO_BUILD_BUILD_DIR="<a folder outside the checkout>/build"
 export CARGO_BUILD_JOBS=6
 ```

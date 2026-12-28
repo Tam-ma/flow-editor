@@ -16,7 +16,7 @@ they were, and some still are, in the products' own:
 
 It is not part of Tamma and is never shipped to users.
 
-**No real flow is in this repo.** It is public, and Tamma's flows are private. Fixtures, the sample
+**No real flow is in this repo.** Their only home is the public repository Tam-ma/flows. Fixtures, the sample
 data built into the app, tests, documents, screenshots and pull requests use made-up flows only
 (`sample.*`), and so do recorded runs. The copies of schemas and action catalogs describe the tools
 and hold no flow.
@@ -31,8 +31,8 @@ and hold no flow.
 | Tests     | **vitest** for logic; **Playwright** on the UI build for full-window screenshots; `cargo test` for the host | Fast, and the same on macOS and Windows.                                                                                                      |
 | CI        | GitHub Actions on Ubuntu, macOS and Windows                                                                 | The owner tests on Windows; every PR proves it there.                                                                                         |
 
-Rust builds use `CARGO_TARGET_DIR=/Volumes/Big/cargo-build/flow-editor/target`,
-`CARGO_BUILD_BUILD_DIR=/Volumes/Big/cargo-build/flow-editor/build`, `CARGO_BUILD_JOBS=6`
+Rust builds use `CARGO_TARGET_DIR`,
+`CARGO_BUILD_BUILD_DIR`, `CARGO_BUILD_JOBS=6`
 locally.
 
 ## Layout
