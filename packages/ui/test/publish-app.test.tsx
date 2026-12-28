@@ -1159,6 +1159,10 @@ describe("a review whose earlier findings could not be read", () => {
     await checked(host);
     const dialog = screen.getByTestId("publish");
     expect(plain(dialog)).toContain("cannot be published until it is reviewed again");
+    // What this one found is not all there is, and the text claims no review either.
+    expect(plain(dialog)).not.toContain("found nothing that must be fixed");
+    expect(dialog.textContent).toContain("There is no review yet that it can be published with.");
+    expect(dialog.textContent).not.toContain("tamma-flow-review");
     expect(screen.queryByTestId("publish-yes")).toBe(null);
     expect(screen.queryByTestId("publish-anyway")).toBe(null);
     fireEvent.click(button(/Review it again/));

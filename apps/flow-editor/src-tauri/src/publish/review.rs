@@ -85,8 +85,9 @@ pub struct Review {
     /// Why nothing goes out with it, whatever is said, until a review is done again: what the
     /// reviews before it found could not be read.
     pub history: Option<String>,
-    /// How many times what was found was damaged on this computer, as this review saw it.
-    pub damages: u64,
+    /// How many times what was found was damaged on this computer, as it was right before the agent
+    /// was asked for this review; none when that could not be read.
+    pub damages: Option<u64>,
 }
 
 /// A finding that is published all the same.
@@ -419,6 +420,11 @@ impl Past {
         self.dir = Some(dir);
     }
 
+    /// How many times what was found was damaged until now, for a review that is asked for next.
+    pub(super) fn known(&self) -> Option<u64> {
+        self.dir.as_ref().map_or(Some(0), |dir| damages(dir).ok())
+    }
+
     /// Takes in a new review, and gives it with what is left of those before. What must be fixed in
     /// a file stays with the contents it was found in, whatever a later answer says; and only a
     /// review can tell that a changed file no longer has it. When what was found before cannot be
@@ -428,9 +434,11 @@ impl Past {
         let found = review.clone();
         let mixed = self.noted(|past| {
             let mut review = past.mix(review, flows);
-            review.damages = past.damages;
             let needed = is_needed(past.dir.as_ref());
-            if needed && asked && review.why.is_none() {
+            if review.damages != Some(past.damages) {
+                // It was damaged since the agent was asked, whoever has done a review since.
+                review.history = Some(LOST.into());
+            } else if needed && asked && review.why.is_none() {
                 // A review was done again: what was lost is found anew from here on, once what it
                 // found is noted.
                 past.clearing = true;
@@ -464,7 +472,7 @@ impl Past {
         };
         match self.noted(|past| {
             let needed = is_needed(past.dir.as_ref());
-            if needed || past.damages != review.damages {
+            if needed || review.damages != Some(past.damages) {
                 return Some(blocked(LOST.into()));
             }
             past.missing(review, Some(flows))
@@ -508,7 +516,7 @@ impl Past {
     pub(super) fn still(&mut self, review: &Review) -> Result<Option<Lock>, End> {
         let (same, held) = self.locked(|past| {
             let needed = is_needed(past.dir.as_ref());
-            !needed && past.damages == review.damages && past.missing(review, None).is_none()
+            !needed && review.damages == Some(past.damages) && past.missing(review, None).is_none()
         })?;
         if same {
             Ok(held)
@@ -745,9 +753,14 @@ fn earlier(finding: &Finding, flows: Option<&[Flow]>) -> Found {
 /// Moves a note that cannot be read out of the way, where a person can still look at it: under a
 /// name of its own, so that no earlier one is written over. Under the lock of the notes.
 pub(super) fn set_aside(file: &Path, end: &str) -> io::Result<PathBuf> {
+    // No file system has room for more in a name than this many bytes.
+    let name = file.file_name().unwrap_or_default();
+    let fits = name.len() + end.len() + 20 <= 255;
+    let short = file.with_file_name("long-name");
+    let to = if fits { file } else { &short };
     let mut n = 1;
     loop {
-        let aside = file.with_extension(format!("{end}-{n}"));
+        let aside = to.with_extension(format!("{end}-{n}"));
         if !left::is_there(&aside)? {
             fs::rename(file, &aside)?;
             return Ok(aside);
@@ -761,6 +774,8 @@ pub(super) fn set_aside(file: &Path, end: &str) -> io::Result<PathBuf> {
 pub(super) struct Asked {
     agent: &'static str,
     about: String,
+    /// What was known then of what was found before: an answer is never of more than that.
+    damages: Option<u64>,
 }
 
 /// Has the flows reviewed, by the agent that was chosen or the first that is ready. `last` is the
@@ -772,7 +787,7 @@ pub(super) fn review(
     flows: &[Flow],
     (before, reference): (&[Option<&str>], &[(String, String)]),
     last: &mut Option<(Asked, Review)>,
-    anew: bool,
+    damages: Option<u64>,
 ) -> Result<(Review, bool), End> {
     let mut now = None;
     let mut asked_now = false;
@@ -784,8 +799,9 @@ pub(super) fn review(
         let asked = now.insert(Asked {
             agent: reviewer.id(),
             about,
+            damages,
         });
-        if let Some((_, review)) = last.as_ref().filter(|(a, _)| !anew && a == asked) {
+        if let Some((_, review)) = last.as_ref().filter(|(a, _)| a == asked) {
             return Ok(Review {
                 personal,
                 ..review.clone()
@@ -818,7 +834,7 @@ pub(super) fn review(
                 .collect(),
             fixed: vec![],
             history: None,
-            damages: 0,
+            damages,
         })
     })();
     if shell.stop.asked() {
@@ -835,6 +851,7 @@ pub(super) fn review(
                 // The next one is asked of the same, unless the person takes another.
                 agent: now.map(|asked| asked.agent).or(wanted).map(Into::into),
                 details: f.log,
+                damages,
                 ..Review::none(plain(&f.message), flows)
             },
             false,
@@ -871,10 +888,10 @@ mod tests {
         // Gone meanwhile: that is said too.
         let e = set_aside(&file, "set-aside").unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::NotFound);
-        // Nobody can say whether a name that is too long is there: the next one is not tried.
-        let long = dir.join(format!("{}.json", "x".repeat(250)));
+        // Nobody can say what is there: the next name is not tried.
+        let in_a_file = dir.join("x.set-aside-1").join("x.json");
         let (tell, told) = std::sync::mpsc::channel();
-        std::thread::spawn(move || tell.send(set_aside(&long, "set-aside")));
+        std::thread::spawn(move || tell.send(set_aside(&in_a_file, "set-aside")));
         let done = told.recv_timeout(std::time::Duration::from_secs(20));
         assert!(done.unwrap().is_err());
         fs::remove_dir_all(&dir).unwrap();
@@ -914,6 +931,7 @@ mod tests {
                 sha256: sha256(contents.as_bytes()),
             }],
             findings,
+            damages: Some(0),
             ..Review::default()
         }
     }

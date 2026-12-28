@@ -46,7 +46,7 @@ fn kept(reason: &str) -> Answers {
     }
 }
 
-fn opens(w: &World, job: u64, plan: &Plan, answers: Answers) -> Value {
+fn opens(w: &World, job: &str, plan: &Plan, answers: Answers) -> Value {
     w.publisher.confirm(job, plan.ask, answers).unwrap();
     let state = w.until(job, |s| !matches!(s, State::Working { .. }));
     assert!(matches!(state, State::Opened { .. }), "{state:?}");
@@ -221,8 +221,9 @@ fn an_answer_that_is_not_as_asked_is_no_review() {
             let mut request = w.request();
             request.agent = Some(agent.into());
             let job = starts(&w.publisher, w.setup(), request).unwrap();
-            let review = w.plan(job).review;
+            let Plan { review, body, .. } = w.plan(job);
             assert!(review.why.is_some(), "{agent}: {answer}");
+            assert!(body.contains("There is no review yet"), "{body}");
             assert_eq!(review.agent.as_deref(), Some(agent), "{answer}");
             assert!(
                 review.findings.is_empty() && review.model.is_none(),
@@ -527,7 +528,7 @@ fn remembers_the_agent_that_was_chosen() {
     stops(job);
 }
 
-fn stop(w: &World, job: u64) {
+fn stop(w: &World, job: &str) {
     w.publisher.cancel(job).unwrap();
     w.until(job, |s| matches!(s, State::Cancelled));
 }
@@ -1018,7 +1019,7 @@ fn a_damaged_note_of_findings_is_kept_aside_each_time_and_a_review_is_needed() {
 }
 
 /// Says yes, and waits for what comes of it: the end, or another question.
-fn said_yes(w: &World, job: u64, plan: &Plan, answers: Answers) -> State {
+fn said_yes(w: &World, job: &str, plan: &Plan, answers: Answers) -> State {
     w.publisher.confirm(job, plan.ask, answers).unwrap();
     w.until(job, |s| match s {
         State::Working { .. } => false,
@@ -1243,6 +1244,94 @@ fn a_review_asked_for_after_damage_is_a_new_one() {
     assert_eq!(fresh.review.history, None, "{:?}", fresh.review);
     assert!(!a.dir.join("data/merges/findings.review-needed").exists());
     stop(&a, job);
+}
+
+#[test]
+fn a_review_that_could_not_be_noted_is_done_anew_when_one_is_needed() {
+    let w = World::new("needed-not-noted");
+    let dir = w.dir.join("data/merges");
+    // One is needed since some damage, and what it finds cannot be noted.
+    fs::create_dir_all(dir.join("findings.json")).unwrap();
+    fs::write(dir.join("findings.review-needed"), "").unwrap();
+    let (job, plan) = w.asked();
+    assert!(plan.review.history.is_some());
+    // It can be now. Only an agent that is asked anew does the review that is needed.
+    fs::remove_dir(dir.join("findings.json")).unwrap();
+    let before = reviews(&w).len();
+    w.publisher.review(job, plan.ask, "claude").unwrap();
+    let fresh = w.next(job, plan.ask);
+    assert_eq!(reviews(&w).len(), before + 1);
+    assert_eq!(fresh.review.history, None);
+    assert!(!dir.join("findings.review-needed").exists());
+    stop(&w, job);
+}
+
+/// Another editor finds what was found damaged, and does a review again, of another flow: then
+/// nothing says any more that one is needed.
+fn damaged_and_cleared(a: &World) {
+    let dir = a.dir.join("data/merges");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("findings.json"), "{ damaged").unwrap();
+    let other = "lite/other-pack/1.0.0.json";
+    a.put("checkout", other, &text("other-pack", "1.0.0", "fine"));
+    let b = a.beside();
+    for _ in 0..2 {
+        let mut request = b.request();
+        request.flows = vec![b.chosen(other, "Two.")];
+        let job = starts(&b.publisher, b.setup(), request).unwrap();
+        b.plan(job);
+        stop(&b, job);
+    }
+    assert!(!dir.join("findings.review-needed").exists());
+    // The folder is `a`'s, which goes on.
+    std::mem::forget(b);
+}
+
+#[test]
+fn an_answer_from_before_damage_is_not_taken_for_a_new_review() {
+    let a = World::new("old-answer");
+    a.noted(&a.publisher);
+    let (job, plan) = a.asked();
+    damaged_and_cleared(&a);
+    // Asked for another review at once, without a yes that would have told of the damage.
+    let before = reviews(&a).len();
+    a.publisher.review(job, plan.ask, "claude").unwrap();
+    let fresh = a.next(job, plan.ask);
+    assert_eq!(reviews(&a).len(), before + 1);
+    assert_eq!(fresh.review.history, None);
+    // The same question again is not asked twice.
+    a.publisher.review(job, fresh.ask, "claude").unwrap();
+    let again = a.next(job, fresh.ask);
+    assert_eq!(reviews(&a).len(), before + 1);
+    assert!(matches!(a.yes(job, &again), State::Opened { .. }));
+}
+
+#[test]
+fn damage_while_the_agent_reads_is_not_covered_by_its_answer() {
+    let a = World::new("damage-meanwhile");
+    a.noted(&a.publisher);
+    let pause = a.gh("agent-pause");
+    fs::write(&pause, "").unwrap();
+    let job = a.start();
+    a.paused();
+    // Damaged and cleared before it answers.
+    damaged_and_cleared(&a);
+    fs::remove_file(&pause).unwrap();
+    let plan = a.plan(job);
+    assert!(plan.review.history.is_some(), "{:?}", plan.review);
+    let yes = a.publisher.confirm(job, plan.ask, Answers::default());
+    assert!(yes.is_err());
+    // And the text says of no review that there is one.
+    assert!(plan
+        .body
+        .contains("There is no review yet that it can be published with."));
+    assert!(!plan.body.contains("The review at the end"));
+    // Only a new one will do.
+    let before = reviews(&a).len();
+    a.publisher.review(job, plan.ask, "claude").unwrap();
+    let fresh = a.next(job, plan.ask);
+    assert_eq!(reviews(&a).len(), before + 1);
+    assert!(matches!(a.yes(job, &fresh), State::Opened { .. }));
 }
 
 /// `a`, asked with nothing found, and where another editor's note of what must be fixed in the very

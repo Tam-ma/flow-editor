@@ -57,9 +57,11 @@ fn a_pull_request_with_what_was_reviewed_leaves_no_note() {
     assert!(matches!(w.yes(job, &plan), State::Opened { .. }));
     assert_eq!(
         fs::read_to_string(copy).unwrap(),
-        json!({ "format": 1, "kept": { "branch": BRANCH, "versions": [lite("sample-pack", "1.1.0")],
-            "commit": plan.commit, "never": null, "opened": null } })
-            .to_string()
+        summed(
+            json!({ "branch": BRANCH, "versions": [lite("sample-pack", "1.1.0")],
+                "commit": plan.commit, "never": null, "opened": null })
+        )
+        .to_string()
     );
     assert!(!file.exists() && w.publisher.unfinished().is_empty());
 }
@@ -167,7 +169,7 @@ fn nothing_is_sent_when_it_cannot_be_noted_first() {
     use std::os::unix::fs::PermissionsExt;
     let w = World::new("no-room");
     let (job, plan) = w.asked();
-    let dir = w.dir.join("data/unfinished");
+    let dir = w.unfinished();
     fs::write(dir.join("sending.lock"), "").unwrap();
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o500)).unwrap();
     let state = w.yes(job, &plan);
@@ -213,8 +215,8 @@ fn a_note_that_came_after_the_question_holds_the_yes() {
     // It is named for another one of its versions.
     let other = "flow/lite-other-pack-1.0.0";
     let versions = [lite("other-pack", "1.0.0"), lite("sample-pack", "1.1.0")];
-    let note = json!({ "format": 1, "kept": { "branch": other, "versions": versions,
-        "commit": theirs, "never": null, "opened": null } });
+    let note = summed(json!({ "branch": other, "versions": versions,
+        "commit": theirs, "never": null, "opened": null }));
     fs::write(w.left(&theirs), note.to_string()).unwrap();
     let State::Failed { message, fate, .. } = w.yes(job, &plan) else {
         panic!();
@@ -228,7 +230,10 @@ fn a_note_that_came_after_the_question_holds_the_yes() {
 const OTHER: &str = "lite/other-pack/1.0.0.json";
 
 /// Asks to publish these files, the first of which names the pull request.
-fn publishes(w: &World, files: &[&str]) -> Result<u64, tamma_flow_editor_lib::flows::HostError> {
+fn publishes(
+    w: &World,
+    files: &[&str],
+) -> Result<&'static str, tamma_flow_editor_lib::flows::HostError> {
     let mut request = w.request();
     request.flows = files.iter().map(|f| w.chosen(f, "New.")).collect();
     starts(&w.publisher, w.setup(), request)
@@ -288,7 +293,7 @@ const NO_NOTE: &str = "Something in the app's folder has the name of a note and 
 #[test]
 fn nothing_is_published_while_a_note_or_their_folder_cannot_be_read() {
     let w = World::new("unread");
-    let dir = w.dir.join("data/unfinished");
+    let dir = w.unfinished();
     // What is there cannot be read as a file, or as a folder, by anybody.
     let note = || {
         let _ = fs::remove_file(&dir);
@@ -476,7 +481,7 @@ fn a_note_that_says_something_else_is_damaged_and_holds_every_publish() {
     let with = |key: &str, value: Value| {
         let mut other = whole.clone();
         other["kept"][key] = value;
-        other.to_string()
+        summed(other["kept"].take()).to_string()
     };
     let own = lite("sample-pack", "1.1.0");
     let opened = |pull: u32, contents: &str| json!({ "pull": pull, "contents": contents, "stranger": false });
@@ -485,8 +490,18 @@ fn a_note_that_says_something_else_is_damaged_and_holds_every_publish() {
         let mut other = whole.clone();
         other["kept"]["never"] = Value::Null;
         other["kept"]["opened"] = opened;
-        other.to_string()
+        summed(other["kept"].take()).to_string()
     };
+    // One with a second version, which nothing but the hash holds together with the rest.
+    let both = json!([own, lite("other-pack", "1.0.0")]);
+    let two = with("versions", both);
+    let less = |change: &dyn Fn(&mut Value)| {
+        let mut note: Value = serde_json::from_str(&two).unwrap();
+        change(&mut note);
+        note.to_string()
+    };
+    fs::write(&file, &two).unwrap();
+    assert_eq!(w.publisher.unfinished()[0].versions.len(), 2);
     fs::write(&file, alone(opened(7, "other"))).unwrap();
     assert_eq!(w.publisher.unfinished()[0].pull, Some(7));
     assert_eq!(whole["kept"]["never"], "refused");
@@ -512,6 +527,9 @@ fn a_note_that_says_something_else_is_damaged_and_holds_every_publish() {
         alone(opened(0, "other")),
         alone(opened(7, "reviewed")),
         with("more", json!(1)),
+        two.replace("1.0.0", "1.0.1"),
+        less(&|note| note["kept"]["versions"].as_array_mut().unwrap().truncate(1)),
+        less(&|note| drop(note.as_object_mut().unwrap().remove("sha256"))),
     ] {
         fs::write(&file, &bad).unwrap();
         let shown = w.publisher.unfinished().remove(0);
@@ -555,7 +573,7 @@ fn a_note_that_cannot_be_read_now_is_not_damaged_and_stays() {
 fn says_when_a_note_could_not_be_removed() {
     use std::os::unix::fs::PermissionsExt;
     let (w, note) = left("cannot-remove");
-    let dir = w.dir.join("data/unfinished");
+    let dir = w.unfinished();
     let allow = |mode| fs::set_permissions(&dir, fs::Permissions::from_mode(mode)).unwrap();
     allow(0o500);
     let done = forget(&w, &note);
@@ -662,7 +680,7 @@ fn a_note_says_while_another_editor_may_be_at_it() {
     let plan = w.plan(job);
     fs::write(w.gh("pause"), "push").unwrap();
     // Somebody only reads the notes at the very moment of the yes: that holds up nothing for good.
-    let dir = w.dir.join("data/unfinished");
+    let dir = w.unfinished();
     let lock = || {
         let mut how = fs::File::options();
         let file = how.create(true).truncate(false).read(true).write(true);
@@ -678,9 +696,9 @@ fn a_note_says_while_another_editor_may_be_at_it() {
     w.paused();
     // An earlier one, of which it is known how it ended, is not what goes on now.
     let known = "d".repeat(40);
-    let note = json!({ "format": 1, "kept": { "branch": "flow/lite-other-pack-1.0.0",
+    let note = summed(json!({ "branch": "flow/lite-other-pack-1.0.0",
         "versions": [lite("other-pack", "1.0.0")], "commit": known, "never": "refused",
-        "opened": null } });
+        "opened": null }));
     fs::write(w.left(&known), note.to_string()).unwrap();
     let other = w.beside();
     let busy = || {
@@ -718,15 +736,15 @@ fn a_note_says_while_another_editor_may_be_at_it() {
 fn a_look_at_the_notes_is_no_miss_when_nobody_can_say_who_publishes() {
     let w = World::new("first-look");
     let first = w.beside();
-    let lock = w.dir.join("data/unfinished/sending.lock");
+    let lock = w.unfinished().join("sending.lock");
     assert!(!lock.exists());
     // The very first look already has the lock, so that the very first publish waits for it.
     assert!(first.publisher.unfinished().is_empty());
     assert!(lock.is_file());
     let name = "d".repeat(40);
-    let note = json!({ "format": 1, "kept": { "branch": "flow/lite-other-pack-1.0.0",
+    let note = summed(json!({ "branch": "flow/lite-other-pack-1.0.0",
         "versions": [lite("other-pack", "1.0.0")], "commit": name, "never": null,
-        "opened": null } });
+        "opened": null }));
     fs::write(w.left(&name), note.to_string()).unwrap();
     // It cannot be opened, by anybody. That is no other editor, and is said as what it is.
     fs::remove_file(&lock).unwrap();
@@ -741,13 +759,13 @@ fn a_look_at_the_notes_is_no_miss_when_nobody_can_say_who_publishes() {
 fn a_pipe_in_place_of_a_lock_holds_up_no_look_and_no_write() {
     let w = World::new("pipe");
     let [(sent, _), _, _, _] = as_before(&w);
-    let dir = w.dir.join("data/unfinished");
+    let dir = w.unfinished();
     let lock = dir.join("sending.lock");
     let (job, plan) = w.asked();
     let name = "d".repeat(40);
-    let note = json!({ "format": 1, "kept": { "branch": "flow/lite-other-pack-1.0.0",
+    let note = summed(json!({ "branch": "flow/lite-other-pack-1.0.0",
         "versions": [lite("other-pack", "1.0.0")], "commit": name, "never": null,
-        "opened": null } });
+        "opened": null }));
     fs::write(w.left(&name), note.to_string()).unwrap();
     let elsewhere = w.dir.join("elsewhere");
     let link = || std::os::unix::fs::symlink(&elsewhere, &lock).unwrap();
@@ -818,15 +836,33 @@ fn a_yes_reaches_only_the_publish_whose_changes_were_shown() {
     missing(w.publisher.cancel(first).unwrap_err());
     missing(w.publisher.read(first).unwrap_err());
     // One that the host refused was never started: nothing answers to its number.
-    let e = w.publisher.start(99, w.setup(), w.request()).unwrap_err();
+    let e = w
+        .publisher
+        .start("99", w.publisher.turn(), w.setup(), w.request())
+        .unwrap_err();
     assert_eq!(e.kind, ErrorKind::Busy);
-    missing(w.publisher.read(99).unwrap_err());
+    missing(w.publisher.read("99").unwrap_err());
     assert!(matches!(
         w.publisher.read(second),
         Ok(State::Confirm { .. })
     ));
     assert_eq!(w.branches(), "main");
     assert!(matches!(w.yes(second, &plan), State::Opened { .. }));
+}
+
+#[test]
+fn the_number_of_a_publish_is_only_compared_and_has_to_be_one() {
+    let w = World::new("number");
+    let start = |id: &str| {
+        w.publisher
+            .start(id, w.publisher.turn(), w.setup(), w.request())
+    };
+    for bad in [String::new(), "x".repeat(65)] {
+        assert_eq!(start(&bad).unwrap_err().kind, ErrorKind::Invalid);
+        assert_eq!(w.publisher.read(&bad).unwrap_err().kind, ErrorKind::Missing);
+    }
+    start("../any thing").unwrap();
+    assert!(w.publisher.read("../any thing").is_ok());
 }
 
 #[test]
@@ -876,7 +912,7 @@ fn an_answer_that_says_a_thing_twice_is_not_read() {
 #[test]
 fn whatever_ends_as_a_note_does_and_is_none_holds_every_publish() {
     let w = World::new("odd-names");
-    let dir = w.dir.join("data/unfinished");
+    let dir = w.unfinished();
     fs::create_dir_all(&dir).unwrap();
     // What the app itself puts there is none of them.
     let commit = "d".repeat(40);
@@ -951,12 +987,31 @@ fn whatever_ends_as_a_note_does_and_is_none_holds_every_publish() {
     assert!(matches!(w.confirmed(), State::Opened { .. }));
 }
 
+#[test]
+fn a_name_as_long_as_can_be_is_set_aside_under_a_short_one() {
+    let w = World::new("long-name");
+    w.noted(&w.publisher);
+    let dir = w.unfinished();
+    fs::create_dir_all(&dir).unwrap();
+    // Taken already, and not written over.
+    fs::write(dir.join("long-name.set-aside-1"), "earlier").unwrap();
+    let file = dir.join(format!("{}.json", "x".repeat(250)));
+    fs::write(&file, "theirs").unwrap();
+    assert!(starts(&w.publisher, w.setup(), w.request()).is_err());
+    let shown = w.publisher.unfinished().remove(0);
+    w.publisher.set_aside(&shown.name).unwrap();
+    assert!(!file.exists());
+    let there = |n: usize| fs::read(dir.join(format!("long-name.set-aside-{n}"))).unwrap();
+    assert_eq!((&*there(1), &*there(2)), (&b"earlier"[..], &b"theirs"[..]));
+    assert!(matches!(w.confirmed(), State::Opened { .. }));
+}
+
 #[cfg(unix)]
 #[test]
 fn a_folder_of_notes_that_leads_nowhere_is_not_an_empty_one() {
     let w = World::new("nowhere");
     fs::create_dir_all(w.dir.join("data")).unwrap();
-    let dir = w.dir.join("data/unfinished");
+    let dir = w.unfinished();
     std::os::unix::fs::symlink(w.dir.join("nowhere"), &dir).unwrap();
     w.noted(&w.publisher);
     let shown = w.publisher.unfinished();

@@ -79,6 +79,13 @@ const fateOf = ({ sent, state }: PublishJob): PublishFate =>
 const stepOf = ({ state }: PublishJob): PublishStep =>
   state.state === "working" ? state.step : "review";
 
+/** What is asked for, or an error when that takes too long: to look again does no harm. */
+const inTime = <T>(look: Promise<T>): Promise<T> =>
+  new Promise((done, no) => {
+    const late = setTimeout(() => no(new Error("It does not answer")), LOOK_MS);
+    look.then(done, no).finally(() => clearTimeout(late));
+  });
+
 const isOver = (s: PublishState) => s.state !== "working" && s.state !== "confirm";
 
 /** The version a file of the flows repository is. */
@@ -93,15 +100,28 @@ export function versionOf(file: string): PublishedVersion {
 export const isIn = (note: PublishNote, v: Omit<PublishedVersion, "file">) =>
   note.versions.some((n) => n.folder === v.folder && n.id === v.id && n.version === v.version);
 
-/** A number that no other publish has, also none from before the window was loaded again. */
-function newId(): number {
-  const [high = 0, low = 0] = crypto.getRandomValues(new Uint32Array(2));
-  // As many bits as a number holds exactly.
-  return (high % 2 ** 21) * 2 ** 32 + low;
+/** A look that takes longer than this says nothing, and the next one is made. */
+export const LOOK_MS = 10_000;
+
+/** What the host was told and has not answered. */
+interface Told {
+  start?: boolean;
+  /** The question that it answers. */
+  ask?: number;
 }
 
 export class PublishSession {
-  private job: (PublishJob & { id: number | null }) | null = null;
+  private job: (PublishJob & { id: string }) | null = null;
+  private told: Told | null = null;
+  /** The host was given the request, and has said that it knows this publish. */
+  private given = false;
+  private known = false;
+  /** To be cancelled as soon as the host knows it. */
+  private stopping = false;
+  /** Why the start may not have reached the host. */
+  private lost: { why: string } | null = null;
+  /** How many times it was followed: only the last one goes on. */
+  private follows = 0;
   /** The notes of earlier publishes. */
   private left: PublishNote[] = [];
   /** How many times they were asked for: only the answer to the last one counts. */
@@ -131,11 +151,11 @@ export class PublishSession {
   }
 
   /**
-   * Whether a publish is asked for that the host does not have yet: one being prepared, or
-   * started and not answered. A restart then would lose it, and what was written for it.
+   * Whether a publish is asked for that the host does not have yet, as far as is known: one being
+   * prepared, or started. A restart then would lose it, and what was written for it.
    */
   readonly preparing = (): boolean =>
-    this.preparations > 0 || (this.job !== null && this.job.id === null && !isOver(this.job.state));
+    this.preparations > 0 || (this.job !== null && !this.known && !isOver(this.job.state));
 
   readonly subscribe = (f: () => void) => {
     this.listeners.add(f);
@@ -186,7 +206,7 @@ export class PublishSession {
     return refused;
   }
 
-  private set(change: Partial<PublishJob & { id: number | null }>) {
+  private set(change: Partial<PublishJob>) {
     if (!this.job) return;
     this.job = { ...this.job, ...change };
     this.tellAll();
@@ -199,8 +219,9 @@ export class PublishSession {
     source: string | null = null,
   ) {
     if (this.job && !isOver(this.job.state)) return;
+    const id = crypto.randomUUID();
     this.job = {
-      id: null,
+      id,
       from: { checkout, source },
       versions,
       state: { state: "working", step: "tools", said: null },
@@ -209,68 +230,87 @@ export class PublishSession {
       unread: null,
       sent: false,
     };
+    this.told = null;
+    this.lost = null;
+    this.given = false;
+    this.known = false;
     this.stopping = false;
+    this.follows++;
     this.set({});
-    const id = newId();
-    let asked = false;
+    /** It may have been cancelled meanwhile, and be another one now. */
+    const goesOn = () => this.job?.id === id && !isOver(this.job.state);
+    let all: PublishRequest;
     try {
-      const all = await request;
-      asked = true;
-      await this.host.start(id, checkout, all);
+      all = await request;
     } catch (e) {
-      const kind = asked && e instanceof HostError ? e.kind : "io";
-      // Its answer may be all that was lost: then the host knows this very one.
-      if (!asked || kind !== "io" || (await this.isUnknown(id))) {
-        const fate = kind === "held" ? "held" : "not-opened";
-        this.set({ state: { ...failed(failure(e), fate), refused: true }, telling: false });
-        await this.refresh();
-        return;
-      }
+      if (goesOn()) await this.refuse(failure(e));
+      return;
     }
-    this.set({ id, telling: false });
-    // It was cancelled before the host had it.
-    if (this.stopping) await this.cancel();
-    else await this.follow(id);
+    if (!goesOn()) return;
+    this.given = true;
+    await this.tell({ start: true }, () => this.host.start(id, checkout, all));
   }
-  private stopping = false;
 
-  /** Whether the host says that it knows nothing of this publish. */
-  private isUnknown(id: number): Promise<boolean> {
-    return this.host.read(id).then(
-      () => false,
-      (e) => e instanceof HostError && e.kind === "missing",
-    );
+  /** It was not started. */
+  private async refuse(why: string, fate: PublishFate = "not-opened") {
+    this.follows++;
+    this.set({ state: { ...failed(why, fate), refused: true }, telling: false });
+    await this.refresh();
+  }
+
+  private pause() {
+    return new Promise<void>((r) => setTimeout(r, this.host.pauseMs ?? PAUSE_MS));
   }
 
   /**
    * Looks again and again until it is over, or waits for the person. A look that fails says nothing
-   * of the publish, which goes on in the host: the same one is asked for again.
+   * of the publish, which goes on in the host: the same one is asked for again. False when another
+   * one that follows took its place.
    */
-  private async follow(id: number) {
-    while (this.job?.id === id) {
+  private async follow(id: string): Promise<boolean> {
+    const my = ++this.follows;
+    for (let looks = 0; ; looks++) {
       let state: PublishState | null = null;
       let unread: string | null = null;
       try {
-        state = await this.host.read(id);
+        state = await inTime(this.host.read(id));
       } catch (e) {
-        // The host is there, and knows nothing of it any more.
-        const gone = e instanceof HostError && e.kind === "missing";
-        if (gone) {
+        // The host is there, and knows nothing of it: any more, or while it still starts it.
+        if (!(e instanceof HostError && e.kind === "missing")) unread = failure(e);
+        else if (this.job && my === this.follows && !this.told?.start) {
+          if (this.lost) {
+            await this.refuse(this.lost.why);
+            return true;
+          }
           state = { ...failed(failure(e), fateOf(this.job), stepOf(this.job)), lost: true };
-        } else unread = failure(e);
+        }
       }
-      if (this.job?.id !== id) return;
-      if (state) {
+      if (!this.job || my !== this.follows) return false;
+      if (state?.state === "confirm" && this.told?.ask === state.plan.ask) {
+        // It does not have the answer to that question yet, which is not asked again.
+        if (looks > 0) this.set({ unread: "It has not taken the answer yet" });
+      } else if (state) {
+        this.known = true;
+        this.lost = null;
+        // It went on, so what it was told has reached it, whether that is ever answered.
+        if (this.told?.start || this.told?.ask !== undefined || isOver(state)) this.told = null;
         this.keepFound(state);
         // It asks again, so nothing was sent with the last yes.
         const sent = this.job.sent && state.state !== "confirm";
-        // An answer that was lost holds what else is told until now.
-        const telling = this.job.telling && this.job.unread === null;
-        this.set({ state, unread, sent, telling });
-        if (isOver(state)) await this.refresh();
-        if (state.state !== "working") return;
+        this.set({ state, unread, sent, telling: this.told !== null });
+        if (isOver(state)) {
+          void this.refresh();
+          return true;
+        }
+        if (this.stopping) {
+          this.stopping = false;
+          await this.cancel();
+          return true;
+        }
+        if (state.state === "confirm" && !this.told) return true;
       } else this.set({ unread });
-      await new Promise((r) => setTimeout(r, this.host.pauseMs ?? PAUSE_MS));
+      await this.pause();
+      if (my !== this.follows) return false;
     }
   }
 
@@ -291,61 +331,85 @@ export class PublishSession {
     this.found = found;
   }
 
-  private async tell(what: (id: number) => Promise<void>) {
+  /**
+   * Tells the host something, once, and reads on beside that when it is not answered soon: its
+   * answer may never come. `done` is for one that comes before the host is seen to go on.
+   */
+  private async tell(told: Told, what: () => Promise<void>, done: Partial<PublishJob> = {}) {
     const id = this.job?.id;
-    if (id == null || this.job?.telling) return;
-    this.set({ telling: true, refused: null });
-    try {
-      await what(id);
-      if (this.job?.id !== id) return;
-      this.set({ telling: false });
-    } catch (e) {
-      // It may be over and closed by now, and what is shown another one.
-      if (this.job?.id !== id) return;
-      // The host refuses in its own words. Else the answer was lost, and it may be done all the same:
-      // what the host says next tells.
-      const no = e instanceof HostError && e.kind !== "io";
-      this.set(no ? { refused: failure(e), telling: false } : { unread: failure(e) });
-      await this.refresh();
-    }
-    await this.follow(id);
+    if (!id) return;
+    this.told = told;
+    this.set({ telling: !told.start || this.stopping, refused: null });
+    const answered = async () => {
+      let looked: Promise<void> | null = null;
+      try {
+        await what();
+        if (this.told !== told) return;
+        this.known = true;
+        this.set({ ...done, telling: this.stopping });
+      } catch (e) {
+        if (this.told !== told) return;
+        // The host refuses in its own words. Else the answer was lost, and it may be done all the
+        // same: what the host says next tells.
+        const no = e instanceof HostError && e.kind !== "io";
+        this.told = null;
+        if (told.start) {
+          if (no) return this.refuse(failure(e), e.kind === "held" ? "held" : "not-opened");
+          this.lost = { why: failure(e) };
+        } else this.set(no ? { refused: failure(e), telling: false } : { unread: failure(e) });
+        looked = this.refresh();
+      }
+      this.told = null;
+      await this.follow(id);
+      await looked;
+    };
+    const answer = answered();
+    await Promise.race([answer, this.pause()]);
+    if (this.told !== told || !(await this.follow(id))) await answer;
   }
 
   /** The person's yes to the plan shown, with what they say of its review. */
-  confirm(answers: ReviewAnswers): Promise<void> {
-    return this.reply(async (id, ask) => {
-      // Before it goes: its answer may be what is lost.
-      this.set({ sent: true });
-      await this.host.confirm(id, ask, answers);
-      this.set({ state: { state: "working", step: "push", said: null } });
+  async confirm(answers: ReviewAnswers): Promise<void> {
+    const [id, ask] = this.asked();
+    if (ask === null) return;
+    // Before it goes: its answer may be what is lost.
+    this.set({ sent: true });
+    await this.tell({ ask }, () => this.host.confirm(id, ask, answers), {
+      state: { state: "working", step: "push", said: null },
     });
   }
 
   /** Has the plan shown reviewed again, by this agent. */
-  review(agent: string): Promise<void> {
-    return this.reply((id, ask) => this.host.review(id, ask, agent));
+  async review(agent: string): Promise<void> {
+    const [id, ask] = this.asked();
+    if (ask !== null) await this.tell({ ask }, () => this.host.review(id, ask, agent));
   }
 
-  private reply(what: (id: number, ask: number) => Promise<void>): Promise<void> {
-    const state = this.job?.state;
-    if (state?.state !== "confirm") return Promise.resolve();
-    return this.tell((id) => what(id, state.plan.ask));
+  /** The question that waits for the person, when nothing was answered to it yet. */
+  private asked(): [id: string, ask: number] | ["", null] {
+    const job = this.job;
+    return job?.state.state === "confirm" && !job.telling
+      ? [job.id, job.state.plan.ask]
+      : ["", null];
   }
 
-  cancel(): Promise<void> {
-    if (this.job && this.job.id === null && !isOver(this.job.state)) {
+  async cancel(): Promise<void> {
+    const job = this.job;
+    if (!job || job.telling || isOver(job.state)) return;
+    if (!this.given) {
+      // The host was not asked for anything, and will not be.
+      this.follows++;
+      this.set({ state: { state: "cancelled" } });
+    } else if (!this.known) {
       this.stopping = true;
       this.set({ telling: true });
-      return Promise.resolve();
-    }
-    return this.tell((id) => this.host.cancel(id));
+    } else await this.tell({}, () => this.host.cancel(job.id));
   }
 
   /** Ends it at the question, to change something first. */
   async giveUp() {
-    const id = this.job?.id;
     await this.cancel();
-    if (this.job?.id === id) this.clear();
+    this.clear();
   }
 
   /** Forgets one that is over. */

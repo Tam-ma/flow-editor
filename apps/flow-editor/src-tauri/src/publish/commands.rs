@@ -66,10 +66,12 @@ async fn blocking<T: Send + 'static>(
 #[tauri::command]
 pub async fn publish_start<R: Runtime>(
     app: AppHandle<R>,
-    job: u64,
+    job: String,
     checkout: String,
     request: Request,
 ) -> Result<(), HostError> {
+    // Before anything that takes a while: the page may be loaded again meanwhile.
+    let turn = app.state::<Publisher>().turn();
     blocking(move || {
         let checkouts = app.state::<crate::Checkouts>();
         let github = app.state::<std::sync::Arc<crate::github::GitHub>>();
@@ -88,7 +90,7 @@ pub async fn publish_start<R: Runtime>(
             (flows, auth)
         };
         let publisher = app.state::<Publisher>();
-        publisher.start(job, setup(flows, auth), request)
+        publisher.start(&job, turn, setup(flows, auth), request)
     })
     .await
 }
@@ -120,29 +122,29 @@ pub async fn publish_set_aside<R: Runtime>(
 }
 
 #[tauri::command]
-pub fn publish_read(publisher: tauri::State<Publisher>, job: u64) -> Result<State, HostError> {
-    publisher.read(job)
+pub fn publish_read(publisher: tauri::State<Publisher>, job: String) -> Result<State, HostError> {
+    publisher.read(&job)
 }
 
 #[tauri::command]
 pub fn publish_confirm(
     publisher: tauri::State<Publisher>,
-    job: u64,
+    job: String,
     ask: u32,
     answers: Answers,
 ) -> Result<(), HostError> {
-    publisher.confirm(job, ask, answers)
+    publisher.confirm(&job, ask, answers)
 }
 
 /// Another review, before the question is asked again.
 #[tauri::command]
 pub fn publish_review(
     publisher: tauri::State<Publisher>,
-    job: u64,
+    job: String,
     ask: u32,
     agent: String,
 ) -> Result<(), HostError> {
-    publisher.review(job, ask, &agent)
+    publisher.review(&job, ask, &agent)
 }
 
 /// The agents on this computer that can review.
@@ -152,8 +154,8 @@ pub async fn publish_agents<R: Runtime>(app: AppHandle<R>) -> Result<Vec<Agent>,
 }
 
 #[tauri::command]
-pub async fn publish_cancel<R: Runtime>(app: AppHandle<R>, job: u64) -> Result<(), HostError> {
-    blocking(move || app.state::<Publisher>().cancel(job)).await
+pub async fn publish_cancel<R: Runtime>(app: AppHandle<R>, job: String) -> Result<(), HostError> {
+    blocking(move || app.state::<Publisher>().cancel(&job)).await
 }
 
 /// Where the version's pull request and the deploys are now.

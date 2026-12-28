@@ -32,6 +32,7 @@ use serde::{Deserialize, Serialize};
 use shell::{Shell, Stop};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 use tools::{Finder, Missing};
@@ -381,7 +382,7 @@ struct Progress {
 /// A publish under way, or over.
 struct Job {
     /// The window made it, to know this publish by whatever answer is lost.
-    id: u64,
+    id: String,
     stop: Arc<Stop>,
     progress: Mutex<Progress>,
     changed: Condvar,
@@ -394,14 +395,16 @@ struct Job {
 pub struct Publisher {
     job: Mutex<Option<Arc<Job>>>,
     /// The number of every publish so far: none is taken twice.
-    had: Mutex<BTreeSet<u64>>,
+    had: Mutex<BTreeSet<String>>,
+    /// How many times the page went away. Read and written with `job` held, as `held` is.
+    turn: AtomicU64,
     marks: Mutex<Option<PathBuf>>,
     notes: Mutex<Notes>,
     past: Arc<Mutex<Past>>,
     /// The editor is about to restart into a new version: nothing is published. Read and
     /// written with `job` held, so a publish starts before the hold, and is seen by it, or is
     /// refused after.
-    held: std::sync::atomic::AtomicBool,
+    held: AtomicBool,
 }
 
 fn invalid(message: impl Into<String>) -> HostError {
@@ -473,6 +476,9 @@ impl Flow {
 const STARTED: &str = "a publish with this version was started before, and its note is still on \
                        this computer";
 
+/// Why a start does nothing any more.
+const LOADED_AGAIN: &str = "the window was loaded again before this publish started";
+
 /// The branch of a version's pull request, as the flows repository names them.
 fn branch_of(folder: &str, id: &str, version: &str) -> String {
     format!("flow/{folder}-{id}-{version}")
@@ -508,8 +514,24 @@ impl Publisher {
         self.places().1.set_aside(name)
     }
 
-    /// Starts to publish. The rest is asked with `id`, which the window made for this one.
-    pub fn start(&self, id: u64, setup: Setup, request: Request) -> Result<(), HostError> {
+    /// The turn of the page that is there now, which a start from it is given with.
+    pub fn turn(&self) -> u64 {
+        let _job = self.job.lock().unwrap();
+        self.turn.load(Ordering::SeqCst)
+    }
+
+    /// Starts to publish. The rest is asked with `id`, which the window made for this one. Refused
+    /// when the page of that turn is gone: nobody would see what it asks.
+    pub fn start(
+        &self,
+        id: &str,
+        turn: u64,
+        setup: Setup,
+        request: Request,
+    ) -> Result<(), HostError> {
+        if id.is_empty() || id.len() > 64 {
+            return Err(invalid("a publish needs a number of its own"));
+        }
         let flows = flows_of(&setup.flows, &request)?;
         if request.agent.as_ref().is_some_and(|a| !agent::is_known(a)) {
             return Err(invalid("that agent is not known"));
@@ -520,7 +542,7 @@ impl Publisher {
         if let Some(agent) = &request.agent {
             notes.chose(agent);
         }
-        self.launch(id, move |job| {
+        self.launch(id, turn, move |job| {
             job.publish(&setup, &request, &flows, marks, &notes)
         })
     }
@@ -540,11 +562,15 @@ impl Publisher {
 
     fn launch(
         &self,
-        id: u64,
+        id: &str,
+        turn: u64,
         work: impl FnOnce(&Job) -> Result<job::Done, shell::End> + Send + 'static,
     ) -> Result<(), HostError> {
         let mut now = self.job.lock().unwrap();
-        if self.held.load(std::sync::atomic::Ordering::SeqCst) {
+        if turn != self.turn.load(Ordering::SeqCst) {
+            return Err(invalid(LOADED_AGAIN));
+        }
+        if self.held.load(Ordering::SeqCst) {
             return Err(HostError::new(
                 ErrorKind::Busy,
                 "the editor is restarting to update",
@@ -556,11 +582,11 @@ impl Publisher {
                 "something is being published already",
             ));
         }
-        if !self.had.lock().unwrap().insert(id) {
+        if !self.had.lock().unwrap().insert(id.into()) {
             return Err(invalid("that publish was started before"));
         }
         let job = Arc::new(Job {
-            id,
+            id: id.into(),
             stop: Arc::default(),
             progress: Mutex::new(Progress {
                 state: State::Working {
@@ -583,7 +609,7 @@ impl Publisher {
         Ok(())
     }
 
-    fn job(&self, id: u64) -> Result<Arc<Job>, HostError> {
+    fn job(&self, id: &str) -> Result<Arc<Job>, HostError> {
         let now = self.job.lock().unwrap();
         now.as_ref()
             .filter(|j| j.id == id)
@@ -591,12 +617,12 @@ impl Publisher {
             .ok_or_else(|| HostError::new(ErrorKind::Missing, "that publish is over"))
     }
 
-    pub fn read(&self, job: u64) -> Result<State, HostError> {
+    pub fn read(&self, job: &str) -> Result<State, HostError> {
         Ok(self.job(job)?.progress.lock().unwrap().state.clone())
     }
 
     /// The person's yes to the question with this number, with what it needs to say of the review.
-    pub fn confirm(&self, job: u64, ask: u32, answers: Answers) -> Result<(), HostError> {
+    pub fn confirm(&self, job: &str, ask: u32, answers: Answers) -> Result<(), HostError> {
         self.job(job)?
             .reply(ask, |plan| match plan.review.misses(&answers) {
                 Some(why) => Err(invalid(why)),
@@ -605,7 +631,7 @@ impl Publisher {
     }
 
     /// Another review, by this agent from now on, before the question is asked again.
-    pub fn review(&self, job: u64, ask: u32, agent: &str) -> Result<(), HostError> {
+    pub fn review(&self, job: &str, ask: u32, agent: &str) -> Result<(), HostError> {
         self.job(job)?.reply(ask, |_| {
             if !agent::is_known(agent) {
                 return Err(invalid("that agent is not known"));
@@ -617,7 +643,7 @@ impl Publisher {
     }
 
     /// Stops it, and removes what it made. Refused once the branch is being sent.
-    pub fn cancel(&self, job: u64) -> Result<(), HostError> {
+    pub fn cancel(&self, job: &str) -> Result<(), HostError> {
         let job = self.job(job)?;
         if job.is_over() || job.cancel() {
             return Ok(());
@@ -654,19 +680,22 @@ impl Publisher {
         if job.as_ref().is_some_and(|j| !j.is_over()) {
             return Err("a publish is under way");
         }
-        self.held.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.held.store(true, Ordering::SeqCst);
         Ok(())
     }
 
     /// Publishes may start again: the restart did not happen.
     pub fn let_go(&self) {
         let _job = self.job.lock().unwrap();
-        self.held.store(false, std::sync::atomic::Ordering::SeqCst);
+        self.held.store(false, Ordering::SeqCst);
     }
 
-    /// Cancels what is under way and can be, and waits for nothing: the page goes away.
+    /// Cancels what is under way and can be, and waits for nothing: the page goes away. What it
+    /// asked for and has not started yet does not start any more.
     pub fn abandon(&self) {
-        if let Some(job) = self.job.lock().unwrap().clone() {
+        let now = self.job.lock().unwrap();
+        self.turn.fetch_add(1, Ordering::SeqCst);
+        if let Some(job) = now.clone() {
             std::thread::spawn(move || job.cancel());
         }
     }
@@ -773,7 +802,7 @@ mod unit_tests {
         let publisher = Publisher::default();
         let (go, wait) = std::sync::mpsc::channel::<()>();
         publisher
-            .launch(1, move |_| {
+            .launch("1", 0, move |_| {
                 let _ = wait.recv();
                 Err(shell::End::Cancelled)
             })
@@ -783,7 +812,7 @@ mod unit_tests {
         ends(&publisher);
         assert_eq!(publisher.hold(), Ok(()));
         let refused = publisher
-            .launch(2, |_| Err(shell::End::Cancelled))
+            .launch("2", 0, |_| Err(shell::End::Cancelled))
             .unwrap_err();
         assert_eq!(
             (refused.kind, &*refused.message),
@@ -791,15 +820,30 @@ mod unit_tests {
         );
         publisher.let_go();
         // One that was refused was not started, and can be.
-        publisher.launch(2, |_| Err(shell::End::Cancelled)).unwrap();
+        publisher
+            .launch("2", 0, |_| Err(shell::End::Cancelled))
+            .unwrap();
         ends(&publisher);
         // The number of one that was is not taken again, however long it is over.
-        for had in [1, 2] {
+        for had in ["1", "2"] {
             let e = publisher
-                .launch(had, |_| Err(shell::End::Cancelled))
+                .launch(had, 0, |_| Err(shell::End::Cancelled))
                 .unwrap_err();
             assert_eq!(e.kind, ErrorKind::Invalid);
         }
+    }
+
+    #[test]
+    fn a_start_from_a_page_that_is_gone_starts_nothing() {
+        let publisher = Publisher::default();
+        let turn = publisher.turn();
+        publisher.abandon();
+        let start = |id, turn| publisher.launch(id, turn, |_| Err(shell::End::Cancelled));
+        assert_eq!(start("1", turn).unwrap_err().message, LOADED_AGAIN);
+        assert!(!publisher.is_busy());
+        assert_eq!(publisher.read("1").unwrap_err().kind, ErrorKind::Missing);
+        start("2", publisher.turn()).unwrap();
+        ends(&publisher);
     }
 
     #[test]

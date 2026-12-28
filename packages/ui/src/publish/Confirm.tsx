@@ -214,7 +214,7 @@ export function Confirm(props: {
               {left ? `, ${fresh ? "and" : "but"} ${leftOver(left)}` : null}.
             </strong>
           </p>
-        ) : (
+        ) : lost ? null : (
           <p className="publish-clean">
             <strong>{review.name} reviewed it, and found nothing that must be fixed.</strong>
           </p>

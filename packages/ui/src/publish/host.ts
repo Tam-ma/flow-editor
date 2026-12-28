@@ -257,19 +257,19 @@ export interface PublishHost {
    * Starts to publish from the flows checkout at `checkout`. The window makes the number `job`, and
    * asks the rest with it: one that the host had before is refused.
    */
-  start(job: number, checkout: string, request: PublishRequest): Promise<void>;
-  read(job: number): Promise<PublishState>;
+  start(job: string, checkout: string, request: PublishRequest): Promise<void>;
+  read(job: string): Promise<PublishState>;
   /**
    * The person's yes to the question with this number: it is sent, and its pull
    * request opened. Nothing is sent before.
    */
-  confirm(job: number, ask: number, answers: ReviewAnswers): Promise<void>;
+  confirm(job: string, ask: number, answers: ReviewAnswers): Promise<void>;
   /** The agents that can review, and why one cannot now. */
   agents(): Promise<ReviewAgent[]>;
   /** Another review, by this agent from now on, before the question is asked again. */
-  review(job: number, ask: number, agent: string): Promise<void>;
+  review(job: string, ask: number, agent: string): Promise<void>;
   /** Stops it and removes what it made; refused once the branch is being sent. */
-  cancel(job: number): Promise<void>;
+  cancel(job: string): Promise<void>;
   /** The notes of earlier publishes. */
   unfinished(): Promise<PublishNote[]>;
   /**

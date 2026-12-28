@@ -933,21 +933,21 @@ mod ipc_tests {
         for (cmd, body, kind) in [
             (
                 "publish_start",
-                json!({ "job": 1, "checkout": "/x", "request": { "summary": "x", "flows": [] } }),
+                json!({ "job": "1", "checkout": "/x", "request": { "summary": "x", "flows": [] } }),
                 "not-a-checkout",
             ),
-            ("publish_read", json!({ "job": 1 }), "missing"),
+            ("publish_read", json!({ "job": "1" }), "missing"),
             (
                 "publish_confirm",
-                json!({ "job": 1, "ask": 1, "answers": { "kept": [], "skipped": null } }),
+                json!({ "job": "1", "ask": 1, "answers": { "kept": [], "skipped": null } }),
                 "missing",
             ),
             (
                 "publish_review",
-                json!({ "job": 1, "ask": 1, "agent": "claude" }),
+                json!({ "job": "1", "ask": 1, "agent": "claude" }),
                 "missing",
             ),
-            ("publish_cancel", json!({ "job": 1 }), "missing"),
+            ("publish_cancel", json!({ "job": "1" }), "missing"),
             (
                 "publish_progress",
                 json!({ "folder": "x", "id": "x", "version": "1.0.0", "file": "x/x/1.0.0.json" }),
@@ -970,6 +970,46 @@ mod ipc_tests {
         assert_eq!(e["kind"], "invalid", "{e}");
         let e = invoke(&w, "publish_open", json!({ "page": { "branch": "main" } })).unwrap_err();
         assert_eq!(e["kind"], "invalid", "{e}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_publish_that_is_still_prepared_does_not_start_once_the_page_is_loaded_again() {
+        let w = window();
+        let dir = std::env::temp_dir().join(format!("flow-editor-reload-{}", std::process::id()));
+        let pack = dir.join("flows").join("lite").join("sample-pack");
+        std::fs::create_dir_all(&pack).unwrap();
+        let layout = json!({ "layout_version": 1, "sources": { "lite": { "path": "lite" } } });
+        std::fs::write(dir.join("flows").join("flows.json"), layout.to_string()).unwrap();
+        std::fs::write(pack.join("1.0.0.json"), "{}").unwrap();
+        w.state::<publish::Publisher>().watch(dir.join("data"));
+        let flows = std::fs::canonicalize(dir.join("flows")).unwrap();
+        let start = |job: &str| {
+            let flow = json!({ "file": "lite/sample-pack/1.0.0.json", "id": "sample-pack",
+                "version": "1.0.0", "text": "{}", "note": "New.", "changes": [] });
+            let request = json!({ "summary": "x", "flows": [flow], "reference": [] });
+            let body = json!({ "job": job, "checkout": text(&flows), "request": request });
+            invoke(&w, "publish_start", body)
+        };
+        // The start needs the folders, and waits for them for as long as this has them.
+        let (tell, told) = std::sync::mpsc::channel();
+        let app = w.app_handle().clone();
+        let root = flows.clone();
+        let holds = std::thread::spawn(move || {
+            let checkouts = app.state::<Checkouts>();
+            let mut roots = checkouts.0.lock().unwrap();
+            roots.flows = Some(root);
+            tell.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            app.state::<publish::Publisher>().abandon();
+        });
+        told.recv().unwrap();
+        let e = start("one").unwrap_err();
+        holds.join().unwrap();
+        assert!(e.to_string().contains("loaded again"), "{e}");
+        let e = invoke(&w, "publish_read", json!({ "job": "one" })).unwrap_err();
+        assert_eq!(e["kind"], "missing", "{e}");
+        assert!(!w.state::<publish::Publisher>().is_busy());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

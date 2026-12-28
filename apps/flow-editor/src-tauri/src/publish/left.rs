@@ -159,6 +159,20 @@ pub fn noted<T: Serialize>(kept: &T) -> io::Result<Vec<u8>> {
     )?)
 }
 
+/// The note of a publish as it is written: with a hash of all it says, so that a change of any part
+/// of it is seen.
+fn summed(note: &Note) -> io::Result<serde_json::Value> {
+    let kept = serde_json::to_value(note)?;
+    let sum = sha256(kept.to_string().as_bytes());
+    Ok(json!({ "format": FORMAT, "kept": kept, "sha256": sum }))
+}
+
+fn read_note(text: &[u8]) -> Option<Note> {
+    let all = strict::json(std::str::from_utf8(text).ok()?)?;
+    let note: Note = serde_json::from_value(all.get("kept")?.clone()).ok()?;
+    (all == summed(&note).ok()?).then_some(note)
+}
+
 /// What a note holds, when it is in the form of this app to the last name: nothing left out,
 /// nothing more, nothing twice.
 pub fn read<T: Serialize + DeserializeOwned>(text: &[u8]) -> Option<T> {
@@ -442,7 +456,7 @@ impl Notes {
         let Some(file) = self.file(Place::Unfinished, &note.commit) else {
             return Err(io::Error::other(NO_FOLDER));
         };
-        write(&file, &noted(note)?)
+        write(&file, summed(note)?.to_string().as_bytes())
     }
 
     /// Removes the note of a publish that ended well.
@@ -505,7 +519,7 @@ impl Notes {
         left.mark = Some(sha256(&text));
         if place != Place::Unfinished {
             left.branch = old_branch(&text);
-        } else if let Some(note) = read::<Note>(&text).filter(|n| n.fits(name)) {
+        } else if let Some(note) = read_note(&text).filter(|n| n.fits(name)) {
             left.branch = Some(note.branch);
             left.versions = note.versions;
             left.never = note.never;

@@ -66,6 +66,13 @@ impl Words {
     /// The whole text of the pull request, which ends with what became of the review. GitHub opens
     /// one for a branch, not for a commit, so the text says which commit the review is of.
     fn with(&self, review: &Review, answers: &Answers, commit: &str) -> String {
+        if review.why.is_some() || review.history.is_some() {
+            // It is only shown, for nothing goes out so.
+            return format!(
+                "{}\nThere is no review yet that it can be published with.\n",
+                self.body
+            );
+        }
         let mut text = format!(
             "{}\nThe review at the end of this text is of commit `{commit}`. It covers \
              no other commit that this branch has or gets.\n",
@@ -238,10 +245,15 @@ impl Job {
             // `anew`: the answer from before is no review of what is known now.
             let mut reviewed = |agent: Option<&str>, anew: bool| {
                 self.step(Step::Review);
+                // Before the agent is asked: what is damaged from here on, it does not know of.
+                let known = self.past.lock().unwrap().known();
+                if anew || known.is_none() {
+                    last = None;
+                }
                 let before: Vec<_> = before.iter().map(|b| b.as_ref().map(|b| &*b.1)).collect();
                 let about = (&before[..], &request.reference[..]);
                 let (found, asked) =
-                    review::review(&shell, &setup.finder, agent, flows, about, &mut last, anew)?;
+                    review::review(&shell, &setup.finder, agent, flows, about, &mut last, known)?;
                 Ok::<_, End>(self.past.lock().unwrap().with(found, flows, asked))
             };
             let review = reviewed(agent.as_deref(), false)?;

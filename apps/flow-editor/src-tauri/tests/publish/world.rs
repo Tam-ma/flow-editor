@@ -17,10 +17,15 @@ use tamma_flow_editor_lib::publish::{
 };
 
 /// Starts a publish under a number of its own, as the window makes one, and gives that.
-pub fn starts(publisher: &Publisher, setup: Setup, request: Request) -> Result<u64, HostError> {
+pub fn starts(
+    publisher: &Publisher,
+    setup: Setup,
+    request: Request,
+) -> Result<&'static str, HostError> {
     static NEXT: AtomicU64 = AtomicU64::new(1);
-    let id = NEXT.fetch_add(1, Ordering::Relaxed);
-    publisher.start(id, setup, request).map(|()| id)
+    let id: &str = Box::leak(NEXT.fetch_add(1, Ordering::Relaxed).to_string().into());
+    let turn = publisher.turn();
+    publisher.start(id, turn, setup, request).map(|()| id)
 }
 
 /// What `work` gives, which it has to within a time: what waits for a pipe waits for good.
@@ -28,6 +33,17 @@ pub fn soon<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
     let (tell, told) = std::sync::mpsc::channel();
     std::thread::spawn(move || tell.send(work()));
     told.recv_timeout(Duration::from_secs(20)).unwrap()
+}
+
+/// The note of a publish that says this, as the app writes it.
+pub fn summed(kept: Value) -> Value {
+    json!({ "format": 1, "sha256": sha256(kept.to_string().as_bytes()), "kept": kept })
+}
+
+pub fn sha256(text: &[u8]) -> String {
+    use sha2::Digest;
+    let hash = sha2::Sha256::digest(text);
+    hash.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 #[cfg(unix)]
@@ -368,26 +384,26 @@ impl World {
         }
     }
 
-    pub fn start(&self) -> u64 {
+    pub fn start(&self) -> &'static str {
         self.start_with(self.setup())
     }
 
     /// Another publish may ask GitHub again.
-    pub fn start_with(&self, setup: Setup) -> u64 {
+    pub fn start_with(&self, setup: Setup) -> &'static str {
         let _ = fs::remove_file(self.gh("opened"));
         starts(&self.publisher, setup, self.request()).unwrap()
     }
 
     /// Waits until there is nothing left for the job to do by itself.
-    pub fn rest(&self, job: u64) -> State {
+    pub fn rest(&self, job: &str) -> State {
         self.until(job, |s| !matches!(s, State::Working { .. }))
     }
 
-    pub fn until(&self, job: u64, good: impl Fn(&State) -> bool) -> State {
+    pub fn until(&self, job: &str, good: impl Fn(&State) -> bool) -> State {
         self.within(Duration::from_secs(60), job, good)
     }
 
-    pub fn within(&self, at_most: Duration, job: u64, good: impl Fn(&State) -> bool) -> State {
+    pub fn within(&self, at_most: Duration, job: &str, good: impl Fn(&State) -> bool) -> State {
         let end = Instant::now() + at_most;
         loop {
             let now = self.publisher.read(job).unwrap();
@@ -400,12 +416,21 @@ impl World {
     }
 
     /// Publishes as far as the question.
-    pub fn asked(&self) -> (u64, Plan) {
+    pub fn asked(&self) -> (&'static str, Plan) {
         let job = self.start();
         (job, self.plan(job))
     }
 
-    pub fn plan(&self, job: u64) -> Plan {
+    /// The question after the one with this number.
+    pub fn next(&self, job: &str, ask: u32) -> Plan {
+        let new = |s: &State| matches!(s, State::Confirm { plan } if plan.ask != ask);
+        match self.until(job, |s| new(s) || matches!(s, State::Failed { .. })) {
+            State::Confirm { plan } => *plan,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    pub fn plan(&self, job: &str) -> Plan {
         match self.rest(job) {
             State::Confirm { plan } => *plan,
             other => panic!("{other:?}"),
@@ -413,7 +438,7 @@ impl World {
     }
 
     /// Says yes, and waits for the end or another question.
-    pub fn yes(&self, job: u64, plan: &Plan) -> State {
+    pub fn yes(&self, job: &str, plan: &Plan) -> State {
         self.publisher
             .confirm(job, plan.ask, Answers::default())
             .unwrap();
@@ -444,9 +469,14 @@ impl World {
         publisher.watch(self.dir.join("data"));
     }
 
+    /// The folder of the notes, part by part: Windows shows a path with its own sign between them.
+    pub fn unfinished(&self) -> PathBuf {
+        self.dir.join("data").join("unfinished")
+    }
+
     /// The note of a publish that was left.
     pub fn left(&self, commit: &str) -> PathBuf {
-        self.dir.join(format!("data/unfinished/{commit}.json"))
+        self.unfinished().join(format!("{commit}.json"))
     }
 
     /// Another editor on the same computer, with what is on the disk.

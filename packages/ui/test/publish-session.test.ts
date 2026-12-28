@@ -6,10 +6,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { HostError } from "../src/host.ts";
 import type { MemoryHost } from "../src/memoryHost.ts";
 import { type PublishSource, requestOf, useChoices } from "../src/publish/candidates.ts";
-import type { PublishNote, PublishRequest, ReviewFinding } from "../src/publish/host.ts";
+import type {
+  PublishNote,
+  PublishRequest,
+  PublishState,
+  ReviewFinding,
+} from "../src/publish/host.ts";
 import { cleanReview, MemoryPublisher, noteOf } from "../src/publish/memoryPublisher.ts";
 import { answersOf, withReasons } from "../src/publish/review.ts";
-import { EVERY_MS, PublishSession, useProgress } from "../src/publish/session.ts";
+import { EVERY_MS, LOOK_MS, PublishSession, useProgress } from "../src/publish/session.ts";
 import { type SourceDef, sourceOf } from "../src/sources.ts";
 import { flow, LOCAL, ROOT, seeded } from "./flows-app.tsx";
 
@@ -122,6 +127,8 @@ describe("a publish", () => {
       return really(job, checkout, r);
     };
     const begun = start();
+    await waitFor(() => expect(s.getState()?.telling).toBe(false));
+    await new Promise((f) => setTimeout(f, 5));
     await s.cancel();
     expect(host.calls).not.toContain("cancel");
     expect(s.getState()?.telling).toBe(true);
@@ -163,9 +170,9 @@ describe("a publish", () => {
     await start();
     await until("confirm");
     const read = host.read.bind(host);
-    const asked: number[] = [];
+    const asked: string[] = [];
     let answers = false;
-    host.read = (async (id: number) => {
+    host.read = (async (id: string) => {
       asked.push(id);
       if (!answers) throw new Error("no answer");
       return read(id);
@@ -283,7 +290,7 @@ describe("a publish", () => {
 
   it("is not told apart by luck: each has a number of its own", async () => {
     const host = new MemoryPublisher();
-    const had: number[] = [];
+    const had: string[] = [];
     host.start = async (job) => {
       had.push(job);
       throw new HostError("busy", "something is being published already");
@@ -291,7 +298,7 @@ describe("a publish", () => {
     // Another session for each, as after the window was loaded again.
     for (let i = 0; i < 50; i++) await new PublishSession(host).start(ROOT, request, [version]);
     expect(new Set(had).size).toBe(50);
-    expect(had.every((n) => Number.isSafeInteger(n) && n >= 0)).toBe(true);
+    expect(had.every((n) => n.length === 36)).toBe(true);
   });
 
   it("that did not start shows nothing of another that waits at its question", async () => {
@@ -300,8 +307,8 @@ describe("a publish", () => {
     const lost = new HostError("io", "no answer");
     for (const how of ["prepared", "lost", "refused"]) {
       const { host, s, state, start } = session();
-      await host.start(5, ROOT, theirs);
-      while ((await host.read(5)).state !== "confirm");
+      await host.start("5", ROOT, theirs);
+      while ((await host.read("5")).state !== "confirm");
       if (how === "lost") host.start = () => Promise.reject(lost);
       if (how === "prepared") {
         // The host is asked nothing at all of one that was never sent to it.
@@ -317,9 +324,9 @@ describe("a publish", () => {
       await s.confirm(YES);
       await s.cancel();
       expect(host.calls.filter((c) => c !== "start")).toEqual([]);
-      expect((await host.read(5)).state).toBe("confirm");
+      expect((await host.read("5")).state).toBe("confirm");
       // Nor does a yes with another number.
-      await expect(host.confirm(6, 1, YES)).rejects.toMatchObject({ kind: "missing" });
+      await expect(host.confirm("6", 1, YES)).rejects.toMatchObject({ kind: "missing" });
     }
   });
 
@@ -357,23 +364,149 @@ describe("a publish", () => {
     }
   });
 
-  it("that was given up closes nothing of the next one", async () => {
+  it("is given up at once, also when the notes are never read", async () => {
+    const { host, s, until, start } = session();
+    await start();
+    await until("confirm");
+    host.unfinished = () => new Promise(() => {});
+    await s.giveUp();
+    expect(s.getState()).toBe(null);
+  });
+
+  /** The state that a host is at, for as long as a test wants it there. */
+  const at = (host: MemoryPublisher, now: () => PublishState) => {
+    host.read = async () => now();
+  };
+  const never = () => new Promise<void>(() => {});
+  const opened = {
+    state: "opened",
+    pull: { number: 7, url: "" },
+    contents: "reviewed",
+  } as const;
+
+  it("is read on while the answer to the yes never comes, and that is sent once", async () => {
     const { host, s, state, until, start } = session();
     await start();
     await until("confirm");
-    // The notes are read slowly, and the next one is over before they are there.
-    const late: (() => void)[] = [];
-    host.unfinished = () => new Promise((f) => late.push(() => f([])));
-    const given = s.giveUp();
-    await until("cancelled");
+    const question = state()!;
+    let now = question;
+    at(host, () => now);
+    const confirm = vi.fn(never);
+    host.confirm = confirm;
+    const yes = s.confirm(YES);
+    // The host still has the old question: that is no new one, and it is said that nobody knows.
+    await waitFor(() => expect(s.getState()?.unread).toBe("It has not taken the answer yet"));
+    expect(s.getState()).toMatchObject({ sent: true, telling: true });
+    await s.confirm(YES);
+    expect(confirm).toHaveBeenCalledOnce();
+    now = { state: "working", step: "open", said: null };
+    await until("working");
+    expect(s.getState()).toMatchObject({ sent: true, telling: false, unread: null });
+    now = opened;
+    await yes;
+    expect(state()).toEqual(opened);
     s.clear();
-    host.start = () =>
-      Promise.reject(new HostError("busy", "something is being published already"));
-    const next = start();
-    await until("failed");
-    for (const go of late) go();
-    await Promise.all([given, next]);
-    expect(state()).toMatchObject({ state: "failed", refused: true });
+    expect(s.getState()).toBe(null);
+  });
+
+  it("asks a new question all the same when the answer to the last one never comes", async () => {
+    for (const how of ["confirm", "review"] as const) {
+      const { host, s, state, until, start } = session();
+      await start();
+      await until("confirm");
+      const old = state();
+      if (old?.state !== "confirm") throw new Error();
+      host[how] = never;
+      at(host, () => ({ ...old, plan: { ...old.plan, ask: 2 } }));
+      await (how === "confirm" ? s.confirm(YES) : s.review("codex"));
+      expect(state()).toMatchObject({ plan: { ask: 2 } });
+      expect(s.getState()).toMatchObject({ telling: false, sent: false });
+    }
+  });
+
+  it("says nothing of an answer that comes after the host has gone on", async () => {
+    for (const fails of [false, true]) {
+      const { host, s, state, until, start } = session();
+      await start();
+      await until("confirm");
+      let answer = () => {};
+      host.confirm = () =>
+        new Promise((f, no) => {
+          answer = () => (fails ? no(new HostError("invalid", "late")) : f());
+        });
+      at(host, () => opened);
+      await s.confirm(YES);
+      const seen: unknown[] = [];
+      s.subscribe(() => seen.push(state()));
+      answer();
+      await new Promise((f) => setTimeout(f, 5));
+      expect(seen.filter((now) => now !== state())).toEqual([]);
+      expect(state()).toEqual(opened);
+      expect(s.getState()?.refused).toBe(null);
+    }
+  });
+
+  it("is looked at once when its start is answered, and shows what that look said", async () => {
+    const { host, state, start } = session();
+    host.pauseMs = 60_000;
+    host.before = [{ state: "working", step: "check", said: "at it" }];
+    void start();
+    await waitFor(() => expect(state()).toMatchObject({ step: "check", said: "at it" }));
+  });
+
+  it("is seen to have started, or to be cancelled, when the answer to that never comes", async () => {
+    const { host, s, until, start } = session();
+    const [begin, cancel] = [host.start.bind(host), host.cancel.bind(host)];
+    let starts = () => {};
+    host.start = async (...a) => {
+      await new Promise<void>((f) => {
+        starts = f;
+      });
+      await begin(...a);
+      await never();
+    };
+    const begun = start();
+    // That the host does not know it yet is no end.
+    await new Promise((f) => setTimeout(f, 10));
+    expect(s.getState()?.state.state).toBe("working");
+    expect(s.preparing()).toBe(true);
+    starts();
+    await begun;
+    await until("confirm");
+    expect(s.preparing()).toBe(false);
+    host.cancel = async (job) => {
+      await cancel(job);
+      await never();
+    };
+    await s.cancel();
+    expect(s.getState()?.state.state).toBe("cancelled");
+  });
+
+  it("is cancelled at once while its request is still made, and then never sent", async () => {
+    const { host, s, state } = session();
+    let made = (_: PublishRequest) => {};
+    const begun = s.start(ROOT, new Promise<PublishRequest>((f) => (made = f)), [version]);
+    await s.cancel();
+    expect(state()).toEqual({ state: "cancelled" });
+    s.clear();
+    made(request);
+    await begun;
+    expect(s.getState()).toBe(null);
+    expect(host.calls).toEqual([]);
+  });
+
+  it("is looked at again when a look is never answered", async () => {
+    const { host, s, until, start } = session();
+    const read = host.read.bind(host);
+    host.read = never as unknown as typeof host.read;
+    vi.useFakeTimers();
+    void start();
+    await vi.advanceTimersByTimeAsync(LOOK_MS + 1);
+    expect(s.getState()?.unread).toBe("It does not answer");
+    host.read = read;
+    await vi.advanceTimersByTimeAsync(LOOK_MS + 10);
+    vi.useRealTimers();
+    await until("confirm");
   });
 
   it("counts only the answer to the last look at the notes", async () => {

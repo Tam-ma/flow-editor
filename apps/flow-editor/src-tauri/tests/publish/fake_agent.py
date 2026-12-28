@@ -47,6 +47,11 @@ else:
     with (home / "reviews").open("a", encoding="utf-8") as f:
         f.write(json.dumps({"kind": kind, "args": args, "asked": asked, "here": os.listdir("."),
                             "env": sorted(os.environ)}) + "\n")
+    # The one of these that was asked first is held, and those of other editors go on.
+    first = len((home / "reviews").read_text("utf-8").splitlines()) == 1
+    while first and (home / "agent-pause").exists():
+        (home / "paused").touch()
+        time.sleep(0.01)
     data = json.loads(asked)
     if (home / "edits").exists():
         for f in data["flows"]:

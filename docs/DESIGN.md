@@ -618,8 +618,10 @@ where a published version is in use.
    stay as they are. A version that `main` has already is refused. When the branch of this publish
    is on GitHub already, nothing is sent; when its open pull request has these very files, the
    window says that there is one, with a link. It does not look at who opened it or whether it was
-   reviewed, and says nothing of that. A pull request on another branch with one of the files, such
-   as one that is named for another flow, is only a warning at the question.
+   reviewed, and says nothing of that. The draft looks too, before anything starts: while an open
+   pull request on any branch has the file of the flow that names this publish, its button stays
+   off, with a way to that pull request. An open one that has only a file that goes along is just a
+   warning, there and at the question.
 4. **Run the flows repository's own check**, as it is on `main`. The products it needs are cloned by
    the host, straight from GitHub, at two commits: the released one and `main`. A product checkout
    of the person's is not used. Only a full check without a problem goes on, and only when it was
@@ -681,12 +683,16 @@ Once the yes was given it may have been opened, until the host says otherwise: w
 cannot read how far it is, also at the first look, it says so and asks for the same publish again. A
 yes whose answer was lost is no refusal: it is told in the same way, and that goes away with the
 next answer. From the yes on the window asks nothing, also when it is opened again, until the host
-asks. The window makes the number of a publish itself, at random, so that none from before a reload
-has it, and hands it over with the start; the host refuses one that it had before. When the answer
-to the start is what was lost, the window asks for just that number. The host knows it, or says that
-it does not, and then nothing was started. So a yes reaches only the publish whose changes are
-shown. An error while the request is still being made never reaches the host: it is a start that
-failed.
+asks. The window makes the number of a publish itself, a random UUID, so that none from before a
+reload has it, and hands it over with the start; the host only compares it, and refuses one that it
+had before. A start of a page that was loaded again before the publish began is refused as well, for
+nobody would see its question. While an answer to the start, to a yes, to another review or to a
+cancel is still to come, the window reads on: what the host says it is at counts, also when that
+answer never comes. The same question once more is then no new one, and the yes is not sent again:
+the window says that it is not known how far it is. When the answer to the start is what was lost,
+the window asks for just that number. The host knows it, or says that it does not, and then nothing
+was started. So a yes reaches only the publish whose changes are shown. An error while the request
+is still being made never reaches the host: it is a start that failed.
 
 **The review** (`review.rs`, `agent.rs`) is made by a coding agent that is installed and signed in
 on the computer, through its own command line: Claude Code or Codex. Another one is a new entry in
@@ -746,16 +752,19 @@ for the sign-in itself.
   look, and another editor waits longer for the lock than that request may take. When the pull
   request was opened with what was reviewed, as GitHub answers, only what that review showed is
   forgotten, and only for the contents that were sent: found in other contents too, it stays with
-  those. Once the note was damaged, an answer the agent gave before is no review: "Review it again"
-  asks the agent anew, the one that made this review; when that one is not ready, the button names
-  the other one. Only once what that review found is noted is no review needed any more.
+  those. The count of damages is read before the agent is asked and belongs to its answer for good:
+  once the count is another one, that answer is no review, also when it came later or another editor
+  has done a review since. "Review it again" asks the agent anew, the one that made this review;
+  when that one is not ready, the button names the other one. Only once what that review found is
+  noted is no review needed any more.
 - What must be fixed holds the publish until the person says in a line why it goes out as it is.
   Notes hold nothing. Having no review holds it whatever is said: only a review lets it go on.
 
 **The pull request's text** ends with a block of JSON, `tamma.flow-review.v1`: the agent and its
 model, the files with their hashes, each finding and how it ended (`fixed`, `published_anyway` with
 the reason, or `kept` for a note). `block.rs` writes it. Its field `skipped`, why there was no
-review, is `null`: only texts of earlier versions of the app have a reason there. Findings and
+review, is `null`: only texts of earlier versions of the app have a reason there. While there is no
+review that it can be published with, the text that is shown says so and has no block. Findings and
 reasons are put on one line and cleaned in the way told above for a reason, and cannot close the
 block. In the summary and the changelog notes, which GitHub also gets as the title and as the
 message of the commit, an `@name`, `closes #1`, a link to an issue and `[skip ci]` are broken by a
@@ -772,7 +781,8 @@ git itself is asked which address it would use, for reading and for sending, sin
 
 **The note of a publish** (`left.rs`) is written in the folder `unfinished` on this computer before
 the push: the branch, every version that was chosen by its source, id and version, wherever its file
-is, and the commit, and no text of a flow. The branch is that of the first version, and none is
+is, and the commit, and no text of a flow. A hash over all of that stands beside it, and a note that
+does not fit its hash, or has none, is damaged. The branch is that of the first version, and none is
 named twice; a note that says otherwise is damaged. It goes when GitHub answers that the pull
 request was opened with the reviewed commit, and names no other account. In every other case it
 stays: a lost answer, a refusal, a crash, or a pull request with other contents or by another
@@ -807,10 +817,11 @@ folder holds every publish as well, for it can never be read as a note: it is no
 wherever that leads, or larger than 4 MiB, or its name is not that of a commit. Only an entry that
 is not there is missing. The window names its file, with the whole path only under Details, says
 that nobody knows which publish it was of and to look on GitHub first, and offers "Set it aside".
-Only that click gives it another name in the same folder (`<name>.set-aside-1`, `-2`, …), under the
-lock below, with nothing written over and nothing in it changed. What the window asks for is only
-compared with the names in the folder, and never made into a path. The app's own other files there
-have other ends: the lock, what was set aside, and what is half written.
+Only that click gives it another name in the same folder (`<name>.set-aside-1`, `-2`, …, or
+`long-name.set-aside-1` when there is no room for that), under the lock below, with nothing written
+over and nothing in it changed. What the window asks for is only compared with the names in the
+folder, and never made into a path. The app's own other files there have other ends: the lock, what
+was set aside, and what is half written.
 
 One editor at a time writes to GitHub: from before the push until GitHub has answered, and while a
 note is forgotten, it holds a lock (`unfinished/sending.lock`), which the system lets go of when the

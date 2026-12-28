@@ -86,10 +86,7 @@ impl Block {
             model: review.model.clone(),
             files: review.files.clone(),
             findings: fixed.chain(left).collect(),
-            // Such a block is only shown: it is not what became of a review, so it is never sent.
-            skipped: review.why.as_ref().map(|_| Skipped {
-                reason: String::new(),
-            }),
+            skipped: None,
         }
     }
 

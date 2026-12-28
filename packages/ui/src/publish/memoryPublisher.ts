@@ -114,7 +114,7 @@ export class MemoryPublisher implements PublishHost {
   private shown: PublishPlan | null = null;
   private now: PublishState = working("tools");
   /** The publish it is at, or was at last. */
-  private job: number | null = null;
+  private job: string | null = null;
 
   /** What the next question is about. */
   private question(plan: PublishPlan): PublishState {
@@ -133,6 +133,8 @@ export class MemoryPublisher implements PublishHost {
 
   /** What the text ends with, as far as the person's own words go into it. */
   private block() {
+    if (this.found.why !== null || this.found.history)
+      return "\nThere is no review yet that it can be published with.\n";
     const musts = this.found.findings.filter((f) => f.severity === "must_fix");
     const findings = musts.map(({ message }) => ({ message, reason: "" }));
     return `\n<!-- tamma-flow-review -->\n\`\`\`json\n${JSON.stringify({ findings }, null, 2)}\n\`\`\`\n`;
@@ -177,7 +179,7 @@ export class MemoryPublisher implements PublishHost {
     return { repository: "Tam-ma/flows", holds: this.holds };
   }
 
-  async start(job: number, _checkout: string, request: PublishRequest): Promise<void> {
+  async start(job: string, _checkout: string, request: PublishRequest): Promise<void> {
     this.calls.push("start");
     if (["working", "confirm"].includes(this.now.state) && this.job !== null) {
       throw new HostError("busy", "something is being published already");
@@ -198,7 +200,7 @@ export class MemoryPublisher implements PublishHost {
     this.job = job;
   }
 
-  private is(job: number) {
+  private is(job: string) {
     if (job !== this.job) throw new HostError("missing", "that publish is over");
   }
 
@@ -221,7 +223,7 @@ export class MemoryPublisher implements PublishHost {
     this.left = this.left.filter((n) => n.name !== name);
   }
 
-  async read(job: number): Promise<PublishState> {
+  async read(job: string): Promise<PublishState> {
     this.is(job);
     this.now = this.next.shift() ?? this.now;
     return this.now;
@@ -231,7 +233,7 @@ export class MemoryPublisher implements PublishHost {
     return this.reviewers;
   }
 
-  async review(job: number, ask: number, agent: string): Promise<void> {
+  async review(job: string, ask: number, agent: string): Promise<void> {
     this.calls.push(`review ${ask} ${agent}`);
     this.is(job);
     if (!this.request || this.shown?.ask !== ask)
@@ -241,7 +243,7 @@ export class MemoryPublisher implements PublishHost {
     this.next = [working("review"), this.question({ ...this.shown, review })];
   }
 
-  async confirm(job: number, ask: number, answers: ReviewAnswers): Promise<void> {
+  async confirm(job: string, ask: number, answers: ReviewAnswers): Promise<void> {
     this.calls.push(`confirm ${ask}`);
     this.is(job);
     if (!this.shown || this.shown.ask !== ask)
@@ -289,7 +291,7 @@ export class MemoryPublisher implements PublishHost {
     }
   }
 
-  async cancel(job: number): Promise<void> {
+  async cancel(job: string): Promise<void> {
     this.calls.push("cancel");
     this.is(job);
     this.next = [{ state: "cancelled" }];
