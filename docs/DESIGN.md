@@ -772,8 +772,8 @@ for the sign-in itself.
 - It is for the files' SHA-256. What must be fixed is kept by its file and the contents it was found
   in, whatever the file is published with. It stays until the file has changed *and* a later review
   no longer finds it, or until it is sent with the person's reason: asking again, another agent or a
-  note at the same place does not make it go away. The same question is not asked twice (that
-  one is remembered only while the app is open).
+  note at the same place does not make it go away. Within one publish the same question is not asked
+  twice.
 - What must be fixed is kept in the memory of the editor, and nowhere else: not in a file, and not
   for another editor that is open. After the editor was closed nothing counts as reviewed: a publish
   needs a new review of exactly its files. No answer of an agent is taken from the disk.
