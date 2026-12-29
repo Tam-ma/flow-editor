@@ -818,10 +818,11 @@ impl Notes {
         }
     }
 
-    /// A held note as it is shown. When its name is free it gets that back in a moment; else it can
-    /// only be set aside.
+    /// A held note as it is shown: by its own name, for it is the same one. When that is free it
+    /// gets it back in a moment; else it can only be set aside.
     fn get_held(&self, place: Place, (entry, file): &(OsString, PathBuf)) -> Left {
         let mut left = Left::unread(place, entry);
+        left.name = shown(file.file_name().unwrap_or_default());
         left.path = Some(file.with_file_name(entry).display().to_string());
         if is_there(file).is_ok_and(|there| there) {
             left.broken = Some(Broken::NoNote);

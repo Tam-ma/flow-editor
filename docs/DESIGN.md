@@ -878,7 +878,7 @@ can write a note without any lock that this one could wait for. So a note that i
 name that nobody else uses (`.<name>.json.<process>-<count>.held`), and is compared once more there:
 what is not the one that was meant gets its name back, and never in place of another file. After a
 crash in between, the next look gives the note its name back, under the locks. Until it can, it is
-shown as one that can't be read right now; when its name was taken meanwhile, both are shown, and
+shown by its own name, as one that can't be read right now; when its name was taken meanwhile, both are shown, and
 the held one can be set aside. On a disk that takes both spellings for the same file the app never writes over such a one, and
 never removes it. Only an entry that is not there is missing. The window names its file, with the
 whole path only under Details, says that nobody knows which publish it was of and to look on GitHub

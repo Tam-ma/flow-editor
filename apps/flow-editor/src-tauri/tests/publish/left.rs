@@ -1331,6 +1331,9 @@ fn a_note_that_was_held_when_the_editor_crashed_is_found_again() {
             (shown[0].place, shown[0].broken),
             (place, Some(Broken::Unread))
         );
+        // It is known by its own name, and found by that of its file.
+        assert_eq!(shown[0].name, name);
+        assert_eq!(shown[0].path, Some(held.display().to_string()));
         assert!(held.exists());
         lock.unlock().unwrap();
         // It is back, and is forgotten like any other.

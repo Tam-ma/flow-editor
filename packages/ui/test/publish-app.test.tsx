@@ -1862,6 +1862,10 @@ describe("the note of a publish", () => {
     };
     await now([{ ...none, broken: "damaged" }], "is damaged");
     await now([{ ...none, broken: "unread", mark: null }], "can't be read right now");
+    await now([own], STARTED);
+    // Another editor holds it for a moment, in a file of another name, and gives it back.
+    await now([{ ...none, id: "held", broken: "unread", mark: null }], "can't be read right now");
+    await now([own], STARTED);
     // Nothing of the folder can be read.
     const folder = { ...none, id: "", name: "", mark: null };
     await now([{ ...folder, broken: "unread" }], "can't be read right now");
