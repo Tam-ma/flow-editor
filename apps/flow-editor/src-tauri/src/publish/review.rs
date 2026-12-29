@@ -395,6 +395,9 @@ impl Old {
 #[derive(Debug, Default)]
 pub struct Past {
     kept: Vec<Old>,
+    /// The editor is being closed, and the person was told of all there was: what a review finds
+    /// now could be told to nobody.
+    closing: bool,
 }
 
 /// A thing that must still be fixed.
@@ -420,8 +423,27 @@ impl Past {
         .collect()
     }
 
+    /// Decides that the editor is closed, unless something must be fixed that the person was not
+    /// `told`: then gives all there is. No review is taken in between or after it.
+    pub(super) fn close(&mut self, told: &[Open]) -> Result<(), Vec<Open>> {
+        let open = self.open();
+        if open.iter().any(|point| !told.contains(point)) {
+            return Err(open);
+        }
+        self.closing = true;
+        Ok(())
+    }
+
+    /// It was not closed after all.
+    pub(super) fn stay(&mut self) {
+        self.closing = false;
+    }
+
     #[cfg(test)]
     pub(super) fn found(&mut self, file: &str, place: &str, message: &str) {
+        if self.closing {
+            return;
+        }
         let finding = Finding {
             file: file.into(),
             pointer: Some(place.into()),
@@ -460,10 +482,14 @@ impl Past {
         });
     }
 
-    /// Takes in a new review, and gives it with what is left of those before. What must be fixed in
+    /// Takes in a new review, and gives it with what is left of those before; none when it came too
+    /// late, for the editor is being closed. What must be fixed in
     /// a file stays with the contents it was found in, whatever a later answer says; and only a
     /// review can tell that a changed file no longer has it.
-    pub(super) fn with(&mut self, mut review: Review, flows: &[Flow]) -> Review {
+    pub(super) fn with(&mut self, mut review: Review, flows: &[Flow]) -> Option<Review> {
+        if self.closing {
+            return None;
+        }
         let files = review.files.iter();
         let now: BTreeMap<String, String> =
             files.map(|f| (f.path.clone(), f.sha256.clone())).collect();
@@ -508,7 +534,7 @@ impl Past {
         }
         let new = new.into_iter().map(|f| (now[&f.file].clone(), f));
         self.kept.extend(new.map(|(hash, f)| Old::new(f, &hash)));
-        ided(review)
+        Some(ided(review))
     }
 }
 
@@ -679,17 +705,21 @@ mod tests {
         all
     }
 
+    fn with(past: &mut Past, contents: &str, findings: Vec<Found>) -> Review {
+        past.with(reviewed(contents, findings), &[]).unwrap()
+    }
+
     #[test]
     fn what_must_be_fixed_in_some_contents_stays_when_other_contents_are_sent() {
         let mut past = Past::default();
-        past.with(reviewed("a", vec![must("/title", "It says nothing.")]), &[]);
+        with(&mut past, "a", vec![must("/title", "It says nothing.")]);
         // Other contents, with the same at the same place: those are sent, after a reason.
-        let b = past.with(reviewed("b", vec![must("/title", "It says nothing.")]), &[]);
+        let b = with(&mut past, "b", vec![must("/title", "It says nothing.")]);
         past.forget(&b);
         // That was answered. Only with the first contents is it open again.
         assert_eq!(past.open(), []);
         // The first contents still have it, whatever the agent says of them now.
-        let a = past.with(reviewed("a", vec![]), &[]);
+        let a = with(&mut past, "a", vec![]);
         assert_eq!(said(&a), ["It says nothing."], "{a:?}");
         assert_eq!(past.open().len(), 1);
     }
@@ -697,13 +727,33 @@ mod tests {
     #[test]
     fn what_must_be_fixed_is_known_by_its_words_too() {
         let mut past = Past::default();
-        past.with(reviewed("a", vec![must("/title", "It says nothing.")]), &[]);
+        with(&mut past, "a", vec![must("/title", "It says nothing.")]);
         // The same contents, and other words at the same place: both are to be answered.
-        let again = past.with(reviewed("a", vec![must("/title", "It is empty.")]), &[]);
+        let again = with(&mut past, "a", vec![must("/title", "It is empty.")]);
         assert_eq!(
             said(&again),
             ["It is empty.", "It says nothing."],
             "{again:?}"
         );
+    }
+
+    #[test]
+    fn nothing_is_taken_in_once_the_editor_is_being_closed() {
+        let mut past = Past::default();
+        let title = || vec![must("/title", "It says nothing.")];
+        with(&mut past, "a", title());
+        // It was not told yet, so nothing is decided and the next review counts.
+        let told = past.close(&[]).unwrap_err();
+        assert_eq!(told, past.open());
+        with(&mut past, "a", vec![must("/steps/0", "It does nothing.")]);
+        assert_eq!(past.close(&told).unwrap_err().len(), 2);
+        past.close(&past.open()).unwrap();
+        // From here on nobody would be told.
+        let late = || reviewed("a", vec![must("/steps/1", "It never ends.")]);
+        assert_eq!(past.with(late(), &[]), None);
+        assert_eq!(past.open().len(), 2);
+        past.stay();
+        assert!(past.with(late(), &[]).is_some());
+        assert_eq!(past.open().len(), 3);
     }
 }

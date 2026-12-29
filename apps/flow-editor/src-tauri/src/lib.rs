@@ -1289,6 +1289,14 @@ mod ipc_tests {
         let mut turns = 0;
         app.run_return(move |app, event| {
             goes_on(app, &event);
+            if let RunEvent::Exit = event {
+                // What a review finds now is not taken any more, unless nobody closed the window.
+                let publisher = app.state::<publish::Publisher>();
+                let had = publisher.open_points().len();
+                publisher.found("late.json", "/title", "It came too late.");
+                let more = publisher.open_points().len() - had;
+                assert_eq!(more == 0, told.lock().unwrap().1);
+            }
             let leaving = app.state::<leave::Leaving>();
             let mut stand_in = leaving.stand_in.lock().unwrap();
             told.lock().unwrap().0.clone_from(&stand_in.asked);

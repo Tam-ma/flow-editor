@@ -513,6 +513,32 @@ fn what_was_found_stays_until_the_file_has_changed() {
 }
 
 #[test]
+fn a_review_that_ends_while_the_editor_is_closed_is_not_taken_any_more() {
+    for closes in [true, false] {
+        let w = World::new(&format!("closing-{closes}"));
+        answers(
+            &w,
+            json!([finding(json!("/title"), "must_fix", "It says nothing.")]),
+        );
+        fs::write(w.gh("agent-pause"), "").unwrap();
+        let job = starts(&w.publisher, w.setup(), w.request()).unwrap();
+        w.paused();
+        // Nothing is open, so nobody is asked: the closing is decided.
+        w.publisher.close(&[]).unwrap();
+        if !closes {
+            w.publisher.stay();
+        }
+        w.go_on("agent-pause");
+        let state = w.until(job, |s| !matches!(s, State::Working { .. }));
+        assert_eq!(matches!(state, State::Cancelled), closes, "{state:?}");
+        assert_eq!(w.publisher.open_points().is_empty(), closes);
+        if !closes {
+            stop(&w, job);
+        }
+    }
+}
+
+#[test]
 fn a_review_is_for_the_files_it_read_and_is_not_asked_for_twice() {
     let w = World::new("bound");
     let (job, plan) = w.asked();

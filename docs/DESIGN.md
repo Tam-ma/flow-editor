@@ -775,7 +775,11 @@ for the sign-in itself.
   window: there **Publish…** has every one of them whole, whatever folder or flow is open. It says
   that it will not be remembered, with **Close anyway** and **Go back**: before the window
   is closed, and before a restart into a new version. When a review found something else while the
-  person was asked, it asks once more. When a restart can't read what is open, or gets no answer
+  person was asked, it asks once more. The last look and the decision to close are one step, under
+  the lock that a review's result is taken with, also when nothing is open and nobody is asked: a
+  result comes before it and is told, or after it and is dropped, and its publish ends as cancelled.
+  The closing doesn't wait for the agent's answer. For a restart no publish may be under way, so no
+  result can come then. When a restart can't read what is open, or gets no answer
   within five seconds, it says that instead, with the same two buttons. It holds nothing: when the
   editor ends in another way, by a crash, by force, from the Dock or with the computer, there is no
   such question, and nothing waits the next time. `src-tauri/src/leave.rs` asks for the window. On

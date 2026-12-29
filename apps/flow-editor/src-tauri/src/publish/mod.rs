@@ -509,6 +509,18 @@ impl Publisher {
         self.past.lock().unwrap().open()
     }
 
+    /// Decides that the editor is closed, unless something must be fixed that the person was not
+    /// `told`: then gives all there is. A review that ends later is not taken any more, and its
+    /// publish ends with it.
+    pub fn close(&self, told: &[Open]) -> Result<(), Vec<Open>> {
+        self.past.lock().unwrap().close(told)
+    }
+
+    /// The editor was not closed after all.
+    pub fn stay(&self) {
+        self.past.lock().unwrap().stay();
+    }
+
     /// As if a review had found this in some contents of a file.
     #[cfg(test)]
     pub(crate) fn found(&self, file: &str, place: &str, message: &str) {

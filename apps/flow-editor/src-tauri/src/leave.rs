@@ -72,8 +72,10 @@ pub fn watch<R: Runtime>(app: &AppHandle<R>, event: &RunEvent) {
     let WindowEvent::CloseRequested { api, .. } = event else {
         return;
     };
-    let open = app.state::<Publisher>().open_points();
-    let Some(window) = app.get_webview_window(label).filter(|_| !open.is_empty()) else {
+    let Some(window) = app.get_webview_window(label) else {
+        return;
+    };
+    let Err(open) = app.state::<Publisher>().close(&[]) else {
         return;
     };
     api.prevent_close();
@@ -89,13 +91,15 @@ pub fn watch<R: Runtime>(app: &AppHandle<R>, event: &RunEvent) {
 fn tell<R: Runtime>(window: WebviewWindow<R>, open: Vec<Open>) {
     let of = window.clone();
     ask(&window, words(&open), move |close| {
-        let now = of.state::<Publisher>().open_points();
-        if close && now.iter().any(|point| !open.contains(point)) {
-            return tell(of, now);
+        let publisher = of.state::<Publisher>();
+        if close {
+            if let Err(now) = publisher.close(&open) {
+                return tell(of.clone(), now);
+            }
         }
         of.state::<Leaving>().asked.store(false, Ordering::SeqCst);
-        if close {
-            let _ = of.destroy();
+        if close && of.destroy().is_err() {
+            publisher.stay();
         }
     });
 }

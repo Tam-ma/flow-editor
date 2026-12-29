@@ -251,7 +251,8 @@ impl Job {
                 let before: Vec<_> = before.iter().map(|b| b.as_ref().map(|b| &*b.1)).collect();
                 let about = (&before[..], &request.reference[..]);
                 let found = review::review(&shell, &setup.finder, agent, flows, about, &mut last)?;
-                Ok::<_, End>(self.past.lock().unwrap().with(found, flows))
+                let mut past = self.past.lock().unwrap();
+                past.with(found, flows).ok_or(End::Cancelled)
             };
             let review = reviewed(agent.as_deref())?;
             let author = Author::new(&name, &account);
