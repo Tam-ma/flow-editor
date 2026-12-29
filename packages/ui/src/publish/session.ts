@@ -112,12 +112,14 @@ export const blocks = (note: PublishNote) =>
 /** A look that takes longer than this says nothing, and the next one is made. */
 export const LOOK_MS = 10_000;
 
-/** What the host was told and has not answered. */
+/** What the host was told and has not answered, or whose answer was lost. */
 interface Told {
   start?: boolean;
   cancel?: boolean;
   /** The question that it answers, or ends. */
   ask?: number;
+  /** With a cancel, what the question was answered with before: that stands when it is refused. */
+  before?: Told | null;
 }
 
 export class PublishSession {
@@ -377,7 +379,9 @@ export class PublishSession {
     const id = this.job?.id;
     if (!id) return;
     // A cancel may come while an answer is on its way, which still is when the cancel is refused.
-    const before = told.cancel && this.told?.ask !== undefined ? this.told : null;
+    const last = this.told?.cancel ? this.told.before : this.told;
+    const before = told.cancel && last?.ask !== undefined ? last : null;
+    told.before = before;
     this.told = told;
     if (told.start) this.starting = told;
     this.set({ telling: !told.start, refused: null, still: false });
@@ -399,7 +403,7 @@ export class PublishSession {
         this.told = null;
       } catch (e) {
         // The host refuses in its own words. Else the answer was lost, and it may be done all the
-        // same: what the host says next tells.
+        // same: what the host says next tells. The question it was about is not asked again then.
         const no = e instanceof HostError && e.kind !== "io";
         if (this.starting === told) {
           this.starting = null;
@@ -408,7 +412,7 @@ export class PublishSession {
           this.lost = { why: failure(e) };
         }
         if (this.told !== told) return;
-        this.told = before;
+        this.told = before ?? (no || told.ask === undefined ? null : told);
         if (!told.start)
           this.set(
             no

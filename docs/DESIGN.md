@@ -704,8 +704,9 @@ from before a reload has it, and hands it over with the start; the host only com
 refuses one that it had before. A start of a page that was loaded again before the publish began is
 refused as well, for nobody would see its question. While an answer to the start, to a yes, to
 another review or to a cancel is still to come, the window reads on: what the host says it is at
-counts, also when that answer never comes. The same question once more is then no new one, and the
-yes is not sent again: the window says that it is not known how far it is, and offers to cancel for
+counts, also when that answer never comes, or when nobody can say what became of it. The same question
+once more is then no new one until the host goes on, refuses in its own words or takes the cancel,
+and the yes is not sent again: the window says that it is not known how far it is, and offers to cancel for
 as long as the host stays at that question. A cancel that was sent while the publish was still at
 work can get lost too: as long as the host goes on or asks, the window offers to cancel once more.
 The host itself says when it is too late for that, and gives the same answer to the same cancel

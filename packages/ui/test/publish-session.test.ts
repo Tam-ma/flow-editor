@@ -247,6 +247,11 @@ describe("a publish", () => {
     expect(lost.state()).toMatchObject({ state: "failed", fate: "unknown" });
   });
 
+  /** The state that a host is at, for as long as a test wants it there. */
+  const at = (host: MemoryPublisher, now: () => PublishState) => {
+    host.read = async () => now();
+  };
+
   it("is uncertain when the answer to the yes is lost, until the host says how it stands", async () => {
     // As the window gives it, when the host itself said nothing.
     for (const lost of [new Error("no answer"), new HostError("io", "no answer")]) {
@@ -275,6 +280,68 @@ describe("a publish", () => {
       expect(state()).toMatchObject({ state: "opened", pull: { number: 7 } });
       expect(s.getState()).toMatchObject({ refused: null, unread: null, telling: false });
       host.read = read;
+    }
+  });
+
+  it("does not ask the same again when the answer to it is lost, until it goes on", async () => {
+    for (const lost of [new Error("no answer"), new HostError("io", "no answer")]) {
+      for (const how of ["confirm", "review", "cancel"] as const) {
+        for (const ends of ["goes on", "refuses", "cancelled"] as const) {
+          const { host, s, state, until, start } = session();
+          await start();
+          await until("confirm");
+          const question = state()!;
+          let now: PublishState = question;
+          at(host, () => now);
+          const [yes, cancel] = [vi.fn(async () => {}), vi.fn(async () => {})];
+          host.confirm = yes;
+          host.review = yes;
+          host.cancel = cancel;
+          (how === "cancel" ? cancel : yes).mockRejectedValueOnce(lost);
+          void (how === "confirm"
+            ? s.confirm(YES)
+            : how === "review"
+              ? s.review("codex")
+              : s.cancel());
+          // The host has the old question still, and nobody knows whether it was told anything.
+          const sent = how === "confirm";
+          const stands = () =>
+            waitFor(() =>
+              expect(s.getState()).toMatchObject({
+                state: question,
+                unread: "It has not taken the answer yet",
+                still: true,
+                telling: true,
+                sent,
+              }),
+            );
+          await stands();
+          const told = yes.mock.calls.length;
+          await s.confirm(YES);
+          await s.review("codex");
+          expect(yes).toHaveBeenCalledTimes(told);
+          if (ends === "goes on") now = { state: "working", step: "fetch", said: null };
+          else {
+            // It can be cancelled all the same, and a refusal of that gives no new yes.
+            if (ends === "refuses") {
+              cancel.mockRejectedValueOnce(new HostError("busy", "it is too late"));
+              void s.cancel();
+              await waitFor(() => expect(s.getState()?.refused).toBe("it is too late"));
+              if (how === "cancel") {
+                // Nothing was answered to that question, so it waits for an answer again.
+                await waitFor(() => expect(s.getState()?.telling).toBe(false));
+                continue;
+              }
+              await stands();
+            }
+            void s.cancel();
+            await stands();
+            now = { state: "cancelled" };
+          }
+          await until(now.state);
+          expect(s.getState()).toMatchObject({ telling: false, unread: null });
+        }
+      }
     }
   });
 
@@ -403,10 +470,6 @@ describe("a publish", () => {
     expect(s.getState()).toBe(null);
   });
 
-  /** The state that a host is at, for as long as a test wants it there. */
-  const at = (host: MemoryPublisher, now: () => PublishState) => {
-    host.read = async () => now();
-  };
   const never = () => new Promise<void>(() => {});
   const opened = {
     state: "opened",

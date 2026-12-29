@@ -2494,7 +2494,6 @@ describe("what came of the pull request", () => {
     );
     fireEvent.change(reason, { target: { value: "It is meant so." } });
     const read = host.publisher.read.bind(host.publisher);
-    const confirm = host.publisher.confirm.bind(host.publisher);
     let lose = (_: Error) => {};
     host.publisher.confirm = () =>
       new Promise((_, no) => {
@@ -2523,11 +2522,12 @@ describe("what came of the pull request", () => {
     nothingAsked("It is not known whether its pull request was opened.");
     again();
     nothingAsked("It is not known whether its pull request was opened.");
-    // The host asks still, so the yes never came there: then it is a question again.
-    host.publisher.confirm = confirm;
+    // The host asks still. The yes may be on its way there all the same, so it is no new question:
+    // it can only be cancelled.
     host.publisher.read = read;
-    await screen.findByTestId("publish-anyway", {}, { timeout: 5000 });
-    expect(plain(screen.getByTestId("sends"))).toContain("Nothing has been sent yet");
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    await screen.findByTestId("cancelled");
+    expect(screen.queryByTestId("publish-anyway")).toBe(null);
   });
 
   it("says when the browser could not be opened, with the address under Details", async () => {
