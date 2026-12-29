@@ -69,9 +69,13 @@ impl<E: Into<Unkept>> From<E> for Unnoted {
     }
 }
 
-/// Writes a note, whole or not at all, in a folder that only this user can read. It is on the disk
-/// when this returns well. Two that write the same one at once do not mix theirs.
-pub fn write(file: &Path, text: &[u8]) -> Result<(), Unkept> {
+/// Writes a file, whole or not at all, in a folder that only this user can read. It is on the disk
+/// when this returns well. `install` gives the written one its name.
+fn write(
+    file: &Path,
+    text: &[u8],
+    install: impl FnOnce(&Path) -> io::Result<()>,
+) -> Result<(), Unkept> {
     static COUNT: AtomicU32 = AtomicU32::new(0);
     let dir = file.parent().unwrap_or(Path::new("."));
     folder(dir)?;
@@ -83,27 +87,55 @@ pub fn write(file: &Path, text: &[u8]) -> Result<(), Unkept> {
         io::Write::write_all(&mut to, text)?;
         to.sync_all()?;
         drop(to);
-        // Windows refuses for as long as somebody reads the one that is there.
-        let mut tries = if cfg!(windows) { 50 } else { 0 };
-        while let Err(e) = fs::rename(&next, file) {
-            if tries == 0 || e.kind() != io::ErrorKind::PermissionDenied {
-                return Err(e);
-            }
-            tries -= 1;
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        Ok(())
+        install(&next)
     })();
-    if let Err(e) = done {
-        let _ = fs::remove_file(&next);
-        return Err(e.into());
-    }
+    // Where a file can't be renamed as a new one, it has both names now.
+    let _ = fs::remove_file(&next);
+    done?;
     // From here on it is the new one that is read, whatever goes wrong.
     #[cfg(unix)]
     fs::File::open(dir)
         .and_then(|dir| dir.sync_all())
         .map_err(Unkept::Unsure)?;
     Ok(())
+}
+
+/// Gives a file its name in place of the one that has it.
+fn write_over(next: &Path, file: &Path) -> io::Result<()> {
+    // Windows refuses for as long as somebody reads the one that is there.
+    let mut tries = if cfg!(windows) { 50 } else { 0 };
+    while let Err(e) = fs::rename(next, file) {
+        if tries == 0 || e.kind() != io::ErrorKind::PermissionDenied {
+            return Err(e);
+        }
+        tries -= 1;
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    Ok(())
+}
+
+/// Gives a note its name when nothing has it, also when something else took it just before.
+fn put_new(next: &Path, file: &Path) -> io::Result<()> {
+    flows::rename_new(next, file).map_err(|e| match e.kind() {
+        io::ErrorKind::AlreadyExists => io::Error::other(CHANGED),
+        _ => e,
+    })
+}
+
+/// Puts a note in place of the one that is meant, which goes only once the new one is there. When
+/// anything else has or takes the name, that keeps it, and nothing is removed.
+fn put_instead(
+    next: &Path,
+    file: &Path,
+    is_meant: impl FnOnce(&Path) -> io::Result<bool>,
+) -> io::Result<()> {
+    let put = |held: &Path| Ok(is_meant(held)? && put_new(next, file).map(|()| true)?);
+    match take(file, put)? {
+        // It went away meanwhile.
+        None => put_new(next, file),
+        Some(true) => Ok(()),
+        Some(false) => Err(io::Error::other(CHANGED)),
+    }
 }
 
 /// A file that is locked for as long as this is there, also for other programs. The system lets go
@@ -625,7 +657,15 @@ impl Notes {
             // It says all of it already.
             return Ok(());
         }
-        write(&file, &next)
+        write(&file, &next, |next| match was {
+            None => put_new(next, &file),
+            Some(was) => {
+                let was = written(was)?;
+                put_instead(next, &file, |held| {
+                    Ok(text(held)?.is_some_and(|is| is == was))
+                })
+            }
+        })
     }
 
     /// Removes the note of a publish that ended well, when it still is as that wrote it.
@@ -1016,7 +1056,8 @@ impl Notes {
     fn keep_word(&self, name: &str, word: &str) {
         if let Some(dir) = self.dir(Place::Publishes) {
             // Nothing that is sent hangs on it.
-            let _ = write(&dir.join(name), word.as_bytes());
+            let file = dir.join(name);
+            let _ = write(&file, word.as_bytes(), |next| write_over(next, &file));
         }
     }
 
@@ -1110,13 +1151,14 @@ mod tests {
         folder(&dir).unwrap();
         let file = dir.join("x.json");
         let may = |mode| fs::set_permissions(&dir, fs::Permissions::from_mode(mode)).unwrap();
-        write(&file, b"old").unwrap();
+        let write = |text| write(&file, text, |next| write_over(next, &file));
+        write(b"old").unwrap();
         // Files can be made and renamed in it, and the folder itself can't be opened to be synced.
         may(0o300);
-        let after = write(&file, b"new").unwrap_err();
+        let after = write(b"new").unwrap_err();
         // Nor can anything be made in it now.
         may(0o500);
-        let before = write(&file, b"newer").unwrap_err();
+        let before = write(b"newer").unwrap_err();
         may(0o700);
         assert_eq!(fs::read(&file).unwrap(), b"new");
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
@@ -1152,6 +1194,52 @@ mod tests {
         // And only the one that is meant goes.
         assert_eq!(writes("newest", true).unwrap(), Some(true));
         assert_eq!((fs::read(&file).unwrap(), names()), (b"newest".to_vec(), 2));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_note_that_comes_at_the_last_moment_is_not_written_over() {
+        let name = format!("flow-editor-last-moment-{}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        let _ = fs::remove_dir_all(&dir);
+        let file = dir.join("7.json");
+        let has = |names| {
+            assert_eq!(fs::read(&file).unwrap(), b"theirs");
+            assert_eq!(fs::read_dir(&dir).unwrap().count(), names);
+        };
+        // Where there was none.
+        let put = |next: &Path| {
+            fs::write(&file, "theirs").unwrap();
+            put_new(next, &file)
+        };
+        assert!(write(&file, b"new", put).is_err());
+        has(1);
+        // In place of the one that was read, just before that is moved away.
+        fs::write(&file, "old").unwrap();
+        let is_old = |held: &Path| Ok(fs::read(held)? == b"old");
+        let put = |next: &Path| {
+            fs::write(&file, "theirs").unwrap();
+            put_instead(next, &file, is_old)
+        };
+        assert!(write(&file, b"new", put).is_err());
+        has(1);
+        // And just after it was found to be the one: both stay.
+        fs::write(&file, "old").unwrap();
+        let put = |next: &Path| {
+            put_instead(next, &file, |held| {
+                let is = is_old(held)?;
+                fs::write(&file, "theirs").unwrap();
+                Ok(is)
+            })
+        };
+        assert!(write(&file, b"new", put).is_err());
+        has(2);
+        // With nobody else there it is the new one, and nothing is left beside it.
+        fs::remove_dir_all(&dir).unwrap();
+        write(&file, b"old", |next| put_new(next, &file)).unwrap();
+        write(&file, b"new", |next| put_instead(next, &file, is_old)).unwrap();
+        assert_eq!(fs::read(&file).unwrap(), b"new");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
         fs::remove_dir_all(&dir).unwrap();
     }
 
