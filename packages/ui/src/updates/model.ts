@@ -222,6 +222,10 @@ export class Updates {
   private agreed = new Set<string>();
   /** Bumped when a waiting restart is cancelled or stopped, so in-flight calls drop cleanly. */
   private restartSeq = 0;
+  /** The token of a hold that the host has not confirmed to have let go of. */
+  private unreleased: string | null = null;
+  /** Who waits for the host's answer to that. */
+  private readonly releasing = new Set<() => void>();
   /** Unfreezes the page if the model is stopped while frozen. */
   private unfreezePage: (() => void) | null = null;
 
@@ -361,6 +365,8 @@ export class Updates {
     const same = key(work) === key(this.work);
     this.work = work;
     if (same) return;
+    // It may be a run or a publish that starts, which the host would refuse.
+    void this.release();
     if (this.state.kind === "waiting") void this.restart();
   }
 
@@ -368,6 +374,27 @@ export class Updates {
     const { state } = this;
     if (state.kind !== "waiting" || why.join() !== state.why.join())
       this.set({ kind: "waiting", release, why });
+  }
+
+  /**
+   * Has the host let go of its hold, once. The token is kept until the host says that it did: without
+   * it no run or publish would start again. So it is asked again before the next hold, when the
+   * person goes back, and with other work; what is let go of twice is no other hold. It waits for an
+   * answer to any of these, for one may be lost.
+   */
+  private release(token = this.unreleased): Promise<void> {
+    if (token === null) return Promise.resolve();
+    this.unreleased = token;
+    const answered = new Promise<void>((done) => this.releasing.add(done));
+    const done = () => {
+      for (const goOn of this.releasing) goOn();
+      this.releasing.clear();
+    };
+    this.host.unreserve(token).then(() => {
+      if (this.unreleased === token) this.unreleased = null;
+      done();
+    }, done);
+    return answered;
   }
 
   /** The host is busy: it says so, and asks again in a while. */
@@ -426,12 +453,19 @@ export class Updates {
       if (this.isNew(open)) {
         const goes = (await this.pageOf.leave?.(open)) ?? true;
         if (seq !== this.restartSeq) return;
-        if (!goes) return this.set({ kind: "ready", release: this.ready ?? release });
+        if (!goes) {
+          void this.release();
+          return this.set({ kind: "ready", release: this.ready ?? release });
+        }
         for (const point of named(open)) this.agreed.add(point);
       }
+      await this.release();
+      if (seq !== this.restartSeq) return;
       let token: string;
       try {
         token = await this.host.reserve();
+        // The host has one hold at a time, so the one before is gone.
+        this.unreleased = null;
       } catch (e) {
         if (seq !== this.restartSeq) return;
         if (e instanceof HostError && e.kind === "busy") return this.busy(release, e);
@@ -439,14 +473,14 @@ export class Updates {
         return;
       }
       if (seq !== this.restartSeq) {
-        await this.host.unreserve(token).catch(() => {});
+        await this.release(token);
         return;
       }
       // No publish goes on any more, so nothing more is found. What was, up to here, is said first.
       const last = await this.open();
       if (this.isNew(last)) late = { open: last };
       if (late || seq !== this.restartSeq) {
-        await this.host.unreserve(token).catch(() => {});
+        await this.release(token);
         if (seq !== this.restartSeq) return;
         continue;
       }
@@ -461,7 +495,7 @@ export class Updates {
       const still = whyNot(this.pageOf.work());
       if (still.length) {
         releasePage();
-        await this.host.unreserve(token).catch(() => {});
+        await this.release(token);
         if (seq !== this.restartSeq) return;
         const latestRelease = this.ready ?? release;
         const now = whyNot(this.pageOf.work());
@@ -482,6 +516,8 @@ export class Updates {
         await this.host.restart(token, true);
       } catch (e) {
         releasePage();
+        // It may never have reached the host, which lets go by itself otherwise.
+        void this.release(token);
         this.schedule();
         if (e instanceof HostError && e.kind === "busy") return this.busy(latestRelease, e);
         this.set({
@@ -501,6 +537,7 @@ export class Updates {
     this.restartSeq++;
     this.stopRetry?.();
     this.stopRetry = null;
+    void this.release();
     this.set({ kind: "ready", release: this.state.release });
   }
 

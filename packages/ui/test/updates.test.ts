@@ -605,6 +605,136 @@ describe("restarting into it", () => {
     expect(host.restarts).toBe(1);
   });
 
+  /** The host's hold, whose next `n` releases never reach it, and a publish that it holds off. */
+  function losing(host: MemoryRelease, n: number) {
+    const unreserve = host.unreserve.bind(host);
+    const lost = { left: n, asked: 0 };
+    host.unreserve = async (token) => {
+      lost.asked++;
+      if (lost.left-- > 0) throw new Error("the host was not reached");
+      return unreserve(token);
+    };
+    const publish = async () => {
+      if (host.reserved) throw new HostError("busy", "the editor is restarting to update");
+      return "started";
+    };
+    return { lost, publish };
+  }
+
+  /** A page whose last look, after the hold, finds a new point; the person then goes back or on. */
+  function finds(updates: Updates, work: () => Work, goes: () => boolean) {
+    let reads = 0;
+    updates.page({
+      work,
+      freeze: () => () => {},
+      open: async () =>
+        reads++ ? [{ file: "a.json", place: "/title", message: "It is short." }] : [],
+      leave: async () => goes(),
+    });
+  }
+
+  it("a release of the hold that got lost is asked for again on Go back, and a publish starts", async () => {
+    const { host, updates, page, state } = setup({ latest: NEW });
+    await updates.check();
+    const { lost, publish } = losing(host, 1);
+    finds(
+      updates,
+      () => page.work,
+      () => false,
+    );
+    await updates.restart();
+    await settle();
+    expect(state()).toEqual({ kind: "ready", release: NEW });
+    expect([host.reserved, lost.asked]).toEqual([null, 2]);
+    expect(await publish()).toBe("started");
+    // It is done with: nothing asks for it again.
+    updates.setWork({ unsaved: [], running: null, publishing: true });
+    await settle();
+    expect(lost.asked).toBe(2);
+  });
+
+  it("lost on Go back too, it is asked for again with the next publish or run", async () => {
+    const { host, clock, updates, page } = setup({ latest: NEW });
+    await updates.check();
+    const { lost, publish } = losing(host, 2);
+    finds(
+      updates,
+      () => page.work,
+      () => false,
+    );
+    await updates.restart();
+    await settle();
+    // Nothing goes round by itself.
+    await clock.pass(EVERY_MS);
+    expect(lost.asked).toBe(2);
+    await expect(publish()).rejects.toMatchObject({ kind: "busy" });
+    updates.setWork({ unsaved: [], running: null, publishing: true });
+    await settle();
+    expect(await publish()).toBe("started");
+  });
+
+  it("never answered, it is asked for again with other work, and the restart goes on", async () => {
+    const { host, updates, page, state } = setup({ latest: NEW });
+    await updates.check();
+    const unreserve = host.unreserve.bind(host);
+    let asked = 0;
+    host.unreserve = (token) => (asked++ ? unreserve(token) : new Promise(() => {}));
+    finds(
+      updates,
+      () => page.work,
+      () => true,
+    );
+    const restarting = updates.restart();
+    await settle();
+    expect([host.reserved, state().kind]).toEqual(["hold-1", "ready"]);
+    updates.setWork({ unsaved: [], running: null, publishing: true });
+    await restarting;
+    expect([asked, host.restarts]).toEqual([2, 1]);
+  });
+
+  it("lost before the restart goes on, it is asked for before the next hold, and it restarts", async () => {
+    const { host, clock, updates, page, state } = setup({ latest: NEW });
+    await updates.check();
+    const { lost } = losing(host, 2);
+    finds(
+      updates,
+      () => page.work,
+      () => true,
+    );
+    await updates.restart();
+    // The host has the hold still: it waits, and can be stopped, rather than going round.
+    expect(state()).toEqual({ kind: "waiting", release: NEW, why: ["A restart is under way."] });
+    expect(lost.asked).toBe(2);
+    await clock.pass(RETRY_MS);
+    expect(host.restarts).toBe(1);
+  });
+
+  it("lost when the restart is stopped, or when it never reached the host, it is asked for again", async () => {
+    const stopped = setup({ latest: NEW });
+    await stopped.updates.check();
+    losing(stopped.host, 1);
+    // Work that comes while the host is asked: it lets go, and waits.
+    stopped.page.onFreeze = () => {
+      stopped.page.work = { unsaved: ["sample.review 1.2.0"], running: null };
+    };
+    await stopped.updates.restart();
+    expect(stopped.state().kind).toBe("waiting");
+    expect(stopped.host.reserved).not.toBeNull();
+    stopped.updates.cancelRestart();
+    await settle();
+    expect(stopped.host.reserved).toBeNull();
+
+    const { host, updates, state } = setup({ latest: NEW });
+    await updates.check();
+    host.restart = async () => {
+      throw new Error("the host was not reached");
+    };
+    await updates.restart();
+    await settle();
+    expect(state()).toMatchObject({ kind: "failed", during: "restart" });
+    expect(host.reserved).toBeNull();
+  });
+
   it("the note can be put away, and comes back when something changes", async () => {
     const { updates, page } = setup({ latest: NEW });
     await updates.check();

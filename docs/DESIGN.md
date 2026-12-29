@@ -1152,7 +1152,9 @@ The editor updates itself from the releases of this repository, as Tamma Desktop
   the token of the hold and the page's word that nothing is unsaved (`release_restart`). It refuses
   anything else. A refusal or a failure lets go of the hold and unfreezes the page, whatever stops
   the restart after the hold (the build no longer an installed one, unsaved work, the install); so
-  does a page that loads again. The page says why it waits, asks a busy host again every few seconds
+  does a page that loads again. The page keeps the token until the host has said that it let go: when
+  that got lost, it asks again when the person goes back, before the next hold, and when a run, a
+  publish or other work of the page begins or ends, once each time. The page says why it waits, asks a busy host again every few seconds
   without freezing, and restarts by itself once the work is done. **Don't restart** stops the wait.
 - **Failures** are said in plain words; what the updater said is behind **Details**.
 - **The first run.** The installers are signed by no known publisher, so each system warns the first
