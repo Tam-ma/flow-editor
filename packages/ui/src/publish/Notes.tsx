@@ -213,10 +213,19 @@ export function Note(
               </Details>
             </>
           ) : (
-            <p>
-              {note.broken ? "Nothing can be published until it is forgotten. " : null}
-              Forgetting it removes only the note on this computer. GitHub is not changed.
-            </p>
+            <>
+              <p>
+                {note.broken ? "Nothing can be published until it is forgotten. " : null}
+                Forgetting it removes only the note on this computer. GitHub is not changed.
+              </p>
+              {/* Two of them look the same without it. */}
+              {note.broken ? (
+                <Details>
+                  Its file is <code>{note.name}.json</code>. The name alone doesn't prove which
+                  commit was reviewed.
+                </Details>
+              ) : null}
+            </>
           )}
           <Forget {...props} label="Forget this note" />
         </>

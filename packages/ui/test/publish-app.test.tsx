@@ -2120,6 +2120,27 @@ describe("the note of a publish", () => {
     await until("confirm");
   });
 
+  it("that is damaged is told apart from another one by its file, under Details", async () => {
+    const damaged = (letter: string) => ({
+      ...own,
+      id: letter,
+      name: letter.repeat(40),
+      branch: null,
+      versions: [],
+      broken: "damaged" as const,
+    });
+    await noted(damaged("c"), damaged("d"));
+    const said = await screen.findAllByTestId("note");
+    expect(said.map((s) => within(s).getByTestId("publish-details").textContent)).toEqual(
+      ["c", "d"].map(
+        (letter) =>
+          `DetailsIts file is ${letter.repeat(40)}.json. The name alone doesn't prove which commit was reviewed.`,
+      ),
+    );
+    // Before that it is not said to be of a commit.
+    expect(said.map(plain).join()).not.toMatch(/c{40}|d{40}|commit/);
+  });
+
   it("that can never be read is shown where it is, and only the person moves it", async () => {
     const none = { branch: null, versions: [], mark: null, broken: "no-note" as const };
     const holds = async (more: Partial<PublishNote>, path: string, says: string) => {
