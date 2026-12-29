@@ -198,7 +198,7 @@ export class PublishSession {
   async refresh() {
     const my = ++this.looks;
     try {
-      const left = await this.host.unfinished();
+      const left = await inTime(this.host.unfinished());
       if (my !== this.looks) return;
       this.left = left;
     } catch {
@@ -221,20 +221,23 @@ export class PublishSession {
    * Forgets a note on this computer, as it was shown, and calls `done` before it is seen to be
    * gone. What can never be read as a note is set aside instead. Why that was not done, or null.
    */
-  async forget(
-    { place, id, name, mark, broken }: PublishNote,
-    done: () => void,
-  ): Promise<string | null> {
-    let refused: string | null = null;
+  async forget(note: PublishNote, done: () => void): Promise<string | null> {
+    const { place, id, name, mark, broken } = note;
     try {
       if (broken === "no-note") await this.host.setAside(place, id);
       else await this.host.forget(place, name, mark ?? "");
-      done();
     } catch (e) {
-      refused = failure(e);
+      await this.refresh();
+      return failure(e);
     }
-    await this.refresh();
-    return refused;
+    // It is gone, whether the list can be read again or not. A list that was asked for before may
+    // still have it.
+    this.looks++;
+    this.left = this.left.filter((n) => n.place !== place || n.id !== id || n.mark !== mark);
+    done();
+    this.tellAll();
+    void this.refresh();
+    return null;
   }
 
   private set(change: Partial<PublishJob>) {

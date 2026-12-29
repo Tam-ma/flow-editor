@@ -906,7 +906,9 @@ are in use: such a note says "Nobody can say whether another editor window is pu
 now.", with the path under Details. Nothing is decided by a time: how long a note is there says
 nothing. The window reads the notes again when the person comes back to it, when the dialog opens,
 and after something was refused, since another editor may have changed them; only the answer to the
-last reading counts.
+last reading counts. A note that was just forgotten or set aside leaves the list at that moment, by
+its name and its contents, whether the list can be read again or not, and an answer to a reading
+that began before does not bring it back.
 
 **Earlier versions of the app** kept their notes in `publishes` and `merges`. They are read where
 they are, only for a line each: "Started with an earlier version" when it names a branch, else "Note

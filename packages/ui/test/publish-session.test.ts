@@ -461,6 +461,47 @@ describe("a publish", () => {
     }
   });
 
+  it("is no longer listed once its note was forgotten, whatever the list says or doesn't", async () => {
+    const other = { ...NOTE, id: "b", name: "b", publish: "b" };
+    for (const how of ["fails", "never answers", "is older"] as const) {
+      const { host, s } = session();
+      host.left = [NOTE, other];
+      await s.refresh();
+      // One that was asked for before tells what was there then.
+      let answer = (_: PublishNote[]) => {};
+      const list = host.unfinished.bind(host);
+      if (how === "is older") {
+        host.unfinished = () =>
+          new Promise((f) => {
+            answer = f;
+          });
+        void s.refresh();
+        host.unfinished = () => Promise.reject(new Error("no answer"));
+      } else if (how === "fails") host.unfinished = () => Promise.reject(new Error("no answer"));
+      else host.unfinished = () => new Promise(() => {});
+      /** What is listed at the moment when it is said to be gone. */
+      const seen: PublishNote[][] = [];
+      s.subscribe(() => seen.push(s.getLeft()));
+      const done = vi.fn();
+      expect(await s.forget(NOTE, done)).toBe(null);
+      expect(done).toHaveBeenCalledOnce();
+      expect(s.getLeft(), how).toEqual([other]);
+      expect(seen[0]).toEqual([other]);
+      answer([NOTE, other]);
+      await new Promise((f) => setTimeout(f, 5));
+      expect(s.getLeft(), how).toEqual([other]);
+      // Another note in its place is another one.
+      const next = { ...NOTE, mark: "another mark" };
+      host.unfinished = list;
+      host.left = [next, other];
+      await s.refresh();
+      host.unfinished = () => Promise.reject(new Error("no answer"));
+      host.forget = async () => {};
+      await s.forget(NOTE, done);
+      expect(s.getLeft(), how).toEqual([next, other]);
+    }
+  });
+
   it("is given up at once, also when the notes are never read", async () => {
     const { host, s, until, start } = session();
     await start();
