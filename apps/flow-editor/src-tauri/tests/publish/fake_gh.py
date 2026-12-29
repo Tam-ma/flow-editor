@@ -75,7 +75,7 @@ elif args[:4] == ["api", "--method", "POST", REPO + "/pulls"]:
     # What went wrong counts, whatever else is in the answer.
     refuses, says = text_of(home / "refuses"), text_of(home / "says")
     if refuses is not None:
-        print(json.dumps(pull))
+        print(json.dumps(pull) if says is None else says)
         fail(refuses or "gh: Validation Failed (HTTP 422)")
     if says is not None:
         print(says)

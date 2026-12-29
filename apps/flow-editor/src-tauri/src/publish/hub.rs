@@ -560,8 +560,12 @@ pub fn ready<'a>(
 
 /// The status of GitHub's answer to the request that `gh` failed with, when that is sure: the one
 /// line in which `gh` itself says it, "gh: Validation Failed (HTTP 422)" or "gh: HTTP 422". When
-/// anything else speaks of a status too, or not every line was kept, nobody can say whose it is.
+/// anything else speaks of a status too, or not every line was kept, nobody can say whose it is; and
+/// when `gh` did not take all of the request, it is not of that.
 fn status_of(said: &Said) -> Option<u16> {
+    if said.unread.is_some() {
+        return None;
+    }
     let mut lines = said.err.iter().filter(|l| l.contains("HTTP"));
     let (line, None) = (lines.next()?, lines.next()) else {
         return None;
@@ -574,8 +578,11 @@ fn status_of(said: &Said) -> Option<u16> {
     if said.err.len() >= KEPT || number.len() != 3 || !number.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    // GitHub's own answer says it once more.
-    let answer = strict::json(&said.out).unwrap_or_default();
+    // GitHub's own answer says it once more. One that can't be read may say another one.
+    let answer = match said.out.trim() {
+        "" => Value::Null,
+        out => strict::json(out)?,
+    };
     let again = &answer["status"];
     let same = again.is_null() || again.to_string().trim_matches('"') == number;
     number.parse().ok().filter(|_| same)
@@ -811,6 +818,23 @@ mod tests {
         ] {
             assert_eq!(of(out, err), None, "{out} {err:?}");
         }
+        // An answer that can't be read, or that says it twice, may say another one.
+        for out in [
+            r#"{"status":"502","status":"422"}"#,
+            r#"{"status":"422","message":"Valid"#,
+            "<html>",
+        ] {
+            assert_eq!(of(out, &[refused]), None, "{out}");
+        }
+        assert_eq!(of("\n", &[refused]), Some(422));
+        // It is about a part of the request only.
+        let part = Said {
+            code: Some(1),
+            err: vec![refused.into()],
+            unread: Some("broken pipe".into()),
+            ..Said::default()
+        };
+        assert_eq!(status_of(&part), None);
         // Lines that were not kept may say another one.
         let many = [&["x"; KEPT - 1][..], &[refused]].concat();
         assert_eq!(of("", &many), None);

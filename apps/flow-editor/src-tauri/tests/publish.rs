@@ -410,6 +410,12 @@ fn whatever_goes_wrong_after_the_push_leaves_the_branch_and_the_note() {
         let (_, w) = breaks_off(name, None, |w| fs::write(w.gh("refuses"), says).unwrap());
         assert_eq!(posts(&w), 1);
     }
+    // Nor does an answer that says two things.
+    let (_, w) = breaks_off("twice", None, |w| {
+        file("refuses")(w);
+        fs::write(w.gh("says"), r#"{"status":"502","status":"422"}"#).unwrap();
+    });
+    assert_eq!(posts(&w), 1);
     for (name, number) in [("no-number", json!(null)), ("zero", json!(0))] {
         let answer = json!({ "number": number }).to_string();
         let (_, w) = breaks_off(name, None, |w| fs::write(w.gh("opens"), &answer).unwrap());
