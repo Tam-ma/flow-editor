@@ -7,9 +7,12 @@ use crate::publish::{review::Open, Publisher};
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Manager, RunEvent, Runtime, WebviewWindow, WindowEvent};
 
-/// The most that is shown of them, and of each: the system's dialog doesn't scroll.
+/// The most that is shown of them, and of each: the system's dialog doesn't scroll. The page's own
+/// question before a restart has the same limits (`packages/ui/src/publish/points.ts`).
 const SHOWN: usize = 8;
 const LONGEST: usize = 160;
+/// Where all of them are, each of them whole.
+const REST: &str = "The whole list is in the publish window.";
 
 /// Whether the person is being asked.
 #[derive(Default)]
@@ -36,6 +39,7 @@ fn words(open: &[Open]) -> String {
         "These points must still be fixed, and they will not be remembered once the editor is \
          closed:\n",
     );
+    let mut whole = true;
     for point in open.iter().take(SHOWN) {
         let place = point.place.iter().map(|p| format!(" {p}"));
         let mut line = format!(
@@ -47,11 +51,15 @@ fn words(open: &[Open]) -> String {
         if line.chars().count() > LONGEST {
             line = line.chars().take(LONGEST - 1).collect();
             line.push('…');
+            whole = false;
         }
         text.push_str(&format!("\n• {line}"));
     }
     if open.len() > SHOWN {
-        text.push_str(&format!("\nand {} more", open.len() - SHOWN));
+        let more = open.len() - SHOWN;
+        text.push_str(&format!("\nand {more} more, not shown here. {REST}"));
+    } else if !whole {
+        text.push_str(&format!("\n{REST}"));
     }
     text
 }

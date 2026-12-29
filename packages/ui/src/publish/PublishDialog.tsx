@@ -19,7 +19,7 @@ import type {
 import type { WithCallers } from "./LeftBehind.tsx";
 import { Earlier, Forgotten, Gone, Note, openedAs, SeeBranch, SeePull } from "./Notes.tsx";
 import { Published } from "./Published.tsx";
-import { Details, Stages, sentence, stageOf, useBrowser } from "./parts.tsx";
+import { Details, OpenPoints, Stages, sentence, stageOf, useBrowser } from "./parts.tsx";
 import type { PublishedVersion } from "./progress.ts";
 import { placeIn } from "./review.ts";
 import {
@@ -28,6 +28,7 @@ import {
   type PublishJob,
   type PublishSession,
   useLeft,
+  useOpenPoints,
   usePublishJob,
   versionOf,
 } from "./session.ts";
@@ -125,6 +126,7 @@ export function PublishDialog(props: Props) {
   const target = props.target ?? (busy ? last.current : null);
   const job = usePublishJob(session);
   const left = useLeft(session);
+  const points = useOpenPoints(session);
   const [agents, setAgents] = useState<readonly ReviewAgent[] | null>(null);
   useEffect(() => {
     let live = true;
@@ -196,7 +198,7 @@ export function PublishDialog(props: Props) {
     if (!ref.current?.contains(document.activeElement)) ref.current?.focus();
   }, [state, job?.sent]);
   // A publish of another flow, done with, leaves nothing to show.
-  const nothing = !job && !target && !left.length && !forgotten && !ended;
+  const nothing = !job && !target && !left.length && !points?.length && !forgotten && !ended;
   useEffect(() => {
     if (nothing) onClose();
   }, [nothing, onClose]);
@@ -241,6 +243,7 @@ export function PublishDialog(props: Props) {
         <Note key={`${note.place} ${note.id}`} {...notes} note={note} />
       ))}
       {over ? <Earlier {...notes} notes={left.filter((n) => !isNow(n))} /> : null}
+      <OpenPoints points={points} />
     </>
   );
   const done = state === "published" || state === "opened" || !about;

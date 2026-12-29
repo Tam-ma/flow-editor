@@ -1,7 +1,8 @@
 /** Pieces that every part of the publish dialog is made of. */
 import { type ReactNode, useState } from "react";
 import { failure } from "../host.ts";
-import type { PublishHost, PublishPage, PublishStep } from "./host.ts";
+import type { OpenPoint, PublishHost, PublishPage, PublishStep } from "./host.ts";
+import { lineOf } from "./points.ts";
 
 const STAGES = ["Checking", "Reviewing", "Publishing", "Live"] as const;
 export type Stage = (typeof STAGES)[number];
@@ -74,6 +75,31 @@ export function useBrowser(
       </div>
     ),
   ];
+}
+
+/**
+ * All that must still be fixed, each of them whole: what is said before the editor is closed has
+ * room for some of it only. Closed at first, since most of it may be of other flows.
+ */
+export function OpenPoints({ points }: { points: readonly OpenPoint[] | null }) {
+  if (!points)
+    return (
+      <p className="muted" data-testid="open-points">
+        Whether anything must still be fixed can't be read.
+      </p>
+    );
+  if (!points.length) return null;
+  const many = points.length === 1 ? "One point" : `${points.length} points`;
+  return (
+    <details data-testid="open-points">
+      <summary>{many} must still be fixed</summary>
+      <ul>
+        {points.map((point) => (
+          <li key={JSON.stringify([point.file, point.place, point.message])}>{lineOf(point)}</li>
+        ))}
+      </ul>
+    </details>
+  );
 }
 
 /** Other open pull requests with the same files. */

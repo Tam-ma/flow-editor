@@ -764,7 +764,10 @@ for the sign-in itself.
   all of it. A file of another folder with the same path may show a point that was found in the
   first, until a review of its own contents no longer finds it; it never says that contents were
   reviewed that were not. While there is any the app shows it first, a line for each with its place,
-  and says that it will not be remembered, with **Close anyway** and **Go back**: before the window
+  but at most eight lines, each of at most 160 characters, since the system's dialog doesn't scroll.
+  When that is not all, it says how many are not shown, and that the whole list is in the publish
+  window: there **Publish…** has every one of them whole, whatever folder or flow is open. It says
+  that it will not be remembered, with **Close anyway** and **Go back**: before the window
   is closed, and before a restart into a new version. When a review found something else while the
   person was asked, it asks once more. When a restart can't read what is open, or gets no answer
   within five seconds, it says that instead, with the same two buttons. It holds nothing: when the

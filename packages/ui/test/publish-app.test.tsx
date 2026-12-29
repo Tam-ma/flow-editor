@@ -1447,8 +1447,65 @@ describe("something that must still be fixed", () => {
       `${FILE}: It is odd.`,
     ]);
     const shown = lines(Array.from({ length: 12 }, () => point(null, "x".repeat(600))));
-    expect([shown.length, shown.at(-1)]).toEqual([9, "and 4 more"]);
+    const rest = "The whole list is in the publish window.";
+    expect([shown.length, shown.at(-1)]).toEqual([9, `and 4 more, not shown here. ${rest}`]);
     expect(Math.max(...shown.map((l) => l.length))).toBe(160);
+    // One that is cut off is not shown whole either, and nothing else is said of the rest.
+    expect(lines([point(null, "x".repeat(600))]).slice(1)).toEqual([rest]);
+    // A sign of two parts counts as one, and is not cut in two.
+    expect([...(lines([point(null, "😀".repeat(600))])[0] ?? "")].at(-2)).toBe("😀");
+  });
+
+  /** The list in the publish window, once it has this many. */
+  const listed = async (many: number) => {
+    const list = await screen.findByTestId("open-points");
+    await waitFor(() => expect(list.querySelectorAll("li")).toHaveLength(many));
+    return list;
+  };
+
+  it("is all in the publish window, however much it is, also when the question can't show it", async () => {
+    const host = await found("/title");
+    const point = (n: number) => ({
+      file: `lite/other-${n}/1.0.0.json`,
+      place: n ? "/title" : null,
+      message: `${n} ${"x".repeat(500)}`,
+    });
+    host.publisher.points = Array.from({ length: 12 }, (_, n) => point(n));
+    await restart();
+    const first = await question();
+    expect(first.textContent).toContain("and 4 more, not shown here. The whole list is in");
+    answer(first, "Go back");
+    click("publish-open");
+    const list = await listed(12);
+    expect(list.querySelector("summary")?.textContent).toBe("12 points must still be fixed");
+    for (const { file, message } of host.publisher.points) {
+      expect(list.textContent).toContain(file);
+      expect(list.textContent).toContain(message);
+    }
+  });
+
+  it("is in the publish window also in another folder, where no flow is open", async () => {
+    const host = await found("/title");
+    host.files.set(`${NEXT}/flows.json`, LAYOUT);
+    host.next.folder = NEXT;
+    clickSetting("change-flows");
+    await waitFor(() => expect(host.calls).toContain("setCheckout"));
+    fireEvent.click(await screen.findByTestId("publish-open"));
+    const list = await listed(1);
+    expect(list.querySelector("summary")?.textContent).toBe("One point must still be fixed");
+    expect(list.textContent).toContain(`${FILE} /title: It is short.`);
+  });
+
+  it("is said not to be known in the publish window when it can't be read, and is not there when there is none", async () => {
+    const host = await found();
+    click("publish-open");
+    await until("draft");
+    expect(screen.queryByTestId("open-points")).toBe(null);
+    host.publisher.openPoints = () => Promise.reject(new HostError("io", "no answer"));
+    fireEvent.focus(window);
+    expect((await screen.findByTestId("open-points")).textContent).toBe(
+      "Whether anything must still be fixed can't be read.",
+    );
   });
 });
 

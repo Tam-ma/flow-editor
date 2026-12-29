@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { failure, HostError } from "../host.ts";
 import type {
   DeployAnswer,
+  OpenPoint,
   PublishFailure,
   PublishFate,
   PublishHost,
@@ -140,6 +141,9 @@ export class PublishSession {
   private left: PublishNote[] = [];
   /** How many times they were asked for: only the answer to the last one counts. */
   private looks = 0;
+  /** What must still be fixed, whatever it was published with; null when that can't be read. */
+  private points: OpenPoint[] | null = [];
+  private pointLooks = 0;
   /** What is still to be fixed, or to be known, by file. */
   private found: ReadonlyMap<string, FoundIn> = new Map();
   private readonly listeners = new Set<() => void>();
@@ -180,6 +184,8 @@ export class PublishSession {
   readonly getState = (): PublishJob | null => this.job;
   readonly getLeft = (): PublishNote[] => this.left;
 
+  readonly getPoints = (): OpenPoint[] | null => this.points;
+
   readonly getFound = (): ReadonlyMap<string, FoundIn> => this.found;
 
   private tellAll() {
@@ -197,6 +203,15 @@ export class PublishSession {
       // The next look may tell.
       return;
     }
+    this.tellAll();
+  }
+
+  /** Reads again what must still be fixed. */
+  async readPoints() {
+    const my = ++this.pointLooks;
+    const points = await inTime(this.host.openPoints()).catch(() => null);
+    if (my !== this.pointLooks) return;
+    this.points = points;
     this.tellAll();
   }
 
@@ -480,6 +495,20 @@ export function useLeft(session: PublishSession): PublishNote[] {
     return () => window.removeEventListener("focus", look);
   }, [session]);
   return useSyncExternalStore(session.subscribe, session.getLeft, session.getLeft);
+}
+
+/** What must still be fixed, read again whenever a publish gets on, or the person comes back. */
+export function useOpenPoints(session: PublishSession): OpenPoint[] | null {
+  const now = usePublishJob(session)?.state;
+  const ask = now?.state === "confirm" ? now.plan.ask : 0;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a review or its end may change them
+  useEffect(() => {
+    const look = () => void session.readPoints();
+    look();
+    window.addEventListener("focus", look);
+    return () => window.removeEventListener("focus", look);
+  }, [session, now?.state, ask]);
+  return useSyncExternalStore(session.subscribe, session.getPoints, session.getPoints);
 }
 
 export const useFound = (session: PublishSession) =>

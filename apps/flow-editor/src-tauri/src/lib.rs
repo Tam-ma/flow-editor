@@ -1367,7 +1367,14 @@ mod ipc_tests {
         let lines: Vec<&str> = asked[0].lines().collect();
         assert_eq!(lines.len(), 2 + 8 + 1, "{asked:?}");
         assert!(lines.iter().all(|l| l.chars().count() <= 170), "{asked:?}");
-        assert_eq!(lines[10], "and 4 more");
+        let rest = "The whole list is in the publish window.";
+        assert_eq!(lines[10], format!("and 4 more, not shown here. {rest}"));
+        // One that is cut off is not shown whole either.
+        let (asked, _) = closes(&found[..1], &[Some(true)]);
+        assert_eq!(asked[0].lines().last(), Some(rest));
+        // And with all of it there, nothing is said of a rest.
+        let (asked, _) = closes(&[POINT], &[Some(true)]);
+        assert!(!asked[0].contains(rest), "{asked:?}");
     }
 
     #[test]

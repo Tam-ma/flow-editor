@@ -75,7 +75,13 @@ import type { OpenPoint, ReviewFinding } from "./publish/host.ts";
 import { PublishDialog, publishLabel } from "./publish/PublishDialog.tsx";
 import { forgets, lines } from "./publish/points.ts";
 import { notesOf, placeIn, sentences } from "./publish/review.ts";
-import { PublishSession, useFound, useLeft, usePublishJob } from "./publish/session.ts";
+import {
+  PublishSession,
+  useFound,
+  useLeft,
+  useOpenPoints,
+  usePublishJob,
+} from "./publish/session.ts";
 import { RunMarksContext, SimulatedBadge } from "./run/marks.tsx";
 import { RunGoing } from "./run/RunGoing.tsx";
 import { RunPanel, runsAs } from "./run/RunPanel.tsx";
@@ -486,6 +492,7 @@ export function App(props: {
   const [publisher] = useState(() => new PublishSession(host.publisher));
   const publishJob = usePublishJob(publisher);
   const left = useLeft(publisher);
+  const openPoints = useOpenPoints(publisher);
   const found = useFound(publisher);
   const [publishing, setPublishing] = useState(false);
   /** A dialog of the Versions view. */
@@ -2777,7 +2784,7 @@ export function App(props: {
             openSeq.current++;
             setDupOpen(true);
           }}
-          {...(toPublish || publishJob || left.length
+          {...(toPublish || publishJob || left.length || openPoints?.length
             ? { onPublish: () => setPublishing(true) }
             : {})}
           publishLabel={publishLabel(publishJob, toPublish?.open.published ?? false, left)}
