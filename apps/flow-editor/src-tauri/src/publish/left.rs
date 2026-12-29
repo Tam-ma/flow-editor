@@ -319,6 +319,10 @@ pub struct Note {
     pub never: Option<Never>,
     /// The pull request, once GitHub said that it opened one, and not with what was reviewed.
     pub opened: Option<Opened>,
+    /// The branch was seen with another commit than the reviewed one after it was sent: somebody
+    /// changed it. Left out when it was not, as in the notes that say nothing of it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub changed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -338,6 +342,7 @@ impl Note {
             && is_number(&self.publish)
             && first.is_some_and(|v| v.branch() == self.branch)
             && each.all(|(i, v)| v.fits() && !self.versions[..i].contains(v))
+            && (!self.changed || self.never == Some(Never::Unasked))
             && opened.is_none_or(|o| {
                 let good = o.contents == Contents::Reviewed && !o.stranger;
                 o.pull > 0 && !good && self.never.is_none()
@@ -363,6 +368,8 @@ pub struct Left {
     pub contents: Option<Contents>,
     /// GitHub did not name the account that was said yes to.
     pub stranger: bool,
+    /// Somebody changed the branch after it was sent.
+    pub changed: bool,
     pub broken: Option<Broken>,
     /// Where that is which the person has to look at, when it is no note or cannot be read, or when
     /// the lock cannot be used: for the window, and nowhere else. It is only shown, so it may be no exact path.
@@ -388,6 +395,7 @@ impl Left {
             pull: None,
             contents: None,
             stranger: false,
+            changed: false,
             broken: Some(Broken::Unread),
             path: None,
             busy: None,
@@ -655,6 +663,7 @@ impl Notes {
             left.branch = Some(note.branch);
             left.versions = note.versions;
             left.never = note.never;
+            left.changed = note.changed;
             if let Some(opened) = note.opened {
                 left.pull = Some(opened.pull);
                 left.contents = Some(opened.contents);
@@ -984,6 +993,7 @@ mod tests {
             commit: "d".repeat(40),
             never: None,
             opened: None,
+            changed: false,
         };
         let never = Some(Never::Refused);
         let said = Note {

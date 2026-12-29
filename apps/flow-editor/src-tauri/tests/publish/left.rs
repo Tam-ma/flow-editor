@@ -557,6 +557,9 @@ fn a_note_that_says_something_else_is_damaged_and_holds_every_publish() {
         with("publish", Value::Null),
         alone(opened(0, "other")),
         alone(opened(7, "reviewed")),
+        // GitHub was asked, so the branch was as it should be; and it is only said when it is so.
+        with("changed", json!(true)),
+        with("changed", json!(false)),
         with("more", json!(1)),
         two.replace("1.0.0", "1.0.1"),
         less(&|note| note["kept"]["versions"].as_array_mut().unwrap().truncate(1)),

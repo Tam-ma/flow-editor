@@ -375,6 +375,16 @@ fn whatever_goes_wrong_after_the_push_leaves_the_branch_and_the_note() {
     assert!(said.contains("somebody changed the branch"), "{said}");
     assert!(!w.gh("opened").exists());
     assert_eq!(w.hub(&["rev-parse", BRANCH]), w.hub(&["rev-parse", "main"]));
+    // That is kept, also for the next editor: what is on it now is not this publish's to remove.
+    let changed = |w: &World| w.publisher.unfinished()[0].changed;
+    assert!(changed(&w) && changed(&w.restarted()));
+    let (said, w) = breaks_off(
+        "removed",
+        unasked,
+        hook(&*format!("git update-ref -d refs/heads/{BRANCH}").leak()),
+    );
+    assert!(said.contains("somebody removed the branch"), "{said}");
+    assert!(!changed(&w) && !w.gh("opened").exists());
 
     // GitHub said no, or its answer was lost or names none: it is not asked again.
     let file = |name: &'static str| move |w: &World| fs::write(w.gh(name), "").unwrap();
@@ -397,6 +407,7 @@ fn whatever_goes_wrong_after_the_push_leaves_the_branch_and_the_note() {
 
     // GitHub refuses the branch.
     let (said, w) = breaks_off("no-branch", unasked, |w| w.hook("pre-receive", "exit 1"));
+    assert!(!changed(&w));
     assert!(said.contains("could not be sent"), "{said}");
     assert_eq!((posts(&w), &*w.branches()), (0, "main"));
 }

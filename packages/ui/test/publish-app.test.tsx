@@ -1545,7 +1545,7 @@ describe("the note of a publish", () => {
     const said = screen.getByTestId("note");
     expect(plain(said)).toContain(STARTED);
     expect(plain(said)).toContain(
-      "If it has no pull request, its branch may still be there, and can be removed on GitHub.",
+      "If it has no pull request, its branch may still be there. Before you remove it on GitHub, look at what is in it and whose it is.",
     );
     // What was chosen, and nothing of what the branch has now.
     expect(within(said).getByText(/^Chosen for it/).textContent).toBe(
@@ -2216,7 +2216,9 @@ describe("what came of the pull request", () => {
     expect(said).toContain("Its branch is on GitHub already, so nothing was sent.");
     // Nobody here knows whose it is.
     expect(said).toContain("or somebody may be publishing it right now");
-    expect(said).toContain("If nobody needs it, it can be removed on GitHub.");
+    expect(said).toContain(
+      "Before you remove it on GitHub, look at what is in it and whose it is.",
+    );
     fireEvent.click(button("See its pull requests on GitHub"));
     expect(host.publisher.calls.at(-1)).toBe(`open branch ${BRANCH}`);
   });
@@ -2296,6 +2298,8 @@ describe("what came of the pull request", () => {
       cleanup();
     }
     const none = "no pull request was opened for it.";
+    const CHANGED =
+      "Somebody changed its branch meanwhile, so it holds something else than what was reviewed. Don't remove it on GitHub before you have looked at what is in it and whose it is.";
     // Of another one that holds the same version, it knows nothing: also when both made the very
     // same commit, and have the same name for their note.
     for (const left of [theirs, own]) {
@@ -2313,6 +2317,7 @@ describe("what came of the pull request", () => {
     for (const [more, says] of [
       [{ pull: 7, contents: "other" }, "See pull request #7"],
       [{ never: "refused" }, "GitHub refused to open its pull request."],
+      [{ never: "unasked", changed: true }, CHANGED],
       [{ busy: "in-use" }, "may still be going on."],
       [{ busy: "unknown", path: "/x" }, "Nobody can say whether another editor window"],
     ] as const) {
@@ -2326,6 +2331,16 @@ describe("what came of the pull request", () => {
       expect(plain(screen.getByTestId("note"))).not.toContain(none);
       cleanup();
     }
+    // That somebody changed the branch is said too when only this window knows it.
+    const known = withDraft();
+    known.publisher.after = [{ ...FAILED, step: "open", ...why, fate: "no-pull", changed: true }];
+    await checked(known);
+    known.publisher.left = [ofIt(known)];
+    click("publish-yes");
+    await until("noted");
+    expect(plain(screen.getByTestId("note"))).toContain(CHANGED);
+    expect(plain(screen.getByTestId("note"))).not.toContain("Before you remove it");
+    cleanup();
     // Also when no note can be shown.
     await ends({ ...FAILED, step: "open", ...why, fate: "no-pull" });
     expect(screen.getByTestId("unnoted").textContent).toContain("The disk is full.");
@@ -2423,7 +2438,7 @@ describe("what came of the pull request", () => {
     const files = ["local/sample.one/1.0.1.json"];
     shown = await lost(host, [noteOf({ branch: BRANCH, commit, files })], "noted");
     expect(plain(shown)).toBe(
-      `Publish Find the sample repositories 1.0.1It is not known whether its pull request was opened. ${LOST}This editor doesn't know how this publish ended. Look on GitHub whether its pull request was opened. If it has no pull request, its branch may still be there, and can be removed on GitHub. See its pull requests on GitHubChosen for it: local/sample.one@1.0.1. Reviewed commit ${commit}.This version is not published from here again before its note is forgotten.Forgetting it removes only the note on this computer. GitHub is not changed.Forget this noteClose`,
+      `Publish Find the sample repositories 1.0.1It is not known whether its pull request was opened. ${LOST}This editor doesn't know how this publish ended. Look on GitHub whether its pull request was opened. If it has no pull request, its branch may still be there. Before you remove it on GitHub, look at what is in it and whose it is. See its pull requests on GitHubChosen for it: local/sample.one@1.0.1. Reviewed commit ${commit}.This version is not published from here again before its note is forgotten.Forgetting it removes only the note on this computer. GitHub is not changed.Forget this noteClose`,
     );
     expect(shown.textContent).toContain("Open the pull request: that publish is over");
   });

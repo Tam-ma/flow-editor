@@ -178,6 +178,8 @@ export interface PublishFailure {
   log: string[];
   /** Why the note on this computer does not say that no pull request was opened. */
   unnoted?: Unnoted | null;
+  /** Somebody changed the branch after it was sent. */
+  changed?: boolean;
 }
 
 /** What a pull request was opened with, next to what was reviewed; or nobody knows. */
@@ -226,6 +228,8 @@ export interface PublishNote {
   contents: PullContents | null;
   /** GitHub did not name the account that was said yes to: it named another one, or none. */
   stranger: boolean;
+  /** Somebody changed its branch after it was sent: that holds something else now. */
+  changed?: boolean;
   /**
    * With "no-note", what has its name, or is where their folder belongs, can never be read as one:
    * it is only to be set aside.

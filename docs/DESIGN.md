@@ -832,7 +832,10 @@ has now, with two things to do:
 
 - **A link** to all pull requests, open and ended, that a branch of this name has had in the flows
   repository, or to the pull request when its number is known. Without a pull request the branch may
-  still be there, and can be removed on GitHub.
+  still be there. The window doesn't say that it can go: git may not have said whether the app made
+  it, and anybody who may push can change it. It asks to look first at what is in it and whose it is.
+  When the app itself saw, right before it asked for the pull request, that the branch had another
+  commit, the note keeps that somebody changed it, and warns not to remove it without that look.
 - **"Forget this note"** removes the note on this computer. It needs no sign-in, and GitHub is
   neither asked nor told: the window ends on "The note is gone. Forgetting it did not change
   GitHub.", and goes back to the draft, which asks GitHub, only when the person goes on. The note is

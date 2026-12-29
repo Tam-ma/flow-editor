@@ -156,6 +156,7 @@ impl Job {
                 report: f.report,
                 log: f.log,
                 unnoted: f.unnoted,
+                changed: f.changed,
             },
         };
         now.over = true;
@@ -481,6 +482,7 @@ impl Send<'_> {
             commit: commit.clone(),
             never: None,
             opened: None,
+            changed: false,
         };
         if let Err(e) = self.notes.keep(&note, None) {
             let Unnoted { why, unsure } = e.into();
@@ -512,6 +514,7 @@ impl Send<'_> {
                 f.fate = Fate::NoPull;
                 let said = Note {
                     never,
+                    changed: f.changed,
                     ..note.clone()
                 };
                 let noted = self.notes.keep(&said, Some(&note));
@@ -543,11 +546,18 @@ impl Send<'_> {
         }
         self.job.step(Step::Open);
         self.same_account()?;
-        if self.copy.branch(branch)?.as_ref() != Some(commit) {
-            return Err(format!(
-                "somebody changed the branch {branch} in {FLOWS} meanwhile. No pull request was \
-                 asked for"
-            )
+        let now = self.copy.branch(branch)?;
+        if now.as_ref() != Some(commit) {
+            let changed = now.is_some();
+            let did = if changed { "changed" } else { "removed" };
+            return Err(Failure {
+                message: format!(
+                    "somebody {did} the branch {branch} in {FLOWS} meanwhile. No pull request was \
+                     asked for"
+                ),
+                changed,
+                ..Failure::default()
+            }
             .into());
         }
         let ready = hub::ready(self.copy.shell, self.account, title, body, branch)?;

@@ -17,7 +17,16 @@ import type {
   Unnoted,
 } from "./host.ts";
 import type { WithCallers } from "./LeftBehind.tsx";
-import { Earlier, Forgotten, Gone, Note, openedAs, SeeBranch, SeePull } from "./Notes.tsx";
+import {
+  Earlier,
+  Forgotten,
+  Gone,
+  LOOK_FIRST,
+  Note,
+  openedAs,
+  SeeBranch,
+  SeePull,
+} from "./Notes.tsx";
 import { Published } from "./Published.tsx";
 import { Details, OpenPoints, Stages, sentence, stageOf, useBrowser } from "./parts.tsx";
 import type { PublishedVersion } from "./progress.ts";
@@ -228,6 +237,7 @@ export function PublishDialog(props: Props) {
           {...notes}
           note={own}
           none={own === mine && !!failed && ["no-pull", "not-opened"].includes(fateOf(failed))}
+          changed={failed?.changed}
         >
           {holds && !own.busy && !own.broken ? (
             <p>This version is not published from here again before its note is forgotten.</p>
@@ -486,8 +496,8 @@ function Part(
             ) : (
               <>
                 <strong>Its branch is on GitHub already,</strong> so nothing was sent. It may be
-                left from before, or somebody may be publishing it right now. If nobody needs it, it
-                can be removed on GitHub. <SeeBranch branch={state.branch} open={open} />
+                left from before, or somebody may be publishing it right now. {LOOK_FIRST}{" "}
+                <SeeBranch branch={state.branch} open={open} />
               </>
             )}
           </div>

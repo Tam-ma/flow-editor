@@ -327,6 +327,8 @@ pub struct Failure {
     pub log: Vec<String>,
     /// Why the note on this computer does not say that no pull request was opened.
     pub unnoted: Option<Unnoted>,
+    /// Somebody changed the branch after it was sent.
+    pub changed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -364,6 +366,8 @@ pub enum State {
         log: Vec<String>,
         /// Why the note on this computer does not say that no pull request was opened.
         unnoted: Option<Unnoted>,
+        /// Somebody changed the branch after it was sent.
+        changed: bool,
     },
     Cancelled,
 }
