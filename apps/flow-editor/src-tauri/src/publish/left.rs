@@ -411,19 +411,33 @@ const NOBODY_KNOWS: &str = "an account whose name can't be read on this computer
 const NO_FOLDER: &str = "the app's folder on this computer can't be found or made, and nothing is \
                          published without it";
 
-/// A note as it is, letter by letter; none when there is none. What is no file, or too large for a
-/// note, cannot be read.
-pub fn text(file: &Path) -> io::Result<Option<Vec<u8>>> {
-    found(file, flows::read_bytes(file, file, LIMIT))
+/// Whether an ordinary file is there. A link is none, wherever it leads, and is not followed.
+fn is_ordinary(file: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(file) {
+        Ok(about) if about.is_file() => Ok(true),
+        Ok(_) => Err(io::Error::other("it is no ordinary file")),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// A note as it is, letter by letter; none when there is none. What is no ordinary file, or too
+/// large for a note, cannot be read.
+fn text(file: &Path) -> io::Result<Option<Vec<u8>>> {
+    if !is_ordinary(file)? {
+        return Ok(None);
+    }
+    match flows::read_bytes(file, file, LIMIT) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind == ErrorKind::Missing => Ok(None),
+        Err(e) => Err(io::Error::other(e.message)),
+    }
 }
 
 /// The hash of an ordinary file of any size; none when there is none.
 fn mark(file: &Path) -> io::Result<Option<String>> {
-    if !is_there(file)? {
+    if !is_ordinary(file)? {
         return Ok(None);
-    }
-    if !fs::metadata(file)?.is_file() {
-        return Err(io::Error::other("it is no ordinary file"));
     }
     let mut from = fs::File::open(file)?;
     let (mut hash, mut part) = (Sha256::new(), vec![0; 64 * 1024]);
@@ -437,19 +451,6 @@ fn mark(file: &Path) -> io::Result<Option<String>> {
     Ok(Some(hash.iter().map(|b| format!("{b:02x}")).collect()))
 }
 
-fn found(file: &Path, text: Result<Vec<u8>, HostError>) -> io::Result<Option<Vec<u8>>> {
-    match text {
-        Ok(text) => Ok(Some(text)),
-        Err(e) if e.kind == ErrorKind::Missing => {
-            if file.is_symlink() {
-                return Err(io::Error::other("it is a link that leads nowhere"));
-            }
-            Ok(None)
-        }
-        Err(e) => Err(io::Error::other(e.message)),
-    }
-}
-
 /// The branch in a note of an earlier version, which has a form of its own.
 fn old_branch(text: &[u8]) -> Option<String> {
     let all = strict::json(std::str::from_utf8(text).ok()?)?;
@@ -457,10 +458,14 @@ fn old_branch(text: &[u8]) -> Option<String> {
     is_branch(branch).then(|| branch.to_owned())
 }
 
-/// Whether what is there can never be read as a note, which a link is not either: the app makes
-/// none. Of what cannot be looked at now, nobody knows.
-pub fn is_no_note(file: &Path) -> bool {
-    fs::symlink_metadata(file).is_ok_and(|m| !m.is_file() || m.len() > LIMIT)
+/// Whether what is there is no file, which a link is not either: the app makes none.
+fn is_no_file(file: &Path) -> bool {
+    fs::symlink_metadata(file).is_ok_and(|m| !m.is_file())
+}
+
+/// Whether what is there can never be read as a note: it is no file, or too large. Of what cannot be looked at now, nobody knows.
+fn is_no_note(file: &Path) -> bool {
+    is_no_file(file) || fs::symlink_metadata(file).is_ok_and(|m| m.len() > LIMIT)
 }
 
 /// Whether something is where a folder belongs that is none, which a link is not either, wherever it
@@ -483,8 +488,12 @@ fn as_spelled(entry: &OsStr) -> String {
     entry.to_string_lossy().to_uppercase().to_lowercase()
 }
 
-/// Removes a file. One that is gone already is as good.
+/// Removes an ordinary file, and nothing else that has its name by now. One that is gone already is
+/// as good.
 fn remove(file: &Path) -> io::Result<()> {
+    if !is_ordinary(file)? {
+        return Ok(());
+    }
     match fs::remove_file(file) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
@@ -594,6 +603,11 @@ impl Notes {
             _ if !fits => {
                 let is = as_spelled(entry);
                 self.file(place, is.strip_suffix(".json")?)?;
+                left.broken = Some(Broken::NoNote);
+                return Some(left);
+            }
+            // It may be of any size, but it is a file. A link is only set aside.
+            _ if is_no_file(&file) => {
                 left.broken = Some(Broken::NoNote);
                 return Some(left);
             }
@@ -817,9 +831,6 @@ impl Notes {
     fn word(&self, name: &str) -> Option<String> {
         self.is_folder(Place::Publishes).ok()?;
         let file = self.dir(Place::Publishes)?.join(name);
-        if is_no_note(&file) {
-            return None;
-        }
         let text = text(&file).ok()??;
         String::from_utf8(text).ok().filter(|t| !t.is_empty())
     }

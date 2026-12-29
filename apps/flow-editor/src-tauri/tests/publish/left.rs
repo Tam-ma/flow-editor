@@ -1149,6 +1149,49 @@ fn whatever_ends_as_a_note_does_and_is_none_holds_every_publish() {
     assert!(matches!(w.confirmed(), State::Opened { .. }));
 }
 
+#[cfg(unix)]
+#[test]
+fn what_took_the_place_of_a_note_is_set_aside_and_not_forgotten() {
+    for (place, dir, name) in [
+        (Place::Unfinished, "unfinished", "d".repeat(40)),
+        (Place::Publishes, "publishes", "d".repeat(40)),
+        (Place::Merges, "merges", "7".into()),
+    ] {
+        for link in [true, false] {
+            let w = World::new(&format!("in-place-{dir}-{link}"));
+            let dir = w.dir.join("data").join(dir);
+            fs::create_dir_all(&dir).unwrap();
+            let file = dir.join(format!("{name}.json"));
+            fs::write(&file, "{ damaged").unwrap();
+            let shown = w.publisher.unfinished().remove(0);
+            assert!(shown.mark.is_some(), "{shown:?}");
+            // Something else has its name now: a link to the same words, or a folder.
+            let theirs = w.dir.join("theirs");
+            fs::rename(&file, &theirs).unwrap();
+            if link {
+                std::os::unix::fs::symlink(&theirs, &file).unwrap();
+            } else {
+                fs::create_dir(&file).unwrap();
+            }
+            let e = forget(&w, &shown).unwrap_err();
+            assert!(e.message.contains("could not be forgotten"), "{e}");
+            assert!(fs::symlink_metadata(&file).is_ok(), "{place:?}");
+            // It never becomes a note, so it can be set aside, and holds every publish until then.
+            let shown = w.publisher.unfinished();
+            assert_eq!(shown.len(), 1, "{shown:?}");
+            assert_eq!(shown[0].broken, Some(Broken::NoNote), "{place:?} {link}");
+            assert_eq!(shown[0].mark, None);
+            let e = starts(&w.publisher, w.setup(), w.request()).unwrap_err();
+            assert_eq!((e.kind, &*e.message), (ErrorKind::Io, NO_NOTE));
+            w.publisher.set_aside(place, &shown[0].id).unwrap();
+            assert!(w.publisher.unfinished().is_empty());
+            let aside = file.with_extension("set-aside-1");
+            assert_eq!(aside.is_symlink(), link);
+            assert_eq!(fs::read(&theirs).unwrap(), b"{ damaged");
+        }
+    }
+}
+
 #[test]
 fn a_note_with_its_name_in_another_spelling_holds_every_publish_and_is_not_written_over() {
     for (i, end) in ["JSON", "Json", "j\u{17f}on"].into_iter().enumerate() {
