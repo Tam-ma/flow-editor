@@ -261,9 +261,14 @@ export function Earlier(props: Props & { notes: readonly PublishNote[] }) {
               Look on GitHub
             </button>{" "}
             <Forget {...rest} note={note} label="Forget" />
-            {note.path === null ? null : (
+            {note.path !== null ? (
               <Details>
                 <code>{note.path}</code>
+              </Details>
+            ) : note.branch ? null : (
+              // Two of them look the same without it.
+              <Details>
+                Its file is <code>{`${note.place}/${note.name}.json`}</code>.
               </Details>
             )}
           </li>

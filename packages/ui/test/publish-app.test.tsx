@@ -2360,6 +2360,29 @@ describe("the note of a publish", () => {
     expect(host.publisher.calls).toContain("forget merges 5 a-made-up-mark");
   });
 
+  it("of an earlier version without a branch is told apart by its file, which Forget removes", async () => {
+    const nameless = { ...own, branch: null, versions: [] };
+    const host = await noted(
+      { ...nameless, place: "publishes", id: "c", name: "c".repeat(40) },
+      { ...nameless, place: "publishes", id: "d", name: "d".repeat(40) },
+      { ...nameless, place: "merges", id: "5", name: "5", pull: 5 },
+      { ...own, place: "publishes", id: "e", name: "e".repeat(40) },
+    );
+    const lines = await screen.findAllByTestId("earlier-note");
+    const files = lines.map((l) => within(l).queryByTestId("publish-details")?.textContent ?? null);
+    expect(files).toEqual([
+      `DetailsIts file is publishes/${"c".repeat(40)}.json.`,
+      `DetailsIts file is publishes/${"d".repeat(40)}.json.`,
+      "DetailsIts file is merges/5.json.",
+      // Its branch says which one it is.
+      null,
+    ]);
+    fireEvent.click(within(lines[1]!).getByRole("button", { name: "Forget" }));
+    await waitFor(() => expect(screen.getAllByTestId("earlier-note")).toHaveLength(3));
+    expect(host.publisher.calls).toContain(`forget publishes ${"d".repeat(40)} a-made-up-mark`);
+    expect(screen.getByTestId("earlier").textContent).not.toContain("d".repeat(40));
+  });
+
   it("is looked for again when the person comes back, and when the dialog opens", async () => {
     const host = await noted(own);
     await until("noted");

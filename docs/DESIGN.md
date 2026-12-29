@@ -962,7 +962,8 @@ note, if there is one.
 
 **Earlier versions of the app** kept their notes in `publishes` and `merges`. They are read where
 they are, only for a line each: "Started with an earlier version" when it names a branch, else "Note
-of an earlier version", with a link to GitHub, and "Forget". That is done only while this editor
+of an earlier version", with a link to GitHub, and "Forget". One without a branch has the name of its
+file under Details, for two of them look the same. That is done only while this editor
 holds the locks of such a version (`merges/merges.lock` and `merges/notes.lock`), and not the one
 above; when they are held, the window says to close such a version. The size of such a note does not
 matter: only its hash is compared. The lock above shows whether an editor that knows it is
