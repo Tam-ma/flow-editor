@@ -242,7 +242,7 @@ export function PublishDialog(props: Props) {
     onForgotten: (note: PublishNote) => {
       setForgotten(note);
       // Only where the person has to go on next: a draft that comes back asks GitHub.
-      if (note === own && holds) session.clear();
+      if (job && note === own && holds) session.clear(job.id);
     },
   };
   // How a pull request was opened is said by the publish itself.

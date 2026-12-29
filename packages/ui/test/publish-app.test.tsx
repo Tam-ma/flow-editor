@@ -2208,6 +2208,38 @@ describe("the note of a publish", () => {
     }
   });
 
+  it("that is forgotten late takes nothing of a later publish away", async () => {
+    const host = withDraft();
+    host.publisher.leaves = true;
+    await checked(host);
+    click("publish-yes");
+    await until("noted");
+    const forget = host.publisher.forget.bind(host.publisher);
+    let answer = () => {};
+    host.publisher.forget = async (...which) => {
+      await forget(...which);
+      await new Promise<void>((f) => {
+        answer = f;
+      });
+    };
+    fireEvent.click(button("Forget this note"));
+    fireEvent.click(button("Close"));
+    // The list has it no more, and the same draft is published again meanwhile.
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await waitFor(() => expect(label()).toBe("Publish…"));
+    host.publisher.leaves = false;
+    click("publish-open");
+    await write();
+    await waitFor(() => expect(button("Check and review it").disabled).toBe(false));
+    click("publish-check");
+    await until("confirm");
+    click("publish-yes");
+    await until("opened");
+    await act(async () => answer());
+    expect(state()).toBe("opened");
+    expect(button("See pull request #7")).toBeTruthy();
+  });
+
   it("says at once why it was not forgotten", async () => {
     const host = await noted(own);
     host.publisher.keeps = "this has changed since it was shown: look again";

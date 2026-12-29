@@ -621,9 +621,9 @@ export class PublishSession {
     return true;
   }
 
-  /** Forgets one that is over. */
-  clear() {
-    if (!this.job || !isOver(this.job.state)) return;
+  /** Forgets one that is over: the one that is meant, when another one may have come since. */
+  clear(id = this.job?.id) {
+    if (!this.job || this.job.id !== id || !isOver(this.job.state)) return;
     this.job = null;
     this.tellAll();
   }
