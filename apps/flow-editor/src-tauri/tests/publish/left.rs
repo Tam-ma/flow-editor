@@ -1861,7 +1861,7 @@ fn a_page_that_is_loaded_again_is_told_of_a_publish_that_goes_on() {
     let (w, plan, state) = unanswered("loaded-again", |w, _, plan| {
         w.publisher.abandon();
         // It is on its way to GitHub, so it goes on without a page.
-        let shown = w.publisher.listed();
+        let shown = w.publisher.listed().unwrap();
         assert!(shown.busy);
         assert_eq!(shown.notes.len(), 1, "{shown:?}");
         assert_eq!(shown.notes[0].name, plan.commit);
@@ -1873,7 +1873,7 @@ fn a_page_that_is_loaded_again_is_told_of_a_publish_that_goes_on() {
     while w.publisher.is_busy() {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
-    let left = w.publisher.listed();
+    let left = w.publisher.listed().unwrap();
     assert!(!left.busy);
     assert_eq!((left.notes.len(), &left.notes[0].name), (1, &plan.commit));
     assert!(starts(&w.publisher, w.setup(), w.request()).is_err());
@@ -1905,6 +1905,30 @@ fn a_large_note_of_an_earlier_version_holds_up_no_publish() {
         drop(done);
         assert!(matches!(state, State::Opened { .. }), "{state:?}");
         assert_eq!(list.join().unwrap().len(), 1);
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn the_notes_are_read_for_one_page_at_a_time_and_then_for_the_last_that_asked() {
+    use std::time::Duration;
+    let w = World::new("one-list");
+    let dir = w.dir.join("data").join("publishes");
+    fs::create_dir_all(&dir).unwrap();
+    let large = fs::File::create(dir.join(format!("{}.json", "d".repeat(40)))).unwrap();
+    large.set_len(1 << 40).unwrap();
+    std::thread::scope(|all| {
+        // The first takes long, and the others come while it does.
+        let lists = [(); 3].map(|()| {
+            let list = all.spawn(|| w.publisher.listed().map(|l| l.notes.len()));
+            std::thread::sleep(Duration::from_millis(500));
+            list
+        });
+        assert!(lists.iter().all(|l| !l.is_finished()));
+        large.set_len(0).unwrap();
+        let [first, second, third] = lists.map(|l| l.join().unwrap());
+        assert_eq!((first.unwrap(), third.unwrap()), (1, 1));
+        assert_eq!(second.unwrap_err().kind, ErrorKind::Busy);
     });
 }
 

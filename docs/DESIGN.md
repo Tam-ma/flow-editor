@@ -917,11 +917,13 @@ window says that the file can't be used, which is something else than notes that
 note says "Nobody can say whether another editor window is publishing this right now.", with the
 path under Details. Nothing is decided by a time: how long a note is there says nothing. The window
 reads the notes again when the person comes back to it, when the dialog opens, and after something
-was refused, since another editor may have changed them. One reading goes at a time, however long it
-takes, and its answer counts; when they were to be read again meanwhile, that is done after it. A
-note that was just forgotten or set aside leaves the list at that moment, by its name and its
-contents, whether the list can be read again or not, and an answer to a reading that began before
-does not bring it back.
+was refused, since another editor may have changed them. When they were to be read again while that
+is done, it is done once more after it. A reading that is not answered in ten seconds may be lost,
+so the window asks again; an answer that comes later still counts, unless a later question was
+answered before it. The host reads them once at a time, and then only for the last who asked. A note
+that was just forgotten or set aside leaves the list at that moment, by its name and its contents,
+whether the list can be read again or not, and an answer to a reading that began before does not
+bring it back.
 
 A page that is loaded again while its publish is on the way to GitHub knows nothing of it, and the
 publish goes on. So the host gives the notes together with whether a publish of this editor goes on,

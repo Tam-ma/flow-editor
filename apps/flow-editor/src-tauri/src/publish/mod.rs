@@ -419,6 +419,9 @@ pub struct Publisher {
     turn: AtomicU64,
     marks: Mutex<Option<PathBuf>>,
     notes: Mutex<Notes>,
+    /// Held while the notes are read for the page, and how many times it asked for them.
+    listing: Mutex<()>,
+    lists: AtomicU64,
     past: Arc<Mutex<Past>>,
     /// The editor is about to restart into a new version: nothing is published. Read and
     /// written with `job` held, so a publish starts before the hold, and is seen by it, or is
@@ -592,11 +595,18 @@ impl Publisher {
     }
 
     /// The same for the page, which may know nothing of a publish that goes on: it was loaded again.
-    /// That is looked at first: when none does, the notes are read after its end.
-    pub fn listed(&self) -> Listed {
+    /// That is looked at first: when none does, the notes are read after its end. They can take long
+    /// to read, so that is done once at a time, and not for one who has asked again since.
+    pub fn listed(&self) -> Result<Listed, HostError> {
+        let my = self.lists.fetch_add(1, Ordering::SeqCst) + 1;
+        let _one = self.listing.lock().unwrap_or_else(|e| e.into_inner());
+        if my != self.lists.load(Ordering::SeqCst) {
+            let why = "the notes were asked for again since";
+            return Err(HostError::new(ErrorKind::Busy, why));
+        }
         let busy = self.is_busy();
         let notes = self.unfinished();
-        Listed { busy, notes }
+        Ok(Listed { busy, notes })
     }
 
     fn places(&self) -> (Option<PathBuf>, Notes) {

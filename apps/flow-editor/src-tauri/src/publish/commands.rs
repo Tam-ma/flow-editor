@@ -104,7 +104,7 @@ pub fn publish_open_points(publisher: tauri::State<Publisher>) -> Vec<Open> {
 /// The notes of publishes, and whether one goes on.
 #[tauri::command]
 pub async fn publish_unfinished<R: Runtime>(app: AppHandle<R>) -> Result<Listed, HostError> {
-    blocking(move || Ok(app.state::<Publisher>().listed())).await
+    blocking(move || app.state::<Publisher>().listed()).await
 }
 
 /// Forgets a note, on this computer only. Nothing in it can ask GitHub anything.

@@ -148,9 +148,12 @@ export class PublishSession {
   private busy: boolean | null = null;
   /** How many were forgotten: a reading that began before may still have one of them. */
   private gone = 0;
-  /** The reading of them under way, one at a time, and whether it was asked for since that began. */
+  /** The reading of them under way, and whether it was asked for since that began. */
   private reading: Promise<void> | null = null;
   private again = false;
+  /** How many times the host was asked for them, and the last time that its answer was taken. */
+  private looks = 0;
+  private taken = 0;
   private next: ReturnType<typeof setTimeout> | undefined;
   /** What must still be fixed, whatever it was published with; null when that can't be read. */
   private points: OpenPoint[] | null = [];
@@ -213,7 +216,7 @@ export class PublishSession {
   /**
    * Reads the notes again: another editor may have changed them. While the host is at a publish that
    * this window does not follow, or nobody knows whether it is, they are read until it is over.
-   * A slow reading goes on and counts; only whoever waits for it does not wait for good.
+   * Whoever waits for them does not wait for good.
    */
   async refresh() {
     clearTimeout(this.next);
@@ -228,20 +231,24 @@ export class PublishSession {
   private async readLeft() {
     while (this.again) {
       this.again = false;
-      const { gone } = this;
-      try {
-        const { busy, notes } = await this.host.unfinished();
-        if (gone !== this.gone) continue;
-        this.left = notes;
-        // What went on when it began may be over when something was told since.
-        this.busy = this.again || this.isUnderWay() ? null : busy;
-        this.tellAll();
-      } catch {
-        // The next look may tell.
-      }
+      // One that is not answered in time may be lost. It still counts when it comes before the next.
+      await inTime(this.look()).catch(() => {});
     }
     if (this.busy === false || this.isUnderWay()) return;
     this.next = setTimeout(() => void this.refresh(), this.host.pauseMs ?? PAUSE_MS);
+  }
+
+  /** One look at the notes. Its answer goes when a later one was there before it. */
+  private async look() {
+    const my = ++this.looks;
+    const { gone } = this;
+    const { busy, notes } = await this.host.unfinished();
+    if (my < this.taken || gone !== this.gone) return;
+    this.taken = my;
+    this.left = notes;
+    // What went on when it began may be over when something was told since.
+    this.busy = this.again || this.isUnderWay() ? null : busy;
+    this.tellAll();
   }
 
   /** Reads again what must still be fixed. */

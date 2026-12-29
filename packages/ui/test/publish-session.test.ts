@@ -969,35 +969,46 @@ describe("a publish", () => {
     await until("confirm");
   });
 
-  it("reads the notes once at a time, and a slow answer counts", async () => {
+  it("asks for the notes again when that is never answered, and an overtaken answer goes", async () => {
     const { host, s } = session();
-    let answer = () => {};
-    let open = 0;
-    let most = 0;
-    host.left = [NOTE];
-    const list = host.unfinished.bind(host);
-    host.unfinished = async () => {
-      most = Math.max(most, ++open);
-      await new Promise<void>((f) => (answer = f));
-      open--;
-      return list();
-    };
+    const answers: ((all: PublishNotes) => void)[] = [];
+    host.unfinished = () => new Promise((f) => answers.push(f));
     vi.useFakeTimers();
-    // Whoever waits for the list goes on after a while, and nothing more is asked meanwhile.
+    // A publish goes on that this window does not know.
+    void s.refresh();
+    answers[0]?.({ busy: true, notes: [] });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(s.goesOn()).toBe(true);
+    expect(answers).toHaveLength(2);
+    // The next answer is lost. Nothing more is asked while it may still come.
+    await vi.advanceTimersByTimeAsync(LOOK_MS - 10);
+    expect(answers).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(20);
+    expect(answers).toHaveLength(3);
+    answers[2]?.({ busy: false, notes: [NOTE] });
+    await vi.advanceTimersByTimeAsync(0);
+    expect([s.goesOn(), s.getLeft()]).toEqual([false, [NOTE]]);
+    // It comes after all, and says how it was before.
+    answers[1]?.({ busy: true, notes: [] });
+    await vi.advanceTimersByTimeAsync(LOOK_MS);
+    expect([s.goesOn(), s.getLeft()]).toEqual([false, [NOTE]]);
+    expect(answers).toHaveLength(3);
+  });
+
+  it("takes an answer that is slow each time", async () => {
+    const { host, s } = session();
+    host.unfinished = () =>
+      new Promise((f) => {
+        setTimeout(() => f({ busy: true, notes: [NOTE] }), 1.5 * LOOK_MS);
+      });
+    vi.useFakeTimers();
+    // Whoever waits for the list goes on after a while.
     const waits = s.refresh();
     await vi.advanceTimersByTimeAsync(LOOK_MS + 1);
     await waits;
-    void s.refresh();
-    await vi.advanceTimersByTimeAsync(5 * LOOK_MS);
     expect(s.getLeft()).toEqual([]);
-    answer();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(s.getLeft()).toEqual([NOTE]);
-    // It was asked for once more after that began.
-    expect(open).toBe(1);
-    answer();
     await vi.advanceTimersByTimeAsync(LOOK_MS);
-    expect([open, most]).toEqual([0, 1]);
+    expect([s.goesOn(), s.getLeft()]).toEqual([true, [NOTE]]);
   });
 
   it("reads the notes again when something changed while they were read", async () => {
