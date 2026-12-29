@@ -536,9 +536,11 @@ export async function publishRelease(
   if (!says(release, body)) throw new Error(`the notes of release ${releaseId} (${tag}) changed`);
   assertDraftAssetsMatch(release, expectedFiles, localFiles, uploadedAssets, digestObserved);
 
-  // 10. Publish by numeric release ID.
+  // 10. Publish by numeric release ID, with the notes of this run: whatever they were changed to
+  // since the last look, these are what goes out.
   await apiJson<GitHubRelease>(client, "PATCH", `/repos/${client.repo}/releases/${releaseId}`, {
     draft: false,
+    body,
     make_latest: makeLatest,
   });
 

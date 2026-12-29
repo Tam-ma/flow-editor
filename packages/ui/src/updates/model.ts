@@ -32,11 +32,13 @@ export interface ReleaseHost {
    */
   download(progress: (percent: number | null) => void): Promise<void>;
   /**
-   * The host holds its work for a restart: refused, as a {@link HostError} of kind `busy`, while
-   * a run or a publish is under way (its message says what); from then on none starts.
-   * Its token is what {@link restart} and {@link unreserve} are asked with.
+   * The host holds its work for a restart, by a token that the page makes up: refused, as a
+   * {@link HostError} of kind `busy`, while a run or a publish is under way (its message says
+   * what); from then on none starts.
+   * With the token {@link restart} and {@link unreserve} are asked, the last also when no answer
+   * came to this.
    */
-  reserve(): Promise<string>;
+  reserve(token: string): Promise<void>;
   /**
    * Installs what was downloaded and starts the new version, with the token of the hold and the
    * page's word, read with the page frozen, that nothing is unsaved. Refused otherwise; when it
@@ -229,6 +231,8 @@ export class Updates {
   private unreleased: string | null = null;
   /** Who waits for the host's answer to that. */
   private readonly releasing = new Set<() => void>();
+  /** Who waits for the host's answer to a new hold: told when the restart is stopped. */
+  private readonly holding = new Set<() => void>();
   /** Unfreezes the page if the model is stopped while frozen. */
   private unfreezePage: (() => void) | null = null;
 
@@ -422,8 +426,34 @@ export class Updates {
   /** Nobody waits for the host's answer any more: the restart was stopped. */
   private stopWaiting() {
     this.restartSeq++;
-    for (const goOn of this.releasing) goOn();
-    this.releasing.clear();
+    for (const waiting of [this.releasing, this.holding]) {
+      for (const goOn of waiting) goOn();
+      waiting.clear();
+    }
+  }
+
+  /**
+   * Asks the host for a hold by the name of `token`. False when no answer comes in time or the
+   * restart is stopped: the host may have it all the same, so whoever asked lets go of it.
+   */
+  private async hold(token: string): Promise<boolean> {
+    let stop = () => {};
+    let goOn = () => {};
+    const none = new Promise<boolean>((done) => {
+      goOn = () => done(false);
+      stop = this.clock.later(RELEASE_MS, goOn);
+    });
+    this.holding.add(goOn);
+    const asked = this.host.reserve(token);
+    try {
+      const held = await Promise.race([asked.then(() => true), none]);
+      // It may come only now, after it was let go of.
+      if (!held) asked.then(() => this.host.unreserve(token)).catch(() => {});
+      return held;
+    } finally {
+      stop();
+      this.holding.delete(goOn);
+    }
   }
 
   /** The host is busy: it says so, and asks again in a while. */
@@ -437,6 +467,8 @@ export class Updates {
   async restart(): Promise<void> {
     if (this.asking) return;
     this.asking = true;
+    // The note is where it can be called off.
+    if (this.snap.hidden) this.set(this.state);
     try {
       await this.restarting();
     } finally {
@@ -490,11 +522,10 @@ export class Updates {
       }
       await this.letGo(seq, release);
       if (seq !== this.restartSeq) return;
-      let token: string;
+      const token = crypto.randomUUID();
+      let held: boolean;
       try {
-        token = await this.host.reserve();
-        // The host has one hold at a time, so the one before is gone.
-        this.unreleased = null;
+        held = await this.hold(token);
       } catch (e) {
         if (seq !== this.restartSeq) return;
         if (e instanceof HostError && e.kind === "busy") return this.busy(release, e);
@@ -504,6 +535,12 @@ export class Updates {
       if (seq !== this.restartSeq) {
         void this.release(token);
         return;
+      }
+      if (!held) {
+        this.wait(release, ["The restart is still being prepared."]);
+        await this.letGo(seq, release, token);
+        if (seq !== this.restartSeq) return;
+        continue;
       }
       // No publish goes on any more, so nothing more is found. What was, up to here, is said first.
       const last = await this.open();
@@ -570,8 +607,15 @@ export class Updates {
     this.set({ kind: "ready", release: this.state.release });
   }
 
-  /** Puts the note away; it comes back when something changes. Looking goes on. */
+  /**
+   * Puts the note away; it comes back when something changes. Looking goes on, but a restart that
+   * was asked for and still waits for the host doesn't.
+   */
   hide(): void {
+    if (this.asking && this.state.kind === "ready") {
+      this.stopWaiting();
+      void this.release();
+    }
     this.snap = { ...this.snap, hidden: true };
     for (const l of this.listeners) l();
   }

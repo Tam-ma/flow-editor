@@ -44,7 +44,6 @@ export class MemoryRelease implements ReleaseHost {
   private found: Release | null = null;
   /** What was downloaded, and stays ready until a newer one is. */
   private downloaded: Release | null = null;
-  private tokens = 0;
 
   constructor(seed: MemoryReleaseSeed = {}) {
     this.own = seed.version ?? "0.1.0";
@@ -95,12 +94,11 @@ export class MemoryRelease implements ReleaseHost {
     this.downloaded = found;
   }
 
-  async reserve() {
+  async reserve(token: string) {
     if (!this.downloaded) throw new HostError("missing", "the update is not downloaded");
     if (this.reserved) throw new HostError("busy", "a restart is under way");
     if (this.busy) throw new HostError("busy", this.busy);
-    this.reserved = `hold-${++this.tokens}`;
-    return this.reserved;
+    this.reserved = token;
   }
 
   async restart(token: string, nothingUnsaved: boolean) {

@@ -208,11 +208,10 @@ describe("looking for a newer version", () => {
     });
     const reserve = host.reserve.bind(host);
     let holds = 0;
-    host.reserve = async () => {
-      const token = await reserve();
+    host.reserve = async (token) => {
+      await reserve(token);
       // The review ended right before the hold.
       if (++holds === 2) open = [...open, point("/steps/1")];
-      return token;
     };
     await updates.restart();
     const [a, b, c] = ["/title", "/steps/0", "/steps/1"];
@@ -257,11 +256,11 @@ describe("looking for a newer version", () => {
     const asked: (string[] | null)[] = [];
     let [n, holds, held] = [0, 0, false];
     const { reserve, unreserve } = host;
-    host.reserve = async () => {
+    host.reserve = async (token) => {
       // Without an end it would go round for good.
       if (++holds > 10) throw new Error("it reserves for ever");
       held = true;
-      return reserve.call(host);
+      return reserve.call(host, token);
     };
     host.unreserve = (token) => {
       held = false;
@@ -354,8 +353,8 @@ describe("restarting into it", () => {
     const { host, updates } = setup({ latest: NEW });
     await updates.check();
     await expect(host.restart("made-up", true)).rejects.toThrow("no restart was asked for");
-    const token = await host.reserve();
-    await expect(host.restart(token, false)).rejects.toMatchObject({ kind: "busy" });
+    await host.reserve("mine");
+    await expect(host.restart("mine", false)).rejects.toMatchObject({ kind: "busy" });
     expect(host.reserved).toBeNull();
     expect(host.restarts).toBe(0);
     await updates.restart();
@@ -453,14 +452,14 @@ describe("restarting into it", () => {
     let reserveCount = 0;
     const origReserve = host.reserve.bind(host);
     const origUnreserve = host.unreserve.bind(host);
-    host.reserve = async () => {
+    host.reserve = async (token) => {
       reserveCount++;
       if (reserveCount === 1) {
         await new Promise<void>((r) => {
           releaseReserve = r;
         });
       }
-      return origReserve();
+      return origReserve(token);
     };
     host.unreserve = async (token: string) => {
       await new Promise<void>((r) => {
@@ -494,14 +493,14 @@ describe("restarting into it", () => {
     let reserveCount = 0;
     const origReserve = host.reserve.bind(host);
     const origUnreserve = host.unreserve.bind(host);
-    host.reserve = async () => {
+    host.reserve = async (token) => {
       reserveCount++;
       if (reserveCount === 1) {
         await new Promise<void>((r) => {
           releaseReserve = r;
         });
       }
-      return origReserve();
+      return origReserve(token);
     };
     host.unreserve = async (token: string) => {
       await new Promise<void>((r) => {
@@ -687,7 +686,7 @@ describe("restarting into it", () => {
     );
     const restarting = updates.restart();
     await settle();
-    expect([host.reserved, state().kind]).toEqual(["hold-1", "ready"]);
+    expect([host.reserved === null, state().kind]).toEqual([false, "ready"]);
     updates.setWork({ unsaved: [], running: null, publishing: true });
     await restarting;
     expect([asked, host.restarts]).toEqual([2, 1]);
@@ -773,6 +772,93 @@ describe("restarting into it", () => {
     updates.setWork({ unsaved: [], running: null });
     await settle();
     expect([state().kind, host.restarts, host.reserved]).toEqual(["ready", 0, null]);
+  });
+
+  it("called off with Later before the note says that it waits, it stays off", async () => {
+    // Letting go of the last hold, and asking for a new one, each without an answer.
+    for (const lost of ["unreserve", "reserve"] as const) {
+      const { host, clock, updates, page, state } = setup({ latest: NEW });
+      await updates.check();
+      const { reserve, unreserve } = host;
+      if (lost === "unreserve") {
+        page.onFreeze = () => {
+          page.work = { unsaved: ["sample.review 1.2.0"], running: null };
+        };
+        host.unreserve = () => new Promise(() => {});
+        void updates.restart();
+        await settle();
+        await clock.pass(RELEASE_MS);
+        updates.cancelRestart();
+        await settle();
+        page.onFreeze = undefined;
+        page.work = { unsaved: [], running: null };
+      } else host.reserve = () => new Promise(() => {});
+      const restarting = updates.restart();
+      await settle();
+      expect(state().kind).toBe("ready");
+      updates.hide();
+      await restarting;
+      Object.assign(host, { reserve, unreserve });
+      updates.setWork({ unsaved: ["sample.review 1.2.0"], running: null });
+      updates.setWork({ unsaved: [], running: null });
+      await clock.pass(3 * RELEASE_MS);
+      expect([lost, state(), host.restarts, host.reserved]).toEqual([
+        lost,
+        { kind: "ready", release: NEW },
+        0,
+        null,
+      ]);
+    }
+  });
+
+  it("never told of its hold, it says so, lets go of it by its name, and restarts", async () => {
+    const { host, clock, updates, state } = setup({ latest: NEW });
+    await updates.check();
+    const reserve = host.reserve.bind(host);
+    let asked = 0;
+    host.reserve = async (token) => {
+      await reserve(token);
+      // The host holds, and nobody hears of it.
+      if (!asked++) await new Promise(() => {});
+    };
+    const said: string[] = [];
+    updates.subscribe(() => {
+      const s = state();
+      if (s.kind === "waiting") said.push(...s.why);
+    });
+    void updates.restart();
+    await settle();
+    expect(host.reserved).not.toBe(null);
+    await clock.pass(RELEASE_MS);
+    expect(said).toEqual(["The restart is still being prepared."]);
+    expect([asked, host.restarts]).toEqual([2, 1]);
+  });
+
+  it("told of its hold only after it was called off, it lets go of it", async () => {
+    const { host, updates, state } = setup({ latest: NEW });
+    await updates.check();
+    const reserve = host.reserve.bind(host);
+    let answer = () => {};
+    host.reserve = async (token) => {
+      await new Promise<void>((done) => (answer = done));
+      await reserve(token);
+    };
+    const restarting = updates.restart();
+    await settle();
+    updates.hide();
+    await restarting;
+    answer();
+    await settle();
+    expect([state().kind, host.reserved, host.restarts]).toEqual(["ready", null, 0]);
+  });
+
+  it("asked for from the settings, its note is there to call it off", async () => {
+    const { host, updates } = setup({ latest: NEW });
+    await updates.check();
+    updates.hide();
+    host.reserve = () => new Promise(() => {});
+    void updates.restart();
+    expect(noted(updates.get())).toBe(true);
   });
 
   it("lost before the restart goes on, it is asked for before the next hold, and it restarts", async () => {

@@ -237,6 +237,9 @@ export class PublishSession {
    * again. Null when that is not known.
    */
   private busy: boolean | null = null;
+  /** The host said that it is at one, and it isn't known to be over; how many are over. */
+  private wasBusy = false;
+  private ended = 0;
   private readonly currentReading: Reading<PublishNotes>;
   /** On its own, since it can take long. */
   private readonly earlierReading: Reading<PublishNote[]>;
@@ -264,6 +267,11 @@ export class PublishSession {
         this.current = [...notes.filter((n) => !stay.has(at(n))), ...kept];
         // What went on when it began may be over when something was told since.
         this.busy = again || this.isUnderWay() ? null : busy;
+        this.wasBusy ||= busy;
+        if (this.wasBusy && this.busy === false) {
+          this.wasBusy = false;
+          this.ended++;
+        }
         this.list();
       },
       (known) => {
@@ -321,6 +329,8 @@ export class PublishSession {
   readonly getLeft = (): PublishNote[] => this.left;
   /** Whether a publish goes on in the host that this window does not know. */
   readonly goesOn = (): boolean => this.busy === true && this.job === null;
+  /** How many publishes that this window does not follow are over. */
+  readonly getEnded = (): number => this.ended;
 
   readonly getPoints = (): Points => this.points;
 
@@ -652,19 +662,19 @@ export function useLeft(session: PublishSession): PublishNote[] {
 
 /**
  * What must still be fixed, read again whenever a publish gets on or is over, also one that this
- * window doesn't know, or the person comes back.
+ * window does not follow, or the person comes back.
  */
 export function useOpenPoints(session: PublishSession): Points {
   const now = usePublishJob(session)?.state;
   const ask = now?.state === "confirm" ? now.plan.ask : 0;
-  const goesOn = useGoesOn(session);
+  const ended = useSyncExternalStore(session.subscribe, session.getEnded, session.getEnded);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a review or its end may change them
   useEffect(() => {
     const look = () => void session.readPoints();
     look();
     window.addEventListener("focus", look);
     return () => window.removeEventListener("focus", look);
-  }, [session, now?.state, ask, goesOn]);
+  }, [session, now?.state, ask, ended]);
   return useSyncExternalStore(session.subscribe, session.getPoints, session.getPoints);
 }
 

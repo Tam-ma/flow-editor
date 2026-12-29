@@ -404,7 +404,11 @@ describe("publishRelease", () => {
     expect(state.releases[0]?.target_commitish).toBe(SHA);
     expect(state.releases[0]?.assets.map((a) => a.name).sort()).toEqual([...RELEASE_FILES].sort());
     const patch = state.log.find((e) => e.method === "PATCH");
-    expect(patch?.body).toEqual({ draft: false, make_latest: "true" });
+    expect(patch?.body).toEqual({
+      draft: false,
+      make_latest: "true",
+      body: state.releases[0]?.body,
+    });
   });
 
   it("resumes an owned workflow draft, clears stale assets by ID, and marks Latest false when a newer release exists", async () => {
@@ -439,7 +443,7 @@ describe("publishRelease", () => {
     const patches = state.log.filter((e) => e.method === "PATCH");
     expect(patches.map((e) => e.body)).toEqual([
       { body: notes },
-      { draft: false, make_latest: "false" },
+      { draft: false, body: notes, make_latest: "false" },
     ]);
     const first = (method: string) => state.log.findIndex((e) => e.method === method);
     expect(first("PATCH")).toBeLessThan(first("POST"));
@@ -465,6 +469,21 @@ describe("publishRelease", () => {
     const run = { client, tag: "v0.2.0", expectedSha: SHA, assetsDir, notesFile };
     await expect(publishRelease({ ...run, pubkey: KEY.pub })).rejects.toThrow(/notes .* changed/);
     expect(state.releases[0]?.draft).toBe(true);
+  });
+
+  it("publishes its own notes, also when they change after the last look", async () => {
+    const { assetsDir, notesFile } = makeReleaseDir("v0.2.0");
+    const { client, state } = makeMockGitHub({
+      onRequest(method, _url, st) {
+        if (method === "PATCH") st.releases[0]!.body = "Something else.";
+      },
+    });
+    const run = { client, tag: "v0.2.0", expectedSha: SHA, assetsDir, notesFile };
+    await publishRelease({ ...run, pubkey: KEY.pub });
+    expect(state.releases[0]).toMatchObject({
+      draft: false,
+      body: `Release v0.2.0 notes.\n\n${WORKFLOW_DRAFT_MARKER}`,
+    });
   });
 
   it("takes a file of notes with other line ends", async () => {
@@ -903,7 +922,14 @@ describe.skipIf(process.platform === "win32")(
     });
 
     it("are not made from a file that says nothing", () => {
-      expect(() => make(" \n\n")).toThrow();
+      let ended: { status?: number; stdout?: Buffer } = {};
+      try {
+        make(" \n\n");
+      } catch (e) {
+        ended = e as typeof ended;
+      }
+      expect(ended.status).toBe(1);
+      expect(String(ended.stdout)).toContain("v0.2.0.md says nothing");
     });
 
     it("are made up in a dry run, whatever the file says", () => {

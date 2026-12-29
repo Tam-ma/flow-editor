@@ -2035,15 +2035,12 @@ exit 3"#,
         fn len(&self) -> usize {
             self.0.len()
         }
-        fn left(&self) -> usize {
-            self.list().len()
-        }
         /// Those that are still there.
         fn list(&self) -> Vec<String> {
             let all = all_processes();
             let left = all.iter().filter(|p| self.0.contains(&key(p)));
             left.map(|p| {
-                let runs = scripts(p["CommandLine"].as_str().unwrap_or_default());
+                let runs = script(p["CommandLine"].as_str().unwrap_or_default());
                 let (id, of, name) = (&p["ProcessId"], &p["ParentProcessId"], &p["Name"]);
                 format!("{id} of {of}: {name} {runs}")
             })
@@ -2062,9 +2059,6 @@ exit 3"#,
         fn len(&self) -> usize {
             self.1
         }
-        fn left(&self) -> usize {
-            processes(&self.0)
-        }
         /// Those that are still there.
         fn list(&self) -> Vec<String> {
             let out = std::process::Command::new("ps")
@@ -2075,30 +2069,35 @@ exit 3"#,
             let left = text.lines().filter(|l| l.contains(&self.0));
             left.map(|l| {
                 let start: Vec<_> = l.split_whitespace().take(3).collect();
-                format!("{}: {}", start.join(" "), scripts(l))
+                format!("{}: {}", start.join(" "), script(l))
             })
             .collect()
         }
     }
 
-    /// The names of the scripts in a command line, which tell one Node from another. Nothing else of
-    /// it is printed: there may be a secret in it, or in the environment behind it.
+    /// The name of the script that a command line runs, which tells one Node from another: the
+    /// first word that ends like one and is no value of an option. Nothing else of it is printed:
+    /// there may be a secret in it, or in the environment behind it.
     #[cfg(any(target_os = "macos", windows))]
-    fn scripts(line: &str) -> String {
-        let names = line
-            .split_whitespace()
-            .take_while(|w| !w.contains('='))
-            .map(|w| w.trim_matches('"').rsplit(['/', '\\']).next().unwrap_or(w))
-            .filter(|n| [".js", ".mjs", ".cjs"].iter().any(|e| n.ends_with(e)));
-        names.collect::<Vec<_>>().join(" ")
+    fn script(line: &str) -> &str {
+        let words = line.split_whitespace().map(|w| w.trim_matches('"'));
+        let mut words = words.take_while(|w| !w.contains('='));
+        let mut before = "";
+        words
+            .find(|w| {
+                let is_value = std::mem::replace(&mut before, w).starts_with('-');
+                !is_value && [".js", ".mjs", ".cjs"].iter().any(|e| w.ends_with(e))
+            })
+            .map_or("", |w| w.rsplit(['/', '\\']).next().unwrap_or(w))
     }
 
     #[cfg(any(target_os = "macos", windows))]
     #[test]
-    fn only_the_names_of_scripts_are_told() {
-        let line = "7 1 S /a/node --key abc /b/gateway.mjs \"C:\\d\\main.js\" K=/x/s.js /y/t.js";
-        assert_eq!(scripts(line), "gateway.mjs main.js");
-        assert_eq!(scripts("7 1 S node"), "");
+    fn only_the_name_of_the_script_is_told() {
+        let line = "7 1 S /a/node --key k.js /b/gateway.mjs /c/other.js K=/x/s.js";
+        assert_eq!(script(line), "gateway.mjs");
+        assert_eq!(script("node.exe \"C:\\d\\main.js\" --key k.js"), "main.js");
+        assert_eq!(script("7 1 S node --key k.js K=/x/s.js"), "");
     }
 
     /// The folders of this process's runs that are still there, a little after their end: a
@@ -2391,7 +2390,8 @@ exit 3"#,
         let there = seen.len();
         let began = Instant::now();
         runner.stop_run(run).unwrap();
-        let left = seen.left();
+        let still = seen.list();
+        let left = still.len();
         eprintln!(
             "stopped at a pause: {there} processes, then {left}, in {:.1} s",
             began.elapsed().as_secs_f32()
@@ -2399,7 +2399,7 @@ exit 3"#,
         if left > 0 {
             // It fails below. Once it did so on a build computer, and nothing said which process
             // it was, and whether it was only on its way out.
-            eprintln!("still there: {:#?}", seen.list());
+            eprintln!("still there: {still:#?}");
             std::thread::sleep(Duration::from_secs(5));
             eprintln!("and 5 s later: {:#?}", seen.list());
         }
