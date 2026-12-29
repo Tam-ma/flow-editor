@@ -5,6 +5,8 @@ else: SLOW starts a child and takes a minute, TOOL uses a tool first, MUCH write
 for a person and then answers, NONE ends without an answer, NOISE writes a line that is no event, TWICE answers twice, EXIT fails after
 a good answer. With a file `part` it reads only the start of what it is asked, closes its input, and goes on as if the
 text in `part` were all of it.
+
+It gives back the `end` of what it is asked, when that has one and the answer says nothing of its own there.
 """
 import json
 import os
@@ -25,6 +27,13 @@ def say(**event):
 def answers(event, raw):
     """An event with the answer in it, letter by letter."""
     print(json.dumps(event).replace('"ANSWER"', raw), flush=True)
+
+
+def ended(answer, end):
+    """The answer with this `end`, and else letter by letter as it is."""
+    if end is None or not answer.startswith("{") or '"end"' in answer:
+        return answer
+    return answer.replace("{", '{"end": ' + json.dumps(end) + ("" if answer == "{}" else ", "), 1)
 
 
 def signed_in():
@@ -72,6 +81,7 @@ else:
     word = answer if answer in ("SLOW", "TOOL", "MUCH", "SHOUT", "NONE", "NOISE", "TWICE", "EXIT", "LOUD") else ""
     if word:
         answer = json.dumps({"files": [f["path"] for f in data["flows"]], "findings": []})
+    answer = ended(answer, data.get("end"))
     if word == "SLOW":
         child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
         (home / "child").write_text(str(child.pid))

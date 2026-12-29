@@ -153,7 +153,7 @@ impl Pending {
 }
 
 /// A token nobody can guess from the ones before.
-fn token() -> String {
+pub(crate) fn token() -> String {
     let mut h = std::collections::hash_map::RandomState::new().build_hasher();
     h.write_u128(
         std::time::SystemTime::now()

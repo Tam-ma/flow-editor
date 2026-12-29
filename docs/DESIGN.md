@@ -736,6 +736,11 @@ for the sign-in itself.
 - All of that question has to be written, and its input closed, without an error: an agent that
   closes its input before has read only a part of it, and whatever it answers is no review, with the
   reason. What `gh` answers counts only on the same condition.
+- That says nothing of a question that is small enough for the pipe, which takes it whether anybody
+  reads it or not. So the last thing in each question is a value made for it alone, that nobody can
+  guess, and the agent has to give it back in its answer. It stands nowhere else, neither in the
+  instructions nor in the arguments. An answer without it, or with another one, is no review. It
+  shows that the end of the question was read, not how well the rest was.
 - It gets no tools. Claude Code runs with `--tools ""`, `--safe-mode`, `--restricted`,
   `--strict-mcp-config` and no setting sources, and its first line must say that it has no tool but
   the one to answer with, and no server. Codex runs read-only with `--ignore-user-config`,

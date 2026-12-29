@@ -5,6 +5,7 @@ use super::agent::{Question, Reviewer};
 use super::check::sha256;
 use super::shell::{hidden, End, Shell};
 use super::{strict, Flow};
+use crate::release::token;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -230,6 +231,14 @@ fn about(
     None
 }
 
+/// The question with a value of its own as the last thing in it. An agent that read only a part
+/// does not know it: that all was written says nothing of that, since a pipe takes much that nobody
+/// reads.
+fn ended(about: &str, end: &str) -> String {
+    let open = about.strip_suffix('}').expect("the question is an object");
+    format!("{open},\"end\":{}}}", json!(end))
+}
+
 /// The form of an answer. Both agents hold their model to it, and [`read`] holds them to it.
 fn schema() -> Value {
     let text = json!({ "type": "string" });
@@ -246,10 +255,11 @@ fn schema() -> Value {
     json!({
         "type": "object",
         "additionalProperties": false,
-        "required": ["files", "findings"],
+        "required": ["files", "findings", "end"],
         "properties": {
             "files": { "type": "array", "items": text },
             "findings": { "type": "array", "items": finding },
+            "end": text,
         },
     })
 }
@@ -267,13 +277,14 @@ fn object<'a, const N: usize>(value: &'a Value, names: [&str; N]) -> Option<[&'a
 struct Answer {
     files: Vec<String>,
     findings: Vec<Finding>,
+    end: String,
 }
 
 impl Answer {
     /// Read by hand: serde also takes a list for an object, and what is left out for null.
     fn read(answer: &str) -> Option<Answer> {
         let answer = strict::json(answer)?;
-        let [files, findings] = object(&answer, ["files", "findings"])?;
+        let [files, findings, end] = object(&answer, ["files", "findings", "end"])?;
         let text = |v: &Value| v.as_str().map(str::to_owned);
         let finding = |v: &Value| {
             let names = ["file", "pointer", "severity", "message", "change"];
@@ -300,14 +311,21 @@ impl Answer {
                 .iter()
                 .map(finding)
                 .collect::<Option<_>>()?,
+            end: text(end)?,
         })
     }
 }
 
 /// The findings in an answer, when all of it is as asked. Anything else is no review: it is never
-/// taken for one that found nothing.
-fn read(answer: &str, flows: &[Flow]) -> Result<Vec<Finding>, String> {
+/// taken for one that found nothing. `end` is what stood at the end of the question.
+fn read(answer: &str, flows: &[Flow], end: &str) -> Result<Vec<Finding>, String> {
     let answer = Answer::read(answer).ok_or("its answer has not the form that was asked for")?;
+    if answer.end != end {
+        return Err(
+            "it did not give back the end of what it was asked, so it may have read only a part"
+                .into(),
+        );
+    }
     let given: BTreeMap<&str, &Flow> = flows.iter().map(|f| (&*f.chosen.file, f)).collect();
     let said: BTreeSet<&str> = answer.files.iter().map(|f| &**f).collect();
     if answer.files.len() != given.len() || !said.iter().eq(given.keys()) {
@@ -523,7 +541,8 @@ fn earlier(finding: &Finding, flows: &[Flow]) -> Found {
     }
 }
 
-/// What a review is asked with: the same question is not asked twice.
+/// What a review is asked with, but for its end, which is new each time: the same question is not
+/// asked twice.
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Asked {
     agent: &'static str,
@@ -556,13 +575,14 @@ pub(super) fn review(
         if let Some((_, review)) = last.as_ref().filter(same) {
             return Ok(review.clone());
         }
+        let end = token();
         let question = Question {
             instructions: INSTRUCTIONS,
-            about: &asked.about,
+            about: &ended(&asked.about, &end),
             schema: &schema(),
         };
         let heard = reviewer.ask(shell, &question)?;
-        let findings = read(&heard.answer, flows)
+        let findings = read(&heard.answer, flows, &end)
             .map_err(|why| format!("the review of {} cannot be used: {why}", reviewer.name))?;
         Ok(Review {
             agent: Some(reviewer.id().into()),

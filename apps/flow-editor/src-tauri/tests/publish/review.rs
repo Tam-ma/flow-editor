@@ -273,6 +273,62 @@ fn an_agent_that_took_only_a_part_of_the_files_has_reviewed_nothing() {
 }
 
 #[test]
+fn an_agent_that_does_not_know_the_end_of_the_question_has_reviewed_nothing() {
+    // The pipe holds all of it, so nobody sees at the writing that a part was left.
+    let w = World::with("small-part", &"x".repeat(3000));
+    let clean = json!({ "files": [FILE], "findings": [] });
+    let why = |agent: &str| {
+        let mut request = w.request();
+        request.agent = Some(agent.into());
+        let job = starts(&w.publisher, w.setup(), request).unwrap();
+        let plan = w.plan(job);
+        if plan.review.why.is_some() {
+            assert!(plan.body.contains("There is no review yet"));
+            let e = w.publisher.confirm(job, plan.ask, Answers::default());
+            assert!(e.unwrap_err().message.contains("without a review"));
+        }
+        w.publisher.cancel(job).unwrap();
+        w.until(job, |s| matches!(s, State::Cancelled));
+        plan.review.why
+    };
+    let end = || {
+        let asked = reviews(&w).pop().unwrap()["asked"].clone();
+        let asked = asked.as_str().unwrap().to_owned();
+        let data: Value = serde_json::from_str(&asked).unwrap();
+        let end = data["end"].as_str().unwrap().to_owned();
+        // It is the last thing that is said.
+        assert!(asked.ends_with(&format!("\"{end}\"}}")), "{asked}");
+        end
+    };
+    for agent in ["claude", "codex"] {
+        let part = json!({ "flows": [{ "path": FILE }] });
+        fs::write(w.gh("part"), part.to_string()).unwrap();
+        assert!(why(agent).is_some(), "{agent} read a part");
+        fs::remove_file(w.gh("part")).unwrap();
+
+        // All of it was read, and what is given back is nothing, or the end of another question.
+        let mut other = clean.clone();
+        for wrong in [json!(null), json!(""), json!("0")] {
+            other["end"] = wrong;
+            fs::write(w.gh("answer"), other.to_string()).unwrap();
+            assert!(why(agent).is_some(), "{agent}: {other}");
+        }
+        let before = end();
+        other["end"] = json!(before);
+        fs::write(w.gh("answer"), other.to_string()).unwrap();
+        let said = why(agent).expect("no review");
+        assert!(said.contains("the end of what it was asked"), "{said}");
+        assert_ne!(end(), before);
+
+        fs::remove_file(w.gh("answer")).unwrap();
+        assert_eq!(why(agent), None, "{agent}");
+        // Nobody is told it in another way.
+        let last = reviews(&w).pop().unwrap();
+        assert!(!last["args"].to_string().contains(&end()));
+    }
+}
+
+#[test]
 fn an_agent_that_writes_without_an_end_is_stopped() {
     let w = World::new("much");
     // For the program, or for a person.
