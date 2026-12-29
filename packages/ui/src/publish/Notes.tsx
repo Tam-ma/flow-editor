@@ -65,13 +65,11 @@ function Forget(props: Props & { note: PublishNote; label: string }) {
 const UNKNOWN =
   "This editor doesn't know how this publish ended. Look on GitHub whether its pull request was opened.";
 
-const WHAT_AND_WHOSE = "what is in it and whose it is.";
-
 /**
  * Before a branch is removed. The app cannot say what it has now, or even whether it made it: git may
  * not have said so, and anybody who may push can change it.
  */
-export const LOOK_FIRST = `Before you remove it on GitHub, look at ${WHAT_AND_WHOSE}`;
+export const LOOK_FIRST = "Before you remove it on GitHub, look at what is in it and whose it is.";
 
 /** Why nobody can say yet how it ended. */
 const BUSY = {
@@ -142,7 +140,7 @@ export function Note(
     note: PublishNote;
     /** It is of this window's own publish, of which it knows that no pull request was opened. */
     none?: boolean;
-    /** The same, and it saw that somebody changed the branch. */
+    /** The same, and it saw that the branch pointed to a different commit. */
     changed?: boolean;
     children?: ReactNode;
   },
@@ -165,7 +163,7 @@ export function Note(
                 ? "Nobody can say whether a publish was noted there: look on GitHub first. "
                 : "Nobody knows which publish it was of: look on GitHub first. "
               : changed
-                ? `Somebody changed its branch meanwhile, so it holds something else than what was reviewed. Don't remove it on GitHub before you have looked at ${WHAT_AND_WHOSE} `
+                ? "When this publish stopped, the branch pointed to a different commit. Check what it contains now and whose it is before removing it. "
                 : `${none || note.never ? "Its" : "If it has no pull request, its"} branch may still be there. ${LOOK_FIRST} `}
           <SeeBranch branch={note.branch} open={open} />
         </>

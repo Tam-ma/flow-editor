@@ -845,7 +845,8 @@ has now, with two things to do:
   still be there. The window doesn't say that it can go: git may not have said whether the app made
   it, and anybody who may push can change it. It asks to look first at what is in it and whose it is.
   When the app itself saw, right before it asked for the pull request, that the branch had another
-  commit, the note keeps that somebody changed it, and warns not to remove it without that look.
+  commit, the note keeps that, and says so only of the moment when the publish stopped: what the
+  branch contains now has to be looked at on GitHub.
 - **"Forget this note"** removes the note on this computer. It needs no sign-in, and GitHub is
   neither asked nor told: the window ends on "The note is gone. Forgetting it did not change
   GitHub.", and goes back to the draft, which asks GitHub, only when the person goes on. The note is

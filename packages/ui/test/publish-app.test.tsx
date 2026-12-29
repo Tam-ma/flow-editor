@@ -2326,7 +2326,7 @@ describe("what came of the pull request", () => {
     }
     const none = "no pull request was opened for it.";
     const CHANGED =
-      "Somebody changed its branch meanwhile, so it holds something else than what was reviewed. Don't remove it on GitHub before you have looked at what is in it and whose it is.";
+      "When this publish stopped, the branch pointed to a different commit. Check what it contains now and whose it is before removing it.";
     // Of another one that holds the same version, it knows nothing: also when both made the very
     // same commit, and have the same name for their note.
     for (const left of [theirs, own]) {
@@ -2358,7 +2358,7 @@ describe("what came of the pull request", () => {
       expect(plain(screen.getByTestId("note"))).not.toContain(none);
       cleanup();
     }
-    // That somebody changed the branch is said too when only this window knows it.
+    // That the branch pointed to a different commit is said too when only this window knows it.
     const known = withDraft();
     known.publisher.after = [{ ...FAILED, step: "open", ...why, fate: "no-pull", changed: true }];
     await checked(known);

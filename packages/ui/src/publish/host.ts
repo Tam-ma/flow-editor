@@ -178,7 +178,7 @@ export interface PublishFailure {
   log: string[];
   /** Why the note on this computer does not say what is known, or is not there as it should be. */
   unnoted?: Unnoted | null;
-  /** Somebody changed the branch after it was sent. */
+  /** The branch pointed to a different commit when it stopped. */
   changed?: boolean;
 }
 
@@ -228,7 +228,7 @@ export interface PublishNote {
   contents: PullContents | null;
   /** GitHub did not name the account that was said yes to: it named another one, or none. */
   stranger: boolean;
-  /** Somebody changed its branch after it was sent: that holds something else now. */
+  /** Its branch pointed to a different commit when the publish stopped. */
   changed?: boolean;
   /**
    * With "no-note", what has its name, or is where their folder belongs, can never be read as one:
