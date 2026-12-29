@@ -543,11 +543,12 @@ pub mod tests {
                 use std::os::unix::process::CommandExt;
                 // It has the output, and is in no group that ends with this one.
                 #[allow(clippy::zombie_processes)]
-                let _child = Command::new("sleep")
-                    .arg("5")
+                let child = Command::new("sleep")
+                    .arg("60")
                     .process_group(0)
                     .spawn()
                     .unwrap();
+                fs::write(&file, child.id().to_string()).unwrap();
                 say("\nfine");
                 std::process::exit(0);
             }
@@ -711,7 +712,22 @@ pub mod tests {
     #[cfg(unix)]
     #[test]
     fn says_when_the_output_did_not_end() {
-        let p = Process::start(spec("left", Path::new("")), LIMITS, |_| ()).unwrap();
+        /// It is ended with the test, however that ends.
+        struct Left(PathBuf);
+        impl Drop for Left {
+            fn drop(&mut self) {
+                let pid = fs::read_to_string(&self.0)
+                    .ok()
+                    .and_then(|t| t.parse().ok());
+                if let Some(pid) = pid {
+                    // SAFETY: only sends a signal, to what this test started.
+                    unsafe { libc::kill(pid, libc::SIGKILL) };
+                }
+                let _ = fs::remove_file(&self.0);
+            }
+        }
+        let left = Left(scratch("left"));
+        let p = Process::start(spec("left", &left.0), LIMITS, |_| ()).unwrap();
         let all = rest(&p);
         assert!(all.contains(&line("fine")), "{all:?}");
         let [.., Output::Note { text }, Output::Exit { .. }] = &all[..] else {

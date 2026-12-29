@@ -3,7 +3,7 @@
 It answers what is in `answer`, or that it read every file and found nothing. An answer of one word does something
 else: SLOW starts a child and takes a minute, TOOL uses a tool first, MUCH writes without an end, SHOUT writes 9 MB
 for a person and then answers, NONE ends without an answer, NOISE writes a line that is no event, TWICE answers twice, EXIT fails after
-a good answer, HOLD leaves a program behind that says so only later. With a file `part` it reads only the start of what it is asked, closes its input, and goes on as if the
+a good answer, HOLD leaves a program behind that keeps the output for a minute, unless it is ended (`child`). With a file `part` it reads only the start of what it is asked, closes its input, and goes on as if the
 text in `part` were all of it.
 
 It gives back the `end` of what it is asked, when that has one and the answer says nothing of its own there.
@@ -124,7 +124,8 @@ else:
             say(type="turn.completed", usage={})
     if word == "HOLD":
         late = {"type": "result", "subtype": "error", "is_error": True} if kind == "claude" else {"type": "turn.failed"}
-        script = "import sys, time; time.sleep(6); print(sys.argv[1], flush=True)"
-        subprocess.Popen([sys.executable, "-c", script, json.dumps(late)], stdin=subprocess.DEVNULL,
-                         start_new_session=True)
+        script = "import sys, time; time.sleep(60); print(sys.argv[1], flush=True)"
+        child = subprocess.Popen([sys.executable, "-c", script, json.dumps(late)], stdin=subprocess.DEVNULL,
+                                 start_new_session=True)
+        (home / "child").write_text(str(child.pid))
     sys.exit(3 if word == "EXIT" else 0)

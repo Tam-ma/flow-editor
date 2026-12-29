@@ -247,6 +247,23 @@ fn an_answer_that_is_not_as_asked_is_no_review() {
     assert_eq!(w.branches(), "main");
 }
 
+/// What an agent left behind, by the file with its number: it is ended with the test.
+#[cfg(unix)]
+struct Left(std::path::PathBuf);
+#[cfg(unix)]
+impl Drop for Left {
+    fn drop(&mut self) {
+        let pid = fs::read_to_string(&self.0)
+            .ok()
+            .and_then(|t| t.parse().ok());
+        if let Some(pid) = pid {
+            // SAFETY: only sends a signal, to what this test started.
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+            let _ = fs::remove_file(&self.0);
+        }
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn an_agent_whose_output_does_not_end_has_reviewed_nothing() {
@@ -255,6 +272,7 @@ fn an_agent_whose_output_does_not_end_has_reviewed_nothing() {
     for agent in ["claude", "codex"] {
         let mut request = w.request();
         request.agent = Some(agent.into());
+        let _left = Left(w.gh("child"));
         let job = starts(&w.publisher, w.setup(), request).unwrap();
         let why = w.plan(job).review.why.expect("no review");
         assert!(
