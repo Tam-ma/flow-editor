@@ -1176,6 +1176,41 @@ fn a_point_of_another_folder_counts_for_no_contents_of_this_one_and_blocks_nothi
 }
 
 #[test]
+fn a_reason_is_for_the_contents_it_was_given_for_and_not_for_those_of_another_folder() {
+    let w = World::new("two-answers");
+    answers(
+        &w,
+        json!([finding(json!("/title"), "must_fix", "It says nothing.")]),
+    );
+    let (job, _) = w.asked();
+    stop(&w, job);
+    // Another folder, with other contents at the same path, in which the same is found.
+    let from = w.dir.join("hub").join("Tam-ma").join("flows.git");
+    git(&w.dir, &["clone", "-q", from.to_str().unwrap(), "other"]);
+    let other = w.dir.join("other");
+    git(&other, &["config", "user.name", "Some One"]);
+    let says = text("sample-pack", "1.1.0", "other");
+    w.put("other", FILE, &says);
+    let (mut setup, mut request) = (w.setup(), w.request());
+    setup.flows = other;
+    request.flows[0].text = says;
+    let job = starts(&w.publisher, setup, request).unwrap();
+    let plan = w.plan(job);
+    opens(&w, job, &plan, kept("It is meant so."));
+    // Back in the first folder, without another review: it is shown, and told before the closing.
+    let open = w.publisher.open_points();
+    assert_eq!(open.len(), 1);
+    assert_eq!(w.publisher.close(&[]).unwrap_err(), open);
+    // Its own answer ends it.
+    w.hub(&["branch", "-D", BRANCH]);
+    let _ = fs::remove_file(w.gh("opened"));
+    let (job, plan) = w.asked();
+    opens(&w, job, &plan, kept("So is this."));
+    assert!(w.publisher.open_points().is_empty());
+    w.publisher.close(&[]).unwrap();
+}
+
+#[test]
 fn nothing_is_reviewed_after_a_restart() {
     let w = World::new("restart");
     answers(

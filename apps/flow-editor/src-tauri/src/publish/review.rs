@@ -363,7 +363,9 @@ fn is_there(text: &str, pointer: &str) -> bool {
     serde_json::from_str::<Value>(text).is_ok_and(|doc| doc.pointer(pointer).is_some())
 }
 
-/// One that must be fixed, and the contents of its file in which a review has found it.
+/// One that must be fixed, and the contents of its file in which a review has found it. Those that
+/// the person said why of, and that were sent so, are not among them any more: the answer is for
+/// them, and for no others.
 #[derive(Debug, Clone)]
 struct Old {
     finding: Finding,
@@ -373,8 +375,6 @@ struct Old {
     /// That it was fixed was shown, and those contents were sent: it is not shown as fixed again.
     /// It is still kept, for the contents it was found in.
     told: bool,
-    /// The person said why it is as it is, and it was sent so.
-    answered: bool,
 }
 
 impl Old {
@@ -384,7 +384,6 @@ impl Old {
             hashes: [hash.to_owned()].into(),
             fixed: false,
             told: false,
-            answered: false,
         }
     }
 }
@@ -410,10 +409,10 @@ pub struct Open {
 }
 
 impl Past {
-    /// What must still be fixed: no review of a changed file has said that it is gone, and the
-    /// person has not said why it is sent as it is.
+    /// What must still be fixed: no review of a changed file has said that it is gone, and there are
+    /// contents with it of which the person has not said why they are sent as they are.
     pub(super) fn open(&self) -> Vec<Open> {
-        let open = |o: &&Old| !o.fixed && !o.answered;
+        let open = |o: &&Old| !o.fixed;
         let all = self.kept.iter().filter(open);
         all.map(|o| Open {
             file: o.finding.file.clone(),
@@ -472,7 +471,6 @@ impl Past {
             if shown.contains(&id) {
                 if let Some(hash) = now.get(&*old.finding.file) {
                     old.hashes.remove(*hash);
-                    old.answered = true;
                 }
             }
             if old.fixed && fixed.contains(&id) {
@@ -521,11 +519,11 @@ impl Past {
             if let Some(i) = new.iter().position(|f| ident(f) == id) {
                 new.remove(i);
                 old.hashes.insert(hash.clone());
-                (old.fixed, old.told, old.answered) = (false, false, false);
+                (old.fixed, old.told) = (false, false);
                 continue;
             }
             if old.hashes.contains(hash) {
-                (old.fixed, old.told, old.answered) = (false, false, false);
+                (old.fixed, old.told) = (false, false);
             } else if review.why.is_none() {
                 old.fixed = true;
             }
@@ -721,12 +719,18 @@ mod tests {
         // Other contents, with the same at the same place: those are sent, after a reason.
         let b = with(&mut past, "b", vec![must("/title", "It says nothing.")]);
         past.forget(&b);
-        // That was answered. Only with the first contents is it open again.
-        assert_eq!(past.open(), []);
+        // The answer was for those contents: with the first ones it is still open, and is told of
+        // before the editor is closed, without another review.
+        assert_eq!(past.open().len(), 1);
+        assert_eq!(past.close(&[]).unwrap_err(), past.open());
         // The first contents still have it, whatever the agent says of them now.
         let a = with(&mut past, "a", vec![]);
         assert_eq!(said(&a), ["It says nothing."], "{a:?}");
         assert_eq!(past.open().len(), 1);
+        // Once those are answered too, nothing is left of it.
+        past.forget(&a);
+        assert_eq!(past.open(), []);
+        past.close(&[]).unwrap();
     }
 
     #[test]

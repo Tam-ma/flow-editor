@@ -800,7 +800,9 @@ for the sign-in itself.
 - What must be fixed is known by its file, its place and its words, and by the contents it was found
   in: a note in the same words is something else. When the pull request was opened with what was
   reviewed, as GitHub answers, only what that review showed is forgotten, and only for the contents
-  that were sent: found in other contents too, it stays with those. What one review says twice, in
+  that were sent. Found in other contents too, it stays with those, as when two folders have a file
+  at the same path, and it is listed, and told before the editor is closed or restarted, until those
+  are answered as well or a review no longer finds it in a changed file. What one review says twice, in
   the same words of the same place, is one thing.
 - What must be fixed holds the publish until the person says in a line why it goes out as it is.
   Notes hold nothing. Having no review holds it whatever is said: only a review lets it go on.
