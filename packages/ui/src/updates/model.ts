@@ -127,6 +127,9 @@ export interface Page {
 /** How long the points may take to be read, before a restart goes on without them. */
 export const POINTS_MS = 5_000;
 
+/** How long the host may take to let go of its hold, before it is asked again and the person told. */
+export const RELEASE_MS = 5_000;
+
 /** Each point by all it says; one name for all of them when they can't be read. */
 const named = (open: OpenPoint[] | null): string[] =>
   open ? open.map((p) => JSON.stringify([p.file, p.place, p.message])) : ["unread"];
@@ -274,7 +277,7 @@ export class Updates {
 
   /** Stops looking, and stops waiting to restart. */
   stop(): void {
-    this.restartSeq++;
+    this.stopWaiting();
     this.stopNext?.();
     this.stopRetry?.();
     this.stopNext = this.stopRetry = null;
@@ -397,6 +400,31 @@ export class Updates {
     return answered;
   }
 
+  /**
+   * Waits until the host answered to that. An answer may be lost, and nothing else may ever change:
+   * so after a while the person is told, who may go back, and the host is asked again.
+   */
+  private async letGo(release: Release, token = this.unreleased): Promise<void> {
+    const seq = this.restartSeq;
+    while (seq === this.restartSeq) {
+      let stop = () => {};
+      const late = new Promise<boolean>((done) => {
+        stop = this.clock.later(RELEASE_MS, () => done(true));
+      });
+      const isLate = await Promise.race([this.release(token).then(() => false), late]);
+      stop();
+      if (!isLate || seq !== this.restartSeq) return;
+      this.wait(release, ["The last try to restart is still being ended."]);
+    }
+  }
+
+  /** Nobody waits for the host's answer any more: the restart was stopped. */
+  private stopWaiting() {
+    this.restartSeq++;
+    for (const goOn of this.releasing) goOn();
+    this.releasing.clear();
+  }
+
   /** The host is busy: it says so, and asks again in a while. */
   private busy(release: Release, e: HostError) {
     this.wait(release, [sentence(e.message)]);
@@ -459,7 +487,7 @@ export class Updates {
         }
         for (const point of named(open)) this.agreed.add(point);
       }
-      await this.release();
+      await this.letGo(release);
       if (seq !== this.restartSeq) return;
       let token: string;
       try {
@@ -473,14 +501,14 @@ export class Updates {
         return;
       }
       if (seq !== this.restartSeq) {
-        await this.release(token);
+        void this.release(token);
         return;
       }
       // No publish goes on any more, so nothing more is found. What was, up to here, is said first.
       const last = await this.open();
       if (this.isNew(last)) late = { open: last };
       if (late || seq !== this.restartSeq) {
-        await this.release(token);
+        await this.letGo(this.ready ?? release, token);
         if (seq !== this.restartSeq) return;
         continue;
       }
@@ -495,7 +523,7 @@ export class Updates {
       const still = whyNot(this.pageOf.work());
       if (still.length) {
         releasePage();
-        await this.release(token);
+        await this.letGo(this.ready ?? release, token);
         if (seq !== this.restartSeq) return;
         const latestRelease = this.ready ?? release;
         const now = whyNot(this.pageOf.work());
@@ -534,7 +562,7 @@ export class Updates {
   /** The owner chose not to restart now: the update stays ready. */
   cancelRestart(): void {
     if (this.state.kind !== "waiting") return;
-    this.restartSeq++;
+    this.stopWaiting();
     this.stopRetry?.();
     this.stopRetry = null;
     void this.release();

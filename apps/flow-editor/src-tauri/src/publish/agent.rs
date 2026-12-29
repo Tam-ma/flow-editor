@@ -140,12 +140,17 @@ fn has_words(dir: &Path) -> bool {
 /// The tool that Claude Code gives the model to answer with.
 const ANSWERS: &str = "StructuredOutput";
 
-/// The answer in the events of Claude Code. The first says what the model was given.
+/// The answer in the events of Claude Code. The first says what the model was given, and no other
+/// does: a second one could have been given something else.
 fn claude(events: &[Value]) -> Answered {
+    let starts = |e: &&Value| e["type"] == "system" && e["subtype"] == "init";
     let init = events
-        .iter()
-        .find(|e| e["type"] == "system" && e["subtype"] == "init")
-        .ok_or("it did not say what it started with")?;
+        .first()
+        .filter(starts)
+        .ok_or("it did not say first what it started with")?;
+    if events.iter().filter(starts).count() != 1 {
+        return Err("it started more than once");
+    }
     let none = |v: &Value| v.as_array().is_some_and(Vec::is_empty);
     let tools = init["tools"].as_array().ok_or("it did not say its tools")?;
     if tools.iter().any(|t| t != ANSWERS) || !none(&init["mcp_servers"]) {
@@ -473,6 +478,14 @@ mod tests {
         for bad in [
             vec![end.clone()],
             vec![fine.clone()],
+            // Late, twice, and twice with something else.
+            vec![json!({ "type": "assistant" }), fine.clone(), end.clone()],
+            vec![fine.clone(), fine.clone(), end.clone()],
+            vec![
+                fine.clone(),
+                init(json!([ANSWERS, "Read"]), json!([])),
+                end.clone(),
+            ],
             vec![init(json!([ANSWERS, "Read"]), json!([])), end.clone()],
             vec![init(json!([]), json!([{ "name": "x" }])), end.clone()],
             vec![init(json!(null), json!(null)), end.clone()],

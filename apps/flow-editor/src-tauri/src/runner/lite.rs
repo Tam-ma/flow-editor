@@ -2036,8 +2036,19 @@ exit 3"#,
             self.0.len()
         }
         fn left(&self) -> usize {
-            let now: BTreeSet<_> = all_processes().iter().map(key).collect();
-            self.0.intersection(&now).count()
+            self.list().len()
+        }
+        /// Those that are still there: number, parent and command line.
+        fn list(&self) -> Vec<String> {
+            let all = all_processes();
+            let left = all.iter().filter(|p| self.0.contains(&key(p)));
+            left.map(|p| {
+                format!(
+                    "{} of {}: {}",
+                    p["ProcessId"], p["ParentProcessId"], p["CommandLine"]
+                )
+            })
+            .collect()
         }
     }
 
@@ -2054,6 +2065,18 @@ exit 3"#,
         }
         fn left(&self) -> usize {
             processes(&self.0)
+        }
+        /// Those that are still there: number, parent, state and program. Not the rest of the
+        /// line, which may hold all of the environment.
+        fn list(&self) -> Vec<String> {
+            let out = std::process::Command::new("ps")
+                .args(["-axEww", "-o", "pid=,ppid=,stat=,command="])
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&out.stdout).into_owned();
+            let left = text.lines().filter(|l| l.contains(&self.0));
+            left.map(|l| l.split_whitespace().take(5).collect::<Vec<_>>().join(" "))
+                .collect()
         }
     }
 
@@ -2352,6 +2375,13 @@ exit 3"#,
             "stopped at a pause: {there} processes, then {left}, in {:.1} s",
             began.elapsed().as_secs_f32()
         );
+        if left > 0 {
+            // It fails below. Once it did so on a build computer, and nothing said which process
+            // it was, and whether it was only on its way out.
+            eprintln!("still there: {:#?}", seen.list());
+            std::thread::sleep(Duration::from_secs(5));
+            eprintln!("and 5 s later: {:#?}", seen.list());
+        }
         assert!(there > 2 && left == 0);
         drop(runner);
         assert_eq!(folders_left(&mine), 0);

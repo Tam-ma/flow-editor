@@ -7,6 +7,7 @@ import {
   noted,
   POINTS_MS,
   plain,
+  RELEASE_MS,
   RETRY_MS,
   Updates,
   type Work,
@@ -690,6 +691,57 @@ describe("restarting into it", () => {
     updates.setWork({ unsaved: [], running: null, publishing: true });
     await restarting;
     expect([asked, host.restarts]).toEqual([2, 1]);
+  });
+
+  it("never answered while nothing else changes, it says so, asks again by itself, and restarts", async () => {
+    const { host, clock, updates, page, state } = setup({ latest: NEW });
+    await updates.check();
+    const unreserve = host.unreserve.bind(host);
+    let asked = 0;
+    host.unreserve = (token) => (asked++ ? unreserve(token) : new Promise(() => {}));
+    finds(
+      updates,
+      () => page.work,
+      () => true,
+    );
+    const restarting = updates.restart();
+    await settle();
+    await clock.pass(RELEASE_MS - 1);
+    expect([asked, state().kind]).toEqual([1, "ready"]);
+    const says: string[][] = [];
+    updates.subscribe(() => {
+      const s = updates.get().state;
+      if (s.kind === "waiting") says.push(s.why);
+    });
+    await clock.pass(1);
+    await restarting;
+    expect(says).toEqual([["The last try to restart is still being ended."]]);
+    expect([asked, host.restarts]).toEqual([2, 1]);
+  });
+
+  it("never answered at all, the person can go back at once, and restart later", async () => {
+    const { host, clock, updates, page, state } = setup({ latest: NEW });
+    await updates.check();
+    const unreserve = host.unreserve.bind(host);
+    host.unreserve = () => new Promise(() => {});
+    finds(
+      updates,
+      () => page.work,
+      () => true,
+    );
+    const restarting = updates.restart();
+    await settle();
+    await clock.pass(3 * RELEASE_MS);
+    expect(state().kind).toBe("waiting");
+    updates.cancelRestart();
+    // Nothing of it is left, although the host never answered.
+    await restarting;
+    expect(state()).toEqual({ kind: "ready", release: NEW });
+    await clock.pass(RELEASE_MS);
+    expect([state().kind, host.restarts]).toEqual(["ready", 0]);
+    host.unreserve = unreserve;
+    await updates.restart();
+    expect(host.restarts).toBe(1);
   });
 
   it("lost before the restart goes on, it is asked for before the next hold, and it restarts", async () => {

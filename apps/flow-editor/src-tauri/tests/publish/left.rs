@@ -952,13 +952,14 @@ fn a_yes_reaches_only_the_publish_whose_changes_were_shown() {
     // A cancel says the same once more, and is not one of the publish that is there now.
     w.publisher.cancel(first).unwrap();
     missing(w.publisher.read(first).unwrap_err());
-    // One that the host refused was never started: nothing answers to its number.
+    // One that the host refused was never started: nothing answers to its number,
+    // which no other test has: theirs count up from 1.
     let e = w
         .publisher
-        .start("99", w.publisher.turn(), w.setup(), w.request())
+        .start("0", w.publisher.turn(), w.setup(), w.request())
         .unwrap_err();
     assert_eq!(e.kind, ErrorKind::Busy);
-    missing(w.publisher.read("99").unwrap_err());
+    missing(w.publisher.read("0").unwrap_err());
     assert!(matches!(
         w.publisher.read(second),
         Ok(State::Confirm { .. })

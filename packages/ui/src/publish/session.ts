@@ -650,17 +650,21 @@ export function useLeft(session: PublishSession): PublishNote[] {
   return useSyncExternalStore(session.subscribe, session.getLeft, session.getLeft);
 }
 
-/** What must still be fixed, read again whenever a publish gets on, or the person comes back. */
+/**
+ * What must still be fixed, read again whenever a publish gets on or is over, also one that this
+ * window doesn't know, or the person comes back.
+ */
 export function useOpenPoints(session: PublishSession): Points {
   const now = usePublishJob(session)?.state;
   const ask = now?.state === "confirm" ? now.plan.ask : 0;
+  const goesOn = useGoesOn(session);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a review or its end may change them
   useEffect(() => {
     const look = () => void session.readPoints();
     look();
     window.addEventListener("focus", look);
     return () => window.removeEventListener("focus", look);
-  }, [session, now?.state, ask]);
+  }, [session, now?.state, ask, goesOn]);
   return useSyncExternalStore(session.subscribe, session.getPoints, session.getPoints);
 }
 

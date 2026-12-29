@@ -2373,9 +2373,9 @@ describe("the note of a publish", () => {
     expect(files).toEqual([
       `DetailsIts file is publishes/${"c".repeat(40)}.json.`,
       `DetailsIts file is publishes/${"d".repeat(40)}.json.`,
-      "DetailsIts file is merges/5.json.",
-      // Its branch says which one it is.
-      null,
+      "DetailsIts file is merges/5.json. Pull request #5.",
+      // Its branch may be named like another one.
+      `DetailsIts file is publishes/${"e".repeat(40)}.json.`,
     ]);
     fireEvent.click(within(lines[1]!).getByRole("button", { name: "Forget" }));
     await waitFor(() => expect(screen.getAllByTestId("earlier-note")).toHaveLength(3));
