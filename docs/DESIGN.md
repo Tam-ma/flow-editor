@@ -780,6 +780,7 @@ for the sign-in itself.
   first, until a review of its own contents no longer finds it; it never says that contents were
   reviewed that were not. While there is any the app shows it first, a line for each with its place,
   but at most eight lines, each of at most 160 characters, since the system's dialog doesn't scroll.
+  In the editor's own window that list scrolls, and its title and buttons stay in view.
   When that is not all, it says how many are not shown, and that the whole list is in the publish
   window: there **Publish…** has every one of them whole, whatever folder or flow is open. It says
   that it will not be remembered, with **Close anyway** and **Go back**: before the window

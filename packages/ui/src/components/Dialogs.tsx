@@ -29,7 +29,7 @@ export function QuestionDialog(props: { question: Question }) {
   return (
     <div className="dialog-backdrop">
       <div
-        className="dialog"
+        className="dialog question"
         role="dialog"
         aria-modal="true"
         aria-labelledby="q-title"
@@ -42,7 +42,8 @@ export function QuestionDialog(props: { question: Question }) {
         }}
       >
         <h2 id="q-title">{q.title}</h2>
-        <div id="q-body">
+        {/* A long list scrolls with the keyboard too. */}
+        <div id="q-body" tabIndex={q.list ? 0 : undefined}>
           <p>{q.body}</p>
           {q.list ? (
             <ul>

@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
-import { act, openDraftPack } from "./publishing.ts";
+import { act, findings, openDraftPack } from "./publishing.ts";
+import { NEXT, releaseSays } from "./release.ts";
 
 /** The in-memory host acts out the publish: nothing is checked, and nothing leaves the page. */
 
@@ -47,4 +48,40 @@ test("the whole dialog is worked with the keyboard, and Escape leaves a publish 
   await page.getByTestId("publish-open").click();
   await dialog(page).getByRole("button", { name: "Cancel" }).click();
   await expect(page.getByTestId("cancelled")).toBeVisible();
+});
+
+test("the question before a restart fits the smallest window, however long its points are", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1100, height: 680 });
+  await releaseSays(page, { latest: NEXT });
+  await openDraftPack(page);
+  const [first] = findings.found.findings;
+  await act(page, {
+    found: {
+      ...findings.found,
+      findings: Array.from({ length: 8 }, (_, i) => ({
+        ...first,
+        message: `${i} ${"W".repeat(200)}`,
+      })),
+    },
+  });
+  await page.getByTestId("publish-open").click();
+  await page.getByTestId("publish-check").click();
+  await expect(dialog(page)).toHaveAttribute("data-state", "confirm");
+  await dialog(page).getByRole("button", { name: "Cancel" }).click();
+  await dialog(page).getByRole("button", { name: "Close" }).click();
+  await page.getByRole("button", { name: "Restart to update" }).click();
+  const question = page.getByRole("dialog", { name: "Close the editor to update?" });
+  await expect(question.getByRole("listitem")).toHaveCount(9);
+  for (const name of ["Close anyway", "Go back"]) {
+    await expect(question.getByRole("button", { name })).toBeInViewport({ ratio: 1 });
+  }
+  await expect(question.getByRole("heading")).toBeInViewport({ ratio: 1 });
+  // The keyboard reaches the end of the list, and the buttons stay where they are.
+  await expect(question.getByRole("button", { name: "Go back" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("End");
+  await expect(question.getByRole("listitem").last()).toBeInViewport({ ratio: 1 });
+  await expect(question.getByRole("button", { name: "Go back" })).toBeInViewport({ ratio: 1 });
 });

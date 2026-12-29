@@ -1,7 +1,5 @@
 .dialog.publish {
   width: min(720px, calc(100vw - 48px));
-  max-height: calc(100vh - 48px);
-  overflow: auto;
 }
 
 .dialog.publish:focus {
