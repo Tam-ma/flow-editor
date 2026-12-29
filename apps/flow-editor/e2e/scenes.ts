@@ -1286,7 +1286,7 @@ export const SCENES: Scene[] = [
     go: async (page) => {
       const note = {
         place: "unfinished" as const,
-        id: "2e6a736f6e",
+        id: `${"61".repeat(40)}2e6a736f6e`,
         publish: null,
         name: "a".repeat(40),
         branch: null,
