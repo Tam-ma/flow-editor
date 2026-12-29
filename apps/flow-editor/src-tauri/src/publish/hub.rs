@@ -353,8 +353,12 @@ fn answered(status: u16, text: &str) -> Result<Value, String> {
 
 /// The account in an answer to `user`.
 fn account_in(user: &Value) -> Result<Account, End> {
-    Account::deserialize(user)
-        .map_err(|_| End::from("GitHub did not say which account is signed in"))
+    strict::object(user).ok_or_else(|| "GitHub did not say which account is signed in".into())
+}
+
+/// The object that `gh` wrote.
+fn said_object<T: serde::de::DeserializeOwned>(said: &Said) -> Option<T> {
+    strict::object(&strict::json(&said.out)?)
 }
 
 /// Who is signed in now. `gh` keeps its token, or the app reads its own from the keychain.
@@ -367,7 +371,7 @@ pub fn account(shell: &Shell) -> Result<Account, End> {
         return account_in(&user);
     }
     let said = shell.gh(&["api", "user", "--jq", "{login, id}"], SHORT)?;
-    if let (true, Ok(account)) = (said.ok(), serde_json::from_str::<Account>(&said.out)) {
+    if let (true, Some(account)) = (said.ok(), said_object::<Account>(&said)) {
         if let PublishAuth::ApprovedGh { login } = &shell.auth {
             if account.login != *login {
                 return Err(format!(
@@ -411,8 +415,7 @@ pub fn sign_in(shell: &Shell) -> Result<Account, End> {
     } else {
         let only = "{name: .full_name, push: (.permissions.push // false)}";
         let said = shell.gh(&["api", &at, "--jq", only], SHORT)?;
-        serde_json::from_str::<Repository>(&said.out)
-            .ok()
+        said_object::<Repository>(&said)
             .filter(|_| said.ok())
             .ok_or_else(|| format!("{login} cannot see {FLOWS}: {}", said.why()))?
     };
@@ -502,7 +505,7 @@ fn new(text: &str, status: Option<u16>, why: String) -> Result<New, End> {
         return Ok(New {
             pull: Pull::new(number),
             head: answer["head"]["sha"].as_str().map(str::to_owned),
-            account: Account::deserialize(&answer["user"]).ok(),
+            account: strict::object(&answer["user"]),
         });
     }
     // 408: it waited too long for the request, or for itself.
@@ -714,6 +717,11 @@ mod tests {
             r#"{"login":"b"}"#,
             r#"{"id":1}"#,
             r#"{"login":"b","id":"1"}"#,
+            r#"{"login":7,"id":1}"#,
+            // A list of the same values is no account.
+            r#"["b",1]"#,
+            r#"[["login","b"],["id",1]]"#,
+            r#"[{"login":"b","id":1}]"#,
         ] {
             let half = read(&format!(r#"{{"number":7,"user":{user}}}"#));
             assert_eq!(half.account, None, "{user}");
@@ -747,6 +755,59 @@ mod tests {
                 assert_eq!(f.fate, fate, "{status:?} {text}");
             }
         }
+    }
+
+    #[test]
+    fn an_account_is_an_object_with_a_name_and_a_number() {
+        let read = |user: Value| account_in(&user).ok();
+        let user = serde_json::json!({ "login": "b", "id": 1, "name": null });
+        assert_eq!(read(user), Some(someone("b", 1)));
+        for bad in [
+            serde_json::json!(["b", 1]),
+            serde_json::json!([["b", 1]]),
+            serde_json::json!({ "login": ["b"], "id": 1 }),
+            serde_json::json!({ "login": "b", "id": [1] }),
+            serde_json::json!({ "login": "b", "id": -1 }),
+            serde_json::json!({ "login": null, "id": 1 }),
+            Value::Null,
+        ] {
+            assert_eq!(read(bad.clone()), None, "{bad}");
+        }
+    }
+
+    /// `gh` itself gives an object here. What it gives is held to that all the same.
+    #[cfg(unix)]
+    #[test]
+    fn a_list_from_gh_is_no_account_and_no_repository() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("flow-editor-hub-list-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let gh = dir.join("gh");
+        let ask = |user: &str, repo: &str| {
+            let says = format!(
+                "#!/bin/sh\ncase \"$2\" in user) echo '{user}' ;; *) echo '{repo}' ;; esac\n"
+            );
+            fs::write(&gh, says).unwrap();
+            fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+            let tool = crate::publish::tools::Tool {
+                program: gh.clone(),
+                first: vec![],
+            };
+            let mut finder = Finder::default();
+            finder.given.insert(Need::Gh, tool);
+            let stop = Default::default();
+            let shell = Shell::open(&finder, &[Need::Gh], "none", SHORT, None, stop).unwrap();
+            sign_in(&shell).is_ok()
+        };
+        let (user, repo) = (
+            r#"{"login":"b","id":1}"#,
+            r#"{"name":"Tam-ma/flows","push":true}"#,
+        );
+        assert!(ask(user, repo));
+        assert!(!ask(r#"["b",1]"#, repo));
+        assert!(!ask(user, r#"["Tam-ma/flows",true]"#));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
