@@ -1882,6 +1882,31 @@ describe("the note of a publish", () => {
       }
     });
 
+    it.each<[string, PublishState]>([
+      ["cancelled", { state: "cancelled" }],
+      ["exists", { state: "exists", branch: BRANCH, pull: null }],
+      ["exists", { state: "exists", branch: BRANCH, pull }],
+      ["failed", { ...FAILED, step: "push", fate: "busy" }],
+    ])("that %s, forgetting a note of its version asks GitHub nothing", async (is, end) => {
+      const host = await checked();
+      // Another window's, with the same version.
+      host.publisher.left = [own];
+      host.publisher.after = [end];
+      click("publish-yes");
+      await until(is);
+      await screen.findByTestId("note");
+      const asked = requests(host);
+      fireEvent.click(button("Forget this note"));
+      await screen.findByTestId("forgotten");
+      await act(() => new Promise((r) => setTimeout(r, 100)));
+      expect(requests(host)).toEqual(asked);
+      // What it came to stays until the person goes on.
+      expect(state()).toBe(is);
+      fireEvent.click(button(is === "failed" ? "Try again" : "Back"));
+      await until("draft");
+      await waitFor(() => expect(requests(host).length).toBeGreaterThan(asked.length));
+    });
+
     it("its own note comes before the others, which stay", async () => {
       const host = await noted(other, old);
       host.publisher.leaves = true;

@@ -862,14 +862,15 @@ that was reviewed, and nothing of what the branch has now, with two things to do
   branch contains now has to be looked at on GitHub.
 - **"Forget this note"** removes the note on this computer. It needs no sign-in, and GitHub is
   neither asked nor told: the window ends on "The note is gone. Forgetting it did not change
-  GitHub.", and goes back to the draft, which asks GitHub, only when the person goes on. The note is
-  read again first, and when it is not letter by letter the one that was shown, it stays, and the
-  window says to look again. What was typed and chosen in the draft is there again then: the dialog
-  keeps it until the pull request was opened or the dialog is closed. A note that is gone without
-  that click, or before it, was not forgotten here: "The note is gone. Another editor window may
-  have published this version, or forgotten the note. Look on GitHub.", with the link. It is gone
-  when no note of its name and its publish is listed any more: one that is damaged, or cannot be
-  read just now, is still there.
+  GitHub.", and goes back to the draft, which asks GitHub, only when the person goes on. After a
+  publish that was cancelled, or that found its branch there already, what it came to stays in the
+  window until then. The note is read again first, and when it is not letter by letter the one that
+  was shown, it stays, and the window says to look again. What was typed and chosen in the draft is
+  there again then: the dialog keeps it until the pull request was opened or the dialog is closed. A
+  note that is gone without that click, or before it, was not forgotten here: "The note is gone.
+  Another editor window may have published this version, or forgotten the note. Look on GitHub.",
+  with the link. It is gone when no note of its name and its publish is listed any more: one that is
+  damaged, or cannot be read just now, is still there.
 
 While a version is in a note, whichever place it had there, it is not published again, neither by
 itself nor along with others: the note comes first in the window, another draft that is in one
