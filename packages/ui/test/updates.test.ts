@@ -248,6 +248,70 @@ describe("looking for a newer version", () => {
     }
   });
 
+  /** A restart whose readings of the open points go as `reads` says, over and over. */
+  async function readings(reads: string[], answers: boolean[]) {
+    const { host, updates, state } = setup({ latest: NEW });
+    await updates.check();
+    const point = (message: string) => ({ file: "a.json", place: null, message });
+    const asked: (string[] | null)[] = [];
+    let [n, holds, held] = [0, 0, false];
+    const { reserve, unreserve } = host;
+    host.reserve = async () => {
+      // Without an end it would go round for good.
+      if (++holds > 10) throw new Error("it reserves for ever");
+      held = true;
+      return reserve.call(host);
+    };
+    host.unreserve = (token) => {
+      held = false;
+      return unreserve.call(host, token);
+    };
+    updates.page({
+      work: () => ({ unsaved: [], running: null }),
+      freeze: () => () => {},
+      open: async () => {
+        const read = reads[n++ % reads.length];
+        if (read === "fails") throw new Error("no");
+        return read ? [point(read)] : [];
+      },
+      leave: async (points) => {
+        // Nothing of the host is held while the person thinks.
+        expect(held).toBe(false);
+        asked.push(points?.map((p) => p.message) ?? null);
+        return answers.shift() ?? false;
+      },
+    });
+    await updates.restart();
+    return { asked, holds, restarted: host.restarted.length, state: state().kind, held };
+  }
+
+  it("asks about the reading after the hold when only that one fails, each time", async () => {
+    // Without an end to it, the person would never be asked.
+    expect(await readings(["", "fails"], [true])).toMatchObject({
+      asked: [null],
+      holds: 2,
+      restarted: 1,
+    });
+    const stays = { asked: [null], holds: 1, restarted: 0, state: "ready", held: false };
+    expect(await readings(["", "fails"], [false])).toEqual(stays);
+    // The other way round, and with none that works.
+    for (const reads of [["fails", ""], ["fails"]])
+      expect(await readings(reads, [true])).toMatchObject({ asked: [null], restarted: 1 });
+  });
+
+  it("asks about just what the reading after the hold found, also when the next has it no more", async () => {
+    expect(await readings(["", "It is odd."], [true])).toMatchObject({
+      asked: [["It is odd."]],
+      holds: 2,
+      restarted: 1,
+    });
+    // What is known by then is asked once, whatever comes in turn.
+    expect(await readings(["It is short.", "fails"], [true, true])).toMatchObject({
+      asked: [["It is short."], null],
+      restarted: 1,
+    });
+  });
+
   it("a newer one that fails to download leaves the one ready as it was", async () => {
     const { host, clock, updates, state } = setup({ latest: NEW });
     updates.start();

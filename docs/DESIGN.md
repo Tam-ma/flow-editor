@@ -1056,7 +1056,9 @@ The editor updates itself from the releases of this repository, as Tamma Desktop
   When something that a review found must still be fixed, or nobody can say whether there is any,
   the page says first that it will not be remembered. A restart that waits asks that once, and again
   only when there is something else by then; it looks once more when the host holds its work, for
-  from then on no review goes on. A restart is one move: the page reads its work as it is; the host
+  from then on no review goes on. What that last look says anew, or that it can't be read, lets go
+  of the hold, and just that is asked: it isn't read again first, for the next reading may work and
+  the one after it fail, time after time. A restart is one move: the page reads its work as it is; the host
   holds its own (`release_reserve`: refused, `busy`, while a run or a publish is under way, and from
   then on none starts); the page freezes at once (the box being typed in is left, nothing takes a
   click, a key or the focus) and reads its work once more; and only then does the host install, with

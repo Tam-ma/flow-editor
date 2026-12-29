@@ -407,6 +407,8 @@ export class Updates {
   private async restarting(): Promise<void> {
     const seq = this.restartSeq;
     let attempts = 0;
+    /** What the last reading said that the person was not told of yet. */
+    let late: { open: OpenPoint[] | null } | null = null;
     if (this.state.kind === "ready") this.agreed.clear();
     while (true) {
       const { state } = this;
@@ -417,7 +419,9 @@ export class Updates {
       // The page as it is now: what it says needs no word with the host.
       const why = whyNot(this.pageOf.work());
       if (why.length) return this.wait(release, why);
-      const open = await this.open();
+      // Read once more, that could be gone, and come again with the next hold: for ever.
+      const open = late ? late.open : await this.open();
+      late = null;
       if (seq !== this.restartSeq) return;
       if (this.isNew(open)) {
         const goes = (await this.pageOf.leave?.(open)) ?? true;
@@ -439,7 +443,8 @@ export class Updates {
         return;
       }
       // No publish goes on any more, so nothing more is found. What was, up to here, is said first.
-      const late = this.isNew(await this.open());
+      const last = await this.open();
+      if (this.isNew(last)) late = { open: last };
       if (late || seq !== this.restartSeq) {
         await this.host.unreserve(token).catch(() => {});
         if (seq !== this.restartSeq) return;
