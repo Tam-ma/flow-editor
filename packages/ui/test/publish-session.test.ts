@@ -467,7 +467,7 @@ describe("a publish", () => {
 
   it("is no longer listed once its note was forgotten, whatever the list says or doesn't", async () => {
     const other = { ...NOTE, id: "b", name: "b", publish: "b" };
-    for (const how of ["fails", "never answers", "is older"] as const) {
+    for (const how of ["fails", "is slow", "is older"] as const) {
       const { host, s } = session();
       host.left = [NOTE, other];
       await s.refresh();
@@ -482,7 +482,11 @@ describe("a publish", () => {
         void s.refresh();
         host.unfinished = () => Promise.reject(new Error("no answer"));
       } else if (how === "fails") host.unfinished = () => Promise.reject(new Error("no answer"));
-      else host.unfinished = () => new Promise(() => {});
+      else
+        host.unfinished = () =>
+          new Promise((f) => {
+            answer = f;
+          });
       /** What is listed at the moment when it is said to be gone. */
       const seen: PublishNote[][] = [];
       s.subscribe(() => seen.push(s.getLeft()));
@@ -491,7 +495,8 @@ describe("a publish", () => {
       expect(done).toHaveBeenCalledOnce();
       expect(s.getLeft(), how).toEqual([other]);
       expect(seen[0]).toEqual([other]);
-      answer({ busy: false, notes: [NOTE, other] });
+      // Only what was asked for before still has it.
+      answer({ busy: false, notes: how === "is older" ? [NOTE, other] : [other] });
       await new Promise((f) => setTimeout(f, 5));
       expect(s.getLeft(), how).toEqual([other]);
       // Another note in its place is another one.
@@ -964,11 +969,40 @@ describe("a publish", () => {
     await until("confirm");
   });
 
-  it("counts only the answer to the last look at the notes", async () => {
+  it("reads the notes once at a time, and a slow answer counts", async () => {
+    const { host, s } = session();
+    let answer = () => {};
+    let open = 0;
+    let most = 0;
+    host.left = [NOTE];
+    const list = host.unfinished.bind(host);
+    host.unfinished = async () => {
+      most = Math.max(most, ++open);
+      await new Promise<void>((f) => (answer = f));
+      open--;
+      return list();
+    };
+    vi.useFakeTimers();
+    // Whoever waits for the list goes on after a while, and nothing more is asked meanwhile.
+    const waits = s.refresh();
+    await vi.advanceTimersByTimeAsync(LOOK_MS + 1);
+    await waits;
+    void s.refresh();
+    await vi.advanceTimersByTimeAsync(5 * LOOK_MS);
+    expect(s.getLeft()).toEqual([]);
+    answer();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(s.getLeft()).toEqual([NOTE]);
+    // It was asked for once more after that began.
+    expect(open).toBe(1);
+    answer();
+    await vi.advanceTimersByTimeAsync(LOOK_MS);
+    expect([open, most]).toEqual([0, 1]);
+  });
+
+  it("reads the notes again when something changed while they were read", async () => {
     const { host, s, until, start } = session();
-    const other = { ...NOTE, name: "b", versions: [] };
     const late: ((left: PublishNotes) => void)[] = [];
-    const only = (...notes: PublishNote[]) => ({ busy: false, notes });
     const really = host.unfinished.bind(host);
     const slow = () => {
       host.unfinished = () => new Promise((f) => late.push(f));
@@ -976,28 +1010,21 @@ describe("a publish", () => {
       host.unfinished = really;
       return looked;
     };
-    // Two looks, answered the other way round.
-    const [first, second] = [slow(), slow()];
-    late[1]?.(only(other));
-    await second;
-    late[0]?.(only(NOTE));
-    await first;
-    expect(s.getLeft()).toEqual([other]);
-    // Across a note that is forgotten meanwhile.
+    // A note is forgotten meanwhile.
     host.left = [NOTE];
     const before = slow();
     expect(await s.forget(NOTE, () => {})).toBe(null);
-    late[2]?.(only(NOTE));
+    late[0]?.({ busy: false, notes: [NOTE] });
     await before;
     expect(s.getLeft()).toEqual([]);
-    // Across a publish that ends meanwhile, with a note.
+    // A publish ends meanwhile, with a note.
     host.leaves = true;
     await start();
     await until("confirm");
     const during = slow();
     await s.confirm(YES);
     await until("failed");
-    late[3]?.(only());
+    late[1]?.({ busy: false, notes: [] });
     await during;
     expect(s.getLeft()).toHaveLength(1);
   });

@@ -146,8 +146,12 @@ export class PublishSession {
    * again. Null when that is not known.
    */
   private busy: boolean | null = null;
-  /** How many times they were asked for: only the answer to the last one counts. */
-  private looks = 0;
+  /** How many were forgotten: a reading that began before may still have one of them. */
+  private gone = 0;
+  /** The reading of them under way, one at a time, and whether it was asked for since that began. */
+  private reading: Promise<void> | null = null;
+  private again = false;
+  private next: ReturnType<typeof setTimeout> | undefined;
   /** What must still be fixed, whatever it was published with; null when that can't be read. */
   private points: OpenPoint[] | null = [];
   private pointLooks = 0;
@@ -209,21 +213,35 @@ export class PublishSession {
   /**
    * Reads the notes again: another editor may have changed them. While the host is at a publish that
    * this window does not follow, or nobody knows whether it is, they are read until it is over.
+   * A slow reading goes on and counts; only whoever waits for it does not wait for good.
    */
   async refresh() {
-    const my = ++this.looks;
-    try {
-      const { busy, notes } = await inTime(this.host.unfinished());
-      if (my !== this.looks) return;
-      this.left = notes;
-      this.busy = this.isUnderWay() ? null : busy;
-      this.tellAll();
-    } catch {
-      // The next look may tell.
-      if (my !== this.looks) return;
+    clearTimeout(this.next);
+    this.again = true;
+    this.reading ??= this.readLeft().finally(() => {
+      this.reading = null;
+      if (this.again) void this.refresh();
+    });
+    await inTime(this.reading).catch(() => {});
+  }
+
+  private async readLeft() {
+    while (this.again) {
+      this.again = false;
+      const { gone } = this;
+      try {
+        const { busy, notes } = await this.host.unfinished();
+        if (gone !== this.gone) continue;
+        this.left = notes;
+        // What went on when it began may be over when something was told since.
+        this.busy = this.again || this.isUnderWay() ? null : busy;
+        this.tellAll();
+      } catch {
+        // The next look may tell.
+      }
     }
     if (this.busy === false || this.isUnderWay()) return;
-    void this.pause().then(() => (my === this.looks ? this.refresh() : undefined));
+    this.next = setTimeout(() => void this.refresh(), this.host.pauseMs ?? PAUSE_MS);
   }
 
   /** Reads again what must still be fixed. */
@@ -250,7 +268,7 @@ export class PublishSession {
     }
     // It is gone, whether the list can be read again or not. A list that was asked for before may
     // still have it.
-    this.looks++;
+    this.gone++;
     this.left = this.left.filter((n) => n.place !== place || n.id !== id || n.mark !== mark);
     done();
     this.tellAll();

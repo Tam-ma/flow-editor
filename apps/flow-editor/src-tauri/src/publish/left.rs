@@ -660,10 +660,10 @@ impl Notes {
             return Err(HostError::new(ErrorKind::Io, NO_FOLDER));
         };
         self.recover();
-        let mut all = self.of(Place::Unfinished);
+        let mut all = self.of(Place::Unfinished, Self::get);
         for place in [Place::Publishes, Place::Merges] {
             let odd = |l: &Left| l.broken == Some(Broken::NoNote);
-            all.extend(self.of(place).into_iter().filter(odd));
+            all.extend(self.of(place, Self::look).into_iter().filter(odd));
         }
         // Whatever they are of may be one of these versions.
         let broken = all.iter().find_map(|l| l.broken);
@@ -685,9 +685,9 @@ impl Notes {
             .map_err(|e| crate::io(format!("nothing can be published: {e}")))
     }
 
-    /// What an entry of the folder says, when it is there. Those of earlier versions have other
-    /// files beside their notes.
-    fn get(&self, place: Place, entry: &OsStr) -> Option<Left> {
+    /// An entry of the folder, when it is there, and whether it can be a note. It is not read, for
+    /// that can take long. Those of earlier versions have other files beside their notes.
+    fn look(&self, place: Place, entry: &OsStr) -> Option<Left> {
         let file = self.dir(place)?.join(entry);
         let mut left = Left::unread(place, entry);
         left.path = Some(file.display().to_string());
@@ -715,6 +715,16 @@ impl Notes {
             Place::Merges => left.pull = name.parse().ok(),
             _ => {}
         }
+        Some(left)
+    }
+
+    /// The same, with what it says.
+    fn get(&self, place: Place, entry: &OsStr) -> Option<Left> {
+        let mut left = self.look(place, entry)?;
+        if left.broken == Some(Broken::NoNote) {
+            return Some(left);
+        }
+        let file = self.dir(place)?.join(entry);
         if place != Place::Unfinished {
             // It may be of any size, and can be forgotten all the same.
             let Ok(mark) = mark(&file) else {
@@ -733,7 +743,7 @@ impl Notes {
         let text = text?;
         (left.broken, left.path) = (None, None);
         left.mark = Some(sha256(&text));
-        if let Some(note) = read_note(&text).filter(|n| n.fits(name)) {
+        if let Some(note) = read_note(&text).filter(|n| n.fits(&left.name)) {
             left.publish = Some(note.publish);
             left.branch = Some(note.branch);
             left.versions = note.versions;
@@ -844,7 +854,8 @@ impl Notes {
         Ok(())
     }
 
-    fn of(&self, place: Place) -> Vec<Left> {
+    /// What is in a place, each entry as `each` has it.
+    fn of(&self, place: Place, each: fn(&Self, Place, &OsStr) -> Option<Left>) -> Vec<Left> {
         let blocked = self.in_the_way(place).is_some();
         let names = self.entries(place);
         let Some(names) = names.ok().filter(|_| !blocked) else {
@@ -857,7 +868,7 @@ impl Notes {
             return vec![left];
         };
         let names = names.iter();
-        let mut all: Vec<Left> = names.filter_map(|name| self.get(place, name)).collect();
+        let mut all: Vec<Left> = names.filter_map(|name| each(self, place, name)).collect();
         let held = self.held(place);
         all.extend(held.iter().map(|held| self.get_held(place, held)));
         all.sort_by(|a, b| (&a.branch, a.pull, &a.name).cmp(&(&b.branch, b.pull, &b.name)));
@@ -867,8 +878,10 @@ impl Notes {
     /// Every note there is, those of earlier versions last.
     pub fn all(&self) -> Vec<Left> {
         self.recover();
-        let (busy, _none) = self.busy();
-        let mut all = self.of(Place::Unfinished);
+        let (busy, none) = self.busy();
+        let mut all = self.of(Place::Unfinished, Self::get);
+        // Those of earlier versions can take long to read, and nobody has to wait for that.
+        drop(none);
         for left in &mut all {
             let open = left.pull.is_none() && left.never.is_none() && left.broken.is_none();
             left.busy = busy.filter(|_| open);
@@ -878,7 +891,7 @@ impl Notes {
             }
         }
         let before = [Place::Publishes, Place::Merges];
-        all.extend(before.into_iter().flat_map(|p| self.of(p)));
+        all.extend(before.into_iter().flat_map(|p| self.of(p, Self::get)));
         all
     }
 
@@ -927,7 +940,7 @@ impl Notes {
             let all = self.entries(place).map_err(failed)?;
             let entry = all
                 .into_iter()
-                .find(|entry| self.get(place, entry).as_ref().is_some_and(is))
+                .find(|entry| self.look(place, entry).as_ref().is_some_and(is))
                 .or_else(|| {
                     let mut held = self.held(place).into_iter();
                     held.find(|h| is(&self.get_held(place, h))).map(|h| h.0)

@@ -1875,3 +1875,32 @@ fn a_page_that_is_loaded_again_is_told_of_a_publish_that_goes_on() {
     assert_eq!((left.notes.len(), &left.notes[0].name), (1, &plan.commit));
     assert!(starts(&w.publisher, w.setup(), w.request()).is_err());
 }
+
+#[cfg(unix)]
+#[test]
+fn a_large_note_of_an_earlier_version_holds_up_no_publish() {
+    use std::time::Duration;
+    let w = World::new("large-earlier");
+    let other = w.beside();
+    let (job, plan) = other.asked();
+    let dir = w.dir.join("data").join("publishes");
+    fs::create_dir_all(&dir).unwrap();
+    // It takes no room on the disk, and longer to read than anybody waits.
+    let large = fs::File::create(dir.join(format!("{}.json", "d".repeat(40)))).unwrap();
+    large.set_len(1 << 40).unwrap();
+    std::thread::scope(|all| {
+        let (done, ended) = std::sync::mpsc::channel::<()>();
+        let list = all.spawn(|| w.publisher.unfinished());
+        // The list ends after the publish, or at the latest then.
+        all.spawn(move || {
+            let _ = ended.recv_timeout(Duration::from_secs(50));
+            large.set_len(0).unwrap();
+        });
+        std::thread::sleep(Duration::from_millis(300));
+        let state = other.yes(job, &plan);
+        assert!(!list.is_finished(), "the publish waited for the list");
+        drop(done);
+        assert!(matches!(state, State::Opened { .. }), "{state:?}");
+        assert_eq!(list.join().unwrap().len(), 1);
+    });
+}
