@@ -1744,7 +1744,7 @@ describe("the note of a publish", () => {
     const said = screen.getByTestId("note");
     expect(plain(said)).toBe(
       "Nobody can say whether another editor window is publishing this right now. See its pull requests on GitHubChosen for it: local/sample.one@1.0.1. Reviewed commit " +
-        `${own.name}.The file by which editor windows know of each other can't be used. Nothing can be published or forgotten until it can.Look again`,
+        `${own.name}.The file by which editor windows know of each other can't be used. Until it can, nothing can be published, and this note can't be forgotten.Look again`,
     );
     expect(said.querySelector("details")?.textContent).toContain(path);
     expect(names(said)).toEqual(["See its pull requests on GitHub", "Look again"]);

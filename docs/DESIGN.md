@@ -827,28 +827,29 @@ by its source, id and version, wherever its file is, and the commit, and no text
 over all of that stands beside it, and a note that does not fit its hash, or has none, is damaged.
 The branch is that of the first version, and none is named twice; a note that says otherwise is
 damaged. It goes when GitHub answers that the pull request was opened with the reviewed commit, and
-names the account that said yes. In every other case it stays: a lost answer, a refusal, a crash, or
-a pull request with other contents or without that account, whose number is added when GitHub named
-it. That GitHub refused, or was never asked, is added too, and then the note says so. When that
-cannot be written, the window says it, and for as long as it knows, it says of that note that no
-pull request was opened. The publish writes over its own note, and removes it, only while that is an
-ordinary file and letter by letter what it wrote itself: a note that anything else changed meanwhile
-stays as it is, and the window says that what is known now could not be noted, or that the note could
-not be removed. A note that cannot be read at that moment is told as that, and not as changed or
-gone. There may be no note left to lead to GitHub, so a failure after the push names the branch too,
-and the window has the link to its pull requests beside it. One that is gone is written again. That
-goes for every end alike, also when GitHub's answer was lost, when the editor's end stopped it or
-when it broke down in the middle: once the note is there, one function (`Send::settle`) brings it to
-what is known, and there is no way out beside it. A publish that is stopped on its way to GitHub is
-told as "not known", never as cancelled. A note that was written, and of which the computer doesn't
-confirm that it is saved for good, is there and can be read: the window says just that, and not that
-it could not be noted. It tells its own note by the number of the publish alone: the file has the
-name of the commit, and two publishes can make the same one. What the note itself says counts more,
-and so does that the notes are in use. Else the app does not know, and does not try to find out:
-"This editor doesn't know how this publish ended. Look on GitHub whether its pull request was
-opened." The pull request may be open, when only the note could not be removed or the app ended in
-between. It names what was chosen and the commit that was reviewed, and nothing of what the branch
-has now, with two things to do:
+names the account that said yes. It goes too when git says that the same branch with the same commit
+was there already, for then this publish sent nothing. In every other case it stays: a lost answer,
+a refusal, a crash, or a pull request with other contents or without that account, whose number is
+added when GitHub named it. That GitHub refused, or was never asked, is added too, and then the note
+says so. When that cannot be written, the window says it, and for as long as it knows, it says of
+that note that no pull request was opened. The publish writes over its own note, and removes it,
+only while that is an ordinary file and letter by letter what it wrote itself: a note that anything
+else changed meanwhile stays as it is, and the window says that what is known now could not be
+noted, or that the note could not be removed. A note that cannot be read at that moment is told as
+that, and not as changed or gone. There may be no note left to lead to GitHub, so a failure after
+the push names the branch too, and the window has the link to its pull requests beside it. One that
+is gone is written again. That goes for every end alike, also when GitHub's answer was lost, when
+the editor's end stopped it or when it broke down in the middle: once the note is there, one
+function (`Send::settle`) brings it to what is known, and there is no way out beside it. A publish
+that is stopped on its way to GitHub is told as "not known", never as cancelled. A note that was
+written, and of which the computer doesn't confirm that it is saved for good, is there and can be
+read: the window says just that, and not that it could not be noted. It tells its own note by the
+number of the publish alone: the file has the name of the commit, and two publishes can make the
+same one. What the note itself says counts more, and so does that the notes are in use. Else the app
+does not know, and does not try to find out: "This editor doesn't know how this publish ended. Look
+on GitHub whether its pull request was opened." The pull request may be open, when only the note
+could not be removed or the app ended in between. It names what was chosen and the commit that was
+reviewed, and nothing of what the branch has now, with two things to do:
 
 - **A link** to all pull requests, open and ended, that a branch of this name has had in the flows
   repository, or to the pull request when its number is known. Without a pull request the branch may
@@ -907,31 +908,32 @@ written or forgotten through such a link, and no setting is read through it: it 
 another of the three, and the same note would be there twice.
 
 One editor at a time writes to GitHub: from before the push until GitHub has answered, and while a
-note is forgotten, it holds a lock (`unfinished/sending.lock`), which the system lets go of when the
-program ends in any way. Another editor that wants to write says that the notes are in use right
-now, and to try again: a lock that is held does not say what for. One that lists the notes looks
-first whether the lock is held, and makes its file when there is none yet, so that this holds for
-the very first publish too. While it is, a note of which nobody knows how it ended says "The notes
-are in use right now, so this publish may still be going on.", with the link, and no word of its
-branch or of forgetting it. That look shares the lock with others that look, only until the notes of
-this version are read, and one that wants to write waits a second for it. Notes of earlier versions
-can be of any size: a publish does not read them at all, but only looks whether what is there can be
-a note. The first list of the window does the same, so it has all that holds a publish, and comes
-soon; what earlier versions noted follows on its own once it is read. A pipe, a link or anything else in place of the lock is
-not opened, for that could wait for good. Then no publish starts and no note is forgotten, and the
-window says that the file can't be used, which is something else than notes that are in use: such a
-note says "Nobody can say whether another editor window is publishing this right now.", with the
-path under Details. Nothing is decided by a time: how long a note is there says nothing. The window
-reads the notes again when the person comes back to it, when the dialog opens, and after something
-was refused, since another editor may have changed them. When they were to be read again while that
-is done, it is done once more after it. A reading that is not answered in ten seconds may be lost,
-so the window asks again; an answer that comes later still counts, unless a later question was
-answered before it. It goes on asking until an answer was taken, whatever it knew before.
-A list that is read while an editor writes may miss a note that is just being written over, or not
-be able to read it. So the host says whether it shared the lock, and without that the window keeps
-such a note as it was and asks again: only a list under the lock says that a note is gone. The notes
-of earlier versions are read beside that, on their own: the host reads those once at a time, and
-then only for the last who asked. A note that was just forgotten or set aside leaves the list at
+note of this version is forgotten or anything is set aside, it holds a lock
+(`unfinished/sending.lock`), which the system lets go of when the program ends in any way. Another
+editor that wants to write says that the notes are in use right now, and to try again: a lock that
+is held does not say what for. One that lists the notes looks first whether the lock is held, and
+makes its file when there is none yet, so that this holds for the very first publish too. While it
+is, a note of which nobody knows how it ended says "The notes are in use right now, so this publish
+may still be going on.", with the link, and no word of its branch or of forgetting it. That look
+shares the lock with others that look, only until the notes of this version are read, and one that
+wants to write waits a second for it. Notes of earlier versions can be of any size: a publish does
+not read them at all, but only looks whether what is there can be a note. The first list of the
+window does the same, so it has all that holds a publish, and comes soon; what earlier versions
+noted follows on its own once it is read. A pipe, a link or anything else in place of the lock is
+not opened, for that could wait for good. Then no publish starts and no note of this version is
+forgotten, and the window says that the file can't be used, which is something else than notes that
+are in use: such a note says "Nobody can say whether another editor window is publishing this right
+now.", with the path under Details. Nothing is decided by a time: how long a note is there says
+nothing. The window reads the notes again when the person comes back to it, when the dialog opens,
+and after something was refused, since another editor may have changed them. When they were to be
+read again while that is done, it is done once more after it. A reading that is not answered in ten
+seconds may be lost, so the window asks again; an answer that comes later still counts, unless a
+later question was answered before it. It goes on asking until an answer was taken, whatever it knew
+before. A list that is read while an editor writes may miss a note that is just being written over,
+or not be able to read it. So the host says whether it shared the lock, and without that the window
+keeps such a note as it was and asks again: only a list under the lock says that a note is gone. The
+notes of earlier versions are read beside that, on their own: the host reads those once at a time,
+and then only for the last who asked. A note that was just forgotten or set aside leaves the list at
 that moment, by its name and its contents, whether the list can be read again or not, and an answer
 to a reading that began before does not bring it back.
 
@@ -945,16 +947,17 @@ note, if there is one.
 **Earlier versions of the app** kept their notes in `publishes` and `merges`. They are read where
 they are, only for a line each: "Started with an earlier version" when it names a branch, else "Note
 of an earlier version", with a link to GitHub, and "Forget". That is done only while this editor
-holds the locks of such a version; when they are held, the window says to close such a version. The
-size of such a note does not matter: only its hash is compared. The lock above shows whether an
-editor that knows it is publishing, and nothing of an earlier version, which publishes and waits for
-a yes without it. The locks of such a version show only that it goes on with its notes, or writes
-one at that moment. So the window does not claim to know, and says beside these notes to close
-earlier versions of the editor before publishing. An earlier version that is opened still goes on
-with its own notes as it always did: it can finish a publish, remove its branch, and merge its pull
-request. The last account and the chosen agent stay in those folders, where both read them. Such a
-version also kept a list of what reviews found there (`findings.json` and the files beside it). This
-one does not read, move or delete it, whatever is in its place.
+holds the locks of such a version (`merges/merges.lock` and `merges/notes.lock`), and not the one
+above; when they are held, the window says to close such a version. The size of such a note does not
+matter: only its hash is compared. The lock above shows whether an editor that knows it is
+publishing, and nothing of an earlier version, which publishes and waits for a yes without it. The
+locks of such a version show only that it goes on with its notes, or writes one at that moment. So
+the window does not claim to know, and says beside these notes to close earlier versions of the
+editor before publishing. An earlier version that is opened still goes on with its own notes as it
+always did: it can finish a publish, remove its branch, and merge its pull request. The last account
+and the chosen agent stay in those folders, where both read them. Such a version also kept a list of
+what reviews found there (`findings.json` and the files beside it). This one does not read, move or
+delete it, whatever is in its place.
 
 A cancel, a failure and the end of the app stop every program it started and delete the
 temporary folder. Once the branch is being sent the app waits at most 30 seconds for the end, and 5

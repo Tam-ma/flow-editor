@@ -191,8 +191,8 @@ export function Note(
           {busy === "unknown" ? (
             <>
               <p>
-                The file by which editor windows know of each other can't be used. Nothing can be
-                published or forgotten until it can.
+                The file by which editor windows know of each other can't be used. Until it can,
+                nothing can be published, and this note can't be forgotten.
               </p>
               <Details>
                 <code>{note.path}</code>
