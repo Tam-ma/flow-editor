@@ -958,8 +958,9 @@ The version in use is that of the newest deploy that worked, and the last deploy
 This comes from GitHub's deployments and from the report of the deploy run. A Lite version is in use
 only when the whole run has ended, for that waits until the gateway has read it. The report of a run
 that ended is fetched once for each attempt. What GitHub does not say, or says in two ways, is "not
-known", with the reason and the run. It is asked every minute, or every 20 seconds during a deploy,
-and no more when nothing will change.
+known", with the reason and the run. It is asked again by itself only while
+a commit that is known to be on `main` is being deployed, every 20 seconds. A pull request is not
+followed: whatever else may have changed is seen with "Look again".
 
 **Live** is said only where the product reads what is deployed to it. The same answer brings
 `flows.json` of `main` as it is at that moment, and each target there has `read_by_product`, with a

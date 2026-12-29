@@ -292,9 +292,7 @@ describe("publishing a draft", () => {
     click("publish-check");
     await until("failed");
     const said = plain(screen.getByTestId("publish-failed"));
-    expect(said).toBe(
-      "No pull request was opened. The pull request could not be prepared.",
-    );
+    expect(said).toBe("No pull request was opened. The pull request could not be prepared.");
     const dialogEl = screen.getByTestId("publish");
     expect(dialogEl.textContent).toContain(`Prepare the pull request: ${message}`);
     expect(dialogEl.querySelector('[data-is="wrong"]')?.textContent).toBe("Publishing");
@@ -1070,7 +1068,7 @@ describe("a published version", () => {
     expect(production.dataset.at).toBe("deploying");
     expect(production.textContent).toContain("Deployed: 0.9.0");
     expect(asked()).toBe(1);
-    await pass(EVERY_MS.deploying - 100);
+    await pass(EVERY_MS - 100);
     expect(asked()).toBe(1);
     host.publisher.answer = merged("1.0.0");
     host.publisher.deployAnswer = {
@@ -1080,7 +1078,7 @@ describe("a published version", () => {
     await pass(200);
     expect(asked()).toBe(2);
     expect(screen.getByTestId("where-sample.one-production").dataset.at).toBe("active");
-    await pass(10 * EVERY_MS.open);
+    await pass(30 * EVERY_MS);
     expect(asked()).toBe(2);
   });
 
@@ -1130,7 +1128,7 @@ describe("a published version", () => {
     await act(() => vi.advanceTimersByTimeAsync(0));
     const asked = host.publisher.calls.length;
     fireEvent.click(button("Close"));
-    await act(() => vi.advanceTimersByTimeAsync(10 * EVERY_MS.open));
+    await act(() => vi.advanceTimersByTimeAsync(30 * EVERY_MS));
     expect(host.publisher.calls.length).toBe(asked);
   });
 });

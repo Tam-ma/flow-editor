@@ -1121,11 +1121,42 @@ it("asks GitHub again only while something can change", async () => {
   await pass(0);
   expect(result.current.progress?.pull).toMatchObject({ number: 5, state: "merged" });
   expect(asked()).toBe(1);
-  await pass(EVERY_MS.deploying);
+  await pass(EVERY_MS);
   expect(asked()).toBe(2);
   unmount();
-  await pass(EVERY_MS.open * 3);
+  await pass(EVERY_MS * 9);
   expect(asked()).toBe(2);
+});
+
+it("follows no pull request, and asks nothing by itself when GitHub did not answer", async () => {
+  const host = new MemoryPublisher();
+  const pull = { number: 5, state: "OPEN", files: { nodes: [{ path: version.file }] } };
+  vi.useFakeTimers();
+  const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+  const asked = () => host.calls.filter((c) => c.startsWith("progress")).length;
+  // GitHub gives no history of main for the file.
+  host.answer = { open: { nodes: [pull] } };
+  const { result, unmount } = renderHook(() => useProgress(host, [version], true));
+  await pass(0);
+  expect(result.current.progress?.pull?.number).toBe(5);
+  await pass(3600_000);
+  expect(asked()).toBe(1);
+  await act(async () => result.current.again());
+  expect(asked()).toBe(2);
+  await pass(3600_000);
+  expect(asked()).toBe(2);
+  unmount();
+  // Nothing is known of a commit either when it doesn't answer.
+  host.answer = null;
+  const progress = host.progress.bind(host);
+  host.progress = async (...what) => {
+    await progress(...what);
+    throw new Error("no answer");
+  };
+  const failing = renderHook(() => useProgress(host, [version], true));
+  await pass(3600_000);
+  expect(failing.result.current.error).toBe("no answer");
+  expect(asked()).toBe(3);
 });
 
 describe("the versions to choose from", () => {

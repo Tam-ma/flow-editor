@@ -146,7 +146,8 @@ describe("where a version is", () => {
     expect(staging(answer(pull(), [old]))).toMatchObject({
       active: "1.1.0",
       where: { at: "not-there", why: "it is not merged yet" },
-      settled: false,
+      // A pull request is not followed: only a deploy of what is on main is looked at by itself.
+      settled: true,
     });
     expect(staging(answer(pull({ state: "CLOSED" }), [old])).settled).toBe(true);
     // Without its pull request nobody can say.

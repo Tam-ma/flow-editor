@@ -562,8 +562,8 @@ export const useGoesOn = (session: PublishSession) =>
 export const useFound = (session: PublishSession) =>
   useSyncExternalStore(session.subscribe, session.getFound, session.getFound);
 
-/** How often GitHub is asked, while something can still change. */
-export const EVERY_MS = { open: 60_000, deploying: 20_000 };
+/** How often GitHub is asked by itself while a deploy goes on. */
+export const EVERY_MS = 20_000;
 
 export interface Looked {
   progress: PublishProgress | null;
@@ -576,7 +576,7 @@ export interface Looked {
 
 /**
  * What became of some versions, the first of which names the pull request. GitHub is asked now
- * and, with `follow`, again while something can change and this is shown.
+ * and, with `follow`, again while what is on `main` is being deployed and this is shown.
  */
 export function useProgress(
   host: PublishHost,
@@ -598,6 +598,8 @@ export function useProgress(
     let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let busy = false;
+    /** A deploy goes on, as far as GitHub said last. */
+    let goesOn = false;
     /** The reports of the runs that have ended, by run and attempt. */
     const reports = new Map<string, string>();
     const keys = new Map<string, string>();
@@ -615,7 +617,6 @@ export function useProgress(
       clearTimeout(timer);
       busy = true;
       setState((s) => ({ ...s, looking: true }));
-      let next: number | null = EVERY_MS.open;
       try {
         const answer = await host.progress(first.folder, first.id, first.version, first.file);
         const deploys = new Map<string, DeployAnswer>();
@@ -624,17 +625,17 @@ export function useProgress(
           commit = runToAsk(versions, answer, deploys);
         }
         const progress = readProgress(versions, answer, deploys);
-        next = progress.settled ? null : deploys.size ? EVERY_MS.deploying : EVERY_MS.open;
+        goesOn = !progress.settled;
         if (live) setState({ progress, error: null, looking: false, at: new Date() });
       } catch (e) {
         if (live) setState((s) => ({ ...s, error: failure(e), looking: false }));
       }
       busy = false;
-      if (live && follow && next !== null) timer = setTimeout(wait, next);
+      if (live && follow && goesOn) timer = setTimeout(wait, EVERY_MS);
     };
     // Nobody looks at a window that is hidden.
     const wait = () => {
-      if (document.hidden) timer = setTimeout(wait, EVERY_MS.deploying);
+      if (document.hidden) timer = setTimeout(wait, EVERY_MS);
       else void now();
     };
     look.current = () => void now();

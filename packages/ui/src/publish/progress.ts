@@ -116,7 +116,7 @@ export interface PublishProgress {
   versions: VersionProgress[];
   /** The open pull requests, with their files. */
   others: PullStatus[];
-  /** Nothing more will change by itself. */
+  /** No deploy of what is on `main` is on its way: a pull request is not waited for. */
   settled: boolean;
 }
 
@@ -423,11 +423,11 @@ export function readProgress(
     return { ...v, product, channels, use: useOf(answer, product), merged };
   });
   const waiting = out.some((v) => v.channels.some((c) => c.where.at === "deploying"));
-  const { pull = null, commit = null } = origins[0] ?? {};
+  const { pull = null } = origins[0] ?? {};
   return {
     pull,
     versions: out,
     others: openOnes(answer),
-    settled: commit === null ? !pull || pull.state === "closed" : !waiting,
+    settled: !waiting,
   };
 }
