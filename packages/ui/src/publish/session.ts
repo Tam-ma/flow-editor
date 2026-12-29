@@ -335,13 +335,12 @@ export class PublishSession {
 
   /**
    * Forgets a note on this computer, as it was shown, and calls `done` before it is seen to be
-   * gone. What can never be read as a note is set aside instead. Why that was not done, or null.
+   * gone. Why that was not done, or null.
    */
   async forget(note: PublishNote, done: () => void): Promise<string | null> {
-    const { place, id, name, mark, broken } = note;
+    const { place, id, name, mark } = note;
     try {
-      if (broken === "no-note") await this.host.setAside(place, id);
-      else await this.host.forget(place, name, mark ?? "");
+      await this.host.forget(place, name, mark ?? "");
     } catch (e) {
       await this.refresh();
       return failure(e);

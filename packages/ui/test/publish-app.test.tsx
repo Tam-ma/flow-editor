@@ -1987,66 +1987,46 @@ describe("the note of a publish", () => {
     await until("confirm");
   });
 
-  it("that can never be read is named, and set aside with a click only", async () => {
-    const path = "/made/up/unfinished/b.json";
-    const none = { branch: null, versions: [], mark: null, broken: "no-note" as const, path };
-    const host = await noted({ ...other, ...none, id: "622e6a736f6e" });
-    const said = await screen.findByTestId("note");
-    expect(plain(said)).toContain(`It is ${other.name}.json. Nothing can be published until`);
-    expect(plain(said)).toContain("in the app's folder");
-    expect(plain(said)).toContain("Nobody knows which publish it was of: look on GitHub first.");
-    // The whole path only for who asks for it.
-    expect(plain(said)).not.toContain(path);
-    expect(said.textContent).toContain(path);
-    expect(names(said)).toEqual(["See the pull requests on GitHub", "Set it aside"]);
-    await write();
-    await waitFor(() =>
-      expect(screen.getByTestId("publish-summary")).toHaveProperty("value", note.slice(0, -1)),
-    );
-    expect(button("Check and review it").disabled).toBe(true);
-    host.publisher.keeps = "it could not be renamed: no";
-    fireEvent.click(button("Set it aside"));
-    expect(plain(await screen.findByTestId("not-forgotten"))).toBe(
-      "It was not set aside. It could not be renamed: no.",
-    );
-    host.publisher.keeps = null;
-    fireEvent.click(button("Set it aside"));
-    expect((await screen.findByTestId("forgotten")).textContent).toBe(
-      "It was set aside, and nothing in it was changed.",
-    );
-    expect(host.publisher.calls.some((c) => c.startsWith("forget"))).toBe(false);
-    // By what tells it apart from one that is shown alike.
-    expect(host.publisher.calls).toContain("set aside unfinished 622e6a736f6e");
-    await waitFor(() => expect(button("Check and review it").disabled).toBe(false));
-  });
-
-  it("that has its name in another spelling is named as it is", async () => {
-    const none = { branch: null, versions: [], mark: null, broken: "no-note" as const, path: null };
-    await noted({ ...other, ...none, name: "b.JSON", id: "622e4a534f4e" });
-    expect(plain(await screen.findByTestId("note"))).toContain("It is b.JSON. Nothing can be");
-  });
-
-  it("has something in the way of its folder, which is named and set aside in the same way", async () => {
-    for (const place of ["unfinished", "publishes", "merges"] as const) {
-      const path = `/made/up/${place}`;
-      const none = { branch: null, versions: [], mark: null, broken: "no-note" as const, path };
-      const host = await noted({ ...other, ...none, place, id: "", name: "", publish: null });
+  it("that can never be read is shown where it is, and only the person moves it", async () => {
+    const none = { branch: null, versions: [], mark: null, broken: "no-note" as const };
+    const holds = async (more: Partial<PublishNote>, path: string, says: string) => {
+      const host = await noted({ ...other, ...none, ...more, path });
       const said = await screen.findByTestId("note");
-      expect(screen.queryByTestId("earlier")).toBe(null);
+      expect(plain(said)).toContain(says);
       expect(plain(said)).toContain(
-        "is where a folder of notes belongs, and is no folder, or only a link to one.",
+        `It is ${path}. Nothing can be published while it is there, and the editor doesn't move or change it. Move it to another folder yourself, and then look again.`,
       );
-      expect(plain(said)).toContain(`It is ${place}. Nothing can be published until`);
-      expect(plain(said)).not.toContain(path);
-      expect(said.textContent).toContain(path);
+      expect(plain(said).includes("starts with a dot")).toBe(path.includes("/."));
+      expect(screen.queryByTestId("earlier")).toBe(null);
+      // Nothing here touches it: something else may have its name by then.
+      expect(names(said)).toEqual(["See the pull requests on GitHub", "Look again"]);
       await write();
       await waitFor(() =>
         expect(screen.getByTestId("publish-summary")).toHaveProperty("value", note.slice(0, -1)),
       );
       expect(button("Check and review it").disabled).toBe(true);
-      fireEvent.click(button("Set it aside"));
-      await screen.findByTestId("forgotten");
-      expect(host.publisher.calls).toContain(`set aside ${place} `);
+      return host;
+    };
+    // A note was written in its place meanwhile: that is what is shown then.
+    const unknown = "Nobody knows which publish it was of: look on GitHub first.";
+    let host = await holds({ id: "622e6a736f6e" }, "/made/up/unfinished/b.json", unknown);
+    host.publisher.left = [other];
+    fireEvent.click(button("Look again"));
+    await screen.findByRole("button", { name: "Forget this note" });
+    expect(host.publisher.left).toEqual([other]);
+    cleanup();
+    host = await holds({ id: "2e622e68656c64" }, "/made/up/unfinished/.b.held", unknown);
+    host.publisher.left = [];
+    fireEvent.click(button("Look again"));
+    await waitFor(() => expect(button("Check and review it").disabled).toBe(false));
+    expect(screen.queryByTestId("note")).toBe(null);
+    cleanup();
+    for (const place of ["unfinished", "publishes", "merges"] as const) {
+      const whole = { place, id: "", name: "", publish: null };
+      const says = "is where a folder of notes belongs, and is no folder, or only a link to one.";
+      host = await holds(whole, `/made/up/${place}`, says);
+      host.publisher.left = [];
+      fireEvent.click(button("Look again"));
       await waitFor(() => expect(button("Check and review it").disabled).toBe(false));
       cleanup();
     }

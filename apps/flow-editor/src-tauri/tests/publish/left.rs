@@ -315,8 +315,17 @@ fn a_version_with_a_note_does_not_go_along_with_another() {
 
 const UNREAD: &str = "A note can't be read right now. Try again.";
 const NO_NOTE: &str = "Something in the app's folder has the name of a note, or of a folder of \
-                       notes, and can't be read as one. Nothing is published before it is set \
-                       aside.";
+                       notes, and can't be read as one. Nothing is published before it is moved \
+                       away.";
+
+/// The person moves what is in the way to another place, as the window asks. The editor never does.
+fn moved(w: &World, file: &std::path::Path) -> std::path::PathBuf {
+    let to = w.dir.join("moved");
+    fs::create_dir_all(&to).unwrap();
+    let to = to.join(fs::read_dir(&to).unwrap().count().to_string());
+    fs::rename(file, &to).unwrap();
+    to
+}
 
 #[test]
 fn nothing_is_published_while_a_note_or_their_folder_cannot_be_read() {
@@ -351,7 +360,7 @@ fn nothing_is_published_while_a_note_or_their_folder_cannot_be_read() {
 }
 
 #[test]
-fn what_can_never_be_a_note_is_only_set_aside_by_the_person() {
+fn what_can_never_be_a_note_is_only_moved_by_the_person() {
     let w = World::new("no-note-at-all");
     let file = w.left(&"d".repeat(40));
     fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -363,80 +372,35 @@ fn what_can_never_be_a_note_is_only_set_aside_by_the_person() {
         fs::create_dir(&file).unwrap();
         fs::write(file.join("theirs"), "kept").unwrap();
     };
-    // What was set aside before is not written over.
-    let aside = |n: usize| file.with_extension(format!("set-aside-{n}"));
-    fs::write(aside(1), "earlier").unwrap();
-    for (i, odd) in [
+    let mut away = vec![];
+    for odd in [
         &large as &dyn Fn(),
         &folder,
         #[cfg(unix)]
         &pipe,
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    ] {
         odd();
         let (data, setup, request) = (w.dir.join("data"), w.setup(), w.request());
-        let (shown, no, kept, after) = soon(move || {
+        let (shown, no, kept) = soon(move || {
             let editor = Publisher::default();
             editor.watch(data);
             let shown = editor.unfinished().remove(0);
             let no = starts(&editor, setup, request).unwrap_err();
             let kept = editor.forget(shown.place, &shown.name, "").unwrap_err();
-            editor.set_aside(Place::Unfinished, &shown.id).unwrap();
-            (shown, no, kept, editor.unfinished())
+            (shown, no, kept)
         });
         assert_eq!((shown.broken, shown.mark), (Some(Broken::NoNote), None));
         // The window can say where it is.
         assert_eq!(shown.path, Some(file.display().to_string()));
         assert_eq!((no.kind, &*no.message), (ErrorKind::Io, NO_NOTE));
         assert_eq!(kept.kind, ErrorKind::Io);
-        // It has another name now, and nothing holds a publish any more.
-        assert!(after.is_empty() && !file.exists() && aside(i + 2).exists());
+        // It is as it was, until the person moves it.
+        away.push(moved(&w, &file));
     }
-    assert_eq!(fs::read(aside(1)).unwrap(), b"earlier");
-    assert_eq!(fs::metadata(aside(2)).unwrap().len(), 4 * 1024 * 1024 + 1);
-    assert_eq!(fs::read(aside(3).join("theirs")).unwrap(), b"kept");
+    assert_eq!(fs::metadata(&away[0]).unwrap().len(), 4 * 1024 * 1024 + 1);
+    assert_eq!(fs::read(away[1].join("theirs")).unwrap(), b"kept");
     w.noted(&w.publisher);
     assert!(matches!(w.confirmed(), State::Opened { .. }));
-}
-
-#[test]
-fn only_what_can_never_be_a_note_is_set_aside() {
-    let (w, note) = left("set-aside");
-    let file = w.left(&note.name);
-    // A note, a damaged one, and one that is gone.
-    for text in [fs::read_to_string(&file).unwrap(), "{ damaged".into()] {
-        fs::write(&file, &text).unwrap();
-        assert!(w.publisher.set_aside(Place::Unfinished, &note.id).is_err());
-        assert_eq!(fs::read_to_string(&file).unwrap(), text);
-    }
-    fs::remove_file(&file).unwrap();
-    assert!(w.publisher.set_aside(Place::Unfinished, &note.id).is_err());
-    assert!(w
-        .publisher
-        .set_aside(Place::Unfinished, "../merges/findings")
-        .is_err());
-    fs::create_dir(&file).unwrap();
-    // Not while another editor writes to GitHub.
-    let lock = fs::File::create(file.with_file_name("sending.lock")).unwrap();
-    lock.lock().unwrap();
-    assert!(w.publisher.set_aside(Place::Unfinished, &note.id).is_err());
-    assert!(file.exists());
-    lock.unlock().unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = file.parent().unwrap();
-        let allow = |mode| fs::set_permissions(dir, fs::Permissions::from_mode(mode)).unwrap();
-        allow(0o500);
-        let done = w.publisher.set_aside(Place::Unfinished, &note.id);
-        allow(0o700);
-        let e = done.unwrap_err();
-        assert_eq!(e.kind, ErrorKind::Io);
-        assert!(e.message.contains("could not be renamed"), "{e}");
-        assert!(file.exists());
-    }
 }
 
 #[test]
@@ -596,8 +560,6 @@ fn a_note_that_cannot_be_read_now_is_not_damaged_and_stays() {
     assert_eq!((shown.broken, &shown.mark), (Some(Broken::Unread), &None));
     assert_eq!(shown.path, Some(file.display().to_string()));
     assert_eq!(forget(&w, &shown).unwrap_err().kind, ErrorKind::Io);
-    // It may be read again, so it is not set aside either.
-    assert!(w.publisher.set_aside(Place::Unfinished, &note.id).is_err());
     assert!(file.exists());
     allow(0o600);
     assert_eq!(w.publisher.unfinished(), std::slice::from_ref(&note));
@@ -607,12 +569,10 @@ fn a_note_that_cannot_be_read_now_is_not_damaged_and_stays() {
     allow(0o300);
     let shown = w.publisher.unfinished().remove(0);
     let e = starts(&w.publisher, w.setup(), w.request()).unwrap_err();
-    let aside = w.publisher.set_aside(Place::Unfinished, "");
     allow(0o700);
     assert_eq!((shown.broken, &*shown.id), (Some(Broken::Unread), ""));
     assert_eq!(shown.path, Some(dir.display().to_string()));
     assert_eq!((e.kind, &*e.message), (ErrorKind::Io, UNREAD));
-    assert!(aside.is_err());
     assert_eq!(w.publisher.unfinished(), [note]);
 }
 
@@ -1083,7 +1043,6 @@ fn whatever_ends_as_a_note_does_and_is_none_holds_every_publish() {
     let commit = "d".repeat(40);
     for own in [
         "sending.lock".into(),
-        format!("{commit}.set-aside-1"),
         format!(".{commit}.json.1-0.next"),
     ] {
         fs::write(dir.join(own), "").unwrap();
@@ -1099,6 +1058,7 @@ fn whatever_ends_as_a_note_does_and_is_none_holds_every_publish() {
         ".json".into(),
         format!("{}.json", "E".repeat(40)).into(),
         format!("{commit} 2.json").into(),
+        format!("{}.json", "x".repeat(250)).into(),
     ];
     for name in &odd {
         fs::write(dir.join(name), "kept").unwrap();
@@ -1130,36 +1090,17 @@ fn whatever_ends_as_a_note_does_and_is_none_holds_every_publish() {
         // The window is told where each one is, and can say it.
         serde_json::to_value(&shown).unwrap();
         assert!(shown[0].path.as_ref().unwrap().contains("unfinished"));
-        let full = outside.with_extension("");
-        for name in [
-            "../outside",
-            full.to_str().unwrap(),
-            "sending",
-            "notes/../notes",
-            "x",
-        ] {
-            assert!(
-                w.publisher.set_aside(Place::Unfinished, name).is_err(),
-                "{name}"
-            );
-        }
-        w.publisher
-            .set_aside(Place::Unfinished, &shown[0].id)
-            .unwrap();
+        moved(&w, &dir.join(&odd[left]));
     }
     assert!(w.publisher.unfinished().is_empty());
     assert_eq!(fs::read(&outside).unwrap(), b"theirs");
-    // Each is there still, under another name.
-    let names = fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name());
-    let aside = names.filter(|n| n.to_string_lossy().contains(".set-aside-"));
-    assert_eq!(aside.count(), odd.len() + 1);
     assert_eq!(w.calls(), calls);
     assert!(matches!(w.confirmed(), State::Opened { .. }));
 }
 
 #[cfg(unix)]
 #[test]
-fn what_took_the_place_of_a_note_is_set_aside_and_not_forgotten() {
+fn what_took_the_place_of_a_note_is_not_forgotten() {
     for (place, dir, name) in [
         (Place::Unfinished, "unfinished", "d".repeat(40)),
         (Place::Publishes, "publishes", "d".repeat(40)),
@@ -1184,17 +1125,15 @@ fn what_took_the_place_of_a_note_is_set_aside_and_not_forgotten() {
             let e = forget(&w, &shown).unwrap_err();
             assert!(e.message.contains("could not be forgotten"), "{e}");
             assert!(fs::symlink_metadata(&file).is_ok(), "{place:?}");
-            // It never becomes a note, so it can be set aside, and holds every publish until then.
+            // It never becomes a note, and holds every publish until the person moves it.
             let shown = w.publisher.unfinished();
             assert_eq!(shown.len(), 1, "{shown:?}");
             assert_eq!(shown[0].broken, Some(Broken::NoNote), "{place:?} {link}");
             assert_eq!(shown[0].mark, None);
             let e = starts(&w.publisher, w.setup(), w.request()).unwrap_err();
             assert_eq!((e.kind, &*e.message), (ErrorKind::Io, NO_NOTE));
-            w.publisher.set_aside(place, &shown[0].id).unwrap();
+            assert_eq!(moved(&w, &file).is_symlink(), link);
             assert!(w.publisher.unfinished().is_empty());
-            let aside = file.with_extension("set-aside-1");
-            assert_eq!(aside.is_symlink(), link);
             assert_eq!(fs::read(&theirs).unwrap(), b"{ damaged");
         }
     }
@@ -1216,11 +1155,9 @@ fn a_note_with_its_name_in_another_spelling_holds_every_publish_and_is_not_writt
         // Its usual name may lead to it, and does not forget it.
         assert!(forget(&w, &note).is_err());
         assert_eq!(fs::read(&odd).unwrap(), text);
-        w.publisher
-            .set_aside(Place::Unfinished, &shown[0].id)
-            .unwrap();
-        assert!(w.publisher.unfinished().is_empty() && !odd.exists());
-        assert_eq!(fs::read(file.with_extension("set-aside-1")).unwrap(), text);
+        let away = moved(&w, &odd);
+        assert!(w.publisher.unfinished().is_empty());
+        assert_eq!(fs::read(away).unwrap(), text);
     }
 }
 
@@ -1309,6 +1246,30 @@ fn a_note_that_an_earlier_version_writes_while_it_is_forgotten_is_never_lost() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn a_note_that_an_earlier_version_writes_in_place_of_a_link_is_listed() {
+    let w = World::new("in-place-of-a-link");
+    w.noted(&w.publisher);
+    let dir = w.dir.join("data").join("publishes");
+    fs::create_dir_all(&dir).unwrap();
+    let file = dir.join(format!("{}.json", "a".repeat(40)));
+    std::os::unix::fs::symlink(w.dir.join("nowhere"), &file).unwrap();
+    let shown = w.publisher.unfinished().remove(0);
+    assert_eq!(shown.broken, Some(Broken::NoNote));
+    // Such a version writes with no lock, after the person was shown the link.
+    let next = dir.join("next");
+    fs::write(&next, "newer").unwrap();
+    fs::rename(&next, &file).unwrap();
+    // Whatever is done with what was shown, the new one stays and is shown.
+    assert!(forget(&w, &shown).is_err());
+    let now = w.publisher.unfinished();
+    assert_eq!((now.len(), &now[0].name), (1, &shown.name));
+    assert_eq!((now[0].broken, now[0].mark.is_some()), (None, true));
+    assert_eq!(fs::read(&file).unwrap(), b"newer");
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+}
+
 #[test]
 fn a_note_that_was_held_when_the_editor_crashed_is_found_again() {
     for (place, dir, name) in [
@@ -1350,10 +1311,10 @@ fn a_note_that_was_held_when_the_editor_crashed_is_found_again() {
         let shown = w.publisher.unfinished();
         assert_eq!(shown.len(), 2, "{shown:?}");
         let odd = shown.iter().find(|l| l.broken == Some(Broken::NoNote));
-        w.publisher.set_aside(place, &odd.unwrap().id).unwrap();
+        // The person is told which of the two it is.
+        assert_eq!(odd.unwrap().path, Some(held.display().to_string()));
         assert_eq!(fs::read(&file).unwrap(), b"{ damaged");
-        let aside = held.with_extension("set-aside-1");
-        assert_eq!(fs::read(aside).unwrap(), b"{ older");
+        assert_eq!(fs::read(moved(&w, &held)).unwrap(), b"{ older");
         // The very same twice is only one.
         fs::write(&held, "{ damaged").unwrap();
         let shown = w.publisher.unfinished();
@@ -1507,73 +1468,9 @@ fn a_note_of_an_earlier_version_in_another_spelling_holds_every_publish() {
         );
         let e = starts(&w.publisher, w.setup(), w.request()).unwrap_err();
         assert_eq!((e.kind, &*e.message), (ErrorKind::Io, NO_NOTE));
-        // Such a version is open, and may be at it.
-        let locks = w.dir.join("data").join("merges");
-        fs::create_dir_all(&locks).unwrap();
-        let lock = fs::File::create(locks.join("merges.lock")).unwrap();
-        lock.lock().unwrap();
-        let e = w.publisher.set_aside(place, &shown[0].id).unwrap_err();
-        assert_eq!(e.kind, ErrorKind::Busy);
-        lock.unlock().unwrap();
-        w.publisher.set_aside(place, &shown[0].id).unwrap();
-        assert_eq!(
-            fs::read(dir.join(format!("{name}.set-aside-1"))).unwrap(),
-            b"theirs"
-        );
+        assert_eq!(fs::read(moved(&w, &odd)).unwrap(), b"theirs");
         assert!(matches!(w.confirmed(), State::Opened { .. }));
     }
-}
-
-/// Some file systems take no name that is no text, and then there are no two that look alike.
-#[cfg(unix)]
-#[test]
-fn of_two_names_that_look_alike_only_the_one_that_was_chosen_is_set_aside() {
-    use std::os::unix::ffi::OsStrExt;
-    let w = World::new("alike");
-    let dir = w.unfinished();
-    fs::create_dir_all(&dir).unwrap();
-    let text = dir.join(r"a\xFFb.json");
-    let odd = dir.join(std::ffi::OsStr::from_bytes(b"a\xffb.json"));
-    fs::write(&text, "text").unwrap();
-    if fs::write(&odd, "odd").is_err() {
-        return;
-    }
-    w.noted(&w.publisher);
-    let shown = w.publisher.unfinished();
-    assert_eq!(shown[0].name, shown[1].name);
-    let hex = |name: &[u8]| -> String { name.iter().map(|b| format!("{b:02x}")).collect() };
-    w.publisher
-        .set_aside(Place::Unfinished, &hex(b"a\xffb.json"))
-        .unwrap();
-    assert!(text.exists() && !odd.exists());
-    // The name that is shown is not what it is known by.
-    assert!(w
-        .publisher
-        .set_aside(Place::Unfinished, &shown[0].name)
-        .is_err());
-    w.publisher
-        .set_aside(Place::Unfinished, &hex(br"a\xFFb.json"))
-        .unwrap();
-    assert!(w.publisher.unfinished().is_empty());
-}
-
-#[test]
-fn a_name_as_long_as_can_be_is_set_aside_under_a_short_one() {
-    let w = World::new("long-name");
-    w.noted(&w.publisher);
-    let dir = w.unfinished();
-    fs::create_dir_all(&dir).unwrap();
-    // Taken already, and not written over.
-    fs::write(dir.join("long-name.set-aside-1"), "earlier").unwrap();
-    let file = dir.join(format!("{}.json", "x".repeat(250)));
-    fs::write(&file, "theirs").unwrap();
-    assert!(starts(&w.publisher, w.setup(), w.request()).is_err());
-    let shown = w.publisher.unfinished().remove(0);
-    w.publisher.set_aside(Place::Unfinished, &shown.id).unwrap();
-    assert!(!file.exists());
-    let there = |n: usize| fs::read(dir.join(format!("long-name.set-aside-{n}"))).unwrap();
-    assert_eq!((&*there(1), &*there(2)), (&b"earlier"[..], &b"theirs"[..]));
-    assert!(matches!(w.confirmed(), State::Opened { .. }));
 }
 
 #[cfg(unix)]
@@ -1588,15 +1485,14 @@ fn a_folder_of_notes_that_leads_nowhere_is_not_an_empty_one() {
     assert_eq!(shown[0].broken, Some(Broken::NoNote));
     let e = starts(&w.publisher, w.setup(), w.request()).unwrap_err();
     assert_eq!((e.kind, &*e.message), (ErrorKind::Io, NO_NOTE));
-    // The link is set aside, and nothing is made where it leads.
-    w.publisher.set_aside(Place::Unfinished, "").unwrap();
-    assert!(dir.with_extension("set-aside-1").is_symlink());
+    // Nothing is made where the link leads.
+    assert!(moved(&w, &dir).is_symlink());
     assert!(matches!(w.confirmed(), State::Opened { .. }));
     assert!(!w.dir.join("nowhere").exists());
 }
 
 #[test]
-fn what_is_in_the_way_of_a_folder_of_notes_is_set_aside_by_the_person() {
+fn what_is_in_the_way_of_a_folder_of_notes_is_only_moved_by_the_person() {
     for (i, (place, name)) in [
         (Place::Unfinished, "unfinished"),
         (Place::Publishes, "publishes"),
@@ -1611,30 +1507,22 @@ fn what_is_in_the_way_of_a_folder_of_notes_is_set_aside_by_the_person() {
         let dir = data.join(name);
         fs::create_dir_all(&data).unwrap();
         fs::write(&dir, "theirs").unwrap();
-        // What was set aside before is not written over.
-        let aside = |n: usize| data.join(format!("{name}.set-aside-{n}"));
-        fs::write(aside(1), "earlier").unwrap();
         let shown = w.publisher.unfinished();
         assert_eq!(shown.len(), 1, "{shown:?}");
         let what = (shown[0].place, &*shown[0].id, shown[0].broken);
         assert_eq!(what, (place, "", Some(Broken::NoNote)));
         assert_eq!(shown[0].path, Some(dir.display().to_string()));
-        // It blocks until it was set aside, by nobody but the person.
+        // It blocks until it is moved, by nobody but the person.
         for _ in 0..2 {
             let e = starts(&w.publisher, w.setup(), w.request()).unwrap_err();
             assert_eq!((e.kind, &*e.message), (ErrorKind::Io, NO_NOTE));
         }
         assert!(w.calls().is_empty() && dir.is_file());
-        w.publisher.set_aside(place, "").unwrap();
-        let there = |n: usize| fs::read_to_string(aside(n)).unwrap();
-        assert_eq!((&*there(1), &*there(2)), ("earlier", "theirs"));
+        assert_eq!(fs::read(moved(&w, &dir)).unwrap(), b"theirs");
         assert!(w.publisher.unfinished().is_empty());
         assert!(matches!(w.confirmed(), State::Opened { .. }), "{name}");
         // A folder that is one is in the way of nothing. This version has no use for the last one.
         assert_eq!(dir.is_dir(), place != Place::Merges);
-        let e = w.publisher.set_aside(place, "").unwrap_err();
-        assert_eq!(e.kind, ErrorKind::Invalid);
-        assert!(!aside(3).exists());
     }
 }
 
@@ -1788,7 +1676,7 @@ fn a_link_is_no_folder_of_notes_wherever_it_leads() {
     assert_eq!((e.kind, &*e.message), (ErrorKind::Io, NO_NOTE));
     a.go_on("pause");
     assert!(matches!(a.rest(job), State::Opened { .. }));
-    b.publisher.set_aside(Place::Publishes, "").unwrap();
+    moved(&a, &publishes);
     assert!(b.publisher.unfinished().is_empty());
     std::mem::forget(b);
 }
@@ -1811,7 +1699,7 @@ fn nothing_is_done_where_a_link_in_place_of_a_folder_of_notes_leads() {
             all.sort();
             all
         };
-        // And like a note, in a spelling with which it would be set aside.
+        // And like a note, in a spelling that would hold every publish.
         let odd = ["a".repeat(40), "7".into()].map(|n| format!("{n}.JSON"));
         for name in &odd {
             fs::write(theirs.join(name), "theirs").unwrap();
@@ -1831,16 +1719,8 @@ fn nothing_is_done_where_a_link_in_place_of_a_folder_of_notes_leads() {
         assert!(matches!(w.yes(job, &plan), State::Failed { .. }), "{name}");
         assert_eq!(names(), before, "{name}");
         assert_eq!(w.branches(), "main", "{name}");
-        // Only the link is set aside.
         w.publisher.stop(std::time::Duration::from_secs(10));
-        let place = shown[0].place;
-        for name in &odd {
-            let id: String = name.bytes().map(|b| format!("{b:02x}")).collect();
-            assert!(w.publisher.set_aside(place, &id).is_err());
-        }
-        assert_eq!(names(), before, "{name}");
-        w.publisher.set_aside(place, "").unwrap();
-        assert!(dir.with_extension("set-aside-1").is_symlink());
+        assert!(moved(&w, &dir).is_symlink());
         assert_eq!(names(), before, "{name}");
         assert!(matches!(w.confirmed(), State::Opened { .. }), "{name}");
     }

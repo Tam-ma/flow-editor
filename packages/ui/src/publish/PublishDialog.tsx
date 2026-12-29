@@ -240,7 +240,7 @@ export function PublishDialog(props: Props) {
   const outcome = over && !!job && !holds && !ended;
   const rest = (
     <>
-      {forgotten && over && !ended ? <Forgotten note={forgotten} /> : null}
+      {forgotten && over && !ended ? <Forgotten /> : null}
       {own && state !== "opened" ? (
         <Note
           {...notes}
@@ -321,7 +321,7 @@ export function PublishDialog(props: Props) {
           </div>
         ) : null}
         {!ended ? null : forgotten && isStopped(forgotten) ? (
-          <Forgotten note={forgotten} />
+          <Forgotten />
         ) : (
           <Gone host={host} branch={stopped.branch} />
         )}

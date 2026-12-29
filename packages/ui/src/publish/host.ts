@@ -237,7 +237,7 @@ export interface PublishNote {
   changed?: boolean;
   /**
    * With "no-note", what has its name, or is where their folder belongs, can never be read as one:
-   * it is only to be set aside.
+   * only the person moves it away.
    */
   broken: "damaged" | "unread" | "no-note" | null;
   /** Where it is when it can't be read; or the lock, when nobody can say who publishes. */
@@ -326,8 +326,6 @@ export interface PublishHost {
    * neither asked nor told.
    */
   forget(place: PublishNote["place"], name: string, mark: string): Promise<void>;
-  /** Gives what can never be read as a note another name, and changes nothing in it. */
-  setAside(place: PublishNote["place"], id: string): Promise<void>;
   /** The pull requests the version may be in and the latest deploys, as GitHub answers. */
   progress(folder: string, id: string, version: string, file: string): Promise<unknown>;
   /** The latest deploy run of a commit of `main`. The page has the report of `have`, `id/attempt`. */

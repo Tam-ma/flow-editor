@@ -11,12 +11,6 @@ interface Props {
   onForgotten: (note: PublishNote) => void;
 }
 
-/**
- * The name of its file. What isn't shown whole is only an end in just this spelling: the id has every
- * byte of the name.
- */
-const fileOf = ({ id, name }: PublishNote) => (id.endsWith("2e6a736f6e") ? `${name}.json` : name);
-
 /** The way to all pull requests that a branch has had, open and ended. */
 export const SeeBranch = (props: {
   branch: string | null;
@@ -43,9 +37,9 @@ function Forget(props: Props & { note: PublishNote; label: string }) {
   };
   return (
     <>
-      {note.mark === null && note.broken !== "no-note" ? (
+      {note.mark === null ? (
         <button type="button" onClick={() => void session.refresh()}>
-          Try again
+          {note.broken === "no-note" ? "Look again" : "Try again"}
         </button>
       ) : (
         <button type="button" onClick={() => void forget()}>
@@ -54,8 +48,7 @@ function Forget(props: Props & { note: PublishNote; label: string }) {
       )}
       {refused === null ? null : (
         <div className="error-note" role="alert" data-testid="not-forgotten">
-          {note.broken === "no-note" ? "It was not set aside." : "It was not forgotten."}{" "}
-          {sentence(refused)}
+          It was not forgotten. {sentence(refused)}
         </div>
       )}
     </>
@@ -126,11 +119,9 @@ export function Gone(props: { host: Host; branch: string | null }) {
 }
 
 /** What was done with a note in this window. */
-export const Forgotten = (props: { note: PublishNote }) => (
+export const Forgotten = () => (
   <p role="status" data-testid="forgotten">
-    {props.note.broken === "no-note"
-      ? "It was set aside, and nothing in it was changed."
-      : "The note is gone. Forgetting it did not change GitHub."}
+    The note is gone. Forgetting it did not change GitHub.
   </p>
 );
 
@@ -206,16 +197,15 @@ export function Note(
       ) : (
         <>
           {note.broken === "no-note" ? (
-            <>
-              <p>
-                It is <code>{note.id === "" ? note.place : fileOf(note)}</code>. Nothing can be
-                published until it is set aside: it gets another name there, and nothing in it is
-                changed.
-              </p>
-              <Details>
-                <code>{note.path}</code>
-              </Details>
-            </>
+            <p>
+              It is <code>{note.path}</code>. Nothing can be published while it is there, and the
+              editor doesn't move or change it. Move it to another folder yourself, and then look
+              again.
+              {/* The id has every byte of the name. */}
+              {note.id.startsWith("2e")
+                ? " Its name starts with a dot, so your file manager may not show it."
+                : null}
+            </p>
           ) : note.mark === null ? (
             <>
               <p>Nothing can be published until it is read.</p>
@@ -229,10 +219,7 @@ export function Note(
               Forgetting it removes only the note on this computer. GitHub is not changed.
             </p>
           )}
-          <Forget
-            {...props}
-            label={note.broken === "no-note" ? "Set it aside" : "Forget this note"}
-          />
+          <Forget {...props} label="Forget this note" />
         </>
       )}
     </div>

@@ -206,8 +206,8 @@ pub fn try_lock(dir: &Path, name: &str) -> io::Result<Option<Lock>> {
     }
 }
 
-/// Held by whoever changes a note of an earlier version, or what is in the way of a folder of notes:
-/// for a moment. Such a version holds it as well.
+/// Held by whoever changes a note of an earlier version, for a moment. Such a version holds it as
+/// well.
 pub fn lock(dir: &Path) -> io::Result<Lock> {
     let until = Instant::now() + Duration::from_secs(5);
     loop {
@@ -235,25 +235,6 @@ pub fn tidy(dir: &Path) {
         if old(&e) {
             let _ = fs::remove_file(e.path());
         }
-    }
-}
-
-/// Moves a note that cannot be read out of the way, where a person can still look at it: under a
-/// name of its own, so that no earlier one is written over. Under the lock of the notes.
-fn give_another_name(file: &Path, end: &str) -> io::Result<PathBuf> {
-    // No file system has room for more in a name than this many bytes.
-    let name = file.file_name().unwrap_or_default();
-    let fits = name.len() + end.len() + 20 <= 255;
-    let short = file.with_file_name("long-name");
-    let to = if fits { file } else { &short };
-    let mut n = 1;
-    loop {
-        let aside = to.with_extension(format!("{end}-{n}"));
-        if !is_there(&aside)? {
-            fs::rename(file, &aside)?;
-            return Ok(aside);
-        }
-        n += 1;
     }
 }
 
@@ -467,8 +448,8 @@ const DAMAGED: &str = "The note of a publish is damaged, and nothing is publishe
                        forgotten.";
 
 const NO_NOTE: &str = "Something in the app's folder has the name of a note, or of a folder of \
-                       notes, and can't be read as one. Nothing is published before it is set \
-                       aside.";
+                       notes, and can't be read as one. Nothing is published before it is moved \
+                       away.";
 
 const CHANGED: &str = "the note was changed since it was written, so it stays as it is";
 
@@ -794,7 +775,7 @@ impl Notes {
                 left.broken = Some(Broken::NoNote);
                 return Some(left);
             }
-            // It may be of any size, but it is a file. A link is only set aside.
+            // It may be of any size, but it is a file, which a link is not.
             _ if is_no_file(&file) => {
                 left.broken = Some(Broken::NoNote);
                 return Some(left);
@@ -895,7 +876,7 @@ impl Notes {
     }
 
     /// A held note as it is shown: by its own name, for it is the same one. When that is free it
-    /// gets it back in a moment; else it can only be set aside.
+    /// gets it back in a moment; else only the person can move one of the two.
     fn get_held(&self, place: Place, (entry, file): &(OsString, PathBuf)) -> Left {
         let mut left = Left::unread(place, entry);
         left.name = shown(file.file_name().unwrap_or_default());
@@ -1003,46 +984,6 @@ impl Notes {
         }
     }
 
-    /// Gives what can never be read as a note another name in the same folder, under which it is
-    /// none, and changes nothing in it. The id is only compared with what is in the folder, and
-    /// never made into a path: it comes from the window. Without one it is what is in the way of the
-    /// folder itself.
-    pub fn set_aside(&self, place: Place, id: &str) -> Result<(), HostError> {
-        let changed = || invalid("this has changed since it was shown: look again");
-        let failed = |e: io::Error| crate::io(format!("it could not be renamed: {e}"));
-        let dir = self.dir(place).ok_or_else(changed)?;
-        let (_one, _theirs);
-        let file = if id.is_empty() {
-            // The locks of the notes are in the folder that is not there. The app's folder itself may
-            // be a link.
-            let root = self.0.as_ref().ok_or_else(changed)?;
-            _theirs = None;
-            _one = fs::canonicalize(root)
-                .and_then(|root| lock(&root))
-                .map_err(failed)?;
-            self.in_the_way(place).ok_or_else(changed)?
-        } else {
-            _one = self.sending().map_err(super::progress::failed)?;
-            _theirs = match place {
-                Place::Unfinished => None,
-                _ => Some(self.older()?),
-            };
-            let is = |l: &Left| l.id == id && l.broken == Some(Broken::NoNote);
-            let names = self.names(place).map_err(failed)?;
-            let entry = names
-                .notes
-                .into_iter()
-                .find(|entry| self.look(place, entry).as_ref().is_some_and(is))
-                .or_else(|| {
-                    let mut held = names.held.into_iter();
-                    held.find(|h| is(&self.get_held(place, h))).map(|h| h.0)
-                });
-            dir.join(entry.ok_or_else(changed)?)
-        };
-        let done = give_another_name(&file, "set-aside");
-        done.map(|_| ()).map_err(failed)
-    }
-
     /// Removes a note from this computer, when it still is the one that was shown. One that is gone
     /// was not forgotten by this: the publish it was of may have ended well meanwhile. There is
     /// nothing here to reach GitHub with.
@@ -1060,8 +1001,8 @@ impl Notes {
         };
         let failed = |e: io::Error| crate::io(format!("it could not be forgotten: {e}"));
         self.is_own(place, &file).map_err(failed)?;
-        // What is too large for a note of this version is set aside, and one of an earlier version is
-        // only compared.
+        // What is too large for a note of this version is none, and one of an earlier version is only
+        // compared.
         let now = |file: &Path| match place {
             Place::Unfinished => text(file).map(|t| t.map(|t| sha256(&t))),
             _ => self::mark(file),
@@ -1216,31 +1157,6 @@ mod tests {
             fs::remove_file(&file).unwrap();
             assert_eq!(free(), Ok(()));
         }
-        fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn sets_aside_under_the_next_free_name_and_says_why_it_cannot() {
-        let dir =
-            std::env::temp_dir().join(format!("flow-editor-set-aside-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("x.json");
-        for n in 1..=2 {
-            fs::write(&file, n.to_string()).unwrap();
-            let aside = give_another_name(&file, "set-aside").unwrap();
-            assert_eq!(aside, dir.join(format!("x.set-aside-{n}")));
-            assert_eq!(fs::read_to_string(aside).unwrap(), n.to_string());
-        }
-        // Gone meanwhile: that is said too.
-        let e = give_another_name(&file, "set-aside").unwrap_err();
-        assert_eq!(e.kind(), io::ErrorKind::NotFound);
-        // Nobody can say what is there: the next name is not tried.
-        let in_a_file = dir.join("x.set-aside-1").join("x.json");
-        let (tell, told) = std::sync::mpsc::channel();
-        std::thread::spawn(move || tell.send(give_another_name(&in_a_file, "set-aside")));
-        let done = told.recv_timeout(std::time::Duration::from_secs(20));
-        assert!(done.unwrap().is_err());
         fs::remove_dir_all(&dir).unwrap();
     }
 

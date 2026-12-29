@@ -882,60 +882,58 @@ as well, for it can never be read as a note: it is no file, or a link, wherever 
 larger than 4 MiB, or its name is not that of a commit, or not spelled as the app spells it. In the
 older folders below that goes for what has the name of a note there and is no file, or a link, or is
 spelled in another way. What an entry is, is looked at without following a link, before it is read
-and again right before it is removed: a note that a link took the place of is never forgotten, only
-set aside. An earlier version can write a note without any lock that this one could wait for. So a
-note that is to go first gets a name that nobody else uses (`.<name>.json.<process>-<count>.held`),
-and is compared once more there: what is not the one that was meant gets its name back, and never in
-place of another file. One that is to be replaced is moved away and compared in the same way, and
-goes only once the new one is there. A new one only ever gets a name that is free. After a crash in
-between, the next list of the notes gives the note its name back, under the locks. A publish does
-not do that, and compares nothing for it. Until it has its name, it is shown by its own name, as one
-that can't be read right now; when its name was taken meanwhile, both are shown, and the held one
-can be set aside. On a disk that takes both spellings for the same file the app never writes over
-such a one, and never removes it. Only an entry that is not there is missing. The window names its
-file, with the whole path only under Details, says that nobody knows which publish it was of and to
-look on GitHub first, and offers "Set it aside". Only that click gives it another name in the same
-folder (`<name>.set-aside-1`, `-2`, …, or `long-name.set-aside-1` when there is no room for that),
-under the lock below, with nothing written over and nothing in it changed. What the window asks for
-is the name byte by byte, since two names may be shown alike; it is only compared with those in the
-folder, and never made into a path. The app's own other files there have other ends: the lock, what
-was set aside, and what is half written, which goes at a start of the app once it is an hour old, in
-`unfinished` and `publishes`; nothing in `merges` is tidied. Something that is no folder, or a link,
-wherever that leads, where one of these three belongs (`unfinished`, `publishes` or `merges`) does
-not go away by itself either. It holds every publish and is set aside in the same way and by the
-same click, beside where it was, under a lock of the app's folder. Nothing is listed, tidied,
+and again right before it is removed: a note that a link took the place of is never forgotten. An
+earlier version can write a note without any lock that this one could wait for. So a note that is to
+go first gets a name that nobody else uses (`.<name>.json.<process>-<count>.held`), and is compared
+once more there: what is not the one that was meant gets its name back, and never in place of
+another file. One that is to be replaced is moved away and compared in the same way, and goes only
+once the new one is there. A new one only ever gets a name that is free. After a crash in between,
+the next list of the notes gives the note its name back, under the locks. A publish does not do
+that, and compares nothing for it. Until it has its name, it is shown by its own name, as one that
+can't be read right now; when its name was taken meanwhile, both are shown, and the person can move
+one of them. On a disk that takes both spellings for the same file the app never writes over such a
+one, and never removes it. Only an entry that is not there is missing. The window shows where it is,
+with the whole path, says that nobody knows which publish it was of and to look on GitHub first,
+asks the person to move it to another folder, and offers "Look again". The editor itself never
+moves, renames or removes it: an earlier version could write a note in its place at that very
+moment, and that one would be out of sight with it. What is there at the next look is shown as it is
+then. The app's own other files there have other ends: the lock, and what is half written, which
+goes at a start of the app once it is an hour old, in `unfinished` and `publishes`; nothing in
+`merges` is tidied. Something that is no folder, or a link, wherever that leads, where one of these
+three belongs (`unfinished`, `publishes` or `merges`) does not go away by itself either. It holds
+every publish, and is shown in the same way, for the person to move. Nothing is listed, tidied,
 written or forgotten through such a link, and no setting is read through it: it could lead to
 another of the three, and the same note would be there twice.
 
 One editor at a time writes to GitHub: from before the push until GitHub has answered, and while a
-note of this version is forgotten or anything is set aside, it holds a lock
-(`unfinished/sending.lock`), which the system lets go of when the program ends in any way. Another
-editor that wants to write says that the notes are in use right now, and to try again: a lock that
-is held does not say what for. One that lists the notes looks first whether the lock is held, and
-makes its file when there is none yet, so that this holds for the very first publish too. While it
-is, a note of which nobody knows how it ended says "The notes are in use right now, so this publish
-may still be going on.", with the link, and no word of its branch or of forgetting it. That look
-shares the lock with others that look, only until the notes of this version are read, and one that
-wants to write waits a second for it. Notes of earlier versions can be of any size: a publish does
-not read them at all, but only looks whether what is there can be a note. The first list of the
-window does the same, so it has all that holds a publish, and comes soon; what earlier versions
-noted follows on its own once it is read. A pipe, a link or anything else in place of the lock is
-not opened, for that could wait for good. Then no publish starts and no note of this version is
-forgotten, and the window says that the file can't be used, which is something else than notes that
-are in use: such a note says "Nobody can say whether another editor window is publishing this right
-now.", with the path under Details. Nothing is decided by a time: how long a note is there says
-nothing. The window reads the notes again when the person comes back to it, when the dialog opens,
-and after something was refused, since another editor may have changed them. When they were to be
-read again while that is done, it is done once more after it. A reading that is not answered in ten
-seconds may be lost, so the window asks again; an answer that comes later still counts, unless a
-later question was answered before it. It goes on asking until an answer was taken, whatever it knew
-before. A list that is read while an editor writes may miss a note that is just being written over,
-or not be able to read it. So the host says whether it shared the lock, and without that the window
-keeps such a note as it was and asks again: only a list under the lock says that a note is gone. The
-notes of earlier versions are read beside that, on their own: the host reads those once at a time,
-and then only for the last who asked. A note that was just forgotten or set aside leaves the list at
-that moment, by its name and its contents, whether the list can be read again or not, and an answer
-to a reading that began before does not bring it back.
+note of this version is forgotten, it holds a lock (`unfinished/sending.lock`), which the system
+lets go of when the program ends in any way. Another editor that wants to write says that the notes
+are in use right now, and to try again: a lock that is held does not say what for. One that lists
+the notes looks first whether the lock is held, and makes its file when there is none yet, so that
+this holds for the very first publish too. While it is, a note of which nobody knows how it ended
+says "The notes are in use right now, so this publish may still be going on.", with the link, and no
+word of its branch or of forgetting it. That look shares the lock with others that look, only until
+the notes of this version are read, and one that wants to write waits a second for it. Notes of
+earlier versions can be of any size: a publish does not read them at all, but only looks whether
+what is there can be a note. The first list of the window does the same, so it has all that holds a
+publish, and comes soon; what earlier versions noted follows on its own once it is read. A pipe, a
+link or anything else in place of the lock is not opened, for that could wait for good. Then no
+publish starts and no note of this version is forgotten, and the window says that the file can't be
+used, which is something else than notes that are in use: such a note says "Nobody can say whether
+another editor window is publishing this right now.", with the path under Details. Nothing is
+decided by a time: how long a note is there says nothing. The window reads the notes again when the
+person comes back to it, when the dialog opens, and after something was refused, since another
+editor may have changed them. When they were to be read again while that is done, it is done once
+more after it. A reading that is not answered in ten seconds may be lost, so the window asks again;
+an answer that comes later still counts, unless a later question was answered before it. It goes on
+asking until an answer was taken, whatever it knew before. A list that is read while an editor
+writes may miss a note that is just being written over, or not be able to read it. So the host says
+whether it shared the lock, and without that the window keeps such a note as it was and asks again:
+only a list under the lock says that a note is gone. The notes of earlier versions are read beside
+that, on their own: the host reads those once at a time, and then only for the last who asked. A
+note that was just forgotten leaves the list at that moment, by its name and its contents, whether
+the list can be read again or not, and an answer to a reading that began before does not bring it
+back.
 
 A page that is loaded again while its publish is on the way to GitHub knows nothing of it, and the
 publish goes on. So the host gives the notes together with whether a publish of this editor goes on,

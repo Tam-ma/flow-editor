@@ -50,7 +50,6 @@
     "allow-publish-unfinished",
     "allow-publish-earlier",
     "allow-publish-forget",
-    "allow-publish-set-aside",
     "allow-publish-read",
     "allow-publish-confirm",
     "allow-publish-review",

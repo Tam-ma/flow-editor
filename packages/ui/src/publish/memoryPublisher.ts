@@ -275,12 +275,6 @@ export class MemoryPublisher implements PublishHost {
     this.left = rest;
   }
 
-  async setAside(place: PublishNote["place"], id: string): Promise<void> {
-    this.calls.push(`set aside ${place} ${id}`);
-    if (this.keeps) throw new Error(this.keeps);
-    this.left = this.left.filter((n) => n.place !== place || n.id !== id);
-  }
-
   async read(job: string): Promise<PublishState> {
     this.is(job);
     this.now = this.next.shift() ?? this.now;

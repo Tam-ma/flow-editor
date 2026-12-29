@@ -718,7 +718,6 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             publish::commands::publish_unfinished,
             publish::commands::publish_earlier,
             publish::commands::publish_forget,
-            publish::commands::publish_set_aside,
             publish::commands::publish_read,
             publish::commands::publish_confirm,
             publish::commands::publish_review,
@@ -981,9 +980,6 @@ mod ipc_tests {
         assert_eq!(invoke(&w, "publish_earlier", json!({})), Ok(json!([])));
         let body = json!({ "place": "unfinished", "name": "../x", "mark": "x" });
         let e = invoke(&w, "publish_forget", body).unwrap_err();
-        assert_eq!(e["kind"], "invalid", "{e}");
-        let body = json!({ "place": "unfinished", "id": "../x" });
-        let e = invoke(&w, "publish_set_aside", body).unwrap_err();
         assert_eq!(e["kind"], "invalid", "{e}");
         let e = invoke(&w, "publish_open", json!({ "page": { "branch": "main" } })).unwrap_err();
         assert_eq!(e["kind"], "invalid", "{e}");

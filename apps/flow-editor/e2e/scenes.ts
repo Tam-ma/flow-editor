@@ -1282,7 +1282,7 @@ export const SCENES: Scene[] = [
   },
   {
     name: "publish-no-note",
-    says: "Publish: something has the name of a note and can never be read as one: a link to GitHub, and the way to set it aside.",
+    says: "Publish: something has the name of a note and can never be read as one: a link to GitHub, and where it is, for the person to move it.",
     go: async (page) => {
       const note = {
         place: "unfinished" as const,
@@ -1301,12 +1301,12 @@ export const SCENES: Scene[] = [
         mark: null,
       };
       await publishing(page, { left: [note] });
-      await expect(page.getByRole("button", { name: "Set it aside" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Look again" })).toBeVisible();
     },
   },
   {
     name: "publish-no-folder",
-    says: "Publish: something is where the folder of the notes belongs: a link to GitHub, and the way to set it aside.",
+    says: "Publish: something is where the folder of the notes belongs: a link to GitHub, and where it is, for the person to move it.",
     go: async (page) => {
       const note = {
         place: "unfinished" as const,
@@ -1325,7 +1325,7 @@ export const SCENES: Scene[] = [
         mark: null,
       };
       await publishing(page, { left: [note] });
-      await expect(page.getByRole("button", { name: "Set it aside" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Look again" })).toBeVisible();
     },
   },
   {

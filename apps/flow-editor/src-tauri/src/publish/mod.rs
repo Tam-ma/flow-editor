@@ -592,11 +592,6 @@ impl Publisher {
         self.places().1.forget(place, name, mark)
     }
 
-    /// Sets aside what has the name of a note, or of their folder, and can never be read as one.
-    pub fn set_aside(&self, place: Place, id: &str) -> Result<(), HostError> {
-        self.places().1.set_aside(place, id)
-    }
-
     /// The turn of the page that is there now, which a start from it is given with.
     pub fn turn(&self) -> u64 {
         let _job = self.job.lock().unwrap();
