@@ -490,6 +490,11 @@ impl Past {
         if self.closing {
             return None;
         }
+        // What it says twice is one thing to fix, or one of the two would seem to be fixed later.
+        let mut said = BTreeSet::new();
+        review
+            .findings
+            .retain(|f| f.finding.severity != Severity::MustFix || said.insert(ident(&f.finding)));
         let files = review.files.iter();
         let now: BTreeMap<String, String> =
             files.map(|f| (f.path.clone(), f.sha256.clone())).collect();
@@ -735,6 +740,32 @@ mod tests {
             ["It is empty.", "It says nothing."],
             "{again:?}"
         );
+    }
+
+    #[test]
+    fn what_a_review_says_twice_is_one_thing_to_fix() {
+        let mut past = Past::default();
+        let title = || must("/title", "It says nothing.");
+        let a = with(&mut past, "a", vec![title(), title()]);
+        assert_eq!((said(&a), past.open().len()), (vec!["It says nothing."], 1));
+        // It is still there in other contents, and nothing of it is called fixed.
+        let b = with(&mut past, "b", vec![title()]);
+        assert_eq!((said(&b), past.open().len()), (vec!["It says nothing."], 1));
+        assert_eq!(b.fixed, []);
+        // The same words at another place are another thing, and a note is none.
+        let mut note = title();
+        note.finding.severity = Severity::Note;
+        let c = with(
+            &mut past,
+            "c",
+            vec![
+                title(),
+                must("/steps/0", "It says nothing."),
+                note.clone(),
+                note,
+            ],
+        );
+        assert_eq!((c.findings.len(), past.open().len()), (4, 2));
     }
 
     #[test]
