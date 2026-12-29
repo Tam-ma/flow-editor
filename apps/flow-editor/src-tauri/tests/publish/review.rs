@@ -247,6 +247,24 @@ fn an_answer_that_is_not_as_asked_is_no_review() {
     assert_eq!(w.branches(), "main");
 }
 
+#[cfg(unix)]
+#[test]
+fn an_agent_whose_output_does_not_end_has_reviewed_nothing() {
+    let w = World::new("held-output");
+    fs::write(w.gh("answer"), "HOLD").unwrap();
+    for agent in ["claude", "codex"] {
+        let mut request = w.request();
+        request.agent = Some(agent.into());
+        let job = starts(&w.publisher, w.setup(), request).unwrap();
+        let why = w.plan(job).review.why.expect("no review");
+        assert!(
+            why.contains("not all of it could be read"),
+            "{agent}: {why}"
+        );
+        stop(&w, job);
+    }
+}
+
 #[test]
 fn an_agent_that_took_only_a_part_of_the_files_has_reviewed_nothing() {
     // More than any pipe holds, so that a part of it is left when the agent closes its input.

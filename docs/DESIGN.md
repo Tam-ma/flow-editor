@@ -761,8 +761,9 @@ for the sign-in itself.
   starts that: `cmd.exe` never sees an argument.
 - The answer must have the schema's form, name exactly the files that were given, and point only at
   places that exist: objects and not lists, every field there, no name twice, one answer and no
-  more, and no line in what the agent wrote that cannot be read. Anything else is no review, with
-  the reason, and never a clean one.
+  more, and no line in what the agent wrote that cannot be read. When its output has not ended two
+  seconds after the agent and all it started, more may have come: that counts neither. Anything else
+  is no review, with the reason, and never a clean one.
 - When the agent fails, the app says so in its own words. What the agent wrote about it is shown
   apart, in the window only: not in a note, a pull request or a log.
 - It is for the files' SHA-256. What must be fixed is kept by its file and the contents it was found

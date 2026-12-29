@@ -278,7 +278,12 @@ impl Process {
                 let status = tree.wait(&mut child);
                 drop(keep);
                 over.set();
-                finish_reading(&readers, &queue);
+                if !finish_reading(&readers, &queue) {
+                    queue.push(Output::Note {
+                        text: "what the runner wrote did not end with it, so a part may be missing"
+                            .into(),
+                    });
+                }
                 let code = match status {
                     Ok(s) if !stopped.load(Ordering::SeqCst) => s.code(),
                     _ => None,
@@ -367,8 +372,8 @@ impl Drop for Process {
 /// process that left the tree can hold it.
 const SILENCE: Duration = Duration::from_secs(2);
 
-/// Waits until the readers have passed on all there is.
-fn finish_reading(readers: &[std::thread::JoinHandle<()>], queue: &Queue) {
+/// Waits until the readers have passed on all there is, and says whether they have.
+fn finish_reading(readers: &[std::thread::JoinHandle<()>], queue: &Queue) -> bool {
     let mut silent = Duration::ZERO;
     let pause = Duration::from_millis(20);
     while readers.iter().any(|r| !r.is_finished()) && silent < SILENCE {
@@ -381,6 +386,7 @@ fn finish_reading(readers: &[std::thread::JoinHandle<()>], queue: &Queue) {
             silent + pause
         };
     }
+    readers.iter().all(|r| r.is_finished())
 }
 
 /// Passes on each line, or that one was too long. Calls `flood` once it is too much in all.
@@ -530,6 +536,19 @@ pub mod tests {
                 while !file.exists() {
                     std::thread::sleep(Duration::from_millis(10));
                 }
+                std::process::exit(0);
+            }
+            #[cfg(unix)]
+            "left" => {
+                use std::os::unix::process::CommandExt;
+                // It has the output, and is in no group that ends with this one.
+                #[allow(clippy::zombie_processes)]
+                let _child = Command::new("sleep")
+                    .arg("5")
+                    .process_group(0)
+                    .spawn()
+                    .unwrap();
+                say("\nfine");
                 std::process::exit(0);
             }
             "environment" => {
@@ -687,6 +706,18 @@ pub mod tests {
         assert_eq!(rest(&p).last(), Some(&Output::Exit { code: Some(0) }));
         assert!(!still_beats(&file));
         let _ = fs::remove_file(&file);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn says_when_the_output_did_not_end() {
+        let p = Process::start(spec("left", Path::new("")), LIMITS, |_| ()).unwrap();
+        let all = rest(&p);
+        assert!(all.contains(&line("fine")), "{all:?}");
+        let [.., Output::Note { text }, Output::Exit { .. }] = &all[..] else {
+            panic!("{all:?}");
+        };
+        assert!(text.contains("did not end"), "{text}");
     }
 
     #[test]
