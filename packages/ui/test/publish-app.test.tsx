@@ -1529,9 +1529,50 @@ describe("something that must still be fixed", () => {
     expect(screen.queryByTestId("open-points")).toBe(null);
     host.publisher.openPoints = () => Promise.reject(new HostError("io", "no answer"));
     fireEvent.focus(window);
-    expect((await screen.findByTestId("open-points")).textContent).toBe(
-      "Whether anything must still be fixed can't be read.",
+    expect((await screen.findByTestId("points-unread")).textContent).toBe(
+      "Whether anything must still be fixed can't be read. Look again",
     );
+  });
+
+  it("stays in reach when it can't be read again and no flow is open, with a way to look again", async () => {
+    const host = await found("/title");
+    host.files.set(`${NEXT}/flows.json`, LAYOUT);
+    host.next.folder = NEXT;
+    clickSetting("change-flows");
+    await waitFor(() => expect(host.calls).toContain("setCheckout"));
+    fireEvent.click(await screen.findByTestId("publish-open"));
+    await listed(1);
+    const read = host.publisher.openPoints;
+    host.publisher.openPoints = () => Promise.reject(new HostError("io", "no answer"));
+    fireEvent.focus(window);
+    const said = await screen.findByTestId("points-unread");
+    expect(said.textContent).toContain("can't be read right now. This is the last one");
+    expect((await listed(1)).textContent).toContain(`${FILE} /title: It is short.`);
+    // Closed and opened again, it is all still there.
+    fireEvent.click(button("Close"));
+    fireEvent.click(await screen.findByTestId("publish-open"));
+    await listed(1);
+    host.publisher.openPoints = read;
+    fireEvent.click(button("Look again"));
+    await waitFor(() => expect(screen.queryByTestId("points-unread")).toBe(null));
+    await listed(1);
+    // Once it is known that nothing is left, there is nothing to show.
+    host.publisher.points = [];
+    fireEvent.focus(window);
+    await waitFor(() => expect(screen.queryByTestId("publish")).toBe(null));
+    expect(screen.getByTestId("publish-open")).toHaveProperty("disabled", true);
+  });
+
+  it("can be asked for again also when it was never read", async () => {
+    const host = withDraft();
+    const read = host.publisher.openPoints;
+    host.publisher.openPoints = () => Promise.reject(new HostError("io", "no answer"));
+    await start(host);
+    fireEvent.click(await screen.findByTestId("publish-open"));
+    await screen.findByTestId("points-unread");
+    host.publisher.openPoints = read;
+    fireEvent.click(button("Look again"));
+    await waitFor(() => expect(screen.queryByTestId("publish")).toBe(null));
   });
 });
 

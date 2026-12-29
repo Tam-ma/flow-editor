@@ -226,7 +226,14 @@ export function PublishDialog(props: Props) {
   }, [state, job?.sent]);
   // A publish of another flow, done with, leaves nothing to show.
   const nothing =
-    !job && !goesOn && !target && !left.length && !points?.length && !forgotten.length && !ended;
+    !job &&
+    !goesOn &&
+    !target &&
+    !left.length &&
+    !points.all.length &&
+    !points.unread &&
+    !forgotten.length &&
+    !ended;
   useEffect(() => {
     if (nothing) onClose();
   }, [nothing, onClose]);
@@ -273,7 +280,7 @@ export function PublishDialog(props: Props) {
         <Note key={`${note.place} ${note.id}`} {...notes} note={note} />
       ))}
       {over ? <Earlier {...notes} notes={left.filter((n) => !isNow(n))} /> : null}
-      <OpenPoints points={points} />
+      <OpenPoints points={points} onAgain={() => void session.readPoints()} />
     </>
   );
   const done = state === "published" || state === "opened" || !about;

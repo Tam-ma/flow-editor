@@ -2701,7 +2701,8 @@ export function App(props: {
     ) : null;
 
   /** Whether there is something to show of publishes, also without a draft. */
-  const hasPublishes = !!publishJob || goesOn || left.length > 0 || !!openPoints?.length;
+  const hasPublishes =
+    !!publishJob || goesOn || left.length > 0 || openPoints.all.length > 0 || openPoints.unread;
   /** The same window on either screen, which keeps what it says when the other one comes. */
   const publishDialog = (target: typeof toPublish) =>
     publishing ? (

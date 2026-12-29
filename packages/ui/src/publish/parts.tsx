@@ -1,8 +1,9 @@
 /** Pieces that every part of the publish dialog is made of. */
 import { type ReactNode, useState } from "react";
 import { failure } from "../host.ts";
-import type { OpenPoint, PublishHost, PublishPage, PublishStep } from "./host.ts";
+import type { PublishHost, PublishPage, PublishStep } from "./host.ts";
 import { lineOf } from "./points.ts";
+import type { Points } from "./session.ts";
 
 const STAGES = ["Checking", "Reviewing", "Publishing", "Live"] as const;
 export type Stage = (typeof STAGES)[number];
@@ -88,26 +89,38 @@ export function useBrowser(
 
 /**
  * All that must still be fixed, each of them whole: what is said before the editor is closed has
- * room for some of it only. Closed at first, since most of it may be of other flows.
+ * room for some of it only. Closed at first, since most of it may be of other flows. When it can't
+ * be read, what was read before stays, with a way to look again.
  */
-export function OpenPoints({ points }: { points: readonly OpenPoint[] | null }) {
-  if (!points)
-    return (
-      <p className="muted" data-testid="open-points">
-        Whether anything must still be fixed can't be read.
-      </p>
-    );
-  if (!points.length) return null;
-  const many = points.length === 1 ? "One point" : `${points.length} points`;
+export function OpenPoints({ points, onAgain }: { points: Points; onAgain: () => void }) {
+  const { all, unread } = points;
+  if (!all.length && !unread) return null;
+  const many = all.length === 1 ? "One point" : `${all.length} points`;
   return (
-    <details data-testid="open-points">
-      <summary>{many} must still be fixed</summary>
-      <ul>
-        {points.map((point) => (
-          <li key={JSON.stringify([point.file, point.place, point.message])}>{lineOf(point)}</li>
-        ))}
-      </ul>
-    </details>
+    <div data-testid="open-points">
+      {unread ? (
+        <div className="banner-note warn" role="status" data-testid="points-unread">
+          {all.length
+            ? "The list of what must still be fixed can't be read right now. This is the last one that was read, and it may have changed. "
+            : "Whether anything must still be fixed can't be read. "}
+          <button type="button" onClick={onAgain}>
+            Look again
+          </button>
+        </div>
+      ) : null}
+      {all.length ? (
+        <details>
+          <summary>{many} must still be fixed</summary>
+          <ul>
+            {all.map((point) => (
+              <li key={JSON.stringify([point.file, point.place, point.message])}>
+                {lineOf(point)}
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+    </div>
   );
 }
 

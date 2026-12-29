@@ -33,6 +33,13 @@ export interface JobVersion extends PublishedVersion {
   text?: string;
 }
 
+/** What must still be fixed, whatever it was published with, as it was last read. */
+export interface Points {
+  all: readonly OpenPoint[];
+  /** The last look failed: there may be others by now. */
+  unread: boolean;
+}
+
 /** What the last review found in a file, and the text that it read. */
 export interface FoundIn {
   text: string;
@@ -233,8 +240,7 @@ export class PublishSession {
   private readonly currentReading: Reading<PublishNotes>;
   /** On its own, since it can take long. */
   private readonly earlierReading: Reading<PublishNote[]>;
-  /** What must still be fixed, whatever it was published with; null when that can't be read. */
-  private points: OpenPoint[] | null = [];
+  private points: Points = { all: [], unread: false };
   private pointLooks = 0;
   /** What is still to be fixed, or to be known, by file. */
   private found: ReadonlyMap<string, FoundIn> = new Map();
@@ -316,7 +322,7 @@ export class PublishSession {
   /** Whether a publish goes on in the host that this window does not know. */
   readonly goesOn = (): boolean => this.busy === true && this.job === null;
 
-  readonly getPoints = (): OpenPoint[] | null => this.points;
+  readonly getPoints = (): Points => this.points;
 
   readonly getFound = (): ReadonlyMap<string, FoundIn> => this.found;
 
@@ -339,12 +345,12 @@ export class PublishSession {
     await this.currentReading.refresh();
   }
 
-  /** Reads again what must still be fixed. */
+  /** Reads again what must still be fixed. What was read before stays when that fails. */
   async readPoints() {
     const my = ++this.pointLooks;
-    const points = await inTime(this.host.openPoints()).catch(() => null);
+    const all = await inTime(this.host.openPoints()).catch(() => null);
     if (my !== this.pointLooks) return;
-    this.points = points;
+    this.points = { all: all ?? this.points.all, unread: all === null };
     this.tellAll();
   }
 
@@ -645,7 +651,7 @@ export function useLeft(session: PublishSession): PublishNote[] {
 }
 
 /** What must still be fixed, read again whenever a publish gets on, or the person comes back. */
-export function useOpenPoints(session: PublishSession): OpenPoint[] | null {
+export function useOpenPoints(session: PublishSession): Points {
   const now = usePublishJob(session)?.state;
   const ask = now?.state === "confirm" ? now.plan.ask : 0;
   // biome-ignore lint/correctness/useExhaustiveDependencies: a review or its end may change them
