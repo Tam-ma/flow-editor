@@ -570,6 +570,24 @@ pub fn ready<'a>(
     Ok(Ready::Gh(request.to_string()))
 }
 
+/// Whether a text may speak of an HTTP status: it names HTTP, other than at the start of an address,
+/// or has a number that can be one. Part of a longer number or of a version is none.
+fn speaks_of_a_status(text: &str) -> bool {
+    let text = text.to_ascii_lowercase();
+    let names = |(at, http): (usize, &str)| {
+        let after = &text[at + http.len()..];
+        !after.starts_with("://") && !after.starts_with("s://")
+    };
+    let is_one = |word: &str| {
+        let word = word.trim_matches('.');
+        word.len() == 3 && word.parse().is_ok_and(|n: u16| (100..600).contains(&n))
+    };
+    text.match_indices("http").any(names)
+        || text
+            .split(|c: char| !c.is_alphanumeric() && c != '.')
+            .any(is_one)
+}
+
 /// The status of GitHub's answer to the request that `gh` failed with, when that is sure: the one
 /// line in which `gh` itself says it, "gh: Validation Failed (HTTP 422)" or "gh: HTTP 422". When
 /// anything else speaks of a status too, or not every line was kept, nobody can say whose it is; and
@@ -578,7 +596,7 @@ fn status_of(said: &Said) -> Option<u16> {
     if said.unread.is_some() {
         return None;
     }
-    let mut lines = said.err.iter().filter(|l| l.contains("HTTP"));
+    let mut lines = said.err.iter().filter(|l| speaks_of_a_status(l));
     let (line, None) = (lines.next()?, lines.next()) else {
         return None;
     };
@@ -587,6 +605,9 @@ fn status_of(said: &Said) -> Option<u16> {
         "" => number,
         what => number.strip_suffix(')').filter(|_| what.ends_with(" ("))?,
     };
+    if speaks_of_a_status(what) {
+        return None;
+    }
     if said.err.len() >= KEPT || number.len() != 3 || !number.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
@@ -811,6 +832,9 @@ mod tests {
         let more = "A pull request already exists for x.";
         assert_eq!(of("", &["", refused, more]), Some(422));
         assert_eq!(of(r#"{"status":"422"}"#, &[refused]), Some(422));
+        // An address, a version and a longer number are no status.
+        let more = "See https://example.invalid/pulls about flow/lite-x-1.100.0 and #5021.";
+        assert_eq!(of("", &[refused, more]), Some(422));
         for (out, err) in [
             // Something else that `gh` or a program beside it says, with or without the answer.
             ("", &["warning: no telemetry (HTTP 404)"][..]),
@@ -820,6 +844,12 @@ mod tests {
             // Two answers.
             ("", &["gh: Bad Gateway (HTTP 502)", refused]),
             ("", &["gh: Not Found (HTTP 404) (HTTP 502)"]),
+            ("", &["gh: HTTP/1.1 502 Bad Gateway (HTTP 422)"]),
+            ("", &["gh: http/2 502 (HTTP 422)"]),
+            ("", &["gh: 502 Bad Gateway (HTTP 422)"]),
+            ("", &["gh: the proxy said: status=502. (HTTP 422)"]),
+            ("", &["502 Bad Gateway", refused]),
+            ("", &[refused, "< http/2 502"]),
             (r#"{"status":"502"}"#, &[refused]),
             // None.
             ("", &[]),

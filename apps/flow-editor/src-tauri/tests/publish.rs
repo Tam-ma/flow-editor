@@ -464,6 +464,7 @@ fn whatever_goes_wrong_after_the_push_leaves_the_branch_and_the_note() {
             "conflicting",
             "gh: Bad Gateway (HTTP 502)\ngh: Validation Failed (HTTP 422)",
         ),
+        ("one-line", "gh: HTTP/1.1 502 Bad Gateway (HTTP 422)"),
     ] {
         let (_, w) = breaks_off(name, None, |w| fs::write(w.gh("refuses"), says).unwrap());
         assert_eq!(posts(&w), 1);
