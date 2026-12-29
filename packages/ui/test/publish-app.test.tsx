@@ -2240,6 +2240,19 @@ describe("the note of a publish", () => {
     expect(button("See pull request #7")).toBeTruthy();
   });
 
+  it("that was forgotten here stays so when another one is forgotten after it", async () => {
+    const host = await noted(own, { ...own, place: "merges", id: "5", name: "5", pull: 5 });
+    await until("noted");
+    fireEvent.click(button("Forget this note"));
+    await until("forgotten");
+    fireEvent.click(button("Forget"));
+    await waitFor(() => expect(screen.queryByTestId("earlier")).toBe(null));
+    expect(plain(screen.getByTestId("forgotten"))).toBe(
+      "The note is gone. Forgetting it did not change GitHub.",
+    );
+    expect(requests(host)).toEqual([]);
+  });
+
   it("says at once why it was not forgotten", async () => {
     const host = await noted(own);
     host.publisher.keeps = "this has changed since it was shown: look again";

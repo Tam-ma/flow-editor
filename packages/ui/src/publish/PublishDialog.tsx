@@ -166,8 +166,8 @@ export function PublishDialog(props: Props) {
   );
   const [openPage, notOpened] = useBrowser(host.publisher);
   const ref = useRef<HTMLDivElement>(null);
-  /** The note that was just forgotten in this window, which is said. */
-  const [forgotten, setForgotten] = useState<PublishNote | null>(null);
+  /** The notes that were just forgotten in this window, which is said. */
+  const [forgotten, setForgotten] = useState<readonly PublishNote[]>([]);
   // A publish that goes on is not left.
   const over = job ? !["working", "confirm"].includes(job.state.state) : !goesOn;
   const about = job ? job.versions[0] : target?.open;
@@ -209,7 +209,7 @@ export function PublishDialog(props: Props) {
   if (holds && named && named.publish !== stopped?.publish) {
     setStopped(named);
     // What was done with another one is not said of this one.
-    setForgotten(null);
+    setForgotten([]);
   }
   // The person goes on from there: a draft asks GitHub, and forgetting a note never does.
   const ended = !!stopped && !own && over;
@@ -226,7 +226,7 @@ export function PublishDialog(props: Props) {
   }, [state, job?.sent]);
   // A publish of another flow, done with, leaves nothing to show.
   const nothing =
-    !job && !goesOn && !target && !left.length && !points?.length && !forgotten && !ended;
+    !job && !goesOn && !target && !left.length && !points?.length && !forgotten.length && !ended;
   useEffect(() => {
     if (nothing) onClose();
   }, [nothing, onClose]);
@@ -240,7 +240,7 @@ export function PublishDialog(props: Props) {
     host,
     session,
     onForgotten: (note: PublishNote) => {
-      setForgotten(note);
+      setForgotten((all) => [...all, note]);
       // Only where the person has to go on next: a draft that comes back asks GitHub.
       if (job && note === own && holds) session.clear(job.id);
     },
@@ -251,7 +251,7 @@ export function PublishDialog(props: Props) {
   const outcome = over && !!job && !holds && !ended;
   const rest = (
     <>
-      {forgotten && over && !ended ? <Forgotten /> : null}
+      {forgotten.length && over && !ended ? <Forgotten /> : null}
       {own && state !== "opened" ? (
         <Note
           {...notes}
@@ -331,7 +331,7 @@ export function PublishDialog(props: Props) {
             <NotNoted of={failed} />
           </div>
         ) : null}
-        {!ended ? null : forgotten && isStopped(forgotten) ? (
+        {!ended ? null : forgotten.some(isStopped) ? (
           <Forgotten />
         ) : (
           <Gone host={host} branch={stopped.branch} />
@@ -350,7 +350,7 @@ export function PublishDialog(props: Props) {
               className="primary"
               onClick={() => {
                 setStopped(null);
-                setForgotten(null);
+                setForgotten([]);
               }}
             >
               Go on
@@ -369,7 +369,7 @@ export function PublishDialog(props: Props) {
             onBusy={(busy) => {
               setBusy(busy);
               // What was done before is not said of the publish that starts now.
-              if (busy) setForgotten(null);
+              if (busy) setForgotten([]);
             }}
             onClose={close}
           />
