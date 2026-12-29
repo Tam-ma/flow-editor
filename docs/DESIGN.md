@@ -664,8 +664,10 @@ where a published version is in use.
    the account, never a private one. The publish is noted on this computer first, as told below;
    when that cannot be done, nothing is sent. Without the app's folder, or when it cannot be made, a
    publish does not even start. Right before the pull request is opened the account and the branch
-   are read once more: when one of them is not as it was, nothing is opened. Whatever goes wrong
-   once the push began, the branch is left as it is.
+   are read once more: when one of them is not as it was, nothing is opened. Only a whole line of git
+   with the full name of one commit says where a branch is. After any other, nobody knows: it counts
+   neither as there or not there, nor as changed or removed, and the publish ends. Whatever goes
+   wrong once the push began, the branch is left as it is.
 
 **GitHub opens a pull request for a branch, not for a commit,** so somebody who may push can change
 the branch at the very moment it is opened, and the app cannot rule that out. The text of the pull

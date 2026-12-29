@@ -347,6 +347,64 @@ fn breaks_off(name: &str, never: Option<Never>, how: impl Fn(&World)) -> (String
     (message, w)
 }
 
+/// What git may say of a branch that nobody can tell its commit from.
+fn unclear() -> [String; 6] {
+    let (one, other) = ("d".repeat(40), "e".repeat(40));
+    [
+        format!("{}\tTO\n", "d".repeat(39)),
+        "a made-up complaint\n".into(),
+        format!("{one} TO\n"),
+        format!("{one}\tTO\n{other}\tTO\n"),
+        format!("{one}\tTO\n{other}\n"),
+        // The end of the line is missing.
+        format!("{one}\trefs/heads/flow\n"),
+    ]
+}
+
+#[test]
+fn a_branch_that_git_says_nothing_clear_of_is_not_taken_for_there_or_not_there() {
+    let w = World::new("unclear-branch");
+    let unclear_in = |state: State| {
+        let State::Failed { message, .. } = &state else {
+            panic!("{state:?}");
+        };
+        assert!(message.contains("does not say clearly"), "{message}");
+    };
+    for says in unclear() {
+        fs::write(w.gh("ls-remote-says"), says).unwrap();
+        unclear_in(w.rest(w.start_with(w.watched())));
+    }
+    // And right before it would be sent.
+    fs::remove_file(w.gh("ls-remote-says")).unwrap();
+    let job = w.start_with(w.watched());
+    let plan = w.plan(job);
+    fs::write(w.gh("ls-remote-says"), &unclear()[0]).unwrap();
+    unclear_in(w.yes(job, &plan));
+    assert_eq!(w.branches(), "main");
+    assert!(w.publisher.unfinished().is_empty());
+}
+
+#[test]
+fn a_branch_that_nobody_can_read_after_the_push_is_neither_changed_nor_removed() {
+    for (n, says) in unclear().iter().enumerate() {
+        let w = World::new(&format!("unclear-{n}"));
+        fs::write(w.gh("later"), says).unwrap();
+        // It is there from the push on.
+        let hook = "cp ../../../gh/later ../../../gh/ls-remote-says";
+        w.hook("post-receive", hook);
+        let job = w.start_with(w.watched());
+        let plan = w.plan(job);
+        let State::Failed { message, .. } = w.yes(job, &plan) else {
+            panic!("{says:?}");
+        };
+        assert!(message.contains("does not say clearly"), "{message}");
+        let left = w.publisher.unfinished();
+        assert_eq!((left.len(), left[0].changed), (1, false), "{says:?}");
+        assert_eq!(left[0].never, Some(Never::Unasked));
+        assert!(!w.gh("opened").exists() && w.branches().contains(BRANCH));
+    }
+}
+
 #[test]
 fn whatever_goes_wrong_after_the_push_leaves_the_branch_and_the_note() {
     let (unasked, refused) = (Some(Never::Unasked), Some(Never::Refused));

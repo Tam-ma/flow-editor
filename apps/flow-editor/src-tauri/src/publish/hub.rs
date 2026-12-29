@@ -219,16 +219,27 @@ impl<'a> Copy<'a> {
         self.at(MAIN)
     }
 
-    /// The commit a branch is at on GitHub, when it is there.
+    /// The commit a branch is at on GitHub, when it is there. Git has a line for each, with all of
+    /// both names. When one says anything else, nobody knows.
     pub fn branch(&self, name: &str) -> Result<Option<String>, End> {
         let name = format!("refs/heads/{name}");
-        // Also gives others that only end so.
         let said = self.remote(&["ls-remote", "origin", &name])?;
         if !said.ok() {
             return Err(format!("{} does not answer: {}", self.name, said.why()).into());
         }
-        let mut all = said.out.lines().filter_map(|l| l.split_once('\t'));
-        Ok(all.find(|(_, r)| *r == name).map(|(at, _)| at.to_owned()))
+        let mut at = None;
+        for line in said.out.lines() {
+            match line.split_once('\t').filter(|(is, _)| is_revision(is)) {
+                Some((is, of)) if of == name && at.is_none() => at = Some(is.to_owned()),
+                // It also gives others that only end so.
+                Some((_, of)) if of.ends_with(&format!("/{name}")) => {}
+                _ => {
+                    let why = format!("git does not say clearly where {name} is on GitHub");
+                    return Err(why.into());
+                }
+            }
+        }
+        Ok(at)
     }
 
     /// Makes a branch at the commit, and says whether it did: git is content with one that is at

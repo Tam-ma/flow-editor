@@ -21,6 +21,11 @@ if any(a in ("push", "fetch", "ls-remote") for a in args):
         subprocess.run([git, *args], capture_output=True)
         sys.stdout.write(says.replace("TO", args[-1]))
         sys.exit(0)
+# The same for what is asked about a branch.
+says = read(home / "ls-remote-says") if "ls-remote" in args else None
+if says is not None:
+    sys.stdout.write(says.replace("TO", args[-1]))
+    sys.exit(0)
 # The time of every commit.
 date = read(home / "date")
 if date is not None:
