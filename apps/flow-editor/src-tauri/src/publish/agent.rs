@@ -439,7 +439,13 @@ impl Reviewer {
             ..Failure::default()
         };
         if !said.ok() {
-            return Err(no("it ended with an error").into());
+            let part = said.code == Some(0);
+            let why = if part {
+                &said.why()
+            } else {
+                "it ended with an error"
+            };
+            return Err(no(why).into());
         }
         let events = events(&said.out).ok_or_else(|| no("not all it wrote can be read"))?;
         let (answer, model) = (self.kind.hear)(&events).map_err(no)?;

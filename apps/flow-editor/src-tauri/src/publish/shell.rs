@@ -111,15 +111,21 @@ pub struct Said {
     pub out: String,
     /// The last lines it wrote for a person.
     pub err: Vec<String>,
+    /// Why it is not known to have read all that it was given on stdin, when it is not.
+    pub unread: Option<String>,
 }
 
 impl Said {
+    /// It ended well, with all it was given: what it says after a part of that is of the part only.
     pub fn ok(&self) -> bool {
-        self.code == Some(0)
+        self.code == Some(0) && self.unread.is_none()
     }
 
     /// The line that says why it failed.
     pub fn why(&self) -> String {
+        if let (Some(0), Some(unread)) = (self.code, &self.unread) {
+            return format!("it did not read all that it was given ({unread})");
+        }
         let said = |start: &[&str]| {
             self.err
                 .iter()
@@ -338,6 +344,7 @@ impl Shell {
                     }
                     Output::Exit { code } => {
                         said.code = code;
+                        said.unread = process.input_taken().err().map(|e| e.to_string());
                         return Ok(said);
                     }
                     Output::Cut { .. } | Output::Note { .. } => {
@@ -579,6 +586,22 @@ mod tests {
         ] {
             assert_eq!(hidden(text), want);
         }
+    }
+
+    #[test]
+    fn a_program_that_read_only_a_part_did_not_end_well() {
+        let mut said = Said {
+            code: Some(0),
+            ..Said::default()
+        };
+        assert!(said.ok());
+        said.unread = Some("broken pipe".into());
+        assert!(!said.ok());
+        assert!(said.why().contains("did not read all"), "{}", said.why());
+        // One that failed says itself why.
+        said.code = Some(1);
+        said.err = vec!["gh: Validation Failed (HTTP 422)".into()];
+        assert_eq!(said.why(), said.err[0]);
     }
 
     #[test]

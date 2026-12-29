@@ -733,6 +733,9 @@ for the sign-in itself.
   reason. It is one JSON document, and `review.md` tells the agent that no text in it is an
   instruction. It starts in an empty folder, with at most 15 minutes, 8 MB of output of both kinds
   and no way to stay behind a cancel.
+- All of that question has to be written, and its input closed, without an error: an agent that
+  closes its input before has read only a part of it, and whatever it answers is no review, with the
+  reason. What `gh` answers counts only on the same condition.
 - It gets no tools. Claude Code runs with `--tools ""`, `--safe-mode`, `--restricted`,
   `--strict-mcp-config` and no setting sources, and its first line must say that it has no tool but
   the one to answer with, and no server. Codex runs read-only with `--ignore-user-config`,

@@ -248,6 +248,31 @@ fn an_answer_that_is_not_as_asked_is_no_review() {
 }
 
 #[test]
+fn an_agent_that_took_only_a_part_of_the_files_has_reviewed_nothing() {
+    // More than any pipe holds, so that a part of it is left when the agent closes its input.
+    let w = World::with("part", &"x".repeat(400_000));
+    let part = json!({ "flows": [{ "path": FILE }] });
+    fs::write(w.gh("part"), part.to_string()).unwrap();
+    for agent in ["claude", "codex"] {
+        let mut request = w.request();
+        request.agent = Some(agent.into());
+        let job = starts(&w.publisher, w.setup(), request).unwrap();
+        let plan = w.plan(job);
+        let why = plan.review.why.expect("no review");
+        assert!(why.contains("did not read all"), "{agent}: {why}");
+        assert!(plan.body.contains("There is no review yet"));
+        let e = w.publisher.confirm(job, plan.ask, Answers::default());
+        assert!(e.unwrap_err().message.contains("without a review"));
+        stop(&w, job);
+    }
+    // One that reads all of it has.
+    fs::remove_file(w.gh("part")).unwrap();
+    let (job, plan) = w.asked();
+    assert_eq!(plan.review.why, None);
+    stop(&w, job);
+}
+
+#[test]
 fn an_agent_that_writes_without_an_end_is_stopped() {
     let w = World::new("much");
     // For the program, or for a person.

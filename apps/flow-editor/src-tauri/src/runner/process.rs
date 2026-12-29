@@ -9,7 +9,7 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{sync_channel, SyncSender};
+use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -57,7 +57,8 @@ pub struct Limits {
     pub total: u64,
     /// How long an aborted program has to end by itself.
     pub grace: Duration,
-    /// How long an order may take to be written. Longer is a program that does not read them.
+    /// How long an order may take to be written, or the rest of the input once the program has
+    /// ended. Longer is a program that does not read them.
     pub order: Duration,
     /// How long one that was stopped may take to be gone.
     pub end: Duration,
@@ -88,7 +89,8 @@ pub struct Spec {
     pub dir: PathBuf,
     /// Besides [`ENVIRONMENT`].
     pub env: Vec<(OsString, OsString)>,
-    /// What it reads on stdin, to its end. Such a program takes no orders.
+    /// What it reads on stdin, to its end. Such a program takes no orders, and an exit code of 0
+    /// does not say that it read all of it: [`Process::input_taken`] does.
     pub input: Option<Vec<u8>>,
 }
 
@@ -178,6 +180,8 @@ pub struct Process {
     /// It was stopped by the host, so its exit code says nothing.
     stopped: Arc<AtomicBool>,
     orders: SyncSender<(String, SyncSender<io::Result<()>>)>,
+    /// How the writing of its input ended; none when it was given none.
+    input: Option<Mutex<Receiver<io::Result<()>>>>,
 }
 
 impl Process {
@@ -219,16 +223,23 @@ impl Process {
         let stopped = Arc::new(AtomicBool::new(false));
         let (orders, ordered) = sync_channel::<(String, SyncSender<io::Result<()>>)>(64);
 
+        let (wrote, input) = sync_channel(1);
+        let input = spec.input.is_some().then(|| Mutex::new(input));
         // A program that does not read its stdin holds up this thread, not the page.
         std::thread::spawn(move || {
+            if let Some(input) = spec.input {
+                let Some(mut stdin) = stdin else {
+                    return;
+                };
+                let written = stdin.write_all(&input).and_then(|()| stdin.flush());
+                // Its end is a part of it: the program reads up to there.
+                drop(stdin);
+                let _ = wrote.send(written);
+                return;
+            }
             let Some(stdin) = &mut stdin else {
                 return;
             };
-            if let Some(input) = spec.input {
-                // One that ends before it has read all of it says so itself.
-                let _ = stdin.write_all(&input);
-                return;
-            }
             for (line, done) in ordered {
                 let written = stdin
                     .write_all(format!("{line}\n").as_bytes())
@@ -281,6 +292,7 @@ impl Process {
             over,
             stopped,
             orders,
+            input,
         })
     }
 
@@ -291,6 +303,20 @@ impl Process {
 
     pub fn is_over(&self) -> bool {
         self.over.wait(Duration::ZERO)
+    }
+
+    /// Whether all of its input was written and closed. It is asked once, after the program has
+    /// ended, and waits for the answer: the end of the program may be known before it. An error is
+    /// a program that did not take all of it, whatever its exit code says.
+    pub fn input_taken(&self) -> io::Result<()> {
+        let Some(input) = &self.input else {
+            return Ok(());
+        };
+        let at_most = self.queue.limits.order;
+        match input.lock().unwrap().recv_timeout(at_most) {
+            Ok(written) => written,
+            Err(_) => Err(io::Error::other("nobody can say how much of it was read")),
+        }
     }
 
     /// Writes one line to the program's stdin, after those before it. Done once it is written.
@@ -523,6 +549,15 @@ pub mod tests {
                 say("\nready");
                 std::thread::sleep(Duration::from_secs(60));
             }
+            "part" | "whole" => {
+                let mut start = [0; 100];
+                io::stdin().read_exact(&mut start).unwrap();
+                if what == "whole" {
+                    io::copy(&mut io::stdin(), &mut io::sink()).unwrap();
+                }
+                say("\nfine");
+                std::process::exit(0);
+            }
             "echo" => {
                 say("\nready");
                 for line in io::stdin().lines() {
@@ -602,6 +637,25 @@ pub mod tests {
                 Output::Exit { code: Some(7) }
             ]
         );
+    }
+
+    #[test]
+    fn an_exit_code_of_0_does_not_hide_that_the_input_was_not_read() {
+        // The end of the program and that of the writing come in any order.
+        for _ in 0..10 {
+            for (what, taken) in [("part", false), ("whole", true)] {
+                let mut spec = spec(what, Path::new(""));
+                // More than any pipe holds.
+                spec.input = Some(vec![b'x'; 1024 * 1024]);
+                let p = Process::start(spec, LIMITS, |_| ()).unwrap();
+                assert_eq!(rest(&p), [line("fine"), Output::Exit { code: Some(0) }]);
+                assert_eq!(p.input_taken().is_ok(), taken, "{what}");
+            }
+        }
+        // One that is given nothing leaves nothing.
+        let p = Process::start(spec("say", Path::new("")), LIMITS, |_| ()).unwrap();
+        rest(&p);
+        assert!(p.input_taken().is_ok());
     }
 
     #[test]

@@ -3,7 +3,8 @@
 It answers what is in `answer`, or that it read every file and found nothing. An answer of one word does something
 else: SLOW starts a child and takes a minute, TOOL uses a tool first, MUCH writes without an end, SHOUT writes 9 MB
 for a person and then answers, NONE ends without an answer, NOISE writes a line that is no event, TWICE answers twice, EXIT fails after
-a good answer.
+a good answer. With a file `part` it reads only the start of what it is asked, closes its input, and goes on as if the
+text in `part` were all of it.
 """
 import json
 import os
@@ -47,7 +48,12 @@ elif args == ["debug", "models"]:
                                  {"slug": "made-up-0", "visibility": "hide", "priority": 0},
                                  {"slug": "made-up-1", "visibility": "list", "priority": 1}]}))
 else:
-    asked = sys.stdin.buffer.read().decode("utf-8")
+    asked = read(home / "part")
+    if asked is None:
+        asked = sys.stdin.buffer.read().decode("utf-8")
+    else:
+        os.read(0, 1000)
+        os.close(0)
     with (home / "reviews").open("a", encoding="utf-8") as f:
         f.write(json.dumps({"kind": kind, "args": args, "asked": asked, "here": os.listdir("."),
                             "env": sorted(os.environ)}) + "\n")
