@@ -221,8 +221,8 @@ export class PublishSession {
   /** The notes of publishes: those of this version, with all that holds a publish, and the rest. */
   private current: PublishNote[] = [];
   private earlier: PublishNote[] = [];
-  /** Those of the first that stay as they were, until nobody can be changing them. */
-  private kept: ReadonlySet<string> = new Set();
+  /** Whether one of the first is not there, or can't be read, only while somebody changes it. */
+  private unsure = false;
   /** Both of them. */
   private left: PublishNote[] = [];
   /**
@@ -253,14 +253,15 @@ export class PublishSession {
         // What is no note is not: it is gone once the person has moved it.
         const may = this.current.filter((n) => n.broken !== "no-note");
         const kept = sure ? [] : may.filter((n) => !read.has(at(n)));
-        this.kept = new Set(kept.map(at));
-        this.current = [...notes.filter((n) => !this.kept.has(at(n))), ...kept];
+        const stay = new Set(kept.map(at));
+        this.unsure = !sure && (kept.length > 0 || notes.some((n) => n.broken === "unread"));
+        this.current = [...notes.filter((n) => !stay.has(at(n))), ...kept];
         // What went on when it began may be over when something was told since.
         this.busy = again || this.isUnderWay() ? null : busy;
         this.list();
       },
       (known) => {
-        const settled = known && this.busy === false && this.kept.size === 0;
+        const settled = known && this.busy === false && !this.unsure;
         return !settled && !this.isUnderWay();
       },
       pauseMs,

@@ -437,6 +437,12 @@ impl Left {
             mark: None,
         }
     }
+
+    /// Whether it is the file of one that is just removed or replaced, or was when a crash came.
+    fn is_held(&self) -> bool {
+        let file = self.path.as_ref().and_then(|p| Path::new(p).file_name());
+        file.and_then(held_name).is_some()
+    }
 }
 
 /// Held by the one publish that writes to GitHub.
@@ -733,7 +739,7 @@ impl Notes {
         let Some(dir) = dir.filter(|d| blocked || folder(d).is_ok()) else {
             return Err(HostError::new(ErrorKind::Io, NO_FOLDER));
         };
-        let all = self.now();
+        let (all, ..) = self.now();
         // Whatever they are of may be one of these versions.
         let broken = all.iter().find_map(|l| l.broken);
         if let Some(broken) = blocked.then_some(Broken::NoNote).or(broken) {
@@ -934,22 +940,29 @@ impl Notes {
     }
 
     /// The notes of this version, and whatever else holds every publish. Of what is in the older
-    /// places only the names are looked at, for it can be of any size.
-    fn now(&self) -> Vec<Left> {
+    /// places only the names are looked at, for it can be of any size. And whether an editor may be
+    /// publishing, and whether none could change a note of this version meanwhile.
+    fn now(&self) -> (Vec<Left>, Option<Busy>, bool) {
+        // None starts to publish while they are read.
+        let (busy, none) = self.busy();
         let mut all = self.of(Place::Unfinished, Self::get);
+        if none.is_none() {
+            // One that is written over has two names for a moment: it is not for the person to move.
+            for left in all.iter_mut().filter(|l| l.is_held()) {
+                left.broken = Some(Broken::Unread);
+            }
+        }
         for place in EARLIER {
             all.extend(self.of(place, Self::look).into_iter().filter(holds_all));
         }
-        all
+        (all, busy, none.is_some())
     }
 
     /// The same as it is shown, soon: nothing in it waits for a note of an earlier version. And
     /// whether no editor could change one of this version meanwhile, which is held for a moment then.
     pub fn all(&self) -> (Vec<Left>, bool) {
         self.recover();
-        // None starts to publish while they are read.
-        let (busy, none) = self.busy();
-        let mut all = self.now();
+        let (mut all, busy, sure) = self.now();
         for left in &mut all {
             let open = left.pull.is_none() && left.never.is_none() && left.broken.is_none();
             // Without the lock none can be forgotten, however it ended.
@@ -959,7 +972,7 @@ impl Notes {
                 left.path = dir.map(|d| d.join(SENDING).display().to_string());
             }
         }
-        (all, none.is_some())
+        (all, sure)
     }
 
     /// The other notes of earlier versions, which hold nothing. To read them can take long.

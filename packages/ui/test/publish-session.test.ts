@@ -1108,6 +1108,19 @@ describe("a publish", () => {
     expect(answers).toHaveLength(3);
   });
 
+  it("reads on while a note can't be read and may be written over just now", async () => {
+    const { host, s } = session();
+    // The note has two names for a moment, and one of them can't be told yet.
+    const held = { ...NOTE, id: "held", broken: "unread" as const, mark: null };
+    host.left = [NOTE, held];
+    host.sure = false;
+    await s.refresh();
+    expect(s.getLeft()).toEqual([NOTE, held]);
+    host.sure = true;
+    host.left = [NOTE];
+    await waitFor(() => expect(s.getLeft()).toEqual([NOTE]));
+  });
+
   it("that the host does not take says why", async () => {
     const { host, s, state, start } = session();
     host.start = () => Promise.reject(new Error("choose the flows folder first"));

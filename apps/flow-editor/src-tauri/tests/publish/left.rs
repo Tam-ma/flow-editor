@@ -1365,6 +1365,39 @@ fn a_note_that_was_held_when_the_editor_crashed_is_found_again() {
     }
 }
 
+#[test]
+fn a_note_that_is_just_written_over_is_not_to_be_moved_by_the_person() {
+    let (w, note) = left("held-meanwhile");
+    // Another editor holds the lock, and has put the new note beside the one that is to go.
+    let held = w
+        .unfinished()
+        .join(format!(".{}.json.999-0.held", note.name));
+    fs::write(&held, "{ older").unwrap();
+    let lock = fs::File::options()
+        .write(true)
+        .open(w.unfinished().join("sending.lock"))
+        .unwrap();
+    lock.lock().unwrap();
+    let broken = || {
+        let listed = w.publisher.listed();
+        let shown = listed.notes.iter().find(|l| l.id != note.id);
+        (listed.sure, shown.and_then(|l| l.broken))
+    };
+    assert_eq!(broken(), (false, Some(Broken::Unread)));
+    // Nor does a publish that is refused meanwhile say so.
+    let refused = || {
+        let started = starts(&w.publisher, w.setup(), w.request());
+        started.unwrap_err().message
+    };
+    assert!(refused().contains("can't be read right now"));
+    // Under the lock it is known: both stay as they are.
+    lock.unlock().unwrap();
+    assert_eq!(broken(), (true, Some(Broken::NoNote)));
+    assert!(refused().contains("before it is moved away"));
+    fs::remove_file(&held).unwrap();
+    assert_eq!(broken(), (true, None));
+}
+
 /// A publish whose request GitHub never answers, and what `meanwhile` does while that is on its way.
 fn unanswered(name: &str, meanwhile: impl Fn(&World, &str, &Plan)) -> (World, Plan, State) {
     let w = World::new(name);
