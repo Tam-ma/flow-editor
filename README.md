@@ -61,7 +61,9 @@ It builds the installers and signs the updates with the flow editor's own update
 the `release` environment (`TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`)
 that only a tag's build jobs get. It writes `latest.json` and `SHA256SUMS.txt`, checks every
 update's signature against the key the editor trusts, uploads all to a draft, checks the draft's
-files again, and publishes it; it is Latest only when no newer release is. It never touches a
+files again, and publishes it; it is Latest only when no newer release is. Its notes are
+`apps/flow-editor/release-notes/<tag>.md`, or the titles of the commits since the last release when
+there is no such file. It never touches a
 release it did not make. On a pull request that changes it, it does all but publish, with a
 throwaway key made in the run.
 
