@@ -214,8 +214,9 @@ export class PublishSession {
   }
 
   /**
-   * Reads the notes again: another editor may have changed them. While the host is at a publish that
-   * this window does not follow, or nobody knows whether it is, they are read until it is over.
+   * Reads the notes again: another editor may have changed them. That is done until an answer was
+   * taken, and while the host is at a publish that this window does not follow, or nobody knows
+   * whether it is, until that is over.
    * Whoever waits for them does not wait for good.
    */
   async refresh() {
@@ -229,12 +230,15 @@ export class PublishSession {
   }
 
   private async readLeft() {
+    let known = false;
     while (this.again) {
       this.again = false;
+      const { taken } = this;
       // One that is not answered in time may be lost. It still counts when it comes before the next.
       await inTime(this.look()).catch(() => {});
+      known = this.taken > taken;
     }
-    if (this.busy === false || this.isUnderWay()) return;
+    if ((known && this.busy === false) || this.isUnderWay()) return;
     this.next = setTimeout(() => void this.refresh(), this.host.pauseMs ?? PAUSE_MS);
   }
 

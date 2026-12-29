@@ -995,6 +995,31 @@ describe("a publish", () => {
     expect(answers).toHaveLength(3);
   });
 
+  it("asks again when a reading is lost, also when the host was idle before", async () => {
+    for (const lost of ["fails", "is never answered"] as const) {
+      const { host, s } = session();
+      const list = host.unfinished.bind(host);
+      vi.useFakeTimers();
+      await s.refresh();
+      expect(s.goesOn()).toBe(false);
+      host.left = [NOTE];
+      host.unfinished =
+        lost === "fails"
+          ? () => Promise.reject(new Error("no answer"))
+          : () => new Promise(() => {});
+      void s.refresh();
+      await vi.advanceTimersByTimeAsync(0);
+      const looks = vi.fn(list);
+      host.unfinished = looks;
+      await vi.advanceTimersByTimeAsync(LOOK_MS + 10);
+      expect(s.getLeft(), lost).toEqual([NOTE]);
+      // Then it is known, and nothing more is asked.
+      await vi.advanceTimersByTimeAsync(LOOK_MS);
+      expect(looks, lost).toHaveBeenCalledOnce();
+      vi.useRealTimers();
+    }
+  });
+
   it("takes an answer that is slow each time", async () => {
     const { host, s } = session();
     host.unfinished = () =>

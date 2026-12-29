@@ -922,10 +922,10 @@ reads the notes again when the person comes back to it, when the dialog opens, a
 was refused, since another editor may have changed them. When they were to be read again while that
 is done, it is done once more after it. A reading that is not answered in ten seconds may be lost,
 so the window asks again; an answer that comes later still counts, unless a later question was
-answered before it. The host reads them once at a time, and then only for the last who asked. A note
-that was just forgotten or set aside leaves the list at that moment, by its name and its contents,
-whether the list can be read again or not, and an answer to a reading that began before does not
-bring it back.
+answered before it. It goes on asking until an answer was taken, whatever it knew before. The host
+reads them once at a time, and then only for the last who asked. A note that was just forgotten or
+set aside leaves the list at that moment, by its name and its contents, whether the list can be read
+again or not, and an answer to a reading that began before does not bring it back.
 
 A page that is loaded again while its publish is on the way to GitHub knows nothing of it, and the
 publish goes on. So the host gives the notes together with whether a publish of this editor goes on,
