@@ -1,6 +1,6 @@
 [package]
 name = "tamma-flow-editor"
-version = "0.1.0"
+version = "0.2.0"
 description = "Owner tool to edit and test Tamma flows"
 edition = "2021"
 publish = false

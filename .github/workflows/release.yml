@@ -271,7 +271,8 @@ jobs:
           name: throwaway-key
           path: ${{ runner.temp }}/throwaway
 
-      # The commits since the last release's tag. The release's page can be edited after.
+      # What apps/flow-editor/release-notes/<tag>.md says, or else the commits since the last
+      # release's tag. The release's page can be edited after.
       - name: the notes
         env:
           TAG: ${{ needs.version.outputs.tag }}
@@ -280,6 +281,15 @@ jobs:
           set -euo pipefail
           if [ "$EVENT" = pull_request ]; then
             echo "Made-up notes of a dry run: nothing is published." > notes.md
+            exit 0
+          fi
+          written="apps/flow-editor/release-notes/$TAG.md"
+          if [ -f "$written" ]; then
+            if ! grep -q '[^[:space:]]' "$written"; then
+              echo "::error::$written says nothing"
+              exit 1
+            fi
+            cp "$written" notes.md
             exit 0
           fi
           since=$(git describe --tags --abbrev=0 --match 'v*' "$GITHUB_SHA^" 2>/dev/null || true)
