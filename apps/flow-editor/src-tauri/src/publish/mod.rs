@@ -26,7 +26,7 @@ use crate::published::slashed;
 use crate::{flows, io};
 use agent::Agent;
 use left::Notes;
-pub use left::{Broken, Busy, Left, Never, Place, Version};
+pub use left::{Broken, Busy, Left, Never, Place, Unnoted, Version};
 use review::{Answers, FileHash, Open, Past, Review};
 use serde::{Deserialize, Serialize};
 use shell::{Shell, Stop};
@@ -326,7 +326,7 @@ pub struct Failure {
     /// The last lines of the check.
     pub log: Vec<String>,
     /// Why the note on this computer does not say that no pull request was opened.
-    pub unnoted: Option<String>,
+    pub unnoted: Option<Unnoted>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -347,7 +347,7 @@ pub enum State {
         /// GitHub did not name the account that was said yes to: it named another one, or none.
         stranger: bool,
         /// Why the note on this computer is not as it should be.
-        unnoted: Option<String>,
+        unnoted: Option<Unnoted>,
     },
     /// Nothing was sent: the branch of this version is on GitHub already.
     Exists {
@@ -363,7 +363,7 @@ pub enum State {
         report: Option<Report>,
         log: Vec<String>,
         /// Why the note on this computer does not say that no pull request was opened.
-        unnoted: Option<String>,
+        unnoted: Option<Unnoted>,
     },
     Cancelled,
 }

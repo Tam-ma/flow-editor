@@ -34,16 +34,51 @@ pub fn folder(dir: &Path) -> io::Result<()> {
     }
 }
 
+/// Why a note is not known to be kept.
+#[derive(Debug)]
+pub enum Unkept {
+    /// It was not written: what was there before still is.
+    Unwritten(io::Error),
+    /// It is there and can be read. Only nobody can say whether it still is after the computer
+    /// went off without a word.
+    Unsure(io::Error),
+}
+
+impl From<io::Error> for Unkept {
+    fn from(e: io::Error) -> Self {
+        Unkept::Unwritten(e)
+    }
+}
+
+/// The same for the window: why the note on this computer is not as it should be.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Unnoted {
+    pub why: String,
+    /// It is as it should be, and may only not last.
+    pub unsure: bool,
+}
+
+impl<E: Into<Unkept>> From<E> for Unnoted {
+    fn from(e: E) -> Self {
+        let (e, unsure) = match e.into() {
+            Unkept::Unwritten(e) => (e, false),
+            Unkept::Unsure(e) => (e, true),
+        };
+        let why = e.to_string();
+        Unnoted { why, unsure }
+    }
+}
+
 /// Writes a note, whole or not at all, in a folder that only this user can read. It is on the disk
-/// when this returns. Two that write the same one at once do not mix theirs.
-pub fn write(file: &Path, text: &[u8]) -> io::Result<()> {
+/// when this returns well. Two that write the same one at once do not mix theirs.
+pub fn write(file: &Path, text: &[u8]) -> Result<(), Unkept> {
     static COUNT: AtomicU32 = AtomicU32::new(0);
     let dir = file.parent().unwrap_or(Path::new("."));
     folder(dir)?;
     let name = file.file_name().unwrap_or_default().to_string_lossy();
     let count = COUNT.fetch_add(1, Ordering::Relaxed);
     let next = dir.join(format!(".{name}.{}-{count}.next", std::process::id()));
-    let done = (|| {
+    let done = (|| -> io::Result<()> {
         let mut to = fs::File::create_new(&next)?;
         io::Write::write_all(&mut to, text)?;
         to.sync_all()?;
@@ -57,14 +92,18 @@ pub fn write(file: &Path, text: &[u8]) -> io::Result<()> {
             tries -= 1;
             std::thread::sleep(Duration::from_millis(10));
         }
-        #[cfg(unix)]
-        fs::File::open(dir)?.sync_all()?;
         Ok(())
     })();
-    if done.is_err() {
+    if let Err(e) = done {
         let _ = fs::remove_file(&next);
+        return Err(e.into());
     }
-    done
+    // From here on it is the new one that is read, whatever goes wrong.
+    #[cfg(unix)]
+    fs::File::open(dir)
+        .and_then(|dir| dir.sync_all())
+        .map_err(Unkept::Unsure)?;
+    Ok(())
 }
 
 /// A file that is locked for as long as this is there, also for other programs. The system lets go
@@ -487,9 +526,9 @@ impl Notes {
     }
 
     /// Notes what is about to be sent, or what GitHub said of it.
-    pub fn keep(&self, note: &Note) -> io::Result<()> {
+    pub fn keep(&self, note: &Note) -> Result<(), Unkept> {
         let Some(file) = self.file(Place::Unfinished, &note.commit) else {
-            return Err(io::Error::other(NO_FOLDER));
+            return Err(io::Error::other(NO_FOLDER).into());
         };
         self.is_own(Place::Unfinished, &file)?;
         write(&file, summed(note)?.to_string().as_bytes())
@@ -869,6 +908,32 @@ mod tests {
         std::thread::spawn(move || tell.send(give_another_name(&in_a_file, "set-aside")));
         let done = told.recv_timeout(std::time::Duration::from_secs(20));
         assert!(done.unwrap().is_err());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_note_that_is_there_and_may_not_last_is_not_called_unwritten() {
+        use std::os::unix::fs::PermissionsExt;
+        let name = format!("flow-editor-unsure-{}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        let _ = fs::remove_dir_all(&dir);
+        folder(&dir).unwrap();
+        let file = dir.join("x.json");
+        let may = |mode| fs::set_permissions(&dir, fs::Permissions::from_mode(mode)).unwrap();
+        write(&file, b"old").unwrap();
+        // Files can be made and renamed in it, and the folder itself can't be opened to be synced.
+        may(0o300);
+        let after = write(&file, b"new").unwrap_err();
+        // Nor can anything be made in it now.
+        may(0o500);
+        let before = write(&file, b"newer").unwrap_err();
+        may(0o700);
+        assert_eq!(fs::read(&file).unwrap(), b"new");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        let (after, before) = (Unnoted::from(after), Unnoted::from(before));
+        assert_eq!((after.unsure, before.unsure), (true, false));
+        assert!(!after.why.is_empty() && !before.why.is_empty());
         fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -154,6 +154,13 @@ export interface PullRef {
  */
 export type PublishFate = "not-opened" | "no-pull" | "unknown" | "busy" | "held";
 
+/** Why the note of a publish on this computer is not as it should be. */
+export interface Unnoted {
+  why: string;
+  /** It is as it should be, and the app couldn't confirm that it was saved: it may not last. */
+  unsure: boolean;
+}
+
 /** Why a publish did not end well. */
 export interface PublishFailure {
   state: "failed";
@@ -170,7 +177,7 @@ export interface PublishFailure {
   /** The last lines of the check. */
   log: string[];
   /** Why the note on this computer does not say that no pull request was opened. */
-  unnoted?: string | null;
+  unnoted?: Unnoted | null;
 }
 
 /** What a pull request was opened with, next to what was reviewed; or nobody knows. */
@@ -184,7 +191,7 @@ export interface PublishOpened {
   /** GitHub did not name the account that was said yes to: it named another one, or none. */
   stranger?: boolean;
   /** Why the note on this computer is not as it should be. */
-  unnoted?: string | null;
+  unnoted?: Unnoted | null;
 }
 
 export type PublishState =

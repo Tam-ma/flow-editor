@@ -2185,7 +2185,7 @@ describe("what came of the pull request", () => {
       ["reviewed", "could not be removed from this computer"],
       ["other", "could not be noted on this computer"],
     ] as const) {
-      await ends({ ...opened, contents, unnoted: "the disk is full" });
+      await ends({ ...opened, contents, unnoted: { why: "the disk is full", unsure: false } });
       const said = screen.getByTestId("unnoted");
       expect(plain(said)).toContain(says);
       expect(plain(said)).not.toContain("disk");
@@ -2194,11 +2194,30 @@ describe("what came of the pull request", () => {
     }
   });
 
+  it("does not call a note unwritten that is there and may only not last", async () => {
+    const unnoted = { why: "the folder could not be synced", unsure: true };
+    const says = () => {
+      const said = screen.getByTestId("unnoted");
+      expect(plain(said)).not.toContain("could not be noted");
+      expect(said.textContent).toContain("The folder could not be synced.");
+      return plain(said);
+    };
+    await ends({ ...opened, contents: "other", unnoted });
+    expect(says()).toContain(
+      "What was opened was noted, but the app couldn't confirm that the note was saved on this computer.",
+    );
+    cleanup();
+    await ends({ ...FAILED, step: "open", message: "x", unnoted, fate: "no-pull" });
+    expect(says()).toContain(
+      "That was noted, but the app couldn't confirm that the note was saved on this computer, so later it may not say it.",
+    );
+  });
+
   it("says what it knows when that could not be noted, of its own note only", async () => {
     const files = ["local/sample.one/1.0.1.json"];
     const own = noteOf({ branch: BRANCH, commit: "a".repeat(40), files });
     const theirs = noteOf({ branch: BRANCH, commit: "b".repeat(40), files });
-    const why = { message: "x", unnoted: "the disk is full" };
+    const why = { message: "x", unnoted: { why: "the disk is full", unsure: false } };
     /** The note of the publish that the window just made. */
     const ofIt = (host: MemoryHost) => ({ ...own, publish: host.publisher.job });
     for (const fate of ["no-pull", "not-opened"] as const) {

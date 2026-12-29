@@ -14,6 +14,7 @@ import type {
   PublishStep,
   ReviewAgent,
   ReviewFinding,
+  Unnoted,
 } from "./host.ts";
 import type { WithCallers } from "./LeftBehind.tsx";
 import { Earlier, Forgotten, Gone, Note, openedAs, SeeBranch, SeePull } from "./Notes.tsx";
@@ -284,7 +285,7 @@ export function PublishDialog(props: Props) {
                 : FATE[fateOf(failed)]}
             </strong>
             {failed.lost ? ` ${LOST}` : null}
-            <Unnoted why={failed.unnoted} />
+            <NotNoted unnoted={failed.unnoted} />
           </div>
         ) : null}
         {!ended ? null : forgotten && isStopped(forgotten) ? (
@@ -335,12 +336,17 @@ export function PublishDialog(props: Props) {
   );
 }
 
-/** That the note does not say that no pull request was opened. */
-const Unnoted = ({ why }: { why: string | null | undefined }) =>
-  why ? (
+/** What is said of a note that is there and can be read, and may be gone after a crash. */
+const UNSURE = "the app couldn't confirm that the note was saved on this computer";
+
+/** That the note does not say that no pull request was opened, or may not say it for long. */
+const NotNoted = ({ unnoted }: { unnoted: Unnoted | null | undefined }) =>
+  unnoted ? (
     <div data-testid="unnoted">
-      That could not be noted on this computer, so later the note will not say it.
-      <Details>{sentence(why)}</Details>
+      {unnoted.unsure
+        ? `That was noted, but ${UNSURE}, so later it may not say it.`
+        : "That could not be noted on this computer, so later the note will not say it."}
+      <Details>{sentence(unnoted.why)}</Details>
     </div>
   ) : null;
 
@@ -374,8 +380,10 @@ function Opened(props: {
         <div className="error-note" role="alert" data-testid="unnoted">
           {good
             ? "Its note could not be removed from this computer, so it is shown again."
-            : "What was opened could not be noted on this computer."}
-          <Details>{sentence(unnoted)}</Details>
+            : unnoted.unsure
+              ? `What was opened was noted, but ${UNSURE}.`
+              : "What was opened could not be noted on this computer."}
+          <Details>{sentence(unnoted.why)}</Details>
         </div>
       ) : null}
       {notOpened}
@@ -620,7 +628,7 @@ function Failed(props: {
                 : f.lost
                   ? LOST
                   : FAILED[f.step]}
-        <Unnoted why={f.unnoted} />
+        <NotNoted unnoted={f.unnoted} />
       </div>
       {f.missing.length ? (
         <ul data-testid="publish-missing">

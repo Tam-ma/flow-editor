@@ -808,7 +808,9 @@ names the account that said yes. In every other case it stays: a lost answer, a 
 a pull request with other contents or without that account, whose number is added when GitHub named
 it. That GitHub refused, or was never asked, is added too, and then the note says so. When that
 cannot be written, the window says it, and for as long as it knows, it says of that note that no
-pull request was opened. It tells its own note by the number of the publish alone: the file has the
+pull request was opened. A note that was written, and of which the computer doesn't
+confirm that it is saved for good, is there and can be read: the window says just that, and not that
+it could not be noted. It tells its own note by the number of the publish alone: the file has the
 name of the commit, and two publishes can make the same one. What the note itself says counts more,
 and so does that the notes are in use. Else the app does not know, and does not try to find out:
 "This editor doesn't know how this publish ended. Look on GitHub whether its pull request was

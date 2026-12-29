@@ -3,7 +3,7 @@
 use super::block::{harmless, shown, Block};
 use super::check::{sha256, Bench};
 use super::hub::{self, Account, Copy};
-use super::left::{Never, Note, Notes, Opened, Version};
+use super::left::{Never, Note, Notes, Opened, Unnoted, Version};
 use super::review::{self, Answers, FileHash, Review};
 use super::shell::{End, Shell};
 use super::tools::Need;
@@ -119,7 +119,7 @@ pub(super) enum Done {
         pull: Pull,
         contents: Contents,
         stranger: bool,
-        unnoted: Option<String>,
+        unnoted: Option<Unnoted>,
     },
     /// The branch is there already, and nothing was sent.
     Exists { branch: String, pull: Option<Pull> },
@@ -483,10 +483,16 @@ impl Send<'_> {
             opened: None,
         };
         if let Err(e) = self.notes.keep(&note) {
+            let Unnoted { why, unsure } = e.into();
+            let because = if unsure {
+                "the app couldn't confirm that its note was saved here"
+            } else {
+                "it could not be noted here"
+            };
             // It may be there all the same, and nothing was sent.
             return Err(Failure {
-                message: format!("nothing was sent, because it could not be noted here: {e}"),
-                unnoted: self.notes.drop(commit).err().map(|e| e.to_string()),
+                message: format!("nothing was sent, because {because}: {why}"),
+                unnoted: self.notes.drop(commit).err().map(Unnoted::from),
                 ..Failure::default()
             }
             .into());
@@ -504,7 +510,7 @@ impl Send<'_> {
             if never.is_some() {
                 f.fate = Fate::NoPull;
                 let noted = self.notes.keep(&Note { never, ..note });
-                f.unnoted = noted.err().map(|e| e.to_string());
+                f.unnoted = noted.err().map(Unnoted::from);
             }
             End::Failed(f)
         })
@@ -555,7 +561,7 @@ impl Send<'_> {
         let noted = if contents == Contents::Reviewed && !stranger {
             // What was found is done with.
             self.job.past.lock().unwrap().forget(review);
-            self.notes.drop(commit)
+            self.notes.drop(commit).map_err(Unnoted::from)
         } else {
             let pull = pull.number;
             let opened = Some(Opened {
@@ -563,16 +569,17 @@ impl Send<'_> {
                 contents,
                 stranger,
             });
-            self.notes.keep(&Note {
+            let note = Note {
                 opened,
                 ..note.clone()
-            })
+            };
+            self.notes.keep(&note).map_err(Unnoted::from)
         };
         Ok(Done::Opened {
             pull,
             contents,
             stranger,
-            unnoted: noted.err().map(|e| e.to_string()),
+            unnoted: noted.err(),
         })
     }
 

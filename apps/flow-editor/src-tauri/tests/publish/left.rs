@@ -629,7 +629,8 @@ fn says_when_it_could_not_be_noted_that_github_refused() {
         panic!("{state:?}");
     };
     assert_eq!(fate, Fate::NoPull);
-    assert!(unnoted.is_some());
+    // It was not written, which is not in doubt.
+    assert!(unnoted.is_some_and(|u| !u.unsure));
     // So the note says less than is known. It is told by its commit.
     let note = w.publisher.unfinished().remove(0);
     assert_eq!((note.never, &note.name), (None, &plan.commit));
@@ -1191,7 +1192,7 @@ fn a_note_that_got_another_spelling_during_a_publish_is_not_written_over() {
         panic!()
     };
     // What GitHub said could not be noted, which is said.
-    assert_eq!(unnoted.as_deref(), Some(NO_NOTE));
+    assert_eq!(unnoted.map(|u| u.why).as_deref(), Some(NO_NOTE));
     let odd = from.join(format!("{}.JSON", plan.commit));
     assert_eq!(fs::read(odd).unwrap(), fs::read(to).unwrap());
     assert_eq!(fs::read_dir(from).unwrap().count(), 2, "it and the lock");
