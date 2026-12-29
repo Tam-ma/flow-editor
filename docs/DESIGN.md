@@ -869,7 +869,13 @@ read as a note: it is no file, or a link, wherever that leads, or larger than 4 
 not that of a commit, or not spelled as the app spells it. In the older folders below that goes for
 what has the name of a note there and is no file, or a link, or is spelled in another way. What an
 entry is, is looked at without following a link, before it is read and again right before it is
-removed: a note that a link took the place of is never forgotten, only set aside. On a disk that takes both spellings for the same file the app never writes over such a one, and
+removed: a note that a link took the place of is never forgotten, only set aside. An earlier version
+can write a note without any lock that this one could wait for. So a note that is to go first gets a
+name that nobody else uses (`.<name>.json.<process>-<count>.held`), and is compared once more there:
+what is not the one that was meant gets its name back, and never in place of another file. After a
+crash in between, the next look gives the note its name back, under the locks. Until it can, it is
+shown as one that can't be read right now; when its name was taken meanwhile, both are shown, and
+the held one can be set aside. On a disk that takes both spellings for the same file the app never writes over such a one, and
 never removes it. Only an entry that is not there is missing. The window names its file, with the
 whole path only under Details, says that nobody knows which publish it was of and to look on GitHub
 first, and offers "Set it aside". Only that click gives it another name in the same folder

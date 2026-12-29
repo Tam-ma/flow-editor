@@ -621,8 +621,9 @@ mod mode {
 
 type Step<'a> = &'a dyn Fn(&Path, &Path) -> io::Result<()>;
 
-/// Moves `from` to `to`, in one step, and never in place of another file.
-fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+/// Moves `from` to `to`, in one step, and never in place of another file. On some disks
+/// `from` stays too.
+pub(crate) fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
     move_new(from, to, &rename_exclusive, &|from, to| {
         fs::hard_link(from, to)
     })

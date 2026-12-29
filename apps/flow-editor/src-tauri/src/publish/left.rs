@@ -514,6 +514,71 @@ fn remove(file: &Path) -> io::Result<()> {
     }
 }
 
+/// How the name of a note ends while it is looked at for the last time, before it is removed.
+const HELD: &str = "held";
+
+/// The name of the note that a file holds, when it is one of [`take`].
+fn held_name(entry: &OsStr) -> Option<&str> {
+    let name = entry.to_str()?.strip_prefix('.')?;
+    let (note, one) = name
+        .strip_suffix(HELD)?
+        .strip_suffix('.')?
+        .rsplit_once('.')?;
+    let (process, count) = one.split_once('-')?;
+    let is_number = |n: &str| n.parse::<u32>().is_ok();
+    (is_number(process) && is_number(count)).then_some(note)
+}
+
+/// Removes a file when it is the one that is meant, and says whether it was; none when there is
+/// none. An earlier version of the app can write another one at any moment, so the file is not
+/// compared under its own name: it gets one that nobody else uses, and what is compared there is
+/// what goes. Anything else gets its name back.
+fn take(file: &Path, is_meant: impl FnOnce(&Path) -> io::Result<bool>) -> io::Result<Option<bool>> {
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    let held = loop {
+        let count = COUNT.fetch_add(1, Ordering::Relaxed);
+        let held = file.with_file_name(format!(".{name}.{}-{count}.{HELD}", std::process::id()));
+        if !is_there(&held)? {
+            break held;
+        }
+    };
+    match fs::rename(file, &held) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        done => done?,
+    }
+    let done = is_meant(&held).and_then(|is| {
+        if is {
+            remove(&held)?;
+        }
+        Ok(is)
+    });
+    if matches!(done, Ok(true)) {
+        return Ok(Some(true));
+    }
+    match (done, put_back(&held, file)) {
+        (Err(e), _) => Err(e),
+        // Another one was written meanwhile. Both are kept, and both are shown.
+        (_, Err(e)) if e.kind() != io::ErrorKind::AlreadyExists => Err(e),
+        _ => Ok(Some(false)),
+    }
+}
+
+/// Gives a held file its name back, never in place of another one, unless that is the very same.
+fn put_back(held: &Path, file: &Path) -> io::Result<()> {
+    match flows::rename_new(held, file) {
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+            let (one, other) = (mark(held), mark(file));
+            if !matches!((one, other), (Ok(Some(one)), Ok(Some(other))) if one == other) {
+                return Err(e);
+            }
+        }
+        done => done?,
+    }
+    // Where a file can't be renamed so, it has both names now.
+    remove(held)
+}
+
 /// The app's folder, with the notes in one of their own; none when it was not found. Nothing is
 /// published then.
 #[derive(Debug, Clone, Default)]
@@ -569,7 +634,11 @@ impl Notes {
             return Ok(());
         };
         self.is_as_written(&file, Some(note))?;
-        remove(&file)
+        let own = written(note)?;
+        match take(&file, |held| Ok(text(held)?.is_some_and(|is| is == own)))? {
+            Some(false) => Err(io::Error::other(CHANGED)),
+            _ => Ok(()),
+        }
     }
 
     /// Refuses a file that is not, letter by letter, the note that this publish wrote: nobody has
@@ -590,6 +659,7 @@ impl Notes {
         let Some(dir) = dir.filter(|d| blocked || folder(d).is_ok()) else {
             return Err(HostError::new(ErrorKind::Io, NO_FOLDER));
         };
+        self.recover();
         let mut all = self.of(Place::Unfinished);
         for place in [Place::Publishes, Place::Merges] {
             let odd = |l: &Left| l.broken == Some(Broken::NoNote);
@@ -700,6 +770,55 @@ impl Notes {
         Ok(names)
     }
 
+    /// The files that hold a note, each with the name of that: while one is removed, or since the
+    /// editor crashed at that moment.
+    fn held(&self, place: Place) -> Vec<(OsString, PathBuf)> {
+        let dir = self.dir(place).filter(|_| self.is_folder(place).is_ok());
+        let entries = dir.iter().flat_map(fs::read_dir).flatten().flatten();
+        let name = |e: fs::DirEntry| {
+            let entry = e.file_name();
+            let note = held_name(&entry)?.strip_suffix(".json")?;
+            let file = self.file(place, note)?;
+            Some((entry, file))
+        };
+        entries.filter_map(name).collect()
+    }
+
+    /// Gives each note that a crash left held its name back. Not while somebody may be at it.
+    fn recover(&self) {
+        for place in PLACES {
+            if self.held(place).is_empty() {
+                continue;
+            }
+            let dir = self.dir(place).unwrap_or_default();
+            let _locks = match place {
+                Place::Unfinished => match try_lock(&dir, SENDING) {
+                    Ok(Some(lock)) => (Some(lock), None),
+                    _ => continue,
+                },
+                _ => match self.older() {
+                    Ok(locks) => (None, Some(locks)),
+                    Err(_) => continue,
+                },
+            };
+            for (entry, file) in self.held(place) {
+                // One that can't have it is shown.
+                let _ = put_back(&dir.join(entry), &file);
+            }
+        }
+    }
+
+    /// A held note as it is shown. When its name is free it gets that back in a moment; else it can
+    /// only be set aside.
+    fn get_held(&self, place: Place, (entry, file): &(OsString, PathBuf)) -> Left {
+        let mut left = Left::unread(place, entry);
+        left.path = Some(file.with_file_name(entry).display().to_string());
+        if is_there(file).is_ok_and(|there| there) {
+            left.broken = Some(Broken::NoNote);
+        }
+        left
+    }
+
     /// What is where the folder of a place belongs, when it is none.
     fn in_the_way(&self, place: Place) -> Option<PathBuf> {
         self.dir(place).filter(|dir| is_in_the_way(dir))
@@ -739,12 +858,15 @@ impl Notes {
         };
         let names = names.iter();
         let mut all: Vec<Left> = names.filter_map(|name| self.get(place, name)).collect();
+        let held = self.held(place);
+        all.extend(held.iter().map(|held| self.get_held(place, held)));
         all.sort_by(|a, b| (&a.branch, a.pull, &a.name).cmp(&(&b.branch, b.pull, &b.name)));
         all
     }
 
     /// Every note there is, those of earlier versions last.
     pub fn all(&self) -> Vec<Left> {
+        self.recover();
         let (busy, _none) = self.busy();
         let mut all = self.of(Place::Unfinished);
         for left in &mut all {
@@ -801,11 +923,15 @@ impl Notes {
                 Place::Unfinished => None,
                 _ => Some(self.older()?),
             };
+            let is = |l: &Left| l.id == id && l.broken == Some(Broken::NoNote);
             let all = self.entries(place).map_err(failed)?;
-            let entry = all.iter().find(|entry| {
-                let left = self.get(place, entry);
-                left.is_some_and(|l| l.id == id && l.broken == Some(Broken::NoNote))
-            });
+            let entry = all
+                .into_iter()
+                .find(|entry| self.get(place, entry).as_ref().is_some_and(is))
+                .or_else(|| {
+                    let mut held = self.held(place).into_iter();
+                    held.find(|h| is(&self.get_held(place, h))).map(|h| h.0)
+                });
             dir.join(entry.ok_or_else(changed)?)
         };
         let done = give_another_name(&file, "set-aside");
@@ -831,17 +957,23 @@ impl Notes {
         self.is_own(place, &file).map_err(failed)?;
         // What is too large for a note of this version is set aside, and one of an earlier version is
         // only compared.
-        let now = match place {
-            Place::Unfinished => text(&file).map(|t| t.map(|t| sha256(&t))),
-            _ => self::mark(&file),
+        let now = |file: &Path| match place {
+            Place::Unfinished => text(file).map(|t| t.map(|t| sha256(&t))),
+            _ => self::mark(file),
         };
-        match now.map_err(failed)? {
+        let is_shown = |file: &Path| Ok(now(file)?.map(|now| now == mark));
+        // First where it is, so that one that stays is not even touched.
+        let mut done = is_shown(&file);
+        if matches!(done, Ok(Some(true))) {
+            done = take(&file, |held| Ok(is_shown(held)? == Some(true)));
+        }
+        match done.map_err(failed)? {
             None => Err(HostError::new(
                 ErrorKind::Missing,
                 "the note was gone already",
             )),
-            Some(now) if now == mark => remove(&file).map_err(failed),
-            Some(_) => Err(invalid("this has changed since it was shown: look again")),
+            Some(true) => Ok(()),
+            Some(false) => Err(invalid("this has changed since it was shown: look again")),
         }
     }
 
@@ -977,6 +1109,35 @@ mod tests {
         let (after, before) = (Unnoted::from(after), Unnoted::from(before));
         assert_eq!((after.unsure, before.unsure), (true, false));
         assert!(!after.why.is_empty() && !before.why.is_empty());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn what_is_not_meant_gets_its_name_back_and_writes_over_nothing() {
+        let name = format!("flow-editor-take-{}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("7.json");
+        let names = || fs::read_dir(&dir).unwrap().count();
+        assert_eq!(take(&file, |_| Ok(true)).unwrap(), None);
+        fs::write(&file, "other").unwrap();
+        assert_eq!(take(&file, |_| Ok(false)).unwrap(), Some(false));
+        assert!(take(&file, |_| Err(io::Error::other("unread"))).is_err());
+        assert_eq!((fs::read(&file).unwrap(), names()), (b"other".to_vec(), 1));
+        // Another one is written under its name meanwhile: both stay.
+        let writes = |text: &'static str, meant| {
+            take(&file, |held| {
+                assert_eq!(held_name(held.file_name().unwrap()), Some("7.json"));
+                fs::write(&file, text).unwrap();
+                Ok(meant)
+            })
+        };
+        assert_eq!(writes("newer", false).unwrap(), Some(false));
+        assert_eq!((fs::read(&file).unwrap(), names()), (b"newer".to_vec(), 2));
+        // And only the one that is meant goes.
+        assert_eq!(writes("newest", true).unwrap(), Some(true));
+        assert_eq!((fs::read(&file).unwrap(), names()), (b"newest".to_vec(), 2));
         fs::remove_dir_all(&dir).unwrap();
     }
 

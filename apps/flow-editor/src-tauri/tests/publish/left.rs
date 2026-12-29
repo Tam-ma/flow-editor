@@ -1278,6 +1278,83 @@ fn a_note_that_was_changed_during_a_publish_is_neither_written_over_nor_removed(
     }
 }
 
+#[test]
+fn a_note_that_an_earlier_version_writes_while_it_is_forgotten_is_never_lost() {
+    for wait in [1, 5, 20, 40] {
+        let w = World::new(&format!("written-meanwhile-{wait}"));
+        w.noted(&w.publisher);
+        let dir = w.dir.join("data").join("publishes");
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(format!("{}.json", "a".repeat(40)));
+        // It takes a while to compare.
+        fs::write(&file, vec![b' '; 4 * 1024 * 1024]).unwrap();
+        let shown = w.publisher.unfinished().remove(0);
+        let next = dir.join("next");
+        fs::write(&next, "newer").unwrap();
+        let there = file.clone();
+        // Such a version writes with no lock that this one could wait for.
+        let writes = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(wait));
+            fs::rename(next, there).unwrap();
+        });
+        let _ = forget(&w, &shown);
+        writes.join().unwrap();
+        assert_eq!(fs::read(&file).ok().as_deref(), Some(&b"newer"[..]));
+        assert_eq!(w.publisher.unfinished().len(), 1, "{wait}");
+    }
+}
+
+#[test]
+fn a_note_that_was_held_when_the_editor_crashed_is_found_again() {
+    for (place, dir, name) in [
+        (Place::Unfinished, "unfinished", "d".repeat(40)),
+        (Place::Publishes, "publishes", "d".repeat(40)),
+        (Place::Merges, "merges", "7".into()),
+    ] {
+        let w = World::new(&format!("held-{dir}"));
+        let dir = w.dir.join("data").join(dir);
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(format!("{name}.json"));
+        let held = dir.join(format!(".{name}.json.999-0.held"));
+        fs::write(&held, "{ damaged").unwrap();
+        // Somebody may be at it: it is not called gone.
+        let locks = match place {
+            Place::Unfinished => w.unfinished().join("sending.lock"),
+            _ => w.dir.join("data/merges/merges.lock"),
+        };
+        fs::create_dir_all(locks.parent().unwrap()).unwrap();
+        let lock = fs::File::create(locks).unwrap();
+        lock.lock().unwrap();
+        let shown = w.publisher.unfinished();
+        assert_eq!(shown.len(), 1, "{place:?}");
+        assert_eq!(
+            (shown[0].place, shown[0].broken),
+            (place, Some(Broken::Unread))
+        );
+        assert!(held.exists());
+        lock.unlock().unwrap();
+        // It is back, and is forgotten like any other.
+        let shown = w.publisher.unfinished();
+        assert_eq!((shown.len(), &shown[0].name), (1, &name));
+        assert!(shown[0].mark.is_some() && !held.exists());
+        // One of the same name was written since: neither is written over.
+        fs::write(&held, "{ older").unwrap();
+        let shown = w.publisher.unfinished();
+        assert_eq!(shown.len(), 2, "{shown:?}");
+        let odd = shown.iter().find(|l| l.broken == Some(Broken::NoNote));
+        w.publisher.set_aside(place, &odd.unwrap().id).unwrap();
+        assert_eq!(fs::read(&file).unwrap(), b"{ damaged");
+        let aside = held.with_extension("set-aside-1");
+        assert_eq!(fs::read(aside).unwrap(), b"{ older");
+        // The very same twice is only one.
+        fs::write(&held, "{ damaged").unwrap();
+        let shown = w.publisher.unfinished();
+        assert!(shown.len() == 1 && !held.exists(), "{shown:?}");
+        forget(&w, &shown[0]).unwrap();
+        assert!(w.publisher.unfinished().is_empty());
+    }
+}
+
 /// A publish whose request GitHub never answers, and what `meanwhile` does while that is on its way.
 fn unanswered(name: &str, meanwhile: impl Fn(&World, &str, &Plan)) -> (World, Plan, State) {
     let w = World::new(name);
