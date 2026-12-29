@@ -262,9 +262,10 @@ impl<'a> Copy<'a> {
         if !said.ok() {
             return Err(format!("the branch could not be sent: {}", said.why()).into());
         }
-        // Of this very branch there is one line, which says all of it.
-        let of = |l: &&str| l.split('\t').nth(1) == Some(&*to);
-        let lines: Vec<&str> = said.out.lines().filter(of).collect();
+        // Beside where it went and that it is done, there is one line, which says all of this very
+        // branch. Any other, also one that is not whole, may say something else of it.
+        let is_status = |l: &&str| !l.starts_with("To ") && *l != "Done";
+        let lines: Vec<&str> = said.out.lines().filter(is_status).collect();
         match lines[..] {
             [l] if l == format!("*\t{to}\t[new branch]") => Ok(true),
             [l] if l == format!("=\t{to}\t[up to date]") => Ok(false),

@@ -1683,6 +1683,10 @@ fn a_push_that_git_says_nothing_clear_of_leaves_its_note() {
         "*\tTO\t[new branch]\n=\tTO\t[up to date]\nDone\n",
         "=\tTO\t[up to date]\n=\tTO\t[up to date]\nDone\n",
         "=\tTO\t[up to date]\n!\tTO\t[rejected]\nDone\n",
+        // One whole line, and one that is not all there: it may be of this very branch.
+        "=\tTO\t[up to date]\n*\t\nDone\n",
+        "=\tTO\t[up to date]\n*",
+        "*\tTO\t[new branch]\n=\t\nDone\n",
     ]
     .into_iter()
     .enumerate()
