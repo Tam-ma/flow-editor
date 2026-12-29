@@ -33,9 +33,30 @@ pub struct Pending {
     found: Mutex<Option<Update>>,
     ready: Mutex<Option<(Update, Vec<u8>)>>,
     hold: Mutex<Hold>,
-    /// How many downloads began, or were given up by a page that loaded again: only the last
-    /// one's file becomes ready.
-    downloads: AtomicU64,
+    /// Only the last look for a release says what is found, and only the last download becomes
+    /// ready: an answer may come late, also to a page that is gone.
+    looks: Last,
+    downloads: Last,
+}
+
+/// Counts what may overtake each other, so that only the last one that began counts.
+#[derive(Default)]
+struct Last(AtomicU64);
+
+impl Last {
+    /// One begins, and those before it are given up; its number.
+    fn begin(&self) -> u64 {
+        self.0.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    /// Refused when it is not the last one any more. Asked while what it writes to is locked.
+    fn check(&self, number: u64) -> Result<(), HostError> {
+        if self.0.load(Ordering::SeqCst) == number {
+            Ok(())
+        } else {
+            Err(busy("this was asked for again since"))
+        }
+    }
 }
 
 #[derive(Default)]
@@ -161,9 +182,10 @@ impl Pending {
         }
     }
 
-    /// Lets go of any hold and gives up any download: the page that asked for it is gone.
+    /// Lets go of any hold and gives up any look and download: the page that asked is gone.
     pub fn forget(&self, work: &[&dyn Holds]) {
-        self.begin_download();
+        self.looks.begin();
+        self.downloads.begin();
         if self.hold.lock().unwrap().now.take().is_some() {
             work.iter().for_each(|w| w.let_go());
         }
@@ -171,20 +193,6 @@ impl Pending {
 
     fn is_ready(&self) -> bool {
         self.ready.lock().unwrap().is_some()
-    }
-
-    /// A download begins, and those before it are given up; its number.
-    fn begin_download(&self) -> u64 {
-        self.downloads.fetch_add(1, Ordering::SeqCst) + 1
-    }
-
-    /// Whether the download of this number is still the last one. Asked while `ready` is locked.
-    fn is_last_download(&self, number: u64) -> Result<(), HostError> {
-        if self.downloads.load(Ordering::SeqCst) == number {
-            Ok(())
-        } else {
-            Err(busy("another download began since"))
-        }
     }
 }
 
@@ -292,6 +300,7 @@ pub async fn release_check<R: Runtime>(
     pending: State<'_, Pending>,
 ) -> Result<Option<Release>, HostError> {
     updates_on()?;
+    let number = pending.looks.begin();
     let update = app.updater().map_err(io)?.check().await.map_err(io)?;
     if let Some(u) = update.as_ref().filter(|u| !from_releases(&u.download_url)) {
         return Err(HostError::new(
@@ -303,18 +312,20 @@ pub async fn release_check<R: Runtime>(
         ));
     }
     let release = update.as_ref().map(Release::of);
-    *pending.found.lock().unwrap() = update;
+    let mut found = pending.found.lock().unwrap();
+    pending.looks.check(number)?;
+    *found = update;
     Ok(release)
 }
 
-/// Downloads the release found, and checks its signature; tells how far it has come, in percent
+/// Downloads the release found, checks its signature, and says which one it was; tells how far it has come, in percent
 /// (none while the size is not known). What was ready before stays ready until this one is. If
 /// another download begins, or the page loads again, this one is given up.
 #[tauri::command]
 pub async fn release_download(
     pending: State<'_, Pending>,
     progress: Channel<Option<u64>>,
-) -> Result<(), HostError> {
+) -> Result<Release, HostError> {
     updates_on()?;
     let update = pending
         .found
@@ -322,15 +333,16 @@ pub async fn release_download(
         .unwrap()
         .clone()
         .ok_or_else(|| HostError::new(ErrorKind::Missing, "no update was found"))?;
-    let number = pending.begin_download();
+    let number = pending.downloads.begin();
     let bytes = update
         .download(percent(progress), || {})
         .await
         .map_err(io)?;
     let mut ready = pending.ready.lock().unwrap();
-    pending.is_last_download(number)?;
+    pending.downloads.check(number)?;
+    let release = Release::of(&update);
     *ready = Some((update, bytes));
-    Ok(())
+    Ok(release)
 }
 
 /// Sends the percent only when it changes.
@@ -619,16 +631,18 @@ mod tests {
     }
 
     #[test]
-    fn only_the_last_download_becomes_ready() {
+    fn only_the_last_look_and_the_last_download_count() {
         let pending = Pending::default();
-        let first = pending.begin_download();
-        assert!(pending.is_last_download(first).is_ok());
-        let second = pending.begin_download();
-        assert!(pending.is_last_download(first).is_err());
-        assert!(pending.is_last_download(second).is_ok());
-        // The page that asked for it is gone.
-        pending.forget(&[]);
-        assert!(pending.is_last_download(second).is_err());
+        for last in [&pending.looks, &pending.downloads] {
+            let first = last.begin();
+            assert!(last.check(first).is_ok());
+            let second = last.begin();
+            assert!(last.check(first).is_err());
+            assert!(last.check(second).is_ok());
+            // The page that asked for it is gone.
+            pending.forget(&[]);
+            assert!(last.check(second).is_err());
+        }
     }
 
     #[test]

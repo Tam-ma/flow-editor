@@ -94,6 +94,7 @@ export class MemoryRelease implements ReleaseHost {
     for (const p of [0, 40, 100]) progress(p);
     this.fail("download");
     this.downloaded = found;
+    return found;
   }
 
   async reserve(token: string) {

@@ -932,6 +932,38 @@ describe("restarting into it", () => {
     expect(host.restarted).toEqual(["9.9.9"]);
   });
 
+  it("names the version that was downloaded, also when another one was found first", async () => {
+    const { host, updates, state } = setup({ latest: NEW });
+    const other = { ...NEW, version: "0.1.9" };
+    host.failNext.download = new Error("error sending request");
+    await updates.check();
+    // What the host found is another one by now.
+    host.latest = other;
+    await host.check();
+    await updates.retry();
+    expect(state()).toEqual({ kind: "ready", release: other });
+  });
+
+  it("asked for again right after Later, it restarts, though the first still waits", async () => {
+    const { host, updates, page } = setup({ latest: NEW });
+    await updates.check();
+    let answer = () => {};
+    let reads = 0;
+    updates.page({
+      work: () => page.work,
+      freeze: () => () => {},
+      open: () =>
+        reads++ ? Promise.resolve([]) : new Promise((done) => (answer = () => done([]))),
+    });
+    const first = updates.restart();
+    await settle();
+    updates.hide();
+    await updates.restart();
+    answer();
+    await first;
+    expect([host.restarts, host.reserved]).toEqual([1, null]);
+  });
+
   it("never installs another version than the one it named", async () => {
     const { host, clock, updates, state } = setup({ latest: NEW });
     await updates.check();

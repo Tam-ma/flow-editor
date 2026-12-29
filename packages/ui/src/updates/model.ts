@@ -27,10 +27,10 @@ export interface ReleaseHost {
   /** The newest release when it is newer than this build; null when this one is the newest. */
   check(): Promise<Release | null>;
   /**
-   * Downloads the release the last check found, and checks it against the editor's key. What was
-   * downloaded before stays ready until this one is.
+   * Downloads the release the last check found, checks it against the editor's key, and says which
+   * one it was: that is what is ready now. What was downloaded before stays ready until then.
    */
-  download(progress: (percent: number | null) => void): Promise<void>;
+  download(progress: (percent: number | null) => void): Promise<Release>;
   /**
    * The host holds its work for a restart, by a token that the page makes up: refused, as a
    * {@link HostError} of kind `busy`, while a run or a publish is under way (its message says
@@ -226,8 +226,8 @@ export class Updates {
   private off = false;
   /** A newer release is being downloaded behind the one ready. */
   private behind = false;
-  /** A restart is being asked of the host. */
-  private asking = false;
+  /** The restart that is being asked of the host, by its `restartSeq`; null when none is. */
+  private asking: number | null = null;
   /** What the person was told is forgotten, and said yes to: a restart that waits asks once. */
   private agreed = new Set<string>();
   /** Bumped when a waiting restart is cancelled or stopped, so in-flight calls drop cleanly. */
@@ -331,8 +331,7 @@ export class Updates {
     try {
       const release = await this.host.check();
       if (release && release.version !== ready.version) {
-        await this.host.download(() => {});
-        this.took(release);
+        this.took(await this.host.download(() => {}));
       }
     } catch {
       // The one ready stays ready; the next look may do better.
@@ -355,8 +354,9 @@ export class Updates {
     this.stopNext?.();
     this.stopNext = null;
     this.set({ kind: "downloading", release, percent: null });
+    let got: Release;
     try {
-      await this.host.download((percent) => {
+      got = await this.host.download((percent) => {
         if (this.state.kind === "downloading" && this.state.percent !== percent)
           this.set({ kind: "downloading", release, percent });
       });
@@ -365,8 +365,8 @@ export class Updates {
       this.schedule();
       return;
     }
-    this.ready = release;
-    this.set({ kind: "ready", release });
+    this.ready = got;
+    this.set({ kind: "ready", release: got });
     this.schedule();
   }
 
@@ -477,14 +477,16 @@ export class Updates {
 
   /** Restarts into the version downloaded, or waits for the work under way to end. */
   async restart(): Promise<void> {
-    if (this.asking) return;
-    this.asking = true;
+    const seq = this.restartSeq;
+    // One that was called off may still wait for an answer: it does nothing more.
+    if (this.asking === seq) return;
+    this.asking = seq;
     // The note is where it can be called off.
     if (this.snap.hidden) this.set(this.state);
     try {
       await this.restarting();
     } finally {
-      this.asking = false;
+      if (this.asking === seq) this.asking = null;
     }
   }
 
@@ -633,7 +635,7 @@ export class Updates {
    * was asked for and still waits for the host doesn't.
    */
   hide(): void {
-    if (this.asking && this.state.kind === "ready") {
+    if (this.asking === this.restartSeq && this.state.kind === "ready") {
       this.stopWaiting();
       void this.release();
     }
