@@ -243,8 +243,8 @@ export interface PublishNote {
   /** Where it is when it can't be read; or the lock, when nobody can say who publishes. */
   path: string | null;
   /**
-   * The notes are in use now, or nobody can say whether they are, and nothing is known of how this
-   * one ended: it may go on.
+   * The notes are in use now, or nobody can say whether they are. Then nothing is known of how this
+   * one ended, and it may go on; or, only with "unknown", that is known, and it can't be forgotten.
    */
   busy: "in-use" | "unknown" | null;
   /** Which text this was read from, to forget that one only; none when it cannot be read now. */

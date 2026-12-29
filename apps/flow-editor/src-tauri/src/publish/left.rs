@@ -408,7 +408,8 @@ pub struct Left {
     /// Where that is which the person has to look at, when it is no note or cannot be read, or when
     /// the lock cannot be used: for the window, and nowhere else. It is only shown, so it may be no exact path.
     pub path: Option<String>,
-    /// The notes are in use, and nothing is known of how this one ended: it may go on.
+    /// The notes are in use, and nothing is known of how this one ended: it may go on. Or the lock
+    /// can't be used, whatever is known of this one: it can't be forgotten then.
     pub busy: Option<Busy>,
     /// The note as it was read, by its hash: only that one is forgotten.
     pub mark: Option<String>,
@@ -951,7 +952,8 @@ impl Notes {
         let mut all = self.now();
         for left in &mut all {
             let open = left.pull.is_none() && left.never.is_none() && left.broken.is_none();
-            left.busy = busy.filter(|_| open);
+            // Without the lock none can be forgotten, however it ended.
+            left.busy = busy.filter(|b| open || (*b == Busy::Unknown && left.mark.is_some()));
             if left.busy == Some(Busy::Unknown) {
                 let dir = self.dir(Place::Unfinished);
                 left.path = dir.map(|d| d.join(SENDING).display().to_string());

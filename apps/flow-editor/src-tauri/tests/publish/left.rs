@@ -824,6 +824,50 @@ fn a_look_at_the_notes_is_no_miss_when_nobody_can_say_who_publishes() {
     assert_eq!(shown.path, Some(lock.display().to_string()));
 }
 
+#[test]
+fn a_lock_that_cannot_be_used_is_told_of_whatever_is_known_of_a_note() {
+    let w = World::new("known-and-no-lock");
+    let lock = w.unfinished().join("sending.lock");
+    fs::create_dir_all(&lock).unwrap();
+    let opened = json!({ "pull": 7, "contents": "other", "stranger": false });
+    let note = |name: &str, never: Value, opened: Value| {
+        let note = json!({ "publish": "x", "branch": "flow/lite-other-pack-1.0.0",
+            "versions": [lite("other-pack", "1.0.0")], "commit": name, "never": never,
+            "opened": opened });
+        fs::write(w.left(name), summed(note).to_string()).unwrap();
+    };
+    let names = ["a", "b", "c", "d"].map(|c| c.repeat(40));
+    note(&names[0], json!("refused"), Value::Null);
+    note(&names[1], json!("unasked"), Value::Null);
+    note(&names[2], Value::Null, opened);
+    fs::write(w.left(&names[3]), "{ damaged").unwrap();
+    w.noted(&w.publisher);
+    let shown = w.publisher.unfinished();
+    let of = |name: &String| shown.iter().find(|l| l.name == *name).unwrap();
+    for name in &names {
+        let left = of(name);
+        assert_eq!(left.busy, Some(Busy::Unknown), "{left:?}");
+        assert_eq!(left.path, Some(lock.display().to_string()));
+        // It could not be forgotten either.
+        let e = forget(&w, left).unwrap_err();
+        assert!(e.message.contains("can't be used"), "{e}");
+    }
+    // What is known stays beside it.
+    assert_eq!(of(&names[0]).never, Some(Never::Refused));
+    assert_eq!(of(&names[1]).never, Some(Never::Unasked));
+    assert_eq!(of(&names[2]).pull, Some(7));
+    assert_eq!(of(&names[3]).broken, Some(Broken::Damaged));
+    // What can't be read has a place of its own to show, and needs no lock to be looked at again.
+    let odd = w.unfinished().join("odd.json");
+    fs::write(&odd, "").unwrap();
+    let shown = w.publisher.unfinished();
+    let left = shown.iter().find(|l| l.name == "odd").unwrap();
+    assert_eq!(
+        (left.busy, &left.path),
+        (None, &Some(odd.display().to_string()))
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn a_pipe_in_place_of_a_lock_holds_up_no_look_and_no_write() {
@@ -1041,10 +1085,7 @@ fn whatever_ends_as_a_note_does_and_is_none_holds_every_publish() {
     fs::create_dir_all(&dir).unwrap();
     // What the app itself puts there is none of them.
     let commit = "d".repeat(40);
-    for own in [
-        "sending.lock".into(),
-        format!(".{commit}.json.1-0.next"),
-    ] {
+    for own in ["sending.lock".into(), format!(".{commit}.json.1-0.next")] {
         fs::write(dir.join(own), "").unwrap();
     }
     w.noted(&w.publisher);

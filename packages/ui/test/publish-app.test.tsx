@@ -1759,6 +1759,36 @@ describe("the note of a publish", () => {
     expect(also.closest(".publish-other")?.textContent).not.toContain("in use");
   });
 
+  it("says how it ended also while nobody can say who publishes, and is not forgotten then", async () => {
+    const path = "/made-up/unfinished/sending.lock";
+    const none = { publish: null, branch: null, versions: [] };
+    for (const [more, says] of [
+      [{ never: "refused" }, "GitHub refused to open its pull request."],
+      [{ never: "unasked" }, "ended before GitHub was asked to open its pull request."],
+      [{ pull: 7, contents: "other" }, "It was opened, but not with what was reviewed."],
+      [{ ...none, broken: "damaged" }, "The note of a publish is damaged"],
+    ] as const) {
+      const host = await noted({ ...own, ...more, busy: "unknown", path });
+      const said = await screen.findByTestId("note");
+      expect(plain(said)).toContain(says);
+      expect(plain(said)).not.toContain("publishing this right now");
+      expect(plain(said).includes("branch may still be there")).toBe(!("pull" in more));
+      expect(plain(said)).toContain(
+        "The file by which editor windows know of each other can't be used. Until it can, nothing can be published, and this note can't be forgotten.",
+      );
+      expect(said.querySelector("details")?.textContent).toContain(path);
+      expect(names(said).slice(1)).toEqual(["Look again"]);
+      // It is over, so there is something to look at.
+      expect(label()).toBe("Look on GitHub…");
+      // The lock is as it should be again.
+      host.publisher.left = [{ ...own, ...more }];
+      fireEvent.click(button("Look again"));
+      await screen.findByRole("button", { name: "Forget this note" });
+      expect(plain(screen.getByTestId("note"))).toContain(says);
+      cleanup();
+    }
+  });
+
   it("of a publish that another window may be at is only looked at", async () => {
     const BUSY = "The notes are in use right now, so this publish may still be going on.";
     const host = await noted({ ...own, busy: "in-use" }, { ...other, busy: "in-use" });

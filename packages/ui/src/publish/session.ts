@@ -112,6 +112,13 @@ export const blocks = (note: PublishNote) =>
   note.id === "" ||
   (note.place === "unfinished" && note.broken !== null);
 
+/**
+ * Whether the publish of a note may still go on. How it ended is known of others, also while nobody
+ * can say who publishes.
+ */
+export const mayGoOn = (n: PublishNote) =>
+  n.busy !== null && n.broken === null && n.never === null && n.pull === null;
+
 /** A look that takes longer than this says nothing, and the next one is made. */
 export const LOOK_MS = 10_000;
 

@@ -33,6 +33,7 @@ import { placeIn } from "./review.ts";
 import {
   blocks,
   isIn,
+  mayGoOn,
   type PublishJob,
   type PublishSession,
   useGoesOn,
@@ -92,7 +93,7 @@ export function publishLabel(
 ): string {
   if (goesOn) return "Publishing…";
   // A note doesn't always know how it ended. One that another window may be at isn't over at all.
-  const noted = left.some((n) => n.place === "unfinished" && !n.busy);
+  const noted = left.some((n) => n.place === "unfinished" && !mayGoOn(n));
   switch (job?.state.state) {
     case "working":
       return "Publishing…";

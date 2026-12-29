@@ -3,7 +3,7 @@ import { type ReactNode, useState } from "react";
 import type { Host } from "../host.ts";
 import type { PublishNote, PublishOpened } from "./host.ts";
 import { Details, sentence, useBrowser } from "./parts.tsx";
-import type { PublishSession } from "./session.ts";
+import { mayGoOn, type PublishSession } from "./session.ts";
 
 interface Props {
   host: Host;
@@ -98,9 +98,8 @@ function saysOf({ id, busy, broken, never, pull, contents, stranger }: PublishNo
       ? "Something in the app's folder is where a folder of notes belongs, and is no folder, or only a link to one."
       : "Something in the app's folder has the name of a note and can't be read as one.";
   if (broken) return "The note of a publish is damaged, so nobody can say which one it was.";
-  if (busy) return BUSY[busy];
   if (never) return NEVER[never];
-  if (pull === null) return UNKNOWN;
+  if (pull === null) return busy ? BUSY[busy] : UNKNOWN;
   return `It was ${openedAs({ contents: contents ?? "unknown", stranger })}`;
 }
 
@@ -147,7 +146,7 @@ export function Note(
       <strong>{none ? NONE : saysOf(note)}</strong>{" "}
       {note.pull === null ? (
         <>
-          {busy
+          {mayGoOn(note)
             ? null
             : note.broken === "no-note"
               ? note.id === ""

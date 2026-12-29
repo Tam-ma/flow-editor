@@ -924,21 +924,22 @@ what is there can be a note. The first list of the window does the same, so it h
 publish, and comes soon; what earlier versions noted follows on its own once it is read. A pipe, a
 link or anything else in place of the lock is not opened, for that could wait for good. Then no
 publish starts and no note of this version is forgotten, and the window says that the file can't be
-used, which is something else than notes that are in use: such a note says "Nobody can say whether
-another editor window is publishing this right now.", with the path under Details. Nothing is
-decided by a time: how long a note is there says nothing. The window reads the notes again when the
-person comes back to it, when the dialog opens, and after something was refused, since another
-editor may have changed them. When they were to be read again while that is done, it is done once
-more after it. A reading that is not answered in ten seconds may be lost, so the window asks again;
-an answer that comes later still counts, unless a later question was answered before it. It goes on
-asking until an answer was taken, whatever it knew before. A list that is read while an editor
-writes may miss a note that is just being written over, or not be able to read it. So the host says
-whether it shared the lock, and without that the window keeps such a note as it was and asks again:
-only a list under the lock says that a note is gone. The notes of earlier versions are read beside
-that, on their own: the host reads those once at a time, and then only for the last who asked. A
-note that was just forgotten leaves the list at that moment, by its name and its contents, whether
-the list can be read again or not, and an answer to a reading that began before does not bring it
-back.
+used, which is something else than notes that are in use: a note of which nobody knows how it ended
+says "Nobody can say whether another editor window is publishing this right now.", and any other
+what is known of it. Each says that it can't be forgotten until the file can be used, with the path
+under Details. Nothing is decided by a time: how long a note is there says nothing. The window reads
+the notes again when the person comes back to it, when the dialog opens, and after something was
+refused, since another editor may have changed them. When they were to be read again while that is
+done, it is done once more after it. A reading that is not answered in ten seconds may be lost, so
+the window asks again; an answer that comes later still counts, unless a later question was answered
+before it. It goes on asking until an answer was taken, whatever it knew before. A list that is read
+while an editor writes may miss a note that is just being written over, or not be able to read it.
+So the host says whether it shared the lock, and without that the window keeps such a note as it was
+and asks again: only a list under the lock says that a note is gone. The notes of earlier versions
+are read beside that, on their own: the host reads those once at a time, and then only for the last
+who asked. A note that was just forgotten leaves the list at that moment, by its name and its
+contents, whether the list can be read again or not, and an answer to a reading that began before
+does not bring it back.
 
 A page that is loaded again while its publish is on the way to GitHub knows nothing of it, and the
 publish goes on. So the host gives the notes together with whether a publish of this editor goes on,
