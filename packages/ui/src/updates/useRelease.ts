@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { type ReleaseHost, Updates, type Work } from "./model.ts";
+import { type Page, type ReleaseHost, Updates, type Work } from "./model.ts";
 
 /**
  * Why the note on the system's warning shows: by itself, the first time the install opens, or
@@ -19,15 +19,19 @@ export function useRelease(
   watch: (listener: () => void) => () => void,
   /** Stops editing and new operations at once, for a restart; gives what lets them go on. */
   freeze: () => () => void = () => () => {},
+  /** What a restart forgets, and how the person is told so. */
+  forgets?: Pick<Page, "open" | "leave">,
 ) {
   const updates = useMemo(() => (release ? new Updates(release) : null), [release]);
-  const latest = useRef({ work, freeze });
-  latest.current = { work, freeze };
+  const latest = useRef({ work, freeze, forgets });
+  latest.current = { work, freeze, forgets };
   useEffect(() => {
     if (!updates) return;
     updates.page({
       work: () => latest.current.work(),
       freeze: () => latest.current.freeze(),
+      open: async () => (await latest.current.forgets?.open?.()) ?? [],
+      leave: async (points) => (await latest.current.forgets?.leave?.(points)) ?? true,
     });
     updates.start();
     return () => updates.stop();

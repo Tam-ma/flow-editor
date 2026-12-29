@@ -659,8 +659,8 @@ where a published version is in use.
    the account, never a private one. The publish is noted on this computer first, as told below;
    when that cannot be done, nothing is sent. Without the app's folder, or when it cannot be made, a
    publish does not even start. Right before the pull request is opened the account and the branch
-   are read once more, and then what reviews found: when one of them is not as it was, nothing is
-   opened. Whatever goes wrong once the push began, the branch is left as it is.
+   are read once more: when one of them is not as it was, nothing is opened. Whatever goes wrong
+   once the push began, the branch is left as it is.
 
 **GitHub opens a pull request for a branch, not for a commit,** so somebody who may push can change
 the branch at the very moment it is opened, and the app cannot rule that out. The text of the pull
@@ -751,41 +751,20 @@ for the sign-in itself.
   no longer finds it, or until it is sent with the person's reason: asking again, another agent or a
   note at the same place does not make it go away. The same question is not asked twice (that
   one is remembered only while the app is open).
-- What must be fixed is noted on this computer, in `merges/findings.json`, where earlier versions of
-  the app look for it too, under a lock of that folder, and read as strictly as the notes. Closing
-  the app forgets none of it. Only the findings and the hashes of the files are in it, never a
-  flow's text, and a finding of the whole file has no place rather than an empty one. It grows with
-  what is found, so its size has no limit: only a file that is none, such as a pipe, is not read. A
-  note that cannot be read is set aside under a name of its own (`findings.damaged-1`, `-2`, …, none
-  written over), and `findings.damages` gets a new random number, which tells reviews from before
-  apart from those after. Both files are made before the first review is asked for, first the note
-  with nothing in it, then the number: a crash between the two costs one more review and no finding.
-  From then on both have to be there. When one of them is missing, that is a damage, and never
-  "nothing was found"; so is a number that cannot be read, which is set aside too
-  (`findings.set-aside-1`). There is a new number then that no review from before has, and a review
-  is needed. What the agent found
-  is shown all the same, and noted in a new note, so that a later review that finds nothing does not
-  let it go without a reason; and nothing goes out with that review, whatever reason is given: only
-  a review again can say what was lost. Until one is done, `findings.review-needed` says so; both
-  are written and removed only under the lock. What would not read back is never written. What was
-  found and could not be noted holds that review in the same way, and is noted with the next one,
-  for as long as the app is open.
+- What must be fixed is kept in the memory of the editor, and nowhere else: not in a file, and not
+  for another editor that is open. After the editor was closed nothing counts as reviewed: a publish
+  needs a new review of exactly its files. No answer of an agent is taken from the disk.
+- Closing the editor or its flows forgets what must be fixed. While there is any of it the app shows
+  it first and says that it will not be remembered, with **Close anyway** and **Go back**: before
+  the window is closed, before the folder is switched, which closes the flows of the folder before,
+  and before a restart into a new version. It says it once and holds nothing: when the editor ends
+  in another way, by a crash, by force, from the Dock or with the computer, there is no such
+  question, and nothing waits the next time. `src-tauri/src/leave.rs` asks for the window. On macOS
+  the menu's **Quit** closes the window, since the system's own ends the app without asking it.
 - What must be fixed is known by its file, its place and its words, and by the contents it was found
-  in: a note in the same words is something else. Two editors may review the same files. Before a
-  yes is taken, the note is read again under the lock: when another review has found something in
-  these very contents since, or the note was damaged since that review, the person is asked again.
-  It is read once more after the last thing that is asked of GitHub, right before the pull request
-  is opened, for another editor may have noted something while the branch was sent: then nothing is
-  opened. The lock is held from that look until GitHub has answered the one request that opens it,
-  so what another editor finds in that time is noted after it. Who is signed in is asked before that
-  look, and another editor waits longer for the lock than that request may take. When the pull
-  request was opened with what was reviewed, as GitHub answers, only what that review showed is
-  forgotten, and only for the contents that were sent: found in other contents too, it stays with
-  those. The number of the last damage is read before the agent is asked and belongs to its answer
-  for good: once it is another one, that answer is no review, also when it came later or another
-  editor has done a review since. "Review it again" asks the agent anew, the one that made this
-  review; when that one is not ready, the button names the other one. Only once what that review
-  found is noted is no review needed any more.
+  in: a note in the same words is something else. When the pull request was opened with what was
+  reviewed, as GitHub answers, only what that review showed is forgotten, and only for the contents
+  that were sent: found in other contents too, it stays with those.
 - What must be fixed holds the publish until the person says in a line why it goes out as it is.
   Notes hold nothing. Having no review holds it whatever is said: only a review lets it go on.
 
@@ -889,10 +868,9 @@ a yes without it. The locks of such a version show only that it goes on with its
 one at that moment. So the window does not claim to know, and says beside these notes to close
 earlier versions of the editor before publishing. An earlier version that is opened still goes on
 with its own notes as it always did: it can finish a publish, remove its branch, and merge its pull
-request. The last account, the chosen agent and what reviews found stay in those folders, where both
-read them. The number in `findings.damages` is a decimal one for that reason: such a version reads
-it as a count and adds one at a damage, which is a new number here too. It does not take a missing
-note for a damage, as this one does.
+request. The last account and the chosen agent stay in those folders, where both read them. Such a
+version also kept a list of what reviews found there (`findings.json` and the files beside it). This
+one does not read, move or delete it, whatever is in its place.
 
 A cancel, a failure and the end of the app stop every program it started and delete the
 temporary folder. Once the branch is being sent the app waits at most 30 seconds for the end, and 5
@@ -1060,6 +1038,8 @@ The editor updates itself from the releases of this repository, as Tamma Desktop
   stand-in results are not saved to a file, a save is still writing (an undo back to the text saved
   before looks saved until its write lands), a publish is being prepared (from the yes until the
   host has it), or a run is going; the page knows all of these. The host knows the rest: a publish.
+  When something that a review found must still be fixed, the page says first that it will not be
+  remembered. A restart that waits asks that once, and again only when there is more of it.
   A restart is one move: the page reads its work as it is; the host holds its own
   (`release_reserve`: refused, `busy`, while a run or a publish is under way, and from then on none
   starts); the page freezes at once (the box being typed in is left, nothing takes a click, a key or

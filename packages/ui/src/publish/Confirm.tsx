@@ -117,20 +117,18 @@ export function Confirm(props: {
   /** The person wants it out as it is, and is asked why. */
   const [anyway, setAnyway] = useState(false);
   const unreviewed = review.why !== null;
-  /** What earlier reviews found was lost: only a review again can say what it was. */
-  const lost = !!review.history;
   const musts = review.findings.filter((f) => f.severity === "must_fix");
   const notes = review.findings.filter((f) => f.severity === "note");
   const [must] = musts;
   /** What this review found itself, and what is left from those before. */
   const left = musts.filter((f) => f.earlier).length;
   const fresh = musts.length - left;
-  const holds = lost || unreviewed || musts.length > 0;
+  const holds = unreviewed || musts.length > 0;
   const answers = answersOf(review, reasons);
   /** The agent that made this review, or was to make it; another one only when it is not ready. */
   const same = agents?.find((a) => a.id === review.agent);
   const ready = same?.why === null ? same : agents?.find((a) => a.why === null);
-  /** Named on the button, unless it is the one that is asked again. Without any there is no asking. */
+  /** Named on the button. Without any there is no asking. */
   const who = ready ?? (review.agent ? undefined : agents?.[0]);
   const next = who?.id ?? review.agent;
   const several = versions.length > 1;
@@ -201,13 +199,6 @@ export function Confirm(props: {
         <What key={v.file} of={v} named={several} first={plan.before[i] === null} />
       ))}
       <section className="publish-review" data-testid="review" aria-label="The review">
-        {lost ? (
-          <div className="banner-note warn" data-testid="review-lost">
-            <strong>What reviews found could not be read or noted on this computer,</strong> so it
-            cannot be published until it is reviewed again.
-            <Details>{sentence(review.history ?? "")}</Details>
-          </div>
-        ) : null}
         {unreviewed ? (
           <div className="banner-note warn">
             <strong>
@@ -225,7 +216,7 @@ export function Confirm(props: {
               {left ? `, ${fresh ? "and" : "but"} ${leftOver(left)}` : null}.
             </strong>
           </p>
-        ) : lost ? null : (
+        ) : (
           <p className="publish-clean">
             <strong>{review.name} reviewed it, and found nothing that must be fixed.</strong>
           </p>
@@ -263,7 +254,7 @@ export function Confirm(props: {
         <button type="button" onClick={props.onCancel} disabled={ending}>
           Cancel
         </button>
-        {must && !lost && !unreviewed ? (
+        {must && !unreviewed ? (
           <button
             type="button"
             onClick={() => (anyway && answers ? props.onYes(answers) : setAnyway(true))}
@@ -273,17 +264,7 @@ export function Confirm(props: {
             {anyway ? "Open it anyway" : "Open it anyway…"}
           </button>
         ) : null}
-        {lost ? (
-          <button
-            type="button"
-            className="primary"
-            onClick={() => next && props.onReview(next)}
-            disabled={telling || !next}
-            data-testid="publish-review"
-          >
-            {who && who !== same ? `Review it again with ${who.name}` : "Review it again"}
-          </button>
-        ) : must && !unreviewed ? (
+        {must && !unreviewed ? (
           <button
             type="button"
             className="primary"

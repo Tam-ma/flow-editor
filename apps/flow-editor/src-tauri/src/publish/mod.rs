@@ -27,7 +27,7 @@ use crate::{flows, io};
 use agent::Agent;
 use left::Notes;
 pub use left::{Broken, Busy, Left, Never, Place, Version};
-use review::{Answers, FileHash, Past, Review};
+use review::{Answers, FileHash, Open, Past, Review};
 use serde::{Deserialize, Serialize};
 use shell::{Shell, Stop};
 use std::collections::BTreeSet;
@@ -493,10 +493,26 @@ impl Publisher {
     /// and removed when the editor starts again, and of each publish that was sent.
     pub fn watch(&self, dir: PathBuf) {
         *self.marks.lock().unwrap() = Some(dir.join("runs"));
-        let notes = Notes(Some(dir.clone()));
+        let notes = Notes(Some(dir));
         notes.tidy();
         *self.notes.lock().unwrap() = notes;
-        self.past.lock().unwrap().keep_in(dir.join("merges"));
+    }
+
+    /// What must still be fixed in these files, or in all. It is not remembered once the editor is
+    /// closed, which the person is told first.
+    pub fn open_points(&self, files: Option<&[String]>) -> Vec<Open> {
+        self.past.lock().unwrap().open(files)
+    }
+
+    /// As if a review had found this in some contents of a file.
+    #[cfg(test)]
+    pub(crate) fn found(&self, file: &str, message: &str) {
+        self.past.lock().unwrap().found(file, message);
+    }
+
+    /// These files were closed, or all: what was found in them is gone.
+    pub fn closed(&self, files: Option<&[String]>) {
+        self.past.lock().unwrap().close(files);
     }
 
     /// The agents that can review, and why one cannot now.

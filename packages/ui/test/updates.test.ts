@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { HostError } from "../src/host.ts";
 import { MemoryRelease } from "../src/updates/memoryRelease.ts";
 import {
   type Clock,
@@ -137,6 +138,49 @@ describe("looking for a newer version", () => {
     expect(noted(updates.get())).toBe(true);
     await updates.restart();
     expect(host.restarted).toEqual(["0.3.0"]);
+  });
+
+  it("asks once before what must still be fixed is forgotten, and again when that is more", async () => {
+    const { host, clock, updates, state } = setup({ latest: NEW });
+    await updates.check();
+    const point = (message: string) => ({ file: "local/sample.one/1.0.1.json", message });
+    let open = [point("It is short.")];
+    const asked: string[][] = [];
+    let goes = true;
+    updates.page({
+      work: () => ({ unsaved: [], running: null }),
+      freeze: () => () => {},
+      open: async () => open,
+      leave: async (points) => {
+        asked.push(points.map((p) => p.message));
+        return goes;
+      },
+    });
+    // A publish is under way in the host: it waits, and tries again without a word.
+    const reserve = host.reserve;
+    host.reserve = async () => {
+      throw new HostError("busy", "a publish is under way");
+    };
+    await updates.restart();
+    expect(state().kind).toBe("waiting");
+    await clock.pass(RETRY_MS);
+    expect(asked).toEqual([["It is short."]]);
+    // Called off and asked for again, it is said again.
+    updates.cancelRestart();
+    await updates.restart();
+    expect(asked.splice(1)).toEqual([["It is short."]]);
+    // That publish found something more: the person goes back.
+    open = [...open, point("It is odd.")];
+    goes = false;
+    await clock.pass(RETRY_MS);
+    expect(asked[1]).toEqual(["It is short.", "It is odd."]);
+    expect(state()).toEqual({ kind: "ready", release: NEW });
+    // Asked for anew, it is said anew.
+    host.reserve = reserve;
+    goes = true;
+    await updates.restart();
+    expect(asked.length).toBe(3);
+    expect(host.restarted).toEqual(["0.2.0"]);
   });
 
   it("a newer one that fails to download leaves the one ready as it was", async () => {

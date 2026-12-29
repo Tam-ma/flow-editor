@@ -15,12 +15,14 @@ import { HostError } from "../src/host.ts";
 import type { MemoryHost } from "../src/memoryHost.ts";
 import type { PublishNote, PublishState } from "../src/publish/host.ts";
 import { cleanReview, FAILED, noteOf } from "../src/publish/memoryPublisher.ts";
+import { lines } from "../src/publish/points.ts";
 import { EVERY_MS } from "../src/publish/session.ts";
 import { typing } from "../src/typing.ts";
 import {
   click,
   fillJsdom,
   flow,
+  LAYOUT,
   LOCAL,
   lite,
   open,
@@ -33,6 +35,7 @@ import {
   setTitle,
   start,
 } from "./flows-app.tsx";
+import { clickSetting } from "./in-settings.ts";
 import { ROOT as HISTORY, seeded as madeUp, tidy } from "./versions-app.tsx";
 
 beforeAll(fillJsdom);
@@ -1278,30 +1281,8 @@ describe("what the check starts from", () => {
   });
 });
 
-describe("a review whose earlier findings could not be read", () => {
-  it("offers only to review it again", async () => {
-    const host = withDraft();
-    host.publisher.found = {
-      ...cleanReview(),
-      history: "What earlier reviews found was damaged on this computer, so it needs a review",
-    };
-    await checked(host);
-    const dialog = screen.getByTestId("publish");
-    expect(plain(dialog)).toContain("cannot be published until it is reviewed again");
-    // What this one found is not all there is, and the text claims no review either.
-    expect(plain(dialog)).not.toContain("found nothing that must be fixed");
-    expect(dialog.textContent).toContain("There is no review yet that it can be published with.");
-    expect(dialog.textContent).not.toContain("tamma-flow-review");
-    expect(screen.queryByTestId("publish-yes")).toBe(null);
-    expect(screen.queryByTestId("publish-anyway")).toBe(null);
-    fireEvent.click(button(/Review it again/));
-    await waitFor(() =>
-      expect(host.publisher.calls.some((c) => c.startsWith("review"))).toBe(true),
-    );
-  });
-
-  it("asks the agent that made this review, and names another one when that is not ready", async () => {
-    const history = "What reviews found could not be read on this computer";
+describe("a publish without a review", () => {
+  it("asks the agent that was to make it, and names another one when that is not ready", async () => {
     const failed = { ...cleanReview("codex"), name: null, model: null, why: "Codex: it ended" };
     const ready = (host: MemoryHost, is: boolean) => {
       host.publisher.reviewers = [
@@ -1317,8 +1298,6 @@ describe("a review whose earlier findings could not be read", () => {
       ];
     };
     for (const [found, is, says, asks] of [
-      [{ ...cleanReview("codex"), history }, true, "Review it again", "codex"],
-      [{ ...cleanReview("codex"), history }, false, "Review it again with Claude Code", "claude"],
       [failed, true, "Review it with Codex", "codex"],
       [failed, false, "Review it with Claude Code", "claude"],
     ] as const) {
@@ -1364,20 +1343,127 @@ describe("a review whose earlier findings could not be read", () => {
     const host = withDraft();
     const at = { file: "local/sample.one/1.0.1.json", pointer: "/title", earlier: true };
     const said = { ...at, severity: "must_fix" as const, message: "It is short.", change: "" };
-    host.publisher.found = {
-      ...cleanReview(),
-      findings: [said],
-      history: "What was found could not be noted on this computer",
-    };
+    host.publisher.found = { ...cleanReview(), findings: [said], why: "Claude Code: it ended" };
     await checked(host);
     const all = plain(screen.getByTestId("publish"));
     // The file may have changed since, when its review failed.
     expect(all).toContain("An earlier review found this.");
     expect(all).not.toContain("not changed since");
-    expect(all).toContain("What reviews found could not be read or noted on this computer,");
+    expect(all).toContain("This time nobody reviewed it, so it cannot be sent.");
+    expect(screen.getByTestId("publish").textContent).toContain(
+      "There is no review yet that it can be published with.",
+    );
+    expect(screen.queryByTestId("publish-yes")).toBe(null);
+    expect(screen.queryByTestId("publish-anyway")).toBe(null);
     expect(plain(screen.getByTestId("sends"))).toContain(
       "Nothing has been sent yet. Publishing it opens a pull request on GitHub",
     );
+  });
+});
+
+describe("closing flows with something that must still be fixed", () => {
+  const FILE = "local/sample.one/1.0.1.json";
+  const NEXT = "/memory/other-flows";
+  const saysIt = "These points must still be fixed, and they will not be remembered once";
+  const question = (name: string) => screen.findByRole("dialog", { name });
+  const answer = (dialog: HTMLElement, name: string) =>
+    fireEvent.click(within(dialog).getByRole("button", { name }));
+
+  /** A draft with a finding, and its publish given up. */
+  async function found(host: MemoryHost, message = "It is short.") {
+    const at = { file: FILE, pointer: "/title", change: "", earlier: false };
+    host.publisher.found = {
+      ...cleanReview(),
+      findings: message ? [{ ...at, severity: "must_fix", message }] : [],
+    };
+    await checked(host);
+    fireEvent.click(button("Cancel"));
+    await until("cancelled");
+    fireEvent.click(button("Close"));
+    await waitFor(() => expect(screen.queryByTestId("publish")).toBe(null));
+    return host;
+  }
+  const switches = (host: MemoryHost) => {
+    host.files.set(`${NEXT}/flows.json`, LAYOUT);
+    host.next.folder = NEXT;
+    clickSetting("change-flows");
+  };
+
+  it("says so before the folder is switched, and goes back or closes them", async () => {
+    const host = await found(withDraft());
+    switches(host);
+    const first = await question("Close these flows?");
+    expect(first.textContent).toContain(`${saysIt} these flows are closed`);
+    expect(within(first).getByRole("listitem").textContent).toBe(`${FILE}: It is short.`);
+    expect(names(first)).toEqual(["Close anyway", "Go back"]);
+    answer(first, "Go back");
+    await waitFor(() => expect(screen.queryByText(saysIt, { exact: false })).toBe(null));
+    expect(host.calls).not.toContain("setCheckout");
+    expect(host.publisher.points.get(FILE)).toEqual(["It is short."]);
+    switches(host);
+    answer(await question("Close these flows?"), "Close anyway");
+    await waitFor(() => expect(host.calls).toContain("setCheckout"));
+    await waitFor(() => expect(host.publisher.calls).toContain("closed all"));
+    expect(host.publisher.points.size).toBe(0);
+  });
+
+  it("says nothing when a folder is switched that has no part in them", async () => {
+    const host = await found(withDraft());
+    host.files.set("/m/brain/apps/tamma-elsa/readme.json", "{}");
+    host.next.folder = "/m/brain";
+    clickSetting("change-brain");
+    await waitFor(() => expect(host.publisher.calls).toContain("closed "));
+    expect(host.publisher.points.get(FILE)).toEqual(["It is short."]);
+    // The folder of its own source closes it.
+    host.files.set("/m/desktop/crates/tamma-workflows/flows/x.json", "{}");
+    host.next.folder = "/m/desktop";
+    clickSetting("change-product");
+    answer(await question("Close these flows?"), "Close anyway");
+    await waitFor(() => expect(host.publisher.calls).toContain(`closed ${FILE}`));
+  });
+
+  it("keeps them when the switch fails", async () => {
+    const host = await found(withDraft());
+    host.failNext.setCheckout = new HostError("io", "disk on fire");
+    switches(host);
+    answer(await question("Close these flows?"), "Close anyway");
+    await waitFor(() => expect(screen.getByTestId("note").textContent).toContain("disk on fire"));
+    expect(host.publisher.points.get(FILE)).toEqual(["It is short."]);
+  });
+
+  it("shows a long list as far as there is room", () => {
+    const points = Array.from({ length: 12 }, (_, i) => ({
+      file: FILE,
+      message: `${i} ${"x".repeat(600)}`,
+    }));
+    const shown = lines(points);
+    expect([shown.length, shown.at(-1)]).toEqual([9, "and 4 more"]);
+    expect(Math.max(...shown.map((l) => l.length))).toBe(160);
+  });
+
+  it("says nothing when nothing is left to be fixed", async () => {
+    const host = await found(withDraft(), "");
+    switches(host);
+    await waitFor(() => expect(host.calls).toContain("setCheckout"));
+    expect(screen.queryByText(saysIt, { exact: false })).toBe(null);
+  });
+
+  it("says so before a restart into a new version", async () => {
+    const host = withDraft();
+    host.release.latest = { version: "0.2.0", notes: null };
+    await found(host);
+    const restart = async () =>
+      fireEvent.click(await screen.findByRole("button", { name: "Restart to update" }));
+    await restart();
+    const first = await question("Close the editor to update?");
+    expect(first.textContent).toContain(`${saysIt} the editor is closed`);
+    expect(names(first)).toEqual(["Close anyway", "Go back"]);
+    answer(first, "Go back");
+    await waitFor(() => expect(screen.queryByText(saysIt, { exact: false })).toBe(null));
+    expect(host.release.restarted).toEqual([]);
+    await restart();
+    answer(await question("Close the editor to update?"), "Close anyway");
+    await waitFor(() => expect(host.release.restarted).toEqual(["0.2.0"]));
   });
 });
 

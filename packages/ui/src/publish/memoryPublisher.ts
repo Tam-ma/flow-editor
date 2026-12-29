@@ -1,6 +1,7 @@
 import { HostError } from "../host.ts";
 import type {
   DeployAnswer,
+  OpenPoint,
   OtherPull,
   PublishFailure,
   PublishHost,
@@ -106,6 +107,8 @@ export class MemoryPublisher implements PublishHost {
     { id: "claude", name: "Claude Code", why: null, chosen: false, personal: false },
     { id: "codex", name: "Codex", why: null, chosen: false, personal: false },
   ];
+  /** What must still be fixed, by file. */
+  readonly points = new Map<string, string[]>();
   /** What the last yes said of the review. */
   answers: ReviewAnswers | null = null;
   answer: unknown = { pullRequests: { nodes: [] } };
@@ -129,6 +132,15 @@ export class MemoryPublisher implements PublishHost {
 
   private reviewed(request: PublishRequest): PublishReview {
     const files = request.flows.map((f) => ({ path: f.file, sha256: "0".repeat(64) }));
+    if (this.found.why === null) {
+      const musts = this.found.findings.filter((f) => f.severity === "must_fix");
+      for (const { path } of files) {
+        this.points.set(
+          path,
+          musts.filter((f) => f.file === path).map((f) => f.message),
+        );
+      }
+    }
     return { ...this.found, files: this.found.why === null ? files : [] };
   }
 
@@ -138,8 +150,7 @@ export class MemoryPublisher implements PublishHost {
 
   /** What the text ends with, as far as the person's own words go into it. */
   private block() {
-    if (this.found.why !== null || this.found.history)
-      return "\nThere is no review yet that it can be published with.\n";
+    if (this.found.why !== null) return "\nThere is no review yet that it can be published with.\n";
     const musts = this.found.findings.filter((f) => f.severity === "must_fix");
     const findings = musts.map(({ message }) => ({ message, reason: "" }));
     return `\n<!-- tamma-flow-review -->\n\`\`\`json\n${JSON.stringify({ findings }, null, 2)}\n\`\`\`\n`;
@@ -210,6 +221,17 @@ export class MemoryPublisher implements PublishHost {
     if (job !== this.job) throw new HostError("missing", "that publish is over");
   }
 
+  async openPoints(files: string[] | null): Promise<OpenPoint[]> {
+    return [...this.points].flatMap(([file, messages]) =>
+      files && !files.includes(file) ? [] : messages.map((message) => ({ file, message })),
+    );
+  }
+
+  async closed(files: string[] | null): Promise<void> {
+    this.calls.push(`closed ${files?.join(" ") ?? "all"}`);
+    for (const file of files ?? [...this.points.keys()]) this.points.delete(file);
+  }
+
   async unfinished(): Promise<PublishNote[]> {
     return this.left;
   }
@@ -277,7 +299,9 @@ export class MemoryPublisher implements PublishHost {
       ? [...this.after]
       : [working("push"), working("open"), { state: "opened", pull, contents: "reviewed" }];
     const end = this.next.at(-1);
-    if (end?.state === "opened" && (end.contents !== "reviewed" || end.stranger)) {
+    if (end?.state === "opened" && end.contents === "reviewed" && !end.stranger)
+      for (const file of this.shown.files) this.points.delete(file);
+    else if (end?.state === "opened") {
       const { pull, contents, stranger = false } = end;
       this.left = [...others, { ...note, pull: pull.number, contents, stranger }];
     }

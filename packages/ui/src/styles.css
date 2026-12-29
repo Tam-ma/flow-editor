@@ -2393,6 +2393,12 @@ textarea.condition {
   overflow-wrap: anywhere;
 }
 
+#q-body ul {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+}
+
 .dialog h2 {
   margin: 0;
   font-size: 16px;

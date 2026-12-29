@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { failure, HostError } from "../host.ts";
 import type {
   DeployAnswer,
+  OpenPoint,
   PublishFailure,
   PublishFate,
   PublishHost,
@@ -182,6 +183,18 @@ export class PublishSession {
 
   readonly getFound = (): ReadonlyMap<string, FoundIn> => this.found;
 
+  /** What must still be fixed in these files, or in all: it is known only to this editor. */
+  openPoints(files: string[] | null): Promise<OpenPoint[]> {
+    return this.host.openPoints(files);
+  }
+
+  /** These files were closed, or all: what was found in them is not remembered. */
+  async closed(files: string[] | null): Promise<void> {
+    this.found = new Map([...this.found].filter(([file]) => files && !files.includes(file)));
+    this.tellAll();
+    await this.host.closed(files);
+  }
+
   private tellAll() {
     for (const f of this.listeners) f();
   }
@@ -349,8 +362,7 @@ export class PublishSession {
     for (const { file, text } of this.job?.versions ?? []) {
       const findings = review?.findings.filter((f) => f.file === file) ?? [];
       if (text !== undefined && findings.length) found.set(file, { text, findings });
-      // Nobody knows what is left of what was found before.
-      else if (!review?.history) found.delete(file);
+      else found.delete(file);
     }
     this.found = found;
   }

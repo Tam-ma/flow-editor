@@ -1648,12 +1648,12 @@
     "picked under the pointer": 3,
     "focus": 7
   },
-  "publish-review-again": {
-    "text": 16,
+  "publish-forgets": {
+    "text": 4,
     "edge of a control": 2,
-    "pointer": 90,
+    "pointer": 89,
     "picked under the pointer": 3,
-    "focus": 3
+    "focus": 2
   },
   "publish-no-agent": {
     "text": 11,

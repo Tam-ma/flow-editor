@@ -16,6 +16,8 @@ export interface Question {
   id: number;
   title: string;
   body: string;
+  /** What it is about, one below the other. */
+  list?: string[];
   /** Left to right; Escape takes none of them. */
   choices: Choice[];
   answer: (value: string | null) => void;
@@ -40,7 +42,16 @@ export function QuestionDialog(props: { question: Question }) {
         }}
       >
         <h2 id="q-title">{q.title}</h2>
-        <p id="q-body">{q.body}</p>
+        <div id="q-body">
+          <p>{q.body}</p>
+          {q.list ? (
+            <ul>
+              {q.list.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
         <div className="dialog-actions">
           {q.choices.map((c) => (
             <button

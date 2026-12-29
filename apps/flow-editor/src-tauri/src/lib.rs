@@ -10,6 +10,7 @@ mod browser;
 pub mod flows;
 pub mod github;
 pub mod layout;
+mod leave;
 pub mod legacy;
 pub mod place;
 pub mod publish;
@@ -644,6 +645,7 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
         .manage(runner::Runner::default())
         // What a restart into a new version asks, too: whether a publish is under way.
         .manage(publish::Publisher::default())
+        .manage(leave::Leaving::default())
         // A page that loads, again or anew, follows no run, and holds nothing for a restart.
         .on_page_load(|webview, load| {
             if load.event() == PageLoadEvent::Started {
@@ -712,6 +714,8 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             runner::tools::tools_epoch,
             publish::commands::publish_info,
             publish::commands::publish_start,
+            publish::commands::publish_open_points,
+            publish::commands::publish_closed,
             publish::commands::publish_unfinished,
             publish::commands::publish_forget,
             publish::commands::publish_set_aside,
@@ -742,7 +746,10 @@ fn context<R: Runtime>() -> tauri::Context<R> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let app = app(tauri::Builder::default())
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(leave::menu).on_menu_event(leave::chosen);
+    let app = app(builder)
         .setup(|app| Ok(window::open(app)?))
         .build(context())
         .expect("error while starting the flow editor");
@@ -776,14 +783,18 @@ pub fn run() {
                 },
             }
         }));
-    app.run(|app, event| {
-        if let RunEvent::Exit = event {
-            app.state::<runner::Runner>().stop();
-            // A pull request that is being opened is, or its branch would stay behind.
-            app.state::<publish::Publisher>()
-                .stop(std::time::Duration::from_secs(30));
-        }
-    });
+    app.run(|app, event| goes_on(app, &event));
+}
+
+/// What the app does when its window is about to be closed, and when it ends.
+fn goes_on<R: Runtime>(app: &AppHandle<R>, event: &RunEvent) {
+    leave::watch(app, event);
+    if let RunEvent::Exit = event {
+        app.state::<runner::Runner>().stop();
+        // A pull request that is being opened is, or its branch would stay behind.
+        app.state::<publish::Publisher>()
+            .stop(std::time::Duration::from_secs(30));
+    }
 }
 
 /// A source's name as the window shows it.
@@ -801,7 +812,9 @@ mod ipc_tests {
     use super::*;
     use serde_json::{json, Value};
     use tauri::ipc::{CallbackFn, InvokeBody};
-    use tauri::test::{get_ipc_response, mock_builder, MockRuntime, INVOKE_KEY};
+    use tauri::test::{
+        get_ipc_response, mock_builder, mock_context, noop_assets, MockRuntime, INVOKE_KEY,
+    };
     use tauri::webview::InvokeRequest;
     use tauri::WebviewWindow;
 
@@ -1236,6 +1249,122 @@ mod ipc_tests {
         assert_eq!(flows_for_tooling(&flows_only, &data), Some(dev));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Closes the window of an app where a review found this, as its button does, once for each
+    /// answer: what was asked, and whether the window is closed. All of it is done by the loop
+    /// itself, for the stand-in of a window can't be used by two threads.
+    fn closes(found: &[(&str, &str)], answers: &[Option<bool>]) -> (Vec<String>, bool) {
+        // Without the app's icon, which a build for development puts in the Dock when its loop
+        // starts: macOS lets only the first thread do that, and a test has another one.
+        let mut plain = mock_context(noop_assets());
+        *plain.config_mut() = context::<MockRuntime>().config().clone();
+        let app = app(mock_builder()).build(plain).unwrap();
+        tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+        for (file, message) in found {
+            app.state::<publish::Publisher>().found(file, message);
+        }
+        let out = Arc::new(Mutex::new((vec![], true)));
+        let told = out.clone();
+        let mut answers: std::collections::VecDeque<_> = answers.iter().copied().collect();
+        let mut turns = 0;
+        app.run_return(move |app, event| {
+            goes_on(app, &event);
+            let leaving = app.state::<leave::Leaving>();
+            let mut stand_in = leaving.stand_in.lock().unwrap();
+            told.lock().unwrap().0.clone_from(&stand_in.0);
+            if !matches!(event, RunEvent::MainEventsCleared) {
+                return;
+            }
+            // Each turn does one thing that the window was asked for: the closing, and what the
+            // answer asks for.
+            turns += 1;
+            if turns % 2 == 1 {
+                return;
+            }
+            let window = app.get_webview_window("main").unwrap();
+            match answers.pop_front() {
+                Some(answer) => {
+                    stand_in.1.extend(answer);
+                    window.close().unwrap();
+                }
+                None => {
+                    told.lock().unwrap().1 = false;
+                    window.destroy().unwrap();
+                }
+            }
+        });
+        let out = out.lock().unwrap().clone();
+        out
+    }
+
+    const POINT: (&str, &str) = ("lite/sample-pack/1.1.0.json", "It says nothing.");
+
+    #[test]
+    fn says_what_is_not_remembered_before_the_window_is_closed() {
+        let (asked, closed) = closes(&[POINT], &[Some(true)]);
+        let [text] = &asked[..] else {
+            panic!("{asked:?}")
+        };
+        assert!(text.contains("will not be remembered"), "{text}");
+        assert!(text.contains(POINT.0) && text.contains(POINT.1), "{text}");
+        assert!(closed);
+    }
+
+    #[test]
+    fn the_window_stays_when_the_person_goes_back_and_asks_the_next_time() {
+        let (asked, closed) = closes(&[POINT], &[Some(false), Some(false)]);
+        assert_eq!((asked.len(), closed), (2, false));
+    }
+
+    #[test]
+    fn the_window_can_be_closed_after_the_person_went_back() {
+        let (asked, closed) = closes(&[POINT], &[Some(false), Some(true)]);
+        assert_eq!((asked.len(), closed), (2, true));
+    }
+
+    #[test]
+    fn nobody_is_asked_twice_at_once() {
+        let (asked, closed) = closes(&[POINT], &[None, None]);
+        assert_eq!((asked.len(), closed), (1, false));
+    }
+
+    #[test]
+    fn closes_without_a_word_when_nothing_is_open() {
+        assert_eq!(closes(&[], &[None]), (vec![], true));
+    }
+
+    #[test]
+    fn a_long_list_fits_in_the_question() {
+        let many: Vec<_> = (0..12)
+            .map(|n| format!("{n} {}", "x".repeat(600)))
+            .collect();
+        let found: Vec<_> = many.iter().map(|m| (POINT.0, &**m)).collect();
+        let (asked, _) = closes(&found, &[Some(true)]);
+        let lines: Vec<&str> = asked[0].lines().collect();
+        assert_eq!(lines.len(), 2 + 8 + 1, "{asked:?}");
+        assert!(lines.iter().all(|l| l.chars().count() <= 170), "{asked:?}");
+        assert_eq!(lines[10], "and 4 more");
+    }
+
+    #[test]
+    fn the_page_asks_what_is_open_and_says_what_was_closed() {
+        let w = window();
+        let other = "lite/other-pack/1.0.0.json";
+        for file in [POINT.0, other] {
+            w.state::<publish::Publisher>().found(file, POINT.1);
+        }
+        let open = |files: Value| invoke(&w, "publish_open_points", json!({ "files": files }));
+        let point = |file: &str| json!({ "file": file, "message": POINT.1 });
+        assert_eq!(open(json!([other])), Ok(json!([point(other)])));
+        assert_eq!(open(Value::Null), Ok(json!([point(POINT.0), point(other)])));
+        let closed = |files: Value| invoke(&w, "publish_closed", json!({ "files": files }));
+        closed(json!([other])).unwrap();
+        assert_eq!(open(Value::Null), Ok(json!([point(POINT.0)])));
+        closed(Value::Null).unwrap();
+        assert_eq!(open(Value::Null), Ok(json!([])));
     }
 
     #[test]

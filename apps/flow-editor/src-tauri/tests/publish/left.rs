@@ -171,9 +171,7 @@ fn what_was_found_is_done_with_only_when_it_is_what_was_opened() {
             .confirm(job, plan.ask, Answers { kept })
             .unwrap();
         assert!(matches!(w.rest(job), State::Opened { .. }));
-        let text = fs::read(w.dir.join("data/merges/findings.json")).unwrap();
-        let noted: Value = serde_json::from_slice(&text).unwrap();
-        assert_eq!(noted["kept"].as_array().unwrap().len(), stays, "{name}");
+        assert_eq!(w.publisher.open_points(None).len(), stays, "{name}");
     }
 }
 
@@ -1214,11 +1212,11 @@ fn what_is_in_the_way_of_a_folder_of_notes_is_set_aside_by_the_person() {
         assert_eq!((&*there(1), &*there(2)), ("earlier", "theirs"));
         assert!(w.publisher.unfinished().is_empty());
         assert!(matches!(w.confirmed(), State::Opened { .. }), "{name}");
-        // A folder that is one is in the way of nothing.
-        assert!(dir.is_dir());
+        // A folder that is one is in the way of nothing. This version has no use for the last one.
+        assert_eq!(dir.is_dir(), place != Place::Merges);
         let e = w.publisher.set_aside(place, "").unwrap_err();
         assert_eq!(e.kind, ErrorKind::Invalid);
-        assert!(dir.is_dir() && !aside(3).exists());
+        assert!(!aside(3).exists());
     }
 }
 
@@ -1406,12 +1404,8 @@ fn nothing_is_done_where_a_link_in_place_of_a_folder_of_notes_leads() {
         std::mem::forget(next);
         assert_eq!(shown.len(), 1, "{shown:?}");
         assert_eq!(shown[0].broken, Some(Broken::NoNote), "{name}");
-        // Neither what is found nor the note of a publish is written there.
-        let good = match w.yes(job, &plan) {
-            State::Confirm { plan } => plan.review.history.is_some(),
-            state => matches!(state, State::Failed { .. }),
-        };
-        assert!(good, "{name}");
+        // The note of a publish is not written there.
+        assert!(matches!(w.yes(job, &plan), State::Failed { .. }), "{name}");
         assert_eq!(names(), before, "{name}");
         assert_eq!(w.branches(), "main", "{name}");
         // Only the link is set aside.
@@ -1443,19 +1437,6 @@ fn what_a_crash_left_half_written_goes_and_no_record_does() {
     for (dir, names) in [
         ("unfinished", &[&*commit, "sending.lock"][..]),
         ("publishes", &[&commit, "account", "agent"]),
-        (
-            "merges",
-            &[
-                "findings.json",
-                "findings.damages",
-                "findings.review-needed",
-                "findings.damaged-1",
-                "findings.set-aside-1",
-                "7.json",
-                "notes.lock",
-                "merges.lock",
-            ],
-        ),
     ] {
         for name in names {
             half.push(put(dir, &format!(".{name}.1-0.next")));
@@ -1463,7 +1444,7 @@ fn what_a_crash_left_half_written_goes_and_no_record_does() {
         }
     }
     // Another editor may be writing this one right now.
-    let new = data.join("merges").join(".findings.json.2-0.next");
+    let new = data.join("unfinished").join(".x.json.2-0.next");
     fs::write(&new, "").unwrap();
     w.noted(&w.publisher);
     assert!(half.iter().all(|f| !f.exists()), "{half:?}");
@@ -1474,15 +1455,15 @@ fn what_a_crash_left_half_written_goes_and_no_record_does() {
 #[test]
 fn a_new_note_is_kept_where_an_earlier_version_does_not_look() {
     let (w, _) = left("apart");
-    for dir in ["data/publishes", "data/merges"] {
-        let all = fs::read_dir(w.dir.join(dir)).unwrap().flatten();
-        let names: Vec<_> = all.map(|e| e.file_name()).collect();
-        let notes = names
+    let publishes = w.dir.join("data").join("publishes");
+    let all = fs::read_dir(publishes).unwrap().flatten();
+    let names: Vec<_> = all.map(|e| e.file_name()).collect();
+    assert!(
+        names
             .iter()
-            .filter_map(|n| n.to_str()?.strip_suffix(".json"));
-        assert!(notes.eq(names
-            .iter()
-            .any(|n| n == "findings.json")
-            .then_some("findings")));
-    }
+            .all(|n| !n.to_string_lossy().ends_with(".json")),
+        "{names:?}"
+    );
+    // It makes no folder for merges, for this version has none.
+    assert!(!w.dir.join("data").join("merges").exists());
 }

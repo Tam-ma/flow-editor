@@ -89,11 +89,12 @@ export interface PublishReview {
   findings: ReviewFinding[];
   /** What an earlier review found, and this one no longer, in a file that has changed since. */
   fixed: ReviewFinding[];
-  /**
-   * Why nothing goes out with it, whatever is said, until it is reviewed again: what earlier
-   * reviews found could not be read.
-   */
-  history?: string | null;
+}
+
+/** What a review found that must still be fixed: known only for as long as the editor is open. */
+export interface OpenPoint {
+  file: string;
+  message: string;
 }
 
 /** What the person says of the review with their yes. */
@@ -279,6 +280,10 @@ export interface PublishHost {
   review(job: string, ask: number, agent: string): Promise<void>;
   /** Stops it and removes what it made; refused once the branch is being sent. */
   cancel(job: string): Promise<void>;
+  /** What must still be fixed in these files, or in all. */
+  openPoints(files: string[] | null): Promise<OpenPoint[]>;
+  /** These files were closed, or all: what was found in them is not remembered. */
+  closed(files: string[] | null): Promise<void>;
   /** The notes of earlier publishes. */
   unfinished(): Promise<PublishNote[]>;
   /**

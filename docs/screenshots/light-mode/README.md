@@ -123,7 +123,7 @@ Every screen, dialog and state at 1440×900, with made-up flows. Runs are simula
 - [publish-no-note.png](publish-no-note.png): Publish: something has the name of a note and can never be read as one: a link to GitHub, and the way to set it aside.
 - [publish-no-folder.png](publish-no-folder.png): Publish: something is where the folder of the notes belongs: a link to GitHub, and the way to set it aside.
 - [publish-earlier-version.png](publish-earlier-version.png): Publish: what an earlier version of the app noted, a line for each, above a draft that can be published.
-- [publish-review-again.png](publish-review-again.png): Publish: what reviews found could not be read or noted on this computer; the one button reviews it again.
+- [publish-forgets.png](publish-forgets.png): Publish: the question before flows are closed whose points must still be fixed.
 - [publish-no-agent.png](publish-no-agent.png): Publish: no coding agent is ready to review, and why each one is not.
 - [publish-checking.png](publish-checking.png): Publish: the flows repository's checks at work.
 - [publish-reviewing.png](publish-reviewing.png): Publish: the coding agent reads what changed.

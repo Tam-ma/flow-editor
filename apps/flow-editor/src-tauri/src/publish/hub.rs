@@ -2,7 +2,6 @@
 //! about the account and the pull requests.
 
 use super::check::sha256;
-use super::left::ASKS;
 use super::shell::{End, Said, Shell, SHORT};
 use super::tools::Need;
 use super::{strict, Failure, Fate, Other, PublishAuth, Pull, FLOWS};
@@ -558,7 +557,7 @@ pub fn ready<'a>(
 /// Opens the pull request with one request, or says why GitHub did not.
 pub fn open(shell: &Shell, ready: &Ready) -> Result<New, End> {
     let at = format!("repos/{FLOWS}/pulls");
-    let at_most = shell.network.min(ASKS);
+    let at_most = shell.network.min(SHORT);
     let answer = match ready {
         Ready::Token(token, api_base, request) => {
             call(token, api_base, "POST", &at, Some(request), at_most).map(|(status, text)| {

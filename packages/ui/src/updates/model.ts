@@ -1,4 +1,5 @@
 import { failure, HostError } from "../host.ts";
+import type { OpenPoint } from "../publish/host.ts";
 
 /** A newer version, as its release says. */
 export interface Release {
@@ -114,6 +115,10 @@ export interface Page {
   work(): Work;
   /** Stops editing and new operations at once; gives what lets them go on again. */
   freeze(): () => void;
+  /** What must still be fixed, which nobody remembers after a restart. */
+  open?(): Promise<OpenPoint[]>;
+  /** Tells the person of these; whether the restart goes on all the same. */
+  leave?(points: OpenPoint[]): Promise<boolean>;
 }
 
 const list = (names: string[]) =>
@@ -203,6 +208,8 @@ export class Updates {
   private behind = false;
   /** A restart is being asked of the host. */
   private asking = false;
+  /** What the person was told is forgotten, and said yes to: a restart that waits asks once. */
+  private agreed = "";
   /** Bumped when a waiting restart is cancelled or stopped, so in-flight calls drop cleanly. */
   private restartSeq = 0;
   /** Unfreezes the page if the model is stopped while frozen. */
@@ -374,6 +381,7 @@ export class Updates {
   private async restarting(): Promise<void> {
     const seq = this.restartSeq;
     let attempts = 0;
+    if (this.state.kind === "ready") this.agreed = "";
     while (true) {
       const { state } = this;
       if (state.kind !== "ready" && state.kind !== "waiting") return;
@@ -385,6 +393,14 @@ export class Updates {
       if (why.length) return this.wait(release, why);
       let token: string;
       try {
+        const open = (await this.pageOf.open?.()) ?? [];
+        const said = JSON.stringify(open);
+        if (open.length && said !== this.agreed) {
+          const goes = (await this.pageOf.leave?.(open)) ?? true;
+          if (seq !== this.restartSeq) return;
+          if (!goes) return this.set({ kind: "ready", release: this.ready ?? release });
+          this.agreed = said;
+        }
         token = await this.host.reserve();
       } catch (e) {
         if (seq !== this.restartSeq) return;

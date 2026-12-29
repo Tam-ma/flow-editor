@@ -3,7 +3,7 @@
 use super::agent::Agent;
 use super::left::is_branch;
 use super::progress::{ask, deploy, Deploy};
-use super::review::Answers;
+use super::review::{Answers, Open};
 use super::shell::LONG;
 use super::tools::Finder;
 use super::{Left, Place, PublishAuth, Publisher, Request, Setup, State, Target, FLOWS, HOLDS};
@@ -93,6 +93,21 @@ pub async fn publish_start<R: Runtime>(
         publisher.start(&job, turn, setup(flows, auth), request)
     })
     .await
+}
+
+/// What must still be fixed in these files, or in all: closing them forgets it.
+#[tauri::command]
+pub fn publish_open_points(
+    publisher: tauri::State<Publisher>,
+    files: Option<Vec<String>>,
+) -> Vec<Open> {
+    publisher.open_points(files.as_deref())
+}
+
+/// These files were closed, or all.
+#[tauri::command]
+pub fn publish_closed(publisher: tauri::State<Publisher>, files: Option<Vec<String>>) {
+    publisher.closed(files.as_deref());
 }
 
 /// The notes of earlier publishes.

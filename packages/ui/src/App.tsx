@@ -71,8 +71,9 @@ import {
 import { isShortcut } from "./keys.ts";
 import { addNote, dropNotes, type Message, type Note } from "./messages.ts";
 import { useMode } from "./mode.ts";
-import type { ReviewFinding } from "./publish/host.ts";
+import type { OpenPoint, ReviewFinding } from "./publish/host.ts";
 import { PublishDialog, publishLabel } from "./publish/PublishDialog.tsx";
+import { forgets, lines } from "./publish/points.ts";
 import { notesOf, placeIn, sentences } from "./publish/review.ts";
 import { PublishSession, useFound, useLeft, usePublishJob } from "./publish/session.ts";
 import { RunMarksContext, SimulatedBadge } from "./run/marks.tsx";
@@ -549,6 +550,10 @@ export function App(props: {
     },
     [runs, publisher, writing],
   );
+  /** Asks before something is closed; made further below. */
+  const leavesRef = useRef<(title: string, body: string, of: OpenPoint[]) => Promise<boolean>>(
+    async () => false,
+  );
   // What a restart into a new version would lose, in every open flow, read when it is asked for.
   const release = useRelease(
     host.release,
@@ -570,6 +575,11 @@ export function App(props: {
     },
     watchWork,
     freezePage,
+    {
+      open: () => publisher.openPoints(null),
+      leave: (points) =>
+        leavesRef.current("Close the editor to update?", forgets("the editor is"), points),
+    },
   );
   const asking =
     question !== null ||
@@ -592,17 +602,32 @@ export function App(props: {
   useFocusInView();
   const askSeq = useRef(0);
   const ask = useCallback(
-    (title: string, body: string, choices: Choice[]) =>
+    (title: string, body: string, choices: Choice[], list?: string[]) =>
       new Promise<string | null>((resolve) => {
         const id = ++askSeq.current;
         const answer = (value: string | null) => {
           setQuestions((qs) => qs.filter((q) => q.id !== id));
           resolve(value);
         };
-        setQuestions((qs) => [...qs, { id, title, body, choices, answer }]);
+        setQuestions((qs) => [
+          ...qs,
+          { id, title, body, choices, answer, ...(list ? { list } : {}) },
+        ]);
       }),
     [],
   );
+  /** Says what is forgotten when something is closed; whether the person closes it anyway. */
+  const leaves = useCallback(
+    async (title: string, body: string, points: OpenPoint[]) => {
+      const choices = [
+        { label: "Close anyway", value: "close", danger: true },
+        { label: "Go back", value: "stay", first: true },
+      ];
+      return (await ask(title, body, choices, lines(points))) === "close";
+    },
+    [ask],
+  );
+  leavesRef.current = leaves;
 
   /** A published version's text: read once for each commit, for it never changes. */
   const publishedTexts = useRef(new Map<string, string>());
@@ -2023,6 +2048,18 @@ export function App(props: {
         );
         if (answer !== "drop") return;
       }
+      const files = affectsAll ? null : concerned.map((s) => s.file);
+      try {
+        const points = await publisher.openPoints(files);
+        if (
+          points.length &&
+          !(await leaves("Close these flows?", forgets("these flows are"), points))
+        )
+          return;
+      } catch (e) {
+        error(`Not switched: ${failure(e)}`, "folder");
+        return;
+      }
       // A run's program is its source's product checkout's; its flow closes with the flows
       // checkout or a mode transition, and one about to start may still be read from there.
       // Another source's product checkout within developer mode has no part in it.
@@ -2047,6 +2084,8 @@ export function App(props: {
       cancelGitHubWork({ cancelHostSignIn: true });
       const clearAll = affectsAll || (!!host.github && hadOwn !== hasDevFolders(next));
       const closing = clearAll ? [...sessions.current.values()] : concerned;
+      // It may keep them when it does not answer, which does no harm.
+      void publisher.closed(clearAll ? null : files).catch(() => {});
       // Only the closed flows' saves and base-read notes are no longer said.
       const gone = new Set(closing.flatMap((s) => [saveAbout(s), baseAbout(s)]));
       for (const s of closing) sessions.current.delete(s.path);
@@ -2076,7 +2115,7 @@ export function App(props: {
         ),
       );
     },
-    [host, runs, ask, error, cancelGitHubWork],
+    [host, runs, ask, leaves, publisher, error, cancelGitHubWork],
   );
 
   const changeCheckout = useCallback(

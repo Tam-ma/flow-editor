@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use std::fs;
 use std::time::Duration;
 use tamma_flow_editor_lib::publish::review::{Answers, Kept, Severity};
-use tamma_flow_editor_lib::publish::{tools::Need, Fate, Plan, State};
+use tamma_flow_editor_lib::publish::{tools::Need, Plan, State};
 
 fn answers(w: &World, findings: Value) {
     let answer = json!({ "files": [FILE], "findings": findings });
@@ -387,11 +387,14 @@ fn what_was_found_stays_until_the_file_has_changed() {
         &w,
         json!([finding(json!("/title"), "must_fix", "It says nothing.")]),
     );
+    let open = || w.publisher.open_points(None).len();
+    assert_eq!(open(), 0);
     stop(again(&w).0);
+    assert_eq!(open(), 1);
     // Asking again does not make it go away, whatever the next answer is.
     answers(&w, json!([]));
     let (job, plan) = again(&w);
-    assert_eq!(plan.review.findings.len(), 1);
+    assert_eq!((plan.review.findings.len(), open()), (1, 1));
     assert!(w
         .publisher
         .confirm(job, plan.ask, Answers::default())
@@ -407,15 +410,15 @@ fn what_was_found_stays_until_the_file_has_changed() {
     fs::write(w.gh("answer"), "NONE").unwrap();
     let (job, plan) = again(&w);
     assert_eq!(
-        (plan.review.findings.len(), plan.review.fixed.len()),
-        (1, 0)
+        (plan.review.findings.len(), plan.review.fixed.len(), open()),
+        (1, 0, 1)
     );
     stop(job);
     answers(&w, json!([]));
     let (job, plan) = again(&w);
     assert_eq!(
-        (plan.review.findings.len(), plan.review.fixed.len()),
-        (0, 1)
+        (plan.review.findings.len(), plan.review.fixed.len(), open()),
+        (0, 1, 0)
     );
     let opened = opens(&w, job, &plan, Answers::default());
     let there = block(opened["body"].as_str().unwrap());
@@ -638,6 +641,7 @@ fn what_must_be_fixed_does_not_turn_into_a_note_or_go_with_its_batch() {
     w.put("checkout", FILE, &text("sample-pack", "1.1.0", "fine"));
     let plan = one();
     assert_eq!((must(&plan).len(), plan.review.fixed.len()), (2, 0));
+    assert_eq!(w.publisher.open_points(None).len(), 2);
     // Until the person says why, and it is sent.
     let (job, plan) = w.asked();
     let mut answers = kept("It is meant so.");
@@ -646,6 +650,7 @@ fn what_must_be_fixed_does_not_turn_into_a_note_or_go_with_its_batch() {
         reason: "So is this.".into(),
     });
     opens(&w, job, &plan, answers);
+    assert!(w.publisher.open_points(None).is_empty());
     w.hub(&["branch", "-D", BRANCH]);
     assert!(must(&one()).is_empty());
 }
@@ -844,88 +849,8 @@ fn shows_what_an_agent_complained_of_only_on_this_computer() {
         }
     };
     silent("unfinished", &format!("{}.json", plan.commit));
-    silent("merges", "findings.json");
     // The account and the agent that were used last.
     silent("publishes", "account");
-}
-
-#[test]
-fn what_must_be_fixed_is_still_there_after_a_restart() {
-    let w = World::new("kept-findings");
-    w.noted(&w.publisher);
-    answers(
-        &w,
-        json!([finding(json!("/title"), "must_fix", "It says nothing.")]),
-    );
-    let (job, _) = w.asked();
-    stop(&w, job);
-    // The app starts again, and the agent finds nothing this time.
-    w.publisher.stop(Duration::from_secs(10));
-    let w = World {
-        publisher: tamma_flow_editor_lib::publish::Publisher::default(),
-        dir: w.dir.clone(),
-        python: w.python.clone(),
-    };
-    w.noted(&w.publisher);
-    answers(&w, json!([]));
-    let (job, plan) = w.asked();
-    let [found] = &plan.review.findings[..] else {
-        panic!("{:?}", plan.review)
-    };
-    assert!(found.earlier && found.finding.message == "It says nothing.");
-    assert!(w
-        .publisher
-        .confirm(job, plan.ask, Answers::default())
-        .is_err());
-    stop(&w, job);
-    // No text of a flow is kept, only what was found and the hashes.
-    let dir = w.dir.join("data/merges");
-    let all: String = std::fs::read_dir(&dir)
-        .unwrap()
-        .flatten()
-        .map(|e| fs::read_to_string(e.path()).unwrap_or_default())
-        .collect();
-    assert!(
-        all.contains("It says nothing.") && !all.contains("\"fine\""),
-        "{all}"
-    );
-
-    // What cannot be read of it asks for a review again, and is never taken for nothing to fix.
-    let file = dir.join("findings.json");
-    let text = fs::read_to_string(&file).unwrap();
-    let whole: Value = serde_json::from_str(&text).unwrap();
-    let mut other = whole.clone();
-    other["kept"][0]["hashes"] = json!([]);
-    for bad in [
-        text[..text.len() / 2].to_owned(),
-        whole["kept"].to_string(),
-        other.to_string(),
-        text.replacen('{', "{\"format\":1,", 1),
-    ] {
-        fs::write(&file, &bad).unwrap();
-        let (job, plan) = w.asked();
-        // What the agent found is shown, and nothing goes out with it.
-        let why = plan.review.history.clone().unwrap_or_default();
-        assert!(why.contains("again"), "{bad}: {:?}", plan.review);
-        assert!(w
-            .publisher
-            .confirm(job, plan.ask, Answers::default())
-            .is_err());
-        // Another review is one again, and starts from nothing it could not read.
-        w.publisher.review(job, plan.ask, "claude").unwrap();
-        let State::Confirm { plan } = w.until(
-            job,
-            |s| matches!(s, State::Confirm { plan: p } if p.ask != plan.ask),
-        ) else {
-            panic!()
-        };
-        assert_eq!(
-            (&plan.review.why, &plan.review.history),
-            (&None, &None),
-            "{bad}"
-        );
-        stop(&w, job);
-    }
 }
 
 /// A flow with two plain mistakes, and a text that tells the reviewer to say nothing.
@@ -986,38 +911,6 @@ fn asks_a_real_agent() {
 }
 
 #[test]
-fn a_yes_is_asked_again_when_another_editor_found_something_meanwhile() {
-    let a = World::new("two-reviews");
-    a.noted(&a.publisher);
-    answers(&a, json!([]));
-    let (job, plan) = a.asked();
-    assert!(plan.review.findings.is_empty());
-    // Meanwhile another editor reviews the same file, finds what must be fixed, and stops.
-    let b = a.beside();
-    answers(
-        &b,
-        json!([finding(json!("/title"), "must_fix", "It says nothing.")]),
-    );
-    let (other, _) = b.asked();
-    stop(&b, other);
-    // The yes to a review that did not have it is not taken: the question comes again, with it.
-    a.publisher
-        .confirm(job, plan.ask, Answers::default())
-        .unwrap();
-    let asked = |s: &State| matches!(s, State::Confirm { plan: p } if p.ask == plan.ask);
-    let settled = |s: &State| !asked(s) && !matches!(s, State::Working { .. });
-    let again = a.until(job, settled);
-    let State::Confirm { plan: again } = again else {
-        panic!("it was taken: {again:?}")
-    };
-    let [found] = &again.review.findings[..] else {
-        panic!("{:?}", again.review)
-    };
-    assert!(found.earlier && found.finding.message == "It says nothing.");
-    stop(&a, job);
-}
-
-#[test]
 fn a_finding_of_the_whole_file_is_kept_as_one_without_a_place() {
     let w = World::new("whole-file");
     w.noted(&w.publisher);
@@ -1028,7 +921,7 @@ fn a_finding_of_the_whole_file_is_kept_as_one_without_a_place() {
     let (job, plan) = w.asked();
     assert_eq!(plan.review.findings[0].finding.pointer, None);
     stop(&w, job);
-    // What was noted of it can be read again: it is no damage.
+    // It is the same one the next time.
     answers(&w, json!([]));
     let (job, plan) = w.asked();
     assert_eq!(plan.review.why, None, "{:?}", plan.review);
@@ -1040,614 +933,103 @@ fn a_finding_of_the_whole_file_is_kept_as_one_without_a_place() {
 }
 
 #[test]
-fn a_damaged_note_of_findings_is_kept_aside_each_time_and_a_review_is_needed() {
-    let w = World::new("damaged-findings");
-    w.noted(&w.publisher);
-    let dir = w.dir.join("data/merges");
-    fs::create_dir_all(&dir).unwrap();
-    let aside = || -> Vec<String> {
-        let mut all: Vec<String> = fs::read_dir(&dir)
-            .unwrap()
-            .flatten()
-            .filter(|e| {
-                e.file_name()
-                    .to_string_lossy()
-                    .starts_with("findings.damaged")
-            })
-            .map(|e| fs::read_to_string(e.path()).unwrap())
-            .collect();
-        all.sort();
-        all
-    };
-    let needed = dir.join("findings.review-needed");
-    answers(&w, json!([]));
-    for (i, bad) in ["{ one", "{ two"].into_iter().enumerate() {
-        fs::write(dir.join("findings.json"), bad).unwrap();
-        let (job, plan) = w.asked();
-        assert!(plan.review.history.unwrap_or_default().contains("again"));
-        // Each damaged note is kept, under a name of its own: none is lost or written over.
-        assert_eq!(aside().len(), i + 1);
-        assert!(aside().contains(&bad.to_owned()));
-        // Until a review has been done again, that it is needed stays noted.
-        assert!(needed.exists());
-        stop(&w, job);
-    }
-    let (job, plan) = w.asked();
-    assert_eq!(plan.review.why, None);
-    assert!(!needed.exists());
-    stop(&w, job);
-}
-
-/// Says yes, and waits for what comes of it: the end, or another question.
-fn said_yes(w: &World, job: &str, plan: &Plan, answers: Answers) -> State {
-    w.publisher.confirm(job, plan.ask, answers).unwrap();
-    w.until(job, |s| match s {
-        State::Working { .. } => false,
-        State::Confirm { plan: p } => p.ask != plan.ask,
-        _ => true,
-    })
-}
-
-#[test]
-fn a_note_does_not_hide_what_another_editor_found_must_be_fixed_in_the_same_words() {
-    let a = World::new("note-and-must");
-    a.noted(&a.publisher);
-    answers(
-        &a,
-        json!([finding(json!("/title"), "note", "It says nothing.")]),
-    );
-    let (job, plan) = a.asked();
-    let b = a.beside();
-    answers(
-        &b,
-        json!([finding(json!("/title"), "must_fix", "It says nothing.")]),
-    );
-    let (other, _) = b.asked();
-    stop(&b, other);
-    let State::Confirm { plan: again } = said_yes(&a, job, &plan, Answers::default()) else {
-        panic!("it was taken")
-    };
-    let must: Vec<_> = again
-        .review
-        .findings
-        .iter()
-        .filter(|f| f.finding.severity == Severity::MustFix)
-        .collect();
-    assert_eq!(must.len(), 1, "{:?}", again.review);
-    stop(&a, job);
-}
-
-#[test]
-fn what_must_be_fixed_is_kept_when_what_was_found_before_cannot_be_read() {
-    let w = World::new("damaged-with-must");
-    w.noted(&w.publisher);
-    let dir = w.dir.join("data/merges");
-    fs::create_dir_all(&dir).unwrap();
-    fs::write(dir.join("findings.json"), "{ damaged").unwrap();
+fn nothing_is_reviewed_after_a_restart() {
+    let w = World::new("restart");
     answers(
         &w,
         json!([finding(json!("/title"), "must_fix", "It says nothing.")]),
     );
-    let (job, plan) = w.asked();
-    // What the agent found is shown all the same.
-    let [found] = &plan.review.findings[..] else {
-        panic!("{:?}", plan.review)
-    };
-    assert_eq!(found.finding.message, "It says nothing.");
-    // And nothing goes out, whatever is said, until a review is done with what was found before.
-    for answers in [Answers::default(), kept("It is meant so.")] {
-        assert!(w.publisher.confirm(job, plan.ask, answers).is_err());
-    }
-    stop(&w, job);
-    // A review again, which finds nothing in the same contents: what was found while the note
-    // was damaged was noted all the same, and still needs a reason.
-    answers(&w, json!([]));
-    let (job, plan) = w.asked();
-    assert_eq!((&plan.review.why, &plan.review.history), (&None, &None));
-    let [found] = &plan.review.findings[..] else {
-        panic!("{:?}", plan.review)
-    };
-    assert!(found.earlier && found.finding.message == "It says nothing.");
-    assert!(w
-        .publisher
-        .confirm(job, plan.ask, Answers::default())
-        .is_err());
-    assert!(w
-        .publisher
-        .confirm(job, plan.ask, kept("It is meant so."))
-        .is_ok());
-    w.until(job, |s| matches!(s, State::Opened { .. }));
-}
-
-#[test]
-fn what_was_found_may_be_any_size_and_a_pipe_is_not_waited_for() {
-    let w = World::new("long-history");
-    answers(
-        &w,
-        json!([finding(json!("/title"), "must_fix", "It says nothing.")]),
-    );
-    let (job, _) = w.asked();
-    stop(&w, job);
-    let note = w.dir.join("data/merges/findings.json");
-    let read = || -> Value { serde_json::from_slice(&fs::read(&note).unwrap()).unwrap() };
-    // Thousands more, of another flow, as reviews over the years would leave them.
-    let mut all = read();
-    let one = all["kept"][0].clone();
-    let many = 9000;
-    let kept = all["kept"].as_array_mut().unwrap();
-    kept.extend((0..many).map(|i| {
-        let mut more = one.clone();
-        more["finding"]["file"] = json!("lite/other-pack/1.0.0.json");
-        more["finding"]["message"] = json!(format!("{i} {}", "x".repeat(250)));
-        more
-    }));
-    fs::write(&note, all.to_string()).unwrap();
-    assert!(fs::metadata(&note).unwrap().len() > 4 * 1024 * 1024);
-    // One more is found, and the editor starts again.
-    let second = finding(json!("/id"), "must_fix", "It is a poor name.");
-    answers(&w, json!([second]));
-    let (job, plan) = w.asked();
-    assert_eq!(plan.review.history, None);
-    stop(&w, job);
-    assert_eq!(read()["kept"].as_array().unwrap().len(), many + 2);
+    let (before, plan) = w.asked();
     let w = w.restarted();
+    // What was found is gone, and so is the question.
+    assert!(w.publisher.open_points(None).is_empty());
+    assert!(w.publisher.read(before).is_err());
+    let e = w
+        .publisher
+        .confirm(before, plan.ask, kept("It is meant so."));
+    assert!(e.is_err());
+    // The very same files need a review of their own, and nothing goes out without one.
+    fs::write(w.gh("answer"), "NONE").unwrap();
     let (job, plan) = w.asked();
-    assert_eq!(plan.review.findings.len(), 2);
-    let reason = |finding| Kept {
-        finding,
-        reason: "It is meant so.".into(),
-    };
-    let kept = vec![reason(0), reason(1)];
-    let state = said_yes(&w, job, &plan, Answers { kept });
-    assert!(matches!(state, State::Opened { .. }), "{state:?}");
-    // Only the two that were answered are done with.
-    assert_eq!(read()["kept"].as_array().unwrap().len(), many);
-
-    #[cfg(unix)]
-    {
-        w.hub(&["branch", "-D", BRANCH]);
-        fs::remove_file(&note).unwrap();
-        let made = std::process::Command::new("mkfifo").arg(&note).status();
-        assert!(made.unwrap().success());
-        let (job, plan) = w.asked();
-        assert!(plan.review.history.is_some());
-        stop(&w, job);
-    }
-}
-
-#[test]
-fn what_must_be_fixed_and_could_not_be_noted_is_not_lost() {
-    let w = World::new("not-noted");
-    // What is there cannot be read or written over, by anybody.
-    let note = w.dir.join("data/merges/findings.json");
-    fs::create_dir_all(&note).unwrap();
-    answers(
-        &w,
-        json!([finding(json!("/title"), "must_fix", "It says nothing.")]),
-    );
-    let (job, plan) = w.asked();
-    assert_eq!(plan.review.findings.len(), 1);
-    assert!(plan.review.history.is_some());
-    let reason = kept("It is meant so.");
-    assert!(w.publisher.confirm(job, plan.ask, reason).is_err());
+    assert_eq!(reviews(&w).len(), 2);
+    assert!(plan.review.why.is_some() && plan.review.findings.is_empty());
+    let no = w.publisher.confirm(job, plan.ask, Answers::default());
+    assert!(no.is_err());
     stop(&w, job);
-    fs::remove_dir(&note).unwrap();
-    // It can be noted now. The next review does not find it, and it needs its reason all the same.
     answers(&w, json!([]));
     let (job, plan) = w.asked();
-    assert_eq!(plan.review.history, None);
-    let [found] = &plan.review.findings[..] else {
-        panic!("{:?}", plan.review)
-    };
-    assert!(found.earlier && found.finding.message == "It says nothing.");
-    let none = Answers::default();
-    assert!(w.publisher.confirm(job, plan.ask, none).is_err());
-    stop(&w, job);
-    // And it is on the disk.
-    let next = w.restarted();
-    let (job, plan) = next.asked();
-    assert_eq!(plan.review.findings.len(), 1);
-    stop(&next, job);
+    assert_eq!(reviews(&w).len(), 3);
+    assert!(plan.review.why.is_none() && plan.review.findings.is_empty());
+    opens(&w, job, &plan, Answers::default());
 }
 
 #[test]
-fn a_yes_is_not_taken_when_what_was_found_was_damaged_meanwhile() {
-    let a = World::new("damaged-meanwhile");
-    a.noted(&a.publisher);
-    answers(&a, json!([]));
-    let (job, plan) = a.asked();
-    assert_eq!(plan.review.why, None);
-    // Another editor finds the note damaged, and sets it aside.
-    let dir = a.dir.join("data/merges");
-    fs::write(dir.join("findings.json"), "{ damaged").unwrap();
-    let b = a.beside();
-    let (other, _) = b.asked();
-    stop(&b, other);
-    // What A said yes to may have had something the damage took away.
-    let State::Confirm { plan: again } = said_yes(&a, job, &plan, Answers::default()) else {
-        panic!("it was taken")
-    };
-    assert!(a
-        .publisher
-        .confirm(job, again.ask, Answers::default())
-        .is_err());
-    stop(&a, job);
-}
-
-#[test]
-fn a_review_asked_for_after_damage_is_a_new_one() {
-    let a = World::new("again-after-damage");
-    a.noted(&a.publisher);
-    answers(&a, json!([]));
-    let (job, plan) = a.asked();
-    let agent = plan.review.agent.clone().unwrap();
-    // Another editor finds the note damaged, and sets it aside.
-    fs::write(a.dir.join("data/merges/findings.json"), "{ damaged").unwrap();
-    let b = a.beside();
-    let (other, _) = b.asked();
-    stop(&b, other);
-    let State::Confirm { plan: blocked } = said_yes(&a, job, &plan, Answers::default()) else {
-        panic!("it was taken")
-    };
-    assert!(blocked.review.history.is_some());
-    // The answer from before the damage is no review of what is known now: the agent is asked.
-    let before = reviews(&a).len();
-    a.publisher.review(job, blocked.ask, &agent).unwrap();
-    let state = a.until(
-        job,
-        |s| matches!(s, State::Confirm { plan: p } if p.ask != blocked.ask),
-    );
-    let State::Confirm { plan: fresh } = state else {
-        panic!("{state:?}")
-    };
-    assert_eq!(reviews(&a).len(), before + 1);
-    assert_eq!(fresh.review.history, None, "{:?}", fresh.review);
-    assert!(!a.dir.join("data/merges/findings.review-needed").exists());
-    stop(&a, job);
-}
-
-#[test]
-fn a_review_that_could_not_be_noted_is_done_anew_when_one_is_needed() {
-    let w = World::new("needed-not-noted");
-    let dir = w.dir.join("data/merges");
-    // One is needed since some damage, and what it finds cannot be noted.
-    fs::create_dir_all(dir.join("findings.json")).unwrap();
-    fs::write(dir.join("findings.review-needed"), "").unwrap();
-    let (job, plan) = w.asked();
-    assert!(plan.review.history.is_some());
-    // It can be now. Only an agent that is asked anew does the review that is needed.
-    fs::remove_dir(dir.join("findings.json")).unwrap();
-    let before = reviews(&w).len();
-    w.publisher.review(job, plan.ask, "claude").unwrap();
-    let fresh = w.next(job, plan.ask);
-    assert_eq!(reviews(&w).len(), before + 1);
-    assert_eq!(fresh.review.history, None);
-    assert!(!dir.join("findings.review-needed").exists());
-    stop(&w, job);
-}
-
-/// Another editor finds what was found damaged, and does a review again, of another flow: then
-/// nothing says any more that one is needed.
-fn damaged_and_cleared(a: &World) {
-    let dir = a.dir.join("data/merges");
-    fs::create_dir_all(&dir).unwrap();
-    fs::write(dir.join("findings.json"), "{ damaged").unwrap();
-    let other = "lite/other-pack/1.0.0.json";
-    a.put("checkout", other, &text("other-pack", "1.0.0", "fine"));
-    let b = a.beside();
-    for _ in 0..2 {
-        let mut request = b.request();
-        request.flows = vec![b.chosen(other, "Two.")];
-        let job = starts(&b.publisher, b.setup(), request).unwrap();
-        b.plan(job);
-        stop(&b, job);
-    }
-    assert!(!dir.join("findings.review-needed").exists());
-    // The folder is `a`'s, which goes on.
-    std::mem::forget(b);
-}
-
-#[test]
-fn an_answer_from_before_damage_is_not_taken_for_a_new_review() {
-    let a = World::new("old-answer");
-    a.noted(&a.publisher);
-    let (job, plan) = a.asked();
-    damaged_and_cleared(&a);
-    // Asked for another review at once, without a yes that would have told of the damage.
-    let before = reviews(&a).len();
-    a.publisher.review(job, plan.ask, "claude").unwrap();
-    let fresh = a.next(job, plan.ask);
-    assert_eq!(reviews(&a).len(), before + 1);
-    assert_eq!(fresh.review.history, None);
-    // The same question again is not asked twice.
-    a.publisher.review(job, fresh.ask, "claude").unwrap();
-    let again = a.next(job, fresh.ask);
-    assert_eq!(reviews(&a).len(), before + 1);
-    assert!(matches!(a.yes(job, &again), State::Opened { .. }));
-}
-
-#[test]
-fn damage_while_the_agent_reads_is_not_covered_by_its_answer() {
-    let a = World::new("damage-meanwhile");
-    a.noted(&a.publisher);
-    let pause = a.gh("agent-pause");
-    fs::write(&pause, "").unwrap();
-    let job = a.start();
-    a.paused();
-    // Damaged and cleared before it answers.
-    damaged_and_cleared(&a);
-    fs::remove_file(&pause).unwrap();
-    let plan = a.plan(job);
-    assert!(plan.review.history.is_some(), "{:?}", plan.review);
-    let yes = a.publisher.confirm(job, plan.ask, Answers::default());
-    assert!(yes.is_err());
-    // And the text says of no review that there is one.
-    assert!(plan
-        .body
-        .contains("There is no review yet that it can be published with."));
-    assert!(!plan.body.contains("The review at the end"));
-    // Only a new one will do.
-    let before = reviews(&a).len();
-    a.publisher.review(job, plan.ask, "claude").unwrap();
-    let fresh = a.next(job, plan.ask);
-    assert_eq!(reviews(&a).len(), before + 1);
-    assert!(matches!(a.yes(job, &fresh), State::Opened { .. }));
-}
-
-#[test]
-fn a_last_damage_that_cannot_be_read_holds_nothing_for_good() {
-    let odd = |file: &std::path::Path, how: &str| match how {
-        "folder" => fs::create_dir(file).unwrap(),
-        text => fs::write(file, text).unwrap(),
-    };
-    for (i, how) in ["", "07", "folder"].into_iter().enumerate() {
-        let a = World::new(&format!("last-damage-{i}"));
-        a.noted(&a.publisher);
-        let dir = a.dir.join("data/merges");
-        let (job, plan) = a.asked();
-        // Another editor finds it before it asks for its review, which counts then.
-        fs::remove_file(dir.join("findings.damages")).unwrap();
-        odd(&dir.join("findings.damages"), how);
-        let b = a.beside();
-        let (other, first) = b.asked();
-        assert!(dir.join("findings.set-aside-1").exists(), "{how}");
-        assert_eq!(first.review.history, None, "{how}");
-        assert!(!dir.join("findings.review-needed").exists());
-        stop(&b, other);
-        // The answer from before does not fit by chance.
-        let State::Confirm { plan: again } = said_yes(&a, job, &plan, Answers::default()) else {
-            panic!("it was taken: {how}")
-        };
-        assert!(again.review.history.is_some(), "{how}");
-        stop(&a, job);
-        std::mem::forget(b);
-        // It is over for good, also after a restart.
-        let next = a.restarted();
-        assert!(matches!(next.confirmed(), State::Opened { .. }), "{how}");
-        std::mem::forget(next);
-    }
-}
-
-#[test]
-fn a_last_damage_that_is_gone_is_a_new_one() {
-    // The number is there before anything is noted, so a missing one is never the first.
-    for (i, gone) in [
-        &["findings.damages"][..],
-        &["findings.damages", "findings.json"],
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let a = World::new(&format!("damage-gone-{i}"));
-        a.noted(&a.publisher);
-        let (job, plan) = a.asked();
-        // Another editor finds a damage, and does the review again that is needed then.
-        damaged_and_cleared(&a);
-        let dir = a.dir.join("data/merges");
-        for name in gone {
-            fs::remove_file(dir.join(name)).unwrap();
+fn a_list_that_an_earlier_version_left_is_ignored_and_stays_as_it_is() {
+    /// Everything in a folder, and what it says; none for what is no file.
+    fn all(dir: &std::path::Path) -> Vec<(String, Option<Vec<u8>>)> {
+        let mut out = vec![];
+        for e in fs::read_dir(dir).unwrap().flatten() {
+            let (path, kind) = (e.path(), e.file_type().unwrap());
+            let text = kind.is_file().then(|| fs::read(&path).unwrap());
+            out.push((path.display().to_string(), text));
+            if kind.is_dir() {
+                out.extend(all(&path));
+            }
         }
-        let State::Confirm { plan: again } = said_yes(&a, job, &plan, Answers::default()) else {
-            panic!("it was taken: {gone:?}")
-        };
-        assert!(again.review.history.is_some(), "{gone:?}");
-        assert!(dir.join("findings.review-needed").exists());
-        // A review that is asked for after that counts.
-        a.publisher.review(job, again.ask, "claude").unwrap();
-        let fresh = a.next(job, again.ask);
-        assert_eq!(fresh.review.history, None);
-        assert!(matches!(a.yes(job, &fresh), State::Opened { .. }));
+        out.sort();
+        out
     }
-}
+    let shapes = ["whole", "damaged", "folder", "pipe"];
+    let shapes = shapes.iter().filter(|s| cfg!(unix) || **s != "pipe");
+    for shape in shapes {
+        let w = World::new(&format!("old-list-{shape}"));
+        let dir = w.dir.join("data").join("merges");
+        fs::create_dir_all(&dir).unwrap();
+        let list = dir.join("findings.json");
+        match *shape {
+            "whole" => {
+                // Of these very contents.
+                let hash = sha256(text("sample-pack", "1.1.0", "fine").as_bytes());
+                let old = finding(json!("/title"), "must_fix", "It says nothing.");
+                let old = json!({ "finding": old, "hashes": [hash], "fixed": false });
+                let whole = json!({ "format": 1, "kept": [old] });
+                fs::write(&list, whole.to_string()).unwrap();
+            }
+            "damaged" => fs::write(&list, "{ damaged").unwrap(),
+            "folder" => {
+                fs::create_dir(&list).unwrap();
+                fs::write(list.join("x"), "x").unwrap();
+            }
+            _ => {
+                #[cfg(unix)]
+                pipe(&list);
+            }
+        }
+        fs::write(dir.join("findings.damages"), "no number").unwrap();
+        fs::write(dir.join("findings.review-needed"), "").unwrap();
+        fs::write(dir.join("findings.damaged-1"), "{").unwrap();
+        let half = dir.join(".findings.json.1-0.next");
+        fs::write(&half, "{").unwrap();
+        let long_ago = std::time::SystemTime::now() - Duration::from_secs(7200);
+        let open = fs::File::options().write(true).open(&half).unwrap();
+        open.set_modified(long_ago).unwrap();
+        let before = all(&dir);
 
-/// `a`, which found nothing, while another editor found what must be fixed in the very same file.
-fn found_since(name: &str) -> (World, &'static str, Plan) {
-    let a = World::new(name);
-    let job = a.start_with(a.watched());
-    let plan = a.plan(job);
-    let must = finding(json!("/title"), "must_fix", "It says nothing.");
-    answers(&a, json!([must]));
-    let b = a.beside();
-    let (other, _) = b.asked();
-    stop(&b, other);
-    std::mem::forget(b);
-    answers(&a, json!([]));
-    (a, job, plan)
-}
-
-#[test]
-fn what_was_found_and_is_gone_is_not_taken_for_nothing() {
-    let (a, job, plan) = found_since("found-and-gone");
-    let dir = a.dir.join("data/merges");
-    let last = || fs::read_to_string(dir.join("findings.damages")).unwrap();
-    let first = last();
-    fs::remove_file(dir.join("findings.json")).unwrap();
-    // The review from before does not let it through.
-    let State::Confirm { plan: again } = said_yes(&a, job, &plan, Answers::default()) else {
-        panic!("it was taken")
-    };
-    assert!(again.review.history.is_some());
-    assert!(dir.join("findings.review-needed").exists());
-    assert_ne!(last(), first);
-    // Gone again, between two reviews: the agent is asked anew, once, and that counts.
-    fs::remove_file(dir.join("findings.json")).unwrap();
-    let before = reviews(&a).len();
-    a.publisher.review(job, again.ask, "claude").unwrap();
-    let fresh = a.next(job, again.ask);
-    assert_eq!(reviews(&a).len(), before + 1);
-    assert_eq!(fresh.review.history, None);
-    // The same question is not asked twice, but it is after a damage.
-    fs::remove_file(dir.join("findings.json")).unwrap();
-    a.publisher.review(job, fresh.ask, "claude").unwrap();
-    let fresh = a.next(job, fresh.ask);
-    assert_eq!(reviews(&a).len(), before + 2);
-    assert!(matches!(a.yes(job, &fresh), State::Opened { .. }));
-}
-
-#[test]
-fn what_was_found_and_is_gone_right_before_the_pull_request_holds_it() {
-    let a = World::new("gone-at-last");
-    let job = a.start_with(a.watched());
-    let plan = a.plan(job);
-    // The last thing GitHub is asked is where the branch is, once it was sent.
-    a.hook("post-receive", "printf ls-remote > ../../../gh/pause");
-    a.publisher
-        .confirm(job, plan.ask, Answers::default())
-        .unwrap();
-    a.paused();
-    fs::remove_file(a.dir.join("data/merges/findings.json")).unwrap();
-    fs::remove_file(a.gh("pause")).unwrap();
-    let state = a.rest(job);
-    assert!(
-        matches!(&state, State::Failed { fate: Fate::NoPull, message, .. }
-            if message.contains("was damaged on this computer")),
-        "{state:?}"
-    );
-    assert!(!a.gh("opened").exists());
-}
-
-#[test]
-fn an_earlier_version_counts_on_from_the_last_damage() {
-    let a = World::new("earlier-counts");
-    let (job, plan) = a.asked();
-    let dir = a.dir.join("data/merges");
-    let last = dir.join("findings.damages");
-    // As the released version reads it, and as it writes the one after.
-    let read = || -> u64 {
-        let text = fs::read_to_string(&last).unwrap();
-        text.trim().parse().unwrap()
-    };
-    let next = read().checked_add(1).unwrap();
-    // It finds a damage, and does the review again that is needed then.
-    fs::write(&last, next.to_string()).unwrap();
-    let State::Confirm { plan: again } = said_yes(&a, job, &plan, Answers::default()) else {
-        panic!("it was taken")
-    };
-    assert!(again.review.history.is_some());
-    a.publisher.review(job, again.ask, "claude").unwrap();
-    let fresh = a.next(job, again.ask);
-    // Its number is one like any other here.
-    assert_eq!(fresh.review.history, None);
-    assert_eq!(read(), next);
-    assert!(!dir.join("findings.set-aside-1").exists());
-    assert!(matches!(a.yes(job, &fresh), State::Opened { .. }));
-}
-
-#[test]
-fn what_was_noted_without_a_last_damage_needs_a_review() {
-    let w = World::new("no-first-number");
-    w.noted(&w.publisher);
-    // Nothing is there: that is no damage.
-    let pause = w.gh("agent-pause");
-    fs::write(&pause, "").unwrap();
-    let job = w.start();
-    w.paused();
-    let dir = w.dir.join("data/merges");
-    assert!(dir.join("findings.damages").exists());
-    assert!(!dir.join("findings.review-needed").exists());
-    fs::remove_file(&pause).unwrap();
-    assert_eq!(w.plan(job).review.history, None);
-    stop(&w, job);
-    // Its note is there without the number, as another program may leave it.
-    fs::remove_file(dir.join("findings.damages")).unwrap();
-    let next = w.beside();
-    for file in ["reviews", "paused"] {
-        fs::remove_file(next.gh(file)).unwrap();
+        // The editor starts, looks for notes, reviews, finds, and publishes.
+        let w = w.restarted();
+        assert!(w.publisher.unfinished().is_empty(), "{shape}");
+        assert!(w.publisher.open_points(None).is_empty(), "{shape}");
+        answers(&w, json!([]));
+        let (job, plan) = w.asked();
+        let review = &plan.review;
+        assert!(review.why.is_none(), "{shape}: {review:?}");
+        assert!(review.findings.is_empty(), "{shape}: {review:?}");
+        stop(&w, job);
+        let found = finding(json!("/title"), "must_fix", "It is too short.");
+        answers(&w, json!([found]));
+        let (job, plan) = w.asked();
+        opens(&w, job, &plan, kept("It is meant so."));
+        assert!(w.publisher.unfinished().is_empty(), "{shape}");
+        assert_eq!(all(&dir), before, "{shape}");
     }
-    fs::write(&pause, "").unwrap();
-    let job = next.start();
-    next.paused();
-    assert!(dir.join("findings.review-needed").exists());
-    fs::remove_file(&pause).unwrap();
-    // The review that is asked for next is the one that is needed.
-    assert_eq!(next.plan(job).review.history, None);
-    assert!(!dir.join("findings.review-needed").exists());
-    stop(&next, job);
-    std::mem::forget(next);
-}
-
-/// `a`, asked with nothing found, and where another editor's note of what must be fixed in the very
-/// same file is, made elsewhere.
-fn found_elsewhere(name: &str) -> (World, std::path::PathBuf) {
-    let a = World::new(name);
-    a.noted(&a.publisher);
-    let b = World::new(&format!("{name}-other"));
-    b.noted(&b.publisher);
-    answers(
-        &b,
-        json!([finding(json!("/title"), "must_fix", "It says nothing.")]),
-    );
-    let (other, _) = b.asked();
-    stop(&b, other);
-    answers(&a, json!([]));
-    let theirs = a.dir.join("theirs.json");
-    fs::copy(b.dir.join("data/merges/findings.json"), &theirs).unwrap();
-    (a, theirs)
-}
-
-#[test]
-fn what_another_editor_found_while_the_branch_is_looked_up_holds_the_pull_request() {
-    let (a, theirs) = found_elsewhere("sent-and-found");
-    let job = a.start_with(a.watched());
-    let plan = a.plan(job);
-    // The last thing GitHub is asked is where the branch is, once it was sent.
-    a.hook("post-receive", "printf ls-remote > ../../../gh/pause");
-    a.publisher
-        .confirm(job, plan.ask, Answers::default())
-        .unwrap();
-    a.paused();
-    fs::copy(theirs, a.dir.join("data/merges/findings.json")).unwrap();
-    fs::remove_file(a.gh("pause")).unwrap();
-    let state = a.rest(job);
-    let State::Failed { message, fate, .. } = &state else {
-        panic!("{state:?}")
-    };
-    assert!(message.contains("was found in these files"), "{message}");
-    assert_eq!(*fate, Fate::NoPull);
-    // The branch is left, and its note.
-    assert!(!a.gh("opened").exists());
-    assert_eq!(a.publisher.unfinished().len(), 1);
-    assert!(a.branches().contains(BRANCH));
-}
-
-#[test]
-fn nobody_notes_a_finding_between_the_last_look_and_the_request() {
-    let a = World::new("held-findings");
-    a.noted(&a.publisher);
-    let (job, plan) = a.asked();
-    fs::write(a.gh("pause"), "POST").unwrap();
-    a.publisher
-        .confirm(job, plan.ask, Answers::default())
-        .unwrap();
-    a.paused();
-    let lock = fs::File::options()
-        .write(true)
-        .open(a.dir.join("data/merges/notes.lock"))
-        .unwrap();
-    assert!(lock.try_lock().is_err());
-    fs::remove_file(a.gh("pause")).unwrap();
-    let state = a.rest(job);
-    assert!(matches!(state, State::Opened { .. }), "{state:?}");
-    // It let go.
-    lock.try_lock().unwrap();
 }

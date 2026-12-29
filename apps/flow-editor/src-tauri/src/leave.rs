@@ -1,0 +1,138 @@
+//! What is said before the window is closed: what must still be fixed is kept only for as long as
+//! the editor is open (see `publish::review`).
+//!
+//! It is asked once and holds nothing: a window that ends in another way ends.
+
+use crate::publish::{review::Open, Publisher};
+use std::sync::atomic::{AtomicBool, Ordering};
+use tauri::{AppHandle, Manager, RunEvent, Runtime, WebviewWindow, WindowEvent};
+
+/// The most that is shown of them, and of each: the system's dialog doesn't scroll.
+const SHOWN: usize = 8;
+const LONGEST: usize = 160;
+
+/// Whether the person is being asked.
+#[derive(Default)]
+pub struct Leaving {
+    asked: AtomicBool,
+    /// In place of the system's dialog: what it was asked, and what the person answers.
+    #[cfg(test)]
+    pub(crate) stand_in: std::sync::Mutex<(Vec<String>, std::collections::VecDeque<bool>)>,
+}
+
+/// The one sentence, and what it is about.
+fn words(open: &[Open]) -> String {
+    let mut text = String::from(
+        "These points must still be fixed, and they will not be remembered once the editor is \
+         closed:\n",
+    );
+    for point in open.iter().take(SHOWN) {
+        let mut line = format!("{}: {}", point.file, point.message);
+        if line.chars().count() > LONGEST {
+            line = line.chars().take(LONGEST - 1).collect();
+            line.push('…');
+        }
+        text.push_str(&format!("\n• {line}"));
+    }
+    if open.len() > SHOWN {
+        text.push_str(&format!("\nand {} more", open.len() - SHOWN));
+    }
+    text
+}
+
+/// Keeps a window that is about to be closed while something must still be fixed, and asks.
+pub fn watch<R: Runtime>(app: &AppHandle<R>, event: &RunEvent) {
+    let RunEvent::WindowEvent { label, event, .. } = event else {
+        return;
+    };
+    let WindowEvent::CloseRequested { api, .. } = event else {
+        return;
+    };
+    let open = app.state::<Publisher>().open_points(None);
+    let Some(window) = app.get_webview_window(label).filter(|_| !open.is_empty()) else {
+        return;
+    };
+    api.prevent_close();
+    if app.state::<Leaving>().asked.swap(true, Ordering::SeqCst) {
+        // The question is there already.
+        return;
+    }
+    let of = window.clone();
+    ask(&window, words(&open), move |close| {
+        of.state::<Leaving>().asked.store(false, Ordering::SeqCst);
+        if close {
+            let _ = of.destroy();
+        }
+    });
+}
+
+#[cfg(test)]
+fn ask<R: Runtime>(
+    window: &WebviewWindow<R>,
+    text: String,
+    then: impl FnOnce(bool) + Send + 'static,
+) {
+    let leaving = window.state::<Leaving>();
+    let mut stand_in = leaving.stand_in.lock().unwrap();
+    stand_in.0.push(text);
+    // Without an answer the question stays.
+    if let Some(answer) = stand_in.1.pop_front() {
+        drop(stand_in);
+        then(answer);
+    }
+}
+
+#[cfg(not(test))]
+fn ask<R: Runtime>(
+    window: &WebviewWindow<R>,
+    text: String,
+    then: impl FnOnce(bool) + Send + 'static,
+) {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+    window
+        .dialog()
+        .message(text)
+        .title("Close the editor?")
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            "Close anyway".into(),
+            "Go back".into(),
+        ))
+        .parent(window)
+        .show(then);
+}
+
+/// The menu of the app on macOS, whose own "Quit" ends the app without a word to its window: this
+/// one closes the window, and the app ends with it.
+#[cfg(target_os = "macos")]
+pub fn menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<tauri::menu::Menu<R>> {
+    use tauri::menu::{Menu, MenuItem};
+    let menu = Menu::default(app)?;
+    let items = menu.items()?;
+    if let Some(first) = items.first().and_then(|i| i.as_submenu()) {
+        if let Some(last) = first.items()?.len().checked_sub(1) {
+            first.remove_at(last)?;
+        }
+        let name = format!("Quit {}", app.package_info().name);
+        first.append(&MenuItem::with_id(app, QUIT, name, true, Some("Cmd+Q"))?)?;
+    }
+    Ok(menu)
+}
+
+#[cfg(target_os = "macos")]
+const QUIT: &str = "quit";
+
+/// Quits when that was chosen in the menu: as when the window is closed by its own button.
+#[cfg(target_os = "macos")]
+pub fn chosen<R: Runtime>(app: &AppHandle<R>, event: tauri::menu::MenuEvent) {
+    if event.id() != QUIT {
+        return;
+    }
+    let windows = app.webview_windows();
+    if windows.is_empty() {
+        app.exit(0);
+    }
+    for window in windows.values() {
+        let _ = window.close();
+    }
+}

@@ -6,12 +6,11 @@
 
 use super::agent::is_known;
 use super::check::sha256;
-use super::shell::{End, SHORT};
+use super::shell::End;
 use super::{branch_of, invalid, strict, Contents, Failure, Fate, HOLDS, STARTED};
 use crate::flows::{self, semver, ErrorKind, HostError, LIMIT};
 use crate::layout::{is_flow_id, is_id_in};
 use crate::published::is_revision;
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -115,16 +114,10 @@ pub fn try_lock(dir: &Path, name: &str) -> io::Result<Option<Lock>> {
     }
 }
 
-/// The longest that GitHub is waited for with [`lock`] held.
-pub const ASKS: Duration = SHORT;
-
-/// How long another editor waits for that lock: longer than one that asks GitHub can hold it.
-const WAITS: Duration = Duration::from_secs(90);
-
-/// Held by whoever reads a note of a folder to write it anew: for a moment, or for the one request
-/// that opens a pull request.
+/// Held by whoever changes a note of an earlier version, or what is in the way of a folder of notes:
+/// for a moment. Such a version holds it as well.
 pub fn lock(dir: &Path) -> io::Result<Lock> {
-    let until = Instant::now() + WAITS;
+    let until = Instant::now() + Duration::from_secs(5);
     loop {
         if let Some(lock) = try_lock(dir, "notes.lock")? {
             return Ok(lock);
@@ -153,14 +146,27 @@ pub fn tidy(dir: &Path) {
     }
 }
 
+/// Moves a note that cannot be read out of the way, where a person can still look at it: under a
+/// name of its own, so that no earlier one is written over. Under the lock of the notes.
+fn give_another_name(file: &Path, end: &str) -> io::Result<PathBuf> {
+    // No file system has room for more in a name than this many bytes.
+    let name = file.file_name().unwrap_or_default();
+    let fits = name.len() + end.len() + 20 <= 255;
+    let short = file.with_file_name("long-name");
+    let to = if fits { file } else { &short };
+    let mut n = 1;
+    loop {
+        let aside = to.with_extension(format!("{end}-{n}"));
+        if !is_there(&aside)? {
+            fs::rename(file, &aside)?;
+            return Ok(aside);
+        }
+        n += 1;
+    }
+}
+
 /// The form the notes are in. Another one is not read.
 const FORMAT: u32 = 1;
-
-pub fn noted<T: Serialize>(kept: &T) -> io::Result<Vec<u8>> {
-    Ok(serde_json::to_vec(
-        &json!({ "format": FORMAT, "kept": kept }),
-    )?)
-}
 
 /// The note of a publish as it is written: with a hash of all it says, so that a change of any part
 /// of it is seen.
@@ -174,30 +180,6 @@ fn read_note(text: &[u8]) -> Option<Note> {
     let all = strict::json(std::str::from_utf8(text).ok()?)?;
     let note: Note = serde_json::from_value(all.get("kept")?.clone()).ok()?;
     (all == summed(&note).ok()?).then_some(note)
-}
-
-/// What a note holds, when it is in the form of this app to the last name: nothing left out,
-/// nothing more, nothing twice.
-pub fn read<T: Serialize + DeserializeOwned>(text: &[u8]) -> Option<T> {
-    let all = strict::json(std::str::from_utf8(text).ok()?)?;
-    let kept: T = serde_json::from_value(all.get("kept")?.clone()).ok()?;
-    let same = json!({ "format": FORMAT, "kept": serde_json::to_value(&kept).ok()? });
-    (all == same).then_some(kept)
-}
-
-pub fn is_hash(text: &str) -> bool {
-    text.len() == 64 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-}
-
-/// The folder, the flow and the version in a file's path.
-pub(super) fn parts(path: &str) -> Option<(&str, &str, &str)> {
-    let (dir, name) = path.rsplit_once('/')?;
-    let (folder, id) = dir.rsplit_once('/')?;
-    let version = name.strip_suffix(".json")?;
-    let fine = folder
-        .split('/')
-        .all(|p| !matches!(p, "" | "." | "..") && !p.contains(['\\', ':']));
-    (fine && is_flow_id(id) && semver(version).is_some()).then_some((dir, id, version))
 }
 
 /// Whether a branch is one that the app names, for a version of a flow.
@@ -396,11 +378,6 @@ pub fn text(file: &Path) -> io::Result<Option<Vec<u8>>> {
     found(file, flows::read_bytes(file, file, LIMIT))
 }
 
-/// The same of a file that grows with what is found: it may be as large as it is.
-pub fn text_of_any_size(file: &Path) -> io::Result<Option<Vec<u8>>> {
-    found(file, flows::read_bytes(file, file, None))
-}
-
 /// The hash of an ordinary file of any size; none when there is none.
 fn mark(file: &Path) -> io::Result<Option<String>> {
     if !is_there(file)? {
@@ -485,9 +462,11 @@ impl Notes {
         Some(self.0.as_ref()?.join(name))
     }
 
+    /// Only where this version writes: what an earlier one left in the third folder stays as it is.
     pub fn tidy(&self) {
-        for place in PLACES.iter().filter(|p| self.in_the_way(**p).is_none()) {
-            self.dir(*place).iter().for_each(|dir| tidy(dir));
+        let own = [Place::Unfinished, Place::Publishes].into_iter();
+        for place in own.filter(|p| self.in_the_way(*p).is_none()) {
+            self.dir(place).iter().for_each(|dir| tidy(dir));
         }
     }
 
@@ -706,7 +685,7 @@ impl Notes {
             });
             dir.join(entry.ok_or_else(changed)?)
         };
-        let done = super::review::set_aside(&file, "set-aside");
+        let done = give_another_name(&file, "set-aside");
         done.map(|_| ()).map_err(failed)
     }
 
@@ -820,13 +799,30 @@ impl Notes {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runner::process::LIMITS;
 
     #[test]
-    fn an_editor_waits_longer_for_the_lock_than_another_can_hold_it() {
-        // A program that does not answer is stopped after that, and its end is waited for twice.
-        let held = ASKS + 2 * LIMITS.end;
-        assert!(held + Duration::from_secs(10) <= WAITS);
+    fn sets_aside_under_the_next_free_name_and_says_why_it_cannot() {
+        let dir =
+            std::env::temp_dir().join(format!("flow-editor-set-aside-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("x.json");
+        for n in 1..=2 {
+            fs::write(&file, n.to_string()).unwrap();
+            let aside = give_another_name(&file, "set-aside").unwrap();
+            assert_eq!(aside, dir.join(format!("x.set-aside-{n}")));
+            assert_eq!(fs::read_to_string(aside).unwrap(), n.to_string());
+        }
+        // Gone meanwhile: that is said too.
+        let e = give_another_name(&file, "set-aside").unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::NotFound);
+        // Nobody can say what is there: the next name is not tried.
+        let in_a_file = dir.join("x.set-aside-1").join("x.json");
+        let (tell, told) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tell.send(give_another_name(&in_a_file, "set-aside")));
+        let done = told.recv_timeout(std::time::Duration::from_secs(20));
+        assert!(done.unwrap().is_err());
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[cfg(unix)]

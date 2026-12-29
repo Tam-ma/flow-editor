@@ -662,17 +662,14 @@ fn says_when_gh_opened_it_as_another_account() {
     assert_eq!(w.publisher.unfinished()[0].pull, Some(7));
 }
 
-/// A request to GitHub, and whether another editor could note a finding while it was answered.
-type Asked = (String, bool);
-
 /// GitHub as the app asks it with its own sign-in, for as long as the tests run: an account is who
 /// has the token of its name. It opens a pull request with `status`, whatever is in its answer.
-/// Notes every request, and whether another editor could note a finding meanwhile.
+/// Notes every request.
 fn own_sign_in(
     w: &World,
     who: Arc<Mutex<&'static str>>,
     status: u16,
-) -> (Setup, Arc<Mutex<Vec<Asked>>>) {
+) -> (Setup, Arc<Mutex<Vec<String>>>) {
     use std::io::Write;
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let api_base = format!("http://{}", listener.local_addr().unwrap());
@@ -707,11 +704,7 @@ fn own_sign_in(
                 _ => (200, json!([])),
             };
             let body = body.to_string();
-            let lock = fs::File::options()
-                .write(true)
-                .open(dir.join("data/merges/notes.lock"));
-            let free = lock.is_ok_and(|l| l.try_lock().is_ok());
-            notes.lock().unwrap().push((line, free));
+            notes.lock().unwrap().push(line);
             let length = body.len();
             let head =
                 format!("HTTP/1.1 {status} X\r\nContent-Length: {length}\r\nConnection: close");
@@ -742,11 +735,8 @@ fn opens_nothing_as_another_account_with_the_apps_own_sign_in() {
     assert!(message.contains("another is signed in"), "{message}");
     assert_eq!(*fate, Fate::NoPull);
     let asked = asked.lock().unwrap();
-    assert_eq!(asked.last().unwrap().0, "GET /user HTTP/1.1");
-    assert!(
-        !asked.iter().any(|(l, _)| l.contains("/pulls")),
-        "{asked:?}"
-    );
+    assert_eq!(asked.last().unwrap(), "GET /user HTTP/1.1");
+    assert!(!asked.iter().any(|l| l.contains("/pulls")), "{asked:?}");
 }
 
 #[test]
@@ -772,16 +762,13 @@ fn a_number_in_an_answer_that_went_wrong_is_no_pull_request() {
             }
             _ => panic!("{status}: {state:?}"),
         }
-        // Who it is was asked before other editors were held up, and only the one request after.
+        // Who it is was asked right before, and there is only the one request after.
         let asked = asked.lock().unwrap();
         let [.., user, open] = &asked[..] else {
             panic!("{asked:?}")
         };
-        assert_eq!(user, &("GET /user HTTP/1.1".to_owned(), true));
-        assert_eq!(
-            open,
-            &("POST /repos/Tam-ma/flows/pulls HTTP/1.1".to_owned(), false)
-        );
+        assert_eq!(user, "GET /user HTTP/1.1");
+        assert_eq!(open, "POST /repos/Tam-ma/flows/pulls HTTP/1.1");
     }
 }
 

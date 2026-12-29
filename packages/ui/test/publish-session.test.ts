@@ -474,23 +474,19 @@ describe("a publish", () => {
     }
   });
 
-  it("keeps what was found in a file when nobody knows what is left of it", async () => {
+  it("shows no finding beside the steps of a file that was closed", async () => {
     const { host, s, until } = session();
     const at = { file: version.file, pointer: "/title", change: "", earlier: false };
     const found: ReviewFinding = { ...at, severity: "must_fix", message: "It is short." };
     host.found = { ...cleanReview(), findings: [found] };
     await s.start(ROOT, request, [{ ...version, text: "{}" }]);
     await until("confirm");
-    const again = async (ask: number) => {
-      await s.review("claude");
-      await waitFor(() => expect(s.getState()?.state).toMatchObject({ plan: { ask } }));
-      return s.getFound().size;
-    };
-    expect(s.getFound().size).toBe(1);
-    host.found = { ...cleanReview(), history: "It could not be read." };
-    expect(await again(2)).toBe(1);
-    host.found = cleanReview();
-    expect(await again(3)).toBe(0);
+    const point = { file: version.file, message: "It is short." };
+    expect(await s.openPoints(null)).toEqual([point]);
+    await s.closed(["local/another.one/1.0.0.json"]);
+    expect([s.getFound().size, await s.openPoints([version.file])]).toEqual([1, [point]]);
+    await s.closed([version.file]);
+    expect([s.getFound().size, await s.openPoints(null)]).toEqual([0, []]);
   });
 
   it("can be cancelled again when a cancel was lost before the question", async () => {

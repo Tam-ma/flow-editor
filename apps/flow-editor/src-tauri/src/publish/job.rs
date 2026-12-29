@@ -68,7 +68,7 @@ impl Words {
     /// The whole text of the pull request, which ends with what became of the review. GitHub opens
     /// one for a branch, not for a commit, so the text says which commit the review is of.
     fn with(&self, review: &Review, answers: &Answers, commit: &str) -> String {
-        if review.why.is_some() || review.history.is_some() {
+        if review.why.is_some() {
             // It is only shown, for nothing goes out so.
             return format!(
                 "{}\nThere is no review yet that it can be published with.\n",
@@ -245,21 +245,14 @@ impl Job {
             let checks = work.bench.check()?;
             work.unchanged()?;
             let before = work.bench.before(&base)?;
-            // `anew`: the answer from before is no review of what is known now.
-            let mut reviewed = |agent: Option<&str>, anew: bool| {
+            let mut reviewed = |agent: Option<&str>| {
                 self.step(Step::Review);
-                // Before the agent is asked: what is damaged from here on, it does not know of.
-                let known = self.past.lock().unwrap().known();
-                if anew || known.is_none() {
-                    last = None;
-                }
                 let before: Vec<_> = before.iter().map(|b| b.as_ref().map(|b| &*b.1)).collect();
                 let about = (&before[..], &request.reference[..]);
-                let (found, asked) =
-                    review::review(&shell, &setup.finder, agent, flows, about, &mut last, known)?;
-                Ok::<_, End>(self.past.lock().unwrap().with(found, flows, asked))
+                let found = review::review(&shell, &setup.finder, agent, flows, about, &mut last)?;
+                Ok::<_, End>(self.past.lock().unwrap().with(found, flows))
             };
-            let review = reviewed(agent.as_deref(), false)?;
+            let review = reviewed(agent.as_deref())?;
             let author = Author::new(&name, &account);
             let files: BTreeSet<&str> = flows.iter().map(|f| &*f.chosen.file).collect();
             let commit = work.commit(&base, &author)?;
@@ -295,20 +288,12 @@ impl Job {
                 let answers = match self.ask(&plan)? {
                     Reply::Yes(answers) => answers,
                     Reply::Review(other) => {
-                        // What was found before could not be read: only a new review will do.
-                        let anew = plan.review.history.is_some();
-                        plan.review = reviewed(Some(&other), anew)?;
+                        plan.review = reviewed(Some(&other))?;
                         plan.body = words.with(&plan.review, &Answers::default(), &plan.commit);
                         agent = Some(other);
                         continue;
                     }
                 };
-                // Another editor may have found something in these files meanwhile.
-                if let Some(review) = self.past.lock().unwrap().again(&plan.review, flows) {
-                    plan.review = review;
-                    plan.body = words.with(&plan.review, &Answers::default(), &plan.commit);
-                    continue;
-                }
                 unedited(setup, flows)?;
                 if work.bench.copy.main(false)? != base {
                     break None;
@@ -553,13 +538,7 @@ impl Send<'_> {
             .into());
         }
         let ready = hub::ready(self.copy.shell, account, title, body, branch)?;
-        // After the last read from GitHub: another editor that finds something in these files from
-        // here on notes it only once GitHub was told. It waits for that, so nothing but the one
-        // request is done meanwhile.
-        let held = self.job.past.lock().unwrap().still(review)?;
-        let answer = hub::open(self.copy.shell, &ready);
-        drop(held);
-        let hub::New { pull, head, login } = answer?;
+        let hub::New { pull, head, login } = hub::open(self.copy.shell, &ready)?;
         // GitHub opens what the branch has at that moment.
         let contents = match head.filter(|c| is_revision(c)) {
             Some(head) if head == *commit => Contents::Reviewed,
@@ -568,9 +547,8 @@ impl Send<'_> {
         };
         let stranger = login.as_ref() != Some(account);
         let noted = if contents == Contents::Reviewed && !stranger {
-            // What was found is done with. When that cannot be noted, it comes back with the next
-            // publish of these files.
-            let _ = self.job.past.lock().unwrap().forget(review);
+            // What was found is done with.
+            self.job.past.lock().unwrap().forget(review);
             self.notes.drop(commit)
         } else {
             let pull = pull.number;

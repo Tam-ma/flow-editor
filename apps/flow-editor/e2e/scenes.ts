@@ -1355,18 +1355,25 @@ export const SCENES: Scene[] = [
     },
   },
   {
-    name: "publish-review-again",
-    says: "Publish: what reviews found could not be read or noted on this computer; the one button reviews it again.",
+    name: "publish-forgets",
+    says: "Publish: the question before flows are closed whose points must still be fixed.",
     go: async (page) => {
-      await asked(page, {
-        found: {
-          ...findings.found,
-          findings: [],
-          history: "What earlier reviews found was damaged on this computer, so it needs a review",
-        },
+      await asked(page, findings);
+      const publish = page.getByTestId("publish");
+      await publish.getByRole("button", { name: "Cancel" }).click();
+      await publish.getByRole("button", { name: "Close" }).click();
+      await page.evaluate(() => {
+        const { __memoryHost: host } = window as unknown as {
+          __memoryHost: Host & { files: Map<string, string> };
+        };
+        const [layout] = [...host.files].filter(([path]) => path.endsWith("/flows.json"));
+        host.files.set("/memory/other-flows/flows.json", layout?.[1] ?? "");
+        host.next.folder = "/memory/other-flows";
       });
-      await expect(page.getByTestId("review-lost")).toBeVisible();
+      await changeFolder(page, "flows");
+      await dialog(page, "will not be remembered");
     },
+    still: true,
   },
   {
     name: "publish-no-agent",
