@@ -1411,8 +1411,10 @@ fn a_note_that_was_replaced_before_an_answer_was_lost_stays_and_is_told_of() {
         panic!("{state:?}")
     };
     assert_eq!(fate, Fate::Unknown);
-    let why = unnoted.expect("it is told").why;
+    let unnoted = unnoted.expect("it is told");
+    let why = unnoted.why;
     assert!(why.contains("was changed since it was written"), "{why}");
+    assert!(!unnoted.unread);
     assert_eq!(fs::read(w.left(&plan.commit)).unwrap(), b"changed");
 }
 
@@ -1428,11 +1430,44 @@ fn says_when_a_note_is_gone_and_cannot_be_written_again() {
         allow(w, 0o500);
     });
     allow(&w, 0o700);
-    let State::Failed { fate, unnoted, .. } = state else {
+    let State::Failed {
+        fate,
+        unnoted,
+        branch,
+        ..
+    } = state
+    else {
         panic!("{state:?}")
     };
     assert_eq!(fate, Fate::Unknown);
-    assert!(unnoted.is_some_and(|u| !u.unsure));
+    assert!(unnoted.is_some_and(|u| !u.unsure && !u.unread));
+    // It is all that leads to GitHub then.
+    assert!(w.publisher.unfinished().is_empty());
+    assert_eq!(branch.as_deref(), Some(BRANCH));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_note_that_cannot_be_read_at_the_end_is_not_called_changed_or_gone() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |file: &std::path::Path, mode| {
+        fs::set_permissions(file, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    for what in ["the note", "their folder"] {
+        let of = |w: &World, plan: &Plan| match what {
+            "the note" => w.left(&plan.commit),
+            _ => w.unfinished(),
+        };
+        let name = format!("unread-at-the-end-{}", what.len());
+        let (w, plan, state) = unanswered(&name, |w, _, plan| mode(&of(w, plan), 0o300));
+        mode(&of(&w, &plan), 0o700);
+        let State::Failed { fate, unnoted, .. } = state else {
+            panic!("{state:?}")
+        };
+        assert_eq!(fate, Fate::Unknown);
+        assert!(unnoted.is_some_and(|u| u.unread), "{what}");
+        assert_eq!(w.publisher.unfinished().len(), 1);
+    }
 }
 
 #[test]

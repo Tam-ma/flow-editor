@@ -833,11 +833,13 @@ cannot be written, the window says it, and for as long as it knows, it says of t
 pull request was opened. The publish writes over its own note, and removes it, only while that is an
 ordinary file and letter by letter what it wrote itself: a note that anything else changed meanwhile
 stays as it is, and the window says that what is known now could not be noted, or that the note could
-not be removed. One that is gone is written again. That goes for every end alike, also when GitHub's
-answer was lost, when the editor's end stopped it or when it broke down in the middle: once the note
-is there, one function (`Send::settle`) brings it to what is known, and there is no way out beside
-it. A publish that is stopped on its way to GitHub is told as "not known", never as cancelled. A
-note that was written, and of which the computer doesn't
+not be removed. A note that cannot be read at that moment is told as that, and not as changed or
+gone. There may be no note left to lead to GitHub, so a failure after the push names the branch too,
+and the window has the link to its pull requests beside it. One that is gone is written again. That
+goes for every end alike, also when GitHub's answer was lost, when the editor's end stopped it or
+when it broke down in the middle: once the note is there, one function (`Send::settle`) brings it to
+what is known, and there is no way out beside it. A publish that is stopped on its way to GitHub is
+told as "not known", never as cancelled. A note that was written, and of which the computer doesn't
 confirm that it is saved for good, is there and can be read: the window says just that, and not that
 it could not be noted. It tells its own note by the number of the publish alone: the file has the
 name of the commit, and two publishes can make the same one. What the note itself says counts more,

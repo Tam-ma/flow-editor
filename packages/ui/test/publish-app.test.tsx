@@ -1568,6 +1568,8 @@ describe("the note of a publish", () => {
     click("publish-open");
     await until("going-on");
     expect(screen.getByTestId("going-on").textContent).toContain("still going on");
+    fireEvent.click(button("See the pull requests on GitHub"));
+    expect(host.publisher.calls.at(-1)).toBe("open branch null");
     expect(screen.queryByTestId("note")).toBe(null);
     fireEvent.click(button("Close"));
     await open("sample.one");
@@ -2318,7 +2320,11 @@ describe("what came of the pull request", () => {
       ["reviewed", "could not be removed from this computer"],
       ["other", "could not be noted on this computer"],
     ] as const) {
-      await ends({ ...opened, contents, unnoted: { why: "the disk is full", unsure: false } });
+      await ends({
+        ...opened,
+        contents,
+        unnoted: { why: "the disk is full", unsure: false, unread: false },
+      });
       const said = screen.getByTestId("unnoted");
       expect(plain(said)).toContain(says);
       expect(plain(said)).not.toContain("disk");
@@ -2327,8 +2333,50 @@ describe("what came of the pull request", () => {
     }
   });
 
+  it("leads to GitHub when nobody knows how it ended, or its branch may be there, also without a note", async () => {
+    const unnoted = { why: "the disk is full", unsure: false, unread: false };
+    for (const fate of ["unknown", "no-pull"] as const) {
+      const host = await ends({
+        ...FAILED,
+        step: "open",
+        message: "x",
+        fate,
+        unnoted,
+        branch: BRANCH,
+      });
+      expect(state()).toBe("failed");
+      expect(screen.queryByTestId("note")).toBe(null);
+      fireEvent.click(button("See its pull requests on GitHub"));
+      expect(host.publisher.calls.at(-1)).toBe(`open branch ${BRANCH}`);
+      cleanup();
+    }
+    // Nothing was sent.
+    await ends({ ...FAILED, step: "check", message: "x" });
+    expect(screen.queryByRole("button", { name: /on GitHub/ })).toBe(null);
+    cleanup();
+    // One that the host doesn't know any more is known by the question before it.
+    const host = await checked();
+    host.publisher.after = [{ state: "working", step: "open", said: null }];
+    click("publish-yes");
+    await waitFor(() => expect(screen.getByText(/Open the pull request/)).toBeTruthy());
+    host.publisher.read = () => Promise.reject(new HostError("missing", "that publish is over"));
+    await until("failed");
+    fireEvent.click(button("See its pull requests on GitHub"));
+    expect(host.publisher.calls.at(-1)).toBe("open branch flow/local-sample.one-1.0.1");
+  });
+
+  it("tells a note that could not be read from one that is gone or was changed", async () => {
+    const unnoted = { why: "no permission", unsure: false, unread: true };
+    await ends({ ...FAILED, step: "open", message: "x", fate: "unknown", unnoted });
+    const said = plain(screen.getByTestId("unnoted"));
+    expect(said).toContain(
+      "Its note on this computer could not be read, so nobody can say whether it is as it should be. Look on GitHub before you publish it again.",
+    );
+    expect(said).not.toMatch(/missing|changed/);
+  });
+
   it("does not call a note unwritten that is there and may only not last", async () => {
-    const unnoted = { why: "the folder could not be synced", unsure: true };
+    const unnoted = { why: "the folder could not be synced", unsure: true, unread: false };
     const says = () => {
       const said = screen.getByTestId("unnoted");
       expect(plain(said)).not.toContain("could not be noted");
@@ -2350,7 +2398,10 @@ describe("what came of the pull request", () => {
     const files = ["local/sample.one/1.0.1.json"];
     const own = noteOf({ branch: BRANCH, commit: "a".repeat(40), files });
     const theirs = noteOf({ branch: BRANCH, commit: "b".repeat(40), files });
-    const why = { message: "x", unnoted: { why: "the disk is full", unsure: false } };
+    const why = {
+      message: "x",
+      unnoted: { why: "the disk is full", unsure: false, unread: false },
+    };
     /** The note of the publish that the window just made. */
     const ofIt = (host: MemoryHost) => ({ ...own, publish: host.publisher.job });
     for (const fate of ["no-pull", "not-opened"] as const) {

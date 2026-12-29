@@ -160,6 +160,8 @@ export interface Unnoted {
   why: string;
   /** It is as it should be, and the app couldn't confirm that it was saved: it may not last. */
   unsure: boolean;
+  /** Nobody can say whether it is as it should be: it could not be read. */
+  unread: boolean;
 }
 
 /** Why a publish did not end well. */
@@ -181,6 +183,8 @@ export interface PublishFailure {
   unnoted?: Unnoted | null;
   /** The branch pointed to a different commit when it stopped. */
   changed?: boolean;
+  /** The branch that may be on GitHub, which may have no note. */
+  branch?: string | null;
 }
 
 /** What a pull request was opened with, next to what was reviewed; or nobody knows. */

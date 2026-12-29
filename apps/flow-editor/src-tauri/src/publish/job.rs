@@ -186,6 +186,7 @@ impl Job {
                 log: f.log,
                 unnoted: f.unnoted,
                 changed: f.changed,
+                branch: f.branch,
             },
         };
         now.over = true;
@@ -516,7 +517,7 @@ impl Send<'_> {
             changed: false,
         };
         if let Err(e) = self.notes.keep(&note, None) {
-            let Unnoted { why, unsure } = e.into();
+            let Unnoted { why, unsure, .. } = e.into();
             let because = if unsure {
                 "the app couldn't confirm that its note was saved here"
             } else {
@@ -608,6 +609,7 @@ impl Send<'_> {
         };
         let noted = self.notes.keep(&said, Some(note));
         failure.unnoted = noted.err().map(Unnoted::from);
+        failure.branch = Some(self.plan.branch.clone());
         Err(failure.into())
     }
 

@@ -198,6 +198,8 @@ export class PublishSession {
   /** The host was given the request, and has said that it knows this publish. */
   private given = false;
   private known = false;
+  /** The branch that the last question named. */
+  private branch: string | null = null;
   /** The host took a cancel: when it knows nothing of this one, it never starts it. */
   private stopped = false;
   /** Why the start may not have reached the host. */
@@ -389,6 +391,7 @@ export class PublishSession {
     this.lost = null;
     this.given = false;
     this.known = false;
+    this.branch = null;
     this.stopped = false;
     this.follows++;
     this.set({});
@@ -439,7 +442,10 @@ export class PublishSession {
           else if (this.lost) {
             await this.refuse(this.lost.why);
             return true;
-          } else state = { ...failed(failure(e), fateOf(this.job), stepOf(this.job)), lost: true };
+          } else {
+            const last = failed(failure(e), fateOf(this.job), stepOf(this.job));
+            state = { ...last, lost: true, branch: this.branch };
+          }
         }
       }
       if (!this.job || my !== this.follows) return false;
@@ -455,6 +461,7 @@ export class PublishSession {
         // It went on, so what it was told has reached it, whether that is ever answered.
         if (this.told?.start || this.told?.ask !== undefined || isOver(state)) this.told = null;
         this.keepFound(state);
+        if (state.state === "confirm") this.branch = state.plan.branch;
         // It asks again, so nothing was sent with the last yes.
         const sent = this.job.sent && state.state !== "confirm";
         // What is left is a cancel that came before any question. When a look that began after it

@@ -332,6 +332,8 @@ pub struct Failure {
     pub unnoted: Option<Unnoted>,
     /// Somebody changed the branch after it was sent.
     pub changed: bool,
+    /// The branch that may be on GitHub.
+    pub branch: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -371,6 +373,8 @@ pub enum State {
         unnoted: Option<Unnoted>,
         /// Somebody changed the branch after it was sent.
         changed: bool,
+        /// The branch that may be on GitHub, which may have no note.
+        branch: Option<String>,
     },
     Cancelled,
 }

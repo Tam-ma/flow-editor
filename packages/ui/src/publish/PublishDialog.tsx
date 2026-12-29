@@ -162,6 +162,7 @@ export function PublishDialog(props: Props) {
     typed.line !== null || Object.values(typed.notes).some((n) => n.trim() !== ""),
     "The publish's notes",
   );
+  const [openPage, notOpened] = useBrowser(host.publisher);
   const ref = useRef<HTMLDivElement>(null);
   /** The note that was just forgotten in this window, which is said. */
   const [forgotten, setForgotten] = useState<PublishNote | null>(null);
@@ -289,9 +290,11 @@ export function PublishDialog(props: Props) {
           <div className="banner-note" role="status" data-testid="going-on">
             <strong>A publish is still going on.</strong> It was started before this window was
             loaded again, so its steps can't be shown here. The app looks again by itself. Once it
-            is over, look on GitHub for its pull request.
+            is over, look on GitHub for its pull request.{" "}
+            <SeeBranch branch={null} open={openPage} />
           </div>
         ) : null}
+        {notOpened}
         {job?.refused ? (
           <div className="error-note" role="alert">
             That was not done.
@@ -378,7 +381,9 @@ const NotNoted = ({ of }: { of: PublishFailure }) =>
       {fateOf(of) === "unknown"
         ? of.unnoted.unsure
           ? `This publish was noted, but ${UNSURE}, so later nothing here may say that it was started.`
-          : "Its note on this computer is missing or was changed, so later nothing here may say that this publish was started. Look on GitHub before you publish it again."
+          : of.unnoted.unread
+            ? "Its note on this computer could not be read, so nobody can say whether it is as it should be. Look on GitHub before you publish it again."
+            : "Its note on this computer is missing or was changed, so later nothing here may say that this publish was started. Look on GitHub before you publish it again."
         : of.unnoted.unsure
           ? `That was noted, but ${UNSURE}, so later it may not say it.`
           : "That could not be noted on this computer, so later the note will not say it."}
@@ -505,7 +510,18 @@ function Part(
       return <Opened host={host} outcome={state} after={after} onClose={onClose} />;
     case "failed":
       return (
-        <Failed failure={state} after={after} onBack={() => session.clear()} onClose={onClose} />
+        <Failed
+          failure={state}
+          open={open}
+          after={
+            <>
+              {notOpened}
+              {after}
+            </>
+          }
+          onBack={() => session.clear()}
+          onClose={onClose}
+        />
       );
     case "exists":
       return (
@@ -634,6 +650,7 @@ function Working(props: {
 
 function Failed(props: {
   failure: PublishFailure;
+  open: ReturnType<typeof useBrowser>[0];
   after: ReactNode;
   onBack: () => void;
   onClose: () => void;
@@ -665,6 +682,13 @@ function Failed(props: {
                   ? LOST
                   : FAILED[f.step]}
         <NotNoted of={f} />
+        {/* There may be no note to lead there. */}
+        {fate === "unknown" || fate === "no-pull" ? (
+          <>
+            {" "}
+            <SeeBranch branch={f.branch ?? null} open={props.open} />
+          </>
+        ) : null}
       </div>
       {f.missing.length ? (
         <ul data-testid="publish-missing">

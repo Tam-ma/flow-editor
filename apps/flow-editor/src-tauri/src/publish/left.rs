@@ -56,6 +56,24 @@ pub struct Unnoted {
     pub why: String,
     /// It is as it should be, and may only not last.
     pub unsure: bool,
+    /// Nobody can say whether it is: it could not be read.
+    pub unread: bool,
+}
+
+/// Why a note, or their folder, could not be read, which says nothing of what is there.
+#[derive(Debug)]
+struct Unread(String);
+
+impl std::fmt::Display for Unread {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Unread {}
+
+fn unread(e: impl std::fmt::Display) -> io::Error {
+    io::Error::other(Unread(e.to_string()))
 }
 
 impl<E: Into<Unkept>> From<E> for Unnoted {
@@ -64,8 +82,11 @@ impl<E: Into<Unkept>> From<E> for Unnoted {
             Unkept::Unwritten(e) => (e, false),
             Unkept::Unsure(e) => (e, true),
         };
-        let why = e.to_string();
-        Unnoted { why, unsure }
+        Unnoted {
+            why: e.to_string(),
+            unsure,
+            unread: e.get_ref().is_some_and(|e| e.is::<Unread>()),
+        }
     }
 }
 
@@ -463,7 +484,7 @@ fn is_ordinary(file: &Path) -> io::Result<bool> {
         Ok(about) if about.is_file() => Ok(true),
         Ok(_) => Err(io::Error::other("it is no ordinary file")),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(e) => Err(e),
+        Err(e) => Err(unread(e)),
     }
 }
 
@@ -476,7 +497,8 @@ fn text(file: &Path) -> io::Result<Option<Vec<u8>>> {
     match flows::read_bytes(file, file, LIMIT) {
         Ok(text) => Ok(Some(text)),
         Err(e) if e.kind == ErrorKind::Missing => Ok(None),
-        Err(e) => Err(io::Error::other(e.message)),
+        Err(e) if is_no_note(file) => Err(io::Error::other(e.message)),
+        Err(e) => Err(unread(e.message)),
     }
 }
 
@@ -835,7 +857,7 @@ impl Notes {
         if !is_there(&dir)? {
             return Ok(names);
         }
-        for name in names_in(&dir)? {
+        for name in names_in(&dir).map_err(unread)? {
             let note = held_name(&name).and_then(|n| n.strip_suffix(".json"));
             if let Some(file) = note.and_then(|n| self.file(place, n)) {
                 names.held.push((name, file));
