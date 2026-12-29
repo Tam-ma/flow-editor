@@ -96,7 +96,7 @@ const release: ReleaseHost = {
     channel.onmessage = progress;
     return call<void>("release_download", { progress: channel });
   },
-  reserve: (token) => call<void>("release_reserve", { token }),
+  reserve: (token) => call<Release | null>("release_reserve", { token }),
   restart: (token, version, nothingUnsaved) =>
     call<void>("release_restart", { token, version, nothingUnsaved }),
   unreserve: (token) => call<void>("release_unreserve", { token }),

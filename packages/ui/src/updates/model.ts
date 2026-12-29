@@ -34,11 +34,12 @@ export interface ReleaseHost {
   /**
    * The host holds its work for a restart, by a token that the page makes up: refused, as a
    * {@link HostError} of kind `busy`, while a run or a publish is under way (its message says
-   * what); from then on none starts.
+   * what); from then on none starts. It tells what is ready, which may be another version than
+   * the page knows of.
    * With the token {@link restart} and {@link unreserve} are asked, the last also when no answer
    * came to this.
    */
-  reserve(token: string): Promise<void>;
+  reserve(token: string): Promise<Release | null>;
   /**
    * Installs what was downloaded and starts the new version, with the token of the hold, the
    * version that the person was told and the page's word, read with the page frozen, that nothing
@@ -447,20 +448,20 @@ export class Updates {
   }
 
   /**
-   * Asks the host for a hold by the name of `token`. False when no answer comes in time or the
+   * Asks the host for a hold by the name of `token`, and what is ready there. Null when no answer comes in time or the
    * restart is stopped: the host may have it all the same, or only get to it later. So whoever
    * asked lets go of it, and what was let go of holds nothing any more.
    */
-  private async hold(token: string): Promise<boolean> {
+  private async hold(token: string): Promise<{ ready: Release | null } | null> {
     let stop = () => {};
     let goOn = () => {};
-    const none = new Promise<boolean>((done) => {
-      goOn = () => done(false);
+    const none = new Promise<null>((done) => {
+      goOn = () => done(null);
       stop = this.clock.later(RELEASE_MS, goOn);
     });
     this.holding.add(goOn);
     try {
-      return await Promise.race([this.host.reserve(token).then(() => true), none]);
+      return await Promise.race([this.host.reserve(token).then((ready) => ({ ready })), none]);
     } finally {
       stop();
       this.holding.delete(goOn);
@@ -534,7 +535,7 @@ export class Updates {
       await this.letGo(seq, release);
       if (seq !== this.restartSeq) return;
       const token = crypto.randomUUID();
-      let held: boolean;
+      let held: { ready: Release | null } | null;
       try {
         held = await this.hold(token);
       } catch (e) {
@@ -561,6 +562,8 @@ export class Updates {
         if (seq !== this.restartSeq) return;
         continue;
       }
+      // What the host would install is what the person is told.
+      if (held.ready && held.ready.version !== this.newest(release).version) this.took(held.ready);
       // No publish goes on any more, so nothing more is found. What was, up to here, is said first.
       const last = await this.open();
       if (this.isNew(last)) late = { open: last };

@@ -17,6 +17,7 @@ use serde::Serialize;
 use std::collections::HashSet;
 use std::hash::{BuildHasher, Hasher};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, Runtime, State, Url};
@@ -32,6 +33,9 @@ pub struct Pending {
     found: Mutex<Option<Update>>,
     ready: Mutex<Option<(Update, Vec<u8>)>>,
     hold: Mutex<Hold>,
+    /// How many downloads began, or were given up by a page that loaded again: only the last
+    /// one's file becomes ready.
+    downloads: AtomicU64,
 }
 
 #[derive(Default)]
@@ -157,8 +161,9 @@ impl Pending {
         }
     }
 
-    /// Lets go of any hold: the page that asked for it is gone.
+    /// Lets go of any hold and gives up any download: the page that asked for it is gone.
     pub fn forget(&self, work: &[&dyn Holds]) {
+        self.begin_download();
         if self.hold.lock().unwrap().now.take().is_some() {
             work.iter().for_each(|w| w.let_go());
         }
@@ -166,6 +171,20 @@ impl Pending {
 
     fn is_ready(&self) -> bool {
         self.ready.lock().unwrap().is_some()
+    }
+
+    /// A download begins, and those before it are given up; its number.
+    fn begin_download(&self) -> u64 {
+        self.downloads.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    /// Whether the download of this number is still the last one. Asked while `ready` is locked.
+    fn is_last_download(&self, number: u64) -> Result<(), HostError> {
+        if self.downloads.load(Ordering::SeqCst) == number {
+            Ok(())
+        } else {
+            Err(busy("another download began since"))
+        }
     }
 }
 
@@ -188,6 +207,15 @@ pub(crate) fn token() -> String {
 pub struct Release {
     version: String,
     notes: Option<String>,
+}
+
+impl Release {
+    fn of(update: &Update) -> Release {
+        Release {
+            version: update.version.clone(),
+            notes: update.body.clone().filter(|b| !b.trim().is_empty()),
+        }
+    }
 }
 
 fn io(e: impl std::fmt::Display) -> HostError {
@@ -274,16 +302,14 @@ pub async fn release_check<R: Runtime>(
             ),
         ));
     }
-    let release = update.as_ref().map(|u| Release {
-        version: u.version.clone(),
-        notes: u.body.clone().filter(|b| !b.trim().is_empty()),
-    });
+    let release = update.as_ref().map(Release::of);
     *pending.found.lock().unwrap() = update;
     Ok(release)
 }
 
 /// Downloads the release found, and checks its signature; tells how far it has come, in percent
-/// (none while the size is not known). What was ready before stays ready until this one is.
+/// (none while the size is not known). What was ready before stays ready until this one is. If
+/// another download begins, or the page loads again, this one is given up.
 #[tauri::command]
 pub async fn release_download(
     pending: State<'_, Pending>,
@@ -296,11 +322,14 @@ pub async fn release_download(
         .unwrap()
         .clone()
         .ok_or_else(|| HostError::new(ErrorKind::Missing, "no update was found"))?;
+    let number = pending.begin_download();
     let bytes = update
         .download(percent(progress), || {})
         .await
         .map_err(io)?;
-    *pending.ready.lock().unwrap() = Some((update, bytes));
+    let mut ready = pending.ready.lock().unwrap();
+    pending.is_last_download(number)?;
+    *ready = Some((update, bytes));
     Ok(())
 }
 
@@ -341,18 +370,21 @@ pub fn forget<R: Runtime>(app: &AppHandle<R>) {
     });
 }
 
-/// Holds the host's work for a restart into what is downloaded, by the page's `token`. Refused
-/// (`busy`) while a run or a publish is under way.
+/// Holds the host's work for a restart into what is downloaded, by the page's `token`, and tells
+/// what that is: the page may know of another. Refused (`busy`) while a run or a publish is under
+/// way.
 #[tauri::command]
 pub fn release_reserve<R: Runtime>(
     app: AppHandle<R>,
     pending: State<'_, Pending>,
     token: String,
-) -> Result<(), HostError> {
+) -> Result<Option<Release>, HostError> {
     updates_on()?;
     with_work(&app, |work| {
         pending.reserve(&token, pending.is_ready(), work)
-    })
+    })?;
+    let ready = pending.ready.lock().unwrap();
+    Ok(ready.as_ref().map(|(update, _)| Release::of(update)))
 }
 
 /// Lets go of the hold: the page found work a restart would lose.
@@ -584,6 +616,19 @@ mod tests {
         assert_eq!(installs.get(), 1);
         // Installed: held until the editor ends.
         assert!(runs.held.get());
+    }
+
+    #[test]
+    fn only_the_last_download_becomes_ready() {
+        let pending = Pending::default();
+        let first = pending.begin_download();
+        assert!(pending.is_last_download(first).is_ok());
+        let second = pending.begin_download();
+        assert!(pending.is_last_download(first).is_err());
+        assert!(pending.is_last_download(second).is_ok());
+        // The page that asked for it is gone.
+        pending.forget(&[]);
+        assert!(pending.is_last_download(second).is_err());
     }
 
     #[test]

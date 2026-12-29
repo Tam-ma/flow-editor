@@ -102,6 +102,7 @@ export class MemoryRelease implements ReleaseHost {
     if (this.reserved) throw new HostError("busy", "a restart is under way");
     if (this.busy) throw new HostError("busy", this.busy);
     this.reserved = token;
+    return this.downloaded;
   }
 
   async restart(token: string, version: string, nothingUnsaved: boolean) {

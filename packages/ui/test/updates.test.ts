@@ -209,9 +209,10 @@ describe("looking for a newer version", () => {
     const reserve = host.reserve.bind(host);
     let holds = 0;
     host.reserve = async (token) => {
-      await reserve(token);
+      const ready = await reserve(token);
       // The review ended right before the hold.
       if (++holds === 2) open = [...open, point("/steps/1")];
+      return ready;
     };
     await updates.restart();
     const [a, b, c] = ["/title", "/steps/0", "/steps/1"];
@@ -819,9 +820,9 @@ describe("restarting into it", () => {
     const reserve = host.reserve.bind(host);
     let asked = 0;
     host.reserve = async (token) => {
-      await reserve(token);
+      const ready = await reserve(token);
       // The host holds, and nobody hears of it.
-      if (!asked++) await new Promise(() => {});
+      return asked++ ? ready : new Promise(() => {});
     };
     const said: string[] = [];
     updates.subscribe(() => {
@@ -843,7 +844,7 @@ describe("restarting into it", () => {
     let answer = () => {};
     host.reserve = async (token) => {
       await new Promise<void>((done) => (answer = done));
-      await reserve(token);
+      return reserve(token);
     };
     const restarting = updates.restart();
     await settle();
@@ -862,7 +863,7 @@ describe("restarting into it", () => {
     host.reserve = async (token) => {
       await new Promise<void>((done) => (arrive = done));
       await reserve(token).catch(() => {});
-      await new Promise(() => {});
+      return new Promise(() => {});
     };
     const restarting = updates.restart();
     await settle();
@@ -906,6 +907,28 @@ describe("restarting into it", () => {
     expect(state()).toEqual({ kind: "ready", release: newer });
     host.reserve = reserve;
     await updates.restart();
+    expect(host.restarted).toEqual(["9.9.9"]);
+  });
+
+  it("names and installs what the host has ready, when the page knows of another", async () => {
+    const { host, updates, state } = setup({ latest: NEW });
+    await updates.check();
+    const newer = { ...NEW, version: "9.9.9" };
+    host.latest = newer;
+    const download = host.download.bind(host);
+    host.download = async (progress) => {
+      await download(progress);
+      throw new Error("the answer got lost");
+    };
+    await updates.check();
+    expect(state()).toEqual({ kind: "ready", release: NEW });
+    const told: unknown[] = [];
+    updates.subscribe(() => told.push(state()));
+    await updates.restart();
+    expect(told).toEqual([
+      { kind: "ready", release: newer },
+      { kind: "restarting", release: newer },
+    ]);
     expect(host.restarted).toEqual(["9.9.9"]);
   });
 
