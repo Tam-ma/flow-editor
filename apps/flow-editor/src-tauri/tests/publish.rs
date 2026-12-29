@@ -399,6 +399,17 @@ fn whatever_goes_wrong_after_the_push_leaves_the_branch_and_the_note() {
         fs::write(w.gh("refuses"), "gh: Bad Gateway (HTTP 502)").unwrap()
     });
     assert_eq!(posts(&w), 1);
+    // A refusal of something else beside it says nothing of this request.
+    for (name, says) in [
+        ("unrelated", "warning: no telemetry (HTTP 404)"),
+        (
+            "conflicting",
+            "gh: Bad Gateway (HTTP 502)\ngh: Validation Failed (HTTP 422)",
+        ),
+    ] {
+        let (_, w) = breaks_off(name, None, |w| fs::write(w.gh("refuses"), says).unwrap());
+        assert_eq!(posts(&w), 1);
+    }
     for (name, number) in [("no-number", json!(null)), ("zero", json!(0))] {
         let answer = json!({ "number": number }).to_string();
         let (_, w) = breaks_off(name, None, |w| fs::write(w.gh("opens"), &answer).unwrap());

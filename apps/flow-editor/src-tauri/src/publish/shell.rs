@@ -143,7 +143,7 @@ impl Said {
 }
 
 /// The lines kept of what a program writes for a person.
-const KEPT: usize = 60;
+pub const KEPT: usize = 60;
 
 const PROGRAM: Limits = Limits {
     // The answer of an API is one line.

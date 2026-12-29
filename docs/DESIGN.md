@@ -671,7 +671,9 @@ covers no other commit that the branch has or gets. After opening it the app com
 GitHub's answer with the one that was reviewed. When that is another one, or GitHub names none, it
 is no success: the window warns before anything else, with the link, and what the review found is
 kept. A number counts only in an answer that says it went well: in a refusal it is a refusal, and
-with an error of the server nobody knows. The number, the commit and the account in the answer are
+with an error of the server nobody knows. `gh` says the status only in a line for people, so that
+counts only when `gh` itself says it of this request, once, and nothing else there speaks of a
+status: two of them, or one of something else, are "not known", never a refusal. The number, the commit and the account in the answer are
 read each on its own, and the link is made from the number.
 
 **The account that opens it is the one that was said yes to.** With the app's own sign-in the token

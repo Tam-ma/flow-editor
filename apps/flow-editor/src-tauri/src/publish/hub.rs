@@ -2,7 +2,7 @@
 //! about the account and the pull requests.
 
 use super::check::sha256;
-use super::shell::{End, Said, Shell, SHORT};
+use super::shell::{End, Said, Shell, KEPT, SHORT};
 use super::tools::Need;
 use super::{strict, Failure, Fate, Other, PublishAuth, Pull, FLOWS};
 use crate::flows::semver;
@@ -558,6 +558,29 @@ pub fn ready<'a>(
     Ok(Ready::Gh(request.to_string()))
 }
 
+/// The status of GitHub's answer to the request that `gh` failed with, when that is sure: the one
+/// line in which `gh` itself says it, "gh: Validation Failed (HTTP 422)" or "gh: HTTP 422". When
+/// anything else speaks of a status too, or not every line was kept, nobody can say whose it is.
+fn status_of(said: &Said) -> Option<u16> {
+    let mut lines = said.err.iter().filter(|l| l.contains("HTTP"));
+    let (line, None) = (lines.next()?, lines.next()) else {
+        return None;
+    };
+    let (what, number) = line.strip_prefix("gh: ")?.split_once("HTTP ")?;
+    let number = match what {
+        "" => number,
+        what => number.strip_suffix(')').filter(|_| what.ends_with(" ("))?,
+    };
+    if said.err.len() >= KEPT || number.len() != 3 || !number.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    // GitHub's own answer says it once more.
+    let answer = strict::json(&said.out).unwrap_or_default();
+    let again = &answer["status"];
+    let same = again.is_null() || again.to_string().trim_matches('"') == number;
+    number.parse().ok().filter(|_| same)
+}
+
 /// Opens the pull request with one request, or says why GitHub did not.
 pub fn open(shell: &Shell, ready: &Ready) -> Result<New, End> {
     let at = format!("repos/{FLOWS}/pulls");
@@ -577,11 +600,7 @@ pub fn open(shell: &Shell, ready: &Ready) -> Result<New, End> {
                     // It ends well only when GitHub's answer says so.
                     return (said.out, Some(200), NO_ANSWER.into());
                 }
-                // As `gh` writes it: "gh: Validation Failed (HTTP 422)".
-                let status = said.err.iter().rev().find_map(|l| {
-                    let (_, rest) = l.rsplit_once("(HTTP ")?;
-                    rest.strip_suffix(')')?.parse().ok()
-                });
+                let status = status_of(&said);
                 let why = said.why();
                 (said.out, status.filter(|s| *s >= 300), why)
             })
@@ -755,6 +774,46 @@ mod tests {
                 assert_eq!(f.fate, fate, "{status:?} {text}");
             }
         }
+    }
+
+    #[test]
+    fn only_the_one_status_of_the_request_itself_is_taken_for_githubs_answer() {
+        let of = |out: &str, err: &[&str]| {
+            status_of(&Said {
+                code: Some(1),
+                out: out.into(),
+                err: err.iter().map(|l| l.to_string()).collect(),
+                ..Said::default()
+            })
+        };
+        let refused = "gh: Validation Failed (HTTP 422)";
+        assert_eq!(of("", &[refused]), Some(422));
+        assert_eq!(of("", &["gh: HTTP 422"]), Some(422));
+        let more = "A pull request already exists for x.";
+        assert_eq!(of("", &["", refused, more]), Some(422));
+        assert_eq!(of(r#"{"status":"422"}"#, &[refused]), Some(422));
+        for (out, err) in [
+            // Something else that `gh` or a program beside it says, with or without the answer.
+            ("", &["warning: no telemetry (HTTP 404)"][..]),
+            ("", &["warning: no telemetry (HTTP 404)", refused]),
+            ("", &[refused, "* Request to example.invalid (HTTP 422)"]),
+            ("", &["< HTTP/1.1 502 Bad Gateway", refused]),
+            // Two answers.
+            ("", &["gh: Bad Gateway (HTTP 502)", refused]),
+            ("", &["gh: Not Found (HTTP 404) (HTTP 502)"]),
+            (r#"{"status":"502"}"#, &[refused]),
+            // None.
+            ("", &[]),
+            ("", &["gh: connection reset"]),
+            ("", &["gh: Validation Failed (HTTP 4222)"]),
+            ("", &["gh: Validation Failed (HTTP +422)"]),
+            ("", &["gh: Validation Failed (HTTP 422) or so"]),
+        ] {
+            assert_eq!(of(out, err), None, "{out} {err:?}");
+        }
+        // Lines that were not kept may say another one.
+        let many = [&["x"; KEPT - 1][..], &[refused]].concat();
+        assert_eq!(of("", &many), None);
     }
 
     #[test]
