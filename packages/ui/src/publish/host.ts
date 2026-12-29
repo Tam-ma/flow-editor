@@ -94,6 +94,8 @@ export interface PublishReview {
 /** What a review found that must still be fixed: known only for as long as the editor is open. */
 export interface OpenPoint {
   file: string;
+  /** Where in the file, as a JSON pointer: two may be in the same words. */
+  place: string | null;
   message: string;
 }
 
@@ -197,7 +199,7 @@ export type PublishState =
   | PublishFailure
   | { state: "cancelled" };
 
-/** A note on this computer of a publish that was started and did not end well. */
+/** The note of a publish that was started. It is still there, and may not know how that ended. */
 export interface PublishNote {
   /** Whose it is: this version's, or an earlier version's, which has two kinds. */
   place: "unfinished" | "publishes" | "merges";
@@ -278,12 +280,13 @@ export interface PublishHost {
   agents(): Promise<ReviewAgent[]>;
   /** Another review, by this agent from now on, before the question is asked again. */
   review(job: string, ask: number, agent: string): Promise<void>;
-  /** Stops it and removes what it made; refused once the branch is being sent. */
+  /**
+   * Stops it and removes what it made; refused once the branch is being sent. One that was not
+   * started is not started later either. Told once more, it answers the same.
+   */
   cancel(job: string): Promise<void>;
-  /** What must still be fixed in these files, or in all. */
-  openPoints(files: string[] | null): Promise<OpenPoint[]>;
-  /** These files were closed, or all: what was found in them is not remembered. */
-  closed(files: string[] | null): Promise<void>;
+  /** What must still be fixed. */
+  openPoints(): Promise<OpenPoint[]>;
   /** The notes of earlier publishes. */
   unfinished(): Promise<PublishNote[]>;
   /**

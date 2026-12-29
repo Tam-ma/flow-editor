@@ -73,7 +73,7 @@ export function publishLabel(
   published: boolean,
   left: readonly PublishNote[],
 ): string {
-  // One that another window may be at is not said to have ended.
+  // A note doesn't always know how it ended. One that another window may be at isn't over at all.
   const noted = left.some((n) => n.place === "unfinished" && !n.busy);
   switch (job?.state.state) {
     case "working":
@@ -82,10 +82,10 @@ export function publishLabel(
       return job.sent ? "Publishing…" : "Confirm…";
     case "failed":
       return noted || ["unknown", "no-pull"].includes(fateOf(job.state))
-        ? "Not finished…"
+        ? "Look on GitHub…"
         : "Not published…";
   }
-  if (noted) return "Not finished…";
+  if (noted) return "Look on GitHub…";
   if (job?.state.state === "opened") return "Pull request…";
   return published ? "Deploys…" : "Publish…";
 }

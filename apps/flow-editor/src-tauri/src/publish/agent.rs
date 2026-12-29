@@ -412,8 +412,6 @@ impl Reviewer {
         let own = shell.files.dir.join("review");
         let empty = own.join("empty");
         fs::create_dir_all(&empty).map_err(|e| e.to_string())?;
-        let about = own.join("about.json");
-        fs::write(&about, question.about).map_err(|e| e.to_string())?;
         let args = (self.kind.args)(shell, &self.tool, question, &own)?;
         let args: Vec<&OsStr> = args.iter().map(OsString::as_os_str).collect();
         let mut env = home();
@@ -430,7 +428,7 @@ impl Reviewer {
             env,
             at_most: AT_MOST,
             most: MOST,
-            input: Some(&about),
+            input: Some(question.about.as_bytes()),
             ..Run::default()
         };
         let said = shell.run(&self.tool, &args, &run)?;

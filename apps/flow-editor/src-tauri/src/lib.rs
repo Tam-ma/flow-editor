@@ -715,7 +715,6 @@ pub fn app<R: Runtime>(builder: Builder<R>) -> Builder<R> {
             publish::commands::publish_info,
             publish::commands::publish_start,
             publish::commands::publish_open_points,
-            publish::commands::publish_closed,
             publish::commands::publish_unfinished,
             publish::commands::publish_forget,
             publish::commands::publish_set_aside,
@@ -1254,7 +1253,17 @@ mod ipc_tests {
     /// Closes the window of an app where a review found this, as its button does, once for each
     /// answer: what was asked, and whether the window is closed. All of it is done by the loop
     /// itself, for the stand-in of a window can't be used by two threads.
-    fn closes(found: &[(&str, &str)], answers: &[Option<bool>]) -> (Vec<String>, bool) {
+    fn closes(found: &[Point], answers: &[Option<bool>]) -> (Vec<String>, bool) {
+        closes_while(found, answers, &[])
+    }
+
+    /// The same, and `late` is what a review finds, one of them while each question is there. The
+    /// person says yes to those questions first.
+    fn closes_while(
+        found: &[Point],
+        answers: &[Option<bool>],
+        late: &[Point],
+    ) -> (Vec<String>, bool) {
         // Without the app's icon, which a build for development puts in the Dock when its loop
         // starts: macOS lets only the first thread do that, and a test has another one.
         let mut plain = mock_context(noop_assets());
@@ -1263,8 +1272,16 @@ mod ipc_tests {
         tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
             .build()
             .unwrap();
-        for (file, message) in found {
-            app.state::<publish::Publisher>().found(file, message);
+        for (file, place, message) in found {
+            app.state::<publish::Publisher>()
+                .found(file, place, message);
+        }
+        let late = late.iter().map(|p| [p.0, p.1, p.2].map(str::to_owned));
+        {
+            let leaving = app.state::<leave::Leaving>();
+            let mut stand_in = leaving.stand_in.lock().unwrap();
+            stand_in.late = late.collect();
+            stand_in.answers = stand_in.late.iter().map(|_| true).collect();
         }
         let out = Arc::new(Mutex::new((vec![], true)));
         let told = out.clone();
@@ -1274,7 +1291,7 @@ mod ipc_tests {
             goes_on(app, &event);
             let leaving = app.state::<leave::Leaving>();
             let mut stand_in = leaving.stand_in.lock().unwrap();
-            told.lock().unwrap().0.clone_from(&stand_in.0);
+            told.lock().unwrap().0.clone_from(&stand_in.asked);
             if !matches!(event, RunEvent::MainEventsCleared) {
                 return;
             }
@@ -1287,7 +1304,7 @@ mod ipc_tests {
             let window = app.get_webview_window("main").unwrap();
             match answers.pop_front() {
                 Some(answer) => {
-                    stand_in.1.extend(answer);
+                    stand_in.answers.extend(answer);
                     window.close().unwrap();
                 }
                 None => {
@@ -1300,7 +1317,10 @@ mod ipc_tests {
         out
     }
 
-    const POINT: (&str, &str) = ("lite/sample-pack/1.1.0.json", "It says nothing.");
+    /// A file, a place in it, and what must be fixed there.
+    type Point<'a> = (&'a str, &'a str, &'a str);
+
+    const POINT: Point = ("lite/sample-pack/1.1.0.json", "/title", "It says nothing.");
 
     #[test]
     fn says_what_is_not_remembered_before_the_window_is_closed() {
@@ -1309,7 +1329,8 @@ mod ipc_tests {
             panic!("{asked:?}")
         };
         assert!(text.contains("will not be remembered"), "{text}");
-        assert!(text.contains(POINT.0) && text.contains(POINT.1), "{text}");
+        let line = format!("{} {}: {}", POINT.0, POINT.1, POINT.2);
+        assert!(text.contains(&line), "{text}");
         assert!(closed);
     }
 
@@ -1341,7 +1362,7 @@ mod ipc_tests {
         let many: Vec<_> = (0..12)
             .map(|n| format!("{n} {}", "x".repeat(600)))
             .collect();
-        let found: Vec<_> = many.iter().map(|m| (POINT.0, &**m)).collect();
+        let found: Vec<_> = many.iter().map(|m| (POINT.0, "/title", &**m)).collect();
         let (asked, _) = closes(&found, &[Some(true)]);
         let lines: Vec<&str> = asked[0].lines().collect();
         assert_eq!(lines.len(), 2 + 8 + 1, "{asked:?}");
@@ -1350,21 +1371,42 @@ mod ipc_tests {
     }
 
     #[test]
-    fn the_page_asks_what_is_open_and_says_what_was_closed() {
-        let w = window();
-        let other = "lite/other-pack/1.0.0.json";
-        for file in [POINT.0, other] {
-            w.state::<publish::Publisher>().found(file, POINT.1);
+    fn two_points_in_the_same_words_are_both_said() {
+        let other = (POINT.0, "/steps/0", POINT.2);
+        let (asked, _) = closes(&[POINT, other], &[Some(true)]);
+        assert_eq!(asked[0].matches(POINT.2).count(), 2, "{asked:?}");
+        assert!(asked[0].contains("/steps/0"), "{asked:?}");
+    }
+
+    #[test]
+    fn what_a_review_finds_while_the_person_is_asked_is_asked_too() {
+        let late = (POINT.0, "/steps/0", POINT.2);
+        for goes in [true, false] {
+            let (asked, closed) = closes_while(&[POINT], &[Some(goes)], &[late]);
+            // One question, and one more for what came during it.
+            assert_eq!((asked.len(), closed), (2, goes), "{asked:?}");
+            assert!(!asked[0].contains(late.1) && asked[1].contains(late.1));
         }
-        let open = |files: Value| invoke(&w, "publish_open_points", json!({ "files": files }));
-        let point = |file: &str| json!({ "file": file, "message": POINT.1 });
-        assert_eq!(open(json!([other])), Ok(json!([point(other)])));
-        assert_eq!(open(Value::Null), Ok(json!([point(POINT.0), point(other)])));
-        let closed = |files: Value| invoke(&w, "publish_closed", json!({ "files": files }));
-        closed(json!([other])).unwrap();
-        assert_eq!(open(Value::Null), Ok(json!([point(POINT.0)])));
-        closed(Value::Null).unwrap();
-        assert_eq!(open(Value::Null), Ok(json!([])));
+    }
+
+    #[test]
+    fn what_comes_late_counts_also_when_it_is_not_among_the_shown_ones() {
+        let many: Vec<_> = (0..12).map(|n| format!("/steps/{n}")).collect();
+        let found: Vec<_> = many.iter().map(|m| (POINT.0, &**m, POINT.2)).collect();
+        let (asked, closed) = closes_while(&found, &[Some(true)], &[POINT]);
+        assert_eq!((asked.len(), closed), (2, true));
+        assert!(asked[0].contains("and 4 more") && asked[1].contains("and 5 more"));
+    }
+
+    #[test]
+    fn the_page_asks_what_is_open() {
+        let w = window();
+        let open = || invoke(&w, "publish_open_points", json!({}));
+        assert_eq!(open(), Ok(json!([])));
+        let (file, place, message) = POINT;
+        w.state::<publish::Publisher>().found(file, place, message);
+        let point = json!({ "file": file, "place": place, "message": message });
+        assert_eq!(open(), Ok(json!([point])));
     }
 
     #[test]

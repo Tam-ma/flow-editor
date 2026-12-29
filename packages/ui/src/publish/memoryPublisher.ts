@@ -108,7 +108,7 @@ export class MemoryPublisher implements PublishHost {
     { id: "codex", name: "Codex", why: null, chosen: false, personal: false },
   ];
   /** What must still be fixed, by file. */
-  readonly points = new Map<string, string[]>();
+  points: OpenPoint[] = [];
   /** What the last yes said of the review. */
   answers: ReviewAnswers | null = null;
   answer: unknown = { pullRequests: { nodes: [] } };
@@ -119,10 +119,15 @@ export class MemoryPublisher implements PublishHost {
   private next: PublishState[] = [];
   private shown: PublishPlan | null = null;
   private now: PublishState = working("tools");
+  /** It was said yes to, and is being sent. */
+  private sending = false;
   /** The publish it is at, or was at last. */
   job: string | null = null;
-  /** Those that were cancelled before they started. */
-  private readonly never = new Set<string>();
+  /**
+   * The number of each that was started, or cancelled before that, with whether a cancel of it was
+   * taken: as in the host, which goes through the same `numbers.json`.
+   */
+  private readonly had = new Map<string, boolean>();
 
   /** What the next question is about. */
   private question(plan: PublishPlan): PublishState {
@@ -134,12 +139,13 @@ export class MemoryPublisher implements PublishHost {
     const files = request.flows.map((f) => ({ path: f.file, sha256: "0".repeat(64) }));
     if (this.found.why === null) {
       const musts = this.found.findings.filter((f) => f.severity === "must_fix");
-      for (const { path } of files) {
-        this.points.set(
-          path,
-          musts.filter((f) => f.file === path).map((f) => f.message),
-        );
-      }
+      const read = new Set(files.map((f) => f.path));
+      this.points = [
+        ...this.points.filter((p) => !read.has(p.file)),
+        ...musts
+          .filter((f) => read.has(f.file))
+          .map(({ file, pointer, message }) => ({ file, place: pointer, message })),
+      ];
     }
     return { ...this.found, files: this.found.why === null ? files : [] };
   }
@@ -197,11 +203,6 @@ export class MemoryPublisher implements PublishHost {
 
   async start(job: string, _checkout: string, request: PublishRequest): Promise<void> {
     this.calls.push("start");
-    if (this.never.has(job)) throw new HostError("invalid", "that publish was cancelled before");
-    if (["working", "confirm"].includes(this.now.state) && this.job !== null) {
-      throw new HostError("busy", "something is being published already");
-    }
-    this.request = request;
     const notes = this.left.filter((n) => n.place === "unfinished");
     if (this.left.some(blocks)) {
       throw new HostError("io", "Nobody can say what a note is of.");
@@ -210,10 +211,18 @@ export class MemoryPublisher implements PublishHost {
       throw new HostError("held", "a publish with this version was started before");
     }
     if (request.agent) this.choose(request.agent);
+    if (this.job !== null && !this.isOver()) {
+      throw new HostError("busy", "something is being published already");
+    }
+    if (!this.take(job)) {
+      throw new HostError("invalid", "that publish was started or cancelled before");
+    }
+    this.request = request;
     const ends = this.before.some((s) => s.state !== "working");
     this.shown = null;
     this.next = [...this.before, ...(ends ? [] : [this.question(this.plan(request, false))])];
     this.now = working("tools");
+    this.sending = false;
     this.job = job;
   }
 
@@ -221,15 +230,28 @@ export class MemoryPublisher implements PublishHost {
     if (job !== this.job) throw new HostError("missing", "that publish is over");
   }
 
-  async openPoints(files: string[] | null): Promise<OpenPoint[]> {
-    return [...this.points].flatMap(([file, messages]) =>
-      files && !files.includes(file) ? [] : messages.map((message) => ({ file, message })),
-    );
+  private isOver() {
+    return this.now.state !== "working" && this.now.state !== "confirm";
   }
 
-  async closed(files: string[] | null): Promise<void> {
-    this.calls.push(`closed ${files?.join(" ") ?? "all"}`);
-    for (const file of files ?? [...this.points.keys()]) this.points.delete(file);
+  /** Whether a number was not taken before. It is from here on. */
+  private take(job: string): boolean {
+    if (!job || job.length > 64) throw new HostError("invalid", "a publish needs a number");
+    if (this.had.has(job)) return false;
+    this.had.set(job, false);
+    return true;
+  }
+
+  /** The question with this number, when it is what waits for an answer now. */
+  private asked(job: string, ask: number): PublishPlan {
+    this.is(job);
+    if (this.now.state !== "confirm" || this.now.plan.ask !== ask)
+      throw new HostError("invalid", "that is not what was asked");
+    return this.now.plan;
+  }
+
+  async openPoints(): Promise<OpenPoint[]> {
+    return this.points;
   }
 
   async unfinished(): Promise<PublishNote[]> {
@@ -263,30 +285,30 @@ export class MemoryPublisher implements PublishHost {
 
   async review(job: string, ask: number, agent: string): Promise<void> {
     this.calls.push(`review ${ask} ${agent}`);
-    this.is(job);
-    if (!this.request || this.shown?.ask !== ask)
-      throw new HostError("invalid", "that is not what was asked");
+    const plan = this.asked(job, ask);
+    if (!this.request) return;
     this.choose(agent);
     const review = this.reviewed(this.request);
-    this.next = [working("review"), this.question({ ...this.shown, review })];
+    this.now = working("review");
+    this.next = [this.now, this.question({ ...plan, review })];
   }
 
   async confirm(job: string, ask: number, answers: ReviewAnswers): Promise<void> {
     this.calls.push(`confirm ${ask}`);
-    this.is(job);
-    if (!this.shown || this.shown.ask !== ask)
-      throw new HostError("invalid", "that is not what was asked");
+    const shown = this.asked(job, ask);
     const reasons = new Map(answers.kept.map((k) => [k.finding, k.reason]));
-    if (!answersOf(this.shown.review, reasons)) {
+    if (!answersOf(shown.review, reasons)) {
       throw new HostError("invalid", "say in a short line why it is published as it is");
     }
     this.answers = answers;
+    this.now = working("push");
     if (this.moves && this.request) {
       this.moves = false;
       this.next = [working("fetch"), this.question(this.plan(this.request, true))];
       return;
     }
-    const note = noteOf({ ...this.shown, publish: job });
+    this.sending = true;
+    const note = noteOf({ ...shown, publish: job });
     const others = this.left.filter((n) => n.name !== note.name);
     if (this.leaves) {
       this.left = [...others, note];
@@ -300,7 +322,7 @@ export class MemoryPublisher implements PublishHost {
       : [working("push"), working("open"), { state: "opened", pull, contents: "reviewed" }];
     const end = this.next.at(-1);
     if (end?.state === "opened" && end.contents === "reviewed" && !end.stranger)
-      for (const file of this.shown.files) this.points.delete(file);
+      this.points = this.points.filter((p) => !shown.files.includes(p.file));
     else if (end?.state === "opened") {
       const { pull, contents, stranger = false } = end;
       this.left = [...others, { ...note, pull: pull.number, contents, stranger }];
@@ -313,7 +335,7 @@ export class MemoryPublisher implements PublishHost {
               ...pull,
               title: "",
               state: "OPEN",
-              files: { nodes: this.shown.files.map((path) => ({ path })) },
+              files: { nodes: shown.files.map((path) => ({ path })) },
             },
           ],
         },
@@ -323,8 +345,15 @@ export class MemoryPublisher implements PublishHost {
 
   async cancel(job: string): Promise<void> {
     this.calls.push("cancel");
-    if (job !== this.job) return void this.never.add(job);
-    this.next = [{ state: "cancelled" }];
+    const isNew = job !== this.job && this.take(job);
+    if (!isNew && !this.had.get(job)) {
+      this.is(job);
+      if (!this.isOver()) {
+        if (this.sending) throw new HostError("busy", "it cannot be stopped any more");
+        this.next = [{ state: "cancelled" }];
+      }
+    }
+    this.had.set(job, true);
   }
 
   async progress(folder: string, id: string, version: string): Promise<unknown> {

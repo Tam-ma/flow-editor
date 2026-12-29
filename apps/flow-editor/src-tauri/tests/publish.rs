@@ -603,6 +603,28 @@ fn ends_when_another_account_is_signed_in_by_the_yes() {
 }
 
 #[test]
+fn another_account_with_the_same_name_is_another_one() {
+    let w = World::new("same-name");
+    let (job, plan) = w.asked();
+    fs::write(w.gh("number"), "7").unwrap();
+    let State::Failed { message, fate, .. } = w.yes(job, &plan) else {
+        panic!();
+    };
+    assert!(
+        message.contains("another account with the name someone"),
+        "{message}"
+    );
+    assert_eq!((fate, &*w.branches()), (Fate::NotOpened, "main"));
+    // And when it is another one only by the time that GitHub opens it.
+    fs::remove_file(w.gh("number")).unwrap();
+    let state =
+        switched_at_the_last_look(&w, w.setup(), || fs::write(w.gh("number"), "7").unwrap());
+    let stranger = matches!(&state, State::Opened { stranger: true, .. });
+    assert!(stranger, "{state:?}");
+    assert!(w.publisher.unfinished()[0].stranger);
+}
+
+#[test]
 fn leaves_a_branch_alone_that_somebody_made_meanwhile() {
     let w = World::new("raced");
     w.noted(&w.publisher);
@@ -644,7 +666,7 @@ fn switched_at_the_last_look(w: &World, mut setup: Setup, switch: impl Fn()) -> 
         .unwrap();
     w.paused();
     switch();
-    fs::remove_file(w.gh("pause")).unwrap();
+    w.go_on("pause");
     w.rest(job)
 }
 
@@ -685,9 +707,10 @@ fn own_sign_in(
             } else {
                 "someone"
             };
+            let account = json!({ "login": who, "id": if who == "someone" { 1 } else { 2 } });
             let none = json!({ "nodes": [], "pageInfo": { "hasNextPage": false } });
             let (status, body) = match &*line {
-                "GET /user HTTP/1.1" => (200, json!({ "login": who, "id": 1 })),
+                "GET /user HTTP/1.1" => (200, account),
                 "GET /repos/Tam-ma/flows HTTP/1.1" => (
                     200,
                     json!({ "full_name": "Tam-ma/flows", "permissions": { "push": true } }),
@@ -697,9 +720,11 @@ fn own_sign_in(
                 }
                 "POST /repos/Tam-ma/flows/pulls HTTP/1.1" => {
                     let head = git(&dir.join("hub/Tam-ma/flows.git"), &["rev-parse", BRANCH]);
-                    let user = json!({ "login": who });
                     let head = json!({ "sha": head });
-                    (status, json!({ "number": 7, "head": head, "user": user }))
+                    (
+                        status,
+                        json!({ "number": 7, "head": head, "user": account }),
+                    )
                 }
                 _ => (200, json!([])),
             };
@@ -808,7 +833,7 @@ fn one_editor_at_a_time_writes_to_github() {
     assert!(!w.branches().contains("other-pack"));
     assert_eq!(other.publisher.unfinished().len(), 1);
 
-    fs::remove_file(w.gh("pause")).unwrap();
+    w.go_on("pause");
     let state = w.rest(job);
     assert!(matches!(state, State::Opened { .. }), "{state:?}");
     // It let go, and what the other one still shows is gone: not by being forgotten.

@@ -162,32 +162,6 @@ case "$1 $2" in "refs/heads/flow/"*" 0000000000000000000000000000000000000000") 
 echo "git: $*" >> ../../../gh/forbidden
 exit 1"#;
 
-/// Git, which notes in `calls` what it is asked for over the network, next to what `gh` is.
-const GIT: &str = r#"
-import json, os, subprocess, sys, time
-from pathlib import Path
-home, git, args = Path(sys.argv[1]), sys.argv[2], sys.argv[3:]
-if any(a in ("push", "fetch", "ls-remote") for a in args):
-    with (home / "calls").open("a", encoding="utf-8") as f:
-        f.write(json.dumps(["git", *args]) + "\n")
-    while (home / "pause").exists() and (home / "pause").read_text("utf-8").strip() in args:
-        (home / "paused").touch()
-        time.sleep(0.01)
-    # Somebody else sends the very same just before.
-    if "push" in args and (home / "twice").exists():
-        subprocess.run([git, *args], capture_output=True)
-    # It works, and what git says of it arrives otherwise.
-    if "push" in args and (home / "push-says").exists():
-        subprocess.run([git, *args], capture_output=True)
-        sys.stdout.write((home / "push-says").read_text("utf-8").replace("TO", args[-1]))
-        sys.exit(0)
-# The time of every commit.
-if (home / "date").exists():
-    date = (home / "date").read_text("utf-8")
-    os.environ.update(GIT_AUTHOR_DATE=date, GIT_COMMITTER_DATE=date)
-sys.exit(subprocess.run([git, *args]).returncode)
-"#;
-
 pub const BRANCH: &str = "flow/lite-sample-pack-1.1.0";
 pub const FILE: &str = "lite/sample-pack/1.1.0.json";
 
@@ -330,16 +304,23 @@ impl World {
         .collect()
     }
 
+    /// A stand-in of this folder. Python leaves nothing beside it.
+    fn stand_in(&self, name: &str) -> Tool {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("publish");
+        let mut tool = self.python.clone();
+        tool.first
+            .extend(["-B".into(), folder.join(name).into(), self.gh("").into()]);
+        tool
+    }
+
     pub fn setup(&self) -> Setup {
-        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/publish/fake_gh.py");
-        let mut gh = self.python.clone();
-        gh.first.extend([script.into(), self.gh("").into()]);
+        let gh = self.stand_in("fake_gh.py");
         let mut finder = Finder::system();
         let agent = |kind: &str| {
-            let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/publish/fake_agent.py");
-            let mut tool = self.python.clone();
-            tool.first
-                .extend([script.into(), self.gh("").into(), kind.into()]);
+            let mut tool = self.stand_in("fake_agent.py");
+            tool.first.push(kind.into());
             tool
         };
         finder.given = HashMap::from([
@@ -367,10 +348,8 @@ impl World {
         let real = Finder::system()
             .find(&[Need::Git], &|_, _| Some("git version 2.50.0".into()))
             .unwrap();
-        let mut git = self.python.clone();
-        let program = real.get(Need::Git).program.clone();
-        git.first
-            .extend(["-c".into(), GIT.into(), self.gh("").into(), program.into()]);
+        let mut git = self.stand_in("fake_git.py");
+        git.first.push(real.get(Need::Git).program.clone().into());
         setup.finder.given.insert(Need::Git, git);
         setup
     }
@@ -513,6 +492,16 @@ impl World {
         let end = Instant::now() + Duration::from_secs(30);
         while !self.gh("paused").exists() {
             assert!(Instant::now() < end);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Lets a stand-in go on that `pause` holds. Windows refuses to remove a file while it is read.
+    pub fn go_on(&self, pause: &str) {
+        let end = Instant::now() + Duration::from_secs(10);
+        while let Err(e) = fs::remove_file(self.gh(pause)) {
+            let gone = e.kind() == std::io::ErrorKind::NotFound;
+            assert!(!gone && Instant::now() < end, "{pause}: {e}");
             std::thread::sleep(Duration::from_millis(5));
         }
     }

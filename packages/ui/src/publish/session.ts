@@ -3,7 +3,6 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { failure, HostError } from "../host.ts";
 import type {
   DeployAnswer,
-  OpenPoint,
   PublishFailure,
   PublishFate,
   PublishHost,
@@ -182,18 +181,6 @@ export class PublishSession {
   readonly getLeft = (): PublishNote[] => this.left;
 
   readonly getFound = (): ReadonlyMap<string, FoundIn> => this.found;
-
-  /** What must still be fixed in these files, or in all: it is known only to this editor. */
-  openPoints(files: string[] | null): Promise<OpenPoint[]> {
-    return this.host.openPoints(files);
-  }
-
-  /** These files were closed, or all: what was found in them is not remembered. */
-  async closed(files: string[] | null): Promise<void> {
-    this.found = new Map([...this.found].filter(([file]) => files && !files.includes(file)));
-    this.tellAll();
-    await this.host.closed(files);
-  }
 
   private tellAll() {
     for (const f of this.listeners) f();

@@ -6,8 +6,9 @@ request was asked for: both are noted in `forbidden`, which no test may leave be
 import json
 import subprocess
 import sys
-import time
 from pathlib import Path
+
+from shared_file import read as text_of, stand_still
 
 home, args = Path(sys.argv[1]), sys.argv[2:]
 with (home / "calls").open("a", encoding="utf-8") as f:
@@ -16,8 +17,8 @@ REPO = "repos/Tam-ma/flows"
 
 
 def read(name, default):
-    file = home / name
-    return json.loads(file.read_text("utf-8")) if file.exists() else default
+    text = text_of(home / name)
+    return default if text is None else json.loads(text)
 
 
 def hub(*args):
@@ -29,10 +30,12 @@ def hub(*args):
 
 def pause():
     """Waits where `pause` says, for as long as it does."""
-    file = home / "pause"
-    while file.exists() and any(file.read_text("utf-8") in a for a in args):
-        (home / "paused").touch()
-        time.sleep(0.01)
+    stand_still(home, "pause", lambda text: any(text in a for a in args))
+
+
+def number(login):
+    """The number of an account. Another one may get its name, when `number` says so."""
+    return read("number", 1 if login == "someone" else 2)
 
 
 def fail(message, code=1):
@@ -53,25 +56,29 @@ if args[:2] == ["api", "user"]:
         fail("To get started with GitHub CLI, please run:  gh auth login", 4)
     pause()
     login = read("login", "someone")
-    print(json.dumps({"login": login, "id": 1 if login == "someone" else 2}))
+    print(json.dumps({"login": login, "id": number(login)}))
 elif args[:2] == ["api", REPO]:
     print(json.dumps(read("repo", {"name": "Tam-ma/flows", "push": True})))
 elif args[0] == "api" and args[1].startswith(REPO + "/pulls?state=open&"):
     print(json.dumps([{"base": {"ref": "main"}, **p} for p in read("pulls", [])]))
 elif args[:4] == ["api", "--method", "POST", REPO + "/pulls"]:
     pause()
-    body = json.loads(Path(args[args.index("--input") + 1]).read_text("utf-8"))
+    if args[4:] != ["--input", "-"]:
+        forbidden("what is sent is in no file")
+    body = json.loads(sys.stdin.buffer.read().decode("utf-8"))
     (home / "opened").write_text(json.dumps(body), "utf-8")
     # As GitHub answers, with more in it than is read.
     pull = {"number": 7, "html_url": "https://github.com/Tam-ma/flows/pull/7", "state": "open"}
     pull["head"] = {"ref": body["head"], "sha": hub("rev-parse", body["head"])}
-    pull["user"] = {"login": read("login", "someone")}
+    login = read("login", "someone")
+    pull["user"] = {"login": login, "id": number(login)}
     # What went wrong counts, whatever else is in the answer.
-    if (home / "refuses").exists():
+    refuses, says = text_of(home / "refuses"), text_of(home / "says")
+    if refuses is not None:
         print(json.dumps(pull))
-        fail((home / "refuses").read_text("utf-8") or "gh: Validation Failed (HTTP 422)")
-    if (home / "says").exists():
-        print((home / "says").read_text("utf-8"))
+        fail(refuses or "gh: Validation Failed (HTTP 422)")
+    if says is not None:
+        print(says)
     else:
         print(json.dumps({**pull, **read("opens", {})}))
 elif args[:2] == ["api", "graphql"] and not args[3].startswith("query=query"):

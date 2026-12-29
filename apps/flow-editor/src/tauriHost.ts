@@ -114,8 +114,7 @@ const publisher: PublishHost = {
   review: (job: string, ask: number, agent: string) =>
     call<void>("publish_review", { job, ask, agent }),
   cancel: (job: string) => call<void>("publish_cancel", { job }),
-  openPoints: (files) => call<OpenPoint[]>("publish_open_points", { files }),
-  closed: (files) => call<void>("publish_closed", { files }),
+  openPoints: () => call<OpenPoint[]>("publish_open_points"),
   unfinished: () => call<PublishNote[]>("publish_unfinished"),
   forget: (place: PublishNote["place"], name: string, mark: string) =>
     call<void>("publish_forget", { place, name, mark }),

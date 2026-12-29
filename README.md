@@ -172,8 +172,8 @@ is of one commit, which the pull request names; when GitHub opened it with anoth
 so. After that the app does nothing more: it never merges or closes a pull request, and never
 removes a branch. When it isn't known whether a pull request was opened, it keeps a note on this
 computer with a link to GitHub. What a review found that must be fixed is remembered only while the
-editor is open: the app says so before it is closed, and a publish after that needs a new review.
-[AGENTS.md](AGENTS.md) holds the rule.
+editor is open, whichever folder is open in it: the app says so before it is closed, and a publish
+after that needs a new review. [AGENTS.md](AGENTS.md) holds the rule.
 
 Definitions are checked against the schemas and the action catalog of the product checkout, read by
 fixed name. A file the checkout does not have is replaced by the bundled copy, and

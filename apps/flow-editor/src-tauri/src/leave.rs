@@ -1,7 +1,7 @@
 //! What is said before the window is closed: what must still be fixed is kept only for as long as
 //! the editor is open (see `publish::review`).
 //!
-//! It is asked once and holds nothing: a window that ends in another way ends.
+//! It holds nothing: a window that ends in another way ends.
 
 use crate::publish::{review::Open, Publisher};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,9 +15,19 @@ const LONGEST: usize = 160;
 #[derive(Default)]
 pub struct Leaving {
     asked: AtomicBool,
-    /// In place of the system's dialog: what it was asked, and what the person answers.
     #[cfg(test)]
-    pub(crate) stand_in: std::sync::Mutex<(Vec<String>, std::collections::VecDeque<bool>)>,
+    pub(crate) stand_in: std::sync::Mutex<StandIn>,
+}
+
+/// In place of the system's dialog.
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct StandIn {
+    pub asked: Vec<String>,
+    /// What the person answers.
+    pub answers: std::collections::VecDeque<bool>,
+    /// What a review finds while the person is asked, one at each question.
+    pub late: std::collections::VecDeque<[String; 3]>,
 }
 
 /// The one sentence, and what it is about.
@@ -27,7 +37,13 @@ fn words(open: &[Open]) -> String {
          closed:\n",
     );
     for point in open.iter().take(SHOWN) {
-        let mut line = format!("{}: {}", point.file, point.message);
+        let place = point.place.iter().map(|p| format!(" {p}"));
+        let mut line = format!(
+            "{}{}: {}",
+            point.file,
+            place.collect::<String>(),
+            point.message
+        );
         if line.chars().count() > LONGEST {
             line = line.chars().take(LONGEST - 1).collect();
             line.push('…');
@@ -48,7 +64,7 @@ pub fn watch<R: Runtime>(app: &AppHandle<R>, event: &RunEvent) {
     let WindowEvent::CloseRequested { api, .. } = event else {
         return;
     };
-    let open = app.state::<Publisher>().open_points(None);
+    let open = app.state::<Publisher>().open_points();
     let Some(window) = app.get_webview_window(label).filter(|_| !open.is_empty()) else {
         return;
     };
@@ -57,8 +73,18 @@ pub fn watch<R: Runtime>(app: &AppHandle<R>, event: &RunEvent) {
         // The question is there already.
         return;
     }
+    tell(window, open);
+}
+
+/// Says what is forgotten, and closes the window when the person wants that all the same. A review
+/// may have found something meanwhile: what was not said before is said first.
+fn tell<R: Runtime>(window: WebviewWindow<R>, open: Vec<Open>) {
     let of = window.clone();
     ask(&window, words(&open), move |close| {
+        let now = of.state::<Publisher>().open_points();
+        if close && now.iter().any(|point| !open.contains(point)) {
+            return tell(of, now);
+        }
         of.state::<Leaving>().asked.store(false, Ordering::SeqCst);
         if close {
             let _ = of.destroy();
@@ -74,9 +100,12 @@ fn ask<R: Runtime>(
 ) {
     let leaving = window.state::<Leaving>();
     let mut stand_in = leaving.stand_in.lock().unwrap();
-    stand_in.0.push(text);
+    stand_in.asked.push(text);
+    if let Some([file, place, message]) = stand_in.late.pop_front() {
+        window.state::<Publisher>().found(&file, &place, &message);
+    }
     // Without an answer the question stays.
-    if let Some(answer) = stand_in.1.pop_front() {
+    if let Some(answer) = stand_in.answers.pop_front() {
         drop(stand_in);
         then(answer);
     }

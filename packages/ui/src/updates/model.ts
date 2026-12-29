@@ -117,9 +117,19 @@ export interface Page {
   freeze(): () => void;
   /** What must still be fixed, which nobody remembers after a restart. */
   open?(): Promise<OpenPoint[]>;
-  /** Tells the person of these; whether the restart goes on all the same. */
-  leave?(points: OpenPoint[]): Promise<boolean>;
+  /**
+   * Tells the person of these, or that nobody can say which there are; whether the restart goes on
+   * all the same.
+   */
+  leave?(points: OpenPoint[] | null): Promise<boolean>;
 }
+
+/** How long the points may take to be read, before a restart goes on without them. */
+export const POINTS_MS = 5_000;
+
+/** Each point by all it says; one name for all of them when they can't be read. */
+const named = (open: OpenPoint[] | null): string[] =>
+  open ? open.map((p) => JSON.stringify([p.file, p.place, p.message])) : ["unread"];
 
 const list = (names: string[]) =>
   names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
@@ -209,7 +219,7 @@ export class Updates {
   /** A restart is being asked of the host. */
   private asking = false;
   /** What the person was told is forgotten, and said yes to: a restart that waits asks once. */
-  private agreed = "";
+  private agreed = new Set<string>();
   /** Bumped when a waiting restart is cancelled or stopped, so in-flight calls drop cleanly. */
   private restartSeq = 0;
   /** Unfreezes the page if the model is stopped while frozen. */
@@ -378,10 +388,26 @@ export class Updates {
     }
   }
 
+  /** What must still be fixed; null when that can't be read, or no answer comes in time. */
+  private open(): Promise<OpenPoint[] | null> {
+    return new Promise((done) => {
+      const stop = this.clock.later(POINTS_MS, () => done(null));
+      const look = async () => (await this.pageOf.open?.()) ?? [];
+      look()
+        .then(done, () => done(null))
+        .finally(stop);
+    });
+  }
+
+  /** Whether the person was not told yet of any of these. */
+  private isNew(open: OpenPoint[] | null): boolean {
+    return named(open).some((point) => !this.agreed.has(point));
+  }
+
   private async restarting(): Promise<void> {
     const seq = this.restartSeq;
     let attempts = 0;
-    if (this.state.kind === "ready") this.agreed = "";
+    if (this.state.kind === "ready") this.agreed.clear();
     while (true) {
       const { state } = this;
       if (state.kind !== "ready" && state.kind !== "waiting") return;
@@ -391,16 +417,16 @@ export class Updates {
       // The page as it is now: what it says needs no word with the host.
       const why = whyNot(this.pageOf.work());
       if (why.length) return this.wait(release, why);
+      const open = await this.open();
+      if (seq !== this.restartSeq) return;
+      if (this.isNew(open)) {
+        const goes = (await this.pageOf.leave?.(open)) ?? true;
+        if (seq !== this.restartSeq) return;
+        if (!goes) return this.set({ kind: "ready", release: this.ready ?? release });
+        for (const point of named(open)) this.agreed.add(point);
+      }
       let token: string;
       try {
-        const open = (await this.pageOf.open?.()) ?? [];
-        const said = JSON.stringify(open);
-        if (open.length && said !== this.agreed) {
-          const goes = (await this.pageOf.leave?.(open)) ?? true;
-          if (seq !== this.restartSeq) return;
-          if (!goes) return this.set({ kind: "ready", release: this.ready ?? release });
-          this.agreed = said;
-        }
         token = await this.host.reserve();
       } catch (e) {
         if (seq !== this.restartSeq) return;
@@ -411,6 +437,13 @@ export class Updates {
       if (seq !== this.restartSeq) {
         await this.host.unreserve(token).catch(() => {});
         return;
+      }
+      // No publish goes on any more, so nothing more is found. What was, up to here, is said first.
+      const late = this.isNew(await this.open());
+      if (late || seq !== this.restartSeq) {
+        await this.host.unreserve(token).catch(() => {});
+        if (seq !== this.restartSeq) return;
+        continue;
       }
       // No run or publish starts now. Nothing more is typed or done in the page either, and what
       // it has is read once more: a box left as it froze may have written into a flow.

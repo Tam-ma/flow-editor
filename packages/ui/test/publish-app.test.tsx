@@ -402,6 +402,10 @@ describe("publishing a draft", () => {
     const others = screen.getByTestId("others").textContent;
     expect(others).toContain("#12");
     expect(others).toContain("#13");
+    // And the commits of the product that it was checked with, each with what it is.
+    const plan = screen.getByTestId("plan").textContent;
+    expect(plan).toContain("Tam-ma/sample released (eeeeeeeeee)");
+    expect(plan).toContain("Tam-ma/sample main (ffffffffff)");
     click("publish-yes");
     await until("opened");
   });
@@ -1361,20 +1365,24 @@ describe("a publish without a review", () => {
   });
 });
 
-describe("closing flows with something that must still be fixed", () => {
+describe("something that must still be fixed", () => {
   const FILE = "local/sample.one/1.0.1.json";
   const NEXT = "/memory/other-flows";
   const saysIt = "These points must still be fixed, and they will not be remembered once";
-  const question = (name: string) => screen.findByRole("dialog", { name });
+  const question = () => screen.findByRole("dialog", { name: "Close the editor to update?" });
   const answer = (dialog: HTMLElement, name: string) =>
     fireEvent.click(within(dialog).getByRole("button", { name }));
+  const restart = async () =>
+    fireEvent.click(await screen.findByRole("button", { name: "Restart to update" }));
 
-  /** A draft with a finding, and its publish given up. */
-  async function found(host: MemoryHost, message = "It is short.") {
-    const at = { file: FILE, pointer: "/title", change: "", earlier: false };
+  /** A draft with findings, and its publish given up, while a new version is ready. */
+  async function found(...places: string[]) {
+    const host = withDraft();
+    host.release.latest = { version: "0.2.0", notes: null };
+    const at = { file: FILE, change: "", earlier: false, message: "It is short." };
     host.publisher.found = {
       ...cleanReview(),
-      findings: message ? [{ ...at, severity: "must_fix", message }] : [],
+      findings: places.map((pointer) => ({ ...at, pointer, severity: "must_fix" })),
     };
     await checked(host);
     fireEvent.click(button("Cancel"));
@@ -1383,94 +1391,71 @@ describe("closing flows with something that must still be fixed", () => {
     await waitFor(() => expect(screen.queryByTestId("publish")).toBe(null));
     return host;
   }
-  const switches = (host: MemoryHost) => {
+
+  it("is not asked about when the folder is switched, and stays", async () => {
+    const host = await found("/title");
     host.files.set(`${NEXT}/flows.json`, LAYOUT);
     host.next.folder = NEXT;
     clickSetting("change-flows");
-  };
-
-  it("says so before the folder is switched, and goes back or closes them", async () => {
-    const host = await found(withDraft());
-    switches(host);
-    const first = await question("Close these flows?");
-    expect(first.textContent).toContain(`${saysIt} these flows are closed`);
-    expect(within(first).getByRole("listitem").textContent).toBe(`${FILE}: It is short.`);
-    expect(names(first)).toEqual(["Close anyway", "Go back"]);
-    answer(first, "Go back");
-    await waitFor(() => expect(screen.queryByText(saysIt, { exact: false })).toBe(null));
-    expect(host.calls).not.toContain("setCheckout");
-    expect(host.publisher.points.get(FILE)).toEqual(["It is short."]);
-    switches(host);
-    answer(await question("Close these flows?"), "Close anyway");
-    await waitFor(() => expect(host.calls).toContain("setCheckout"));
-    await waitFor(() => expect(host.publisher.calls).toContain("closed all"));
-    expect(host.publisher.points.size).toBe(0);
-  });
-
-  it("says nothing when a folder is switched that has no part in them", async () => {
-    const host = await found(withDraft());
-    host.files.set("/m/brain/apps/tamma-elsa/readme.json", "{}");
-    host.next.folder = "/m/brain";
-    clickSetting("change-brain");
-    await waitFor(() => expect(host.publisher.calls).toContain("closed "));
-    expect(host.publisher.points.get(FILE)).toEqual(["It is short."]);
-    // The folder of its own source closes it.
-    host.files.set("/m/desktop/crates/tamma-workflows/flows/x.json", "{}");
-    host.next.folder = "/m/desktop";
-    clickSetting("change-product");
-    answer(await question("Close these flows?"), "Close anyway");
-    await waitFor(() => expect(host.publisher.calls).toContain(`closed ${FILE}`));
-  });
-
-  it("keeps them when the switch fails", async () => {
-    const host = await found(withDraft());
-    host.failNext.setCheckout = new HostError("io", "disk on fire");
-    switches(host);
-    answer(await question("Close these flows?"), "Close anyway");
-    await waitFor(() => expect(screen.getByTestId("note").textContent).toContain("disk on fire"));
-    expect(host.publisher.points.get(FILE)).toEqual(["It is short."]);
-  });
-
-  it("shows a long list as far as there is room", () => {
-    const points = Array.from({ length: 12 }, (_, i) => ({
-      file: FILE,
-      message: `${i} ${"x".repeat(600)}`,
-    }));
-    const shown = lines(points);
-    expect([shown.length, shown.at(-1)]).toEqual([9, "and 4 more"]);
-    expect(Math.max(...shown.map((l) => l.length))).toBe(160);
-  });
-
-  it("says nothing when nothing is left to be fixed", async () => {
-    const host = await found(withDraft(), "");
-    switches(host);
     await waitFor(() => expect(host.calls).toContain("setCheckout"));
     expect(screen.queryByText(saysIt, { exact: false })).toBe(null);
+    // It is said before the editor is closed, whatever folder is open by then.
+    await restart();
+    const first = await question();
+    expect(within(first).getByRole("listitem").textContent).toBe(`${FILE} /title: It is short.`);
   });
 
-  it("says so before a restart into a new version", async () => {
-    const host = withDraft();
-    host.release.latest = { version: "0.2.0", notes: null };
-    await found(host);
-    const restart = async () =>
-      fireEvent.click(await screen.findByRole("button", { name: "Restart to update" }));
+  it("is told before a restart into a new version, each place of it", async () => {
+    const host = await found("/title", "/steps/0");
     await restart();
-    const first = await question("Close the editor to update?");
+    const first = await question();
     expect(first.textContent).toContain(`${saysIt} the editor is closed`);
+    expect(within(first).getAllByRole("listitem")).toHaveLength(2);
     expect(names(first)).toEqual(["Close anyway", "Go back"]);
     answer(first, "Go back");
     await waitFor(() => expect(screen.queryByText(saysIt, { exact: false })).toBe(null));
     expect(host.release.restarted).toEqual([]);
     await restart();
-    answer(await question("Close the editor to update?"), "Close anyway");
+    answer(await question(), "Close anyway");
     await waitFor(() => expect(host.release.restarted).toEqual(["0.2.0"]));
+  });
+
+  it("may be lost when it can't be read, which is told with the same buttons", async () => {
+    const host = await found("/title");
+    host.publisher.openPoints = () => Promise.reject(new HostError("io", "no answer"));
+    await restart();
+    const said = await question();
+    expect(said.textContent).toContain("Whether anything must still be fixed can't be read.");
+    expect(within(said).queryByRole("listitem")).toBe(null);
+    expect(names(said)).toEqual(["Close anyway", "Go back"]);
+    answer(said, "Close anyway");
+    await waitFor(() => expect(host.release.restarted).toEqual(["0.2.0"]));
+  });
+
+  it("is not there, and nothing is asked", async () => {
+    const host = await found();
+    await restart();
+    await waitFor(() => expect(host.release.restarted).toEqual(["0.2.0"]));
+  });
+
+  it("is a line each, as far as there is room", () => {
+    const point = (place: string | null, message: string) => ({ file: FILE, place, message });
+    const same = [point("/title", "It is short."), point("/steps/0", "It is short.")];
+    expect(lines([...same, point(null, "It is odd.")])).toEqual([
+      `${FILE} /title: It is short.`,
+      `${FILE} /steps/0: It is short.`,
+      `${FILE}: It is odd.`,
+    ]);
+    const shown = lines(Array.from({ length: 12 }, () => point(null, "x".repeat(600))));
+    expect([shown.length, shown.at(-1)]).toEqual([9, "and 4 more"]);
+    expect(Math.max(...shown.map((l) => l.length))).toBe(160);
   });
 });
 
 describe("the note of a publish", () => {
   const FILE = "local/sample.one/1.0.1.json";
   const STARTED =
-    "This publish was started and didn't finish. Look on GitHub whether its pull request was opened.";
+    "This editor doesn't know how this publish ended. Look on GitHub whether its pull request was opened.";
   const own = noteOf({ branch: BRANCH, commit: "a".repeat(40), files: [FILE] });
   const other = noteOf({
     branch: "flow/lite-sample-pack-1.1.1",
@@ -1499,10 +1484,12 @@ describe("the note of a publish", () => {
     await checked(host);
     click("publish-yes");
     await until("noted");
-    expect(label()).toBe("Not finished…");
+    expect(label()).toBe("Look on GitHub…");
     const said = screen.getByTestId("note");
     expect(plain(said)).toContain(STARTED);
-    expect(plain(said)).toContain("Its branch may still be there, and can be removed on GitHub.");
+    expect(plain(said)).toContain(
+      "If it has no pull request, its branch may still be there, and can be removed on GitHub.",
+    );
     // What was chosen, and nothing of what the branch has now.
     expect(within(said).getByText(/^Chosen for it/).textContent).toBe(
       `Chosen for it: local/sample.one@1.0.1. Reviewed commit ${own.name}.`,
@@ -1675,7 +1662,7 @@ describe("the note of a publish", () => {
     await screen.findByRole("button", { name: "Forget this note" });
     const [mine, others] = screen.getAllByTestId("note").map(plain);
     expect(mine).toContain(STARTED);
-    expect(mine).toContain("Its branch may still be there");
+    expect(mine).toContain("its branch may still be there");
     expect(others).toContain(BUSY);
     // Or it is looked at with a click, and went well.
     host.publisher.left = [];
@@ -1917,6 +1904,12 @@ describe("the note of a publish", () => {
     await waitFor(() => expect(button("Check and review it").disabled).toBe(false));
   });
 
+  it("that has its name in another spelling is named as it is", async () => {
+    const none = { branch: null, versions: [], mark: null, broken: "no-note" as const, path: null };
+    await noted({ ...other, ...none, name: "b.JSON", id: "622e4a534f4e" });
+    expect(plain(await screen.findByTestId("note"))).toContain("It is b.JSON. Nothing can be");
+  });
+
   it("has something in the way of its folder, which is named and set aside in the same way", async () => {
     for (const place of ["unfinished", "publishes", "merges"] as const) {
       const path = `/made/up/${place}`;
@@ -2054,7 +2047,7 @@ describe("the note of a publish", () => {
     const host = await noted(own);
     await until("noted");
     fireEvent.click(button("Close"));
-    expect(label()).toBe("Not finished…");
+    expect(label()).toBe("Look on GitHub…");
     // Another editor window forgot it.
     host.publisher.left = [];
     act(() => void window.dispatchEvent(new Event("focus")));
@@ -2109,11 +2102,11 @@ describe("what came of the pull request", () => {
         expect(host.publisher.calls.at(-1)).toBe("open pull 7");
       };
       await warned("opened");
-      expect(label()).toBe("Not finished…");
+      expect(label()).toBe("Look on GitHub…");
       // The app starts again, and has only the note.
       cleanup();
       await start(host);
-      await waitFor(() => expect(label()).toBe("Not finished…"));
+      await waitFor(() => expect(label()).toBe("Look on GitHub…"));
       click("publish-open");
       await warned("note");
       cleanup();
@@ -2278,7 +2271,7 @@ describe("what came of the pull request", () => {
         if (!says.startsWith(other)) expect(said).not.toContain(other);
       const none = fate === "not-opened";
       if (none) expect(said).not.toContain("may be on GitHub");
-      expect(label()).toBe(none || fate === "busy" ? "Not published…" : "Not finished…");
+      expect(label()).toBe(none || fate === "busy" ? "Not published…" : "Look on GitHub…");
       cleanup();
     }
   });
@@ -2298,7 +2291,7 @@ describe("what came of the pull request", () => {
         "unknown",
         null,
         "It is not known whether its pull request was opened.",
-        `${start} and didn't finish. Look on GitHub whether its pull request was opened.`,
+        "This editor doesn't know how this publish ended. Look on GitHub whether its pull request was opened.",
       ],
     ] as const) {
       const host = withDraft();
@@ -2314,6 +2307,8 @@ describe("what came of the pull request", () => {
       expect(itsNote?.startsWith(noted)).toBe(true);
       // What is known is not asked for.
       expect(itsNote?.includes("whether")).toBe(never === null);
+      expect(itsNote?.includes("doesn't know")).toBe(never === null);
+      expect(itsNote?.includes("If it has no pull request")).toBe(never === null);
       cleanup();
     }
   });
@@ -2352,7 +2347,7 @@ describe("what came of the pull request", () => {
     const files = ["local/sample.one/1.0.1.json"];
     shown = await lost(host, [noteOf({ branch: BRANCH, commit, files })], "noted");
     expect(plain(shown)).toBe(
-      `Publish Find the sample repositories 1.0.1It is not known whether its pull request was opened. ${LOST}This publish was started and didn't finish. Look on GitHub whether its pull request was opened. Its branch may still be there, and can be removed on GitHub. See its pull requests on GitHubChosen for it: local/sample.one@1.0.1. Reviewed commit ${commit}.This version is not published from here again before its note is forgotten.Forgetting it removes only the note on this computer. GitHub is not changed.Forget this noteClose`,
+      `Publish Find the sample repositories 1.0.1It is not known whether its pull request was opened. ${LOST}This editor doesn't know how this publish ended. Look on GitHub whether its pull request was opened. If it has no pull request, its branch may still be there, and can be removed on GitHub. See its pull requests on GitHubChosen for it: local/sample.one@1.0.1. Reviewed commit ${commit}.This version is not published from here again before its note is forgotten.Forgetting it removes only the note on this computer. GitHub is not changed.Forget this noteClose`,
     );
     expect(shown.textContent).toContain("Open the pull request: that publish is over");
   });

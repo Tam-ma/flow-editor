@@ -467,17 +467,18 @@ pub fn pulls(shell: &Shell, branch: &str) -> Result<Vec<Found>, End> {
     Ok(all)
 }
 
-/// Who said yes is who sends it, or it ends.
-pub fn same(now: &Account, yes: &str) -> Result<(), End> {
-    if now.login == yes {
+/// Who said yes is who sends it, or it ends. A name can go to another account: the number can't.
+pub fn same(now: &Account, yes: &Account) -> Result<(), End> {
+    if now == yes {
         return Ok(());
     }
-    Err(format!(
-        "{} is signed in to GitHub now, and {yes} was when you said yes. No pull request was asked \
-         for",
-        now.login
-    )
-    .into())
+    let (now, name) = (&now.login, &yes.login);
+    let who = if now == name {
+        format!("another account with the name {name} is signed in to GitHub now than")
+    } else {
+        format!("{now} is signed in to GitHub now, and {name} was")
+    };
+    Err(format!("{who} when you said yes. No pull request was asked for").into())
 }
 
 /// A pull request that GitHub opened, with the commit and the account it opened it for, each when
@@ -486,7 +487,8 @@ pub fn same(now: &Account, yes: &str) -> Result<(), End> {
 pub struct New {
     pub pull: Pull,
     pub head: Option<String>,
-    pub login: Option<String>,
+    /// Its name and its number, or nothing.
+    pub account: Option<Account>,
 }
 
 /// What GitHub said to the request to open one, each part of it on its own; else `why` not. Only an
@@ -500,7 +502,7 @@ fn new(text: &str, status: Option<u16>, why: String) -> Result<New, End> {
         return Ok(New {
             pull: Pull::new(number),
             head: answer["head"]["sha"].as_str().map(str::to_owned),
-            login: answer["user"]["login"].as_str().map(str::to_owned),
+            account: Account::deserialize(&answer["user"]).ok(),
         });
     }
     // 408: it waited too long for the request, or for itself.
@@ -525,14 +527,15 @@ fn new(text: &str, status: Option<u16>, why: String) -> Result<New, End> {
 pub enum Ready<'a> {
     /// The token whose account was asked for, and where to send it.
     Token(Token, &'a str, Value),
-    /// The file that `gh` sends.
-    Gh(PathBuf),
+    /// What `gh` sends. It gets that on its standard input: what was found, and the person's
+    /// reasons, are in no file.
+    Gh(String),
 }
 
 /// Gets ready to open a pull request as `account`.
 pub fn ready<'a>(
     shell: &'a Shell,
-    account: &str,
+    account: &Account,
     title: &str,
     body: &str,
     branch: &str,
@@ -549,9 +552,7 @@ pub fn ready<'a>(
         same(&account_in(&answered(status, &user)?)?, account)?;
         return Ok(Ready::Token(token, api_base, request));
     }
-    let file = shell.files.dir.join("pull-request.json");
-    fs::write(&file, request.to_string()).map_err(|e| e.to_string())?;
-    Ok(Ready::Gh(file))
+    Ok(Ready::Gh(request.to_string()))
 }
 
 /// Opens the pull request with one request, or says why GitHub did not.
@@ -565,10 +566,10 @@ pub fn open(shell: &Shell, ready: &Ready) -> Result<New, End> {
                 (text, Some(status), why.unwrap_or_else(|| NO_ANSWER.into()))
             })
         }
-        Ready::Gh(file) => {
-            let file = file.to_string_lossy();
-            let args = ["api", "--method", "POST", &at, "--input", &file];
-            shell.gh(&args, at_most).map(|said| {
+        Ready::Gh(request) => {
+            let args = ["api", "--method", "POST", &at, "--input", "-"];
+            let said = shell.gh_with(&args, Some(request.as_bytes()), at_most);
+            said.map(|said| {
                 if said.ok() {
                     // It ends well only when GitHub's answer says so.
                     return (said.out, Some(200), NO_ANSWER.into());
@@ -690,18 +691,33 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
 
+    fn someone(login: &str, id: u64) -> Account {
+        let login = login.into();
+        Account { login, id }
+    }
+
     #[test]
     fn reads_what_a_partial_answer_has_and_calls_only_a_refusal_no() {
-        let whole = r#"{"number":7,"head":{"sha":"a"},"user":{"login":"b"}}"#;
+        let whole = r#"{"number":7,"head":{"sha":"a"},"user":{"login":"b","id":1}}"#;
         let read = |text: &str| new(text, Some(201), "x".into()).unwrap();
-        let all = read(r#"{"number":7,"head":{"sha":"a"},"user":{"login":"b"},"html_url":3}"#);
+        let all =
+            read(r#"{"number":7,"head":{"sha":"a"},"user":{"login":"b","id":1},"html_url":3}"#);
         assert_eq!(all.pull.url, "https://github.com/Tam-ma/flows/pull/7");
         assert_eq!(
-            (all.head.as_deref(), all.login.as_deref()),
-            (Some("a"), Some("b"))
+            (all.head.as_deref(), all.account),
+            (Some("a"), Some(someone("b", 1)))
         );
         let bare = read(r#"{"number":7,"head":"a"}"#);
-        assert_eq!((bare.pull.number, bare.head, bare.login), (7, None, None));
+        assert_eq!((bare.pull.number, bare.head, bare.account), (7, None, None));
+        // Half of an account is none.
+        for user in [
+            r#"{"login":"b"}"#,
+            r#"{"id":1}"#,
+            r#"{"login":"b","id":"1"}"#,
+        ] {
+            let half = read(&format!(r#"{{"number":7,"user":{user}}}"#));
+            assert_eq!(half.account, None, "{user}");
+        }
         for (status, fate) in [
             (Some(422), Fate::NoPull),
             (Some(408), Fate::Unknown),
@@ -714,7 +730,7 @@ mod tests {
                 for text in [
                     r#"{"number":8,"number":7,"head":{"sha":"a"},"user":{"login":"b"}}"#,
                     r#"{"number":7,"head":{"sha":"c","sha":"a"},"user":{"login":"b"}}"#,
-                    r#"{"number":7,"head":{"sha":"a"},"user":{"login":"c","login":"b"}}"#,
+                    r#"{"number":7,"head":{"sha":"a"},"user":{"login":"c","login":"b","id":1}}"#,
                 ] {
                     let Err(End::Failed(f)) = new(text, status, "x".into()) else {
                         panic!("{text}");
@@ -740,7 +756,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let server = std::thread::spawn(move || {
-            for _ in 0..7 {
+            for _ in 0..8 {
                 let (mut stream, _) = listener.accept().unwrap();
                 let req = crate::stand_in::whole(&mut stream);
                 assert!(
@@ -756,7 +772,7 @@ mod tests {
                 } else if line.starts_with("GET /repos/Tam-ma/flows/pulls?") {
                     r#"[]"#
                 } else if line.starts_with("POST /repos/Tam-ma/flows/pulls ") {
-                    r#"{"number":12,"head":null,"user":{"login":"device-user"}}"#
+                    r#"{"number":12,"head":null,"user":{"login":"device-user","id":42}}"#
                 } else if line.starts_with("POST /graphql ") {
                     r#"{"data":{"repository":{"open":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}"#
                 } else {
@@ -797,19 +813,25 @@ mod tests {
             assert!(!then.swap(true, Ordering::SeqCst), "one token for both");
             Ok(Token::new("sample-device-token".into()).unwrap())
         })));
-        let open = |account| {
-            let ready = ready(&shell, account, "Title", "Body", "flow/lite-sample-1.0.0")?;
+        let open = |account: Account| {
+            let ready = ready(&shell, &account, "Title", "Body", "flow/lite-sample-1.0.0")?;
             super::open(&shell, &ready)
         };
-        let opened = open("device-user").unwrap();
+        let opened = open(someone("device-user", 42)).unwrap();
         assert_eq!(opened.pull, Pull::new(12));
         assert_eq!(
-            (opened.head, opened.login),
-            (None, Some("device-user".into()))
+            (opened.head, opened.account),
+            (None, Some(someone("device-user", 42)))
         );
         taken.store(false, Ordering::SeqCst);
         // It is not asked for one when the token is not the account's.
-        assert!(open("somebody").is_err());
+        assert!(open(someone("somebody", 42)).is_err());
+        taken.store(false, Ordering::SeqCst);
+        // Nor when it is another account's that has the name now.
+        let Err(End::Failed(f)) = open(someone("device-user", 41)) else {
+            panic!()
+        };
+        assert!(f.message.contains("another account with the name"));
         let shell = shell.with_auth(auth(Arc::new(ours)));
         let other = others(&shell, &BTreeSet::from(["lite/a/1.0.0.json"])).unwrap();
         assert!(other.is_empty());

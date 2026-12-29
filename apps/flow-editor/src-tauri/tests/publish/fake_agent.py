@@ -12,6 +12,8 @@ import sys
 import time
 from pathlib import Path
 
+from shared_file import read, stand_still
+
 home, kind, args = Path(sys.argv[1]), sys.argv[2], sys.argv[3:]
 
 
@@ -51,17 +53,16 @@ else:
                             "env": sorted(os.environ)}) + "\n")
     # The one of these that was asked first is held, and those of other editors go on.
     first = len((home / "reviews").read_text("utf-8").splitlines()) == 1
-    while first and (home / "agent-pause").exists():
-        (home / "paused").touch()
-        time.sleep(0.01)
+    if first:
+        stand_still(home, "agent-pause", may_be_empty=True)
     data = json.loads(asked)
     if (home / "edits").exists():
         for f in data["flows"]:
             file = home.parent / "checkout" / f["path"]
             file.write_text(file.read_text("utf-8").replace("fine", "edited"), "utf-8")
-    file = home / "answer"
-    answer = file.read_text("utf-8") if file.exists() else json.dumps(
-        {"files": [f["path"] for f in data["flows"]], "findings": []})
+    answer = read(home / "answer")
+    if answer is None:
+        answer = json.dumps({"files": [f["path"] for f in data["flows"]], "findings": []})
     word = answer if answer in ("SLOW", "TOOL", "MUCH", "SHOUT", "NONE", "NOISE", "TWICE", "EXIT", "LOUD") else ""
     if word:
         answer = json.dumps({"files": [f["path"] for f in data["flows"]], "findings": []})

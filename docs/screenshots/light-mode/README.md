@@ -118,12 +118,12 @@ Every screen, dialog and state at 1440×900, with made-up flows. Runs are simula
 - [publish-draft.png](publish-draft.png): Publish: what changed in plain words, and the coding agent that reviews it.
 - [publish-on-hold.png](publish-on-hold.png): Publish: the folder is on hold, and why.
 - [publish-callers.png](publish-callers.png): Publish: the callers a new major version leaves behind, and a new version of one made to go along.
-- [publish-unfinished.png](publish-unfinished.png): Publish: started and not finished: a link to GitHub, and the way to forget its note here.
+- [publish-unfinished.png](publish-unfinished.png): Publish: a note that doesn't know how its publish ended: a link to GitHub, and the way to forget it here.
 - [publish-elsewhere.png](publish-elsewhere.png): Publish: the notes are in use, so this publish may be going on: a link to GitHub, and nothing to forget.
 - [publish-no-note.png](publish-no-note.png): Publish: something has the name of a note and can never be read as one: a link to GitHub, and the way to set it aside.
 - [publish-no-folder.png](publish-no-folder.png): Publish: something is where the folder of the notes belongs: a link to GitHub, and the way to set it aside.
 - [publish-earlier-version.png](publish-earlier-version.png): Publish: what an earlier version of the app noted, a line for each, above a draft that can be published.
-- [publish-forgets.png](publish-forgets.png): Publish: the question before flows are closed whose points must still be fixed.
+- [publish-forgets.png](publish-forgets.png): Publish: the question before a restart into a new version, while points must still be fixed.
 - [publish-no-agent.png](publish-no-agent.png): Publish: no coding agent is ready to review, and why each one is not.
 - [publish-checking.png](publish-checking.png): Publish: the flows repository's checks at work.
 - [publish-reviewing.png](publish-reviewing.png): Publish: the coding agent reads what changed.

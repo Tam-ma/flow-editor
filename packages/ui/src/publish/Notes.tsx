@@ -11,6 +11,12 @@ interface Props {
   onForgotten: (note: PublishNote) => void;
 }
 
+/**
+ * The name of its file. What isn't shown whole is only an end in just this spelling: the id has every
+ * byte of the name.
+ */
+const fileOf = ({ id, name }: PublishNote) => (id.endsWith("2e6a736f6e") ? `${name}.json` : name);
+
 /** The way to all pull requests that a branch has had, open and ended. */
 export const SeeBranch = (props: {
   branch: string | null;
@@ -56,8 +62,8 @@ function Forget(props: Props & { note: PublishNote; label: string }) {
   );
 }
 
-const STARTED =
-  "This publish was started and didn't finish. Look on GitHub whether its pull request was opened.";
+const UNKNOWN =
+  "This editor doesn't know how this publish ended. Look on GitHub whether its pull request was opened.";
 
 /** Why nobody can say yet how it ended. */
 const BUSY = {
@@ -95,7 +101,7 @@ function saysOf({ id, busy, broken, never, pull, contents, stranger }: PublishNo
   if (broken) return "The note of a publish is damaged, so nobody can say which one it was.";
   if (busy) return BUSY[busy];
   if (never) return NEVER[never];
-  if (pull === null) return STARTED;
+  if (pull === null) return UNKNOWN;
   return `It was ${openedAs({ contents: contents ?? "unknown", stranger })}`;
 }
 
@@ -147,7 +153,9 @@ export function Note(
               ? note.id === ""
                 ? "Nobody can say whether a publish was noted there: look on GitHub first. "
                 : "Nobody knows which publish it was of: look on GitHub first. "
-              : "Its branch may still be there, and can be removed on GitHub. "}
+              : none || note.never
+                ? "Its branch may still be there, and can be removed on GitHub. "
+                : "If it has no pull request, its branch may still be there, and can be removed on GitHub. "}
           <SeeBranch branch={note.branch} open={open} />
         </>
       ) : (
@@ -191,8 +199,8 @@ export function Note(
           {note.broken === "no-note" ? (
             <>
               <p>
-                It is <code>{note.id === "" ? note.place : `${note.name}.json`}</code>. Nothing can
-                be published until it is set aside: it gets another name there, and nothing in it is
+                It is <code>{note.id === "" ? note.place : fileOf(note)}</code>. Nothing can be
+                published until it is set aside: it gets another name there, and nothing in it is
                 changed.
               </p>
               <Details>

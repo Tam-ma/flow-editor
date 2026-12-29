@@ -3,6 +3,10 @@ import type { SourceId } from "@flow-editor/core";
 import { LITE_CONTRACT_FILES } from "@flow-editor/source-lite";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+/** What is asked of the host by the number of a publish, and what it says: its own tests ask the same. */
+import numbers from "../../../apps/flow-editor/src-tauri/tests/publish/numbers.json" with {
+  type: "json",
+};
 import { HostError } from "../src/host.ts";
 import type { MemoryHost } from "../src/memoryHost.ts";
 import { type PublishSource, requestOf, useChoices } from "../src/publish/candidates.ts";
@@ -474,19 +478,53 @@ describe("a publish", () => {
     }
   });
 
-  it("shows no finding beside the steps of a file that was closed", async () => {
-    const { host, s, until } = session();
-    const at = { file: version.file, pointer: "/title", change: "", earlier: false };
-    const found: ReviewFinding = { ...at, severity: "must_fix", message: "It is short." };
-    host.found = { ...cleanReview(), findings: [found] };
-    await s.start(ROOT, request, [{ ...version, text: "{}" }]);
-    await until("confirm");
-    const point = { file: version.file, message: "It is short." };
-    expect(await s.openPoints(null)).toEqual([point]);
-    await s.closed(["local/another.one/1.0.0.json"]);
-    expect([s.getFound().size, await s.openPoints([version.file])]).toEqual([1, [point]]);
-    await s.closed([version.file]);
-    expect([s.getFound().size, await s.openPoints(null)]).toEqual([0, []]);
+  it("answers to its number as the host does", async () => {
+    const { host } = session();
+    const kinds: string[] = [];
+    const until = async (id: string, over: boolean) => {
+      for (;;) {
+        const { state } = await host.read(id);
+        if (state === "confirm" ? !over : state !== "working") return;
+      }
+    };
+    const plain = { ...request, flows: [{ ...request.flows[0]!, version: "1.0.2" }] };
+    const does: Record<string, (id: string) => Promise<unknown>> = {
+      start: (id) => host.start(id, ROOT, plain),
+      cancel: (id) => host.cancel(id),
+      ask: (id) => until(id, false),
+      end: (id) => until(id, true),
+      yes: (id) => host.confirm(id, 1, YES),
+      read: (id) => host.read(id),
+    };
+    for (const [what, id] of numbers) {
+      kinds.push(
+        await does[what!]!(id!).then(
+          () => "ok",
+          (e) => (e as HostError).kind,
+        ),
+      );
+    }
+    expect(numbers.map(([what, id], i) => [what, id, kinds[i]])).toEqual(numbers);
+  });
+
+  it("ends when it is cancelled once more, after a cancel before its start whose answer was lost", async () => {
+    const { host, s, until, start } = session();
+    // The host never gets the start, or refused it, and its answer never comes.
+    host.start = () => new Promise(() => {});
+    void start();
+    await new Promise((f) => setTimeout(f, 10));
+    const cancel = host.cancel.bind(host);
+    host.cancel = async (job) => {
+      await cancel(job);
+      host.cancel = cancel;
+      throw new HostError("io", "no answer");
+    };
+    void s.cancel();
+    await waitFor(() => expect(s.getState()?.still).toBe(true));
+    await s.cancel();
+    await until("cancelled");
+    expect(s.getState()).toMatchObject({ telling: false, refused: null });
+    expect(host.calls).toEqual(["cancel", "cancel"]);
   });
 
   it("can be cancelled again when a cancel was lost before the question", async () => {

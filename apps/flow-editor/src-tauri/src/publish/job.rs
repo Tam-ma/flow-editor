@@ -304,6 +304,7 @@ impl Job {
                 plan.body = words.with(&plan.review, &answers, &plan.commit);
                 let send = Send {
                     job: self,
+                    account: &account,
                     copy: &work.bench.copy,
                     notes,
                     plan: &plan,
@@ -450,6 +451,8 @@ impl Work<'_> {
 /// Sends what was said yes to, once: a branch, and the request to open its pull request.
 struct Send<'a> {
     job: &'a Job,
+    /// Who said yes.
+    account: &'a Account,
     copy: &'a Copy<'a>,
     notes: &'a Notes,
     plan: &'a Plan,
@@ -488,7 +491,7 @@ impl Send<'_> {
             }
             .into());
         }
-        self.notes.signed(&self.plan.account);
+        self.notes.signed(&self.account.login);
         self.sent(&note).map_err(|end| {
             let End::Failed(mut f) = end else {
                 return end;
@@ -515,7 +518,6 @@ impl Send<'_> {
             title,
             body,
             review,
-            account,
             ..
         } = self.plan;
         if !self.copy.create(branch, commit)? {
@@ -537,15 +539,19 @@ impl Send<'_> {
             )
             .into());
         }
-        let ready = hub::ready(self.copy.shell, account, title, body, branch)?;
-        let hub::New { pull, head, login } = hub::open(self.copy.shell, &ready)?;
+        let ready = hub::ready(self.copy.shell, self.account, title, body, branch)?;
+        let hub::New {
+            pull,
+            head,
+            account,
+        } = hub::open(self.copy.shell, &ready)?;
         // GitHub opens what the branch has at that moment.
         let contents = match head.filter(|c| is_revision(c)) {
             Some(head) if head == *commit => Contents::Reviewed,
             Some(_) => Contents::Other,
             None => Contents::Unknown,
         };
-        let stranger = login.as_ref() != Some(account);
+        let stranger = account.as_ref() != Some(self.account);
         let noted = if contents == Contents::Reviewed && !stranger {
             // What was found is done with.
             self.job.past.lock().unwrap().forget(review);
@@ -572,6 +578,6 @@ impl Send<'_> {
 
     /// Who said yes is who sends it, or it ends.
     fn same_account(&self) -> Result<(), End> {
-        hub::same(&hub::account(self.copy.shell)?, &self.plan.account)
+        hub::same(&hub::account(self.copy.shell)?, self.account)
     }
 }

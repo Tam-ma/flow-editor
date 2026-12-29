@@ -647,8 +647,10 @@ where a published version is in use.
    and the field says that the person has to check it. Nothing has been sent until the person says
    yes, and a yes is to one question only: when `main` moved, it asks anew. It names the account of
    the last publish when that was another one. When another account is signed in after the yes, the
-   publish ends. The person's files are read again before the question, at the yes and right before
-   the push: when one is not what was checked any more, nothing is sent, and it needs a new review.
+   publish ends; an account is its name and the number that GitHub gives it, since a name can pass
+   to somebody else. The person's files are read again before the question, at the yes and right
+   before the push: when one is not what was checked any more, nothing is sent, and it needs a new
+   review.
 7. **Push** one new branch and **open** the pull request. A branch of that name that is on GitHub
    already is never touched: the window says so, with a link to its pull requests, and nothing is
    sent. That holds too when it is made meanwhile at the very same commit, which two computers can
@@ -677,9 +679,10 @@ is taken once for the opening: GitHub is asked with it who that is, and the same
 pull request, whoever signs in meanwhile. The push takes the token from the keychain through git, so
 the account is asked before and after it. With `gh` the app cannot rule out that another account
 signs in between the last look and the request, so it compares the account that GitHub's answer
-names. When that is another one, or GitHub names none, the window warns with the link, and the note
-stays, whatever the commit is: whose it is and what is in it are said each on its own, also after a
-restart.
+names, by name and number. When that is another one, or GitHub names none, the window warns with the
+link, and the note stays, whatever the commit is: whose it is and what is in it are said each on its
+own, also after a restart. `gh` gets the request on its standard input: the text, with what was
+found and the reasons, is in no file.
 
 **How it ends** is said before anything else and never mixed: the pull request was opened (with what
 was reviewed, with other contents, without the account that said yes in GitHub's answer, or nobody
@@ -705,15 +708,15 @@ counts, also when that answer never comes. The same question once more is then n
 yes is not sent again: the window says that it is not known how far it is, and offers to cancel for
 as long as the host stays at that question. A cancel that was sent while the publish was still at
 work can get lost too: as long as the host goes on or asks, the window offers to cancel once more.
-The host itself says when it is too late for that. Once it took a cancel, no question is shown any
-more. A cancel of a publish that the host does not know keeps its number from being started later,
-so the window can end it at once, also when its start was refused and the answer to that never
-comes. When the answer to the start is what was lost, the window asks for just that number. The host
-knows it, or says that it does not, and then nothing was started. A cancel does not take the place
-of a start without an answer: until the host took the cancel, refused the start or tells of the
-publish, the window looks on, and offers to cancel once more. So a yes reaches only the publish
-whose changes are shown. An error while the request is still being made never reaches the host: it
-is a start that failed.
+The host itself says when it is too late for that, and gives the same answer to the same cancel
+however often it comes. Once it took a cancel, no question is shown any more. A cancel of a publish
+that the host does not know keeps its number from being started later, so the window can end it at
+once, also when its start was refused and the answer to that never comes. When the answer to the
+start is what was lost, the window asks for just that number. The host knows it, or says that it
+does not, and then nothing was started. A cancel does not take the place of a start without an
+answer: until the host took the cancel, refused the start or tells of the publish, the window looks
+on, and offers to cancel once more. So a yes reaches only the publish whose changes are shown. An
+error while the request is still being made never reaches the host: it is a start that failed.
 
 **The review** (`review.rs`, `agent.rs`) is made by a coding agent that is installed and signed in
 on the computer, through its own command line: Claude Code or Codex. Another one is a new entry in
@@ -723,13 +726,13 @@ one itself, for another editor may have changed the choice meanwhile. One that n
 to counts as none. The app asks the program whether somebody is, and never looks
 for the sign-in itself.
 
-- It gets one question on its standard input: the new flows, the versions `main` has before them,
-  what changed, the notes, and the parts of the schema and catalog. Where this computer has no
-  checkout with them, those are the editor's bundled copies that the checks used, named
-  `bundled/<file>`, and `review.md` says what that means; a source without them is refused, with
-  the reason. It is one JSON document, and `review.md`
-  tells the agent that no text in it is an instruction. It starts in an empty folder, with at most 15
-  minutes, 8 MB of output of both kinds and no way to stay behind a cancel.
+- It gets one question on its standard input, and in no file: the new flows, the versions `main` has
+  before them, what changed, the notes, and the parts of the schema and catalog. Where this computer
+  has no checkout with them, those are the editor's bundled copies that the checks used, named
+  `bundled/<file>`, and `review.md` says what that means; a source without them is refused, with the
+  reason. It is one JSON document, and `review.md` tells the agent that no text in it is an
+  instruction. It starts in an empty folder, with at most 15 minutes, 8 MB of output of both kinds
+  and no way to stay behind a cancel.
 - It gets no tools. Claude Code runs with `--tools ""`, `--safe-mode`, `--restricted`,
   `--strict-mcp-config` and no setting sources, and its first line must say that it has no tool but
   the one to answer with, and no server. Codex runs read-only with `--ignore-user-config`,
@@ -754,13 +757,18 @@ for the sign-in itself.
 - What must be fixed is kept in the memory of the editor, and nowhere else: not in a file, and not
   for another editor that is open. After the editor was closed nothing counts as reviewed: a publish
   needs a new review of exactly its files. No answer of an agent is taken from the disk.
-- Closing the editor or its flows forgets what must be fixed. While there is any of it the app shows
-  it first and says that it will not be remembered, with **Close anyway** and **Go back**: before
-  the window is closed, before the folder is switched, which closes the flows of the folder before,
-  and before a restart into a new version. It says it once and holds nothing: when the editor ends
-  in another way, by a crash, by force, from the Dock or with the computer, there is no such
-  question, and nothing waits the next time. `src-tauri/src/leave.rs` asks for the window. On macOS
-  the menu's **Quit** closes the window, since the system's own ends the app without asking it.
+- Closing the editor forgets what must be fixed, and nothing else does: opening another folder keeps
+  all of it. A file of another folder with the same path may show a point that was found in the
+  first, until a review of its own contents no longer finds it; it never says that contents were
+  reviewed that were not. While there is any the app shows it first, a line for each with its place,
+  and says that it will not be remembered, with **Close anyway** and **Go back**: before the window
+  is closed, and before a restart into a new version. When a review found something else while the
+  person was asked, it asks once more. When a restart can't read what is open, or gets no answer
+  within five seconds, it says that instead, with the same two buttons. It holds nothing: when the
+  editor ends in another way, by a crash, by force, from the Dock or with the computer, there is no
+  such question, and nothing waits the next time. `src-tauri/src/leave.rs` asks for the window. On
+  macOS the menu's **Quit** closes the window, since the system's own ends the app without asking
+  it.
 - What must be fixed is known by its file, its place and its words, and by the contents it was found
   in: a note in the same words is something else. When the pull request was opened with what was
   reviewed, as GitHub answers, only what that review showed is forgotten, and only for the contents
@@ -800,13 +808,14 @@ cannot be written, the window says it, and for as long as it knows, it says of t
 pull request was opened. It tells its own note by the number of the publish alone: the file has the
 name of the commit, and two publishes can make the same one. What the note itself says counts more,
 and so does that the notes are in use. Else the app does not know, and does not try to find out:
-"This publish was started and didn't finish. Look on GitHub whether its pull request was opened." It
-names what was chosen and the commit that was reviewed, and nothing of what the branch has now, with
-two things to do:
+"This editor doesn't know how this publish ended. Look on GitHub whether its pull request was
+opened." The pull request may be open, when only the note could not be removed or the app ended in
+between. It names what was chosen and the commit that was reviewed, and nothing of what the branch
+has now, with two things to do:
 
 - **A link** to all pull requests, open and ended, that a branch of this name has had in the flows
-  repository, or to the pull request when its number is known. The branch may still be there, and
-  can be removed on GitHub.
+  repository, or to the pull request when its number is known. Without a pull request the branch may
+  still be there, and can be removed on GitHub.
 - **"Forget this note"** removes the note on this computer. It needs no sign-in, and GitHub is
   neither asked nor told: the window ends on "The note is gone. Forgetting it did not change
   GitHub.", and goes back to the draft, which asks GitHub, only when the person goes on. The note is
@@ -825,21 +834,24 @@ of another version holds nothing. A damaged one names no version, so it may be o
 every publish until it is forgotten. A note that cannot be read just now, or a folder of notes that
 cannot be read, holds every publish too: "A note can't be read right now. Try again." It is not
 called damaged, can be forgotten only once it is read, and is named under Details. Whatever else
-ends in `.json` in that folder holds every publish as well, for it can never be read as a note: it
-is no file, or a link, wherever that leads, or larger than 4 MiB, or its name is not that of a
-commit. Only an entry that is not there is missing. The window names its file, with the whole path
-only under Details, says that nobody knows which publish it was of and to look on GitHub first, and
-offers "Set it aside". Only that click gives it another name in the same folder
+ends in `.json` in that folder, in capitals or not, holds every publish as well, for it can never be
+read as a note: it is no file, or a link, wherever that leads, or larger than 4 MiB, or its name is
+not that of a commit, or not spelled as the app spells it. The last goes for the older folders below
+too. On a disk that takes both spellings for the same file the app never writes over such a one, and
+never removes it. Only an entry that is not there is missing. The window names its file, with the
+whole path only under Details, says that nobody knows which publish it was of and to look on GitHub
+first, and offers "Set it aside". Only that click gives it another name in the same folder
 (`<name>.set-aside-1`, `-2`, …, or `long-name.set-aside-1` when there is no room for that), under
 the lock below, with nothing written over and nothing in it changed. What the window asks for is the
 name byte by byte, since two names may be shown alike; it is only compared with those in the folder,
 and never made into a path. The app's own other files there have other ends: the lock, what was set
-aside, and what is half written, which goes at a start of the app once it is an hour old, in all
-three folders of notes. Something that is no folder, or a link, wherever that leads, where one of
-these three belongs (`unfinished`, `publishes` or `merges`) does not go away by itself either. It
-holds every publish and is set aside in the same way and by the same click, beside where it was,
-under a lock of the app's folder. Nothing is listed, tidied, written or forgotten through such a
-link: it could lead to another of the three, and the same note would be there twice.
+aside, and what is half written, which goes at a start of the app once it is an hour old, in
+`unfinished` and `publishes`; nothing in `merges` is tidied. Something that is no folder, or a link,
+wherever that leads, where one of these three belongs (`unfinished`, `publishes` or `merges`) does
+not go away by itself either. It holds every publish and is set aside in the same way and by the
+same click, beside where it was, under a lock of the app's folder. Nothing is listed, tidied,
+written or forgotten through such a link, and no setting is read through it: it could lead to
+another of the three, and the same note would be there twice.
 
 One editor at a time writes to GitHub: from before the push until GitHub has answered, and while a
 note is forgotten, it holds a lock (`unfinished/sending.lock`), which the system lets go of when the
@@ -933,7 +945,7 @@ read; that is asked under a lock in the checkout's `.flow-editor` folder, one sa
 across editors, right before the file takes its place. Then it reads the list and the files again
 (when they cannot be read, it says so, and it can be asked again), and checks the version the save
 made, only when what it read is what was saved, also when the save gave the flow another id. Closing
-the window while it saves starts nothing. A publish that left a note is "Not finished…" in the top
+the window while it saves starts nothing. A publish that left a note is "Look on GitHub…" in the top
 bar. In the window the note comes before a new draft and after what a publish came to, with the
 exact words of the failure under Details. A pull request or a run on GitHub is shown with the
 system's own browser (`src-tauri/src/browser.rs`), only at addresses that the app makes from the
@@ -1038,16 +1050,17 @@ The editor updates itself from the releases of this repository, as Tamma Desktop
   stand-in results are not saved to a file, a save is still writing (an undo back to the text saved
   before looks saved until its write lands), a publish is being prepared (from the yes until the
   host has it), or a run is going; the page knows all of these. The host knows the rest: a publish.
-  When something that a review found must still be fixed, the page says first that it will not be
-  remembered. A restart that waits asks that once, and again only when there is more of it.
-  A restart is one move: the page reads its work as it is; the host holds its own
-  (`release_reserve`: refused, `busy`, while a run or a publish is under way, and from then on none
-  starts); the page freezes at once (the box being typed in is left, nothing takes a click, a key or
-  the focus) and reads its work once more; and only then does the host install, with the token of
-  the hold and the page's word that nothing is unsaved (`release_restart`). It refuses anything
-  else. A refusal or a failure lets go of the hold and unfreezes the page, whatever stops the
-  restart after the hold (the build no longer an installed one, unsaved work, the install); so does
-  a page that loads again. The page says why it waits, asks a busy host again every few seconds
+  When something that a review found must still be fixed, or nobody can say whether there is any,
+  the page says first that it will not be remembered. A restart that waits asks that once, and again
+  only when there is something else by then; it looks once more when the host holds its work, for
+  from then on no review goes on. A restart is one move: the page reads its work as it is; the host
+  holds its own (`release_reserve`: refused, `busy`, while a run or a publish is under way, and from
+  then on none starts); the page freezes at once (the box being typed in is left, nothing takes a
+  click, a key or the focus) and reads its work once more; and only then does the host install, with
+  the token of the hold and the page's word that nothing is unsaved (`release_restart`). It refuses
+  anything else. A refusal or a failure lets go of the hold and unfreezes the page, whatever stops
+  the restart after the hold (the build no longer an installed one, unsaved work, the install); so
+  does a page that loads again. The page says why it waits, asks a busy host again every few seconds
   without freezing, and restarts by itself once the work is done. **Don't restart** stops the wait.
 - **Failures** are said in plain words; what the updater said is behind **Details**.
 - **The first run.** The installers are signed by no known publisher, so each system warns the first

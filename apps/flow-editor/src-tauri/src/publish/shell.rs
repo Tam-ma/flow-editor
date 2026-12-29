@@ -163,8 +163,8 @@ pub struct Run<'a> {
     pub line: &'a dyn Fn(&str),
     /// How much it may write, in bytes: for a person or a program.
     pub most: usize,
-    /// A file that it reads on stdin.
-    pub input: Option<&'a Path>,
+    /// What it reads on stdin. It is in no file.
+    pub input: Option<&'a [u8]>,
 }
 
 impl Default for Run<'_> {
@@ -269,7 +269,7 @@ impl Shell {
                 .collect(),
             dir: run.dir.to_owned(),
             env,
-            input: run.input.map(Path::to_owned),
+            input: run.input.map(<[u8]>::to_vec),
         };
         let process = {
             // Held until the process is there to be stopped.
@@ -504,6 +504,16 @@ impl Shell {
 
     /// Asks GitHub as the person who is signed in to `gh`. The app never sees the token.
     pub fn gh(&self, args: &[&str], at_most: Duration) -> Result<Said, End> {
+        self.gh_with(args, None, at_most)
+    }
+
+    /// The same, with what it reads on its standard input.
+    pub fn gh_with(
+        &self,
+        args: &[&str],
+        input: Option<&[u8]>,
+        at_most: Duration,
+    ) -> Result<Said, End> {
         let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
         let env = vec![
             pair("GH_PROMPT_DISABLED", "1"),
@@ -517,6 +527,7 @@ impl Shell {
                 dir: &self.files.dir,
                 env,
                 at_most,
+                input,
                 ..Run::default()
             },
         )

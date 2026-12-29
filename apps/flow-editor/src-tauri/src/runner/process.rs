@@ -88,8 +88,8 @@ pub struct Spec {
     pub dir: PathBuf,
     /// Besides [`ENVIRONMENT`].
     pub env: Vec<(OsString, OsString)>,
-    /// A file that it reads on stdin, to its end. Such a program takes no orders.
-    pub input: Option<PathBuf>,
+    /// What it reads on stdin, to its end. Such a program takes no orders.
+    pub input: Option<Vec<u8>>,
 }
 
 #[derive(Default)]
@@ -188,10 +188,6 @@ impl Process {
         limits: Limits,
         keep: impl FnOnce(u32) -> K,
     ) -> io::Result<Process> {
-        let stdin = match &spec.input {
-            Some(file) => std::fs::File::open(file)?.into(),
-            None => Stdio::piped(),
-        };
         let mut command = Command::new(&spec.program);
         command
             .args(&spec.args)
@@ -203,7 +199,7 @@ impl Process {
                     .filter_map(|name| Some((name, std::env::var_os(name)?))),
             )
             .envs(spec.env)
-            .stdin(stdin)
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let (mut child, tree) = tree::spawn(&mut command)?;
@@ -228,6 +224,11 @@ impl Process {
             let Some(stdin) = &mut stdin else {
                 return;
             };
+            if let Some(input) = spec.input {
+                // One that ends before it has read all of it says so itself.
+                let _ = stdin.write_all(&input);
+                return;
+            }
             for (line, done) in ordered {
                 let written = stdin
                     .write_all(format!("{line}\n").as_bytes())

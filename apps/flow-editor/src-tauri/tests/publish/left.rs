@@ -69,7 +69,7 @@ fn a_pull_request_with_what_was_reviewed_leaves_no_note() {
 
 #[test]
 fn a_pull_request_with_anything_else_is_a_warning_and_stays_noted() {
-    let another = json!({ "login": "another" });
+    let another = json!({ "login": "another", "id": 2 });
     for (name, says, want, account) in [
         (
             "other",
@@ -101,6 +101,19 @@ fn a_pull_request_with_anything_else_is_a_warning_and_stays_noted() {
         (
             "half-named",
             json!({ "user": { "id": 1 } }),
+            Contents::Reviewed,
+            true,
+        ),
+        // The name alone can be another account's by now.
+        (
+            "numberless",
+            json!({ "user": { "login": "someone" } }),
+            Contents::Reviewed,
+            true,
+        ),
+        (
+            "other-number",
+            json!({ "user": { "login": "someone", "id": 7 } }),
             Contents::Reviewed,
             true,
         ),
@@ -171,7 +184,7 @@ fn what_was_found_is_done_with_only_when_it_is_what_was_opened() {
             .confirm(job, plan.ask, Answers { kept })
             .unwrap();
         assert!(matches!(w.rest(job), State::Opened { .. }));
-        assert_eq!(w.publisher.open_points(None).len(), stays, "{name}");
+        assert_eq!(w.publisher.open_points().len(), stays, "{name}");
     }
 }
 
@@ -796,7 +809,7 @@ fn a_note_says_while_another_editor_may_be_at_it() {
     for _ in 0..20 {
         assert_eq!(busy(), (Some(Busy::InUse), None));
     }
-    fs::remove_file(w.gh("pause")).unwrap();
+    w.go_on("pause");
     let state = w.rest(job);
     assert!(
         matches!(&state, State::Failed { fate, .. } if *fate == Fate::Unknown),
@@ -923,7 +936,8 @@ fn a_yes_reaches_only_the_publish_whose_changes_were_shown() {
     let no = Answers::default();
     missing(w.publisher.confirm(first, 1, no).unwrap_err());
     missing(w.publisher.review(first, 1, "claude").unwrap_err());
-    assert!(w.publisher.cancel(first).is_err());
+    // A cancel says the same once more, and is not one of the publish that is there now.
+    w.publisher.cancel(first).unwrap();
     missing(w.publisher.read(first).unwrap_err());
     // One that the host refused was never started: nothing answers to its number.
     let e = w
@@ -962,6 +976,34 @@ fn a_start_that_comes_after_its_cancel_starts_nothing() {
         Ok(State::Confirm { .. })
     ));
     assert!(matches!(w.yes("next", &plan), State::Opened { .. }));
+}
+
+/// The same steps are gone through with the stand-in that the window is tested with.
+#[test]
+fn answers_to_the_number_of_a_publish_as_the_stand_in_of_the_window_does() {
+    let steps: Vec<[String; 3]> = serde_json::from_str(include_str!("numbers.json")).unwrap();
+    let w = World::new("numbers");
+    for (i, [what, id, want]) in steps.iter().enumerate() {
+        let one = &w.publisher;
+        let said = match &**what {
+            "start" => one.start(id, one.turn(), w.setup(), w.request()),
+            "cancel" => one.cancel(id),
+            "ask" => {
+                w.plan(id);
+                Ok(())
+            }
+            "end" => {
+                let goes = |s: &State| matches!(s, State::Working { .. } | State::Confirm { .. });
+                w.until(id, |s| !goes(s));
+                Ok(())
+            }
+            "yes" => one.confirm(id, 1, Answers::default()),
+            "read" => one.read(id).map(|_| ()),
+            _ => panic!("{what}"),
+        };
+        let said = said.map_or_else(|e| serde_json::to_value(e.kind).unwrap(), |()| json!("ok"));
+        assert_eq!(said, **want, "{i}: {what} {id}");
+    }
 }
 
 #[test]
@@ -1104,6 +1146,93 @@ fn whatever_ends_as_a_note_does_and_is_none_holds_every_publish() {
     assert_eq!(aside.count(), odd.len() + 1);
     assert_eq!(w.calls(), calls);
     assert!(matches!(w.confirmed(), State::Opened { .. }));
+}
+
+#[test]
+fn a_note_with_its_name_in_another_spelling_holds_every_publish_and_is_not_written_over() {
+    for (i, end) in ["JSON", "Json", "j\u{17f}on"].into_iter().enumerate() {
+        let (w, note) = left(&format!("spelled-{i}"));
+        let file = w.left(&note.name);
+        let odd = file.with_file_name(format!("{}.{end}", note.name));
+        let text = fs::read(&file).unwrap();
+        fs::rename(&file, &odd).unwrap();
+        let shown = w.publisher.unfinished();
+        assert_eq!(shown.len(), 1, "{shown:?}");
+        assert_eq!(shown[0].broken, Some(Broken::NoNote), "{end}");
+        let e = starts(&w.publisher, w.setup(), w.request()).unwrap_err();
+        assert_eq!((e.kind, &*e.message), (ErrorKind::Io, NO_NOTE));
+        // Its usual name may lead to it, and does not forget it.
+        assert!(forget(&w, &note).is_err());
+        assert_eq!(fs::read(&odd).unwrap(), text);
+        w.publisher
+            .set_aside(Place::Unfinished, &shown[0].id)
+            .unwrap();
+        assert!(w.publisher.unfinished().is_empty() && !odd.exists());
+        assert_eq!(fs::read(file.with_extension("set-aside-1")).unwrap(), text);
+    }
+}
+
+#[test]
+fn a_note_that_got_another_spelling_during_a_publish_is_not_written_over() {
+    let w = World::new("spelled-late");
+    fs::write(w.gh("refuses"), "").unwrap();
+    // The branch is sent when this runs.
+    let (from, to) = (w.unfinished(), w.dir.join("note-at-push"));
+    w.hook(
+        "post-receive",
+        &format!(
+            "cd '{}' && for f in *.json; do mv \"$f\" \"${{f%.json}}.JSON\"; cp \"${{f%.json}}.JSON\" '{}'; done",
+            from.display(),
+            to.display()
+        ),
+    );
+    let (job, plan) = w.asked();
+    let State::Failed { unnoted, .. } = w.yes(job, &plan) else {
+        panic!()
+    };
+    // What GitHub said could not be noted, which is said.
+    assert_eq!(unnoted.as_deref(), Some(NO_NOTE));
+    let odd = from.join(format!("{}.JSON", plan.commit));
+    assert_eq!(fs::read(odd).unwrap(), fs::read(to).unwrap());
+    assert_eq!(fs::read_dir(from).unwrap().count(), 2, "it and the lock");
+}
+
+#[test]
+fn a_note_of_an_earlier_version_in_another_spelling_holds_every_publish() {
+    for (place, dir, name) in [
+        (Place::Publishes, "publishes", "a".repeat(40)),
+        (Place::Merges, "merges", "7".into()),
+    ] {
+        let w = World::new(&format!("spelled-{dir}"));
+        let dir = w.dir.join("data").join(dir);
+        fs::create_dir_all(&dir).unwrap();
+        let odd = dir.join(format!("{name}.JSON"));
+        fs::write(&odd, "theirs").unwrap();
+        // What is no note there in any spelling is none.
+        fs::write(dir.join("findings.JSON"), "theirs").unwrap();
+        let shown = w.publisher.unfinished();
+        assert_eq!(shown.len(), 1, "{shown:?}");
+        assert_eq!(
+            (shown[0].place, shown[0].broken),
+            (place, Some(Broken::NoNote))
+        );
+        let e = starts(&w.publisher, w.setup(), w.request()).unwrap_err();
+        assert_eq!((e.kind, &*e.message), (ErrorKind::Io, NO_NOTE));
+        // Such a version is open, and may be at it.
+        let locks = w.dir.join("data").join("merges");
+        fs::create_dir_all(&locks).unwrap();
+        let lock = fs::File::create(locks.join("merges.lock")).unwrap();
+        lock.lock().unwrap();
+        let e = w.publisher.set_aside(place, &shown[0].id).unwrap_err();
+        assert_eq!(e.kind, ErrorKind::Busy);
+        lock.unlock().unwrap();
+        w.publisher.set_aside(place, &shown[0].id).unwrap();
+        assert_eq!(
+            fs::read(dir.join(format!("{name}.set-aside-1"))).unwrap(),
+            b"theirs"
+        );
+        assert!(matches!(w.confirmed(), State::Opened { .. }));
+    }
 }
 
 /// Some file systems take no name that is no text, and then there are no two that look alike.
@@ -1368,7 +1497,7 @@ fn a_link_is_no_folder_of_notes_wherever_it_leads() {
     assert!(a.left(&plan.commit).exists());
     let e = starts(&b.publisher, b.setup(), b.request()).unwrap_err();
     assert_eq!((e.kind, &*e.message), (ErrorKind::Io, NO_NOTE));
-    fs::remove_file(a.gh("pause")).unwrap();
+    a.go_on("pause");
     assert!(matches!(a.rest(job), State::Opened { .. }));
     b.publisher.set_aside(Place::Publishes, "").unwrap();
     assert!(b.publisher.unfinished().is_empty());
@@ -1393,6 +1522,11 @@ fn nothing_is_done_where_a_link_in_place_of_a_folder_of_notes_leads() {
             all.sort();
             all
         };
+        // And like a note, in a spelling with which it would be set aside.
+        let odd = ["a".repeat(40), "7".into()].map(|n| format!("{n}.JSON"));
+        for name in &odd {
+            fs::write(theirs.join(name), "theirs").unwrap();
+        }
         let before = names();
         let (job, plan) = w.asked();
         let dir = w.dir.join("data").join(name);
@@ -1411,6 +1545,11 @@ fn nothing_is_done_where_a_link_in_place_of_a_folder_of_notes_leads() {
         // Only the link is set aside.
         w.publisher.stop(std::time::Duration::from_secs(10));
         let place = shown[0].place;
+        for name in &odd {
+            let id: String = name.bytes().map(|b| format!("{b:02x}")).collect();
+            assert!(w.publisher.set_aside(place, &id).is_err());
+        }
+        assert_eq!(names(), before, "{name}");
         w.publisher.set_aside(place, "").unwrap();
         assert!(dir.with_extension("set-aside-1").is_symlink());
         assert_eq!(names(), before, "{name}");

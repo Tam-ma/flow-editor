@@ -47,7 +47,6 @@
     "allow-publish-info",
     "allow-publish-start",
     "allow-publish-open-points",
-    "allow-publish-closed",
     "allow-publish-unfinished",
     "allow-publish-forget",
     "allow-publish-set-aside",

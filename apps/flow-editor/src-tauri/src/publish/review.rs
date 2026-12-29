@@ -383,42 +383,35 @@ pub struct Past {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Open {
     pub file: String,
+    /// Where in the file, as a JSON pointer: two may be in the same words.
+    pub place: Option<String>,
     pub message: String,
 }
 
-/// Whether a file is one of these; all are, without a list.
-fn is_of(files: Option<&[String]>, file: &str) -> bool {
-    files.is_none_or(|all| all.iter().any(|f| f == file))
-}
-
 impl Past {
-    /// What must still be fixed in these files, or in all: no review of a changed file has said that
-    /// it is gone, and the person has not said why it is sent as it is.
-    pub(super) fn open(&self, files: Option<&[String]>) -> Vec<Open> {
-        let open = |o: &&Old| !o.fixed && !o.answered && is_of(files, &o.finding.file);
+    /// What must still be fixed: no review of a changed file has said that it is gone, and the
+    /// person has not said why it is sent as it is.
+    pub(super) fn open(&self) -> Vec<Open> {
+        let open = |o: &&Old| !o.fixed && !o.answered;
         let all = self.kept.iter().filter(open);
         all.map(|o| Open {
             file: o.finding.file.clone(),
+            place: o.finding.pointer.clone(),
             message: o.finding.message.clone(),
         })
         .collect()
     }
 
     #[cfg(test)]
-    pub(super) fn found(&mut self, file: &str, message: &str) {
+    pub(super) fn found(&mut self, file: &str, place: &str, message: &str) {
         let finding = Finding {
             file: file.into(),
-            pointer: None,
+            pointer: Some(place.into()),
             severity: Severity::MustFix,
             message: message.into(),
             change: "Say it.".into(),
         };
         self.kept.push(Old::new(finding, "some contents"));
-    }
-
-    /// These files were closed, or all: nothing that was found in them is remembered.
-    pub(super) fn close(&mut self, files: Option<&[String]>) {
-        self.kept.retain(|o| !is_of(files, &o.finding.file));
     }
 
     /// The person has said why each of these is as it is, and they are sent: what that review
@@ -674,11 +667,11 @@ mod tests {
         let b = past.with(reviewed("b", vec![must("/title", "It says nothing.")]), &[]);
         past.forget(&b);
         // That was answered. Only with the first contents is it open again.
-        assert_eq!(past.open(None), []);
+        assert_eq!(past.open(), []);
         // The first contents still have it, whatever the agent says of them now.
         let a = past.with(reviewed("a", vec![]), &[]);
         assert_eq!(said(&a), ["It says nothing."], "{a:?}");
-        assert_eq!(past.open(None).len(), 1);
+        assert_eq!(past.open().len(), 1);
     }
 
     #[test]

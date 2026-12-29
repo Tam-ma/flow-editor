@@ -437,6 +437,13 @@ fn shown(entry: &OsStr) -> String {
     name.strip_suffix(".json").unwrap_or(&name).to_owned()
 }
 
+/// The name of an entry in the one spelling that the app gives a note. Some file systems take others
+/// for the same name, so a file can be the note and have another one.
+fn as_spelled(entry: &OsStr) -> String {
+    // By way of the large letters, which are the same for more of the small ones.
+    entry.to_string_lossy().to_uppercase().to_lowercase()
+}
+
 /// Removes a file. One that is gone already is as good.
 fn remove(file: &Path) -> io::Result<()> {
     match fs::remove_file(file) {
@@ -484,14 +491,17 @@ impl Notes {
         let Some(file) = self.file(Place::Unfinished, &note.commit) else {
             return Err(io::Error::other(NO_FOLDER));
         };
+        self.is_own(Place::Unfinished, &file)?;
         write(&file, summed(note)?.to_string().as_bytes())
     }
 
     /// Removes the note of a publish that ended well.
     pub fn drop(&self, commit: &str) -> io::Result<()> {
-        self.is_own(Place::Unfinished)?;
-        let file = self.file(Place::Unfinished, commit);
-        file.map_or(Ok(()), |file| remove(&file))
+        let Some(file) = self.file(Place::Unfinished, commit) else {
+            return Ok(());
+        };
+        self.is_own(Place::Unfinished, &file)?;
+        remove(&file)
     }
 
     /// Refuses a publish while any of its versions is in a note, or while nobody can say what is.
@@ -501,7 +511,11 @@ impl Notes {
         let Some(dir) = dir.filter(|d| blocked || folder(d).is_ok()) else {
             return Err(HostError::new(ErrorKind::Io, NO_FOLDER));
         };
-        let all = self.of(Place::Unfinished);
+        let mut all = self.of(Place::Unfinished);
+        for place in [Place::Publishes, Place::Merges] {
+            let odd = |l: &Left| l.broken == Some(Broken::NoNote);
+            all.extend(self.of(place).into_iter().filter(odd));
+        }
         // Whatever they are of may be one of these versions.
         let broken = all.iter().find_map(|l| l.broken);
         if let Some(broken) = blocked.then_some(Broken::NoNote).or(broken) {
@@ -538,7 +552,12 @@ impl Notes {
                 left.broken = Some(Broken::NoNote);
                 return Some(left);
             }
-            _ if !fits => return None,
+            _ if !fits => {
+                let is = as_spelled(entry);
+                self.file(place, is.strip_suffix(".json")?)?;
+                left.broken = Some(Broken::NoNote);
+                return Some(left);
+            }
             Place::Merges => left.pull = name.parse().ok(),
             _ => {}
         }
@@ -576,18 +595,20 @@ impl Notes {
         Some(left)
     }
 
-    /// Whatever ends as a note does. The app's own other files there have other ends.
+    /// Whatever ends as a note does, in any spelling. The app's own other files there have other
+    /// ends. What is in the way of the folder is not looked into.
     fn entries(&self, place: Place) -> io::Result<Vec<OsString>> {
         let Some(dir) = self.dir(place) else {
             return Ok(vec![]);
         };
+        self.is_folder(place)?;
         if !is_there(&dir)? {
             return Ok(vec![]);
         }
         let mut names = vec![];
         for entry in fs::read_dir(dir)? {
             let name = entry?.file_name();
-            if name.as_encoded_bytes().ends_with(b".json") {
+            if as_spelled(&name).ends_with(".json") {
                 names.push(name);
             }
         }
@@ -600,11 +621,23 @@ impl Notes {
     }
 
     /// Refuses to look for a file in what is in the way: it may lead to the notes of another place.
-    fn is_own(&self, place: Place) -> io::Result<()> {
+    fn is_folder(&self, place: Place) -> io::Result<()> {
         match self.in_the_way(place) {
             Some(_) => Err(io::Error::other(NO_NOTE)),
             None => Ok(()),
         }
+    }
+
+    /// The same, and refuses a file that may be there under another spelling of its name: to write
+    /// or remove it could be to write over that one, or to remove it.
+    fn is_own(&self, place: Place, file: &Path) -> io::Result<()> {
+        self.is_folder(place)?;
+        let name = file.file_name().unwrap_or_default();
+        let odd = |e: &OsString| e != name && as_spelled(e) == as_spelled(name);
+        if self.entries(place)?.iter().any(odd) {
+            return Err(io::Error::other(NO_NOTE));
+        }
+        Ok(())
     }
 
     fn of(&self, place: Place) -> Vec<Left> {
@@ -667,17 +700,22 @@ impl Notes {
         let changed = || invalid("this has changed since it was shown: look again");
         let failed = |e: io::Error| crate::io(format!("it could not be renamed: {e}"));
         let dir = self.dir(place).ok_or_else(changed)?;
-        let _one;
+        let (_one, _theirs);
         let file = if id.is_empty() {
             // The locks of the notes are in the folder that is not there. The app's folder itself may
             // be a link.
             let root = self.0.as_ref().ok_or_else(changed)?;
+            _theirs = None;
             _one = fs::canonicalize(root)
                 .and_then(|root| lock(&root))
                 .map_err(failed)?;
             self.in_the_way(place).ok_or_else(changed)?
         } else {
             _one = self.sending().map_err(super::progress::failed)?;
+            _theirs = match place {
+                Place::Unfinished => None,
+                _ => Some(self.older()?),
+            };
             let all = self.entries(place).map_err(failed)?;
             let entry = all.iter().find(|entry| {
                 let left = self.get(place, entry);
@@ -705,7 +743,7 @@ impl Notes {
             _ => Some(self.older()?),
         };
         let failed = |e: io::Error| crate::io(format!("it could not be forgotten: {e}"));
-        self.is_own(place).map_err(failed)?;
+        self.is_own(place, &file).map_err(failed)?;
         // What is too large for a note of this version is set aside, and one of an earlier version is
         // only compared.
         let now = match place {
@@ -736,8 +774,14 @@ impl Notes {
         }
     }
 
+    /// A setting; none also when it could be another folder's, or another file's.
     fn word(&self, name: &str) -> Option<String> {
-        let text = text(&self.dir(Place::Publishes)?.join(name)).ok()??;
+        self.is_folder(Place::Publishes).ok()?;
+        let file = self.dir(Place::Publishes)?.join(name);
+        if is_no_note(&file) {
+            return None;
+        }
+        let text = text(&file).ok()??;
         String::from_utf8(text).ok().filter(|t| !t.is_empty())
     }
 
@@ -752,7 +796,10 @@ impl Notes {
     /// cannot be read, it may have been another one.
     pub fn account(&self) -> Option<String> {
         let file = self.dir(Place::Publishes)?.join("account");
-        match is_there(&file) {
+        match self
+            .is_folder(Place::Publishes)
+            .and_then(|()| is_there(&file))
+        {
             Ok(false) => None,
             _ => Some(self.word("account").unwrap_or_else(|| NOBODY_KNOWS.into())),
         }
@@ -822,6 +869,45 @@ mod tests {
         std::thread::spawn(move || tell.send(give_another_name(&in_a_file, "set-aside")));
         let done = told.recv_timeout(std::time::Duration::from_secs(20));
         assert!(done.unwrap().is_err());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn no_setting_is_read_through_a_link() {
+        use std::os::unix::fs::symlink;
+        let name = format!("flow-editor-settings-{}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        let _ = fs::remove_dir_all(&dir);
+        let theirs = dir.join("theirs");
+        let own = dir.join("app").join("publishes");
+        fs::create_dir_all(&theirs).unwrap();
+        fs::create_dir_all(own.parent().unwrap()).unwrap();
+        fs::write(theirs.join("agent"), "codex").unwrap();
+        fs::write(theirs.join("account"), "somebody-elses").unwrap();
+        let notes = Notes(Some(dir.join("app")));
+        let says = || (notes.agent(), notes.account());
+        assert_eq!(says(), (None, None));
+        let unknown = (None, Some(NOBODY_KNOWS.to_owned()));
+        // In place of the folder, and of the files in it.
+        symlink(&theirs, &own).unwrap();
+        assert_eq!(says(), unknown);
+        // Nor does what isn't there say that there was none.
+        fs::remove_file(theirs.join("account")).unwrap();
+        assert_eq!(says(), unknown);
+        fs::write(theirs.join("account"), "somebody-elses").unwrap();
+        fs::remove_file(&own).unwrap();
+        fs::create_dir(&own).unwrap();
+        for name in ["agent", "account"] {
+            symlink(theirs.join(name), own.join(name)).unwrap();
+        }
+        assert_eq!(says(), unknown);
+        // What the app wrote itself is read.
+        notes.chose("codex");
+        notes.signed("someone");
+        assert_eq!(says(), (Some("codex".into()), Some("someone".into())));
+        let kept = fs::read_to_string(theirs.join("account")).unwrap();
+        assert_eq!(kept, "somebody-elses");
         fs::remove_dir_all(&dir).unwrap();
     }
 

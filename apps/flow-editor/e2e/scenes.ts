@@ -41,7 +41,7 @@ import {
   refused,
   unreviewed,
 } from "./publishing.ts";
-import { RELEASE_SCENES } from "./release.ts";
+import { NEXT, RELEASE_SCENES, releaseSays } from "./release.ts";
 import { changeFolder, openOwnFolders, openSettings, pickSetting } from "./settings.ts";
 import { onlyThere, openSheet, openTidy, versionsPage } from "./versions.ts";
 
@@ -1249,7 +1249,7 @@ export const SCENES: Scene[] = [
   },
   {
     name: "publish-unfinished",
-    says: "Publish: started and not finished: a link to GitHub, and the way to forget its note here.",
+    says: "Publish: a note that doesn't know how its publish ended: a link to GitHub, and the way to forget it here.",
     go: async (page) => {
       await asked(page, { leaves: true });
       await page.getByTestId("publish-yes").click();
@@ -1286,7 +1286,7 @@ export const SCENES: Scene[] = [
     go: async (page) => {
       const note = {
         place: "unfinished" as const,
-        id: "a",
+        id: "2e6a736f6e",
         publish: null,
         name: "a".repeat(40),
         branch: null,
@@ -1356,21 +1356,14 @@ export const SCENES: Scene[] = [
   },
   {
     name: "publish-forgets",
-    says: "Publish: the question before flows are closed whose points must still be fixed.",
+    says: "Publish: the question before a restart into a new version, while points must still be fixed.",
     go: async (page) => {
+      await releaseSays(page, { latest: NEXT });
       await asked(page, findings);
       const publish = page.getByTestId("publish");
       await publish.getByRole("button", { name: "Cancel" }).click();
       await publish.getByRole("button", { name: "Close" }).click();
-      await page.evaluate(() => {
-        const { __memoryHost: host } = window as unknown as {
-          __memoryHost: Host & { files: Map<string, string> };
-        };
-        const [layout] = [...host.files].filter(([path]) => path.endsWith("/flows.json"));
-        host.files.set("/memory/other-flows/flows.json", layout?.[1] ?? "");
-        host.next.folder = "/memory/other-flows";
-      });
-      await changeFolder(page, "flows");
+      await page.getByRole("button", { name: "Restart to update" }).click();
       await dialog(page, "will not be remembered");
     },
     still: true,

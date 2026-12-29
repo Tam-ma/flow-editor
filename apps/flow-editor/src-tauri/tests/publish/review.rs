@@ -387,7 +387,7 @@ fn what_was_found_stays_until_the_file_has_changed() {
         &w,
         json!([finding(json!("/title"), "must_fix", "It says nothing.")]),
     );
-    let open = || w.publisher.open_points(None).len();
+    let open = || w.publisher.open_points().len();
     assert_eq!(open(), 0);
     stop(again(&w).0);
     assert_eq!(open(), 1);
@@ -510,7 +510,7 @@ fn an_agent_that_the_person_was_not_shown_gets_nothing() {
     fs::write(w.gh("agent-pause"), "").unwrap();
     let job = w.start();
     fs::write(&remembered, "codex").unwrap();
-    fs::remove_file(w.gh("agent-pause")).unwrap();
+    w.go_on("agent-pause");
     assert_eq!(w.plan(job).review.agent.as_deref(), Some("claude"));
     stop(&w, job);
     // Without one, the one that is remembered is not asked either, nor any that is ready.
@@ -641,7 +641,7 @@ fn what_must_be_fixed_does_not_turn_into_a_note_or_go_with_its_batch() {
     w.put("checkout", FILE, &text("sample-pack", "1.1.0", "fine"));
     let plan = one();
     assert_eq!((must(&plan).len(), plan.review.fixed.len()), (2, 0));
-    assert_eq!(w.publisher.open_points(None).len(), 2);
+    assert_eq!(w.publisher.open_points().len(), 2);
     // Until the person says why, and it is sent.
     let (job, plan) = w.asked();
     let mut answers = kept("It is meant so.");
@@ -650,7 +650,7 @@ fn what_must_be_fixed_does_not_turn_into_a_note_or_go_with_its_batch() {
         reason: "So is this.".into(),
     });
     opens(&w, job, &plan, answers);
-    assert!(w.publisher.open_points(None).is_empty());
+    assert!(w.publisher.open_points().is_empty());
     w.hub(&["branch", "-D", BRANCH]);
     assert!(must(&one()).is_empty());
 }
@@ -717,9 +717,9 @@ fn publishes_no_file_that_was_changed_since_it_was_reviewed() {
                 w.publisher
                     .confirm(job, plan.ask, Answers::default())
                     .unwrap();
-                w.until(job, |_| w.gh("paused").exists());
+                w.paused();
                 edit();
-                fs::remove_file(w.gh("pause")).unwrap();
+                w.go_on("pause");
             }
             if when == "question" {
                 w.publisher
@@ -932,6 +932,104 @@ fn a_finding_of_the_whole_file_is_kept_as_one_without_a_place() {
     stop(&w, job);
 }
 
+/// The names of all files in a folder that have one of these texts in them.
+fn with_text(dir: &std::path::Path, texts: &[&str]) -> Vec<std::path::PathBuf> {
+    let mut out = vec![];
+    for e in fs::read_dir(dir).unwrap().flatten() {
+        let path = e.path();
+        if e.file_type().unwrap().is_dir() {
+            out.extend(with_text(&path, texts));
+        } else if let Ok(all) = fs::read(&path) {
+            let all = String::from_utf8_lossy(&all).into_owned();
+            if texts.iter().any(|t| all.contains(t)) {
+                out.push(path);
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn what_was_found_and_the_reasons_are_in_no_file_while_github_is_asked() {
+    let w = World::new("no-file");
+    let (found, reason) = ("It says nothing at all.", "It is meant just so.");
+    answers(&w, json!([finding(json!("/title"), "must_fix", found)]));
+    let (job, plan) = w.asked();
+    // Where the app writes: its temporary folder for this publish, and its notes.
+    let places = [plan.folder.clone(), w.dir.join("data"), w.checkout()];
+    let none = || {
+        for dir in &places {
+            assert!(dir.is_dir());
+            assert_eq!(with_text(dir, &[found, reason]).len(), 0, "{dir:?}");
+        }
+    };
+    none();
+    // Nor is what an agent is asked, while it reads that.
+    fs::remove_file(w.gh("reviews")).unwrap();
+    fs::write(w.gh("agent-pause"), "").unwrap();
+    w.publisher.review(job, plan.ask, "codex").unwrap();
+    w.paused();
+    let asked = reviews(&w)[0]["asked"].as_str().unwrap().to_owned();
+    assert_eq!(with_text(&plan.folder, &[&asked]).len(), 0);
+    w.go_on("agent-pause");
+    let plan = w.next(job, plan.ask);
+    fs::remove_file(w.gh("paused")).unwrap();
+    fs::write(w.gh("pause"), "POST").unwrap();
+    w.publisher.confirm(job, plan.ask, kept(reason)).unwrap();
+    w.paused();
+    none();
+    w.go_on("pause");
+    assert!(matches!(w.rest(job), State::Opened { .. }));
+    // It did get them.
+    let body = w.opened()["body"].to_string();
+    assert!(body.contains(found) && body.contains(reason), "{body}");
+}
+
+#[test]
+fn a_point_of_another_folder_counts_for_no_contents_of_this_one_and_blocks_nothing_for_good() {
+    let w = World::new("two-folders");
+    let point = finding(json!("/title"), "must_fix", "It says nothing.");
+    answers(&w, json!([point]));
+    let (job, _) = w.asked();
+    stop(&w, job);
+    assert_eq!(w.publisher.open_points().len(), 1);
+    // Another folder, with a file at the same path that says something else.
+    let from = w.dir.join("hub").join("Tam-ma").join("flows.git");
+    git(&w.dir, &["clone", "-q", from.to_str().unwrap(), "other"]);
+    let other = w.dir.join("other");
+    git(&other, &["config", "user.name", "Some One"]);
+    let says = text("sample-pack", "1.1.0", "other");
+    w.put("other", FILE, &says);
+    let start = || {
+        let (mut setup, mut request) = (w.setup(), w.request());
+        setup.flows = other.clone();
+        request.flows[0].text = says.clone();
+        let _ = fs::remove_file(w.gh("opened"));
+        starts(&w.publisher, setup, request).unwrap()
+    };
+    // Its review fails: the point is shown, and is not one of these contents.
+    fs::write(w.gh("answer"), "NONE").unwrap();
+    let job = start();
+    let plan = w.plan(job);
+    assert!(plan.review.why.is_some());
+    assert_eq!(plan.review.findings.len(), 1);
+    assert!(plan.review.findings[0].earlier);
+    stop(&w, job);
+    // A review that doesn't find it lets it go, without a reason.
+    answers(&w, json!([]));
+    let job = start();
+    let plan = w.plan(job);
+    assert!(plan.review.why.is_none() && plan.review.findings.is_empty());
+    opens(&w, job, &plan, Answers::default());
+    // In the first folder it still counts, for the contents that it was found in.
+    w.hub(&["branch", "-D", BRANCH]);
+    let (job, plan) = w.asked();
+    assert_eq!(plan.review.findings.len(), 1);
+    let no = w.publisher.confirm(job, plan.ask, Answers::default());
+    assert!(no.is_err());
+    stop(&w, job);
+}
+
 #[test]
 fn nothing_is_reviewed_after_a_restart() {
     let w = World::new("restart");
@@ -942,7 +1040,7 @@ fn nothing_is_reviewed_after_a_restart() {
     let (before, plan) = w.asked();
     let w = w.restarted();
     // What was found is gone, and so is the question.
-    assert!(w.publisher.open_points(None).is_empty());
+    assert!(w.publisher.open_points().is_empty());
     assert!(w.publisher.read(before).is_err());
     let e = w
         .publisher
@@ -1018,7 +1116,7 @@ fn a_list_that_an_earlier_version_left_is_ignored_and_stays_as_it_is() {
         // The editor starts, looks for notes, reviews, finds, and publishes.
         let w = w.restarted();
         assert!(w.publisher.unfinished().is_empty(), "{shape}");
-        assert!(w.publisher.open_points(None).is_empty(), "{shape}");
+        assert!(w.publisher.open_points().is_empty(), "{shape}");
         answers(&w, json!([]));
         let (job, plan) = w.asked();
         let review = &plan.review;

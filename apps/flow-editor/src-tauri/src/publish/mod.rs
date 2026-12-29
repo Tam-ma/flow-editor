@@ -30,7 +30,7 @@ pub use left::{Broken, Busy, Left, Never, Place, Version};
 use review::{Answers, FileHash, Open, Past, Review};
 use serde::{Deserialize, Serialize};
 use shell::{Shell, Stop};
-use std::collections::BTreeSet;
+use std::collections::btree_map::{BTreeMap, Entry};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -399,7 +399,8 @@ struct Job {
 pub struct Publisher {
     job: Mutex<Option<Arc<Job>>>,
     /// The number of every publish that was started, or cancelled before that: none is taken twice.
-    had: Mutex<BTreeSet<String>>,
+    /// With each, whether a cancel of it was taken: once more gets the same answer.
+    had: Mutex<BTreeMap<String, bool>>,
     /// How many times the page went away. Read and written with `job` held, as `held` is.
     turn: AtomicU64,
     marks: Mutex<Option<PathBuf>>,
@@ -498,21 +499,16 @@ impl Publisher {
         *self.notes.lock().unwrap() = notes;
     }
 
-    /// What must still be fixed in these files, or in all. It is not remembered once the editor is
-    /// closed, which the person is told first.
-    pub fn open_points(&self, files: Option<&[String]>) -> Vec<Open> {
-        self.past.lock().unwrap().open(files)
+    /// What must still be fixed, in whatever folder. It is not remembered once the editor is closed,
+    /// which the person is told first.
+    pub fn open_points(&self) -> Vec<Open> {
+        self.past.lock().unwrap().open()
     }
 
     /// As if a review had found this in some contents of a file.
     #[cfg(test)]
-    pub(crate) fn found(&self, file: &str, message: &str) {
-        self.past.lock().unwrap().found(file, message);
-    }
-
-    /// These files were closed, or all: what was found in them is gone.
-    pub fn closed(&self, files: Option<&[String]>) {
-        self.past.lock().unwrap().close(files);
+    pub(crate) fn found(&self, file: &str, place: &str, message: &str) {
+        self.past.lock().unwrap().found(file, place, message);
     }
 
     /// The agents that can review, and why one cannot now.
@@ -631,7 +627,18 @@ impl Publisher {
         if !left::is_number(id) {
             return Err(invalid("a publish needs a number of its own"));
         }
-        Ok(self.had.lock().unwrap().insert(id.into()))
+        match self.had.lock().unwrap().entry(id.into()) {
+            Entry::Occupied(_) => Ok(false),
+            Entry::Vacant(new) => {
+                new.insert(false);
+                Ok(true)
+            }
+        }
+    }
+
+    /// Whether a cancel of this number was taken before.
+    fn was_cancelled(&self, id: &str) -> bool {
+        self.had.lock().unwrap().get(id) == Some(&true)
     }
 
     fn job(&self, id: &str) -> Result<Arc<Job>, HostError> {
@@ -668,15 +675,18 @@ impl Publisher {
     }
 
     /// Stops it, and removes what it made. Refused once the branch is being sent. One that was never
-    /// started is not started any more either: its start may still be on its way.
-    pub fn cancel(&self, job: &str) -> Result<(), HostError> {
+    /// started is not started any more either: its start may still be on its way. Told once more, for
+    /// its answer may be lost, it says the same.
+    pub fn cancel(&self, id: &str) -> Result<(), HostError> {
         let now = self.job.lock().unwrap();
-        if !now.as_ref().is_some_and(|j| j.id == job) && self.take(job)? {
-            return Ok(());
-        }
+        let is_new = !now.as_ref().is_some_and(|j| j.id == id) && self.take(id)?;
         drop(now);
-        let job = self.job(job)?;
-        if job.is_over() || job.cancel() {
+        let done = is_new || self.was_cancelled(id) || {
+            let job = self.job(id)?;
+            job.is_over() || job.cancel()
+        };
+        if done {
+            self.had.lock().unwrap().insert(id.into(), true);
             return Ok(());
         }
         Err(HostError::new(

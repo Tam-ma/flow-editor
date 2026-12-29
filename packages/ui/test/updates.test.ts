@@ -5,6 +5,7 @@ import {
   type Clock,
   EVERY_MS,
   noted,
+  POINTS_MS,
   plain,
   RETRY_MS,
   Updates,
@@ -143,7 +144,11 @@ describe("looking for a newer version", () => {
   it("asks once before what must still be fixed is forgotten, and again when that is more", async () => {
     const { host, clock, updates, state } = setup({ latest: NEW });
     await updates.check();
-    const point = (message: string) => ({ file: "local/sample.one/1.0.1.json", message });
+    const point = (message: string) => ({
+      file: "local/sample.one/1.0.1.json",
+      place: null,
+      message,
+    });
     let open = [point("It is short.")];
     const asked: string[][] = [];
     let goes = true;
@@ -152,7 +157,7 @@ describe("looking for a newer version", () => {
       freeze: () => () => {},
       open: async () => open,
       leave: async (points) => {
-        asked.push(points.map((p) => p.message));
+        asked.push(points?.map((p) => p.message) ?? ["unread"]);
         return goes;
       },
     });
@@ -181,6 +186,66 @@ describe("looking for a newer version", () => {
     await updates.restart();
     expect(asked.length).toBe(3);
     expect(host.restarted).toEqual(["0.2.0"]);
+  });
+
+  it("says what a review found while the person was asked, or while the host was", async () => {
+    const { host, updates } = setup({ latest: NEW });
+    await updates.check();
+    const point = (place: string) => ({ file: "a.json", place, message: "It is short." });
+    let open = [point("/title")];
+    const asked: string[][] = [];
+    updates.page({
+      work: () => ({ unsaved: [], running: null }),
+      freeze: () => () => {},
+      open: async () => open,
+      leave: async (points) => {
+        asked.push(points?.map((p) => p.place ?? "") ?? ["unread"]);
+        // The same words at another place are another point.
+        if (asked.length === 1) open = [...open, point("/steps/0")];
+        return true;
+      },
+    });
+    const reserve = host.reserve.bind(host);
+    let holds = 0;
+    host.reserve = async () => {
+      const token = await reserve();
+      // The review ended right before the hold.
+      if (++holds === 2) open = [...open, point("/steps/1")];
+      return token;
+    };
+    await updates.restart();
+    const [a, b, c] = ["/title", "/steps/0", "/steps/1"];
+    expect(asked).toEqual([[a], [a, b], [a, b, c]]);
+    expect([host.restarted, holds]).toEqual([["0.2.0"], 3]);
+  });
+
+  it("does not hang or fail when what must still be fixed can't be read", async () => {
+    for (const never of [true, false]) {
+      for (const goes of [false, true]) {
+        const { host, clock, updates, state } = setup({ latest: NEW });
+        await updates.check();
+        const asked: unknown[] = [];
+        updates.page({
+          work: () => ({ unsaved: [], running: null }),
+          freeze: () => () => {},
+          open: () => (never ? new Promise(() => {}) : Promise.reject(new Error("no"))),
+          leave: async (points) => {
+            asked.push(points);
+            return goes;
+          },
+        });
+        const ended = updates.restart();
+        // It is read before the question, and once more after the hold.
+        for (let i = 0; i < 2; i++) {
+          await settle();
+          await clock.pass(POINTS_MS);
+        }
+        await ended;
+        expect(asked).toEqual([null]);
+        expect(host.restarted).toEqual(goes ? ["0.2.0"] : []);
+        if (!goes) expect(state()).toEqual({ kind: "ready", release: NEW });
+      }
+    }
   });
 
   it("a newer one that fails to download leaves the one ready as it was", async () => {

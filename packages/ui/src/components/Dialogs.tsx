@@ -46,8 +46,9 @@ export function QuestionDialog(props: { question: Question }) {
           <p>{q.body}</p>
           {q.list ? (
             <ul>
-              {q.list.map((line) => (
-                <li key={line}>{line}</li>
+              {q.list.map((line, i) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: two may read the same, and none moves
+                <li key={i}>{line}</li>
               ))}
             </ul>
           ) : null}
