@@ -142,6 +142,10 @@ fn stops_at_what_the_check_says_and_names_it() {
         ("PARTIAL", "did not run everything"),
         ("ODDSTATUS", "did not run everything"),
         ("SILENT", "did not run everything"),
+        ("NOTRELEASED", "did not run everything"),
+        ("NOTMAIN", "did not run everything"),
+        ("ODDNAME", "did not run everything"),
+        ("ONEMORE", "more than what was fetched"),
         ("EXTRA", "extra.txt"),
         ("OTHERCOMMIT", "another commit"),
     ] {
@@ -162,6 +166,21 @@ fn stops_at_what_the_check_says_and_names_it() {
             assert_eq!(report.checks[0].status, "failed");
         }
     }
+}
+
+#[test]
+fn a_product_whose_main_is_the_released_commit_is_checked_once() {
+    let w = World::new("main-is-released");
+    let product = w.dir.join("hub").join("Tam-ma").join("tamma-brain.git");
+    git(&product, &["update-ref", "refs/heads/main", "main~1"]);
+    let (_, plan) = w.asked();
+    let [one] = &plan.checks[..] else {
+        panic!("{:?}", plan.checks)
+    };
+    assert_eq!(
+        (&*one.product, &one.commit),
+        ("main", &git(&product, &["rev-parse", "main"]))
+    );
 }
 
 #[test]

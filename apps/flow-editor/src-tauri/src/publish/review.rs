@@ -839,11 +839,10 @@ pub(super) fn review(
             about,
             damages: damages.clone(),
         });
-        if let Some((_, review)) = last.as_ref().filter(|(a, _)| a == asked) {
-            return Ok(Review {
-                personal,
-                ..review.clone()
-            });
+        // One that was made with other instructions of the person's is another review.
+        let same = |(a, r): &&(Asked, Review)| a == asked && r.personal == personal;
+        if let Some((_, review)) = last.as_ref().filter(same) {
+            return Ok(review.clone());
         }
         let question = Question {
             instructions: INSTRUCTIONS,

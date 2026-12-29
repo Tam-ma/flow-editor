@@ -1293,11 +1293,18 @@ fn a_push_that_git_says_nothing_clear_of_leaves_its_note() {
         "=\tTO",
         "*\tTO\n",
         "=\t",
+        // Or without all of its end.
+        "=\tTO\t[",
+        "*\tTO\t[",
+        "=\tTO\t[up to",
+        "*\tTO\t[new branch",
         // Another branch, whose name begins alike.
         "=\tTO-1\t[up to date]\nDone\n",
         "*\tTO-1\t[new branch]\nDone\n",
         // Both cannot be.
         "*\tTO\t[new branch]\n=\tTO\t[up to date]\nDone\n",
+        "=\tTO\t[up to date]\n=\tTO\t[up to date]\nDone\n",
+        "=\tTO\t[up to date]\n!\tTO\t[rejected]\nDone\n",
     ]
     .into_iter()
     .enumerate()

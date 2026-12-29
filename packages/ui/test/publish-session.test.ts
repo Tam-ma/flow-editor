@@ -553,6 +553,94 @@ describe("a publish", () => {
     expect(s.getState()).toMatchObject({ still: false, telling: true });
   });
 
+  it("is still followed when its start comes after a cancel that was lost", async () => {
+    const missing = new HostError("missing", "that publish is over");
+    for (const how of ["silent", "failed"]) {
+      for (const end of ["asks", "refused", "cancelled"]) {
+        const { host, s, state, until, start } = session();
+        const [read, cancel] = [host.read.bind(host), host.cancel.bind(host)];
+        const begin = host.start.bind(host);
+        let go = () => {};
+        host.start = async (...a) => {
+          await new Promise<void>((f) => (go = f));
+          if (end === "refused") throw new HostError("invalid", "no");
+          await begin(...a);
+        };
+        const looks = vi.fn(async (id: string) => {
+          if (!host.calls.includes("start")) throw missing;
+          return read(id);
+        });
+        host.read = looks as typeof host.read;
+        const begun = start();
+        await waitFor(() => expect(looks).toHaveBeenCalled());
+        host.cancel = how === "silent" ? never : () => Promise.reject(new Error("no answer"));
+        void s.cancel();
+        // Nobody knows whether it begins, so this is no end, and it can be cancelled once more.
+        await waitFor(() => expect(s.getState()).toMatchObject({ still: true }));
+        const before = looks.mock.calls.length;
+        await waitFor(() => expect(looks.mock.calls.length).toBeGreaterThan(before + 3));
+        expect(state()).toMatchObject({ state: "working" });
+        if (end === "cancelled") {
+          host.cancel = cancel;
+          await s.cancel();
+          await until("cancelled");
+          go();
+          await begun;
+          expect(host.request).toBe(null);
+        } else {
+          go();
+          if (end === "asks") await until("confirm");
+          else {
+            await until("failed");
+            await begun;
+            expect(state()).toMatchObject({ refused: true, message: "no", fate: "not-opened" });
+            expect(s.getState()).toMatchObject({ telling: false, still: false });
+          }
+        }
+      }
+    }
+  });
+
+  it("is not over by a look from before its late start", async () => {
+    const { host, s, state, until, start } = session();
+    const [read, begin] = [host.read.bind(host), host.start.bind(host)];
+    let go = () => {};
+    host.start = async (...a) => {
+      await new Promise<void>((f) => (go = f));
+      await begin(...a);
+    };
+    const looks: (() => void)[] = [];
+    host.read = () =>
+      new Promise((_, no) => looks.push(() => no(new HostError("missing", "not known"))));
+    void start();
+    await waitFor(() => expect(looks.length).toBe(1));
+    host.cancel = never;
+    void s.cancel();
+    await waitFor(() => expect(looks.length).toBe(2));
+    go();
+    await waitFor(() => expect(host.calls).toContain("start"));
+    await new Promise((r) => setTimeout(r, 5));
+    host.read = read;
+    looks[1]!();
+    await until("confirm");
+    expect(state()).toMatchObject({ state: "confirm" });
+  });
+
+  it("is not given up a second time by an answer that comes late", async () => {
+    const { host, s, until, start } = session();
+    await start();
+    await until("confirm");
+    const cancel = host.cancel.bind(host);
+    let answer = () => {};
+    host.cancel = () => new Promise<void>((f) => (answer = f));
+    const first = s.giveUp();
+    await waitFor(() => expect(s.getState()?.still).toBe(true));
+    host.cancel = cancel;
+    expect(await s.giveUp()).toBe(true);
+    answer();
+    expect(await first).toBe(false);
+  });
+
   it("does not take the offer to cancel again back while it goes on", async () => {
     const { host, s, until, start } = session();
     at(host, () => ({ state: "working", step: "check", said: null }));

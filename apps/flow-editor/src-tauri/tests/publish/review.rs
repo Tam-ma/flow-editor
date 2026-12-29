@@ -777,6 +777,29 @@ fn says_that_codex_has_instructions_of_the_persons_own_and_never_reads_them() {
     let sent =
         fs::read_to_string(w.gh("reviews")).unwrap() + &serde_json::to_string(&plan).unwrap();
     assert!(!sent.contains("hunter2"));
+
+    // A review is used again only while that is as it was, whichever way it changes.
+    let w = World::new("personal-later");
+    let (job, plan) = of(&w, "codex");
+    assert!(!says(&plan));
+    let mut last = plan;
+    for (i, there) in [true, true, false, false].into_iter().enumerate() {
+        if there {
+            fs::write(&own, "Made up.").unwrap();
+        }
+        // main moves, with nothing that the review was about.
+        w.push("README.md", &format!("x{i}"));
+        let state = w.yes(job, &last);
+        let _ = fs::remove_file(&own);
+        let State::Confirm { plan } = state else {
+            panic!("{state:?}")
+        };
+        assert_eq!(says(&plan), there);
+        assert_eq!(plan.body.contains("personal instructions"), there);
+        // Asked anew at the first and the third.
+        assert_eq!(reviews(&w).len(), i / 2 + 2);
+        last = *plan;
+    }
 }
 
 #[test]

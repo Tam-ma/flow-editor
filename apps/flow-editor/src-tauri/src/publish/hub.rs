@@ -252,13 +252,12 @@ impl<'a> Copy<'a> {
         if !said.ok() {
             return Err(format!("the branch could not be sent: {}", said.why()).into());
         }
-        let says = |sign: &str| {
-            let line = format!("{sign}\t{to}\t[");
-            said.out.lines().any(|l| l.starts_with(&line))
-        };
-        match (says("*"), says("=")) {
-            (true, false) => Ok(true),
-            (false, true) => Ok(false),
+        // Of this very branch there is one line, which says all of it.
+        let of = |l: &&str| l.split('\t').nth(1) == Some(&*to);
+        let lines: Vec<&str> = said.out.lines().filter(of).collect();
+        match lines[..] {
+            [l] if l == format!("*\t{to}\t[new branch]") => Ok(true),
+            [l] if l == format!("=\t{to}\t[up to date]") => Ok(false),
             _ => Err("git did not say whether it made the branch".into()),
         }
     }

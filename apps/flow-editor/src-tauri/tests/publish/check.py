@@ -3,7 +3,8 @@
 A new file that says REFUSE has a problem; one that says PRODUCT fails the product's checks, PARTIAL makes the
 report partial, SLOW takes a minute, EXTRA writes a file nobody chose, OTHERBYTES is reported as if it had other
 contents, OTHERCOMMIT as checked with another commit of the product, ODDSTATUS as something that is neither passed
-nor failed, and of SILENT no product check is told of. Like the real one, it clones the product
+nor failed, and of SILENT no product check is told of. NOTRELEASED and NOTMAIN leave out one of the two, ODDNAME gives
+the main one a name that nobody knows, and ONEMORE tells of a third. Like the real one, it clones the product
 from the folder it is given, and checks out the commits by itself.
 """
 import argparse
@@ -66,7 +67,9 @@ for source in sorted(changed & {"brain", "lite"}):
     tool = layout["sources"][source]["tooling"]
     todo = [("released", tool["released"])]
     if source in tooling:
-        todo.append(("main", git("rev-parse", "refs/remotes/origin/main", at=tooling[source]).strip()))
+        main = git("rev-parse", "refs/remotes/origin/main", at=tooling[source]).strip()
+        # As the real one: a main that is the released commit is checked once.
+        todo = [("main", main)] if main == tool["released"] else [*todo, ("main", main)]
     for product, commit in todo:
         status = "not_run"
         if source in tooling:
@@ -80,6 +83,14 @@ if "EXTRA" in texts:
     (root / "extra.txt").write_text("x")
 if "SILENT" in texts:
     checks = []
+if "NOTRELEASED" in texts:
+    checks = [c for c in checks if c["product"] != "released"]
+if "NOTMAIN" in texts:
+    checks = [c for c in checks if c["product"] != "main"]
+if "ODDNAME" in texts:
+    checks = [{**c, "product": "newest"} if c["product"] == "main" else c for c in checks]
+if "ONEMORE" in texts:
+    checks.append({**checks[-1], "product": "newest"})
 ok = not problems and all(c["status"] in ("passed", "odd") for c in checks)
 print(json.dumps({"report_version": 1, "ok": ok, "partial": "PARTIAL" in texts, "base": "origin/main",
                   "flows": flows, "problems": problems, "product_checks": checks}, indent=2))

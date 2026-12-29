@@ -669,6 +669,36 @@ describe("what a window can't know", () => {
     expect(said).toContain("Not read, so a call in them would not show here: sample.two 1.0.0");
   });
 
+  it("offers what ends it again when a cancel was lost at the question", async () => {
+    const at = { file: "local/sample.one/1.0.1.json", pointer: "/title", change: "" };
+    const must = { ...at, severity: "must_fix" as const, message: "It is short.", earlier: false };
+    for (const how of ["changed", "fix"]) {
+      const host = withDraft();
+      host.publisher.found = { ...cleanReview(), findings: how === "fix" ? [must] : [] };
+      await checked(host);
+      if (how === "changed") {
+        fireEvent.keyDown(screen.getByTestId("publish"), { key: "Escape" });
+        setTitle("Changed after the review");
+        click("publish-open");
+        await screen.findByTestId("changed");
+      }
+      const ends = () => button(how === "changed" ? "Check it again" : "Fix it");
+      const cancel = host.publisher.cancel.bind(host.publisher);
+      host.publisher.cancel = () => new Promise(() => {});
+      fireEvent.click(ends());
+      expect(ends().disabled).toBe(true);
+      await waitFor(() => expect(ends().disabled).toBe(false));
+      // There is no yes while it may be ending.
+      const yes = screen.queryByTestId("publish-anyway") as HTMLButtonElement | null;
+      expect(yes?.disabled ?? true).toBe(true);
+      host.publisher.cancel = cancel;
+      fireEvent.click(ends());
+      if (how === "changed") await until("draft");
+      else await waitFor(() => expect(screen.queryByTestId("publish")).toBe(null));
+      cleanup();
+    }
+  });
+
   it("offers to cancel again when it goes on after a cancel", async () => {
     const host = withDraft();
     host.publisher.before = [{ state: "working", step: "check", said: null }];

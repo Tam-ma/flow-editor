@@ -111,6 +111,8 @@ export function Confirm(props: {
 }) {
   const { plan, versions, telling, agents } = props;
   const { review } = plan;
+  /** What ends it can be asked for again once that may have got lost; a yes cannot. */
+  const ending = telling && !props.still;
   const [reasons, setReasons] = useState<ReadonlyMap<number, string>>(new Map());
   /** The person wants it out as it is, and is asked why. */
   const [anyway, setAnyway] = useState(false);
@@ -172,7 +174,7 @@ export function Confirm(props: {
           You changed it after it was checked, so it has to be checked and reviewed again.
         </div>
         <div className="dialog-actions">
-          <button type="button" className="primary" disabled={telling} onClick={props.onAgain}>
+          <button type="button" className="primary" disabled={ending} onClick={props.onAgain}>
             Check it again
           </button>
         </div>
@@ -258,7 +260,7 @@ export function Confirm(props: {
         />
       </Details>
       <div className="dialog-actions">
-        <button type="button" onClick={props.onCancel} disabled={telling && !props.still}>
+        <button type="button" onClick={props.onCancel} disabled={ending}>
           Cancel
         </button>
         {must && !lost && !unreviewed ? (
@@ -286,7 +288,7 @@ export function Confirm(props: {
             type="button"
             className="primary"
             onClick={() => props.onFix(must)}
-            disabled={telling}
+            disabled={ending}
             data-testid="publish-fix"
           >
             Fix it

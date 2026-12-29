@@ -619,21 +619,23 @@ where a published version is in use.
    is on GitHub already, nothing is sent; when its open pull request has these very files, the
    window says that there is one, with a link. It does not look at who opened it or whether it was
    reviewed, and says nothing of that. An open pull request on another branch with one of the files
-   is a warning at the question, where all open ones are looked at. One whose files GitHub does not
-   all give, because there are more than it gives at once or because one is left out, is named there
-   too, as one that nobody can tell of, and an answer that ends before the last one ends the
-   publish. The draft looks as well, before anything starts, but only as far as one answer goes: the
-   newest 50, the first 100 files of each, and only with `gh`. When it finds the file of the flow
-   that names this publish, its button stays off, with a way to that pull request; a file that goes
-   along is just a warning, and so is one whose files are not all given. It waits for no answer, and
-   promises nothing when it finds none.
+   is a warning at the question, where all open ones into `main` are looked at, and no others: one
+   that goes into another branch is not seen. One whose files GitHub does not all give, because
+   there are more than it gives at once or because one is left out, is named there too, as one that
+   nobody can tell of, and an answer that ends before the last one ends the publish. The draft looks
+   as well, before anything starts, but only as far as one answer goes: the newest 50 into `main`,
+   the first 100 files of each, and only with `gh`. When it finds the file of the flow that names
+   this publish, its button stays off, with a way to that pull request; a file that goes along is
+   just a warning, and so is one whose files are not all given. It waits for no answer, and promises
+   nothing when it finds none.
 4. **Run the flows repository's own check**, as it is on `main`. The products it needs are cloned by
    the host, straight from GitHub, at two commits: the released one and `main`. A product checkout
    of the person's is not used. Only a full check without a problem goes on, and only when it was
    done with those commits and with the very files chosen, by their SHA-256. The commit is then made
    from the texts in memory, and git is asked what is in it. A problem is shown under its file, and
-   a check that could not do everything is no pass: it has to say of each product that was fetched
-   that it passed.
+   a check that could not do everything is no pass: it has to say that each product passed at each
+   commit that was fetched, once, and nothing of any other. A product whose `main` is the released
+   commit is checked once, as `main`.
 5. **Review** them, as told below.
 6. **Ask.** The plan has the review, the account, the repository, the author, the branch, the
    commit, the files, the title, the whole text, the products' commits, and other open pull requests
@@ -652,10 +654,10 @@ where a published version is in use.
    sent. That holds too when it is made meanwhile at the very same commit, which two computers can
    make in the same second: git would be content with it, so the app reads what git says of this
    very branch. Only when git says that it was up to date was it there already, and only when git
-   says that it is new did the app make it. When git says neither, or its answer is cut off, the
-   push counts as broken off, and the note stays. The commit has the address that GitHub gives the
-   account, never a private one. The publish is noted on this computer first, as told below; when
-   that cannot be done, nothing is sent. Without the app's folder, or when it cannot be made, a
+   says that it is new did the app make it. When git says neither, or both, or not all of its line,
+   the push counts as broken off, and the note stays. The commit has the address that GitHub gives
+   the account, never a private one. The publish is noted on this computer first, as told below;
+   when that cannot be done, nothing is sent. Without the app's folder, or when it cannot be made, a
    publish does not even start. Right before the pull request is opened the account and the branch
    are read once more, and then what reviews found: when one of them is not as it was, nothing is
    opened. Whatever goes wrong once the push began, the branch is left as it is.
@@ -707,7 +709,9 @@ The host itself says when it is too late for that. Once it took a cancel, no que
 more. A cancel of a publish that the host does not know keeps its number from being started later,
 so the window can end it at once, also when its start was refused and the answer to that never
 comes. When the answer to the start is what was lost, the window asks for just that number. The host
-knows it, or says that it does not, and then nothing was started. So a yes reaches only the publish
+knows it, or says that it does not, and then nothing was started. A cancel does not take the place
+of a start without an answer: until the host took the cancel, refused the start or tells of the
+publish, the window looks on, and offers to cancel once more. So a yes reaches only the publish
 whose changes are shown. An error while the request is still being made never reaches the host: it
 is a start that failed.
 

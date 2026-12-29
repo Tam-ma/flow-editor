@@ -446,7 +446,7 @@ function Part(
               void session.review(agent);
             }}
             onFix={async (f) => {
-              await session.giveUp();
+              if (!(await session.giveUp())) return;
               onClose();
               props.onShow(f);
             }}

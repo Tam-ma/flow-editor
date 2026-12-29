@@ -282,18 +282,26 @@ impl Bench<'_> {
             .filter(|f| f.state == "new")
             .map(|f| (&*f.path, f.sha256.to_lowercase()))
             .collect();
-        // The commits fetched here, and no others.
-        let elsewhere = report.checks.iter().find(|p| {
-            let at = products.get(&*p.source).map(|own| match &*p.product {
-                "released" => &own.released,
-                _ => &own.main,
-            });
-            at != Some(&p.commit)
-        });
-        // One that nothing is said of was not checked.
-        let mut fetched = products.iter();
-        let silent =
-            fetched.find(|(source, _)| !report.checks.iter().any(|p| p.source == **source));
+        // Each product at the commits fetched here, and at no others. One that is released as its
+        // `main` is now is checked once, as `main`.
+        let mut want = vec![];
+        for (source, own) in &products {
+            if own.released != own.main {
+                want.push((*source, "released", &*own.released));
+            }
+            want.push((*source, "main", &*own.main));
+        }
+        let told = |source: &str, product: &str| {
+            let mut all = report.checks.iter();
+            all.any(|p| p.source == source && p.product == product)
+        };
+        let missing = want
+            .iter()
+            .any(|(source, product, _)| !told(source, product));
+        let elsewhere = report
+            .checks
+            .iter()
+            .find(|p| !want.contains(&(&*p.source, &*p.product, &*p.commit)));
         let why = if !report.problems.is_empty() {
             let n = report.problems.len();
             format!(
@@ -302,13 +310,12 @@ impl Bench<'_> {
             )
         } else if let Some(p) = bad("failed") {
             format!("the checks of {} at {} failed", p.repository, p.product)
-        } else if c.partial
-            || silent.is_some()
-            || report.checks.iter().any(|p| p.status != "passed")
-        {
+        } else if c.partial || missing || report.checks.iter().any(|p| p.status != "passed") {
             "the check did not run everything, so it does not count".into()
         } else if !c.ok || !said.ok() {
             "the check failed".into()
+        } else if report.checks.len() != want.len() {
+            "the check tells of more than what was fetched for it".into()
         } else if let Some(p) = elsewhere {
             format!(
                 "the check used another commit of {} than the one fetched",

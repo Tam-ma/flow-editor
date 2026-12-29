@@ -122,6 +122,11 @@ interface Told {
 export class PublishSession {
   private job: PublishJob | null = null;
   private told: Told | null = null;
+  /**
+   * A start that nobody knows the end of: a cancel may be told meanwhile, and get lost. Until the
+   * host answers it, or tells of the publish, or takes a cancel, the publish may still begin.
+   */
+  private starting: Told | null = null;
   /** The host was given the request, and has said that it knows this publish. */
   private given = false;
   private known = false;
@@ -241,6 +246,7 @@ export class PublishSession {
       still: false,
     };
     this.told = null;
+    this.starting = null;
     this.lost = null;
     this.given = false;
     this.known = false;
@@ -264,7 +270,8 @@ export class PublishSession {
   /** It was not started. */
   private async refuse(why: string, fate: PublishFate = "not-opened") {
     this.follows++;
-    this.set({ state: { ...failed(why, fate), refused: true }, telling: false });
+    this.told = null;
+    this.set({ state: { ...failed(why, fate), refused: true }, telling: false, still: false });
     await this.refresh();
   }
 
@@ -282,13 +289,13 @@ export class PublishSession {
     for (let looks = 0; ; looks++) {
       let state: PublishState | null = null;
       let unread: string | null = null;
-      const told = this.told;
+      const { told, starting } = this;
       try {
         state = await inTime(this.host.read(id));
       } catch (e) {
         // The host is there, and knows nothing of it: any more, or while it still starts it.
         if (!(e instanceof HostError && e.kind === "missing")) unread = failure(e);
-        else if (this.job && my === this.follows && !this.told?.start) {
+        else if (this.job && my === this.follows && !starting) {
           if (this.stopped) state = { state: "cancelled" };
           else if (this.lost) {
             await this.refuse(this.lost.why);
@@ -305,6 +312,7 @@ export class PublishSession {
       } else if (state) {
         this.known = true;
         this.lost = null;
+        this.starting = null;
         // It went on, so what it was told has reached it, whether that is ever answered.
         if (this.told?.start || this.told?.ask !== undefined || isOver(state)) this.told = null;
         this.keepFound(state);
@@ -319,7 +327,11 @@ export class PublishSession {
           return true;
         }
         if (state.state === "confirm" && !this.told) return true;
-      } else this.set({ unread });
+      } else {
+        // A cancel can be told again also while nobody knows how far it is, or whether it begins.
+        const again = told === this.told && (told ? told.cancel : starting);
+        this.set(again ? { unread, still: true } : { unread });
+      }
       await this.pause();
       if (my !== this.follows) return false;
     }
@@ -353,26 +365,37 @@ export class PublishSession {
     // A cancel may come while an answer is on its way, which still is when the cancel is refused.
     const before = told.cancel && this.told?.ask !== undefined ? this.told : null;
     this.told = told;
+    if (told.start) this.starting = told;
     this.set({ telling: !told.start, refused: null, still: false });
     const answered = async () => {
       let looked: Promise<void> | null = null;
       try {
         await what();
+        if (this.starting === told) {
+          this.starting = null;
+          this.known = true;
+        }
         if (this.told !== told) return;
         this.known = true;
-        if (told.cancel) this.stopped = true;
+        if (told.cancel) {
+          this.stopped = true;
+          this.starting = null;
+        }
         this.set({ ...done, telling: this.stopped });
         this.told = null;
       } catch (e) {
-        if (this.told !== told) return;
         // The host refuses in its own words. Else the answer was lost, and it may be done all the
         // same: what the host says next tells.
         const no = e instanceof HostError && e.kind !== "io";
-        this.told = before;
-        if (told.start) {
+        if (this.starting === told) {
+          this.starting = null;
+          // A cancel that was told meanwhile has nothing left to end.
           if (no) return this.refuse(failure(e), e.kind === "held" ? "held" : "not-opened");
           this.lost = { why: failure(e) };
-        } else
+        }
+        if (this.told !== told) return;
+        this.told = before;
+        if (!told.start)
           this.set(
             no
               ? { refused: failure(e), telling: before !== null || this.stopped }
@@ -426,10 +449,16 @@ export class PublishSession {
     }
   }
 
-  /** Ends it at the question, to change something first. */
-  async giveUp() {
+  /**
+   * Ends it at the question, to change something first. False when it was gone before the answer
+   * came: it was given up once more then, or is another one.
+   */
+  async giveUp(): Promise<boolean> {
+    const id = this.job?.id;
     await this.cancel();
+    if (this.job?.id !== id) return false;
     this.clear();
+    return true;
   }
 
   /** Forgets one that is over. */
