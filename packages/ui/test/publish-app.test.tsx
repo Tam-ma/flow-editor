@@ -283,6 +283,23 @@ describe("publishing a draft", () => {
     expect(dialogEl.textContent).toContain(raw);
   });
 
+  it("doesn't say that the review failed when what comes after it did", async () => {
+    const host = withDraft();
+    const message = "GitHub does not say what else is open";
+    host.publisher.before = [{ ...FAILED, step: "prepare", message }];
+    await dialog(host);
+    await write();
+    click("publish-check");
+    await until("failed");
+    const said = plain(screen.getByTestId("publish-failed"));
+    expect(said).toBe(
+      "No pull request was opened. The review was done, but the pull request could not be prepared.",
+    );
+    const dialogEl = screen.getByTestId("publish");
+    expect(dialogEl.textContent).toContain(`Prepare the pull request: ${message}`);
+    expect(dialogEl.querySelector('[data-is="wrong"]')?.textContent).toBe("Publishing");
+  });
+
   it("names a merged pull request without telling to fetch before Details", async () => {
     const host = withDraft();
     host.publisher.answer = {

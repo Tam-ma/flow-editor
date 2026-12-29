@@ -49,6 +49,7 @@ const FAILED: Record<PublishStep, string> = {
   fetch: "It could not get the newest flows from GitHub.",
   check: "The checks could not be run.",
   review: "The review could not be done.",
+  prepare: "The review was done, but the pull request could not be prepared.",
   push: "Sending its branch to GitHub did not end well.",
   open: "Opening it on GitHub did not end well.",
 };
@@ -74,6 +75,7 @@ const STEPS: Record<PublishStep, [says: string, exactly: string]> = {
   fetch: ["Getting the newest flows.", "Fetch main and look for the version there"],
   check: ["Running the checks. This may take some minutes.", "Run the flows repository's checks"],
   review: ["A coding agent reads what you changed. This may take some minutes.", "Review it"],
+  prepare: ["Preparing the pull request.", "Prepare the pull request"],
   push: ["Sending it to GitHub.", "Push the branch"],
   open: ["Sending it to GitHub.", "Open the pull request"],
 };

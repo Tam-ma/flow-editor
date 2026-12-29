@@ -22,7 +22,7 @@ use tamma_flow_editor_lib::flows::ErrorKind;
 use tamma_flow_editor_lib::publish::{
     review::Answers,
     tools::{Finder, Need, Tool},
-    Chosen, Contents, Fate, Never, PublishAuth, Publisher, Request, Setup, State, Target,
+    Chosen, Contents, Fate, Never, PublishAuth, Publisher, Request, Setup, State, Step, Target,
 };
 use world::*;
 
@@ -514,10 +514,18 @@ fn no_part_is_taken_for_all(w: &World, job: &str, whole: Value) {
         let mut cut = whole.clone();
         cut.pointer_mut(at).unwrap()[part] = odd;
         fs::write(w.gh("graphql"), cut.to_string()).unwrap();
-        let State::Failed { message: said, .. } = w.rest(w.start()) else {
+        let State::Failed {
+            step,
+            message: said,
+            fate,
+            ..
+        } = w.rest(w.start())
+        else {
             panic!("{cut}");
         };
         assert!(said.contains("what else is open"), "{said}");
+        // The review was done: it is not what failed.
+        assert_eq!((step, fate), (Step::Prepare, Fate::NotOpened));
     }
     fs::write(w.gh("graphql"), whole.to_string()).unwrap();
 }
@@ -615,11 +623,18 @@ fn ends_when_another_account_is_signed_in_by_the_yes() {
     w.noted(&w.publisher);
     let (job, plan) = w.asked();
     fs::write(w.gh("login"), "\"another\"").unwrap();
-    let State::Failed { message, fate, .. } = w.yes(job, &plan) else {
+    let State::Failed {
+        step,
+        message,
+        fate,
+        ..
+    } = w.yes(job, &plan)
+    else {
         panic!();
     };
     assert!(message.contains("another is signed in"), "{message}");
-    // Nothing was sent, so there is no note.
+    // Nothing was sent, so there is no note, and sending it is not what failed.
+    assert_eq!(step, Step::Prepare);
     assert_eq!((fate, &*w.branches()), (Fate::NotOpened, "main"));
     assert!(w.publisher.unfinished().is_empty());
 }

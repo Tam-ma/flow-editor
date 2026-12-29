@@ -80,9 +80,9 @@ const fateOf = ({ sent, state }: PublishJob): PublishFate =>
     ? "unknown"
     : "not-opened";
 
-/** The last step that is known of one: the question comes after the review. */
+/** The last step that is known of one: at the question it is prepared. */
 const stepOf = ({ state }: PublishJob): PublishStep =>
-  state.state === "working" ? state.step : "review";
+  state.state === "working" ? state.step : "prepare";
 
 /** What is asked for, or an error when that takes too long: to look again does no harm. */
 const inTime = <T>(look: Promise<T>): Promise<T> =>
@@ -459,7 +459,7 @@ export class PublishSession {
     // Before it goes: its answer may be what is lost.
     this.set({ sent: true });
     await this.tell({ ask }, () => this.host.confirm(id, ask, answers), {
-      state: { state: "working", step: "push", said: null },
+      state: { state: "working", step: "prepare", said: null },
     });
   }
 

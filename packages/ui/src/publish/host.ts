@@ -27,7 +27,8 @@ export interface PublishRequest {
   reference: [name: string, text: string][];
 }
 
-export type PublishStep = "tools" | "sign-in" | "fetch" | "check" | "review" | "push" | "open";
+export type PublishStep =
+  "tools" | "sign-in" | "fetch" | "check" | "review" | "prepare" | "push" | "open";
 
 /** A check in a product's repository: at its released commit, or at its `main`. */
 export interface ProductCheck {

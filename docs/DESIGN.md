@@ -631,13 +631,16 @@ where a published version is in use.
 4. **Run the flows repository's own check**, as it is on `main`. The products it needs are cloned by
    the host, straight from GitHub, at two commits: the released one and `main`. A product checkout
    of the person's is not used. Only a full check without a problem goes on, and only when it was
-   done with those commits and with the very files chosen, by their SHA-256. The commit is then made
-   from the texts in memory, and git is asked what is in it. A problem is shown under its file, and
+   done with those commits and with the very files chosen, by their SHA-256. A problem is shown under its file, and
    a check that could not do everything is no pass: it has to say that each product passed at each
    commit that was fetched, once, and nothing of any other. A product whose `main` is the released
    commit is checked once, as `main`.
 5. **Review** them, as told below.
-6. **Ask.** The plan has the review, the account, the repository, the author, the branch, the
+6. **Prepare the pull request, and ask.** The commit is made from the texts in memory, git is
+   asked what is in it, and GitHub is asked what else is open.
+   This is a step of its own, as are the last looks after the yes: when one fails, the window says
+   that the review was done and the pull request could not be prepared, not that the review or the
+   sending failed. The plan has the review, the account, the repository, the author, the branch, the
    commit, the files, the title, the whole text, the products' commits, and other open pull requests
    with the same files. The text is shown with the reasons as the person writes them, and the field
    for a reason says that it will stand in the pull request. A reason can differ from what is shown:

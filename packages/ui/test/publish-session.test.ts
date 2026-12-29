@@ -214,7 +214,7 @@ describe("a publish", () => {
     const yes = s.confirm(YES);
     await waitFor(() => expect(s.getState()?.unread).toBe("no answer"));
     // It may have been sent, so this is no end, and never that nothing was opened.
-    expect(state()).toEqual({ state: "working", step: "push", said: null });
+    expect(state()).toEqual({ state: "working", step: "prepare", said: null });
     answers = true;
     await yes;
     await until("opened");
@@ -228,7 +228,7 @@ describe("a publish", () => {
     const gone = () => Promise.reject(new HostError("missing", "that publish is over"));
     for (const [yes, fate, step] of [
       [false, "not-opened", "tools"],
-      [true, "unknown", "push"],
+      [true, "unknown", "prepare"],
     ] as const) {
       const { host, s, state, until, start } = session();
       if (!yes) host.read = gone;

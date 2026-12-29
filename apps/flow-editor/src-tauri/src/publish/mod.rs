@@ -212,6 +212,9 @@ pub enum Step {
     Fetch,
     Check,
     Review,
+    /// All between the review and the sending: the commit, what else is open, and after the yes
+    /// the last looks.
+    Prepare,
     Push,
     Open,
 }
@@ -686,7 +689,7 @@ impl Publisher {
         self.job(job)?
             .reply(ask, |plan| match plan.review.misses(&answers) {
                 Some(why) => Err(invalid(why)),
-                None => Ok((Step::Push, Reply::Yes(answers))),
+                None => Ok((Step::Prepare, Reply::Yes(answers))),
             })
     }
 

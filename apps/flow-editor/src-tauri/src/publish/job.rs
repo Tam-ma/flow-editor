@@ -161,7 +161,7 @@ impl Job {
         let mut now = self.progress.lock().unwrap();
         let step = match &now.state {
             State::Working { step, .. } => *step,
-            _ => Step::Push,
+            _ => Step::Prepare,
         };
         now.state = match end {
             Ok(Done::Opened {
@@ -280,8 +280,9 @@ impl Job {
                 let before: Vec<_> = before.iter().map(|b| b.as_ref().map(|b| &*b.1)).collect();
                 let about = (&before[..], &request.reference[..]);
                 let found = review::review(&shell, &setup.finder, agent, flows, about, &mut last)?;
-                let mut past = self.past.lock().unwrap();
-                past.with(found, flows).ok_or(End::Cancelled)
+                let found = self.past.lock().unwrap().with(found, flows);
+                self.step(Step::Prepare);
+                found.ok_or(End::Cancelled)
             };
             let review = reviewed(agent.as_deref())?;
             let author = Author::new(&name, &account);

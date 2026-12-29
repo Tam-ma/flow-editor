@@ -83,9 +83,9 @@ export class MemoryPublisher implements PublishHost {
     { folder: "brain", why: "Publishing Brain flows is on hold for now." },
   ];
   /** What each publish goes through up to the question; the last one stays. */
-  before: PublishState[] = (["tools", "sign-in", "fetch", "check", "review"] as const).map((s) =>
-    working(s),
-  );
+  before: PublishState[] = (
+    ["tools", "sign-in", "fetch", "check", "review", "prepare"] as const
+  ).map((s) => working(s));
   /** And after a yes. */
   after: PublishState[] | null = null;
   /** Asks again after the first yes, as when `main` has moved. */
@@ -302,7 +302,7 @@ export class MemoryPublisher implements PublishHost {
       throw new HostError("invalid", "say in a short line why it is published as it is");
     }
     this.answers = answers;
-    this.now = working("push");
+    this.now = working("prepare");
     if (this.moves && this.request) {
       this.moves = false;
       this.next = [working("fetch"), this.question(this.plan(this.request, true))];

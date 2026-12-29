@@ -9,7 +9,11 @@ export type Stage = (typeof STAGES)[number];
 
 /** Which of them a step of the host belongs to. */
 export const stageOf = (step: PublishStep): Stage =>
-  step === "review" ? "Reviewing" : step === "push" || step === "open" ? "Publishing" : "Checking";
+  step === "review"
+    ? "Reviewing"
+    : ["prepare", "push", "open"].includes(step)
+      ? "Publishing"
+      : "Checking";
 
 /**
  * How far it is: what is done, and what goes on, waits for the person or went wrong. Whether it is
