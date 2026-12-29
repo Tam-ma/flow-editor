@@ -863,7 +863,8 @@ that was reviewed, and nothing of what the branch has now, with two things to do
   When the app itself saw, right before it asked for the pull request, that the branch had another
   commit, the note keeps that, and says so only of the moment when the publish stopped: what the
   branch contains now has to be looked at on GitHub.
-- **"Forget this note"** removes the note on this computer. It needs no sign-in, and GitHub is
+- **"Forget this note"** removes the note on this computer. It needs no sign-in: the screen that
+  asks for one has the way to this window too, when there is something to show in it. GitHub is
   neither asked nor told: the window ends on "The note is gone. Forgetting it did not change
   GitHub.", and goes back to the draft, which asks GitHub, only when the person goes on. After a
   publish that was cancelled, or that found its branch there already, what it came to stays in the

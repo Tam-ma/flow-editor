@@ -3527,7 +3527,9 @@ textarea.condition {
   accent-color: var(--accent-control);
 }
 
-.gate-settings {
+.gate-more {
+  display: flex;
+  gap: 16px;
   position: absolute;
   right: 20px;
   bottom: 16px;

@@ -2700,6 +2700,22 @@ export function App(props: {
       />
     ) : null;
 
+  /** Whether there is something to show of publishes, also without a draft. */
+  const hasPublishes = !!publishJob || goesOn || left.length > 0 || !!openPoints?.length;
+  /** The same window on either screen, which keeps what it says when the other one comes. */
+  const publishDialog = (target: typeof toPublish) =>
+    publishing ? (
+      <PublishDialog
+        key="publish"
+        host={host}
+        session={publisher}
+        target={target}
+        textOf={(file) => publishedFrom(publishJob?.from ?? null, file)?.store.getState().text}
+        onShow={(f) => void showFinding(f)}
+        onClose={() => setPublishing(false)}
+      />
+    ) : null;
+
   // Before the app's own copy is ready (and no developer folder is chosen), show the gate screen.
   if (host.github && github && !ownFolders && github.copy.state !== "ready") {
     return (
@@ -2709,9 +2725,18 @@ export function App(props: {
           actions={githubActions}
           inert={asking}
           onSettings={() => openSettings(false)}
+          publishes={
+            hasPublishes
+              ? {
+                  label: publishLabel(publishJob, false, left, goesOn),
+                  onOpen: () => setPublishing(true),
+                }
+              : null
+          }
         />
         {settingsDialog}
         {detailsDialog}
+        {publishDialog(null)}
         {question ? <QuestionDialog key={question.id} question={question} /> : null}
         {release.warning && host.release ? (
           <FirstRunNote
@@ -2786,9 +2811,7 @@ export function App(props: {
             openSeq.current++;
             setDupOpen(true);
           }}
-          {...(toPublish || publishJob || goesOn || left.length || openPoints?.length
-            ? { onPublish: () => setPublishing(true) }
-            : {})}
+          {...(toPublish || hasPublishes ? { onPublish: () => setPublishing(true) } : {})}
           publishLabel={publishLabel(publishJob, toPublish?.open.published ?? false, left, goesOn)}
           canImport={!!checkout && !switching}
           panels={panels}
@@ -3027,16 +3050,7 @@ export function App(props: {
       ) : null}
       {settingsDialog}
       {detailsDialog}
-      {publishing ? (
-        <PublishDialog
-          host={host}
-          session={publisher}
-          target={toPublish}
-          textOf={(file) => publishedFrom(publishJob?.from ?? null, file)?.store.getState().text}
-          onShow={(f) => void showFinding(f)}
-          onClose={() => setPublishing(false)}
-        />
-      ) : null}
+      {publishDialog(toPublish)}
       {dialog}
       {release.warning && host.release ? (
         <FirstRunNote

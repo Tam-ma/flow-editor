@@ -15,6 +15,7 @@ import {
   type SignInStarted,
 } from "../src/github.ts";
 import { MemoryHost } from "../src/memoryHost.ts";
+import { noteOf } from "../src/publish/memoryPublisher.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = (name: string) =>
@@ -125,6 +126,38 @@ describe("GitHub sign-in and first copy", () => {
     fireEvent.click(screen.getByTestId("use-gh"));
     await waitFor(() => expect(spy).toHaveBeenCalledWith("sample-owner"));
     await screen.findByTestId("copy-progress");
+  });
+
+  it("shows the notes of publishes, and forgets them, before anybody signs in", async () => {
+    const gh = new MemoryGitHub("first-run");
+    const signIn = vi.spyOn(gh, "signInWithGh");
+    const host = makeGitHubHost(gh);
+    render(<App host={host} initialTab="json" />);
+    await screen.findByTestId("gate");
+    // Nothing is offered while there is nothing to show.
+    expect(screen.queryByTestId("publish-open")).toBeNull();
+    host.publisher.left = [
+      noteOf({
+        branch: "flow/local-sample.one-1.0.1",
+        commit: "a".repeat(40),
+        files: ["local/sample.one/1.0.1.json"],
+      }),
+    ];
+    fireEvent.focus(window);
+    const open = await screen.findByTestId("publish-open");
+    expect(open.textContent).toBe("Look on GitHub…");
+    fireEvent.click(open);
+    expect((await screen.findByTestId("publish")).getAttribute("data-state")).toBe("left");
+    expect(screen.getByTestId("gate").hasAttribute("inert")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Forget this note" }));
+    await screen.findByTestId("forgotten");
+    expect(host.publisher.left).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByTestId("publish")).toBeNull();
+    expect(screen.queryByTestId("publish-open")).toBeNull();
+    expect(screen.getByTestId("gate").hasAttribute("inert")).toBe(false);
+    expect(signIn).not.toHaveBeenCalled();
+    expect(host.publisher.calls.filter((c) => /^(progress|deploy|start)/.test(c))).toEqual([]);
   });
 
   it("guides the person to gh auth login when no gh login and no app OAuth build setting exist", async () => {

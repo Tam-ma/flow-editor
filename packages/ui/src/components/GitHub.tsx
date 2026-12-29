@@ -102,8 +102,10 @@ export function GateScreen(props: {
   actions: GitHubActions;
   inert?: boolean;
   onSettings: () => void;
+  /** What there is to show of publishes, if anything: that needs no sign-in. */
+  publishes: { label: string; onOpen: () => void } | null;
 }) {
-  const { status, actions } = props;
+  const { status, actions, publishes } = props;
   let body: ReactNode;
   if (
     status.account !== null &&
@@ -134,14 +136,26 @@ export function GateScreen(props: {
         </div>
         {body}
       </div>
-      <button
-        type="button"
-        className="link gate-settings"
-        data-testid="gate-settings"
-        onClick={props.onSettings}
-      >
-        Settings
-      </button>
+      <div className="gate-more">
+        {publishes ? (
+          <button
+            type="button"
+            className="link"
+            data-testid="publish-open"
+            onClick={publishes.onOpen}
+          >
+            {publishes.label}
+          </button>
+        ) : null}
+        <button
+          type="button"
+          className="link"
+          data-testid="gate-settings"
+          onClick={props.onSettings}
+        >
+          Settings
+        </button>
+      </div>
     </main>
   );
 }
