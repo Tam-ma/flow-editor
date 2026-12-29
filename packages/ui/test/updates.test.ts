@@ -939,9 +939,36 @@ describe("restarting into it", () => {
     await updates.check();
     // What the host found is another one by now.
     host.latest = other;
-    await host.check();
+    const told: unknown[] = [];
+    updates.subscribe(() => told.push(state()));
     await updates.retry();
     expect(state()).toEqual({ kind: "ready", release: other });
+    // Also while it is downloaded, and when that fails.
+    expect(told.filter((s) => (s as { release?: unknown }).release === NEW)).toEqual([]);
+    expect(told).toContainEqual({ kind: "downloading", release: other, percent: 40 });
+  });
+
+  it("forgets no hold that the host was not told to end, however many there are", async () => {
+    const { host, updates } = setup({ latest: NEW });
+    await updates.check();
+    const { reserve, unreserve } = host;
+    // The first hold is taken, its answer is lost, and the host can't be told to end it.
+    host.reserve = async (token) => {
+      await reserve.call(host, token);
+      throw new Error("lost");
+    };
+    host.unreserve = () => Promise.reject(new Error("lost"));
+    await updates.restart();
+    const first = host.reserved;
+    expect(first).not.toBeNull();
+    // The next one never reaches the host.
+    host.reserve = () => Promise.reject(new Error("lost"));
+    await updates.retry();
+    await settle();
+    expect(host.reserved).toBe(first);
+    Object.assign(host, { reserve, unreserve });
+    await updates.retry();
+    expect([host.restarts, host.reserved]).toEqual([1, null]);
   });
 
   it("asked for again right after Later, it restarts, though the first still waits", async () => {

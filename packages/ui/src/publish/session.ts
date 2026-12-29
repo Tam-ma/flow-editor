@@ -237,8 +237,12 @@ export class PublishSession {
    * again. Null when that is not known.
    */
   private busy: boolean | null = null;
-  /** The host said that it is at one, and it isn't known to be over; how many are over. */
-  private wasBusy = false;
+  /**
+   * The host may have been at one since the points were read, and it isn't known to be over; how
+   * many are over. At first nobody knows: one may end after the points were read and before the
+   * host says for the first time what it is at.
+   */
+  private wasBusy = true;
   private ended = 0;
   private readonly currentReading: Reading<PublishNotes>;
   /** On its own, since it can take long. */

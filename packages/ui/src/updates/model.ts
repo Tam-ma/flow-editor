@@ -232,10 +232,12 @@ export class Updates {
   private agreed = new Set<string>();
   /** Bumped when a waiting restart is cancelled or stopped, so in-flight calls drop cleanly. */
   private restartSeq = 0;
-  /** The token of a hold that the host has not confirmed to have let go of. */
-  private unreleased: string | null = null;
-  /** Who waits for the host's answer to that. */
-  private readonly releasing = new Set<() => void>();
+  /**
+   * The tokens of the holds that the host has not confirmed to have let go of, each with who waits
+   * for an answer about it. More than one, when the host could not be asked several times: any of
+   * them may be the one that holds.
+   */
+  private readonly unreleased = new Map<string, Set<() => void>>();
   /** Who waits for the host's answer to a new hold: told when the restart is stopped. */
   private readonly holding = new Set<() => void>();
   /** Unfreezes the page if the model is stopped while frozen. */
@@ -399,21 +401,26 @@ export class Updates {
   }
 
   /**
-   * Has the host let go of its hold, once. The token is kept until the host says that it did: without
-   * it no run or publish would start again. So it is asked again before the next hold, when the
-   * person goes back, and with other work; what is let go of twice is no other hold. It waits for an
-   * answer to any of these, for one may be lost.
+   * Has the host let go of `token`, and of every hold before it that it has not confirmed. A token
+   * is kept until the host says that it let go: without it no run or publish would start again. So
+   * it is asked again before the next hold, when the person goes back, and with other work; what is
+   * let go of twice is no other hold. It waits until there is an answer about each of them, also to
+   * an earlier question, for one may be lost.
    */
-  private release(token = this.unreleased): Promise<void> {
-    if (token === null) return Promise.resolve();
-    this.unreleased = token;
-    const answered = new Promise<void>((done) => this.releasing.add(done));
+  private async release(token?: string): Promise<void> {
+    if (token !== undefined && !this.unreleased.has(token)) this.unreleased.set(token, new Set());
+    await Promise.all([...this.unreleased.keys()].map((owed) => this.letGoOf(owed)));
+  }
+
+  private letGoOf(token: string): Promise<void> {
+    const waiting = this.unreleased.get(token) ?? new Set();
+    const answered = new Promise<void>((done) => waiting.add(done));
     const done = () => {
-      for (const goOn of this.releasing) goOn();
-      this.releasing.clear();
+      for (const goOn of waiting) goOn();
+      waiting.clear();
     };
     this.host.unreserve(token).then(() => {
-      if (this.unreleased === token) this.unreleased = null;
+      this.unreleased.delete(token);
       done();
     }, done);
     return answered;
@@ -424,7 +431,7 @@ export class Updates {
    * so after a while the person is told, who may go back, and the host is asked again. A restart
    * that was stopped, which `seq` says, only has its hold let go of: it waits and says nothing.
    */
-  private async letGo(seq: number, release: Release, token = this.unreleased): Promise<void> {
+  private async letGo(seq: number, release: Release, token?: string): Promise<void> {
     if (seq !== this.restartSeq) void this.release(token);
     while (seq === this.restartSeq) {
       let stop = () => {};
@@ -441,7 +448,7 @@ export class Updates {
   /** Nobody waits for the host's answer any more: the restart was stopped. */
   private stopWaiting() {
     this.restartSeq++;
-    for (const waiting of [this.releasing, this.holding]) {
+    for (const waiting of [...this.unreleased.values(), this.holding]) {
       for (const goOn of waiting) goOn();
       waiting.clear();
     }
@@ -643,11 +650,13 @@ export class Updates {
     for (const l of this.listeners) l();
   }
 
-  /** Tries again what failed. */
+  /**
+   * Tries again what failed. A download begins with a look: what the host downloads is what it found
+   * last, and that is what the person is told.
+   */
   async retry(): Promise<void> {
     const { state } = this;
     if (state.kind !== "failed") return;
-    if (state.during === "download" && state.release) return this.download(state.release);
     if (state.during === "restart" && state.release) {
       this.set({ kind: "ready", release: state.release });
       return this.restart();

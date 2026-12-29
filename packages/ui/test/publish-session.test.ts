@@ -11,6 +11,7 @@ import { HostError } from "../src/host.ts";
 import type { MemoryHost } from "../src/memoryHost.ts";
 import { type PublishSource, requestOf, useChoices } from "../src/publish/candidates.ts";
 import type {
+  OpenPoint,
   PublishNote,
   PublishNotes,
   PublishRequest,
@@ -494,6 +495,22 @@ describe("a publish", () => {
     expect(points).not.toHaveBeenCalled();
     await answer(2, false);
     await waitFor(() => expect(points).toHaveBeenCalledOnce());
+  });
+
+  it("reads what is to be fixed again when it hears for the first time that none goes on", async () => {
+    const { host, s } = session();
+    const point = { file: "a.json", place: "", message: "fix this" } as OpenPoint;
+    const points = vi.spyOn(host, "openPoints").mockResolvedValue([point]);
+    let answer = (_: PublishNotes) => {};
+    host.unfinished = () => new Promise((done) => (answer = done));
+    renderHook(() => useOpenPoints(s));
+    void s.refresh();
+    await waitFor(() => expect(s.getPoints().all).toEqual([point]));
+    // The publish that fixed it ended after they were read, and before the host was at none.
+    points.mockResolvedValue([]);
+    await act(async () => answer({ busy: false, sure: true, notes: [] }));
+    await waitFor(() => expect(s.getPoints().all).toEqual([]));
+    expect(points).toHaveBeenCalledTimes(2);
   });
 
   it("is no longer listed once its note was forgotten, whatever the list says or doesn't", async () => {
